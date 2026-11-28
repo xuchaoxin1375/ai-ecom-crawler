@@ -1,5 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { ExternalLink, X } from "lucide-react";
+import type { RefObject } from "react";
 import { Button } from "../../components/ui/Button";
 import { AttributePreview } from "./AttributePreview";
 
@@ -8,6 +9,7 @@ interface AttributePreviewDialogProps {
   attributes: string;
   productName?: string;
   sourceUrl?: string;
+  returnFocusTo?: RefObject<HTMLElement | null>;
   onOpenChange: (open: boolean) => void;
 }
 
@@ -16,13 +18,21 @@ export function AttributePreviewDialog({
   attributes,
   productName,
   sourceUrl,
+  returnFocusTo,
   onOpenChange,
 }: AttributePreviewDialogProps) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="animate-overlay-in fixed inset-0 z-50 bg-ink/55" />
-        <Dialog.Content className="animate-dialog-in fixed left-1/2 top-1/2 z-50 flex max-h-[92vh] w-[min(960px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-overlay border border-line bg-surface shadow-overlay">
+        <Dialog.Content
+          className="animate-dialog-in fixed left-1/2 top-1/2 z-50 flex max-h-[92vh] w-[min(960px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-overlay border border-line bg-surface shadow-overlay"
+          onCloseAutoFocus={(event) => {
+            if (!returnFocusTo?.current) return;
+            event.preventDefault();
+            returnFocusTo.current.focus();
+          }}
+        >
           <header className="flex items-start justify-between gap-4 border-b border-line px-4 py-3.5 sm:px-6">
             <div className="min-w-0">
               <Dialog.Title className="truncate text-[19px] leading-7 font-semibold tracking-[-0.01em] text-ink">

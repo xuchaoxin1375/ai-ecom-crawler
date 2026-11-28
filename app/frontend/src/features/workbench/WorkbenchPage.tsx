@@ -433,6 +433,7 @@ export function WorkbenchPage() {
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewTab, setPreviewTab] = useState<"image" | "description">("image");
   const [attributeItem, setAttributeItem] = useState<TaskItem | null>(null);
+  const attributeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [descriptionMode, setDescriptionMode] = useDescriptionMode(
     WORKBENCH_DESCRIPTION_MODE_KEY,
   );
@@ -3696,7 +3697,10 @@ export function WorkbenchPage() {
                                     className="line-clamp-2 w-full break-words rounded-control text-left text-[11px] text-ink-2 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
                                     title="查看属性结构与 JSON"
                                     aria-label={`查看属性：${previewName(item)}`}
-                                    onClick={() => setAttributeItem(item)}
+                                    onClick={(event) => {
+                                      attributeTriggerRef.current = event.currentTarget;
+                                      setAttributeItem(item);
+                                    }}
                                   >
                                     {attributes}
                                   </button>
@@ -4475,6 +4479,7 @@ export function WorkbenchPage() {
         attributes={attributeItem ? previewAttributes(attributeItem) : ""}
         productName={attributeItem ? previewName(attributeItem) : undefined}
         sourceUrl={attributeItem?.url}
+        returnFocusTo={attributeTriggerRef}
         onOpenChange={(open) => {
           if (!open) setAttributeItem(null);
         }}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
 import { getTaskCsv, type TaskItem } from "../../lib/api";
@@ -85,6 +85,7 @@ export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
     name: string;
     sourceUrl: string;
   } | null>(null);
+  const attributeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [descriptionMode, setDescriptionMode] = useDescriptionMode();
   const { thumbnailsEnabled, ready: previewSettingsReady } =
     usePreviewDisplaySettings();
@@ -291,13 +292,14 @@ export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
                             className="block w-full truncate text-left hover:text-accent hover:underline"
                             title="点击查看属性结构与 JSON"
                             aria-label={`查看属性：${String(row.name || "商品")}`}
-                            onClick={() =>
+                            onClick={(event) => {
+                              attributeTriggerRef.current = event.currentTarget;
                               setAttributePreview({
                                 attributes: String(row[column]),
                                 name: String(row.name || "商品"),
                                 sourceUrl: String(row.source_url || ""),
-                              })
-                            }
+                              });
+                            }}
                           >
                             {String(row[column])}
                           </button>
@@ -365,6 +367,7 @@ export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
         attributes={attributePreview?.attributes ?? ""}
         productName={attributePreview?.name}
         sourceUrl={attributePreview?.sourceUrl}
+        returnFocusTo={attributeTriggerRef}
         onOpenChange={(open) => {
           if (!open) setAttributePreview(null);
         }}
