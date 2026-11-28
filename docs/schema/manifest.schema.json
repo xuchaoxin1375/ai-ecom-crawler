@@ -1050,6 +1050,13 @@
                 "type": "string",
                 "minLength": 1
               }
+            },
+            "package_files": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           },
           "additionalProperties": false

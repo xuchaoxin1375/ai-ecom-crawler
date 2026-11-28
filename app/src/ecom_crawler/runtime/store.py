@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     market TEXT,
     rule_path TEXT,
     rule_sha256 TEXT,
+    rule_package_sha256 TEXT,
     archived_at TEXT,
     batch_id TEXT,
     lease_owner TEXT,
@@ -272,6 +273,7 @@ CREATE TABLE IF NOT EXISTS rule_versions (
     rule_id TEXT NOT NULL,
     rule_version TEXT NOT NULL,
     sha256 TEXT NOT NULL,
+    package_sha256 TEXT,
     parent_version TEXT,
     status TEXT NOT NULL,
     source_build_id TEXT,
@@ -410,6 +412,7 @@ TASK_COLUMNS = {
     "market",
     "rule_path",
     "rule_sha256",
+    "rule_package_sha256",
     "archived_at",
     "batch_id",
     "updated_at",
@@ -548,6 +551,7 @@ class TaskStore:
                 "market",
                 "rule_path",
                 "rule_sha256",
+                "rule_package_sha256",
                 "archived_at",
                 "batch_id",
             ):
@@ -627,6 +631,14 @@ class TaskStore:
                     connection.execute(
                         f"ALTER TABLE site_rules ADD COLUMN {column} TEXT"
                     )
+            rule_version_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(rule_versions)")
+            }
+            if "package_sha256" not in rule_version_columns:
+                connection.execute(
+                    "ALTER TABLE rule_versions ADD COLUMN package_sha256 TEXT"
+                )
             feedback_columns = {
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(quality_feedback)")
@@ -692,9 +704,10 @@ class TaskStore:
             INSERT INTO tasks (
                 task_id, plan_id, plan_version, task_type, state, outcome,
                 stop_reason, site_key, domain_key, market, rule_path, rule_sha256,
-                archived_at, batch_id, input_json, limits_json, output_json,
-                counters_json, created_at, updated_at, started_at, finished_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                rule_package_sha256, archived_at, batch_id, input_json, limits_json,
+                output_json, counters_json, created_at, updated_at, started_at,
+                finished_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 task.task_id,
@@ -709,6 +722,7 @@ class TaskStore:
                 task.market,
                 task.rule_path,
                 task.rule_sha256,
+                task.rule_package_sha256,
                 task.archived_at,
                 task.batch_id,
                 json_dumps(task.input),
@@ -2266,15 +2280,17 @@ class TaskStore:
                     connection.execute(
                         """
                         INSERT INTO rule_versions (
-                            rule_id, rule_version, sha256, parent_version, status,
-                            source_build_id, source_feedback_id, path, created_at,
-                            activated_at, activated_by, reviewed_by, reviewed_at, notes
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            rule_id, rule_version, sha256, package_sha256,
+                            parent_version, status, source_build_id,
+                            source_feedback_id, path, created_at, activated_at,
+                            activated_by, reviewed_by, reviewed_at, notes
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             rule_version.rule_id,
                             rule_version.rule_version,
                             rule_version.sha256,
+                            rule_version.package_sha256,
                             rule_version.parent_version,
                             rule_version.status,
                             rule_version.source_build_id,
@@ -3889,15 +3905,17 @@ class TaskStore:
                 connection.execute(
                     """
                     INSERT INTO rule_versions (
-                        rule_id, rule_version, sha256, parent_version, status,
-                        source_build_id, source_feedback_id, path, created_at,
-                        activated_at, activated_by, reviewed_by, reviewed_at, notes
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        rule_id, rule_version, sha256, package_sha256,
+                        parent_version, status, source_build_id,
+                        source_feedback_id, path, created_at, activated_at,
+                        activated_by, reviewed_by, reviewed_at, notes
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         version.rule_id,
                         version.rule_version,
                         version.sha256,
+                        version.package_sha256,
                         version.parent_version,
                         version.status,
                         version.source_build_id,
@@ -4117,6 +4135,7 @@ class TaskStore:
         rule_id: str,
         rule_version: str,
         sha256: str,
+        package_sha256: str | None = None,
         expected_active_version: str | None = None,
         expected_active_sha256: str | None = None,
         feedback_id: str | None = None,
@@ -4144,6 +4163,14 @@ class TaskStore:
                 if target.sha256 != sha256:
                     raise RuleVersionError(
                         f"rule hash mismatch: {rule_id}@{rule_version}"
+                    )
+                if (
+                    package_sha256 is not None
+                    and target.package_sha256 is not None
+                    and target.package_sha256 != package_sha256
+                ):
+                    raise RuleVersionError(
+                        f"rule package hash mismatch: {rule_id}@{rule_version}"
                     )
                 if action == "activate" and target.status != "candidate":
                     raise RuleVersionError(
@@ -5451,6 +5478,7 @@ def _task_from_row(row: sqlite3.Row) -> Task:
         market=row["market"],
         rule_path=row["rule_path"],
         rule_sha256=row["rule_sha256"],
+        rule_package_sha256=row["rule_package_sha256"],
         archived_at=row["archived_at"],
         batch_id=row["batch_id"],
         lease_owner=row["lease_owner"],
@@ -5465,11 +5493,12 @@ def _rule_version_from_row(row: sqlite3.Row) -> RuleVersion:
         rule_id=row["rule_id"],
         rule_version=row["rule_version"],
         sha256=row["sha256"],
-        parent_version=row["parent_version"],
+        path=row["path"],
+        package_sha256=row["package_sha256"],
         status=row["status"],
+        parent_version=row["parent_version"],
         source_build_id=row["source_build_id"],
         source_feedback_id=row["source_feedback_id"],
-        path=row["path"],
         created_at=row["created_at"],
         activated_at=row["activated_at"],
         activated_by=row["activated_by"],

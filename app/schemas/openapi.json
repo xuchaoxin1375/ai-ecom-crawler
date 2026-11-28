@@ -2554,6 +2554,17 @@
             ],
             "title": "Notes"
           },
+          "package_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Package Sha256"
+          },
           "parent_version": {
             "anyOf": [
               {

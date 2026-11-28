@@ -17,6 +17,7 @@ from typing import Any
 
 from scrapling.fetchers import FetcherSession
 
+from ..executor.preflight import format_preflight_errors, preflight_rule
 from .archive import ArchiveFetcher, ArchiveStore, normalize_archive_mode
 from .atomic import write_json
 from .batch import target_entry_mode
@@ -516,6 +517,12 @@ class Worker:
                 rule.validate_task_type(task.task_type)
                 if target_entry_mode(rule, task.input.get("target_entry")) is None:
                     raise RuleError("rule no longer covers the requested entry")
+                report = preflight_rule(rule_path, rule=rule)
+                if not report["ok"]:
+                    raise RuleError(
+                        "rule preflight failed: "
+                        f"{format_preflight_errors(report)}"
+                    )
             except Exception as exc:  # noqa: BLE001 - task boundary
                 self._fail(task, lease, "PLAN_ERROR", f"{type(exc).__name__}: {exc}")
                 return
@@ -540,6 +547,27 @@ class Worker:
                         "PLAN_ERROR",
                         "rule file hash mismatch: "
                         f"task={task.rule_sha256[:12]} file={actual_sha256[:12]}",
+                    )
+                    return
+            if task.rule_package_sha256:
+                try:
+                    actual_package_sha256 = rule.package_sha256
+                except OSError as exc:
+                    self._fail(
+                        task,
+                        lease,
+                        "PLAN_ERROR",
+                        f"rule package is unreadable: {type(exc).__name__}: {exc}",
+                    )
+                    return
+                if actual_package_sha256 != task.rule_package_sha256:
+                    self._fail(
+                        task,
+                        lease,
+                        "PLAN_ERROR",
+                        "rule package hash mismatch: "
+                        f"task={task.rule_package_sha256[:12]} "
+                        f"package={actual_package_sha256[:12]}",
                     )
                     return
             rule_market = str(rule.site.get("market") or "").strip().upper()

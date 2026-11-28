@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+import hashlib
 import re
 import string
 from dataclasses import dataclass
@@ -111,6 +113,79 @@ OPTIONAL_TOP_LEVEL = {
 
 class RuleError(ValueError):
     """Raised when a rule package cannot be loaded by this runtime."""
+
+
+PACKAGE_DIGEST_PREFIX = b"ecom-rule-package-v1\n"
+
+
+def _resolve_inside(root: Path, relative: str, *, label: str) -> Path:
+    candidate = Path(relative)
+    if candidate.is_absolute() or any(part == ".." for part in candidate.parts):
+        raise RuleError(f"{label} must stay inside the rule package")
+    resolved = (root / candidate).resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise RuleError(f"{label} escapes the rule package") from exc
+    return resolved
+
+
+def _local_import_targets(source: Path, root: Path) -> list[Path]:
+    """Return sibling modules imported by one Python source file.
+
+    The package digest must cover code that actually runs, not just the
+    manifest.  Walk local imports so a helper change invalidates the digest
+    even when the adapter file itself is untouched.  Imports outside the
+    package root are ignored; they are runtime dependencies, not package files.
+    """
+
+    try:
+        tree = ast.parse(source.read_text(encoding="utf-8"), filename=str(source))
+    except (OSError, UnicodeDecodeError, SyntaxError):
+        return []
+
+    found: list[Path] = []
+
+    def add(parts: tuple[str, ...], base: Path) -> None:
+        if not parts or any(part in {".", ".."} for part in parts):
+            return
+        directory = base
+        for index, part in enumerate(parts):
+            directory = directory / part
+            candidates = (
+                (directory.with_suffix(".py"), directory / "__init__.py")
+                if index == len(parts) - 1
+                else (directory / "__init__.py",)
+            )
+            for candidate in candidates:
+                resolved = candidate.resolve()
+                if resolved.is_file() and resolved.is_relative_to(root):
+                    found.append(resolved)
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                add(tuple(alias.name.split(".")), root)
+        elif isinstance(node, ast.ImportFrom):
+            level = int(node.level or 0)
+            base = source.parent if level else root
+            for _ in range(max(0, level - 1)):
+                base = base.parent
+            if level:
+                base = base.resolve()
+                if not base.is_relative_to(root):
+                    continue
+            module = tuple((node.module or "").split(".")) if node.module else ()
+            if module:
+                add(module, base)
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                if module:
+                    add((*module, alias.name), base)
+                else:
+                    add((alias.name,), base)
+    return found
 
 
 @dataclass
@@ -280,6 +355,89 @@ class RulePackage:
         if not resolved.is_file():
             raise RuleError(f"runtime.entrypoint not found: {resolved}")
 
+    def validate_package(self) -> None:
+        """Validate optional package files and keep them inside the package."""
+
+        value = self.runtime.get("package_files")
+        if value is None:
+            return
+        if self.kind != "hybrid":
+            raise RuleError("runtime.package_files requires kind=hybrid")
+        entries = _require_list(value, "runtime.package_files")
+        root = self.path.parent.resolve()
+        for index, item in enumerate(entries):
+            relative = _require_string(item, f"runtime.package_files[{index}]")
+            resolved = _resolve_inside(
+                root, relative, label=f"runtime.package_files[{index}]"
+            )
+            if not resolved.is_file():
+                raise RuleError(f"runtime.package_files[{index}] not found: {resolved}")
+
+    def package_files(self) -> list[Path]:
+        """Return every file that the rule package actually executes or reads."""
+
+        if self.kind != "hybrid":
+            return [self.path.resolve()]
+        root = self.path.parent.resolve()
+        entrypoint = _resolve_inside(
+            root,
+            str(self.runtime.get("entrypoint") or ""),
+            label="runtime.entrypoint",
+        )
+        files: set[Path] = {self.path.resolve(), entrypoint}
+        for index, item in enumerate(self.runtime.get("package_files") or []):
+            relative = _require_string(item, f"runtime.package_files[{index}]")
+            files.add(
+                _resolve_inside(
+                    root, relative, label=f"runtime.package_files[{index}]"
+                )
+            )
+        pending = [entrypoint]
+        while pending:
+            source = pending.pop()
+            for imported in _local_import_targets(source, root):
+                if imported not in files:
+                    files.add(imported)
+                    pending.append(imported)
+        return sorted(files, key=lambda item: item.relative_to(root).as_posix())
+
+    def package_file_entries(self) -> list[dict[str, Any]]:
+        root = self.path.parent.resolve()
+        entries: list[dict[str, Any]] = []
+        for path in self.package_files():
+            data = path.read_bytes()
+            entries.append(
+                {
+                    "path": path.relative_to(root).as_posix(),
+                    "bytes": len(data),
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                }
+            )
+        return entries
+
+    @property
+    def package_sha256(self) -> str:
+        """Digest the manifest plus every executed or declared package file.
+
+        Declarative packages keep the historical YAML hash so existing
+        ledgers and task records stay compatible.
+        """
+
+        if self.kind != "hybrid":
+            return hashlib.sha256(self.path.read_bytes()).hexdigest()
+        root = self.path.parent.resolve()
+        digest = hashlib.sha256(PACKAGE_DIGEST_PREFIX)
+        for path in self.package_files():
+            relative = path.relative_to(root).as_posix().encode("utf-8")
+            data = path.read_bytes()
+            digest.update(relative)
+            digest.update(b"\0")
+            digest.update(str(len(data)).encode("ascii"))
+            digest.update(b"\0")
+            digest.update(data)
+            digest.update(b"\0")
+        return digest.hexdigest()
+
 
 def load_rule(path: str | Path) -> RulePackage:
     rule_path = Path(path)
@@ -294,6 +452,7 @@ def load_rule(path: str | Path) -> RulePackage:
     _validate_common(data)
     rule = RulePackage(path=rule_path, raw=data)
     rule.validate_entrypoint()
+    rule.validate_package()
     if rule.capabilities.get("product"):
         try:
             validate_plan(rule.product_plan())
@@ -643,6 +802,12 @@ def _validate_runtime(value: Any) -> None:
         _require_string(capability, "runtime.capabilities[]")
     if "discovery" not in capabilities:
         raise RuleError("runtime.capabilities must include 'discovery'")
+    if "package_files" in runtime:
+        package_files = _require_list(
+            runtime["package_files"], "runtime.package_files"
+        )
+        for item in package_files:
+            _require_string(item, "runtime.package_files[]")
 
 
 def _validate_adapter_browser(value: Any, path: str) -> None:

@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .bridge import convert_task_to_run_dir
+from .executor.preflight import format_preflight_errors, preflight_rule
 from .model import ContractError, ExportResult
 from .pipeline import export_run
 from .runtime.batch import target_entry_mode
@@ -90,6 +91,11 @@ def build_task(
     rule.validate_task_type(task_type)
     if task_type not in {"product", "discovery"}:
         raise ContractError(f"unsupported task_type: {task_type}")
+    report = preflight_rule(rule_path, rule=rule)
+    if not report["ok"]:
+        raise ContractError(
+            f"rule preflight failed: {format_preflight_errors(report)}"
+        )
     if target_entry_mode(rule, target_entry) is None:
         raise RuleError(f"规则未覆盖目标入口：{target_entry}")
     effective_concurrency = max(
@@ -160,6 +166,7 @@ def build_task(
         market=str(rule.site.get("market")) if rule.site.get("market") else None,
         rule_path=str(rule_path),
         rule_sha256=hashlib.sha256(rule_path.read_bytes()).hexdigest(),
+        rule_package_sha256=rule.package_sha256,
     )
 
 

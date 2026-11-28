@@ -343,6 +343,7 @@ export interface TaskSummary {
     rule_id: string;
     rule_version: string;
     sha256: string | null;
+    package_sha256?: string | null;
     active_version: string | null;
     active_sha256: string | null;
     stale: boolean | null;
@@ -1165,6 +1166,7 @@ export interface RuleVersionRecord {
   rule_id: string;
   rule_version: string;
   sha256: string;
+  package_sha256?: string | null;
   parent_version: string | null;
   status: "candidate" | "active" | "superseded" | "rejected" | "retired";
   source_build_id: string | null;

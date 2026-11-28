@@ -18,6 +18,7 @@ from typing import Any
 
 from . import __version__
 from .execution import run_and_export, submit_task
+from .executor.preflight import preflight_rule
 from .model import ContractError
 from .pipeline import export_run
 from .runtime.lock import WorkerLockError, worker_lock
@@ -107,6 +108,17 @@ def build_parser() -> argparse.ArgumentParser:
     target = validate.add_mutually_exclusive_group(required=True)
     target.add_argument("--task-result", type=Path, help="path to task-result.json")
     target.add_argument("--run-dir", type=Path, help="exported run directory")
+
+    preflight = subparsers.add_parser(
+        "preflight",
+        help="statically check a rule package without network access",
+    )
+    preflight.add_argument("--rule", required=True, type=Path, help="rule package YAML")
+    preflight.add_argument(
+        "--json",
+        action="store_true",
+        help="print the full report as JSON",
+    )
 
     run = subparsers.add_parser(
         "run",
@@ -864,6 +876,44 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _print_status(TaskStore(args.db), args.task_id, as_json=args.json)
         if args.command == "list":
             return _print_task_list(TaskStore(args.db), args.state, as_json=args.json)
+        if args.command == "preflight":
+            report = preflight_rule(args.rule)
+            if args.json:
+                print(json.dumps(report, ensure_ascii=False, indent=2))
+            else:
+                engines = report.get("engines") or {}
+                package = report.get("package") or {}
+                print(
+                    f"{report.get('rule_id') or '-'}@"
+                    f"{report.get('rule_version') or '-'} "
+                    f"kind={report.get('kind') or '-'} "
+                    f"schema={report.get('schema_version') or '-'}"
+                )
+                print(
+                    "engines: "
+                    f"default={engines.get('default') or '-'} "
+                    f"requires_browser={bool(engines.get('requires_browser'))} "
+                    f"list={','.join(engines.get('engines') or []) or '-'}"
+                )
+                print(
+                    "package: "
+                    f"{package.get('sha256') or '-'} "
+                    f"files={len(package.get('files') or [])}"
+                )
+                print(
+                    "fields: "
+                    f"{len(report.get('fields') or [])} "
+                    f"selectors_checked={(report.get('selectors') or {}).get('checked', 0)}"
+                )
+                for warning in report.get("warnings") or []:
+                    print(f"WARN: {warning.get('code')}: {warning.get('message')}")
+                for error in report.get("errors") or []:
+                    path = f"{error['path']}: " if error.get("path") else ""
+                    print(
+                        f"ERROR: {error.get('code')}: {path}{error.get('message')}",
+                        file=sys.stderr,
+                    )
+            return 0 if report.get("ok") else 1
         if args.command == "validate":
             if args.task_result is not None:
                 errors = validate_task_result_file(args.task_result)

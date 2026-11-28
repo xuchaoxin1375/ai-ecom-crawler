@@ -23,7 +23,7 @@
 - 9 列业务 CSV、`task-result.json`、内部记录和排除／失败诊断。
 - 计数不变量、`outcome` 推导、`quality_exceptions` 异常索引。
 - 停止证据与语言检查：`ACCESS_DENIED` 记录 `stop_detail_code`（`challenge_unresolved`、`http_401`、`http_403`）和 `stop_evidence`；`LANGUAGE_MISMATCH` 在首次 HTML 导航页和商品页比较 `site.locale` 与实际语言，记录 `language_check` 和可用 `hreflang` 入口，任务详情显示对应标记。
-- `export`、`validate`、`run`、`submit`、`worker`、`pause`、`resume`、`cancel`、`status`、`list` 和 `serve` CLI 子命令。
+- `export`、`validate`、`preflight`、`run`、`submit`、`worker`、`pause`、`resume`、`cancel`、`status`、`list` 和 `serve` CLI 子命令。
 - 声明式规则包读取与校验；`entry_links`、`sitemap`、`listing`、`html_index`、`public_json` 发现来源。
 - Shopify JSON 产品源：`schema_version: "1.3"` 的 `product_source: shopify_json` 从 `/products.json` 映射商品字段，描述不足或 JSON 被挡时回退 HTML／discovery；见 [ADR 0020](../docs/adr/0020-shopify-json产品源.md)。
 - 静态发现、获取、提取、基础重试和 SQLite 任务账本。
@@ -207,6 +207,8 @@ python -m uv run --project app ecom-crawler list --db /path/to/tasks.db --state 
 python -m uv run --project app ecom-crawler export --run-dir /path/to/run --out-dir /path/to/out
 python -m uv run --project app ecom-crawler validate --run-dir /path/to/out
 python -m uv run --project app ecom-crawler validate --task-result /path/to/task-result.json
+python -m uv run --project app ecom-crawler preflight --rule /path/to/rule.yaml
+python -m uv run --project app ecom-crawler preflight --rule /path/to/rule.yaml --json
 ```
 
 - `run` 每次执行一个任务；product 任务完成后自动导出到 `<out-root>/<task-id>/export`，discovery 任务只写运行时 URL 清单和任务结果。

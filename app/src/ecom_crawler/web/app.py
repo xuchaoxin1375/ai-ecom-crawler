@@ -459,6 +459,7 @@ class RuleVersionRecord(BaseModel):
     rule_id: str
     rule_version: str
     sha256: str
+    package_sha256: str | None = None
     parent_version: str | None = None
     status: Literal["candidate", "active", "superseded", "rejected", "retired"]
     source_build_id: str | None = None
@@ -1589,6 +1590,7 @@ def _summary(
             "rule_id": task.plan_id,
             "rule_version": task.plan_version,
             "sha256": task.rule_sha256,
+            "package_sha256": task.rule_package_sha256,
             "active_version": active_version,
             "active_sha256": active_sha256,
             "stale": stale,
@@ -2546,6 +2548,7 @@ def _rule_entries(rules_dir: Path | None) -> list[dict[str, Any]]:
             "rule_id": None,
             "rule_version": None,
             "sha256": hashlib.sha256(resolved.read_bytes()).hexdigest(),
+            "package_sha256": None,
             "task_types": [],
             "site": None,
             "domains": [],
@@ -2569,6 +2572,7 @@ def _rule_entries(rules_dir: Path | None) -> list[dict[str, Any]]:
                 {
                     "rule_id": rule.rule_id,
                     "rule_version": rule.rule_version,
+                    "package_sha256": rule.package_sha256,
                     "task_types": [
                         name
                         for name in ("product", "discovery")
@@ -2935,6 +2939,7 @@ def create_app(
             rule_id=version.rule_id,
             rule_version=version.rule_version,
             sha256=version.sha256,
+            package_sha256=version.package_sha256,
             parent_version=version.parent_version,
             status=version.status,
             source_build_id=version.source_build_id,
@@ -3076,7 +3081,7 @@ def create_app(
             retired_by=active.retired_by if active else None,
         )
 
-    def require_file_hash(version: RuleVersion) -> None:
+    def require_file_hash(version: RuleVersion) -> str | None:
         if rules is None:
             raise _error("RULES_NOT_CONFIGURED", "rules directory is not set", 400)
         path = rules / version.path
@@ -3093,6 +3098,23 @@ def create_app(
                 f"rule file hash does not match ledger: {version.path}",
                 409,
             )
+        if version.package_sha256:
+            try:
+                actual = load_rule(path).package_sha256
+            except (OSError, RuleError) as exc:
+                raise _error(
+                    "RULE_HASH_MISMATCH",
+                    f"rule package is unreadable: {type(exc).__name__}: {exc}",
+                    409,
+                ) from exc
+            if actual != version.package_sha256:
+                raise _error(
+                    "RULE_HASH_MISMATCH",
+                    f"rule package hash does not match ledger: {version.path}",
+                    409,
+                )
+            return actual
+        return None
 
     def sample_key(value: Any) -> str:
         return str(value or "").strip().rstrip("/").casefold()
@@ -5460,6 +5482,12 @@ def create_app(
         task.batch_id = feedback.batch_id
         task.site_key = feedback.site_key
         task.rule_sha256 = active.sha256
+        active_version = store.get_rule_version(active.rule_id, active.rule_version)
+        task.rule_package_sha256 = (
+            active_version.package_sha256
+            if active_version is not None and active_version.package_sha256
+            else task.rule_package_sha256
+        )
         task.input["feedback_id"] = feedback_id
         task.input["feedback_ids"] = rerun_ids
         task.state = "QUEUED"
@@ -5738,7 +5766,7 @@ def create_app(
                     "build_id": target.source_build_id,
                 },
             )
-        require_file_hash(target)
+        package_digest = require_file_hash(target)
         linked_build = (
             store.get_build(target.source_build_id)
             if target.source_build_id
@@ -5759,6 +5787,7 @@ def create_app(
                 rule_id=target.rule_id,
                 rule_version=target.rule_version,
                 sha256=target.sha256,
+                package_sha256=package_digest,
                 expected_active_version=payload.expected_active_version,
                 expected_active_sha256=payload.expected_active_sha256,
                 feedback_id=payload.feedback_id,
@@ -5825,13 +5854,14 @@ def create_app(
         target = store.find_rollback_rule(active, payload.to_version)
         if target is None:
             raise _error("RULE_NOT_ACTIVE", "no rollback target found", 409)
-        require_file_hash(target)
+        package_digest = require_file_hash(target)
         try:
             site_rule, activation = store.activate_rule(
                 site_key=site_key,
                 rule_id=target.rule_id,
                 rule_version=target.rule_version,
                 sha256=target.sha256,
+                package_sha256=package_digest,
                 expected_active_version=(
                     payload.expected_active_version or active.rule_version
                 ),
@@ -8309,6 +8339,8 @@ def create_app(
             )
             if rule.get("sha256"):
                 task.rule_sha256 = str(rule["sha256"])
+            if rule.get("package_sha256"):
+                task.rule_package_sha256 = str(rule["package_sha256"])
             try:
                 created = store.create_task_for_site(
                     task,

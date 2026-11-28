@@ -44,7 +44,7 @@ from .collection_policy import (
     load_collection_policy,
 )
 from .execution import build_task, run_task
-from .executor.preflight import check_rule_selectors, format_selector_errors
+from .executor.preflight import format_preflight_errors, preflight_rule
 from .harness import (
     BuildService,
     BuildTask,
@@ -3174,9 +3174,11 @@ correct the rule; a currency or market mismatch fails host validation.
                                 encoding="utf-8",
                             )
                             rule = load_rule(rule_path)
-                selector_errors = check_rule_selectors(rule.raw)
-                if selector_errors:
-                    raise BuildError(format_selector_errors(selector_errors))
+                report = preflight_rule(rule_path, rule=rule)
+                if not report["ok"]:
+                    raise BuildError(
+                        f"rule preflight failed: {format_preflight_errors(report)}"
+                    )
                 archive = self._archive_configs.get(build_id, {})
                 domains = rule_domains(rule.site)
                 target = self.store.get_batch_site(record.batch_id, record.site_key)
@@ -3398,7 +3400,14 @@ correct the rule; a currency or market mismatch fails host validation.
                     current = self.store.get_build(build_id)
                     if current is None or current.state != "VALIDATING" or self._stopping.is_set():
                         return None
-                    rule_id, rule_version, rule_name, rule_sha256, change_summary = self._install_rule(
+                    (
+                        rule_id,
+                        rule_version,
+                        rule_name,
+                        rule_sha256,
+                        rule_package_sha256,
+                        change_summary,
+                    ) = self._install_rule(
                         rule_path,
                         record,
                         counts,
@@ -3439,6 +3448,7 @@ correct the rule; a currency or market mismatch fails host validation.
                     "rule_version": rule_version,
                     "rule_path": rule_name,
                     "rule_sha256": rule_sha256,
+                    "rule_package_sha256": rule_package_sha256,
                     "batch_market": batch_market or None,
                 }
             )
@@ -3468,16 +3478,26 @@ correct the rule; a currency or market mismatch fails host validation.
         rule_version = validation["rule_version"]
         rule_name = validation["rule_path"]
         rule_sha256 = validation["rule_sha256"]
+        rule_package_sha256 = validation.get("rule_package_sha256")
         installed = self.store.get_rule_version(rule_id, rule_version)
         rule_path = self.rules_dir / rule_name
         try:
             file_hash = hashlib.sha256(rule_path.read_bytes()).hexdigest()
         except OSError:
             file_hash = None
+        try:
+            package_hash = load_rule(rule_path).package_sha256
+        except (OSError, RuleError):
+            package_hash = None
         if (
             installed is None or installed.source_build_id != build_id
             or installed.path != rule_name or installed.sha256 != rule_sha256
             or file_hash != rule_sha256
+            or (
+                rule_package_sha256
+                and installed.package_sha256 not in {None, rule_package_sha256}
+            )
+            or (rule_package_sha256 and package_hash != rule_package_sha256)
         ):
             message = f"已验证规则文件缺失或哈希不匹配：{rule_name}"
             self._write_trace(build_id, session, validation=validation, error=message)
@@ -3537,6 +3557,7 @@ correct the rule; a currency or market mismatch fails host validation.
                         rule_id=rule_id,
                         rule_version=rule_version,
                         sha256=rule_sha256,
+                        package_sha256=rule_package_sha256,
                         expected_active_version=current.rule_version if current else None,
                         expected_active_sha256=current.sha256 if current else None,
                         feedback_id=record.feedback_id,
@@ -3615,6 +3636,7 @@ correct the rule; a currency or market mismatch fails host validation.
                     task.domain_key = normalize_site(site.input_value).site_key or site.domain
                     task.market = batch.market or task.market
                     task.rule_sha256 = rule_sha256
+                    task.rule_package_sha256 = rule_package_sha256
                     task.input["collection_mode"] = mode
                     task.state = "QUEUED"
                     try:
@@ -4143,10 +4165,11 @@ correct the rule; a currency or market mismatch fails host validation.
         record: BuildRecord,
         counts: dict[str, Any],
         task_result: dict[str, Any],
-    ) -> tuple[str, str, str, str]:
+    ) -> tuple[str, str, str, str, str, str]:
         payload = yaml.safe_load(rule_path.read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
             raise BuildError("rule manifest is not a mapping")
+        package_rule = load_rule(rule_path)
         payload["status"] = "candidate"
         payload["updated_at"] = utc_now()
         evidence = payload.get("evidence")
@@ -4247,6 +4270,8 @@ correct the rule; a currency or market mismatch fails host validation.
                     rule_version,
                     existing.path,
                     existing.sha256,
+                    existing.package_sha256
+                    or load_rule(self.rules_dir / existing.path).package_sha256,
                     change_summary,
                 )
             raise BuildError(
@@ -4254,13 +4279,31 @@ correct the rule; a currency or market mismatch fails host validation.
             )
         self.rules_dir.mkdir(parents=True, exist_ok=True)
         base = f"{_safe_filename(rule_id)}-{_safe_filename(rule_version)}"
-        target = self.rules_dir / f"{base}.yaml"
-        if target.exists():
-            if record.mode == "repair":
-                raise BuildError(
-                    f"rule version already exists: {rule_id}@{rule_version}"
-                )
-            target = self.rules_dir / f"{base}-{record.build_id}.yaml"
+        if package_rule.kind == "hybrid":
+            target_dir = self.rules_dir / base
+            if target_dir.exists():
+                if record.mode == "repair":
+                    raise BuildError(
+                        f"rule package already exists: {rule_id}@{rule_version}"
+                    )
+                target_dir = self.rules_dir / f"{base}-{record.build_id}"
+            target_dir.mkdir(parents=True)
+            target = target_dir / "rule.yaml"
+            for source in package_rule.package_files():
+                if source.resolve() == package_rule.path.resolve():
+                    continue
+                relative = source.relative_to(package_rule.path.parent.resolve())
+                destination = target_dir / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, destination)
+        else:
+            target = self.rules_dir / f"{base}.yaml"
+            if target.exists():
+                if record.mode == "repair":
+                    raise BuildError(
+                        f"rule version already exists: {rule_id}@{rule_version}"
+                    )
+                target = self.rules_dir / f"{base}-{record.build_id}.yaml"
         temporary = target.with_name(target.name + ".tmp")
         temporary.write_text(
             yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
@@ -4268,12 +4311,16 @@ correct the rule; a currency or market mismatch fails host validation.
         )
         os.replace(temporary, target)
         digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        installed_rule = load_rule(target)
+        package_digest = installed_rule.package_sha256
+        rule_name = target.relative_to(self.rules_dir).as_posix()
         self.store.create_rule_version(
             RuleVersion(
                 rule_id=rule_id,
                 rule_version=rule_version,
                 sha256=digest,
-                path=target.name,
+                package_sha256=package_digest,
+                path=rule_name,
                 status="candidate",
                 parent_version=parent_version,
                 source_build_id=record.build_id,
@@ -4281,7 +4328,7 @@ correct the rule; a currency or market mismatch fails host validation.
                 created_at=utc_now(),
             )
         )
-        return rule_id, rule_version, target.name, digest, change_summary
+        return rule_id, rule_version, rule_name, digest, package_digest, change_summary
 
     def _record_failure(
         self, build_id: str, message: str, *, error_class: str | None = None

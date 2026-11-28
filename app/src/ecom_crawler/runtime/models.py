@@ -63,6 +63,7 @@ class Task:
     market: str | None = None
     rule_path: str | None = None
     rule_sha256: str | None = None
+    rule_package_sha256: str | None = None
     archived_at: str | None = None
     batch_id: str | None = None
     lease_owner: str | None = None
@@ -384,6 +385,7 @@ class RuleVersion:
     rule_version: str
     sha256: str
     path: str
+    package_sha256: str | None = None
     status: str = "candidate"
     parent_version: str | None = None
     source_build_id: str | None = None
