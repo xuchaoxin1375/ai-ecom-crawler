@@ -58,6 +58,7 @@ import { QualityExceptionsSection } from "./QualityExceptionsSection";
 import { TaskItemsSection } from "./TaskItemsSection";
 import { taskRuleIsStale, taskTypeLabel } from "./task";
 import { useTaskStream } from "./useTaskStream";
+import { TaskNextActions } from "./TaskNextActions";
 
 const RunAnalysisPanel = lazy(() =>
   import("./analysis/RunAnalysisPanel").then((module) => ({
@@ -162,6 +163,7 @@ export function TaskDetailPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const activeView = parseTaskView(searchParams.get("view"));
   const failedOnly = searchParams.get("items") === "failed";
+  const newFeedback = searchParams.get("feedback") === "new";
   const returnTo = readListReturn(location.state);
   const backHref = returnTo?.href ?? "/tasks";
   const backLabel = returnTo?.label ?? "全部任务";
@@ -261,6 +263,16 @@ export function TaskDetailPage() {
     if (next === "data") params.delete("view");
     else params.set("view", next);
     setSearchParams(params, { replace: true, state: location.state });
+  }
+
+  function openFeedback() {
+    const params = new URLSearchParams(searchParams);
+    params.set("view", "quality");
+    params.set("feedback", "new");
+    setSearchParams(params, { replace: true, state: location.state });
+    window.requestAnimationFrame(() => {
+      document.getElementById("feedback")?.scrollIntoView({ block: "start" });
+    });
   }
 
   function handleViewKey(event: KeyboardEvent<HTMLButtonElement>, current: TaskView) {
@@ -489,7 +501,12 @@ export function TaskDetailPage() {
 
   const qualityContent = (
     <>
-      <FeedbackPanel task={task} deliveryTaskId={site?.delivery_task_id ?? null} />
+      <FeedbackPanel
+        key={newFeedback ? "new" : "list"}
+        task={task}
+        deliveryTaskId={site?.delivery_task_id ?? null}
+        initialOpen={newFeedback}
+      />
       {isDiscovery ? (
         <section className="rounded-panel border border-line bg-surface px-4 py-4 sm:px-5">
           <p className="text-xs leading-5 text-ink-3">
@@ -870,6 +887,8 @@ export function TaskDetailPage() {
           。此页保留旧运行和证据，不影响历史回查。
         </div>
       ) : null}
+
+      <TaskNextActions task={task} onRecordIssue={openFeedback} />
 
       {notice ? (
         <div

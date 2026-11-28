@@ -272,6 +272,84 @@ it("shows the old and rerun rule versions and adopts the rerun result", async ()
   );
 });
 
+it("shows a failed rerun and offers retry or keeping the old delivery", async () => {
+  const rerunFeedback: FeedbackRecord = {
+    ...feedback,
+    feedback_id: "fb-failed",
+    status: "RERUN_PENDING",
+    repair_build_id: "build-2",
+    rerun_task_id: "web-rerun",
+  };
+  const rerunTask: TaskSummary = {
+    ...task,
+    task_id: "web-rerun",
+    plan_version: "2",
+    state: "FINISHED",
+    outcome: "PARTIAL",
+    stop_reason: "BUDGET_EXHAUSTED",
+    counts: { valid_products: 2, failed_products: 1 },
+    finished_at: "2026-11-24T11:10:00Z",
+  };
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if (path === "/api/tasks/web-1/feedback") {
+      return Response.json({ total: 1, items: [rerunFeedback] });
+    }
+    if (path === "/api/tasks/web-rerun") {
+      return Response.json(rerunTask);
+    }
+    if (path === "/api/feedback/fb-failed/rerun" && init?.method === "POST") {
+      return Response.json({
+        accepted: true,
+        created: true,
+        task: { ...rerunTask, task_id: "web-rerun-2" },
+        feedback: { ...rerunFeedback, rerun_task_id: "web-rerun-2" },
+      });
+    }
+    if (path === "/api/feedback/fb-failed/resolve" && init?.method === "POST") {
+      return Response.json({
+        feedback: {
+          ...rerunFeedback,
+          status: "WONTFIX",
+          resolution: "WONTFIX",
+        },
+      });
+    }
+    throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  renderPage("*", "/tasks/web-1", <FeedbackPanel task={task} />);
+
+  expect(await screen.findByText("复跑未通过")).toBeVisible();
+  expect(screen.getByText(/旧交付未被替换/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "重新创建复跑" }));
+
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          String(url).endsWith("/api/feedback/fb-failed/rerun") &&
+          init?.method === "POST",
+      ),
+    ).toBe(true),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "保留旧交付并关闭" }));
+
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          String(url).endsWith("/api/feedback/fb-failed/resolve") &&
+          init?.method === "POST" &&
+          String(init.body).includes("WONTFIX") &&
+          String(init.body).includes("保留旧交付"),
+      ),
+    ).toBe(true),
+  );
+});
+
 it("marks a rerun as already adopted when it is the batch delivery", async () => {
   const rerunFeedback: FeedbackRecord = {
     ...feedback,

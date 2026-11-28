@@ -542,6 +542,14 @@ class RuleRetireRequest(BaseModel):
     actor: str | None = Field(default=None, max_length=120)
 
 
+class RuleRestoreRequest(BaseModel):
+    request_id: str = Field(min_length=1, max_length=200)
+    expected_active_version: str | None = Field(default=None, max_length=120)
+    expected_active_sha256: str | None = Field(default=None, max_length=64)
+    reason: str | None = Field(default=None, max_length=2000)
+    actor: str | None = Field(default=None, max_length=120)
+
+
 class RuleCleanupRequest(BaseModel):
     request_id: str = Field(min_length=1, max_length=200)
     reason: str | None = Field(default=None, max_length=2000)
@@ -5344,6 +5352,53 @@ def create_app(
                 "feedback": _feedback_payload(feedback),
                 "feedbacks": _feedback_payloads(store, linked_feedbacks),
             }
+        if feedback.status == "RERUN_PENDING":
+            if not feedback.rerun_task_id:
+                raise _error(
+                    "INVALID_FEEDBACK_STATE",
+                    "rerun task is missing",
+                    409,
+                )
+            previous = store.get_task(feedback.rerun_task_id)
+            if previous is None:
+                raise _error(
+                    "RERUN_TASK_MISSING",
+                    "previous rerun task is missing",
+                    409,
+                )
+            if previous.state not in {"FINISHED", "CANCELLED"}:
+                raise _error(
+                    "RERUN_IN_PROGRESS",
+                    "previous rerun is still active",
+                    409,
+                    {"task_id": previous.task_id, "task_state": previous.state},
+                )
+            if previous.state == "FINISHED" and previous.outcome == "COMPLETED":
+                raise _error(
+                    "RERUN_READY_TO_ADOPT",
+                    "previous rerun completed; adopt it instead of retrying",
+                    409,
+                    {"task_id": previous.task_id},
+                )
+            retry_ids = [
+                item.feedback_id
+                for item in linked_feedbacks
+                if item.status == "RERUN_PENDING"
+                and item.rerun_task_id == feedback.rerun_task_id
+            ]
+            if feedback.feedback_id not in retry_ids:
+                retry_ids.insert(0, feedback.feedback_id)
+            if not store.reset_failed_rerun(retry_ids, feedback.rerun_task_id):
+                raise _error(
+                    "INVALID_FEEDBACK_STATE",
+                    "feedback is no longer waiting for this rerun",
+                    409,
+                )
+            linked_feedbacks = [
+                store.get_feedback(item.feedback_id) or item
+                for item in linked_feedbacks
+            ]
+            feedback = store.get_feedback(feedback_id) or feedback
         if feedback.status != "AWAITING_RERUN":
             raise _error(
                 "INVALID_FEEDBACK_STATE",
@@ -5860,6 +5915,53 @@ def create_app(
             raise rule_error(exc) from exc
         return {
             "retired": True,
+            "site": site_rule_payload(site_key).model_dump(),
+            "previous": {
+                "rule_version": activation.from_version,
+                "sha256": activation.from_sha256,
+            },
+        }
+
+    @app.post("/api/sites/{site_key}/rule/restore")
+    def restore_site_rule(
+        site_key: str, payload: RuleRestoreRequest
+    ) -> dict[str, Any]:
+        existing = store.get_activation_by_request(payload.request_id)
+        if existing is not None:
+            if (
+                existing.site_key != site_key
+                or existing.action != "restore"
+                or (
+                    payload.expected_active_version is not None
+                    and existing.to_version != payload.expected_active_version
+                )
+            ):
+                raise _error(
+                    "ACTIVATION_CONFLICT",
+                    "request ID belongs to another rule restore",
+                    409,
+                )
+            return {
+                "restored": True,
+                "site": site_rule_payload(site_key).model_dump(),
+                "previous": {
+                    "rule_version": existing.from_version,
+                    "sha256": existing.from_sha256,
+                },
+            }
+        try:
+            _site_rule, activation = store.restore_site_rule(
+                site_key=site_key,
+                request_id=payload.request_id,
+                expected_active_version=payload.expected_active_version,
+                expected_active_sha256=payload.expected_active_sha256,
+                reason=payload.reason,
+                actor=payload.actor or "local-user",
+            )
+        except RuleVersionError as exc:
+            raise rule_error(exc) from exc
+        return {
+            "restored": True,
             "site": site_rule_payload(site_key).model_dump(),
             "previous": {
                 "rule_version": activation.from_version,

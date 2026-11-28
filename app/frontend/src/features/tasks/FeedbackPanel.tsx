@@ -26,7 +26,7 @@ import {
   type FeedbackTriage,
   type TaskSummary,
 } from "../../lib/api";
-import { formatTime } from "../../lib/format";
+import { formatTime, outcomeLabel, stopReasonLabel } from "../../lib/format";
 import { cn } from "../../lib/cn";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -47,6 +47,7 @@ import {
 interface FeedbackPanelProps {
   task: TaskSummary;
   deliveryTaskId?: string | null;
+  initialOpen?: boolean;
 }
 
 function requestId(prefix: string): string {
@@ -99,8 +100,12 @@ function FeedbackCard({
     refetchInterval: (query) =>
       ["FINISHED", "CANCELLED"].includes(query.state.data?.state ?? "") ? false : 2500,
   });
+  const rerunTerminal = Boolean(
+    rerun.data && ["FINISHED", "CANCELLED"].includes(rerun.data.state),
+  );
   const rerunReady =
     rerun.data?.state === "FINISHED" && rerun.data.outcome === "COMPLETED";
+  const rerunFailed = rerunTerminal && !rerunReady;
   const rerunAdopted = Boolean(rerunId && deliveryTaskId === rerunId);
   const sourceFinished = formatTime(task.finished_at ?? feedback.created_at);
 
@@ -174,7 +179,7 @@ function FeedbackCard({
     }
   }
 
-  async function close(resolution: "RESOLVED" | "WONTFIX") {
+  async function close(resolution: "RESOLVED" | "WONTFIX", noteOverride?: string) {
     setActionBusy(resolution);
     setActionError("");
     setActionMessage("");
@@ -182,7 +187,9 @@ function FeedbackCard({
       await resolveFeedback(feedback.feedback_id, {
         request_id: requestId("fb-resolve"),
         resolution,
-        note: resolution === "RESOLVED" && rerunId ? "用户采用复跑结果" : undefined,
+        note:
+          noteOverride ??
+          (resolution === "RESOLVED" && rerunId ? "用户采用复跑结果" : undefined),
       });
       setActionMessage(
         resolution === "WONTFIX"
@@ -318,6 +325,10 @@ function FeedbackCard({
               <Badge tone="info" dot={false}>
                 待采用
               </Badge>
+            ) : rerunFailed ? (
+              <Badge tone="danger" dot={false}>
+                复跑未通过
+              </Badge>
             ) : (
               <Badge tone="neutral" dot={false}>
                 复跑中
@@ -354,6 +365,14 @@ function FeedbackCard({
               </dd>
             </div>
           </dl>
+          {rerunFailed && rerun.data ? (
+            <p className="mt-1.5 text-xs leading-5 text-danger">
+              结果：{outcomeLabel(rerun.data.outcome)} ·{" "}
+              {stopReasonLabel(rerun.data.stop_reason)} · 有效{" "}
+              {rerun.data.counts.valid_products ?? 0} 件、失败{" "}
+              {rerun.data.counts.failed_products ?? 0} 件。旧交付未被替换。
+            </p>
+          ) : null}
           <p className="mt-1.5 text-[11px] leading-5 text-ink-3">
             {rerunAdopted
               ? "这次复跑已是批次当前交付；其他关联反馈可继续逐条确认。"
@@ -361,7 +380,9 @@ function FeedbackCard({
                 ? "这条反馈已关闭；这次复跑不是当前批次交付。"
                 : rerunReady
                   ? "采用后批次导出和站点下载切换到这次复跑；旧运行仍保留为历史证据。"
-                  : "复跑使用当前生效规则；成功完成后才可逐条采用。"}
+                  : rerunFailed
+                    ? "可以重新创建复跑，或保留旧交付并关闭这条反馈；未采用的复跑也不会覆盖批次导出。"
+                    : "复跑使用当前生效规则；成功完成后才可逐条采用。"}
           </p>
         </div>
       ) : null}
@@ -426,14 +447,19 @@ function FeedbackCard({
               <span className="text-xs text-ink-3">等待激活候选规则</span>
             )
           ) : null}
-          {feedback.status === "AWAITING_RERUN" ? (
+          {feedback.status === "AWAITING_RERUN" ||
+          (feedback.status === "RERUN_PENDING" && rerunFailed) ? (
             <Button
               size="sm"
               variant="primary"
               onClick={() => void startRerun()}
               disabled={Boolean(actionBusy)}
             >
-              {actionBusy === "rerun" ? "创建中…" : "创建复跑任务"}
+              {actionBusy === "rerun"
+                ? "创建中…"
+                : rerunFailed
+                  ? "重新创建复跑"
+                  : "创建复跑任务"}
             </Button>
           ) : null}
           {rerunId ? (
@@ -449,9 +475,13 @@ function FeedbackCard({
                   },
                 }}
               >
-                {rerun.data?.state === "FINISHED" ? "查看复跑结果" : "查看复跑进度"}
+                {rerunFailed
+                  ? "查看未通过结果"
+                  : rerun.data?.state === "FINISHED"
+                    ? "查看复跑结果"
+                    : "查看复跑进度"}
               </Link>
-              {rerun.data?.state === "FINISHED" ? (
+              {rerun.data?.state === "FINISHED" && !rerunFailed ? (
                 <span className="text-xs text-ink-3">
                   {rerun.data.counts.valid_products} 件有效 ·{" "}
                   {rerun.data.counts.failed_products} 件失败
@@ -475,7 +505,15 @@ function FeedbackCard({
                   : "标记解决"}
             </Button>
           ) : null}
-          {!["RESOLVED", "WONTFIX"].includes(feedback.status) ? (
+          {rerunFailed ? (
+            <Button
+              size="sm"
+              onClick={() => void close("WONTFIX", "复跑未通过，保留旧交付")}
+              disabled={Boolean(actionBusy)}
+            >
+              {actionBusy === "WONTFIX" ? "提交中…" : "保留旧交付并关闭"}
+            </Button>
+          ) : !["RESOLVED", "WONTFIX"].includes(feedback.status) ? (
             <Button
               size="sm"
               onClick={() => void close("WONTFIX")}
@@ -851,11 +889,15 @@ function MergeRepairDialog({
   );
 }
 
-export function FeedbackPanel({ task, deliveryTaskId = null }: FeedbackPanelProps) {
+export function FeedbackPanel({
+  task,
+  deliveryTaskId = null,
+  initialOpen = false,
+}: FeedbackPanelProps) {
   const location = useLocation();
   const queryClient = useQueryClient();
   const feedbackId = useRef(requestId("fb-request"));
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initialOpen);
   const [category, setCategory] = useState<FeedbackCategory>("DESCRIPTION");
   const [samples, setSamples] = useState("");
   const [expectation, setExpectation] = useState("");
@@ -935,7 +977,10 @@ export function FeedbackPanel({ task, deliveryTaskId = null }: FeedbackPanelProp
   }
 
   return (
-    <section className="rounded-panel border border-line bg-surface">
+    <section
+      id="feedback"
+      className="scroll-mt-6 rounded-panel border border-line bg-surface"
+    >
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line px-5 py-4">
         <div>
           <h2 className="text-[17px] leading-6 font-semibold text-ink">结果验收</h2>

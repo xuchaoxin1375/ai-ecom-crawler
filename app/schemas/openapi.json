@@ -2227,6 +2227,69 @@
         "title": "RuleRejectRequest",
         "type": "object"
       },
+      "RuleRestoreRequest": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "expected_active_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Active Sha256"
+          },
+          "expected_active_version": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Active Version"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "request_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "title": "RuleRestoreRequest",
+        "type": "object"
+      },
       "RuleRetireRequest": {
         "properties": {
           "actor": {
@@ -3325,6 +3388,18 @@
               }
             ],
             "title": "Request Id"
+          },
+          "sample_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Url"
           }
         },
         "title": "WorkbenchStartRequest",
@@ -6418,6 +6493,57 @@
         "summary": "Activate Site Rule"
       }
     },
+    "/api/sites/{site_key}/rule/restore": {
+      "post": {
+        "operationId": "restore_site_rule_api_sites__site_key__rule_restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "site_key",
+            "required": true,
+            "schema": {
+              "title": "Site Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleRestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Restore Site Rule Api Sites  Site Key  Rule Restore Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Site Rule"
+      }
+    },
     "/api/sites/{site_key}/rule/retire": {
       "post": {
         "operationId": "retire_site_rule_api_sites__site_key__rule_retire_post",
@@ -7877,6 +8003,23 @@
               "default": false,
               "title": "Include Description",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_url",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Url"
             }
           }
         ],

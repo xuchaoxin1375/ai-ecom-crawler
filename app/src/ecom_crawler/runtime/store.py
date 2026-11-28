@@ -4448,6 +4448,120 @@ class TaskStore:
             raise RuleVersionError("site rule pointer disappeared after retirement")
         return updated, activation
 
+    def restore_site_rule(
+        self,
+        *,
+        site_key: str,
+        request_id: str,
+        expected_active_version: str | None = None,
+        expected_active_sha256: str | None = None,
+        reason: str | None = None,
+        actor: str = "local-user",
+    ) -> tuple[SiteRule, RuleActivation]:
+        """Re-enable a retired site pointer without changing its rule version."""
+        now = utc_now()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                existing_row = connection.execute(
+                    "SELECT * FROM rule_activations WHERE request_id = ?",
+                    (request_id,),
+                ).fetchone()
+                current_row = connection.execute(
+                    "SELECT * FROM site_rules WHERE site_key = ?", (site_key,)
+                ).fetchone()
+                if current_row is None:
+                    raise RuleVersionError(f"site has no active rule: {site_key}")
+                current = _site_rule_from_row(current_row)
+                if existing_row is not None:
+                    existing = _rule_activation_from_row(existing_row)
+                    if (
+                        existing.site_key != site_key
+                        or existing.action != "restore"
+                        or existing.to_version != current.rule_version
+                    ):
+                        raise RuleActivationConflictError(
+                            "restore request already exists with different targets"
+                        )
+                    connection.commit()
+                    return current, existing
+                if current.retired_at is None:
+                    raise RuleVersionError(
+                        f"site rule is not retired: {site_key}"
+                    )
+                if expected_active_version is not None and (
+                    current.rule_version != expected_active_version
+                ):
+                    raise RuleActivationConflictError(
+                        "expected active version does not match current pointer"
+                    )
+                if expected_active_sha256 is not None and (
+                    current.sha256 != expected_active_sha256
+                ):
+                    raise RuleActivationConflictError(
+                        "expected active hash does not match current pointer"
+                    )
+                connection.execute(
+                    "UPDATE site_rules SET retired_at = NULL, retired_by = NULL, "
+                    "updated_at = ? WHERE site_key = ?",
+                    (now, site_key),
+                )
+                connection.execute(
+                    "UPDATE rule_versions SET status = 'active' "
+                    "WHERE rule_id = ? AND rule_version = ? AND status = 'retired'",
+                    (current.rule_id, current.rule_version),
+                )
+                activation = RuleActivation(
+                    activation_id=f"act-{uuid.uuid4().hex[:12]}",
+                    request_id=request_id,
+                    site_key=site_key,
+                    rule_id=current.rule_id,
+                    action="restore",
+                    from_version=current.rule_version,
+                    from_sha256=current.sha256,
+                    to_version=current.rule_version,
+                    to_sha256=current.sha256,
+                    reason=reason,
+                    actor=actor,
+                    created_at=now,
+                )
+                connection.execute(
+                    """
+                    INSERT INTO rule_activations (
+                        activation_id, request_id, site_key, rule_id, action,
+                        from_version, from_sha256, to_version, to_sha256,
+                        reason, actor, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        activation.activation_id,
+                        activation.request_id,
+                        activation.site_key,
+                        activation.rule_id,
+                        activation.action,
+                        activation.from_version,
+                        activation.from_sha256,
+                        activation.to_version,
+                        activation.to_sha256,
+                        activation.reason,
+                        activation.actor,
+                        activation.created_at,
+                    ),
+                )
+                connection.commit()
+            except sqlite3.IntegrityError as exc:
+                connection.rollback()
+                raise RuleActivationConflictError(
+                    "restore request already exists"
+                ) from exc
+            except Exception:
+                connection.rollback()
+                raise
+        updated = self.get_site_rule(site_key)
+        if updated is None:
+            raise RuleVersionError("site rule pointer disappeared after restore")
+        return updated, activation
+
     def reject_rule_version(
         self,
         rule_id: str,
@@ -4816,6 +4930,26 @@ class TaskStore:
         if feedback is None:
             raise FeedbackNotFoundError(f"unknown feedback: {feedback_id}")
         return feedback
+
+    def reset_failed_rerun(
+        self, feedback_ids: list[str], rerun_task_id: str
+    ) -> list[str]:
+        """Move feedbacks back to AWAITING_RERUN after a terminal failed rerun."""
+        if not feedback_ids:
+            return []
+        placeholders = ",".join("?" for _ in feedback_ids)
+        now = utc_now()
+        with self._connect() as connection:
+            updated = connection.execute(
+                f"UPDATE quality_feedback SET status = 'AWAITING_RERUN', "
+                f"rerun_task_id = NULL, updated_at = ? "
+                f"WHERE feedback_id IN ({placeholders}) "
+                f"AND status = 'RERUN_PENDING' AND rerun_task_id = ?",
+                (now, *feedback_ids, rerun_task_id),
+            )
+            if updated.rowcount == 0:
+                return []
+        return list(feedback_ids)
 
     def adopt_feedback_result(
         self, feedback: QualityFeedback, *, note: str | None, actor: str

@@ -2693,8 +2693,36 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertEqual(not_adopted.status_code, 409, not_adopted.text)
             self.assertEqual(exported_task(), "task-existing")
 
+            retry = client.post(
+                f"/api/feedback/{feedback_id}/rerun",
+                json={
+                    "request_id": "rerun-retry-1",
+                    "limits": {"max_products": 3, "max_urls": 5, "max_seconds": 60},
+                },
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(retry.status_code, 202, retry.text)
+            retry_task_id = retry.json()["task"]["task_id"]
+            self.assertNotEqual(retry_task_id, rerun_task_id)
+            for rerun_feedback_id in (feedback_id, second_feedback_id):
+                rerun_feedback = client.get(
+                    f"/api/feedback/{rerun_feedback_id}"
+                ).json()
+                self.assertEqual(rerun_feedback["status"], "RERUN_PENDING")
+                self.assertEqual(rerun_feedback["rerun_task_id"], retry_task_id)
+            self.assertEqual(exported_task(), "task-existing")
+
+            self.store.update_task(retry_task_id, state="RUNNING")
+            busy = client.post(
+                f"/api/feedback/{feedback_id}/rerun",
+                json={"request_id": "rerun-retry-2"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(busy.status_code, 409, busy.text)
+            self.assertEqual(busy.json()["error"]["code"], "RERUN_IN_PROGRESS")
+
             self.store.update_task(
-                rerun_task_id,
+                retry_task_id,
                 state="FINISHED",
                 outcome="COMPLETED",
                 stop_reason="NATURAL_END",
@@ -2711,7 +2739,7 @@ class BuildWorkflowTests(unittest.TestCase):
             )
             self.assertEqual(resolved.status_code, 200, resolved.text)
             self.assertEqual(resolved.json()["feedback"]["status"], "RESOLVED")
-            self.assertEqual(exported_task(), rerun_task_id)
+            self.assertEqual(exported_task(), retry_task_id)
             self.assertEqual(self.store.get_task("task-existing").state, "FINISHED")
 
             rolled_back = client.post(

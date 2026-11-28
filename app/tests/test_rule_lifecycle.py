@@ -237,6 +237,46 @@ class RuleLifecycleApiTests(unittest.TestCase):
         restarted = self.client.post(f"/api/workbench/tasks/{node_id}/start")
         self.assertEqual(restarted.status_code, 202, restarted.text)
 
+    def test_restore_retired_site_rule_without_another_version(self) -> None:
+        node_id = self.create_workbench_def(BASE_VERSION)
+        retired = self.client.post(
+            "/api/sites/familidoo.fr/rule/retire",
+            json={"request_id": "retire-single-1"},
+        )
+        self.assertEqual(retired.status_code, 200, retired.text)
+
+        restored = self.client.post(
+            "/api/sites/familidoo.fr/rule/restore",
+            json={
+                "request_id": "restore-single-1",
+                "expected_active_version": BASE_VERSION,
+            },
+        )
+        self.assertEqual(restored.status_code, 200, restored.text)
+        self.assertTrue(restored.json()["restored"])
+        self.assertIsNone(restored.json()["site"]["retired_at"])
+        version = self.store.get_rule_version(self.rule_id, BASE_VERSION)
+        self.assertIsNotNone(version)
+        self.assertEqual(version.status, "active")
+        activation = self.store.get_activation_by_request("restore-single-1")
+        self.assertIsNotNone(activation)
+        self.assertEqual(activation.action, "restore")
+
+        replay = self.client.post(
+            "/api/sites/familidoo.fr/rule/restore",
+            json={"request_id": "restore-single-1"},
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        again = self.client.post(
+            "/api/sites/familidoo.fr/rule/restore",
+            json={"request_id": "restore-single-2"},
+        )
+        self.assertEqual(again.status_code, 409, again.text)
+        self.assertEqual(again.json()["error"]["code"], "RULE_CONFLICT")
+
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+
     def test_cleanup_preview_and_purge_unreferenced_version(self) -> None:
         path, digest = self.add_version("2026.11.21-3", status="rejected")
         preview = self.client.get(

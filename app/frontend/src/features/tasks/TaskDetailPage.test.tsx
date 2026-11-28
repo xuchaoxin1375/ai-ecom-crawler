@@ -559,6 +559,31 @@ describe("task detail recovery", () => {
       expect(screen.getByText(/可用入口 https:\/\/fixture\.test\/en\//)).toBeVisible();
       expect(screen.getByText(/来源 html_lang/)).toBeVisible();
       expect(screen.queryByText(/HTTP mismatch/)).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", {
+          name: "页面语言与目标不一致，采集已停止",
+        }),
+      ).toBeVisible();
+      expect(screen.getByRole("link", { name: "打开建议入口" })).toHaveAttribute(
+        "href",
+        "https://fixture.test/en/",
+      );
+      expect(screen.getByRole("button", { name: /记录语言或分组问题/ })).toBeVisible();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("opens the feedback form from the next-step deep link", async () => {
+    const failed: TaskSummary = {
+      ...finishedTask,
+      outcome: "FAILED",
+      stop_reason: "ACCESS_DENIED",
+    };
+    const { unmount } = openTaskPage(failed, "/tasks/web-1?view=quality&feedback=new");
+    try {
+      expect(await screen.findByLabelText("期望结果")).toBeVisible();
+      expect(screen.getByRole("button", { name: "提交反馈" })).toBeVisible();
     } finally {
       unmount();
     }

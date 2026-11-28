@@ -145,6 +145,57 @@ it("retires the active site rule after confirmation", async () => {
   expect(body.expected_active_sha256).toBe("sha-active");
 });
 
+it("restores a retired site rule without requiring another version", async () => {
+  const onChanged = vi.fn();
+  const retiredRule = siteRule({
+    retired_at: "2026-11-28T00:00:00Z",
+    retired_by: "local-user",
+  });
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if (path === `/api/sites/${SITE_KEY}/rule`) {
+      return Response.json(retiredRule);
+    }
+    if (path === `/api/rules/${RULE_ID}/versions/2026.11.21-1`) {
+      return Response.json(version("2026.11.21-1", "retired"));
+    }
+    if (path === `/api/sites/${SITE_KEY}/rule/restore` && init?.method === "POST") {
+      return Response.json({
+        restored: true,
+        site: siteRule(),
+        previous: { rule_version: "2026.11.21-1", sha256: "sha-active" },
+      });
+    }
+    throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  renderPage(
+    "*",
+    "/",
+    <RuleCandidateCard
+      siteKey={SITE_KEY}
+      ruleId={RULE_ID}
+      ruleVersion="2026.11.21-1"
+      onChanged={onChanged}
+    />,
+  );
+
+  expect(await screen.findByText("已停用")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "回滚到上一版本" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "恢复站点规则" }));
+  fireEvent.click(screen.getByRole("button", { name: "恢复规则" }));
+
+  await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  const post = fetchMock.mock.calls.find(
+    ([url, init]) =>
+      String(url) === `/api/sites/${SITE_KEY}/rule/restore` && init?.method === "POST",
+  );
+  const body = JSON.parse(String(post?.[1]?.body));
+  expect(body.expected_active_version).toBe("2026.11.21-1");
+  expect(body.expected_active_sha256).toBe("sha-active");
+});
+
 it("cleans up an unreferenced rejected version", async () => {
   const onChanged = vi.fn();
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {

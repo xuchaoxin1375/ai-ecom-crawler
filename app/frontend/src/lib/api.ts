@@ -2712,6 +2712,26 @@ export function retireSiteRule(
   );
 }
 
+export function restoreSiteRule(
+  siteKey: string,
+  body: {
+    request_id: string;
+    expected_active_version?: string | null;
+    expected_active_sha256?: string | null;
+    reason?: string | null;
+  },
+): Promise<{
+  restored: boolean;
+  site: SiteRuleResponse;
+  previous: { rule_version: string | null; sha256: string | null };
+}> {
+  return sendJson(
+    `/api/sites/${encodeURIComponent(siteKey)}/rule/restore`,
+    "POST",
+    body,
+  );
+}
+
 export function getRuleVersionCleanup(
   ruleId: string,
   ruleVersion: string,

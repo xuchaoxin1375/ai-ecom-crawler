@@ -14,6 +14,7 @@ import {
   getRuleVersion,
   getSiteRule,
   rejectRuleVersion,
+  restoreSiteRule,
   retireSiteRule,
   rollbackSiteRule,
   type RuleChangeSummary,
@@ -44,7 +45,7 @@ interface RuleCandidateCardProps {
   onChanged?: () => void;
 }
 
-type PendingAction = "activate" | "reject" | "rollback" | "retire";
+type PendingAction = "activate" | "reject" | "rollback" | "retire" | "restore";
 
 function requestId(prefix: string): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
@@ -123,7 +124,8 @@ export function RuleCandidateCard({
     Boolean(ruleId);
   const canReject =
     Boolean(candidate) && !isActive && !disabled && !busy && Boolean(ruleId);
-  const canRollback = (isActive || isPointerRetired) && !disabled && !busy;
+  const canRestore = isPointerRetired && !disabled && !busy;
+  const canRollback = isActive && !disabled && !busy;
   const canRetire = isActive && !disabled && !busy;
   const canCleanup =
     !cleaned &&
@@ -166,6 +168,14 @@ export function RuleCandidateCard({
           reason: "从构建详情停用站点规则",
         });
         setNotice("站点规则已停用；新任务和采集会被阻止，已有任务和结果保留。");
+      } else if (action === "restore") {
+        await restoreSiteRule(siteKey, {
+          request_id: requestId("rule-restore"),
+          expected_active_version: active?.rule_version ?? null,
+          expected_active_sha256: active?.sha256 ?? null,
+          reason: "从构建详情恢复站点规则",
+        });
+        setNotice("站点规则已恢复；新任务和采集可以继续使用这个版本。");
       } else {
         await rollbackSiteRule(siteKey, {
           request_id: requestId("rule-rollback"),
@@ -245,7 +255,7 @@ export function RuleCandidateCard({
             {canActivate ? (
               <Button
                 size="sm"
-                variant="primary"
+                variant={isPointerRetired ? "secondary" : "primary"}
                 onClick={() => {
                   setError("");
                   setPending("activate");
@@ -253,6 +263,19 @@ export function RuleCandidateCard({
               >
                 <ShieldCheck size={13} aria-hidden="true" />
                 激活规则
+              </Button>
+            ) : null}
+            {canRestore ? (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  setError("");
+                  setPending("restore");
+                }}
+              >
+                <ShieldCheck size={13} aria-hidden="true" />
+                恢复站点规则
               </Button>
             ) : null}
             {canRollback ? (
@@ -330,7 +353,7 @@ export function RuleCandidateCard({
           ) : null}
           {isPointerRetired ? (
             <p className="text-xs leading-5 text-ink-2">
-              站点规则已停用；新任务和采集会被阻止。活跃任务继续使用锁定规则，可回滚到上一版本或激活候选恢复。
+              站点规则已停用；新任务和采集会被阻止。活跃任务继续使用锁定规则。可直接恢复当前版本，或激活候选版本。
             </p>
           ) : null}
           {isActive ? (
@@ -374,7 +397,9 @@ export function RuleCandidateCard({
               ? "放弃候选规则？"
               : pending === "retire"
                 ? "停用站点规则？"
-                : "回滚站点规则？"
+                : pending === "restore"
+                  ? "恢复站点规则？"
+                  : "回滚站点规则？"
         }
         description={
           pending === "activate"
@@ -383,7 +408,9 @@ export function RuleCandidateCard({
               ? `候选 ${ruleVersion} 会被标记为放弃，不会成为生效版本。`
               : pending === "retire"
                 ? `站点将停止使用 ${active?.rule_version || ruleVersion} 创建新任务和采集。`
-                : `站点将从 ${active?.rule_version || "当前版本"} 回到上一生效版本。`
+                : pending === "restore"
+                  ? `站点将重新启用 ${active?.rule_version || ruleVersion}，后续任务和采集可以继续使用。`
+                  : `站点将从 ${active?.rule_version || "当前版本"} 回到上一生效版本。`
         }
         consequence={
           pending === "activate"
@@ -391,8 +418,10 @@ export function RuleCandidateCard({
             : pending === "reject"
               ? "当前生效版本不变；候选文件和历史构建保留，反馈会按放弃结果处理。"
               : pending === "retire"
-                ? "活跃任务会继续按锁定规则完成；活跃构建需先取消或结束。规则版本、构建历史和已有结果都会保留，激活候选或回滚可恢复。"
-                : "回滚只改站点指针；当前版本、候选版本、旧任务和旧结果都会保留。"
+                ? "活跃任务会继续按锁定规则完成；活跃构建需先取消或结束。规则版本、构建历史和已有结果都会保留，可恢复当前版本或激活候选。"
+                : pending === "restore"
+                  ? "恢复只解除站点停用指针并清除停用标记；规则版本、任务历史和已有结果不变。"
+                  : "回滚只改站点指针；当前版本、候选版本、旧任务和旧结果都会保留。"
         }
         confirmLabel={
           pending === "activate"
@@ -401,7 +430,9 @@ export function RuleCandidateCard({
               ? "放弃候选"
               : pending === "retire"
                 ? "停用规则"
-                : "确认回滚"
+                : pending === "restore"
+                  ? "恢复规则"
+                  : "确认回滚"
         }
         tone={pending === "reject" || pending === "retire" ? "danger" : "warning"}
         busy={Boolean(busy)}

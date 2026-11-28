@@ -382,11 +382,14 @@ export function WorkbenchPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const continueTaskId = searchParams.get("continue");
+  const requestedTaskId = searchParams.get("task");
   const { toast, showToast, dismissToast } = useToast();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [ruleDrawerNode, setRuleDrawerNode] = useState<WorkbenchNode | null>(null);
-  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(continueTaskId);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(
+    continueTaskId ?? requestedTaskId,
+  );
   const [groupDialogOpen, setGroupDialogOpen] = useState(false);
   const [taskDialogOpen, setTaskDialogOpen] = useState(false);
   const [importBatchDialogOpen, setImportBatchDialogOpen] = useState(false);
