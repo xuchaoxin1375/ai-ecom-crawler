@@ -89,6 +89,35 @@ class PresetExtractionTests(unittest.TestCase):
         self.assertEqual(hit.value, "https://example.test/media/a.jpg")
         self.assertEqual(hit.source, "preset_image_srcset")
 
+    def test_img_srcset_is_used_when_gallery_has_no_src(self) -> None:
+        hit = extract_field(
+            _page(
+                '<div class="product-gallery">'
+                '<img srcset="/media/a.jpg 1x, /media/b.jpg 2x"></div>'
+            ),
+            "primary_image_url",
+            {"fallbacks": [{"preset": "product_image"}]},
+            {"site": {"name": "Fixture", "locale": "en-GB"}},
+        )
+        assert hit is not None
+        self.assertEqual(hit.value, "https://example.test/media/a.jpg")
+        self.assertEqual(hit.source, "preset_image_img_srcset")
+
+    def test_lazy_data_srcset_wins_over_gallery_src(self) -> None:
+        hit = extract_field(
+            _page(
+                '<picture><source data-srcset="/media/big.jpg 1200w"></picture>'
+                '<div class="product-gallery"><img src="/media/small.jpg"></div>'
+            ),
+            "primary_image_url",
+            {"fallbacks": [{"preset": "product_image"}]},
+            {"site": {"name": "Fixture", "locale": "en-GB"}},
+        )
+        assert hit is not None
+        self.assertEqual(hit.value, "https://example.test/media/big.jpg")
+        self.assertEqual(hit.source, "preset_image_source_data_srcset")
+
+
 
 class PresetValidationTests(unittest.TestCase):
     @staticmethod

@@ -8,7 +8,7 @@ import unicodedata
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 from lxml import etree
 from lxml import html as lxml_html
@@ -18,6 +18,7 @@ from .normalize import (
     clean_description,
     clean_name,
     clean_text,
+    first_srcset_url,
     inner_html,
     is_placeholder_option,
     normalize_currency,
@@ -91,6 +92,19 @@ class HtmlPage:
             self.tree = lxml_html.document_fromstring("<html></html>", parser=parser)
         self._json_ld_product: dict[str, Any] | None | bool = False
         self._json_ld_group: dict[str, Any] | None | bool = False
+        self.base_url = self._document_base_url()
+
+    def _document_base_url(self) -> str:
+        """Effective base for relative URL resolution, honouring ``<base href>``."""
+        element = self.first("base[href]")
+        href = clean_text(element.get("href")) if element is not None else ""
+        if not href:
+            return self.url
+        candidate = urljoin(self.url, href)
+        parsed = urlparse(candidate)
+        if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+            return self.url
+        return candidate
 
     def css(self, selector: str) -> list[etree._Element]:
         try:
@@ -311,7 +325,7 @@ def _run_extractor(
     if extractor_type == "canonical":
         element = page.first('link[rel~="canonical"]')
         href = element.get("href") if element is not None else ""
-        value = urljoin(page.url, clean_text(href)) if href else page.url
+        value = urljoin(page.base_url, clean_text(href)) if href else page.url
         return FieldHit(value, label)
     if extractor_type == "constant":
         return FieldHit(fallback["value"], label)
@@ -401,8 +415,12 @@ def _extract_css_attr(
     value = clean_text(element.get(fallback["attr"]))
     if not value:
         return None
-    if fallback.get("absolute") or fallback["attr"] in {"href", "src"}:
-        value = urljoin(page.url, value)
+    if fallback["attr"] in {"srcset", "data-srcset"}:
+        value = first_srcset_url(value)
+        if not value:
+            return None
+    if fallback.get("absolute") or fallback["attr"] in {"href", "src", "srcset", "data-srcset"}:
+        value = urljoin(page.base_url, value)
     return FieldHit(value, label, {"machine": True})
 
 
@@ -749,7 +767,7 @@ def extract_product(page: HtmlPage, plan: dict[str, Any]) -> ExtractedProduct:
     values["price.currency"] = normalize_currency(values.get("price.currency"))
 
     image = clean_text(values.get("primary_image_url"))
-    values["primary_image_url"] = urljoin(page.url, image) if image else ""
+    values["primary_image_url"] = urljoin(page.base_url, image) if image else ""
 
     description_raw = values.get("description_html") or ""
     description = clean_description(str(description_raw)) if description_raw else ""
@@ -781,7 +799,7 @@ def extract_product(page: HtmlPage, plan: dict[str, Any]) -> ExtractedProduct:
         site_names=_site_names(page, plan),
     )
     source_url = clean_text(values.get("source_url")) or page.url
-    values["source_url"] = urljoin(page.url, source_url)
+    values["source_url"] = urljoin(page.base_url, source_url)
     values["category"] = clean_text(values.get("category"))
     values["brand"] = clean_text(values.get("brand"))
     values["options"] = clean_text(values.get("options"))

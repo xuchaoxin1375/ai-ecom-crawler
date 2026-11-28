@@ -112,6 +112,18 @@ def clean_text(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value)).strip()
 
 
+def first_srcset_url(value: Any) -> str:
+    """Return the first URL from a ``srcset``-style candidate list.
+
+    The function intentionally keeps the first candidate instead of ranking
+    descriptors; the surrounding fallback list is the place to express quality
+    preferences.
+    """
+    text = clean_text(value)
+    match = re.match(r"([^\s,]+)", text)
+    return match.group(1) if match else ""
+
+
 def strip_site_suffix(value: str, site_names: list[str] | tuple[str, ...]) -> str:
     """Remove a leading or trailing shop name from a title-like value."""
     result = clean_text(value)

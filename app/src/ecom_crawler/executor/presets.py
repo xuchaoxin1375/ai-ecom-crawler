@@ -35,23 +35,16 @@ def _image_candidate(label: str, **spec: Any) -> dict[str, Any]:
     return candidate
 
 
-def _srcset_candidate() -> dict[str, Any]:
-    candidate = _image_candidate(
-        "srcset",
+def _srcset_candidate(
+    label: str, selector: str, *, attr: str = "srcset"
+) -> dict[str, Any]:
+    return _image_candidate(
+        label,
         type="css_attr",
-        selector="picture source[srcset]",
-        attr="srcset",
+        selector=selector,
+        attr=attr,
         absolute=True,
     )
-    candidate["transforms"] = [
-        {
-            "op": "regex_replace",
-            "pattern": r"^\s*([^\s,]+).*$",
-            "replacement": r"\1",
-        },
-        *candidate["transforms"],
-    ]
-    return candidate
 
 
 PRODUCT_IMAGE_FALLBACKS = (
@@ -140,7 +133,9 @@ PRODUCT_IMAGE_FALLBACKS = (
         attr="data-lazy-src",
         absolute=True,
     ),
-    _srcset_candidate(),
+    _srcset_candidate("data_srcset", "img[data-srcset]", attr="data-srcset"),
+    _srcset_candidate("source_data_srcset", "source[data-srcset]", attr="data-srcset"),
+    _srcset_candidate("srcset", "picture source[srcset]"),
     _image_candidate(
         "gallery_woo",
         type="css_attr",
@@ -183,6 +178,7 @@ PRODUCT_IMAGE_FALLBACKS = (
         attr="src",
         absolute=True,
     ),
+    _srcset_candidate("img_srcset", "img[srcset]"),
 )
 
 FALLBACK_PRESETS: dict[str, dict[str, Any]] = {

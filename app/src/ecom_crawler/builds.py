@@ -2321,8 +2321,9 @@ from scratch. The previous rule is available at
   `replace_literals`, `reject_if`, `accept_if`, ...). Do not write arbitrary
   code or apply transforms to prices or `options`.
 - For image repairs, try `- preset: product_image` before enumerating common
-  meta and gallery selectors; add the site's reliable image container only
-  when the preset misses it.
+  meta, `srcset` and gallery selectors; add the site's reliable image container
+  only when the preset misses it. Relative image URLs are resolved against the
+  page URL or `<base href>`, so do not try to join them manually.
 - Bump `rule_version` to a new unique value that is not in the existing managed
   versions list; the host rejects a collision.
 - Write `../out/evidence/build-notes.md` with what changed and the sample URLs
@@ -2755,11 +2756,11 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   `price.currency` or `options`. Prefer `reject_if` over silently deleting a
   value, and do not add marketing text with prefix/suffix.
 - For `primary_image_url`, start with `- preset: product_image` instead of
-  copying JSON-LD, Open Graph, Twitter, `image_src`, `itemprop`, lazy-load and
-  common gallery fallbacks manually. Add a site-specific gallery before the
-  preset when it is more reliable, or append it after the preset. Presets stop
-  at the first accepted candidate and filter obvious logos, icons, placeholders
-  and SVGs.
+  copying JSON-LD, Open Graph, Twitter, `image_src`, `itemprop`, lazy-load,
+  `srcset` and common gallery fallbacks manually. Add a site-specific gallery
+  before the preset when it is more reliable, or append it after the preset.
+  Presets stop at the first accepted candidate and filter obvious logos, icons,
+  placeholders and SVGs. Relative image URLs are resolved automatically.
 - `normalize.price`: `tax_basis: "exclusive_or_inclusive"`, `choose:
   "smaller_public_pair"`, `positive_only: true`.
 - `normalize.options`: `exclude_quantity: true`, `strip_price_delta: true`;
