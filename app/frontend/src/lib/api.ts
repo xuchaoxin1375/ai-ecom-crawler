@@ -725,6 +725,12 @@ export interface WorkbenchRunLimits {
   delay_ms: number | null;
 }
 
+export interface WorkbenchRateDefaults {
+  concurrency: number;
+  per_domain_rps: number;
+  delay_ms: number;
+}
+
 export interface WorkbenchRunConfig {
   task_id: string;
   task_type: string;
@@ -749,6 +755,7 @@ export interface WorkbenchRunConfig {
     max_sitemaps?: number;
   } | null;
   site_rate_policy: Record<string, number> | null;
+  rate_defaults?: WorkbenchRateDefaults;
   can_continue: boolean;
   continue_hint: string | null;
   reset_discovery: boolean;

@@ -95,3 +95,4 @@ flowchart TD
 - `StealthySession` 的浏览器进程由 Scrapling 启动，运行期只注册 profile，不注册浏览器 PID；worker 被强杀时可能残留浏览器进程，当前依赖会话关闭和 profile sweep 兜底，尚不等同于 Patchright 的进程注册。
 - Cloudflare 策略、出口信誉和 Scrapling 版本都会影响通过率；一次通过不代表长期稳定，后续复验要记录出口、客户端、时间和请求数。
 - 站点 sitemap 是 21 个子图的索引；规则必须用 `sitemap_patterns` 和足够的 `max_sitemaps` 选中商品子图，不能把前 3 个非商品子图当全量。
+- 2026-11-28 起运行默认不再按规则 `max_sitemaps` 截断索引子图；仍必须用 `sitemap_patterns` 选中商品子图，发现总量由 `max_navigation`、URL 数和时长约束。

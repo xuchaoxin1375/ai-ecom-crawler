@@ -1159,7 +1159,9 @@ class TaskRunner:
             ]
             added = 0
             skipped = 0
-            for location in children[: self._max_sitemaps]:
+            limit = self._max_sitemaps
+            selected = children if limit is None else children[:limit]
+            for location in selected:
                 if not self._is_allowed_url(location):
                     skipped += 1
                     continue
@@ -1172,7 +1174,9 @@ class TaskRunner:
                     added += 1
                 else:
                     skipped += 1
-            if any(self._is_new_navigation(url) for url in children[self._max_sitemaps :]):
+            if limit is not None and any(
+                self._is_new_navigation(url) for url in children[limit:]
+            ):
                 self._note_discovery_limit("sitemap index reached max_sitemaps")
             return "DONE", {
                 "sitemap_type": "index",
@@ -2079,19 +2083,8 @@ class TaskRunner:
             ),
         )
         raw_sitemaps = self.task.limits.get("max_sitemaps")
-        if raw_sitemaps is not None:
-            self._max_sitemaps = max(1, int(raw_sitemaps))
-            return
-        sitemap_limits = [
-            int(source.get("max_sitemaps", discovery_limits.get("max_sitemaps", 50)))
-            for source in self.rule.sources
-            if source.get("type") == "sitemap"
-        ]
-        self._max_sitemaps = max(
-            1,
-            min(sitemap_limits)
-            if sitemap_limits
-            else int(discovery_limits.get("max_sitemaps", 50)),
+        self._max_sitemaps = (
+            max(1, int(raw_sitemaps)) if raw_sitemaps is not None else None
         )
 
     def _refresh_task_limits(self, current: Task) -> None:

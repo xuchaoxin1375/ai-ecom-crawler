@@ -124,7 +124,7 @@ from ..runtime.models import (
     WorkItem,
     utc_now,
 )
-from ..runtime.rule import RuleError, load_rule
+from ..runtime.rule import RuleError, RulePackage, load_rule
 from ..runtime.store import (
     BatchFolderConflictError,
     BatchFolderError,
@@ -1782,14 +1782,21 @@ def _workbench_run_can_continue(
     }
 
 
+def _workbench_run_rule(task: Task) -> RulePackage | None:
+    if not task.rule_path:
+        return None
+    try:
+        return load_rule(task.rule_path)
+    except (OSError, RuleError):
+        return None
+
+
 def _workbench_run_rule_limits(
     task: Task,
+    rule: RulePackage | None = None,
 ) -> dict[str, int]:
-    if not task.rule_path:
-        return {}
-    try:
-        rule = load_rule(task.rule_path)
-    except (OSError, RuleError):
+    rule = rule if rule is not None else _workbench_run_rule(task)
+    if rule is None:
         return {}
     discovery_limits = rule.discovery.get("limits", {}) or {}
     sitemap_limits = [
@@ -1810,7 +1817,11 @@ def _workbench_run_rule_limits(
 
 
 def _workbench_run_config_payload(
-    store: TaskStore, root: Path, task: Task
+    store: TaskStore,
+    root: Path,
+    task: Task,
+    *,
+    default_per_domain_rps: float = 1.0,
 ) -> dict[str, Any]:
     result = _load_result(root, task.task_id)
     counts = _counts(store, task, result)
@@ -1823,7 +1834,8 @@ def _workbench_run_config_payload(
     else:
         product_concurrency = raw_concurrency
     rate_policy = dict(task.input.get("rate_policy") or {})
-    rule_limits = _workbench_run_rule_limits(task)
+    rule = _workbench_run_rule(task)
+    rule_limits = _workbench_run_rule_limits(task, rule)
     raw_max_navigation = raw_limits.get("max_navigation")
     raw_max_sitemaps = raw_limits.get("max_sitemaps")
     raw_delay = raw_limits.get("fetch_delay_ms")
@@ -1840,9 +1852,7 @@ def _workbench_run_config_payload(
             else rule_limits.get("max_navigation")
         ),
         "max_sitemaps": (
-            int(raw_max_sitemaps)
-            if raw_max_sitemaps is not None
-            else rule_limits.get("max_sitemaps")
+            int(raw_max_sitemaps) if raw_max_sitemaps is not None else None
         ),
         "concurrency": (
             int(product_concurrency)
@@ -1864,6 +1874,14 @@ def _workbench_run_config_payload(
     node = store.get_workbench_node(run.node_id) if run else None
     site_policy = load_policies(store).get(
         normalize_domain(task.domain_key or task.site_key or ""), {}
+    )
+    default_rate = effective_policy(
+        {
+            **default_rate_overrides(load_collection_policy(store)),
+            **site_policy,
+        },
+        default_rps=default_per_domain_rps,
+        rule_fetch=dict(rule.fetch) if rule is not None else None,
     )
     can_continue = _workbench_run_can_continue(store, task, result)
     return {
@@ -1894,6 +1912,11 @@ def _workbench_run_config_payload(
         ),
         "rule_limits": rule_limits,
         "site_rate_policy": site_policy or None,
+        "rate_defaults": {
+            "concurrency": int(default_rate["concurrency"]),
+            "per_domain_rps": round(float(default_rate["per_domain_rps"]), 3),
+            "delay_ms": int(default_rate["delay_ms"]),
+        },
         **can_continue,
     }
 
@@ -6923,7 +6946,12 @@ def create_app(
         task = store.get_task(task_id)
         if task is None:
             raise _error("NOT_FOUND", f"unknown task: {task_id}", 404)
-        return _workbench_run_config_payload(store, root, task)
+        return _workbench_run_config_payload(
+            store,
+            root,
+            task,
+            default_per_domain_rps=per_domain_rps,
+        )
 
     @app.patch("/api/workbench/runs/{task_id}/config")
     def update_workbench_run_config(
@@ -7391,7 +7419,6 @@ def create_app(
                 retry_backoff_ms=rate_policy.get("backoff_ms"),
                 rate_policy=rate_policy,
                 max_navigation=definition_limits.get("max_navigation"),
-                max_sitemaps=definition_limits.get("max_sitemaps"),
             )
         except (RuleError, ContractError) as exc:
             raise _error("INVALID_RULE", str(exc), 400) from exc

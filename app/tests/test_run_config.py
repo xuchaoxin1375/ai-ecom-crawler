@@ -153,6 +153,50 @@ class RunConfigApiTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def test_rate_defaults_exclude_definition_overrides(self) -> None:
+        self.store.set_setting(
+            "collection_policy",
+            json.dumps(
+                {
+                    "default_per_domain_rps": 2.5,
+                    "default_concurrency": 3,
+                }
+            ),
+        )
+        self.store.set_setting(
+            "site_rate_policies",
+            json.dumps(
+                {
+                    "fixture.example": {
+                        "per_domain_rps": 4,
+                        "concurrency": 2,
+                        "delay_ms": 250,
+                    }
+                }
+            ),
+        )
+        _, node_id = self.create_task_node(
+            limits={
+                "max_urls": 10,
+                "max_products": 3,
+                "max_seconds": 60,
+                "max_attempts": 1,
+                "concurrency": 6,
+                "per_domain_rps": 6,
+                "delay_ms": 600,
+            }
+        )
+        task_id = self.start_task(node_id)
+
+        body = self.client.get(f"/api/workbench/runs/{task_id}/config").json()
+        self.assertEqual(
+            body["rate_defaults"],
+            {"concurrency": 2, "per_domain_rps": 4.0, "delay_ms": 250},
+        )
+        self.assertEqual(body["limits"]["concurrency"], 6)
+        self.assertEqual(body["limits"]["per_domain_rps"], 6)
+        self.assertEqual(body["limits"]["delay_ms"], 600)
+
     def test_config_and_continue_resets_discovery_and_keeps_results(self) -> None:
         _, node_id = self.create_task_node()
         task_id = self.start_task(node_id)
@@ -168,6 +212,11 @@ class RunConfigApiTests(unittest.TestCase):
         body = config.json()
         self.assertEqual(body["stop_detail"], "sitemap index reached max_sitemaps")
         self.assertEqual(body["collection_mode"], "formal")
+        self.assertIsNone(body["limits"]["max_sitemaps"])
+        self.assertEqual(
+            body["rate_defaults"],
+            {"concurrency": 1, "per_domain_rps": 1.0, "delay_ms": 0},
+        )
         self.assertTrue(body["can_continue"])
         self.assertTrue(body["reset_discovery"])
         self.assertEqual(body["pending_products"], 2)
@@ -423,6 +472,24 @@ class RunnerBudgetTests(unittest.TestCase):
         )
         self.assertEqual(runner._max_navigation, 20)
         self.assertEqual(runner._max_sitemaps, 100)
+
+    def test_rule_sitemap_caps_are_not_a_default_limit(self) -> None:
+        runner = TaskRunner.__new__(TaskRunner)
+        runner.task = Task(
+            task_id="unlimited-sitemaps",
+            plan_id="fixture-local",
+            plan_version="2026.11.21-1",
+            task_type="product",
+            limits={"max_navigation": 10},
+        )
+        runner.rule = SimpleNamespace(
+            discovery={"limits": {"max_navigation": 100, "max_sitemaps": 4}},
+            sources=[{"type": "sitemap", "max_sitemaps": 3}],
+        )
+        runner._event = lambda *args, **kwargs: None
+        runner._refresh_discovery_caps()
+        self.assertEqual(runner._max_navigation, 10)
+        self.assertIsNone(runner._max_sitemaps)
 
     def test_time_budget_counts_across_restarts(self) -> None:
         runner = self.make_runner()

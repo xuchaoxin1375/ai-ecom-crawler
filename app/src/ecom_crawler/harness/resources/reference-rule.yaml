@@ -48,7 +48,6 @@ discovery:
   #     product_link_selector: "a.product-link"
   #   - type: sitemap
   #     urls: ["https://example.com/sitemap.xml"]
-  #     max_sitemaps: 3
 
 fetch:
   default_engine: "static"

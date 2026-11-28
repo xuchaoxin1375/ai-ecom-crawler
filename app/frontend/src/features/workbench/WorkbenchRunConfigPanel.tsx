@@ -26,7 +26,6 @@ interface RunConfigFormState {
   maxUrls: string;
   maxAttempts: string;
   maxNavigation: string;
-  maxSitemaps: string;
   concurrency: string;
   perDomainRps: string;
   delayMs: string;
@@ -49,7 +48,6 @@ function formFromConfig(config: WorkbenchRunConfig): RunConfigFormState {
     maxUrls: optionalText(config.limits.max_urls),
     maxAttempts: String(config.limits.max_attempts ?? 2),
     maxNavigation: optionalText(config.limits.max_navigation),
-    maxSitemaps: optionalText(config.limits.max_sitemaps),
     concurrency: optionalText(config.limits.concurrency),
     perDomainRps: optionalText(config.limits.per_domain_rps),
     delayMs: optionalText(config.limits.delay_ms),
@@ -86,6 +84,13 @@ function readRequired(
     return `${label}必须是 ${min} 到 ${max} 之间的数字`;
   }
   return number;
+}
+
+function numberTextEquals(value: string, target: number): boolean {
+  const text = value.trim();
+  if (!text) return false;
+  const number = Number(text);
+  return Number.isFinite(number) && number === target;
 }
 
 export function WorkbenchRunConfigPanel({
@@ -189,6 +194,12 @@ function RunConfigForm({
   const editable = EDITABLE_STATES.has(config.state);
   const canSaveDefinition = Boolean(config.definition);
   const canSave = (editable || canSaveDefinition) && !readOnly;
+  const rateDefaults = config.rate_defaults ?? null;
+  const speedAtDefaults = rateDefaults
+    ? numberTextEquals(form.concurrency, rateDefaults.concurrency) &&
+      numberTextEquals(form.perDomainRps, rateDefaults.per_domain_rps) &&
+      numberTextEquals(form.delayMs, rateDefaults.delay_ms)
+    : true;
 
   const counts = config.counts ?? {};
   const pendingProducts = Number(counts.pending_products ?? 0);
@@ -231,6 +242,15 @@ function RunConfigForm({
     setForm((current) => ({ ...current, ...patch }));
     setLocalError("");
     setNotice("");
+  }
+
+  function resetSpeedDefaults() {
+    if (!rateDefaults) return;
+    patchForm({
+      concurrency: String(rateDefaults.concurrency),
+      perDomainRps: String(rateDefaults.per_domain_rps),
+      delayMs: String(rateDefaults.delay_ms),
+    });
   }
 
   function buildChanges(action: "save" | "continue"): {
@@ -295,7 +315,6 @@ function RunConfigForm({
       10,
     );
     optional("maxNavigation", "max_navigation", "最大导航数", 1, 10000);
-    optional("maxSitemaps", "max_sitemaps", "最大 sitemap 数", 1, 1000);
     required("concurrency", rate, "concurrency", "并发", 1, 8);
     required("perDomainRps", rate, "per_domain_rps", "每域 RPS", 0.1, 10);
     required("delayMs", rate, "delay_ms", "请求间隔", 0, 10000);
@@ -553,7 +572,32 @@ function RunConfigForm({
 
           <fieldset className="rounded-panel border border-line bg-surface-muted p-3">
             <legend className="px-1 text-xs font-medium text-ink-3">速度与发现</legend>
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-5">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+              {rateDefaults ? (
+                <p className="text-[10.5px] leading-4 text-ink-3">
+                  默认：并发 {rateDefaults.concurrency} · 每域 RPS{" "}
+                  {rateDefaults.per_domain_rps} · 间隔 {rateDefaults.delay_ms} ms
+                </p>
+              ) : (
+                <p className="text-[10.5px] leading-4 text-ink-3">
+                  速度默认值来自系统采集策略、站点速率策略和规则。
+                </p>
+              )}
+              {rateDefaults ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-1.5 text-[10.5px]"
+                  onClick={resetSpeedDefaults}
+                  disabled={readOnly || speedAtDefaults}
+                  title="填入系统采集策略、站点速率策略和规则解析出的默认值，保存后生效"
+                >
+                  <RotateCcw size={11} aria-hidden="true" />
+                  恢复默认
+                </Button>
+              ) : null}
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
               <label className="text-[11px] text-ink-3" htmlFor="run-concurrency">
                 并发
                 <Input
@@ -594,35 +638,33 @@ function RunConfigForm({
                   onChange={(event) => patchForm({ delayMs: event.target.value })}
                 />
               </label>
-              <label className="text-[11px] text-ink-3" htmlFor="run-max-navigation">
-                最大导航数
-                <Input
-                  id="run-max-navigation"
-                  className="mt-1 h-8"
-                  type="number"
-                  min="1"
-                  value={form.maxNavigation}
-                  disabled={readOnly}
-                  onChange={(event) => patchForm({ maxNavigation: event.target.value })}
-                />
-              </label>
-              <label className="text-[11px] text-ink-3" htmlFor="run-max-sitemaps">
-                最大 sitemap 数
-                <Input
-                  id="run-max-sitemaps"
-                  className="mt-1 h-8"
-                  type="number"
-                  min="1"
-                  value={form.maxSitemaps}
-                  disabled={readOnly}
-                  onChange={(event) => patchForm({ maxSitemaps: event.target.value })}
-                />
-              </label>
             </div>
             <p className="mt-2 text-[10.5px] leading-4 text-ink-3">
-              并发、RPS
-              和请求间隔需暂停并继续后生效；发现上限对已结束的入口不会自动重跑。
+              并发、RPS 和请求间隔需暂停并继续后生效；恢复默认只填回表单，保存后生效。
             </p>
+            <div className="mt-3 border-t border-line pt-2.5">
+              <p className="text-[10.5px] font-medium text-ink-3">发现</p>
+              <div className="mt-1.5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                <label className="text-[11px] text-ink-3" htmlFor="run-max-navigation">
+                  最大导航数
+                  <Input
+                    id="run-max-navigation"
+                    className="mt-1 h-8"
+                    type="number"
+                    min="1"
+                    value={form.maxNavigation}
+                    disabled={readOnly}
+                    onChange={(event) =>
+                      patchForm({ maxNavigation: event.target.value })
+                    }
+                  />
+                </label>
+              </div>
+              <p className="mt-2 text-[10.5px] leading-4 text-ink-3">
+                sitemap 子图不再单独计数，发现总量只受最大导航数、URL
+                数和时长约束；已结束的入口不会自动重跑。
+              </p>
+            </div>
           </fieldset>
         </div>
 

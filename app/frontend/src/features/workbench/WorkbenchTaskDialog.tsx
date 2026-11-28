@@ -1,5 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { FilePlus2, Pencil, X } from "lucide-react";
+import { FilePlus2, Pencil, RotateCcw, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import type {
   RuleCatalogEntry,
@@ -125,9 +125,6 @@ export function WorkbenchTaskDialog({
   const [maxNavigation, setMaxNavigation] = useState(
     optionalNumberText(definition?.limits?.max_navigation),
   );
-  const [maxSitemaps, setMaxSitemaps] = useState(
-    optionalNumberText(definition?.limits?.max_sitemaps),
-  );
   const [concurrency, setConcurrency] = useState(
     concurrencyText(definition?.limits?.concurrency),
   );
@@ -190,6 +187,14 @@ export function WorkbenchTaskDialog({
     setter(value);
   }
 
+  function resetSpeedDefaults() {
+    setConcurrency("");
+    setPerDomainRps("");
+    setDelayMs("");
+    setLimitsTouched(true);
+    setLocalError("");
+  }
+
   function submit() {
     const url = inputUrl.trim();
     if (!editing && !url) {
@@ -220,7 +225,6 @@ export function WorkbenchTaskDialog({
       ["最大秒数", maxSeconds, !formal, 1, 86400],
       ["最大尝试", maxAttempts, true, 1, 10],
       ["最大导航", maxNavigation, false, 1, 10000],
-      ["最大 sitemap", maxSitemaps, false, 1, 1000],
       ["并发", concurrency, false, 1, 8],
       ["每域 RPS", perDomainRps, false, 0.1, 10],
       ["请求间隔", delayMs, false, 0, 10000],
@@ -255,8 +259,8 @@ export function WorkbenchTaskDialog({
       max_seconds: parsed["最大秒数"],
       max_attempts: parsed["最大尝试"] as number,
       max_navigation: parsed["最大导航"],
-      max_sitemaps: parsed["最大 sitemap"],
     };
+    delete limits.max_sitemaps;
     delete limits.fetch_delay_ms;
     if (parsed["并发"] === null) delete limits.concurrency;
     else limits.concurrency = parsed["并发"];
@@ -650,13 +654,29 @@ export function WorkbenchTaskDialog({
               <legend className="px-1 text-xs font-medium text-ink-3">
                 速度与发现
               </legend>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <p className="text-[11px] leading-4 text-ink-3">
+                  速度留空表示沿用系统采集策略、站点速率策略或规则默认。
+                </p>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-1.5 text-[10.5px]"
+                  onClick={resetSpeedDefaults}
+                  disabled={
+                    !concurrency.trim() && !perDomainRps.trim() && !delayMs.trim()
+                  }
+                  title="清空并发、每域 RPS 和请求间隔，沿用系统解析出的默认值"
+                >
+                  <RotateCcw size={11} aria-hidden="true" />
+                  恢复默认
+                </Button>
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {[
                   ["并发", concurrency, setConcurrency, "1", "8"],
                   ["每域 RPS", perDomainRps, setPerDomainRps, "0.1", "10"],
                   ["请求间隔 ms", delayMs, setDelayMs, "0", "10000"],
-                  ["最大导航", maxNavigation, setMaxNavigation, "1", "10000"],
-                  ["最大 sitemap", maxSitemaps, setMaxSitemaps, "1", "1000"],
                 ].map(([label, value, setter, min, max]) => (
                   <label key={label as string} className="text-xs text-ink-3">
                     {label as string}
@@ -677,9 +697,32 @@ export function WorkbenchTaskDialog({
                   </label>
                 ))}
               </div>
+              <div className="mt-3 border-t border-line pt-2.5">
+                <p className="text-[11px] font-medium text-ink-3">发现</p>
+                <div className="mt-1.5 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  <label
+                    className="text-xs text-ink-3"
+                    htmlFor="workbench-task-max-navigation"
+                  >
+                    最大导航
+                    <Input
+                      id="workbench-task-max-navigation"
+                      className="mt-1"
+                      type="number"
+                      min="1"
+                      max="10000"
+                      placeholder="沿用"
+                      value={maxNavigation}
+                      onChange={(event) =>
+                        updateLimit(setMaxNavigation, event.target.value)
+                      }
+                    />
+                  </label>
+                </div>
+              </div>
               <p className="mt-2 text-[11px] leading-5 text-ink-3">
-                留空表示沿用站点速率策略或规则声明；并发、RPS
-                和请求间隔在运行中修改需暂停并继续才生效。
+                sitemap 子图不再单独计数，发现总量只受最大导航数、URL
+                数和时长约束；速度字段在运行中修改需暂停并继续才生效。
               </p>
             </fieldset>
 

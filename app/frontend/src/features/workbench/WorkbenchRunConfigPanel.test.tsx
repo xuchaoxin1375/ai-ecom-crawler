@@ -33,7 +33,7 @@ const config: WorkbenchRunConfig = {
     max_seconds: 3600,
     max_attempts: 2,
     max_navigation: 100,
-    max_sitemaps: 4,
+    max_sitemaps: null,
     concurrency: 1,
     per_domain_rps: null,
     delay_ms: 0,
@@ -46,6 +46,7 @@ const config: WorkbenchRunConfig = {
   },
   rule_limits: { max_navigation: 100, max_sitemaps: 4 },
   site_rate_policy: { concurrency: 4, per_domain_rps: 4 },
+  rate_defaults: { concurrency: 3, per_domain_rps: 2.5, delay_ms: 250 },
   can_continue: true,
   continue_hint: "剩余 4364 个待采商品；续采会保留已采 632 条结果。",
   reset_discovery: false,
@@ -97,9 +98,10 @@ describe("WorkbenchRunConfigPanel", () => {
     fireEvent.change(screen.getByLabelText("最大时长（秒）"), {
       target: { value: "14400" },
     });
-    fireEvent.change(screen.getByLabelText("最大 sitemap 数"), {
-      target: { value: "100" },
+    fireEvent.change(screen.getByLabelText("最大导航数"), {
+      target: { value: "50" },
     });
+    expect(screen.queryByLabelText("最大 sitemap 数")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "保存并继续采集" }));
 
     await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
@@ -107,11 +109,44 @@ describe("WorkbenchRunConfigPanel", () => {
       action: "continue",
       sync_definition: true,
       reset_discovery: false,
-      limits: { max_seconds: 14400, max_sitemaps: 100 },
+      limits: { max_seconds: 14400, max_navigation: 50 },
     });
     expect(
       await screen.findByText(/续采已排入队列，保留此前已采结果/),
     ).toBeInTheDocument();
+  });
+
+  it("resets speed controls to the server-resolved defaults", async () => {
+    let patched: Record<string, unknown> | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (String(url).includes("/api/workbench/runs/web-1/config")) {
+          if (init?.method === "PATCH") {
+            patched = JSON.parse(String(init.body)) as Record<string, unknown>;
+            return Response.json(savedResult);
+          }
+          return Response.json(config);
+        }
+        return Response.json({});
+      }),
+    );
+    const onSaved = vi.fn();
+    renderWithQuery(
+      <WorkbenchRunConfigPanel taskId="web-1" readOnly={false} onSaved={onSaved} />,
+    );
+
+    expect(await screen.findByLabelText("并发")).toHaveValue(1);
+    fireEvent.click(screen.getByRole("button", { name: "恢复默认" }));
+    expect(screen.getByLabelText("并发")).toHaveValue(3);
+    expect(screen.getByLabelText("每域 RPS")).toHaveValue(2.5);
+    expect(screen.getByLabelText("请求间隔（毫秒）")).toHaveValue(250);
+    fireEvent.click(screen.getByRole("button", { name: "保存并继续采集" }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    expect(patched).toMatchObject({
+      rate: { concurrency: 3, per_domain_rps: 2.5, delay_ms: 250 },
+    });
   });
 
   it("defaults formal runs to unlimited and clears existing budgets", async () => {

@@ -2531,8 +2531,8 @@ candidate; the host validates and installs it.
             "Replace `<resilient-browser-fetch>` with the installed skill directory. "
             "Pass the same proxy and reuse `work/stealth-profile` for the next "
             "sample. If the sitemap is an index, select product children with "
-            "`sitemap_patterns` (for example `/sitemaps/products/`) and raise "
-            "`max_sitemaps` enough to cover them; the host handles `.xml.gz`. If the "
+            "`sitemap_patterns` (for example `/sitemaps/products/`); the host "
+            "handles `.xml.gz`. If the "
             "stealth sample returns the real product title and price, "
             "set `fetch.default_engine: stealth`, `fetch.timeout_ms: 240000`, "
             "`fetch.browser.challenge_wait_ms: 180000` and a stable "
@@ -2553,7 +2553,6 @@ candidate; the host validates and installs it.
             "      product_link_selector: 'a[href*=\"/product/\"]'\n"
             "    - type: sitemap\n"
             "      urls: [<product-sitemap-url>]\n"
-            "      max_sitemaps: 3\n"
             "```\n"
         )
         robots_note = str(task.extra.get("robots_note") or "robots.txt not probed")
@@ -2651,7 +2650,6 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
       - type: sitemap
         urls:
           - https://www.example.com/sitemap.xml
-        max_sitemaps: 3
     product_url_patterns:
       - ^/products/
   ```
