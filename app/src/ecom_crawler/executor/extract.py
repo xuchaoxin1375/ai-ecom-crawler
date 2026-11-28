@@ -26,6 +26,7 @@ from .normalize import (
     strip_site_suffix,
     text_to_html,
 )
+from .transforms import apply_transforms
 
 JSON_LD_TYPE_XPATH = (
     '//script[translate(@type, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", '
@@ -243,9 +244,24 @@ def extract_field(
     spec: dict[str, Any],
     plan: dict[str, Any],
 ) -> FieldHit | None:
+    field_transforms = spec.get("transforms") or []
     for fallback in spec["fallbacks"]:
         hit = _run_extractor(page, field_name, fallback, plan)
-        if hit is not None and _has_value(hit.value):
+        if hit is None:
+            continue
+        transforms = [*(fallback.get("transforms") or []), *field_transforms]
+        if transforms:
+            result = apply_transforms(
+                hit.value,
+                transforms,
+                path=f"extract.fields.{field_name}.transforms",
+            )
+            if result is None:
+                continue
+            extra = dict(hit.extra)
+            extra["transforms"] = list(result.applied)
+            hit = FieldHit(result.value, hit.source, extra)
+        if _has_value(hit.value):
             return hit
     return None
 

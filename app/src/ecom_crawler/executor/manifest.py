@@ -10,6 +10,7 @@ from typing import Any
 import yaml
 
 from .errors import PlanError
+from .transforms import validate_field_transforms
 
 SCHEMA_VERSIONS = {"1.0"}
 SUPPORTED_KINDS = {"declarative"}
@@ -235,6 +236,11 @@ def _validate_field_spec(field_name: str, spec: Any) -> None:
     fallbacks = _require_list(spec.get("fallbacks"), f"extract.fields.{field_name}.fallbacks")
     if not fallbacks:
         raise PlanError(f"extract.fields.{field_name}.fallbacks must not be empty")
+    validate_field_transforms(
+        field_name,
+        spec.get("transforms"),
+        f"extract.fields.{field_name}.transforms",
+    )
     for index, fallback in enumerate(fallbacks):
         _validate_fallback(field_name, index, fallback)
     audit = spec.get("audit")
@@ -321,6 +327,11 @@ def _validate_fallback(field_name: str, index: int, fallback: Any) -> None:
     status = fallback.get("description_status")
     if status is not None and status not in DESCRIPTION_STATUSES:
         raise PlanError(f"unsupported description_status={status!r} at {path}")
+    validate_field_transforms(
+        field_name,
+        fallback.get("transforms"),
+        f"{path}.transforms",
+    )
 
 
 def _validate_compose_parts(value: Any, parent_path: str) -> None:

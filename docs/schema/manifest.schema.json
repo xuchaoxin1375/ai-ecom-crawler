@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "采集方案 manifest v1.0～v1.3",
+  "title": "采集方案 manifest v1.0～v1.4",
   "description": "校验运行时规则包（rule_*）与对外方案包（plan_*）两种投影。两种投影共享 site/scope/discovery/fetch/extract 语义；跨字段约束仍由执行器校验。",
   "oneOf": [
     {
@@ -11,6 +11,52 @@
     }
   ],
   "$defs": {
+    "transforms": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "required": ["op"],
+        "properties": {
+          "op": {
+            "enum": [
+              "trim",
+              "collapse_whitespace",
+              "regex_replace",
+              "replace_literals",
+              "strip_prefix",
+              "strip_suffix",
+              "prefix",
+              "suffix",
+              "reject_if",
+              "accept_if"
+            ]
+          },
+          "pattern": {"type": "string", "minLength": 1, "maxLength": 500},
+          "replacement": {"type": "string", "maxLength": 500},
+          "ignore_case": {"type": "boolean"},
+          "value": {"type": "string", "minLength": 1},
+          "values": {
+            "oneOf": [
+              {"type": "string", "minLength": 1},
+              {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 20,
+                "items": {"type": "string", "minLength": 1}
+              },
+              {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 50,
+                "additionalProperties": {"type": "string"}
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
     "site": {
       "type": "object",
       "required": [
@@ -632,6 +678,9 @@
         "required": {
           "type": "boolean"
         },
+        "transforms": {
+          "$ref": "#/$defs/transforms"
+        },
         "fallbacks": {
           "type": "array",
           "minItems": 1,
@@ -652,6 +701,9 @@
                   "canonical",
                   "constant"
                 ]
+              },
+              "transforms": {
+                "$ref": "#/$defs/transforms"
               }
             }
           }
@@ -706,7 +758,7 @@
       ],
       "properties": {
         "schema_version": {
-          "enum": ["1.0", "1.1", "1.2", "1.3"]
+          "enum": ["1.0", "1.1", "1.2", "1.3", "1.4"]
         },
         "rule_id": {
           "type": "string",
@@ -1059,7 +1111,7 @@
           },
           "then": {
             "properties": {
-              "schema_version": {"enum": ["1.2", "1.3"]},
+              "schema_version": {"enum": ["1.2", "1.3", "1.4"]},
               "fetch": {
                 "if": {
                   "required": ["per_url_type"],
@@ -1091,7 +1143,7 @@
           "then": {
             "properties": {
               "schema_version": {
-                "const": "1.3"
+                "enum": ["1.3", "1.4"]
               },
               "capabilities": {
                 "required": ["product"],

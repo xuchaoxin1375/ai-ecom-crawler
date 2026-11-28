@@ -2316,6 +2316,10 @@ from scratch. The previous rule is available at
   hidden options; also drop a group when it contains only placeholders.
   `normalize.options.exclude_placeholders` defaults to true; use
   `placeholder_values`/`placeholder_texts` only for site-specific wording.
+- For site-specific text cleanup, use `schema_version: "1.4"` and field or
+  fallback `transforms` (`regex_replace`, `strip_prefix/suffix`,
+  `replace_literals`, `reject_if`, `accept_if`, ...). Do not write arbitrary
+  code or apply transforms to prices or `options`.
 - Bump `rule_version` to a new unique value that is not in the existing managed
   versions list; the host rejects a collision.
 - Write `../out/evidence/build-notes.md` with what changed and the sample URLs
@@ -2626,7 +2630,7 @@ Sitemap URLs from robots.txt:
 A generic reference rule is at `../input/reference-rule.yaml`; adapt it, do not
 copy its site or selectors blindly.
 
-## Rule contract (schema_version 1.1, 1.2 or 1.3)
+## Rule contract (schema_version 1.1, 1.2, 1.3 or 1.4)
 
 Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
 `site`, `scope`, `capabilities`, `discovery`, `fetch`, `extract`, `normalize`,
@@ -2658,7 +2662,7 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
       - ^/products/
   ```
 
-- `product_source` (optional, Shopify only, requires `schema_version: "1.3"`):
+- `product_source` (optional, Shopify only, requires `schema_version: "1.3"` or `"1.4"`):
   for a whole-shop catalog, prefer the public `/products.json` when a sample
   confirms the market, price, and fields. Keep `discovery` as the fallback.
   An explicit category or filtered entry uses discovery scoped to that entry.
@@ -2705,8 +2709,9 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   ```
 
   Use `schema_version: "1.1"` by default, `"1.2"`
-  only for `load_more`/`infinite_scroll`, and `"1.3"` when `product_source` is
-  present.
+  only for `load_more`/`infinite_scroll`, `"1.3"` when `product_source` is
+  present, and `"1.4"` when field-level `transforms` are used. A 1.4 rule may
+  also contain 1.2/1.3 features.
 - `extract.fields` must cover `name`, `price.amount`, `price.currency`,
   `primary_image_url`, `source_url`; add `description_html`, `category`,
   `brand`, `options` when available. Every field needs an ordered `fallbacks`
@@ -2738,6 +2743,14 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   `placeholder_values`/`placeholder_texts` only for site-specific wording.
   Add an `options` check to the sample review when the page shows variant
   selects.
+- Site-specific text cleanup belongs in `transforms` (schema 1.4), not in a
+  new selector, a global normalizer change, or arbitrary code. Supported ops:
+  `trim`, `collapse_whitespace`, `regex_replace`, `replace_literals`,
+  `strip_prefix`, `strip_suffix`, `prefix`, `suffix`, `reject_if`, `accept_if`.
+  Apply them only to `name`, `brand`, `category`, `description_html`,
+  `primary_image_url` or `source_url`; never to `price.amount`,
+  `price.currency` or `options`. Prefer `reject_if` over silently deleting a
+  value, and do not add marketing text with prefix/suffix.
 - `normalize.price`: `tax_basis: "exclusive_or_inclusive"`, `choose:
   "smaller_public_pair"`, `positive_only: true`.
 - `normalize.options`: `exclude_quantity: true`, `strip_price_delta: true`;
