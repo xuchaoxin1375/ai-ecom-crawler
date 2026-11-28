@@ -329,6 +329,12 @@ def _validate_fallback(field_name: str, index: int, fallback: Any) -> None:
     for key in required_keys:
         if fallback.get(key) in (None, ""):
             raise PlanError(f"{path}.{key} is required for {extractor_type}")
+    if "json_ld" in fallback and extractor_type != "option_groups":
+        raise PlanError(f"{path}.json_ld is only supported for option_groups")
+    if extractor_type == "option_groups":
+        json_ld = fallback.get("json_ld", False)
+        if not isinstance(json_ld, bool):
+            raise PlanError(f"{path}.json_ld must be a boolean")
     if extractor_type == "compose":
         _validate_compose_parts(fallback.get("parts"), path)
         exclude = fallback.get("exclude_selectors", [])

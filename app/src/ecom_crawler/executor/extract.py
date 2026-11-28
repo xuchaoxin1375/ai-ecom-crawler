@@ -230,6 +230,42 @@ def _json_text(value: Any) -> str:
     return ""
 
 
+def _json_ld_option_values(page: HtmlPage, group_name: str) -> list[str]:
+    """Collect one option group's values from ProductGroup variants."""
+    group = page.json_ld_group()
+    if group is None:
+        return []
+    variants = group.get("hasVariant")
+    if not isinstance(variants, list):
+        return []
+    key = clean_text(group_name).casefold()
+    values: list[str] = []
+    seen: set[str] = set()
+    for variant in variants:
+        if not isinstance(variant, dict):
+            continue
+        if key in {"size", "sizes"}:
+            value = _json_text(variant.get("size"))
+        else:
+            value = ""
+            properties = variant.get("additionalProperty")
+            if isinstance(properties, dict):
+                properties = [properties]
+            if isinstance(properties, list):
+                for prop in properties:
+                    if not isinstance(prop, dict):
+                        continue
+                    if clean_text(prop.get("name")).casefold() != key:
+                        continue
+                    value = _json_text(prop.get("value"))
+                    if value:
+                        break
+        if value and value.casefold() not in seen:
+            seen.add(value.casefold())
+            values.append(value)
+    return values
+
+
 def _json_numbers(values: list[Any], locale: str) -> list[float]:
     numbers: list[float] = []
     for value in values:
@@ -698,6 +734,12 @@ def _extract_option_groups(
                 ):
                     continue
                 if value:
+                    values.append(value)
+        if fallback.get("json_ld"):
+            seen_values = {value.casefold() for value in values}
+            for value in _json_ld_option_values(page, name):
+                if value.casefold() not in seen_values:
+                    seen_values.add(value.casefold())
                     values.append(value)
         if name and values:
             groups.append((name, values))

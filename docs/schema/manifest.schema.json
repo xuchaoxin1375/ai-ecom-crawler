@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "采集方案 manifest v1.0～v1.4",
+  "title": "采集方案 manifest v1.0～v1.5",
   "description": "校验运行时规则包（rule_*）与对外方案包（plan_*）两种投影。两种投影共享 site/scope/discovery/fetch/extract 语义；跨字段约束仍由执行器校验。",
   "oneOf": [
     {
@@ -707,6 +707,9 @@
               },
               "preset": {
                 "enum": ["product_image"]
+              },
+              "json_ld": {
+                "type": "boolean"
               }
             }
           }
@@ -761,7 +764,7 @@
       ],
       "properties": {
         "schema_version": {
-          "enum": ["1.0", "1.1", "1.2", "1.3", "1.4"]
+          "enum": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5"]
         },
         "rule_id": {
           "type": "string",
@@ -1114,7 +1117,7 @@
           },
           "then": {
             "properties": {
-              "schema_version": {"enum": ["1.2", "1.3", "1.4"]},
+              "schema_version": {"enum": ["1.2", "1.3", "1.4", "1.5"]},
               "fetch": {
                 "if": {
                   "required": ["per_url_type"],
@@ -1146,7 +1149,7 @@
           "then": {
             "properties": {
               "schema_version": {
-                "enum": ["1.3", "1.4"]
+                "enum": ["1.3", "1.4", "1.5"]
               },
               "capabilities": {
                 "required": ["product"],

@@ -2316,7 +2316,7 @@ from scratch. The previous rule is available at
   hidden options; also drop a group when it contains only placeholders.
   `normalize.options.exclude_placeholders` defaults to true; use
   `placeholder_values`/`placeholder_texts` only for site-specific wording.
-- For site-specific text cleanup, use `schema_version: "1.4"` and field or
+- For site-specific text cleanup, use `schema_version: "1.4"` or `"1.5"` and field or
   fallback `transforms` (`regex_replace`, `strip_prefix/suffix`,
   `replace_literals`, `reject_if`, `accept_if`, ...). Do not write arbitrary
   code or apply transforms to prices or `options`.
@@ -2634,7 +2634,7 @@ Sitemap URLs from robots.txt:
 A generic reference rule is at `../input/reference-rule.yaml`; adapt it, do not
 copy its site or selectors blindly.
 
-## Rule contract (schema_version 1.1, 1.2, 1.3 or 1.4)
+## Rule contract (schema_version 1.1, 1.2, 1.3, 1.4 or 1.5)
 
 Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
 `site`, `scope`, `capabilities`, `discovery`, `fetch`, `extract`, `normalize`,
@@ -2666,7 +2666,7 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
       - ^/products/
   ```
 
-- `product_source` (optional, Shopify only, requires `schema_version: "1.3"` or `"1.4"`):
+- `product_source` (optional, Shopify only, requires `schema_version: "1.3"`, `"1.4"` or `"1.5"`):
   for a whole-shop catalog, prefer the public `/products.json` when a sample
   confirms the market, price, and fields. Keep `discovery` as the fallback.
   An explicit category or filtered entry uses discovery scoped to that entry.
@@ -2714,8 +2714,9 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
 
   Use `schema_version: "1.1"` by default, `"1.2"`
   only for `load_more`/`infinite_scroll`, `"1.3"` when `product_source` is
-  present, and `"1.4"` when field-level `transforms` are used. A 1.4 rule may
-  also contain 1.2/1.3 features.
+  present, `"1.4"` when field-level `transforms` or `product_image` presets are
+  used, and `"1.5"` when `option_groups.json_ld` is used. A later rule may also
+  contain earlier features.
 - `extract.fields` must cover `name`, `price.amount`, `price.currency`,
   `primary_image_url`, `source_url`; add `description_html`, `category`,
   `brand`, `options` when available. Every field needs an ordered `fallbacks`
@@ -2726,6 +2727,12 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   `canonical`, `constant`. There is no `url` or `meta` fallback type.
   `source_url` may use `canonical`; when it is absent, the runtime uses the
   page URL.
+- For `options`, use `option_groups` with `json_ld: true` when the page has a
+  `ProductGroup` with `hasVariant` and the static `#options` omits dependent
+  groups. DOM labels and order define the groups; each variant's
+  `additionalProperty` and `size` fill the values; static options are kept and
+  merged. Requires `schema_version: "1.5"`. It reads JSON-LD only and does not
+  trigger AJAX or a browser.
 - Product descriptions are often split across a narrative block and a
   specification list/table. Do not accept a short microdata summary as the
   complete description when the page also shows specs. Use a `compose` fallback

@@ -15,7 +15,7 @@ from ecom_crawler.executor.manifest import validate_plan
 
 from .models import TASK_TYPES, utc_now
 
-SCHEMA_VERSIONS = {"1.0", "1.1", "1.2", "1.3", "1.4"}
+SCHEMA_VERSIONS = {"1.0", "1.1", "1.2", "1.3", "1.4", "1.5"}
 RULE_STATUSES = {"candidate", "verified", "deprecated"}
 SUPPORTED_KINDS = {"declarative", "hybrid"}
 SUPPORTED_DISCOVERY = {"entry_links"}
@@ -323,6 +323,26 @@ def _uses_14_features(extract: Any) -> bool:
     return False
 
 
+def _uses_15_features(extract: Any) -> bool:
+    if not isinstance(extract, dict):
+        return False
+    fields = extract.get("fields")
+    if not isinstance(fields, dict):
+        return False
+    for spec in fields.values():
+        if not isinstance(spec, dict):
+            continue
+        fallbacks = spec.get("fallbacks")
+        if isinstance(fallbacks, list) and any(
+            isinstance(fallback, dict)
+            and fallback.get("type") == "option_groups"
+            and fallback.get("json_ld") is True
+            for fallback in fallbacks
+        ):
+            return True
+    return False
+
+
 def _validate_common(data: dict[str, Any]) -> None:
     unknown = set(data) - REQUIRED_TOP_LEVEL - OPTIONAL_TOP_LEVEL
     if unknown:
@@ -333,8 +353,13 @@ def _validate_common(data: dict[str, Any]) -> None:
 
     if data["schema_version"] not in SCHEMA_VERSIONS:
         raise RuleError(f"unsupported schema_version: {data['schema_version']!r}")
-    if _uses_14_features(data.get("extract")) and data["schema_version"] != "1.4":
-        raise RuleError("extract transforms/presets require schema_version 1.4")
+    if _uses_14_features(data.get("extract")) and data["schema_version"] not in {
+        "1.4",
+        "1.5",
+    }:
+        raise RuleError("extract transforms/presets require schema_version 1.4 or 1.5")
+    if _uses_15_features(data.get("extract")) and data["schema_version"] != "1.5":
+        raise RuleError("option_groups.json_ld requires schema_version 1.5")
     rule_id = _require_string(data["rule_id"], "rule_id")
     if not RULE_ID_RE.fullmatch(rule_id):
         raise RuleError("rule_id must be lowercase letters, digits and hyphens")
@@ -465,9 +490,9 @@ def _validate_common(data: dict[str, Any]) -> None:
                 "set fetch.default_engine=browser or "
                 "fetch.per_url_type.navigation.engine=browser"
             )
-        if data["schema_version"] not in {"1.2", "1.3", "1.4"}:
+        if data["schema_version"] not in {"1.2", "1.3", "1.4", "1.5"}:
             raise RuleError(
-                "load_more/infinite_scroll require schema_version 1.2, 1.3 or 1.4"
+                "load_more/infinite_scroll require schema_version 1.2, 1.3, 1.4 or 1.5"
             )
 
     output = _require_mapping(data["output"], "output")
@@ -911,8 +936,8 @@ def _validate_public_json_source(source: dict[str, Any], path: str) -> None:
 
 def _validate_product_source(data: dict[str, Any], fetch: dict[str, Any]) -> None:
     raw = _require_mapping(data.get("product_source"), "product_source")
-    if data["schema_version"] not in {"1.3", "1.4"}:
-        raise RuleError("product_source requires schema_version 1.3 or 1.4")
+    if data["schema_version"] not in {"1.3", "1.4", "1.5"}:
+        raise RuleError("product_source requires schema_version 1.3, 1.4 or 1.5")
     if not data["capabilities"].get("product"):
         raise RuleError("product_source requires capabilities.product=true")
     unknown = set(raw) - {
