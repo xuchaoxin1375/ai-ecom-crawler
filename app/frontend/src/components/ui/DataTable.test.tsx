@@ -195,6 +195,7 @@ describe("DataTable sorting affordance", () => {
 describe("DataTable row interactions", () => {
   it("selects rows by click or keyboard but ignores nested controls", () => {
     const onRowClick = vi.fn();
+    const onRowDoubleClick = vi.fn();
     const onRowContextMenu = vi.fn();
     render(
       <DataTable
@@ -204,6 +205,7 @@ describe("DataTable row interactions", () => {
         rowKey={(row) => row.id}
         rowAriaLabel={(row) => `行 ${row.id}`}
         onRowClick={onRowClick}
+        onRowDoubleClick={onRowDoubleClick}
         onRowContextMenu={onRowContextMenu}
       />,
     );
@@ -215,6 +217,13 @@ describe("DataTable row interactions", () => {
     onRowClick.mockClear();
     fireEvent.click(within(row).getByRole("button", { name: "查看" }));
     expect(onRowClick).not.toHaveBeenCalled();
+
+    fireEvent.doubleClick(within(row).getByText("Alpha"));
+    expect(onRowDoubleClick).toHaveBeenCalledWith(rows[0]);
+
+    onRowDoubleClick.mockClear();
+    fireEvent.doubleClick(within(row).getByRole("button", { name: "查看" }));
+    expect(onRowDoubleClick).not.toHaveBeenCalled();
 
     fireEvent.keyDown(row, { key: "Enter" });
     expect(onRowClick).toHaveBeenCalledWith(rows[0]);
@@ -297,6 +306,31 @@ describe("DataTable mobile cards", () => {
       expect(within(cards[0]).getByText("3")).toBeInTheDocument();
       expect(within(cards[0]).getByText("名称")).toBeInTheDocument();
       expect(within(cards[0]).getByText("Alpha")).toBeInTheDocument();
+    });
+  });
+
+  it("opens cards on double-click and ignores nested controls", () => {
+    const onRowDoubleClick = vi.fn();
+    withNarrowContainer(() => {
+      render(
+        <DataTable
+          caption="测试列表"
+          columns={columns}
+          rows={rows}
+          rowKey={(row) => row.id}
+          resizeKey="test-table-card-double-click"
+          mobileCards
+          onRowDoubleClick={onRowDoubleClick}
+        />,
+      );
+      const card = screen.getAllByRole("listitem")[0];
+
+      fireEvent.doubleClick(within(card).getByText("Alpha"));
+      expect(onRowDoubleClick).toHaveBeenCalledWith(rows[0]);
+
+      onRowDoubleClick.mockClear();
+      fireEvent.doubleClick(within(card).getByRole("button", { name: "查看" }));
+      expect(onRowDoubleClick).not.toHaveBeenCalled();
     });
   });
 

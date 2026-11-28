@@ -648,6 +648,11 @@ export function WorkbenchPage() {
     setSelectedTaskId(item.task_id);
   }
 
+  function openRecentDetail(item: WorkbenchRecentItem) {
+    selectRecent(item);
+    navigate(`/tasks/${encodeURIComponent(item.task_id)}`);
+  }
+
   function toggleGroupCollapsed(nodeId: string) {
     setCollapsed((current) => {
       const next = new Set(current);
@@ -3159,7 +3164,7 @@ export function WorkbenchPage() {
                   ))}
                 </div>
                 <span className="hidden text-[10.5px] text-ink-3 sm:inline">
-                  右键或 ⋯ 操作 · 仅已结束可移除
+                  双击打开任务详情 · 右键或 ⋯ 操作
                 </span>
                 <div className="ml-auto flex flex-wrap items-center gap-1.5">
                   <TableViewToggle
@@ -3316,6 +3321,7 @@ export function WorkbenchPage() {
                   `运行 ${item.task_id}，${recentStatusLabel(item)}`
                 }
                 onRowClick={selectRecent}
+                onRowDoubleClick={openRecentDetail}
                 onRowContextMenu={openRecentMenu}
                 onResetWidthsReady={(reset) => {
                   resetRecentWidthsRef.current = reset;

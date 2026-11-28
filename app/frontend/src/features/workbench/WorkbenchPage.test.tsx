@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Route } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type {
   RuleCatalog,
@@ -600,6 +601,21 @@ it("renders the task tree, recent run and structured events", async () => {
   expect((await screen.findAllByText("task_started")).length).toBeGreaterThan(0);
   expect(screen.getByRole("button", { name: "暂停 web-1" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /更多 web-1 操作/ })).toBeInTheDocument();
+});
+
+it("opens the task detail page when a recent run is double-clicked", async () => {
+  stubFetch();
+  renderPage(
+    "/workbench",
+    { pathname: "/workbench" },
+    <WorkbenchPage />,
+    <Route path="/tasks/:taskId" element={<div>任务详情页</div>} />,
+  );
+
+  const row = await screen.findByRole("row", { name: "运行 web-1，运行中" });
+  fireEvent.doubleClick(within(row).getByText(/web-1/));
+
+  expect(await screen.findByText("任务详情页")).toBeInTheDocument();
 });
 
 it("sorts recent runs from the table header and updates the sort badge", async () => {

@@ -77,6 +77,8 @@ interface DataTableProps<T> {
   rowAriaLabel?: (row: T) => string;
   /** Row selection click; nested controls are ignored. */
   onRowClick?: (row: T) => void;
+  /** Row double-click, e.g. opening the row's detail page; nested controls are ignored. */
+  onRowDoubleClick?: (row: T) => void;
   /** Row context menu; nested controls still bubble here. */
   onRowContextMenu?: (event: ReactMouseEvent<HTMLElement>, row: T) => void;
   /** Sticky offset for the header, e.g. top-0 inside an embedded pane. */
@@ -116,6 +118,7 @@ export function DataTable<T>({
   cardTitleKey,
   rowAriaLabel,
   onRowClick,
+  onRowDoubleClick,
   onRowContextMenu,
   headerTopClassName,
   scrollerClassName,
@@ -385,6 +388,11 @@ export function DataTable<T>({
     onRowClick(row);
   }
 
+  function handleRowDoubleClick(event: ReactMouseEvent<HTMLElement>, row: T) {
+    if (!onRowDoubleClick || isInteractiveTarget(event.target)) return;
+    onRowDoubleClick(row);
+  }
+
   function handleRowKeyDown(event: ReactKeyboardEvent<HTMLElement>, row: T) {
     if (!onRowClick || event.target !== event.currentTarget) return;
     if (event.key !== "Enter" && event.key !== " ") return;
@@ -604,6 +612,11 @@ export function DataTable<T>({
                   typeof rowClassName === "function" ? rowClassName(row) : rowClassName,
                 )}
                 onClick={onRowClick ? (event) => handleRowClick(event, row) : undefined}
+                onDoubleClick={
+                  onRowDoubleClick
+                    ? (event) => handleRowDoubleClick(event, row)
+                    : undefined
+                }
                 onContextMenu={
                   onRowContextMenu ? (event) => onRowContextMenu(event, row) : undefined
                 }
@@ -756,6 +769,11 @@ export function DataTable<T>({
                   )}
                   onClick={
                     onRowClick ? (event) => handleRowClick(event, row) : undefined
+                  }
+                  onDoubleClick={
+                    onRowDoubleClick
+                      ? (event) => handleRowDoubleClick(event, row)
+                      : undefined
                   }
                   onContextMenu={
                     onRowContextMenu

@@ -16,6 +16,7 @@ export function renderPage(
   path: string,
   initialEntry: RenderEntry,
   element: ReactNode,
+  extraRoutes?: ReactNode,
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
@@ -25,6 +26,7 @@ export function renderPage(
       <MemoryRouter initialEntries={[initialEntry]}>
         <Routes>
           <Route path={path} element={element} />
+          {extraRoutes}
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
