@@ -227,6 +227,30 @@ class AnalysisTests(unittest.TestCase):
             "https://fixture.test/p/1",
         )
 
+    def test_absolute_range_filters_points_and_keeps_global_cumulative(self) -> None:
+        payload = self.build(
+            start=datetime(2026, 11, 26, 22, 8, tzinfo=UTC),
+            end=datetime(2026, 11, 26, 22, 10, tzinfo=UTC),
+        )
+        self.assertEqual(
+            [point["start"] for point in payload["series"]["points"]],
+            [
+                "2026-11-26T22:08:00Z",
+                "2026-11-26T22:09:00Z",
+            ],
+        )
+        self.assertEqual(payload["series"]["points"][0]["cumulative_processed"], 3)
+        self.assertEqual(payload["scope"]["range_start"], "2026-11-26T22:08:00Z")
+        self.assertEqual(payload["scope"]["range_end"], "2026-11-26T22:10:00Z")
+        self.assertIsNone(payload["scope"]["window_seconds"])
+
+    def test_absolute_range_rejects_inverted_bounds(self) -> None:
+        with self.assertRaises(ValueError):
+            self.build(
+                start=datetime(2026, 11, 26, 22, 10, tzinfo=UTC),
+                end=datetime(2026, 11, 26, 22, 8, tzinfo=UTC),
+            )
+
     def test_legacy_run_without_request_log_is_explicit(self) -> None:
         (self.task_dir / "requests.ndjson").unlink()
         payload = self.build()

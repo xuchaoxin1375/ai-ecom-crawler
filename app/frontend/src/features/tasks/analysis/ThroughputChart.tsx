@@ -6,9 +6,12 @@ import {
   ITEM_SERIES,
   REQUEST_SERIES,
   formatPointValue,
+  movingAverage,
   requestCounts,
   type AnalysisMode,
+  type AxisMode,
   type ChartMode,
+  type LineMode,
   type SeriesVisibility,
 } from "./analysis";
 import { colorForToken, readChartTheme } from "./chartTheme";
@@ -19,6 +22,12 @@ interface ThroughputChartProps {
   mode: AnalysisMode;
   chartMode: ChartMode;
   visibility: SeriesVisibility;
+  lineMode: LineMode;
+  lineWidth: number;
+  showSymbols: boolean;
+  axisMode: AxisMode;
+  smooth: boolean;
+  smoothingBuckets: number;
 }
 
 const TEST_MODE = import.meta.env.MODE === "test";
@@ -30,6 +39,15 @@ function requestVisible(visibility: SeriesVisibility): boolean {
     visibility.errors ||
     visibility.rate_limited
   );
+}
+
+function seriesValues(
+  values: number[],
+  smooth: boolean,
+  mode: AnalysisMode,
+  buckets: number,
+): number[] {
+  return smooth && mode === "rate" ? movingAverage(values, buckets) : values;
 }
 
 function itemUnit(analysis: TaskAnalysis, mode: AnalysisMode): string {
@@ -78,10 +96,11 @@ function tooltipFormatter(mode: AnalysisMode, analysis: TaskAnalysis, muted: str
   };
 }
 
-function baseGrid(requestAxis: boolean, showZoom: boolean) {
+function baseGrid(requestAxis: boolean, failureAxis: boolean, showZoom: boolean) {
+  const rightAxes = Number(requestAxis) + Number(failureAxis);
   return {
     left: 8,
-    right: requestAxis ? 12 : 8,
+    right: rightAxes >= 2 ? 62 : rightAxes === 1 ? 38 : 8,
     top: 28,
     bottom: showZoom ? 38 : 8,
     containLabel: true,
@@ -117,6 +136,12 @@ function itemSeriesOption(
   visibility: SeriesVisibility,
   theme: ReturnType<typeof readChartTheme>,
   includeRequests: boolean,
+  lineMode: LineMode,
+  lineWidth: number,
+  showSymbols: boolean,
+  axisMode: AxisMode,
+  smooth: boolean,
+  smoothingBuckets: number,
 ): EChartsCoreOption {
   const points = analysis.series.points;
   const series: Record<string, unknown>[] = [];
@@ -124,16 +149,24 @@ function itemSeriesOption(
   for (const item of ITEM_SERIES) {
     if (!visibility[item.key]) continue;
     const color = colorForToken(theme, item.color);
+    const values = seriesValues(
+      points.map((point) => formatPointValue(point, item.key, mode)),
+      smooth,
+      mode,
+      smoothingBuckets,
+    );
     series.push({
       name: item.label,
       type: "line",
-      yAxisIndex: 0,
-      data: points.map((point) => formatPointValue(point, item.key, mode)),
-      showSymbol: false,
-      smooth: false,
+      yAxisIndex: item.key === "failed" ? 1 : 0,
+      data: values,
+      showSymbol: showSymbols,
+      symbol: showSymbols ? "circle" : "none",
+      symbolSize: showSymbols ? 4 : 0,
+      smooth: lineMode === "smooth" ? 0.42 : false,
       connectNulls: false,
       lineStyle: {
-        width: item.key === "processed" ? 2.4 : 1.8,
+        width: lineWidth,
         color,
         type: item.dashed ? "dashed" : "solid",
       },
@@ -148,16 +181,24 @@ function itemSeriesOption(
     for (const request of REQUEST_SERIES) {
       if (!visibility[request.key]) continue;
       const color = colorForToken(theme, request.color);
+      const values = seriesValues(
+        points.map((point) => requestCounts(point, request.key, mode)),
+        smooth,
+        mode,
+        smoothingBuckets,
+      );
       series.push({
         name: request.label,
         type: "line",
-        yAxisIndex: 1,
-        data: points.map((point) => requestCounts(point, request.key, mode)),
-        showSymbol: false,
-        smooth: false,
+        yAxisIndex: 2,
+        data: values,
+        showSymbol: showSymbols,
+        symbol: showSymbols ? "circle" : "none",
+        symbolSize: showSymbols ? 4 : 0,
+        smooth: lineMode === "smooth" ? 0.42 : false,
         connectNulls: false,
         lineStyle: {
-          width: 1.8,
+          width: lineWidth,
           color,
           type: request.dotted ? "dotted" : request.dashed ? "dashed" : "solid",
         },
@@ -169,13 +210,14 @@ function itemSeriesOption(
   }
 
   const requestAxis = includeRequests && requestVisible(visibility);
+  const failureAxis = visibility.failed && analysis.summary.failed > 0;
   const width = points.length > 24 ? 640 : 0;
   const showZoom = points.length > 24;
   const option: EChartsCoreOption = {
     animation: true,
     animationDuration: 220,
     animationDurationUpdate: 120,
-    grid: baseGrid(requestAxis, showZoom),
+    grid: baseGrid(requestAxis, failureAxis, showZoom),
     tooltip: {
       trigger: "axis",
       confine: true,
@@ -196,6 +238,7 @@ function itemSeriesOption(
         type: "value",
         name: itemUnit(analysis, mode),
         nameTextStyle: { color: theme.ink3, fontSize: 10 },
+        ...(axisMode === "adaptive" ? { scale: true } : { min: 0 }),
         minInterval: 1,
         splitLine: {
           lineStyle: { color: theme.line, type: "dashed", opacity: 0.72 },
@@ -203,17 +246,33 @@ function itemSeriesOption(
         axisLabel: { color: theme.ink3, fontSize: 10 },
         axisLine: { show: false },
       },
+      {
+        type: "value",
+        name: "失败",
+        position: "right",
+        offset: 0,
+        show: failureAxis,
+        nameTextStyle: { color: theme.danger, fontSize: 10 },
+        ...(axisMode === "adaptive" ? { scale: true } : { min: 0 }),
+        minInterval: 1,
+        splitLine: { show: false },
+        axisLabel: { color: theme.danger, fontSize: 10 },
+        axisLine: { show: true, lineStyle: { color: theme.danger } },
+      },
       ...(requestAxis
         ? [
             {
               type: "value",
-              name: requestUnit(mode),
+              name: "请求",
               position: "right",
-              nameTextStyle: { color: theme.ink3, fontSize: 10 },
+              offset: failureAxis ? 34 : 0,
+              show: true,
+              nameTextStyle: { color: theme.info, fontSize: 10 },
+              ...(axisMode === "adaptive" ? { scale: true } : { min: 0 }),
               minInterval: 1,
               splitLine: { show: false },
               axisLabel: { color: theme.info, fontSize: 10 },
-              axisLine: { show: false },
+              axisLine: { show: true, lineStyle: { color: theme.info } },
             },
           ]
         : []),
@@ -244,6 +303,12 @@ function requestSeriesOption(
   mode: AnalysisMode,
   visibility: SeriesVisibility,
   theme: ReturnType<typeof readChartTheme>,
+  lineMode: LineMode,
+  lineWidth: number,
+  showSymbols: boolean,
+  axisMode: AxisMode,
+  smooth: boolean,
+  smoothingBuckets: number,
 ): EChartsCoreOption {
   const points = analysis.series.points;
   const series = REQUEST_SERIES.filter((request) => visibility[request.key]).map(
@@ -252,12 +317,19 @@ function requestSeriesOption(
       return {
         name: request.label,
         type: "line",
-        data: points.map((point) => requestCounts(point, request.key, mode)),
-        showSymbol: false,
-        smooth: false,
+        data: seriesValues(
+          points.map((point) => requestCounts(point, request.key, mode)),
+          smooth,
+          mode,
+          smoothingBuckets,
+        ),
+        showSymbol: showSymbols,
+        symbol: showSymbols ? "circle" : "none",
+        symbolSize: showSymbols ? 4 : 0,
+        smooth: lineMode === "smooth" ? 0.42 : false,
         connectNulls: false,
         lineStyle: {
-          width: 1.8,
+          width: lineWidth,
           color,
           type: request.dotted ? "dotted" : request.dashed ? "dashed" : "solid",
         },
@@ -291,6 +363,7 @@ function requestSeriesOption(
         type: "value",
         name: requestUnit(mode),
         nameTextStyle: { color: theme.ink3, fontSize: 10 },
+        ...(axisMode === "adaptive" ? { scale: true } : { min: 0 }),
         minInterval: 1,
         splitLine: {
           lineStyle: { color: theme.line, type: "dashed", opacity: 0.72 },
@@ -308,6 +381,12 @@ export function ThroughputChart({
   mode,
   chartMode,
   visibility,
+  lineMode,
+  lineWidth,
+  showSymbols,
+  axisMode,
+  smooth,
+  smoothingBuckets,
 }: ThroughputChartProps) {
   const mainRef = useRef<HTMLDivElement>(null);
   const requestRef = useRef<HTMLDivElement>(null);
@@ -363,19 +442,54 @@ export function ThroughputChart({
     const showRequests = requestVisible(visibility);
     const includeRequests = chartMode === "combined" && showRequests;
     mainChart.current?.setOption(
-      itemSeriesOption(analysis, mode, visibility, theme, includeRequests),
+      itemSeriesOption(
+        analysis,
+        mode,
+        visibility,
+        theme,
+        includeRequests,
+        lineMode,
+        lineWidth,
+        showSymbols,
+        axisMode,
+        smooth,
+        smoothingBuckets,
+      ),
       { notMerge: true },
     );
     if (chartMode === "split" && showRequests) {
       requestChart.current?.setOption(
-        requestSeriesOption(analysis, mode, visibility, theme),
+        requestSeriesOption(
+          analysis,
+          mode,
+          visibility,
+          theme,
+          lineMode,
+          lineWidth,
+          showSymbols,
+          axisMode,
+          smooth,
+          smoothingBuckets,
+        ),
         { notMerge: true },
       );
       window.requestAnimationFrame(() => requestChart.current?.resize());
     } else {
       requestChart.current?.clear();
     }
-  }, [analysis, chartMode, generation, mode, visibility]);
+  }, [
+    analysis,
+    axisMode,
+    chartMode,
+    generation,
+    lineMode,
+    lineWidth,
+    mode,
+    showSymbols,
+    smooth,
+    smoothingBuckets,
+    visibility,
+  ]);
 
   if (!hasPoints) {
     return (

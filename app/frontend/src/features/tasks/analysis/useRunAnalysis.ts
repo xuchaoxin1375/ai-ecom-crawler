@@ -6,6 +6,8 @@ export function useRunAnalysis(
   options: {
     windowSeconds: number | null;
     bucketSeconds: number | null;
+    start: string | null;
+    end: string | null;
     frozen: boolean;
     enabled: boolean;
   },
@@ -16,6 +18,8 @@ export function useRunAnalysis(
       task.task_id,
       options.windowSeconds,
       options.bucketSeconds,
+      options.start,
+      options.end,
     ],
     queryFn: ({ signal }) =>
       getTaskAnalysis(
@@ -23,6 +27,8 @@ export function useRunAnalysis(
         {
           windowSeconds: options.windowSeconds,
           bucketSeconds: options.bucketSeconds,
+          start: options.start,
+          end: options.end,
         },
         signal,
       ),

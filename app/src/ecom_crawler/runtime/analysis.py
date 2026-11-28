@@ -448,6 +448,8 @@ def _empty_response(
     now: datetime,
     window_seconds: int | None,
     bucket_seconds: int,
+    range_start: datetime | None = None,
+    range_end: datetime | None = None,
 ) -> dict[str, Any]:
     return {
         "task_id": task.task_id,
@@ -461,6 +463,8 @@ def _empty_response(
             "run_seconds": 0,
             "window_seconds": window_seconds,
             "bucket_seconds": bucket_seconds,
+            "range_start": _iso(range_start),
+            "range_end": _iso(range_end),
             "first_bucket_at": None,
             "last_bucket_at": None,
             "truncated": False,
@@ -519,6 +523,8 @@ def build_analysis(
     result: dict[str, Any] | None = None,
     window_seconds: int | None = None,
     bucket_seconds: int | None = None,
+    start: datetime | None = None,
+    end: datetime | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Aggregate one task run into the analysis response."""
@@ -527,6 +533,12 @@ def build_analysis(
     counts = dict(counts or {})
     result = dict(result or _read_json(out_dir / "task-result.json"))
     now = (now or datetime.now(UTC)).astimezone(UTC)
+    range_start = start.astimezone(UTC) if start else None
+    range_end = end.astimezone(UTC) if end else None
+    if range_start is not None and range_end is not None and range_start >= range_end:
+        raise ValueError("range start must be before range end")
+    if range_start is not None or range_end is not None:
+        window_seconds = None
     if task.state in {"DRAFT", "QUEUED"} or not task.started_at:
         resolved_bucket = _resolve_bucket(0, bucket_seconds)
         return _empty_response(
@@ -534,6 +546,8 @@ def build_analysis(
             now=now,
             window_seconds=window_seconds,
             bucket_seconds=resolved_bucket,
+            range_start=range_start,
+            range_end=range_end,
         )
 
     events_path = out_dir / "events.ndjson"
@@ -574,6 +588,8 @@ def build_analysis(
             now=now,
             window_seconds=window_seconds,
             bucket_seconds=resolved_bucket,
+            range_start=range_start,
+            range_end=range_end,
         )
     finished = _parse_ts(task.finished_at)
     observed = finished or last_event_ts or now
@@ -747,7 +763,29 @@ def build_analysis(
     if len(points) > MAX_POINTS:
         points = points[-MAX_POINTS:]
         truncated = True
-    if window_seconds is not None:
+    scope_range_start: datetime | None = None
+    scope_range_end: datetime | None = None
+    if range_start is not None or range_end is not None:
+        scope_range_start = (
+            min(max(range_start, started), observed)
+            if range_start is not None
+            else started
+        )
+        scope_range_end = (
+            max(min(range_end, observed), started)
+            if range_end is not None
+            else observed
+        )
+        filter_start = _bucket_start(scope_range_start, resolved_bucket)
+        filter_end = scope_range_end
+        points = [
+            point
+            for point in points
+            if filter_start
+            <= (_parse_ts(point["start"]) or filter_start)
+            < filter_end
+        ]
+    elif window_seconds is not None:
         cutoff = _bucket_start(
             observed - timedelta(seconds=max(60, int(window_seconds))),
             resolved_bucket,
@@ -848,6 +886,8 @@ def build_analysis(
             "run_seconds": int(run_seconds),
             "window_seconds": window_seconds,
             "bucket_seconds": resolved_bucket,
+            "range_start": _iso(scope_range_start),
+            "range_end": _iso(scope_range_end),
             "first_bucket_at": first_bucket,
             "last_bucket_at": last_bucket,
             "truncated": truncated,
@@ -885,6 +925,8 @@ def analysis_fingerprint(
     counts: dict[str, Any],
     window_seconds: int | None,
     bucket_seconds: int | None,
+    start: datetime | None = None,
+    end: datetime | None = None,
 ) -> str:
     out_dir = Path(out_dir)
     stats: list[tuple[str, int | None, int | None]] = []
@@ -905,6 +947,8 @@ def analysis_fingerprint(
         "counts": counts,
         "window_seconds": window_seconds,
         "bucket_seconds": bucket_seconds,
+        "start": _iso(start),
+        "end": _iso(end),
         "stats": stats,
     }
     return hashlib.sha1(
@@ -924,6 +968,8 @@ def build_analysis_cached(
     result: dict[str, Any],
     window_seconds: int | None,
     bucket_seconds: int | None,
+    start: datetime | None = None,
+    end: datetime | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     fingerprint = analysis_fingerprint(
@@ -932,6 +978,8 @@ def build_analysis_cached(
         counts=counts,
         window_seconds=window_seconds,
         bucket_seconds=bucket_seconds,
+        start=start,
+        end=end,
     )
     with _CACHE_LOCK:
         cached = _CACHE.get(fingerprint)
@@ -945,6 +993,8 @@ def build_analysis_cached(
         result=result,
         window_seconds=window_seconds,
         bucket_seconds=bucket_seconds,
+        start=start,
+        end=end,
         now=now,
     )
     with _CACHE_LOCK:

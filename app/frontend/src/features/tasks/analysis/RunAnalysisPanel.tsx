@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { RefreshCw } from "lucide-react";
+import { ChevronDown, RefreshCw, Settings } from "lucide-react";
 import type { TaskAnalysis, TaskSummary } from "../../../lib/api";
 import { formatClock, formatNumber, taskStateLabel } from "../../../lib/format";
 import { ErrorNotice } from "../../../components/ui/ErrorNotice";
@@ -17,10 +17,14 @@ import {
   formatRunDuration,
   isActiveState,
   itemTotal,
+  localDateTimeToIso,
   requestReasonLabel,
   requestTotal,
+  toLocalDateTimeInput,
   type AnalysisMode,
+  type AxisMode,
   type ChartMode,
+  type LineMode,
   type SeriesVisibility,
 } from "./analysis";
 import { useRunAnalysis } from "./useRunAnalysis";
@@ -29,7 +33,7 @@ interface RunAnalysisPanelProps {
   task: TaskSummary;
 }
 
-type WindowChoice = "auto" | "full" | "1800" | "900" | "300";
+type WindowChoice = "auto" | "full" | "1800" | "900" | "300" | "custom";
 type BucketChoice = "auto" | "60" | "300";
 
 const WINDOW_OPTIONS: { value: WindowChoice; label: string }[] = [
@@ -38,6 +42,7 @@ const WINDOW_OPTIONS: { value: WindowChoice; label: string }[] = [
   { value: "1800", label: "最近 30 分钟" },
   { value: "900", label: "最近 15 分钟" },
   { value: "300", label: "最近 5 分钟" },
+  { value: "custom", label: "自定义区间" },
 ];
 
 const BUCKET_OPTIONS: { value: BucketChoice; label: string }[] = [
@@ -185,23 +190,42 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
   const [visibility, setVisibility] = useState<SeriesVisibility>(DEFAULT_VISIBILITY);
   const [windowChoice, setWindowChoice] = useState<WindowChoice>("auto");
   const [bucketChoice, setBucketChoice] = useState<BucketChoice>("auto");
+  const [customStart, setCustomStart] = useState("");
+  const [customEnd, setCustomEnd] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [lineMode, setLineMode] = useState<LineMode>("straight");
+  const [lineWidth, setLineWidth] = useState(2.5);
+  const [showSymbols, setShowSymbols] = useState(false);
+  const [axisMode, setAxisMode] = useState<AxisMode>("zero");
+  const [smooth, setSmooth] = useState(false);
+  const [smoothingBuckets, setSmoothingBuckets] = useState(3);
   const [frozen, setFrozen] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
 
   const active = isActiveState(task.state);
   const autoWindow = active ? 900 : null;
+  const customStartIso =
+    windowChoice === "custom" ? localDateTimeToIso(customStart) : null;
+  const customEndIso = windowChoice === "custom" ? localDateTimeToIso(customEnd) : null;
+  const rangeValid =
+    windowChoice !== "custom" ||
+    Boolean(customStartIso && customEndIso && customStartIso < customEndIso);
   const windowSeconds =
-    windowChoice === "auto"
-      ? autoWindow
-      : windowChoice === "full"
-        ? null
-        : Number(windowChoice);
+    windowChoice === "custom"
+      ? null
+      : windowChoice === "auto"
+        ? autoWindow
+        : windowChoice === "full"
+          ? null
+          : Number(windowChoice);
   const bucketSeconds = bucketChoice === "auto" ? null : Number(bucketChoice);
   const analysisQuery = useRunAnalysis(task, {
     windowSeconds,
     bucketSeconds,
-    frozen,
-    enabled: task.state !== "DRAFT" && task.state !== "QUEUED",
+    start: customStartIso,
+    end: customEndIso,
+    frozen: frozen || windowChoice === "custom",
+    enabled: task.state !== "DRAFT" && task.state !== "QUEUED" && rangeValid,
   });
 
   const analysis = analysisQuery.data;
@@ -232,6 +256,22 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
     setVisibility(next);
   }
 
+  function chooseWindow(value: WindowChoice) {
+    if (value === "custom") {
+      const seedStart =
+        customStart ||
+        toLocalDateTimeInput(analysis?.scope.started_at ?? task.started_at);
+      const seedEnd =
+        customEnd ||
+        toLocalDateTimeInput(
+          analysis?.observed_at ?? task.finished_at ?? new Date().toISOString(),
+        );
+      setCustomStart(seedStart);
+      setCustomEnd(seedEnd);
+    }
+    setWindowChoice(value);
+  }
+
   const showChartMode = requestsAvailable && requestVisible(visibility);
 
   if (task.state === "DRAFT" || task.state === "QUEUED") {
@@ -245,7 +285,7 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
     );
   }
 
-  if (analysisQuery.isPending) {
+  if (analysisQuery.isPending && !analysis) {
     return (
       <div className="space-y-4" aria-busy="true">
         <span className="sr-only" role="status">
@@ -335,7 +375,7 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
             <select
               className="h-11 rounded-control sm:h-8 border border-line-strong bg-surface px-2 text-xs text-ink"
               value={windowChoice}
-              onChange={(event) => setWindowChoice(event.target.value as WindowChoice)}
+              onChange={(event) => chooseWindow(event.target.value as WindowChoice)}
             >
               {WINDOW_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -375,7 +415,10 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
                       ? "bg-accent-soft text-accent"
                       : "text-ink-2 hover:text-ink"
                   }`}
-                  onClick={() => setMode(value)}
+                  onClick={() => {
+                    setMode(value);
+                    if (value === "cumulative") setSmooth(false);
+                  }}
                 >
                   {value === "rate" ? "速率" : "累计"}
                 </button>
@@ -414,6 +457,40 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
             </p>
           ) : null}
         </div>
+        {windowChoice === "custom" ? (
+          <div className="flex flex-wrap items-end gap-x-3 gap-y-2 border-t border-line px-4 py-3 sm:px-5">
+            <label className="flex flex-col gap-1 text-[11px] text-ink-3">
+              开始时间（本地）
+              <input
+                type="datetime-local"
+                step="1"
+                className="h-11 rounded-control border border-line-strong bg-surface px-2 text-xs text-ink sm:h-8"
+                value={customStart}
+                onChange={(event) => setCustomStart(event.target.value)}
+              />
+            </label>
+            <span className="pb-2 text-xs text-ink-3" aria-hidden="true">
+              至
+            </span>
+            <label className="flex flex-col gap-1 text-[11px] text-ink-3">
+              结束时间（本地）
+              <input
+                type="datetime-local"
+                step="1"
+                className="h-11 rounded-control border border-line-strong bg-surface px-2 text-xs text-ink sm:h-8"
+                value={customEnd}
+                onChange={(event) => setCustomEnd(event.target.value)}
+              />
+            </label>
+            {!rangeValid ? (
+              <p className="pb-2 text-xs text-danger" role="alert">
+                结束时间需晚于开始时间。
+              </p>
+            ) : (
+              <p className="pb-2 text-[11px] text-ink-3">固定区间，不跟随新数据。</p>
+            )}
+          </div>
+        ) : null}
       </section>
 
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -458,7 +535,7 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
       ) : (
         <section className="rounded-panel border border-line bg-surface">
           <div className="border-b border-line px-4 py-4 sm:px-5">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h2 className="text-[17px] leading-6 font-semibold text-ink">
                   产出与失败
@@ -467,8 +544,144 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
                   {mode === "rate"
                     ? `每个时间桶的实际${discovery ? "网址" : "商品"}数；请求指标默认关闭。`
                     : `从运行开始累计到当前时间桶；请求指标默认关闭。`}
+                  {mode === "rate" && smooth
+                    ? ` 图表为 ${smoothingBuckets} 桶移动均值，数据表保留原始桶值。`
+                    : ""}
                 </p>
               </div>
+              <button
+                type="button"
+                className="inline-flex h-11 items-center gap-1.5 rounded-control border border-line bg-surface px-3 text-xs font-medium text-ink-2 hover:text-ink sm:h-8"
+                aria-expanded={settingsOpen}
+                aria-controls="analysis-chart-settings"
+                onClick={() => setSettingsOpen((value) => !value)}
+              >
+                <Settings size={13} aria-hidden="true" />
+                设置
+                <ChevronDown
+                  size={13}
+                  aria-hidden="true"
+                  className={settingsOpen ? "rotate-180" : undefined}
+                />
+              </button>
+            </div>
+
+            <div
+              id="analysis-chart-settings"
+              hidden={!settingsOpen}
+              className="mt-3 rounded-control border border-line bg-surface-muted px-3 py-3"
+            >
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-3 text-xs text-ink-2">
+                <div
+                  className="flex items-center gap-2"
+                  role="group"
+                  aria-label="线条样式"
+                >
+                  <span className="text-[11px] text-ink-3">线条</span>
+                  <div className="inline-flex h-11 rounded-control border border-line-strong bg-surface p-0.5 sm:h-8">
+                    {(["straight", "smooth"] as LineMode[]).map((value) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={lineMode === value}
+                        className={`rounded-[3px] px-2.5 font-medium ${
+                          lineMode === value
+                            ? "bg-accent-soft text-accent"
+                            : "text-ink-2 hover:text-ink"
+                        }`}
+                        onClick={() => setLineMode(value)}
+                      >
+                        {value === "straight" ? "折线" : "曲线"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2">
+                  <span className="text-[11px] text-ink-3">线宽</span>
+                  <input
+                    type="range"
+                    min="1"
+                    max="5"
+                    step="0.5"
+                    value={lineWidth}
+                    aria-label="线宽"
+                    className="w-24 accent-accent"
+                    onChange={(event) => setLineWidth(Number(event.target.value))}
+                  />
+                  <output className="w-7 tabular text-[11px] text-ink-3">
+                    {lineWidth.toFixed(1)}
+                  </output>
+                </label>
+
+                <label className="inline-flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={showSymbols}
+                    onChange={(event) => setShowSymbols(event.target.checked)}
+                  />
+                  <span>节点</span>
+                </label>
+
+                <label className="inline-flex items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    checked={smooth}
+                    disabled={mode === "cumulative"}
+                    title={
+                      mode === "cumulative" ? "累计模式不应用平滑" : "仅作用于速率模式"
+                    }
+                    onChange={(event) => setSmooth(event.target.checked)}
+                  />
+                  <span>平滑均值</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5">
+                  <span className="text-[11px] text-ink-3">桶数</span>
+                  <input
+                    type="number"
+                    min="1"
+                    max="10"
+                    step="1"
+                    value={smoothingBuckets}
+                    disabled={!smooth || mode === "cumulative"}
+                    aria-label="平滑桶数"
+                    className="h-11 w-14 rounded-control border border-line-strong bg-surface px-2 text-xs text-ink sm:h-8"
+                    onChange={(event) =>
+                      setSmoothingBuckets(
+                        Math.max(1, Math.min(10, Number(event.target.value) || 1)),
+                      )
+                    }
+                  />
+                </label>
+
+                <div
+                  className="flex items-center gap-2"
+                  role="group"
+                  aria-label="纵轴范围"
+                >
+                  <span className="text-[11px] text-ink-3">纵轴</span>
+                  <div className="inline-flex h-11 rounded-control border border-line-strong bg-surface p-0.5 sm:h-8">
+                    {(["zero", "adaptive"] as AxisMode[]).map((value) => (
+                      <button
+                        key={value}
+                        type="button"
+                        aria-pressed={axisMode === value}
+                        className={`rounded-[3px] px-2.5 font-medium ${
+                          axisMode === value
+                            ? "bg-accent-soft text-accent"
+                            : "text-ink-2 hover:text-ink"
+                        }`}
+                        onClick={() => setAxisMode(value)}
+                      >
+                        {value === "zero" ? "从零" : "自适应"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <p className="mt-2 text-[11px] leading-5 text-ink-3">
+                平滑均值只作用于速率模式；数据表始终保留原始时间桶值。
+              </p>
             </div>
 
             <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -513,7 +726,7 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
             </div>
             {analysis.requests.available ? (
               <p className="mt-2 text-[11px] leading-5 text-ink-3">
-                请求曲线使用独立纵轴；打开后可与产出曲线同图，或切换成分图。
+                失败和请求使用独立右轴；请求打开后可与产出曲线同图，或切换成分图。
               </p>
             ) : null}
           </div>
@@ -524,6 +737,12 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
               mode={mode}
               chartMode={effectiveChartMode}
               visibility={visibility}
+              lineMode={lineMode}
+              lineWidth={lineWidth}
+              showSymbols={showSymbols}
+              axisMode={axisMode}
+              smooth={smooth}
+              smoothingBuckets={smoothingBuckets}
             />
           </div>
 

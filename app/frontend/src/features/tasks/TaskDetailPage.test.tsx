@@ -323,6 +323,38 @@ describe("task detail recovery", () => {
     }
   });
 
+  it("offers chart display settings and a custom time range", async () => {
+    const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?view=analysis");
+    try {
+      await screen.findByRole("heading", { name: "产出与失败" });
+      fireEvent.click(screen.getByRole("button", { name: /设置/ }));
+      const panel = document.querySelector("#analysis-chart-settings");
+      expect(panel).not.toBeNull();
+      expect(panel).not.toHaveAttribute("hidden");
+      const settings = within(panel as HTMLElement);
+      fireEvent.click(settings.getByRole("button", { name: "曲线" }));
+      expect(settings.getByRole("button", { name: "曲线" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      fireEvent.click(settings.getByRole("button", { name: "自适应" }));
+      expect(settings.getByRole("button", { name: "自适应" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      fireEvent.click(settings.getByLabelText("节点"));
+      expect(settings.getByLabelText("节点")).toBeChecked();
+
+      fireEvent.change(screen.getByLabelText("时间窗口"), {
+        target: { value: "custom" },
+      });
+      expect(await screen.findByLabelText("开始时间（本地）")).not.toHaveValue("");
+      expect(screen.getByLabelText("结束时间（本地）")).not.toHaveValue("");
+    } finally {
+      unmount();
+    }
+  });
+
   it("explains a legacy run without request telemetry", async () => {
     const legacyAnalysis: TaskAnalysis = {
       ...analysisFixture,

@@ -24,6 +24,7 @@ from collections import Counter
 from collections.abc import Iterable
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -1497,6 +1498,12 @@ def _counts(store: TaskStore, task: Task, result: dict[str, Any]) -> dict[str, i
     counts.setdefault("excluded", counts.get("excluded_products", 0))
     counts.setdefault("failed", counts.get("failed_products", 0))
     return counts
+
+
+def _utc_datetime(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def _summary(
@@ -4660,8 +4667,16 @@ def create_app(
         request: Request,
         window_seconds: Annotated[int | None, Query(ge=60, le=30 * 24 * 3600)] = None,
         bucket_seconds: Annotated[int | None, Query(ge=60, le=3600)] = None,
+        start: Annotated[datetime | None, Query()] = None,
+        end: Annotated[datetime | None, Query()] = None,
     ) -> Response:
         task = require_task(task_id)
+        start = _utc_datetime(start)
+        end = _utc_datetime(end)
+        if start is not None and end is not None and start >= end:
+            raise _error("INVALID_RANGE", "analysis start must be before end", 400)
+        if start is not None or end is not None:
+            window_seconds = None
         result = _current_task_result(task, root)
         counts = _counts(store, task, result)
         task_dir = root / task.task_id
@@ -4671,6 +4686,8 @@ def create_app(
             counts=counts,
             window_seconds=window_seconds,
             bucket_seconds=bucket_seconds,
+            start=start,
+            end=end,
         )
         etag = analysis_etag(fingerprint)
         terminal = task.state in {"FINISHED", "CANCELLED"}
@@ -4687,6 +4704,8 @@ def create_app(
             result=result,
             window_seconds=window_seconds,
             bucket_seconds=bucket_seconds,
+            start=start,
+            end=end,
         )
         return JSONResponse(content=payload, headers=headers)
 

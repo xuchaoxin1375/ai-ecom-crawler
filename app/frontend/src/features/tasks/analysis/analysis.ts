@@ -7,6 +7,8 @@ import { formatClock } from "../../../lib/format";
 
 export type AnalysisMode = "rate" | "cumulative";
 export type ChartMode = "combined" | "split";
+export type LineMode = "straight" | "smooth";
+export type AxisMode = "zero" | "adaptive";
 export type ItemSeriesKey = "processed" | "valid" | "failed";
 export type RequestSeriesKey = "requests" | "retries" | "errors" | "rate_limited";
 
@@ -147,4 +149,31 @@ export function requestReasonLabel(reason: string | null): string {
 
 export function pointLabel(point: AnalysisPoint): string {
   return formatClock(point.start, true);
+}
+
+export function toLocalDateTimeInput(value: string | null | undefined): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(
+    date.getDate(),
+  )}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+export function localDateTimeToIso(value: string): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString();
+}
+
+export function movingAverage(values: number[], window: number): number[] {
+  const size = Math.max(1, Math.floor(window));
+  if (size <= 1) return values;
+  return values.map((_, index) => {
+    const start = Math.max(0, index - size + 1);
+    const slice = values.slice(start, index + 1);
+    return slice.reduce((sum, value) => sum + value, 0) / slice.length;
+  });
 }

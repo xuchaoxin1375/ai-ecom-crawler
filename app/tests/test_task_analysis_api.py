@@ -177,6 +177,33 @@ class TaskAnalysisApiTests(unittest.TestCase):
         self.assertEqual(cached.status_code, 304)
         self.assertEqual(cached.content, b"")
 
+    def test_analysis_absolute_range_and_invalid_bounds(self) -> None:
+        response = self.client.get(
+            "/api/tasks/task-1/analysis",
+            params={
+                "start": "2026-11-26T22:08:00Z",
+                "end": "2026-11-26T22:10:00Z",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(
+            [point["start"] for point in payload["series"]["points"]],
+            ["2026-11-26T22:08:00Z", "2026-11-26T22:09:00Z"],
+        )
+        self.assertEqual(payload["scope"]["range_start"], "2026-11-26T22:08:00Z")
+        self.assertEqual(payload["scope"]["range_end"], "2026-11-26T22:10:00Z")
+
+        invalid = self.client.get(
+            "/api/tasks/task-1/analysis",
+            params={
+                "start": "2026-11-26T22:10:00Z",
+                "end": "2026-11-26T22:08:00Z",
+            },
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(invalid.json()["error"]["code"], "INVALID_RANGE")
+
     def test_old_run_reports_missing_request_log(self) -> None:
         (self.out_root / "task-1" / "requests.ndjson").unlink()
         response = self.client.get("/api/tasks/task-1/analysis")

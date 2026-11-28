@@ -393,6 +393,8 @@ export interface AnalysisScope {
   run_seconds: number;
   window_seconds: number | null;
   bucket_seconds: number;
+  range_start?: string | null;
+  range_end?: string | null;
   first_bucket_at: string | null;
   last_bucket_at: string | null;
   truncated: boolean;
@@ -2077,13 +2079,20 @@ export function getTask(taskId: string, signal?: AbortSignal): Promise<TaskSumma
 
 export function getTaskAnalysis(
   taskId: string,
-  params: { windowSeconds?: number | null; bucketSeconds?: number | null } = {},
+  params: {
+    windowSeconds?: number | null;
+    bucketSeconds?: number | null;
+    start?: string | null;
+    end?: string | null;
+  } = {},
   signal?: AbortSignal,
 ): Promise<TaskAnalysis> {
   return getJson<TaskAnalysis>(
     `/api/tasks/${encodeURIComponent(taskId)}/analysis${query({
       window_seconds: params.windowSeconds ?? undefined,
       bucket_seconds: params.bucketSeconds ?? undefined,
+      start: params.start ?? undefined,
+      end: params.end ?? undefined,
     })}`,
     signal,
   );
