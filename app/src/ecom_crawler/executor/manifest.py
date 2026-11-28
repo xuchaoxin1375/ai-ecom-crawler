@@ -10,6 +10,7 @@ from typing import Any
 import yaml
 
 from .errors import PlanError
+from .presets import FALLBACK_PRESETS
 from .transforms import validate_field_transforms
 
 SCHEMA_VERSIONS = {"1.0"}
@@ -284,6 +285,31 @@ def _validate_description_audit(value: Any) -> None:
 def _validate_fallback(field_name: str, index: int, fallback: Any) -> None:
     path = f"extract.fields.{field_name}.fallbacks[{index}]"
     fallback = _require_mapping(fallback, path)
+    if "preset" in fallback:
+        preset_name = _require_string(fallback.get("preset"), f"{path}.preset")
+        preset = FALLBACK_PRESETS.get(preset_name)
+        if preset is None:
+            raise PlanError(
+                f"unknown fallback preset {preset_name!r} at {path}; "
+                f"use one of {sorted(FALLBACK_PRESETS)}"
+            )
+        if field_name not in preset["fields"]:
+            raise PlanError(
+                f"fallback preset {preset_name!r} is not supported for field "
+                f"{field_name!r}"
+            )
+        extra = set(fallback) - {"preset", "transforms"}
+        if extra:
+            raise PlanError(
+                f"{path} preset only accepts transforms; "
+                f"remove: {', '.join(sorted(extra))}"
+            )
+        validate_field_transforms(
+            field_name,
+            fallback.get("transforms"),
+            f"{path}.transforms",
+        )
+        return
     extractor_type = _require_string(fallback.get("type"), f"{path}.type")
     if extractor_type not in SUPPORTED_EXTRACTORS:
         raise PlanError(f"unsupported extractor type {extractor_type!r} at {path}")

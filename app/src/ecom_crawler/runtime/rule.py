@@ -302,7 +302,7 @@ def load_rule(path: str | Path) -> RulePackage:
     return rule
 
 
-def _uses_transforms(extract: Any) -> bool:
+def _uses_14_features(extract: Any) -> bool:
     if not isinstance(extract, dict):
         return False
     fields = extract.get("fields")
@@ -315,7 +315,8 @@ def _uses_transforms(extract: Any) -> bool:
             return True
         fallbacks = spec.get("fallbacks")
         if isinstance(fallbacks, list) and any(
-            isinstance(fallback, dict) and bool(fallback.get("transforms"))
+            isinstance(fallback, dict)
+            and bool(fallback.get("transforms") or fallback.get("preset"))
             for fallback in fallbacks
         ):
             return True
@@ -332,8 +333,8 @@ def _validate_common(data: dict[str, Any]) -> None:
 
     if data["schema_version"] not in SCHEMA_VERSIONS:
         raise RuleError(f"unsupported schema_version: {data['schema_version']!r}")
-    if _uses_transforms(data.get("extract")) and data["schema_version"] != "1.4":
-        raise RuleError("extract transforms require schema_version 1.4")
+    if _uses_14_features(data.get("extract")) and data["schema_version"] != "1.4":
+        raise RuleError("extract transforms/presets require schema_version 1.4")
     rule_id = _require_string(data["rule_id"], "rule_id")
     if not RULE_ID_RE.fullmatch(rule_id):
         raise RuleError("rule_id must be lowercase letters, digits and hyphens")
