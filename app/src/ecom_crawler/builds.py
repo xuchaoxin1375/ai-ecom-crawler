@@ -2311,7 +2311,11 @@ from scratch. The previous rule is available at
   `extract.fields.description_html.audit.blocks`; the host fails validation
   when a present block is missing from the final HTML.
 - Keep specification tables in `description_html`; `options`/`attributes` are
-  only for purchasable options.
+  only for purchasable options. Drop placeholder prompts such as `Select`,
+  `Select First:`, `Please select`, `Choose...`, `value=NULL_` and disabled or
+  hidden options; also drop a group when it contains only placeholders.
+  `normalize.options.exclude_placeholders` defaults to true; use
+  `placeholder_values`/`placeholder_texts` only for site-specific wording.
 - Bump `rule_version` to a new unique value that is not in the existing managed
   versions list; the host rejects a collision.
 - Write `../out/evidence/build-notes.md` with what changed and the sample URLs
@@ -2727,8 +2731,19 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   block is valid when that is all the static page provides. Optional fields
   (`category`, `brand`, `options`) may be omitted when the page has no reliable
   static source; do not invent a fallback type or a value for them.
+  For `options`, keep only purchasable values. `Select`, `Select First:`,
+  `Please select`, `Choose...`, `value=NULL_`, and disabled or hidden options
+  are UI prompts, not product specs. `normalize.options.exclude_placeholders`
+  defaults to true and drops groups that contain only prompts; use
+  `placeholder_values`/`placeholder_texts` only for site-specific wording.
+  Add an `options` check to the sample review when the page shows variant
+  selects.
 - `normalize.price`: `tax_basis: "exclusive_or_inclusive"`, `choose:
   "smaller_public_pair"`, `positive_only: true`.
+- `normalize.options`: `exclude_quantity: true`, `strip_price_delta: true`;
+  `exclude_placeholders` defaults to true and removes prompt-only select
+  values. Add `placeholder_values`/`placeholder_texts` only for wording the
+  shared detector does not cover.
 - `validate.required_fields`: the five core fields above; assertions for
   positive price and 3-letter currency.
 - `output`: `url_list.enabled: true`, `product_csv.enabled: true`,

@@ -19,6 +19,7 @@ from .normalize import (
     clean_name,
     clean_text,
     inner_html,
+    is_placeholder_option,
     normalize_currency,
     parse_number,
     serialize_option_groups,
@@ -286,7 +287,7 @@ def _run_extractor(
     if extractor_type == "breadcrumb":
         return _extract_breadcrumb(page, fallback, label)
     if extractor_type == "option_groups":
-        return _extract_option_groups(page, fallback, label)
+        return _extract_option_groups(page, fallback, label, plan)
     if extractor_type == "price_pair":
         return _extract_price_pair(page, fallback, plan, label)
     if extractor_type == "canonical":
@@ -614,7 +615,20 @@ def _extract_option_groups(
     page: HtmlPage,
     fallback: dict[str, Any],
     label: str,
+    plan: dict[str, Any],
 ) -> FieldHit | None:
+    normalize = plan.get("normalize")
+    option_settings = normalize.get("options") if isinstance(normalize, dict) else None
+    if not isinstance(option_settings, dict):
+        option_settings = {}
+    exclude_placeholders = option_settings.get("exclude_placeholders", True) is not False
+    placeholder_values = option_settings.get("placeholder_values") or []
+    placeholder_texts = option_settings.get("placeholder_texts") or []
+    if not isinstance(placeholder_values, list):
+        placeholder_values = []
+    if not isinstance(placeholder_texts, list):
+        placeholder_texts = []
+
     groups: list[tuple[str, list[str]]] = []
     for group in page.css(fallback["group_selector"]):
         label_element = group.cssselect(fallback.get("label_selector", "label"))
@@ -623,7 +637,16 @@ def _extract_option_groups(
             name = clean_text(group.get("data-name"))
         values: list[str] = []
         for option in group.cssselect(fallback.get("option_selector", "select option")):
+            if option.get("disabled") is not None or option.get("hidden") is not None:
+                continue
             text = clean_text(option.text_content())
+            if exclude_placeholders and is_placeholder_option(
+                clean_text(option.get("value")),
+                text,
+                extra_values=placeholder_values,
+                extra_texts=placeholder_texts,
+            ):
+                continue
             if text and text not in {"--", "-", "—"}:
                 values.append(text)
         if not values:
@@ -631,11 +654,22 @@ def _extract_option_groups(
                 fallback.get("radio_selector", 'input[type="radio"]')
             ):
                 value = clean_text(radio.get("value") or radio.get("aria-label"))
+                if exclude_placeholders and is_placeholder_option(
+                    "",
+                    value,
+                    extra_values=placeholder_values,
+                    extra_texts=placeholder_texts,
+                ):
+                    continue
                 if value:
                     values.append(value)
         if name and values:
             groups.append((name, values))
-    serialized = serialize_option_groups(groups)
+    serialized = serialize_option_groups(
+        groups,
+        exclude_placeholders=exclude_placeholders,
+        placeholder_texts=placeholder_texts,
+    )
     return FieldHit(serialized, label) if serialized else None
 
 

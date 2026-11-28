@@ -75,6 +75,106 @@ class JsonLdTakeTests(unittest.TestCase):
         self.assertEqual(product.values["price.amount"], 19)
 
 
+class OptionGroupPlaceholderTests(unittest.TestCase):
+    HTML = """
+    <html><body>
+      <div id="options">
+        <div class="option">
+          <label>Top</label>
+          <select name="top">
+            <option value="NULL_" selected>Select First:</option>
+            <option value="V1">Ceramic: Matt Arenaria Brown</option>
+            <option value="V2" disabled>Ceramic: Discontinued</option>
+          </select>
+        </div>
+        <div class="option">
+          <label>Frame</label>
+          <select name="frame">
+            <option value="NULL_">Select:</option>
+          </select>
+        </div>
+        <div class="option">
+          <label>Size</label>
+          <select name="size">
+            <option value="">Small</option>
+            <option value="M">Medium</option>
+          </select>
+        </div>
+        <div class="option">
+          <label>Finish</label>
+          <select name="finish">
+            <option value="DEFAULT">Oak</option>
+            <option>Select a finish</option>
+            <option>Walnut</option>
+          </select>
+        </div>
+        <div class="option">
+          <label>Engraving</label>
+          <select name="engraving">
+            <option value="none">None</option>
+            <option value="name">Name</option>
+          </select>
+        </div>
+      </div>
+    </body></html>
+    """
+
+    def _plan(self, options: dict | None = None) -> dict:
+        plan = {
+            "site": {"locale": "en-GB"},
+            "extract": {
+                "fields": {
+                    "options": {
+                        "fallbacks": [
+                            {
+                                "type": "option_groups",
+                                "group_selector": "#options .option",
+                                "label": "option_groups",
+                            }
+                        ]
+                    }
+                }
+            },
+        }
+        if options is not None:
+            plan["normalize"] = {"options": options}
+        return plan
+
+    def _product(self, options: dict | None = None):
+        return extract_product(
+            HtmlPage(self.HTML, "https://example.test/products/table"),
+            self._plan(options),
+        )
+
+    def test_placeholder_prompts_and_disabled_options_are_removed(self) -> None:
+        product = self._product()
+        self.assertEqual(
+            product.values["options"],
+            "Top#Ceramic: Matt Arenaria Brown~Size#Small|Medium"
+            "~Finish#Oak|Walnut~Engraving#None|Name",
+        )
+
+    def test_disabling_placeholder_filter_keeps_prompt_labels(self) -> None:
+        product = self._product({"exclude_placeholders": False})
+        self.assertEqual(
+            product.values["options"],
+            "Top#Select First:|Ceramic: Matt Arenaria Brown~Frame#Select:"
+            "~Size#Small|Medium~Finish#Oak|Select a finish|Walnut"
+            "~Engraving#None|Name",
+        )
+
+    def test_custom_placeholder_values_and_texts_are_applied(self) -> None:
+        product = self._product(
+            {
+                "placeholder_values": ["DEFAULT"],
+                "placeholder_texts": ["Select a finish"],
+            }
+        )
+        self.assertNotIn("Oak", product.values["options"])
+        self.assertNotIn("Select a finish", product.values["options"])
+        self.assertIn("Walnut", product.values["options"])
+
+
 class JsonLdProductSelectionTests(unittest.TestCase):
     @staticmethod
     def _page(*nodes: dict) -> HtmlPage:

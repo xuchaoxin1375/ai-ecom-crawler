@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import math
 import re
+from collections.abc import Iterable
 from typing import Any
 from urllib.parse import urlparse
 
@@ -70,6 +71,39 @@ PRICE_DELTA_RE = re.compile(
     re.IGNORECASE,
 )
 HTML_TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
+PLACEHOLDER_OPTION_VALUES = {
+    "null",
+    "null_",
+    "undefined",
+    "select",
+    "select_",
+    "please_select",
+    "please-select",
+    "choose",
+}
+PLACEHOLDER_OPTION_TEXT_RE = re.compile(
+    r"^(?:please\s+)?(?:select|choose)"
+    r"(?:\s+(?:first|one|an?\s+option|your\s+(?:option|choice)"
+    r"|(?:a|an|the|your)\s+[a-z][a-z -]{0,30}))?"
+    r"[\s.…:：]*$",
+    re.IGNORECASE,
+)
+PLACEHOLDER_OPTION_LOCALIZED_RE = re.compile(
+    r"^(?:(?:veuillez\s+)?(?:sélectionnez|selectionnez|choisissez)|"
+    r"(?:bitte\s+)?(?:auswählen|auswaehlen|wählen|waehlen)|"
+    r"(?:seleccione|selecciona|elige)|(?:seleziona|scegli)|"
+    r"(?:selecione|escolha)|(?:selecteer|kies)|wybierz|выберите)"
+    r"(?:\s+.*)?[\s.…:：]*$",
+    re.IGNORECASE,
+)
+PLACEHOLDER_ONLY_RE = re.compile(r"^[-–—_.·…\s]+$")
+PROMPT_TEXT_PREFIX_RE = re.compile(
+    r"^(?:please\s+)?(?:select|choose)\b"
+    r"|^(?:(?:veuillez\s+)?(?:sélectionnez|selectionnez|choisissez))\b"
+    r"|^(?:bitte\s+)?(?:auswählen|auswaehlen|wählen|waehlen)\b"
+    r"|^(?:seleccione|selecciona|elige|seleziona|scegli|selecione|escolha|selecteer|kies|wybierz|выберите)\b",
+    re.IGNORECASE,
+)
 
 
 def clean_text(value: Any) -> str:
@@ -250,6 +284,56 @@ def strip_price_delta(value: str) -> str:
     return PRICE_DELTA_RE.sub("", value).strip()
 
 
+def is_placeholder_option_text(
+    text: str,
+    *,
+    extra_texts: Iterable[str] = (),
+) -> bool:
+    """Return True for UI prompts and empty/punctuation-only option labels.
+
+    Select controls commonly publish a first option such as ``Select``,
+    ``Select First:`` or ``Please select``. Those labels are prompts, not
+    purchasable product values, and must not enter the compatibility attribute
+    string.
+    """
+    key = clean_text(text).casefold()
+    if not key:
+        return True
+    extra = {
+        clean_text(value).casefold()
+        for value in extra_texts
+        if clean_text(value)
+    }
+    if key in extra:
+        return True
+    if PLACEHOLDER_ONLY_RE.fullmatch(key):
+        return True
+    if PLACEHOLDER_OPTION_TEXT_RE.fullmatch(key):
+        return True
+    if PLACEHOLDER_OPTION_LOCALIZED_RE.fullmatch(key):
+        return True
+    return bool(key.endswith((":", "：")) and PROMPT_TEXT_PREFIX_RE.match(key))
+
+
+def is_placeholder_option(
+    value: str,
+    text: str,
+    *,
+    extra_values: Iterable[str] = (),
+    extra_texts: Iterable[str] = (),
+) -> bool:
+    """Detect placeholder options by both their value sentinel and label."""
+    value_key = clean_text(value).casefold()
+    extra = {
+        clean_text(item).casefold()
+        for item in extra_values
+        if clean_text(item)
+    }
+    if value_key and (value_key in PLACEHOLDER_OPTION_VALUES or value_key in extra):
+        return True
+    return is_placeholder_option_text(text, extra_texts=extra_texts)
+
+
 def escape_option(value: str) -> str:
     return (
         value.replace("\\", "\\\\")
@@ -259,7 +343,12 @@ def escape_option(value: str) -> str:
     )
 
 
-def serialize_option_groups(groups: list[tuple[str, list[str]]]) -> str:
+def serialize_option_groups(
+    groups: list[tuple[str, list[str]]],
+    *,
+    exclude_placeholders: bool = True,
+    placeholder_texts: Iterable[str] = (),
+) -> str:
     serialized: list[str] = []
     seen_names: set[str] = set()
     for name, values in groups:
@@ -274,6 +363,10 @@ def serialize_option_groups(groups: list[tuple[str, list[str]]]) -> str:
             cleaned_value = strip_price_delta(clean_text(value))
             value_key = cleaned_value.casefold()
             if not cleaned_value or value_key in seen_values:
+                continue
+            if exclude_placeholders and is_placeholder_option_text(
+                cleaned_value, extra_texts=placeholder_texts
+            ):
                 continue
             seen_values.add(value_key)
             unique_values.append(cleaned_value)

@@ -375,6 +375,18 @@ def _validate_normalize(normalize: dict[str, Any]) -> None:
         raise PlanError("normalize.options.exclude_quantity must be true")
     if options.get("strip_price_delta") is False:
         raise PlanError("normalize.options.strip_price_delta must be true")
+    if "exclude_placeholders" in options and not isinstance(
+        options["exclude_placeholders"], bool
+    ):
+        raise PlanError("normalize.options.exclude_placeholders must be a boolean")
+    for key in ("placeholder_values", "placeholder_texts"):
+        if key not in options:
+            continue
+        values = _require_list(options[key], f"normalize.options.{key}")
+        if any(not isinstance(item, str) or not item.strip() for item in values):
+            raise PlanError(
+                f"normalize.options.{key} must contain non-empty strings"
+            )
 
 
 def _validate_validate(validate: dict[str, Any], fields: dict[str, Any]) -> None:
