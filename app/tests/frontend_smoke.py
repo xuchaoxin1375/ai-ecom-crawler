@@ -313,7 +313,7 @@ def run_worker(root: Path) -> int:
 
 
 def supervise(root: Path) -> None:
-    from tests.parallel_runner import _Job, admit_windows_worker
+    from tests import parallel_runner
 
     windows = sys.platform == "win32"
     scratch = root / "tmp"
@@ -332,7 +332,7 @@ def supervise(root: Path) -> None:
     )
     if screenshot_dir := os.environ.get("ECOM_SMOKE_SCREENSHOT_DIR"):
         env["ECOM_SMOKE_SCREENSHOT_DIR"] = screenshot_dir
-    job = _Job() if windows else None
+    job = parallel_runner._Job() if windows else None
     worker = None
     try:
         started = time.monotonic()
@@ -351,7 +351,7 @@ def supervise(root: Path) -> None:
             creationflags=subprocess.CREATE_NO_WINDOW if windows else 0,
         )
         if job is not None:
-            admit_windows_worker(job, worker, root / "worker.pid", started + 10)
+            parallel_runner.admit_windows_worker(job, worker, root / "worker.pid", started + 10)
         gate = worker.stdin
         if gate is None:
             raise OSError("Worker start pipe unavailable")

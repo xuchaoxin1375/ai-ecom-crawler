@@ -59,28 +59,41 @@ GROUPS = {
 }
 PARALLEL_GROUPS = ("build", "runtime")
 FULL_SHARDS = ("shard-1", "shard-2")
-PARALLEL_TIMEOUT = 180
+PARALLEL_TIMEOUT = 300
 _CHILD = "_parallel-child"
 
 # Rounded seconds from the Windows serial baseline in docs/23. Modules absent
 # from the baseline use an estimate based on their test count.
 _MODULE_SECONDS = {
-    "tests.test_builds": 75,
-    "tests.test_batches": 28,
+    "tests.test_builds": 85,
+    "tests.test_batches": 25,
     "tests.test_web": 23,
-    "tests.test_browser_actions": 22,
-    "tests.test_workbench": 11,
-    "tests.test_hybrid": 9,
-    "tests.test_control_flow": 7,
+    "tests.test_browser_actions": 23,
+    "tests.test_workbench": 17,
+    "tests.test_hybrid": 10,
+    "tests.test_control_flow": 9,
     "tests.test_execution": 7,
-    "tests.test_browser": 4,
+    "tests.test_browser": 6,
     "tests.test_test_runner": 4,
     "tests.test_shopify": 3,
     "tests.test_stop_evidence": 3,
+    "tests.test_batch_folders": 3,
     "tests.test_run_config": 2,
     "tests.test_feedback": 2,
     "tests.test_rule_lifecycle": 2,
+    "tests.test_resources": 2,
+    "tests.test_lease": 2,
+    "tests.test_control": 2,
     "tests.test_harness": 2,
+    "tests.test_task_analysis_api": 2,
+    "tests.test_image_proxy": 1,
+    "tests.test_rate_policy": 1,
+    "tests.test_worker_quota": 1,
+    "tests.test_dependency_bridge": 1,
+    "tests.test_cli": 1,
+    "tests.test_service": 1,
+    "tests.test_preview_settings": 1,
+    "tests.test_migrate_rules": 1,
 }
 
 
@@ -159,6 +172,17 @@ def split_full_suite(suite: unittest.TestSuite) -> dict[str, unittest.TestSuite]
 
 def _fingerprint(ids: list[str]) -> str:
     return hashlib.sha256("\n".join(sorted(ids)).encode("utf-8")).hexdigest()
+
+
+def resolve_jobs(group: str, jobs: int | None, match: list[str]) -> int:
+    """Resolve worker count; the full suite runs two workers unless filtered."""
+    if group == "parallel":
+        return 2
+    if group != "all":
+        return 1
+    if jobs is not None:
+        return jobs
+    return 1 if match else 2
 
 
 def parallel_plan(
@@ -241,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
             "Examples (with app dev dependencies installed): "
             "python app/tests/run.py; python app/tests/run.py build -k price_regression; "
             "python app/tests/run.py parallel; python app/tests/run.py all; "
-            "python app/tests/run.py all --jobs 2. "
+            "python app/tests/run.py all --jobs 1. "
             "Browser tests require installed Chromium; "
             "some build tests require Node.js. Tests use temporary files, SQLite, and local "
             "fixture processes as needed. The script does not install dependencies. "
@@ -252,8 +276,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "group", nargs="?", default="quick", choices=(*GROUPS, "parallel", "all"),
         help="quick (default): data contracts and batch API; api, build, runtime, or browser: "
-        "one area; parallel: build + runtime on Windows, without Chromium; "
-        "all: discover the full backend suite",
+        "one area; parallel: build + runtime in two workers, without Chromium; "
+        "all: discover the full backend suite (two workers by default)",
     )
     parser.add_argument(
         "-k", "--match", action="append", default=[], metavar="PATTERN",
@@ -264,7 +288,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "-j", "--jobs", type=int, choices=(1, 2),
-        help="all only: 1 (default) runs serially; 2 runs two Windows workers without --match",
+        help="all only: 2 (default) runs two workers; 1 runs serially; "
+        "--match falls back to serial unless 2 is explicit",
     )
     parser.add_argument(
         "--timeout", type=int, metavar="SECONDS",
@@ -276,15 +301,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.jobs is not None and args.group != "all":
         parser.error("--jobs is only supported with all")
-    parallel = args.group == "parallel" or args.jobs == 2
+    jobs = resolve_jobs(args.group, args.jobs, args.match)
+    parallel = jobs == 2
+    if parallel and args.match:
+        parser.error("parallel mode does not accept --match; add --jobs 1 for a filtered run")
     if not parallel and args.timeout is not None:
         parser.error("--timeout is only supported in parallel mode")
     try:
         if parallel:
-            if sys.platform != "win32":
-                parser.error("parallel mode requires Windows; use serial all or a single group")
-            if args.match:
-                parser.error("parallel mode does not accept --match; use a serial invocation")
             if args.timeout is not None and args.timeout < 1:
                 parser.error("--timeout must be positive")
             from tests.parallel_runner import run_parallel

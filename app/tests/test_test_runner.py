@@ -8,12 +8,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from ecom_crawler.runtime.resources import pid_alive
+from tests.parallel_runner import run_parallel
 from tests.run import (
     GROUPS,
     PARALLEL_GROUPS,
     iter_cases,
     load_suite,
     parallel_plan,
+    resolve_jobs,
     run_suite,
     split_full_suite,
 )
@@ -49,6 +52,14 @@ class TestSelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "differ from full test discovery"):
             parallel_plan(shards, full_suite=full_suite)
 
+    def test_full_suite_defaults_to_two_workers(self) -> None:
+        self.assertEqual(resolve_jobs("all", None, []), 2)
+        self.assertEqual(resolve_jobs("all", None, ["BatchApiTests"]), 1)
+        self.assertEqual(resolve_jobs("all", 1, []), 1)
+        self.assertEqual(resolve_jobs("all", 2, []), 2)
+        self.assertEqual(resolve_jobs("quick", None, []), 1)
+        self.assertEqual(resolve_jobs("parallel", None, []), 2)
+
     def test_quiet_suite_reports_module_timing_and_still_rejects_skips(self) -> None:
         class Fixture(unittest.TestCase):
             @unittest.skip("required fixture unavailable")
@@ -64,11 +75,7 @@ class TestSelectionTests(unittest.TestCase):
         self.assertIn("Not verified:", report.getvalue())
 
 
-if sys.platform == "win32":
-    from ecom_crawler.runtime.resources import pid_alive
-    from tests.parallel_runner import run_parallel
-
-    _FAKE_WORKER = """
+_FAKE_WORKER = """
 import os, subprocess, sys, tempfile, time
 from pathlib import Path
 mode, probe, group, fingerprint, receipt, quiet = sys.argv[1:]
@@ -99,42 +106,43 @@ if group == 'build':
 receipt.write_text(fingerprint, encoding='ascii')
 """
 
-    class WindowsParallelRunnerTests(unittest.TestCase):
-        def _run(self, mode: str, timeout: int = 10) -> tuple[int, str, bool | None]:
-            with tempfile.TemporaryDirectory() as temporary:
-                probe = Path(temporary) / "child.pid"
-                report = io.StringIO()
-                with patch("tempfile.tempdir", temporary), contextlib.redirect_stderr(report):
-                    result = run_parallel(
-                        [sys.executable, "-c", _FAKE_WORKER, mode, str(probe)],
-                        {"build": "build-expected", "runtime": "runtime-expected"},
-                        quiet=True, timeout=timeout,
-                    )
-                alive = pid_alive(int(probe.read_text(encoding="ascii"))) if probe.exists() else None
-                if result == 0:
-                    self.assertEqual(list(Path(temporary).iterdir()), [])
-                return result, report.getvalue(), alive
 
-        def test_both_workers_pass_and_remove_their_temporary_directories(self) -> None:
-            code, report, _ = self._run("pass")
-            self.assertEqual(code, 0, report)
-            self.assertRegex(report, r"build: passed in \d+\.\d+s")
-            self.assertRegex(report, r"runtime: passed in \d+\.\d+s")
+class ParallelRunnerTests(unittest.TestCase):
+    def _run(self, mode: str, timeout: int = 10) -> tuple[int, str, bool | None]:
+        with tempfile.TemporaryDirectory() as temporary:
+            probe = Path(temporary) / "child.pid"
+            report = io.StringIO()
+            with patch("tempfile.tempdir", temporary), contextlib.redirect_stderr(report):
+                result = run_parallel(
+                    [sys.executable, "-c", _FAKE_WORKER, mode, str(probe)],
+                    {"build": "build-expected", "runtime": "runtime-expected"},
+                    quiet=True, timeout=timeout,
+                )
+            alive = pid_alive(int(probe.read_text(encoding="ascii"))) if probe.exists() else None
+            if result == 0:
+                self.assertEqual(list(Path(temporary).iterdir()), [])
+            return result, report.getvalue(), alive
 
-        def test_zero_exit_without_completion_receipt_fails(self) -> None:
-            code, report, _ = self._run("missing-receipt")
-            self.assertEqual(code, 1, report)
-            self.assertIn("build: failed or incomplete", report)
+    def test_both_workers_pass_and_remove_their_temporary_directories(self) -> None:
+        code, report, _ = self._run("pass")
+        self.assertEqual(code, 0, report)
+        self.assertRegex(report, r"build: passed in \d+\.\d+s")
+        self.assertRegex(report, r"runtime: passed in \d+\.\d+s")
 
-        def test_failed_worker_cannot_be_hidden_by_passing_worker(self) -> None:
-            code, report, _ = self._run("failed-worker")
-            self.assertEqual(code, 1, report)
-            self.assertIn("build: failed or incomplete", report)
-            self.assertIn("runtime: passed", report)
+    def test_zero_exit_without_completion_receipt_fails(self) -> None:
+        code, report, _ = self._run("missing-receipt")
+        self.assertEqual(code, 1, report)
+        self.assertIn("build: failed or incomplete", report)
 
-        def test_timeout_reclaims_worker_and_its_child(self) -> None:
-            code, report, alive = self._run("timeout", timeout=3)
-            self.assertEqual(code, 1, report)
-            self.assertIn("parallel time limit reached", report)
-            self.assertNotIn("cleanup could not be confirmed", report)
-            self.assertIs(alive, False, report)
+    def test_failed_worker_cannot_be_hidden_by_passing_worker(self) -> None:
+        code, report, _ = self._run("failed-worker")
+        self.assertEqual(code, 1, report)
+        self.assertIn("build: failed or incomplete", report)
+        self.assertIn("runtime: passed", report)
+
+    def test_timeout_reclaims_worker_and_its_child(self) -> None:
+        code, report, alive = self._run("timeout", timeout=3)
+        self.assertEqual(code, 1, report)
+        self.assertIn("parallel time limit reached", report)
+        self.assertNotIn("cleanup could not be confirmed", report)
+        self.assertIs(alive, False, report)
