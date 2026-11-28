@@ -112,6 +112,7 @@ import {
   WORKBENCH_DESCRIPTION_MODE_KEY,
 } from "../sites/descriptionMode";
 import { ProductThumb } from "../sites/ProductThumb";
+import { AttributePreviewDialog } from "../sites/AttributePreviewDialog";
 import { ProductPreviewDialog } from "../sites/ProductPreviewDialog";
 import { PreviewSettingsButton } from "../sites/PreviewSettingsButton";
 import { usePreviewDisplaySettings } from "../../lib/previewSettings";
@@ -431,6 +432,7 @@ export function WorkbenchPage() {
   const [previewItem, setPreviewItem] = useState<TaskItem | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [previewTab, setPreviewTab] = useState<"image" | "description">("image");
+  const [attributeItem, setAttributeItem] = useState<TaskItem | null>(null);
   const [descriptionMode, setDescriptionMode] = useDescriptionMode(
     WORKBENCH_DESCRIPTION_MODE_KEY,
   );
@@ -3688,12 +3690,19 @@ export function WorkbenchPage() {
                                 {previewPrice(item)}
                               </td>
                               <td className="px-2 py-1.5 align-top">
-                                <span
-                                  className="line-clamp-2 break-words text-[11px] text-ink-2"
-                                  title={attributes || undefined}
-                                >
-                                  {attributes || "—"}
-                                </span>
+                                {attributes ? (
+                                  <button
+                                    type="button"
+                                    className="line-clamp-2 w-full break-words rounded-control text-left text-[11px] text-ink-2 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                                    title="查看属性结构与 JSON"
+                                    aria-label={`查看属性：${previewName(item)}`}
+                                    onClick={() => setAttributeItem(item)}
+                                  >
+                                    {attributes}
+                                  </button>
+                                ) : (
+                                  <span className="text-[11px] text-ink-3">—</span>
+                                )}
                               </td>
                               <td className="px-2 py-1.5 align-top text-[10.5px] text-ink-3 tabular">
                                 {formatTime(item.occurred_at)}
@@ -4459,6 +4468,16 @@ export function WorkbenchPage() {
         taskId={selectedTaskId}
         initialTab={previewTab}
         onOpenChange={setPreviewOpen}
+      />
+      <AttributePreviewDialog
+        key={`${attributeItem?.item_id ?? "none"}-${Boolean(attributeItem)}`}
+        open={Boolean(attributeItem)}
+        attributes={attributeItem ? previewAttributes(attributeItem) : ""}
+        productName={attributeItem ? previewName(attributeItem) : undefined}
+        sourceUrl={attributeItem?.url}
+        onOpenChange={(open) => {
+          if (!open) setAttributeItem(null);
+        }}
       />
       <Toast toast={toast} onDismiss={dismissToast} />
     </div>

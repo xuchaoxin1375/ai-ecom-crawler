@@ -884,6 +884,16 @@ it("shows live product data and runtime log lines", async () => {
   ).toBeInTheDocument();
   expect(screen.getByText("Taille#S|M")).toBeInTheDocument();
 
+  fireEvent.click(screen.getByRole("button", { name: "查看属性：Fixture product" }));
+  const attributesDialog = await screen.findByRole("dialog", { name: "属性详情" });
+  expect(within(attributesDialog).getByText("Taille")).toBeInTheDocument();
+  expect(
+    within(attributesDialog).getByRole("region", { name: "属性 JSON 代码" }),
+  ).toHaveTextContent('"name": "Taille"');
+  fireEvent.click(
+    within(attributesDialog).getByRole("button", { name: "关闭属性详情" }),
+  );
+
   expect(
     screen.getByRole("button", { name: "预览设置：图片与列表" }),
   ).toBeInTheDocument();

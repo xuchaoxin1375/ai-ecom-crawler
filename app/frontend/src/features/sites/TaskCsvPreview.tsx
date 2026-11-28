@@ -9,6 +9,7 @@ import { Button } from "../../components/ui/Button";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { DescriptionModeToggle } from "./DescriptionModeToggle";
 import { ProductThumb } from "./ProductThumb";
+import { AttributePreviewDialog } from "./AttributePreviewDialog";
 import { ProductPreviewDialog } from "./ProductPreviewDialog";
 import { PreviewSettingsButton } from "./PreviewSettingsButton";
 import { useDescriptionMode } from "./descriptionMode";
@@ -63,6 +64,7 @@ function csvRowItem(row: Record<string, unknown>, index: number): TaskItem {
         description_html: String(row.description_html || ""),
         brand: String(row.brand || ""),
         category: String(row.category || ""),
+        attributes: String(row.attributes || ""),
       },
     },
   };
@@ -78,6 +80,11 @@ export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
   const [previewItem, setPreviewItem] = useState<TaskItem | null>(null);
   const [previewTab, setPreviewTab] = useState<"image" | "description">("image");
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [attributePreview, setAttributePreview] = useState<{
+    attributes: string;
+    name: string;
+    sourceUrl: string;
+  } | null>(null);
   const [descriptionMode, setDescriptionMode] = useDescriptionMode();
   const { thumbnailsEnabled, ready: previewSettingsReady } =
     usePreviewDisplaySettings();
@@ -277,6 +284,23 @@ export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
                           ) : (
                             "—"
                           )
+                        ) : column === "attributes" &&
+                          String(row[column] || "").trim() ? (
+                          <button
+                            type="button"
+                            className="block w-full truncate text-left hover:text-accent hover:underline"
+                            title="点击查看属性结构与 JSON"
+                            aria-label={`查看属性：${String(row.name || "商品")}`}
+                            onClick={() =>
+                              setAttributePreview({
+                                attributes: String(row[column]),
+                                name: String(row.name || "商品"),
+                                sourceUrl: String(row.source_url || ""),
+                              })
+                            }
+                          >
+                            {String(row[column])}
+                          </button>
                         ) : (
                           displayValue(row[column])
                         )}
@@ -335,6 +359,15 @@ export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
         taskId={taskId}
         initialTab={previewTab}
         onOpenChange={setPreviewOpen}
+      />
+      <AttributePreviewDialog
+        open={Boolean(attributePreview)}
+        attributes={attributePreview?.attributes ?? ""}
+        productName={attributePreview?.name}
+        sourceUrl={attributePreview?.sourceUrl}
+        onOpenChange={(open) => {
+          if (!open) setAttributePreview(null);
+        }}
       />
     </section>
   );

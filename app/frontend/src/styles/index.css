@@ -208,3 +208,29 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* Prism token classes are scoped to the attribute JSON viewer. */
+.attribute-json-code .token.property {
+  color: var(--color-accent);
+}
+
+.attribute-json-code .token.string {
+  color: var(--color-warning);
+}
+
+.attribute-json-code .token.number {
+  color: var(--color-info);
+}
+
+.attribute-json-code .token.boolean,
+.attribute-json-code .token.null {
+  color: var(--color-danger);
+}
+
+.attribute-json-code .token.punctuation {
+  color: var(--color-ink-3);
+}
+
+.attribute-json-code .token.operator {
+  color: var(--color-ink-3);
+}

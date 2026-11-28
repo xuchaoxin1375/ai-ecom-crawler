@@ -83,6 +83,40 @@ describe("TaskCsvPreview", () => {
     );
   });
 
+  it("opens the attribute structure and JSON from the attributes column", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          task_id: "web-1",
+          state: "FINISHED",
+          live: false,
+          columns: ["name", "attributes", "source_url"],
+          rows: [
+            {
+              name: "CSV 商品",
+              attributes: "Taille#S|M~Couleur#Rouge|Bleu",
+              source_url: "https://example.test/p/1",
+            },
+          ],
+          total: 1,
+          source: "products.csv",
+        }),
+      ),
+    );
+
+    renderWithQuery(<TaskCsvPreview taskId="web-1" live={false} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "查看属性：CSV 商品" }));
+    const dialog = await screen.findByRole("dialog", { name: "属性详情" });
+    expect(within(dialog).getByText("Taille")).toBeInTheDocument();
+    expect(within(dialog).getByText("Bleu")).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("region", { name: "属性 JSON 代码" }),
+    ).toHaveTextContent('"name": "Couleur"');
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭属性详情" }));
+  });
+
   it("toggles description wrapping and opens the full description on click", async () => {
     vi.stubGlobal(
       "fetch",

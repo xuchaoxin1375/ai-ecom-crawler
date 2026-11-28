@@ -36,6 +36,7 @@ import {
   previewName,
   productPreview,
 } from "./site";
+import { AttributePreview } from "./AttributePreview";
 import { ProductThumb } from "./ProductThumb";
 
 interface ProductPreviewDialogProps {
@@ -43,7 +44,7 @@ interface ProductPreviewDialogProps {
   item: TaskItem | null;
   items?: TaskItem[];
   taskId?: string | null;
-  initialTab?: "image" | "description";
+  initialTab?: "image" | "description" | "attributes";
   onOpenChange: (open: boolean) => void;
 }
 
@@ -160,7 +161,7 @@ export function ProductPreviewDialog({
   const activeIndex = foundIndex >= 0 ? foundIndex : 0;
   const activeItem =
     foundIndex >= 0 ? gallery[foundIndex] : (pinnedItem ?? gallery[0] ?? item);
-  const [tab, setTab] = useState<"image" | "description">(initialTab);
+  const [tab, setTab] = useState<"image" | "description" | "attributes">(initialTab);
   const [zoom, setZoom] = useState(1);
   const [message, setMessage] = useState("");
 
@@ -173,14 +174,26 @@ export function ProductPreviewDialog({
   const plainDescription = htmlToText(description);
   const hasImage = Boolean(image);
   const hasDescription = Boolean(plainDescription);
+  const hasAttributes = Boolean(attributes);
   const activeTab =
     tab === "image" && hasImage
       ? "image"
-      : hasDescription
+      : tab === "description" && hasDescription
         ? "description"
-        : hasImage
-          ? "image"
-          : "empty";
+        : tab === "attributes" && hasAttributes
+          ? "attributes"
+          : hasImage
+            ? "image"
+            : hasDescription
+              ? "description"
+              : hasAttributes
+                ? "attributes"
+                : "empty";
+  const availableTabs = [
+    ...(hasImage ? [{ key: "image" as const, label: "图片" }] : []),
+    ...(hasDescription ? [{ key: "description" as const, label: "完整描述" }] : []),
+    ...(hasAttributes ? [{ key: "attributes" as const, label: "属性" }] : []),
+  ];
   const title = activeItem ? previewName(activeItem) : "商品预览";
   const meta = activeItem
     ? [
@@ -255,6 +268,7 @@ export function ProductPreviewDialog({
           "",
       );
       if (nextDescription) setTab("description");
+      else if (previewAttributes(nextItem)) setTab("attributes");
     }
   }
 
@@ -309,25 +323,20 @@ export function ProductPreviewDialog({
             </div>
           </header>
 
-          {hasImage && hasDescription ? (
+          {availableTabs.length > 1 ? (
             <div
               className="flex items-center gap-1 overflow-x-auto border-b border-line px-4 py-2 sm:px-6"
               role="tablist"
               aria-label="预览内容"
             >
-              {(
-                [
-                  ["image", "图片"],
-                  ["description", "完整描述"],
-                ] as const
-              ).map(([key, label]) => (
+              {availableTabs.map(({ key, label }) => (
                 <button
                   key={key}
                   type="button"
                   role="tab"
                   aria-selected={activeTab === key}
                   className={cn(
-                    "h-7 rounded-full border px-2.5 text-[11px] font-medium",
+                    "h-7 shrink-0 rounded-full border px-2.5 text-[11px] font-medium",
                     activeTab === key
                       ? "border-accent/30 bg-accent-soft text-accent"
                       : "border-line bg-surface text-ink-2 hover:bg-surface-muted",
@@ -416,7 +425,14 @@ export function ProductPreviewDialog({
                 {attributes || product.description_status ? (
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-3">
                     {attributes ? (
-                      <span className="break-words">属性：{attributes}</span>
+                      <button
+                        type="button"
+                        className="break-words text-left text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                        title="查看属性结构与 JSON"
+                        onClick={() => setTab("attributes")}
+                      >
+                        属性：{attributes}
+                      </button>
                     ) : null}
                     {product.description_status ? (
                       <Badge
@@ -460,6 +476,8 @@ export function ProductPreviewDialog({
                   ) : null}
                 </div>
               </div>
+            ) : activeTab === "attributes" && hasAttributes ? (
+              <AttributePreview attributes={attributes} />
             ) : (
               <div className="space-y-3 rounded-panel border border-line bg-surface-muted px-4 py-4">
                 <p className="text-sm text-ink-2">

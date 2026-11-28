@@ -9,6 +9,7 @@ function product(
   name: string,
   image: string,
   description = "",
+  attributes = "",
 ): TaskItem {
   return {
     item_id: itemId,
@@ -26,6 +27,7 @@ function product(
         price_currency: "EUR",
         description_text: description,
         description_status: description ? "complete" : "missing",
+        attributes,
       },
     },
   };
@@ -92,6 +94,32 @@ describe("ProductPreviewDialog", () => {
 
     expect(screen.getByText("这是完整描述内容。")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "下一张商品" })).toBeNull();
+  });
+
+  it("shows attributes as a structured tab with the JSON viewer", () => {
+    const item = product(
+      "p-4",
+      "有属性的商品",
+      "https://example.test/4.jpg",
+      "",
+      "Taille#S|M~Couleur#Rouge",
+    );
+
+    render(
+      <ProductPreviewDialog
+        open
+        item={item}
+        items={[item]}
+        onOpenChange={() => undefined}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "属性" }));
+    expect(screen.getByText("Taille")).toBeInTheDocument();
+    expect(screen.getByText("Rouge")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "属性 JSON 代码" })).toHaveTextContent(
+      '"name": "Taille"',
+    );
   });
 
   it("hides the thumbnail rail when list thumbnails are disabled", () => {
