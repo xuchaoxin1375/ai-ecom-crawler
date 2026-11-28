@@ -28,6 +28,7 @@ import os
 import shutil
 import socket
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -177,6 +178,7 @@ class BrowserFetcher:
         self.backoff_ms = max(0, int(backoff_ms))
         self._lock = threading.Lock()
         self._proc = process
+        self._temp_dir: Path | None = None
         self._browser = browser
         self._context = context
         self._page = page
@@ -585,11 +587,22 @@ class BrowserFetcher:
             self._browser_name = browser_name
             port = _free_port()
             args = self._launch_args(executable, port)
+            # Chromium keeps its process-singleton socket and shared-memory
+            # files in the temp directory. Keep them in a private directory so
+            # shutdown can remove them even when the browser is killed.
+            self._temp_dir = Path(tempfile.mkdtemp(prefix="ecom-b-"))
+            env = {
+                **os.environ,
+                "TMPDIR": str(self._temp_dir),
+                "TMP": str(self._temp_dir),
+                "TEMP": str(self._temp_dir),
+            }
             self._proc = subprocess.Popen(
                 args,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
+                env=env,
             )
             self._launched = True
             register_process(
@@ -738,6 +751,10 @@ class BrowserFetcher:
                 proc.wait(timeout=5)
             except (subprocess.TimeoutExpired, OSError):
                 pass
+        temp_dir = self._temp_dir
+        self._temp_dir = None
+        if temp_dir is not None and not _remove_path(temp_dir):
+            logger.debug("browser temp cleanup failed: %s", temp_dir)
         if _remove_path(self._profile_dir):
             try:
                 self.store.remove_resource(self.task_id, self._process_resource)

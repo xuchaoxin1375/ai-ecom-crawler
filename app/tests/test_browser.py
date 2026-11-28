@@ -473,6 +473,8 @@ class BrowserIntegrationTests(unittest.TestCase):
             self.assertIn('<h1 id="name"></h1>', static_html)
             self.assertNotIn(">Rendered Shirt<", static_html)
 
+            browser_temp = Path(tempfile.gettempdir())
+            known_temp = set(browser_temp.glob("ecom-b-*"))
             result = run_and_export(
                 rule_path=rule,
                 db_path=root / "tasks.db",
@@ -506,6 +508,11 @@ class BrowserIntegrationTests(unittest.TestCase):
             store = TaskStore(root / "tasks.db")
             self.assertEqual(store.list_resources("browser-fixture"), [])
             self.assertFalse((root / "tasks" / "browser-fixture" / "browser-profile").exists())
+            self.assertEqual(
+                set(browser_temp.glob("ecom-b-*")) - known_temp,
+                set(),
+                "browser launch left its private temp directory behind",
+            )
             self.assertFalse(pid_alive(int(pid)))
 
     def test_hybrid_static_navigation_and_browser_product(self) -> None:

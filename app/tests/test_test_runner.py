@@ -94,6 +94,8 @@ if mode == 'pass':
     peer = 'runtime' if group == 'build' else 'build'
     while not (receipt.parent / f'{peer}.ready').exists():
         time.sleep(0.02)
+if mode == 'residue':
+    (Path(tempfile.gettempdir()) / f'{group}-leftover.txt').write_text('x', encoding='ascii')
 if group == 'build':
     if mode == 'timeout':
         child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])
@@ -139,6 +141,13 @@ class ParallelRunnerTests(unittest.TestCase):
         self.assertEqual(code, 1, report)
         self.assertIn("build: failed or incomplete", report)
         self.assertIn("runtime: passed", report)
+
+    def test_left_temporary_file_is_named_in_the_failure(self) -> None:
+        code, report, _ = self._run("residue")
+        self.assertEqual(code, 1, report)
+        self.assertIn("left a process or temporary files behind", report)
+        self.assertIn("build-leftover.txt", report)
+        self.assertIn("runtime-leftover.txt", report)
 
     def test_timeout_reclaims_worker_and_its_child(self) -> None:
         code, report, alive = self._run("timeout", timeout=3)

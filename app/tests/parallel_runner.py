@@ -125,6 +125,10 @@ if sys.platform == "win32":
                 raise ctypes.WinError(ctypes.get_last_error())
             return int(counts.active)
 
+        def describe(self) -> str:
+            active = self.active()
+            return f"{active} active process(es)" if active else ""
+
         def drain(self, processes: list[subprocess.Popen[bytes]] | None = None) -> None:
             if self.active() and not self.kernel.TerminateJobObject(self.handle, 1):
                 raise ctypes.WinError(ctypes.get_last_error())
@@ -166,8 +170,15 @@ class _ProcessGroups:
             return True
         return True
 
+    def alive_groups(self) -> list[int]:
+        return [group for group in self.groups if self._alive(group)]
+
     def active(self) -> int:
-        return sum(1 for group in self.groups if self._alive(group))
+        return len(self.alive_groups())
+
+    def describe(self) -> str:
+        alive = self.alive_groups()
+        return f"live process groups {alive}" if alive else ""
 
     def _signal(self, signum: int) -> None:
         for group in self.groups:
@@ -281,6 +292,22 @@ def _report(message: str) -> None:
     sys.stderr.flush()
 
 
+def _residue(scope: _Job | _ProcessGroups, workers: list[_Worker]) -> str:
+    """Describe processes and temporary files that outlived their worker."""
+    parts: list[str] = []
+    detail = scope.describe()
+    if detail:
+        parts.append(detail)
+    for worker in workers:
+        try:
+            entries = sorted(path.name for path in worker.temp.iterdir())
+        except OSError as exc:
+            entries = [f"<unreadable: {exc}>"]
+        if entries:
+            parts.append(f"{worker.name} temporary files {entries}")
+    return "; ".join(parts)
+
+
 def run_parallel(
     command: list[str], plan: dict[str, str], *, quiet: bool, timeout: int,
     modules_by_shard: dict[str, tuple[str, ...]] | None = None,
@@ -324,8 +351,11 @@ def run_parallel(
                     code = 1
             if pending:
                 time.sleep(0.05)
-        if scope.active() or any(any(worker.temp.iterdir()) for worker in workers):
-            raise OSError("test workers left a process or temporary files behind")
+        residue = _residue(scope, workers)
+        if residue:
+            raise OSError(
+                f"test workers left a process or temporary files behind: {residue}",
+            )
     except KeyboardInterrupt:
         _report("Parallel tests interrupted")
         code = 130
