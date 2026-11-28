@@ -90,9 +90,14 @@ export function WorkbenchRuleDrawer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [sampleUrl, setSampleUrl] = useState("");
-  const [sampleTaskId, setSampleTaskId] = useState<string | null>(null);
-  const [baselineTaskId, setBaselineTaskId] = useState<string | null>(null);
+  const restoredSample = node?.current_run?.sample_url ? node.current_run : null;
+  const [sampleUrl, setSampleUrl] = useState(restoredSample?.sample_url ?? "");
+  const [sampleTaskId, setSampleTaskId] = useState<string | null>(
+    restoredSample?.task_id ?? null,
+  );
+  const [baselineTaskId, setBaselineTaskId] = useState<string | null>(
+    restoredSample?.sample_baseline_task_id ?? null,
+  );
   const [sampleBusy, setSampleBusy] = useState(false);
   const [sampleError, setSampleError] = useState("");
   const [sampleNotice, setSampleNotice] = useState("");

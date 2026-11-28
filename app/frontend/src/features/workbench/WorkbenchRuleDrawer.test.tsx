@@ -449,6 +449,44 @@ describe("WorkbenchRuleDrawer", () => {
     expect(await screen.findByText("Top#New")).toBeInTheDocument();
   });
 
+  it("restores a completed sample run after reopening the drawer", async () => {
+    const restoredNode = {
+      ...node("2026.11.29-1"),
+      current_run: {
+        task_id: "web-sample",
+        state: "FINISHED",
+        outcome: "PARTIAL",
+        stop_reason: "BUDGET_EXHAUSTED",
+        counts: { valid_products: 1, failed_products: 0 },
+        started_at: "2026-11-29T03:00:00Z",
+        updated_at: "2026-11-29T03:01:00Z",
+        sample_url: "https://example.com/p1.html",
+        sample_baseline_task_id: "web-old",
+      },
+    };
+    renderDrawer(
+      siteRule({
+        active: {
+          rule_version: "2026.11.29-1",
+          sha256: "b".repeat(64),
+          path: "example-2026.11.29-1.yaml",
+          activated_at: "2026-11-29T02:00:00Z",
+        },
+        candidates: [],
+      }),
+      build(),
+      messages(),
+      vi.fn(),
+      restoredNode,
+    );
+
+    expect(await screen.findByText("Top#Select First:")).toBeInTheDocument();
+    expect(await screen.findByText("Top#New")).toBeInTheDocument();
+    expect(screen.getByLabelText("样本商品 URL")).toHaveValue(
+      "https://example.com/p1.html",
+    );
+  });
+
   it("explains when reasoning was not captured", async () => {
     renderDrawer(
       siteRule({ candidates: [] }),

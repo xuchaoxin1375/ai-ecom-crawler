@@ -542,6 +542,8 @@ export interface WorkbenchRunBrief {
   counts: Record<string, number | undefined>;
   started_at: string | null;
   updated_at: string;
+  sample_url?: string | null;
+  sample_baseline_task_id?: string | null;
 }
 
 export interface WorkbenchNodeBuild {

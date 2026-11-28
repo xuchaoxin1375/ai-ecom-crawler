@@ -1946,6 +1946,8 @@ def _workbench_task_brief(store: TaskStore, task: Task | None, root: Path) -> di
         "counts": task.counters,
         "started_at": task.started_at,
         "updated_at": task.updated_at,
+        "sample_url": task.input.get("sample_url"),
+        "sample_baseline_task_id": task.input.get("sample_baseline_task_id"),
     }
 
 
@@ -7579,6 +7581,8 @@ def create_app(
         task.input["workbench_node_id"] = node_id
         if sample_url:
             task.input["sample_url"] = sample_url
+            if latest is not None:
+                task.input["sample_baseline_task_id"] = latest.task_id
         task.state = "QUEUED"
         request_id = (
             payload.request_id
