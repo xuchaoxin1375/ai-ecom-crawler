@@ -83,6 +83,7 @@ class OptionGroupPlaceholderTests(unittest.TestCase):
           <label>Top</label>
           <select name="top">
             <option value="NULL_" selected>Select First:</option>
+            <option value="V0">-- Select --</option>
             <option value="V1">Ceramic: Matt Arenaria Brown</option>
             <option value="V2" disabled>Ceramic: Discontinued</option>
           </select>
@@ -158,8 +159,8 @@ class OptionGroupPlaceholderTests(unittest.TestCase):
         product = self._product({"exclude_placeholders": False})
         self.assertEqual(
             product.values["options"],
-            "Top#Select First:|Ceramic: Matt Arenaria Brown~Frame#Select:"
-            "~Size#Small|Medium~Finish#Oak|Select a finish|Walnut"
+            "Top#Select First:|-- Select --|Ceramic: Matt Arenaria Brown"
+            "~Frame#Select:~Size#Small|Medium~Finish#Oak|Select a finish|Walnut"
             "~Engraving#None|Name",
         )
 

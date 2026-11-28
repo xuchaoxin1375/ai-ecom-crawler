@@ -308,9 +308,12 @@ def is_placeholder_option_text(
         return True
     if PLACEHOLDER_ONLY_RE.fullmatch(key):
         return True
-    if PLACEHOLDER_OPTION_TEXT_RE.fullmatch(key):
+    stripped = key.strip(" \t\r\n-–—_.·…:：[](){}")
+    if not stripped:
         return True
-    if PLACEHOLDER_OPTION_LOCALIZED_RE.fullmatch(key):
+    if PLACEHOLDER_OPTION_TEXT_RE.fullmatch(stripped):
+        return True
+    if PLACEHOLDER_OPTION_LOCALIZED_RE.fullmatch(stripped):
         return True
     return bool(key.endswith((":", "：")) and PROMPT_TEXT_PREFIX_RE.match(key))
 
