@@ -2114,6 +2114,7 @@ export function getTaskItems(
   order: "asc" | "desc" = "asc",
   signal?: AbortSignal,
   includeDescription = false,
+  sourceUrl?: string,
 ): Promise<TaskItemPage> {
   return getJson<TaskItemPage>(
     `/api/tasks/${encodeURIComponent(taskId)}/items${query({
@@ -2123,6 +2124,7 @@ export function getTaskItems(
       state,
       order,
       include_description: includeDescription,
+      source_url: sourceUrl,
     })}`,
     signal,
   );
@@ -2350,11 +2352,14 @@ export interface WorkbenchStartResponse {
   } | null;
 }
 
-export function startWorkbenchTask(nodeId: string): Promise<WorkbenchStartResponse> {
+export function startWorkbenchTask(
+  nodeId: string,
+  body?: { request_id?: string; sample_url?: string },
+): Promise<WorkbenchStartResponse> {
   return sendJson<WorkbenchStartResponse>(
     `/api/workbench/tasks/${encodeURIComponent(nodeId)}/start`,
     "POST",
-    {},
+    body ?? {},
   );
 }
 

@@ -58,6 +58,12 @@ function validation(): RuleValidation {
       failed_products: 0,
       excluded_products: 0,
       currencies: { GBP: 2 },
+      product_samples: [
+        {
+          source_url: "https://example.com/p1.html",
+          name: "Example product",
+        },
+      ],
     },
     issue_checks: [],
     regression: { checked: 2, regressions: [] },
@@ -198,6 +204,7 @@ function renderDrawer(
   buildStatus: BuildStatus,
   buildMessages: BuildMessages = messages(),
   onChanged = vi.fn(),
+  drawerNode: WorkbenchNode = node(),
 ) {
   const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
     const value = String(url);
@@ -214,6 +221,93 @@ function renderDrawer(
       return json({ build: buildStatus });
     }
     if (
+      value.includes(`/api/workbench/tasks/${TASK_NODE}/start`) &&
+      init?.method === "POST"
+    ) {
+      return json({
+        created: true,
+        task: {
+          task_id: "web-sample",
+          task_type: "product",
+          plan_id: RULE_ID,
+          plan_version: "2026.11.29-1",
+          site_key: SITE_KEY,
+          state: "QUEUED",
+          outcome: null,
+          stop_reason: null,
+          counts: {},
+          created_at: "2026-11-29T03:00:00Z",
+          updated_at: "2026-11-29T03:00:00Z",
+        },
+        node_id: TASK_NODE,
+      });
+    }
+    if (value.includes("/api/tasks/web-sample/items")) {
+      return json({
+        total: 1,
+        items: [
+          {
+            item_id: "new-item",
+            item_type: "product",
+            url: "https://example.com/p1.html",
+            state: "DONE",
+            occurred_at: "2026-11-29T03:01:00Z",
+            attempts: 1,
+            failure_class: null,
+            result: {
+              product_preview: {
+                name: "Example product",
+                price_amount: 12.5,
+                price_currency: "GBP",
+                attributes: "Top#New",
+                primary_image_url: "https://example.com/new.jpg",
+              },
+            },
+          },
+        ],
+      });
+    }
+    if (value.includes("/api/tasks/web-old/items")) {
+      return json({
+        total: 1,
+        items: [
+          {
+            item_id: "old-item",
+            item_type: "product",
+            url: "https://example.com/p1.html",
+            state: "DONE",
+            occurred_at: "2026-11-28T03:01:00Z",
+            attempts: 1,
+            failure_class: null,
+            result: {
+              product_preview: {
+                name: "Example product",
+                price_amount: 12.5,
+                price_currency: "GBP",
+                attributes: "Top#Select First:",
+                primary_image_url: "https://example.com/old.jpg",
+              },
+            },
+          },
+        ],
+      });
+    }
+    if (value.includes("/api/tasks/web-sample")) {
+      return json({
+        task_id: "web-sample",
+        task_type: "product",
+        plan_id: RULE_ID,
+        plan_version: "2026.11.29-1",
+        site_key: SITE_KEY,
+        state: "FINISHED",
+        outcome: "PARTIAL",
+        stop_reason: "BUDGET_EXHAUSTED",
+        counts: { valid_products: 1, failed_products: 0 },
+        created_at: "2026-11-29T03:00:00Z",
+        updated_at: "2026-11-29T03:01:00Z",
+      });
+    }
+    if (
       value.includes(`/api/workbench/tasks/${TASK_NODE}`) &&
       init?.method === "PATCH"
     ) {
@@ -227,7 +321,7 @@ function renderDrawer(
     "/workbench",
     <WorkbenchRuleDrawer
       open
-      node={node()}
+      node={drawerNode}
       readOnly={false}
       onClose={() => undefined}
       onChanged={onChanged}
@@ -300,6 +394,59 @@ describe("WorkbenchRuleDrawer", () => {
     expect(
       fetchMock.mock.calls.some(([url]) => String(url).includes("/rule/activate")),
     ).toBe(false);
+  });
+
+  it("starts a single-product sample and compares the same URL", async () => {
+    const oldRunNode = {
+      ...node("2026.11.29-1"),
+      current_run: {
+        task_id: "web-old",
+        state: "FINISHED",
+        outcome: "COMPLETED",
+        stop_reason: "NATURAL_END",
+        counts: {},
+        started_at: "2026-11-28T03:00:00Z",
+        updated_at: "2026-11-28T03:01:00Z",
+      },
+    };
+    const { fetchMock } = renderDrawer(
+      siteRule({
+        active: {
+          rule_version: "2026.11.29-1",
+          sha256: "b".repeat(64),
+          path: "example-2026.11.29-1.yaml",
+          activated_at: "2026-11-29T02:00:00Z",
+        },
+        candidates: [],
+      }),
+      build(),
+      messages(),
+      vi.fn(),
+      oldRunNode,
+    );
+
+    await screen.findByLabelText("样本商品 URL");
+    await waitFor(() =>
+      expect((screen.getByLabelText("样本商品 URL") as HTMLInputElement).value).toBe(
+        "https://example.com/p1.html",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "跑 1 件样本" }));
+
+    await waitFor(() => {
+      const start = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          String(url).includes(`/api/workbench/tasks/${TASK_NODE}/start`) &&
+          init?.method === "POST",
+      );
+      expect(start).toBeTruthy();
+      expect(JSON.parse(String(start?.[1]?.body))).toMatchObject({
+        sample_url: "https://example.com/p1.html",
+      });
+    });
+
+    expect(await screen.findByText("Top#Select First:")).toBeInTheDocument();
+    expect(await screen.findByText("Top#New")).toBeInTheDocument();
   });
 
   it("explains when reasoning was not captured", async () => {

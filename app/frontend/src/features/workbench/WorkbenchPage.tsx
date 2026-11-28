@@ -4492,6 +4492,7 @@ export function WorkbenchPage() {
         />
       ) : null}
       <WorkbenchRuleDrawer
+        key={ruleDrawerNode?.node_id ?? "none"}
         open={Boolean(ruleDrawerNode)}
         node={ruleDrawerNode}
         readOnly={readOnly}

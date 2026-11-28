@@ -222,6 +222,69 @@ class WorkbenchApiTests(unittest.TestCase):
             [(entry, "DONE")],
         )
 
+    def test_start_with_sample_url_targets_that_product(self) -> None:
+        origin = "http://fixture.example"
+        (self.rules_dir / "fixture.yaml").write_text(
+            RULE_TEMPLATE.replace("__BASE__", origin), encoding="utf-8"
+        )
+        requests: list[str] = []
+        with fixture_server(proxy_origin=origin, requests=requests) as proxy:
+            _, node_id = self.create_task_node(input_url=f"{origin}/", proxy=proxy)
+            started = self.client.post(
+                f"/api/workbench/tasks/{node_id}/start",
+                json={"sample_url": f"{origin}/p1.html"},
+            )
+            self.assertEqual(started.status_code, 202, started.text)
+            task_id = started.json()["task"]["task_id"]
+            task = self.store.get_task(task_id)
+            self.assertEqual(task.input.get("sample_url"), f"{origin}/p1.html")
+            self.assertEqual(
+                task.input.get("target_entry"), f"{origin}/p1.html"
+            )
+
+            worker = Worker(self.store, out_root=self.out_root, per_domain_rps=50)
+            self.assertEqual(worker.run_once(), 1)
+        self.assertEqual(requests, ["/p1.html"])
+        self.assertEqual(self.store.get_task(task_id).state, "FINISHED")
+        self.assertEqual(
+            [(item.url, item.state) for item in self.store.items(task_id, "product")],
+            [(f"{origin}/p1.html", "DONE")],
+        )
+        page = self.client.get(
+            f"/api/tasks/{task_id}/items",
+            params={
+                "kind": "product",
+                "include_description": "true",
+                "source_url": f"{origin}/p1.html",
+            },
+        )
+        self.assertEqual(page.status_code, 200, page.text)
+        self.assertEqual(page.json()["total"], 1)
+
+    def test_start_rejects_sample_url_outside_site(self) -> None:
+        _, node_id = self.create_task_node(input_url="https://fixture.example/")
+        started = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"sample_url": "https://outside.example/p1.html"},
+        )
+        self.assertEqual(started.status_code, 400, started.text)
+        self.assertEqual(
+            started.json()["error"]["code"], "SAMPLE_URL_OUTSIDE_SITE"
+        )
+        self.assertEqual(self.store.list_workbench_task_runs(), [])
+
+    def test_start_rejects_sample_url_not_covered_by_rule(self) -> None:
+        _, node_id = self.create_task_node(input_url="https://fixture.example/")
+        started = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"sample_url": "https://fixture.example/not-a-product"},
+        )
+        self.assertEqual(started.status_code, 400, started.text)
+        self.assertEqual(
+            started.json()["error"]["code"], "SAMPLE_URL_NOT_PRODUCT"
+        )
+        self.assertEqual(self.store.list_workbench_task_runs(), [])
+
     def test_start_rejects_entry_not_covered_by_bound_rule(self) -> None:
         entry = "https://fixture.example/uncovered"
         _, node_id = self.create_task_node(input_url=entry)

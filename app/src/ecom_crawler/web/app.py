@@ -274,6 +274,7 @@ class WorkbenchRunAttachRequest(BaseModel):
 
 class WorkbenchStartRequest(BaseModel):
     request_id: str | None = Field(default=None, max_length=200)
+    sample_url: str | None = Field(default=None, max_length=2048)
 
 
 class WorkbenchRunLimitsUpdate(BaseModel):
@@ -4793,10 +4794,14 @@ def create_app(
         state: Annotated[str | None, Query(max_length=20)] = None,
         order: Annotated[str, Query(pattern="^(asc|desc)$")] = "asc",
         include_description: bool = False,
+        source_url: Annotated[str | None, Query(max_length=2048)] = None,
     ) -> dict[str, Any]:
         task = require_task(task_id)
         item_type = "navigation" if kind == "url" else "product"
         items = store.items(task_id, item_type)
+        if source_url:
+            wanted = source_url.strip().rstrip("/")
+            items = [item for item in items if item.url.rstrip("/") == wanted]
         if state:
             wanted = state.strip().upper()
             items = [item for item in items if item.state == wanted]
@@ -7363,7 +7368,49 @@ def create_app(
                 f"市场不匹配：规则 {rule_market}，任务 {task_market}",
                 409,
             )
+        sample_url = (
+            payload.sample_url.strip()
+            if payload is not None and payload.sample_url
+            else ""
+        )
+        sample_entry: str | None = None
+        if sample_url:
+            parsed_sample = urlsplit(sample_url)
+            if (
+                parsed_sample.scheme not in {"http", "https"}
+                or not parsed_sample.netloc
+            ):
+                raise _error(
+                    "INVALID_SAMPLE_URL",
+                    "sample_url must be an absolute http(s) URL",
+                    400,
+                )
+            allowed_hosts = {
+                (urlsplit(str(origin)).hostname or "").lower()
+                for origin in package.site.get("allowed_origins") or []
+            }
+            allowed_hosts.add((definition.domain or "").lower())
+            sample_host = (parsed_sample.hostname or "").lower()
+            if sample_host not in allowed_hosts:
+                raise _error(
+                    "SAMPLE_URL_OUTSIDE_SITE",
+                    f"sample_url host {sample_host!r} is outside the site",
+                    400,
+                )
+            sample_entry = target_entry(sample_url)
+            if (
+                not sample_entry
+                or target_entry_mode(package, sample_entry) != "product"
+            ):
+                raise _error(
+                    "SAMPLE_URL_NOT_PRODUCT",
+                    "sample_url is not a product URL covered by the bound rule",
+                    400,
+                )
         definition_limits = dict(definition.limits or {})
+        if sample_entry:
+            # A sample run deliberately tests one concrete product page.
+            definition_limits["max_products"] = 1
         policy = load_collection_policy(store)
         if definition.collection_mode == "formal":
             base_limits = formal_collection_limits(policy)
@@ -7413,7 +7460,7 @@ def create_app(
                 max_seconds=effective_limits["max_seconds"],
                 max_attempts=int(max_attempts),
                 proxy=definition.proxy,
-                target_entry=target_entry(definition.input_url),
+                target_entry=sample_entry or target_entry(definition.input_url),
                 concurrency=rate_policy.get("concurrency"),
                 delay_ms=rate_policy.get("delay_ms"),
                 retry_backoff_ms=rate_policy.get("backoff_ms"),
@@ -7428,6 +7475,8 @@ def create_app(
         task.market = definition.market or task.market
         task.input["collection_mode"] = definition.collection_mode
         task.input["workbench_node_id"] = node_id
+        if sample_url:
+            task.input["sample_url"] = sample_url
         task.state = "QUEUED"
         request_id = (
             payload.request_id
@@ -7441,6 +7490,7 @@ def create_app(
                 "rule_version": definition.rule_version,
                 "limits": effective_limits,
                 "rate_policy": rate_policy,
+                **({"sample_url": sample_url} if sample_url else {}),
             },
             ensure_ascii=False,
             sort_keys=True,
