@@ -38,6 +38,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   SlidersHorizontal,
   Trash2,
   X,
@@ -153,6 +154,7 @@ import { WorkbenchLogView } from "./WorkbenchLogView";
 import { useRealtimeProductList } from "./useRealtimeProductList";
 import { WorkbenchRunConfigPanel } from "./WorkbenchRunConfigPanel";
 import { WorkbenchTaskDialog } from "./WorkbenchTaskDialog";
+import { WorkbenchRuleDrawer } from "./WorkbenchRuleDrawer";
 import { WorkbenchTreeToggle } from "./WorkbenchTreeToggle";
 import { useWorkbenchTreeCollapsed } from "./workbenchTreeState";
 import { planWorkbenchPath } from "./workbenchTreePath";
@@ -383,6 +385,7 @@ export function WorkbenchPage() {
   const { toast, showToast, dismissToast } = useToast();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [ruleDrawerNode, setRuleDrawerNode] = useState<WorkbenchNode | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(continueTaskId);
   const [groupDialogOpen, setGroupDialogOpen] = useState(false);
   const [taskDialogOpen, setTaskDialogOpen] = useState(false);
@@ -3850,14 +3853,26 @@ export function WorkbenchPage() {
                         </div>
                       ))}
                     </dl>
-                    {selectedTaskUrl ? (
+                    {selectedTaskUrl || selectedNode?.node_type === "task" ? (
                       <div className="mt-3 flex flex-wrap gap-2">
-                        <Link
-                          className="text-xs font-medium text-accent hover:underline"
-                          to={selectedTaskUrl}
-                        >
-                          打开完整任务详情
-                        </Link>
+                        {selectedNode?.node_type === "task" ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setRuleDrawerNode(selectedNode)}
+                          >
+                            <ShieldCheck size={14} aria-hidden="true" />
+                            规则与修复
+                          </Button>
+                        ) : null}
+                        {selectedTaskUrl ? (
+                          <Link
+                            className="text-xs font-medium text-accent hover:underline"
+                            to={selectedTaskUrl}
+                          >
+                            打开完整任务详情
+                          </Link>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
@@ -4169,6 +4184,12 @@ export function WorkbenchPage() {
                     }
                     const third: WorkbenchMenuItem[] = [
                       {
+                        key: "task-rule",
+                        label: "规则与修复…",
+                        icon: <ShieldCheck size={14} />,
+                        onSelect: () => setRuleDrawerNode(node),
+                      },
+                      {
                         key: "task-edit",
                         label: "编辑任务定义",
                         icon: <Pencil size={14} />,
@@ -4470,6 +4491,13 @@ export function WorkbenchPage() {
           onConfirm={() => void submitDissolve()}
         />
       ) : null}
+      <WorkbenchRuleDrawer
+        open={Boolean(ruleDrawerNode)}
+        node={ruleDrawerNode}
+        readOnly={readOnly}
+        onClose={() => setRuleDrawerNode(null)}
+        onChanged={() => void refreshWorkbench()}
+      />
       <ProductPreviewDialog
         key={`${previewItem?.item_id ?? "none"}-${previewTab}-${previewOpen}`}
         open={previewOpen}
