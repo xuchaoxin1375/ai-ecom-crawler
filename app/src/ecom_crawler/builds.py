@@ -1528,6 +1528,22 @@ class BuildManager:
         if not repair and site.task_id:
             raise BuildError("site already has a task")
         if repair:
+            active_rule = self._ensure_site_rule(site)
+            if active_rule is not None and not site.rule_path:
+                # Older batch sites can lose the denormalized rule fields while
+                # the site_rules pointer is still active.  Repair must follow
+                # the active pointer instead of rejecting the site.
+                site = copy.copy(site)
+                site.rule_id = active_rule.rule_id
+                site.rule_version = active_rule.rule_version
+                site.rule_path = active_rule.path
+                self.store.update_batch_site(
+                    site.batch_id,
+                    site.site_key,
+                    rule_id=site.rule_id,
+                    rule_version=site.rule_version,
+                    rule_path=site.rule_path,
+                )
             if site.readiness != "ready" or not site.rule_path:
                 raise BuildError("only a ready site with an installed rule can be repaired")
             if not (self.rules_dir / site.rule_path).is_file():

@@ -1995,6 +1995,50 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertIn("https://example.fr/p/1", brief)
             self.assertTrue((workspace / "out" / "plan" / "rule.yaml").is_file())
 
+    def test_repair_uses_active_rule_when_batch_site_fields_are_legacy(self) -> None:
+        adapter = FakeBuildAdapter(
+            self.root,
+            rule_payloads=[
+                rule_payload(version="2026.11.23-1"),
+                rule_payload(version="2026.11.23-2"),
+            ],
+        )
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            response = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            first = self._wait_ready(client, response.json()["build"]["build_id"])
+            self.assertEqual(first["outcome"], "succeeded")
+            self.assertIsNotNone(self.store.get_site_rule("example.fr"))
+
+            self.store.update_batch_site(
+                "b-1",
+                "example.fr",
+                rule_id=None,
+                rule_version=None,
+                rule_path=None,
+            )
+            response = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={
+                    "mode": "repair",
+                    "reason": "keep the active rule and repair its extract fields",
+                },
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            repair = response.json()["build"]
+            result = self._wait_ready(client, repair["build_id"])
+            self.assertEqual(result["outcome"], "succeeded", result.get("error"))
+
+            batch = client.get("/api/batches/b-1").json()
+            site = batch["sites"][0]
+            self.assertEqual(site["rule"]["rule_version"], "2026.11.23-2")
+
     def test_repair_rejects_active_task(self) -> None:
         adapter = FakeBuildAdapter(
             self.root,
