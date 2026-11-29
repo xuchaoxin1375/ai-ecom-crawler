@@ -3889,9 +3889,12 @@ correct the rule; a currency or market mismatch fails host validation.
             # Restart recovery re-runs host validation only.  Starting a new
             # model turn is an explicit user decision after that.
             return False
-        record = self.store.get_build(build_id)
-        if record and record.request.get("batch_cancel_requested"):
-            return False
+        with self._install_lock:
+            record = self.store.get_build(build_id)
+            if record is None or record.state in TERMINAL_BUILD_STATES:
+                return False
+            if record.request.get("batch_cancel_requested"):
+                return False
         rounds = self._repairs.setdefault(build_id, [])
         limit = self._repair_limits.get(build_id, 0)
         if len(rounds) >= limit:
@@ -3921,8 +3924,27 @@ correct the rule; a currency or market mismatch fails host validation.
                 }
             )
             return False
-        self.store.update_build(build_id, state="RUNNING", error=None)
-        return True
+        # continue_after_finish starts the model turn and may take a moment.
+        # Cancel() uses the same lock, so re-check after it returns and never
+        # overwrite a cancellation that landed during the prompt hand-off.
+        with self._install_lock:
+            current = self.store.get_build(build_id)
+            if (
+                current is None
+                or current.state in TERMINAL_BUILD_STATES
+                or current.request.get("batch_cancel_requested")
+            ):
+                self._repair_pending.discard(build_id)
+                entry.update(
+                    {
+                        "finished_at": utc_now(),
+                        "resolved": False,
+                        "cancelled_before_running": True,
+                    }
+                )
+                return False
+            self.store.update_build(build_id, state="RUNNING", error=None)
+            return True
 
     def _repair_prompt(
         self,

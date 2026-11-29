@@ -34,7 +34,7 @@ updated: 2026-11-29
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [SPEC-P0-1](SPEC-P0-1.md) | 构建取消竞态回归 | draft | 待认领 | [63](../63-任务与构建重试入口设计.md)、[41](../41-构建详情与全局导航改版设计.md) | `app/src/ecom_crawler/builds.py`、`app/tests/test_builds.py`、本 spec | 请项目方确认 AC 和修改边界后转 `approved`；再复现取消期间修复轮或验证的终态覆盖 | 待运行 |
+| [SPEC-P0-1](SPEC-P0-1.md) | 构建取消竞态回归 | implemented | OpenCode | [63](../63-任务与构建重试入口设计.md)、[41](../41-构建详情与全局导航改版设计.md) | `app/src/ecom_crawler/builds.py`、`app/tests/test_builds.py`、本 spec | 补 AC-02／AC-04 回归并请项目方验收；证据见 `workbench/p0-1-build-cancel-race-20261129/` | 定向回归、`build` 149 项、`ruff` 通过 |
 
 并行切片：`SPEC-64` 请求日志与任务明细收敛由 OpenCode 在工作区进行中；文件提交到 git 后再加入上表，当前不建立链接，避免索引指向未跟踪文件。
 

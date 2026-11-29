@@ -3129,6 +3129,81 @@ class BuildWorkflowTests(unittest.TestCase):
             batch = client.get("/api/batches/b-1").json()
             self.assertEqual(batch["sites"][0]["readiness"], "needs_onboarding")
 
+    def test_cancel_after_repair_continue_keeps_cancelled_state(self) -> None:
+        validation_ready = threading.Event()
+        release_validation = threading.Event()
+        repair_continued = threading.Event()
+        release_repair = threading.Event()
+        repair_gate = threading.Event()
+        cancel_done = threading.Event()
+        running_rewrite = threading.Event()
+
+        def validator(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            validation_ready.set()
+            if not release_validation.wait(10):
+                raise TimeoutError("validation fixture was not released")
+            # Keep the fake repair turn running until the test is done.
+            adapter.gate = repair_gate
+            return {
+                "counts": {"valid_products": 0, "failed_products": 1},
+                "outcome": "COMPLETED",
+                "stop_reason": "NATURAL_END",
+                "currencies": {"EUR": 1},
+                "product_samples": [],
+            }
+
+        adapter = FakeBuildAdapter(self.root)
+        manager = self._manager(adapter, validator=validator, max_repair_rounds=1)
+        site = self.store.get_batch_site("b-1", "example.fr")
+        self.assertIsNotNone(site)
+        record = manager.start(self.batch, site)
+        service = manager._service_for(record.build_id)
+        original_continue = service.continue_after_finish
+        original_update = self.store.update_build
+
+        def delayed_continue(build_id: str, text: str) -> dict[str, Any]:
+            result = original_continue(build_id, text)
+            repair_continued.set()
+            if not release_repair.wait(10):
+                raise TimeoutError("repair continuation fixture was not released")
+            return result
+
+        def observe_update(build_id: str, **fields: Any) -> Any:
+            if cancel_done.is_set() and fields.get("state") == "RUNNING":
+                running_rewrite.set()
+            return original_update(build_id, **fields)
+
+        with self._client(manager) as client:
+            self.assertTrue(validation_ready.wait(10), "validation did not start")
+            with mock.patch.object(
+                self.store, "update_build", side_effect=observe_update
+            ), mock.patch.object(
+                service, "continue_after_finish", side_effect=delayed_continue
+            ):
+                release_validation.set()
+                self.assertTrue(repair_continued.wait(10), "repair turn did not continue")
+                canceled = client.post(
+                    f"/api/builds/{record.build_id}/cancel", headers=CLIENT_HEADERS
+                )
+                self.assertEqual(canceled.status_code, 202, canceled.text)
+                self.assertEqual(canceled.json()["build"]["state"], "CANCELLED")
+                cancel_done.set()
+                release_repair.set()
+                running_rewrite.wait(1)
+                result = self._wait_ready(client, record.build_id)
+        repair_gate.set()
+        stored = self.store.get_build(record.build_id)
+        self.assertIsNotNone(stored)
+        self.assertEqual(stored.state, "CANCELLED", stored)
+        self.assertEqual(stored.outcome, "cancelled", stored)
+        self.assertEqual(result["state"], "CANCELLED", result)
+        site_after = self.store.get_batch_site("b-1", "example.fr")
+        self.assertIsNotNone(site_after)
+        self.assertEqual(site_after.readiness, "needs_onboarding")
+        self.assertIsNone(site_after.rule_id)
+        self.assertIsNone(site_after.rule_version)
+        self.assertIn("取消", site_after.note or "")
+
     def test_currency_mismatch_fails_without_installing_rule(self) -> None:
         adapter = FakeBuildAdapter(self.root)
         manager = self._manager(adapter, currencies={"CNY": 2})

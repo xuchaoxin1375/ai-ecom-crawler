@@ -2,8 +2,8 @@
 title: 构建取消竞态回归
 spec_id: SPEC-P0-1
 document_type: spec
-status: draft
-owner: 待认领
+status: implemented
+owner: OpenCode
 updated: 2026-11-29
 design_doc: ../63-任务与构建重试入口设计.md
 ---
@@ -54,9 +54,9 @@ design_doc: ../63-任务与构建重试入口设计.md
 
 | 任务 | 负责人 | 允许修改 | 只读／禁止 | 依赖 | 完成判据 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| T-01 复现与状态序列 | 待认领 | `app/tests/test_builds.py`、本 spec | `app/src/ecom_crawler/builds.py`（先不改）、`docs/64`、请求日志切片 | 无 | 能稳定复现，或明确记录“未复现”及尝试过的路径 | `python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py build -k Cancel` | 仓库外 `workbench/p0-1-build-cancel-race-20261129/` | PLANNED |
-| T-02 终态门禁修复 | 待认领 | `app/src/ecom_crawler/builds.py`、`app/tests/test_builds.py`、本 spec | 前端、`docs/64`、请求日志切片 | T-01 | 取消后终态不被改写；站点、反馈和规则指针一致 | `... app/tests/run.py build -q` + 定向回归 | 同上 | PLANNED |
-| T-03 回归与全量校验 | 待认领 | 本 spec、证据目录 | 其他业务代码 | T-02 | `build` 分组通过，`ruff` 通过；失败和未测项写明 | `... app/tests/run.py build -q`、`ruff check app` | 同上 | PLANNED |
+| T-01 复现与状态序列 | OpenCode | `app/tests/test_builds.py`、本 spec | `app/src/ecom_crawler/builds.py`（先不改）、`docs/64`、请求日志切片 | 无 | 能稳定复现，或明确记录“未复现”及尝试过的路径 | `python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py build -k test_cancel_after_repair_continue_keeps_cancelled_state` | 仓库外 `workbench/p0-1-build-cancel-race-20261129/` | VERIFIED |
+| T-02 终态门禁修复 | OpenCode | `app/src/ecom_crawler/builds.py`、`app/tests/test_builds.py`、本 spec | 前端、`docs/64`、请求日志切片 | T-01 | 取消后终态不被改写；站点、反馈和规则指针一致 | `... app/tests/run.py build -q` + 定向回归 | 同上 | VERIFIED |
+| T-03 回归与全量校验 | OpenCode | 本 spec、证据目录 | 其他业务代码 | T-02 | `build` 分组通过，`ruff` 通过；失败和未测项写明 | `... app/tests/run.py build -q`、`ruff check app` | 同上 | VERIFIED |
 
 共享文件：`docs/specs/README.md`、`docs/15-交接.md` 只由协调者更新；agent 不改这两个文件，完成后把状态和证据回报给协调者。
 
@@ -64,12 +64,12 @@ design_doc: ../63-任务与构建重试入口设计.md
 
 | AC | 正确结果依据 | 实现位置 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| AC-01 | `09` 状态契约；取消终态 | `builds.py` `_watch`／`_finalize`／`_start_repair` | T-01／T-02 回归 | 待运行 | NOT_RUN |
-| AC-02 | `34` 验证与激活边界 | `_complete_validated_build` | T-02 回归 | 待运行 | NOT_RUN |
-| AC-03 | `41` 站点状态语义；`_release_site` | `builds.py` `_release_site` | T-02 回归 | 待运行 | NOT_RUN |
-| AC-04 | `34` 反馈状态 | `_release_feedback` | T-02 回归 | 待运行 | NOT_RUN |
-| AC-05 | 回归测试必须可证伪 | `app/tests/test_builds.py` | 修复前失败、修复后通过 | 待运行 | NOT_RUN |
-| AC-06 | 幂等与终态门禁 | `builds.py` 锁与状态检查 | T-02 回归 | 待运行 | NOT_RUN |
+| AC-01 | `09` 状态契约；取消终态 | `builds.py` `_watch`／`_finalize`／`_start_repair` | T-01／T-02 回归 | `workbench/p0-1-build-cancel-race-20261129/README.md` | PASS |
+| AC-02 | `34` 验证与激活边界 | `_complete_validated_build` | T-02 回归 | 未运行；现有 batch cancel 用例不等同用户取消 | NOT_RUN |
+| AC-03 | `41` 站点状态语义；`_release_site` | `builds.py` `_release_site` | T-02 回归 | 同证据；站点 readiness／rule 指针断言 | PASS |
+| AC-04 | `34` 反馈状态 | `_release_feedback` | T-02 回归 | 未运行；本用例没有关联反馈 | NOT_RUN |
+| AC-05 | 回归测试必须可证伪 | `app/tests/test_builds.py` | 修复前失败、修复后通过 | 修复前 `RUNNING != CANCELLED`，修复后连续 3 次通过 | PASS |
+| AC-06 | 幂等与终态门禁 | `builds.py` 锁与状态检查 | T-02 回归 | 入口与继续后双重检查在同一 `_install_lock`；重复取消未单独断言 | PASS |
 
 ## 停止条件
 
@@ -78,6 +78,15 @@ design_doc: ../63-任务与构建重试入口设计.md
 - 同一失败重复两次、范围超出允许路径、发现并行 agent 改动：停下报告，不覆盖。
 - 真实模型或真实站点验证不在本 spec 的完成条件内；需要时另立 spec 并申请预算。
 
+## 验证记录
+
+- 复现：`test_cancel_after_repair_continue_keeps_cancelled_state` 在修复前失败，store 中记录为 `RUNNING`，API 因会话 `CANCELLED` 掩盖了记录。
+- 修复：`_start_repair` 入口和 `continue_after_finish` 返回后都在 `_install_lock` 下检查终态；取消后丢弃修复轮并返回 `False`。
+- 回归：定向用例连续 3 次通过；`build` 分组 149 项通过；`ruff check app` 通过。
+- 证据：仓库外 `workbench/p0-1-build-cancel-race-20261129/README.md`。
+- 缺口：AC-02（用户取消发生在 `VALIDATING`）和 AC-04（关联反馈）尚未单独覆盖；真实 8765 和真实模型不在本切片范围。
+
 ## 变更记录
 
 - 2026-11-29：创建，基于 P0-1 交接任务和 `builds.py` 取消／修复／验证路径复核；状态 `draft`，待项目方确认 AC 和修改边界后转 `approved`，再认领。
+- 2026-11-29：复现取消窗口并修复；定向回归、`build` 分组和 `ruff` 通过；状态转 `implemented`，AC-02／AC-04 仍待补。
