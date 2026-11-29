@@ -3288,6 +3288,27 @@ class BuildWorkflowTests(unittest.TestCase):
             )
             candidate_path.write_bytes(candidate_bytes)
 
+            source_session_id = self.store.get_build(repair["build_id"]).session_id
+            self.assertTrue(source_session_id)
+            self.store.update_build(repair["build_id"], session_id=None)
+            try:
+                unavailable = client.post(
+                    f"/api/builds/{repair['build_id']}/repair-candidate",
+                    json={
+                        "request_id": "candidate-no-session",
+                        "context_mode": "fork",
+                    },
+                    headers=CLIENT_HEADERS,
+                )
+            finally:
+                self.store.update_build(
+                    repair["build_id"], session_id=source_session_id
+                )
+            self.assertEqual(unavailable.status_code, 409, unavailable.text)
+            self.assertEqual(
+                unavailable.json()["error"]["code"], "BUILD_SESSION_UNAVAILABLE"
+            )
+
             old_workspace = Path(adapter.sessions[repair["build_id"]].workspace.root)
             old_notes = old_workspace / "out" / "evidence" / "build-notes.md"
             old_notes.parent.mkdir(parents=True, exist_ok=True)

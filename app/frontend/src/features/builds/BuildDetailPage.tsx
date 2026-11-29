@@ -351,6 +351,9 @@ export function BuildDetailPage() {
   const [confirmCandidateRepair, setConfirmCandidateRepair] = useState(false);
   const [candidateRepairBusy, setCandidateRepairBusy] = useState(false);
   const [candidateRepairError, setCandidateRepairError] = useState("");
+  const [confirmForkRepair, setConfirmForkRepair] = useState(false);
+  const [forkRepairBusy, setForkRepairBusy] = useState(false);
+  const [forkRepairError, setForkRepairError] = useState("");
   const [continueDraft, setContinueDraft] = useState("");
   const [continueBusy, setContinueBusy] = useState(false);
   const [confirmRerun, setConfirmRerun] = useState(false);
@@ -418,6 +421,13 @@ export function BuildDetailPage() {
               ? "候选缺少可继续修复的验证状态。"
               : null
     : null;
+  const forkBlockedReason = candidateRepairBlockedReason
+    ? candidateRepairBlockedReason
+    : !build?.session_id
+      ? "源构建没有可复用的模型会话；只能使用回放。"
+      : !build?.workspace
+        ? "源构建工作区不可用；只能使用回放。"
+        : null;
 
   const stream = useBuildStream(
     buildId,
@@ -584,6 +594,33 @@ export function BuildDetailPage() {
       setCandidateRepairError(exc instanceof Error ? exc.message : String(exc));
     } finally {
       setCandidateRepairBusy(false);
+    }
+  }
+
+  function openForkRepair() {
+    if (!build || forkBlockedReason) return;
+    setForkRepairError("");
+    setConfirmForkRepair(true);
+  }
+
+  async function runForkRepair() {
+    if (!build) return;
+    setForkRepairBusy(true);
+    setForkRepairError("");
+    try {
+      const response = await repairCandidateBuild(
+        build.build_id,
+        candidateRepairRequestId(),
+        "fork",
+      );
+      setConfirmForkRepair(false);
+      void queryClient.invalidateQueries({ queryKey: ["builds"] });
+      void queryClient.invalidateQueries({ queryKey: ["workbench"] });
+      navigate(`/builds/${encodeURIComponent(response.build.build_id)}`);
+    } catch (exc) {
+      setForkRepairError(exc instanceof Error ? exc.message : String(exc));
+    } finally {
+      setForkRepairBusy(false);
     }
   }
 
@@ -1147,14 +1184,32 @@ export function BuildDetailPage() {
                 以这次构建的失败候选为起点新建一次修复构建；回归基线仍是站点当前生效规则。旧构建、候选、会话和运行保留，新候选激活前旧规则继续生效。
               </p>
             </div>
-            <Button
-              size="sm"
-              onClick={openCandidateRepair}
-              disabled={candidateRepairBusy}
-            >
-              <RefreshCw size={14} aria-hidden="true" />
-              基于本次候选继续修复…
-            </Button>
+            <div className="flex max-w-full flex-col items-start gap-2 sm:items-end">
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={openCandidateRepair}
+                  disabled={candidateRepairBusy}
+                >
+                  <RefreshCw size={14} aria-hidden="true" />
+                  基于本次候选继续修复…
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={openForkRepair}
+                  disabled={Boolean(forkBlockedReason) || forkRepairBusy}
+                >
+                  <RefreshCw size={14} aria-hidden="true" />
+                  沿用旧模型会话…
+                </Button>
+              </div>
+              <p className="max-w-md text-[11px] leading-5 text-ink-3 sm:text-right">
+                {forkBlockedReason ??
+                  "回放使用候选规则和脱敏摘要；沿用旧会话会在新工作区继续旧模型会话。"}
+              </p>
+            </div>
           </div>
         </section>
       ) : null}
@@ -1673,6 +1728,21 @@ export function BuildDetailPage() {
           if (!next && !candidateRepairBusy) setConfirmCandidateRepair(false);
         }}
         onConfirm={() => void runCandidateRepair()}
+      />
+
+      <ConfirmBatchActionDialog
+        open={confirmForkRepair}
+        title="沿用旧模型会话继续修复？"
+        description="会基于这次构建的旧模型会话创建 fork，并把会话移动到新构建工作区；旧构建、旧会话和旧工作区不被追加。回归基线仍是站点当前生效规则，新候选激活前旧规则继续生效。"
+        consequence={`${rebuildModelHint}。会产生模型调用和费用；fork 继承旧会话上下文，但新输出只写新构建工作区。`}
+        confirmLabel="沿用旧会话"
+        tone="warning"
+        busy={forkRepairBusy}
+        error={forkRepairError}
+        onOpenChange={(next) => {
+          if (!next && !forkRepairBusy) setConfirmForkRepair(false);
+        }}
+        onConfirm={() => void runForkRepair()}
       />
 
       <ConfirmBatchActionDialog

@@ -3050,7 +3050,7 @@ export function rewriteBuild(
 export function repairCandidateBuild(
   buildId: string,
   requestId?: string,
-  contextMode: "none" | "replay" = "replay",
+  contextMode: "none" | "replay" | "fork" = "replay",
 ): Promise<BuildResponse> {
   return sendJson<BuildResponse>(
     `/api/builds/${encodeURIComponent(buildId)}/repair-candidate`,

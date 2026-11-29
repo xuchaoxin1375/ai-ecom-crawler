@@ -361,6 +361,9 @@ class OpenCodeHttpAdapter(HarnessAdapter):
                     raise HarnessStateError(
                         "fork session move was not queued for the new workspace"
                     )
+                model = task.model or self.model
+                if model:
+                    client.switch_model(fork_id, model)
                 if permissions:
                     client.update_session(fork_id, permissions=permissions)
             except Exception as exc:

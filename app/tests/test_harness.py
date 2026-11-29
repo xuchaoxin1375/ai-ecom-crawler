@@ -41,6 +41,7 @@ class FakeState:
         self.prompt: str | None = None
         self.forked: list[str] = []
         self.move_dirs: list[str] = []
+        self.fork_model: dict[str, Any] | None = None
         self.fork_permissions: list[dict[str, Any]] = []
         self.fork_session: dict[str, Any] | None = None
         self.permissions: list[dict[str, Any]] = []
@@ -154,6 +155,14 @@ class FakeHandler(BaseHTTPRequestHandler):
             self.state.move_dirs.append(directory)
             if self.state.fork_session is not None:
                 self.state.fork_session["location"] = {"directory": directory}
+            self.send_response(204)
+            self.end_headers()
+            return
+        if self.path == f"/api/session/{FORK_ID}/model":
+            body = self._body()
+            self.state.fork_model = dict(body.get("model") or {})
+            if self.state.fork_session is not None:
+                self.state.fork_session["model"] = self.state.fork_model
             self.send_response(204)
             self.end_headers()
             return
@@ -532,6 +541,7 @@ class HarnessTests(unittest.TestCase):
             client=self.client,
         )
         task = self._task("build-fork")
+        task.model = {"providerID": "opencode-go", "modelID": "test-model"}
         permissions = [{"action": "*", "resource": "*", "effect": "deny"}]
         task.extra["permissions"] = permissions
         session = adapter.start_build_from_fork(
@@ -545,6 +555,7 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(
             FakeHandler.state.move_dirs, [str(session.workspace.work_dir)]
         )
+        self.assertEqual(FakeHandler.state.fork_model, task.model)
         self.assertEqual(FakeHandler.state.fork_permissions, permissions)
 
     def test_adapter_adopts_persisted_session_and_detaches_without_delete(self) -> None:

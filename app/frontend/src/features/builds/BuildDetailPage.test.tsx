@@ -435,6 +435,9 @@ it("continues from a failed candidate and opens the new build", async () => {
     max_repair_rounds: 1,
   });
 
+  expect(await screen.findByRole("button", { name: "沿用旧模型会话…" })).toBeDisabled();
+  expect(screen.getByText(/源构建没有可复用的模型会话；只能使用回放/)).toBeVisible();
+
   fireEvent.click(await screen.findByRole("button", { name: "基于本次候选继续修复…" }));
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText(/以这次构建的失败候选为起点/)).toBeVisible();
@@ -455,6 +458,68 @@ it("continues from a failed candidate and opens the new build", async () => {
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/builds/build-2",
       expect.objectContaining({ signal: expect.anything() }),
+    ),
+  );
+});
+
+it("starts a fork repair from the build detail", async () => {
+  const validation = {
+    status: "FAILED" as const,
+    candidate_smoke: {
+      executed: true,
+      valid_products: 2,
+      failed_products: 0,
+      excluded_products: 0,
+      currencies: { EUR: 2 },
+    },
+    issue_checks: [],
+    regression: {
+      executed: false,
+      required: false,
+      required_checked: 0,
+      checked: 0,
+      regressions: [],
+    },
+    content_audit: { products_checked: 2, description_gaps: 0 },
+    diff: { changed_fields: ["price_amount"], discovery_changed: false },
+    evidence_sha256: "a".repeat(64),
+  };
+  const build = buildFixture({
+    state: "FINISHED",
+    outcome: "succeeded",
+    mode: "repair",
+    session_id: "ses_build-1",
+    workspace: "C:\\tmp\\build-1",
+    rule: {
+      rule_id: "fixture-rule",
+      rule_version: "2026.11.28-1",
+      path: "rules/fixture.yaml",
+    },
+    source_rule: { rule_version: "2026.11.27-1", sha256: "b".repeat(64) },
+    candidate_rule: { rule_version: "2026.11.28-1", sha256: "a".repeat(64) },
+    validation,
+  });
+  const fetchMock = await renderBuild(build, {
+    available: true,
+    reasoning_capture_enabled: false,
+    max_repair_rounds: 1,
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: "沿用旧模型会话…" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(
+    within(dialog).getByRole("heading", { name: "沿用旧模型会话继续修复？" }),
+  ).toBeVisible();
+  expect(within(dialog).getByText(/旧构建、旧会话和旧工作区不被追加/)).toBeVisible();
+  fireEvent.click(within(dialog).getByRole("button", { name: "沿用旧会话" }));
+
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/builds/build-1/repair-candidate",
+      expect.objectContaining({
+        method: "POST",
+        body: expect.stringContaining('"context_mode":"fork"'),
+      }),
     ),
   );
 });
