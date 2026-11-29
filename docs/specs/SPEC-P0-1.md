@@ -55,7 +55,7 @@ design_doc: ../63-任务与构建重试入口设计.md
 | 任务 | 负责人 | 允许修改 | 只读／禁止 | 依赖 | 完成判据 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | T-01 复现与状态序列 | OpenCode | `app/tests/test_builds.py`、本 spec | `app/src/ecom_crawler/builds.py`（先不改）、`docs/64`、请求日志切片 | 无 | 能稳定复现，或明确记录“未复现”及尝试过的路径 | `python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py build -k test_cancel_after_repair_continue_keeps_cancelled_state` | 仓库外 `workbench/p0-1-build-cancel-race-20261129/` | VERIFIED |
-| T-02 终态门禁修复 | OpenCode | `app/src/ecom_crawler/builds.py`、`app/tests/test_builds.py`、本 spec | 前端、`docs/64`、请求日志切片 | T-01 | 取消后终态不被改写；站点、反馈和规则指针一致 | `... app/tests/run.py build -q` + 定向回归 | 同上 | VERIFIED |
+| T-02 终态门禁修复 | OpenCode | `app/src/ecom_crawler/builds.py`、`app/tests/test_builds.py`、本 spec | 前端、`docs/64`、请求日志切片 | T-01 | 取消后终态不被改写；站点和规则指针一致；反馈待补 | `... app/tests/run.py build -q` + 定向回归 | 同上 | IMPLEMENTED |
 | T-03 回归与全量校验 | OpenCode | 本 spec、证据目录 | 其他业务代码 | T-02 | `build` 分组通过，`ruff` 通过；失败和未测项写明 | `... app/tests/run.py build -q`、`ruff check app` | 同上 | VERIFIED |
 
 共享文件：`docs/specs/README.md`、`docs/15-交接.md` 只由协调者更新；agent 不改这两个文件，完成后把状态和证据回报给协调者。
