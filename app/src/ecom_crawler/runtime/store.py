@@ -2828,6 +2828,145 @@ class TaskStore:
             "can_purge_runs": not delete_blockers,
         }
 
+    def _workbench_subtree_task_nodes(
+        self, connection: sqlite3.Connection, node_id: str
+    ) -> list[tuple[str, str]]:
+        rows = connection.execute(
+            "SELECT node_id, node_type, parent_id, name FROM workbench_nodes"
+        ).fetchall()
+        children: dict[str | None, list[sqlite3.Row]] = {}
+        for row in rows:
+            children.setdefault(row["parent_id"], []).append(row)
+        tasks: list[tuple[str, str]] = []
+        pending = list(children.get(node_id, []))
+        seen_groups = {node_id}
+        while pending:
+            child = pending.pop()
+            child_id = str(child["node_id"])
+            if child["node_type"] == "task":
+                tasks.append((child_id, str(child["name"])))
+            elif child["node_type"] == "group" and child_id not in seen_groups:
+                seen_groups.add(child_id)
+                pending.extend(children.get(child_id, []))
+        tasks.sort(key=lambda item: (item[1].casefold(), item[0]))
+        return tasks
+
+    def cleanup_group_preview(self, node_id: str) -> dict[str, Any]:
+        node = self.get_workbench_node(node_id)
+        if node is None:
+            raise KeyError(f"unknown workbench node: {node_id}")
+        if node.node_type != "group":
+            raise ValueError("only group nodes can be cleaned as subtrees")
+        with self._connect() as connection:
+            task_nodes = self._workbench_subtree_task_nodes(connection, node_id)
+            task_node_ids = [task_node_id for task_node_id, _ in task_nodes]
+            run_rows = []
+            if task_node_ids:
+                placeholders = ", ".join("?" for _ in task_node_ids)
+                run_rows = connection.execute(
+                    f"SELECT task_id, node_id FROM workbench_task_runs "
+                    f"WHERE node_id IN ({placeholders}) "
+                    f"ORDER BY created_at, task_id",
+                    task_node_ids,
+                ).fetchall()
+            task_ids = [str(row["task_id"]) for row in run_rows]
+            tasks: dict[str, Task] = {}
+            feedback_by_task: dict[str, set[str]] = {
+                task_id: set() for task_id in task_ids
+            }
+            if task_ids:
+                placeholders = ", ".join("?" for _ in task_ids)
+                for row in connection.execute(
+                    f"SELECT * FROM tasks WHERE task_id IN ({placeholders})",
+                    task_ids,
+                ):
+                    task = _task_from_row(row)
+                    tasks[task.task_id] = task
+                for row in connection.execute(
+                    f"SELECT feedback_id, task_id, rerun_task_id "
+                    f"FROM quality_feedback "
+                    f"WHERE task_id IN ({placeholders}) "
+                    f"OR rerun_task_id IN ({placeholders})",
+                    [*task_ids, *task_ids],
+                ):
+                    feedback_id = str(row["feedback_id"])
+                    for key in (row["task_id"], row["rerun_task_id"]):
+                        if key in feedback_by_task:
+                            feedback_by_task[str(key)].add(feedback_id)
+            feedback_ids, batch_links = self._cleanup_references(
+                connection, task_ids
+            )
+            active_builds = self._cleanup_active_builds(connection, feedback_ids)
+        names = dict(task_nodes)
+        runs: list[dict[str, Any]] = []
+        active: list[str] = []
+        for row in run_rows:
+            task_id = str(row["task_id"])
+            task = tasks.get(task_id)
+            if task is None:
+                continue
+            if task.state not in TERMINAL_TASK_STATES:
+                active.append(task_id)
+            runs.append(
+                {
+                    "task_id": task.task_id,
+                    "node_id": str(row["node_id"]),
+                    "node_name": names.get(str(row["node_id"])),
+                    "plan_id": task.plan_id,
+                    "plan_version": task.plan_version,
+                    "state": task.state,
+                    "outcome": task.outcome,
+                    "archived": task.archived_at is not None,
+                    "counts": dict(task.counters),
+                    "created_at": task.created_at,
+                    "started_at": task.started_at,
+                    "finished_at": task.finished_at,
+                    "details_cleared_at": task.details_cleared_at,
+                    "results_cleared_at": task.results_cleared_at,
+                    "feedback_count": len(feedback_by_task.get(task_id, set())),
+                }
+            )
+        blockers: list[str] = []
+        if not task_node_ids:
+            blockers.append("目录下没有任务")
+        if active:
+            blockers.append(
+                "目录下仍有未结束运行，请先取消或等待结束: "
+                + ", ".join(active)
+            )
+        details_blockers = list(blockers)
+        build_blockers: list[str] = []
+        if active_builds:
+            build_blockers.append(
+                "有进行中的构建引用关联验收反馈: "
+                + ", ".join(item["build_id"] for item in active_builds)
+            )
+        result_blockers = [*blockers, *build_blockers]
+        delete_blockers = [*blockers, *build_blockers]
+        return {
+            "node_id": node.node_id,
+            "name": node.name,
+            "node_ids": task_node_ids,
+            "task_count": len(task_node_ids),
+            "task_ids": task_ids,
+            "runs": runs,
+            "run_count": len(runs),
+            "active_count": len(active),
+            "feedback_ids": feedback_ids,
+            "feedback_count": len(feedback_ids),
+            "batch_links": batch_links,
+            "active_builds": active_builds,
+            "blockers": blockers,
+            "details_blockers": details_blockers,
+            "result_blockers": result_blockers,
+            "delete_blockers": delete_blockers,
+            "can_remove_task": not details_blockers,
+            "can_clean_details": not details_blockers,
+            "can_clean_results": not result_blockers,
+            "can_delete": not delete_blockers,
+            "can_purge_runs": not delete_blockers,
+        }
+
     def _detach_feedback_from_builds(
         self,
         connection: sqlite3.Connection,
@@ -2977,6 +3116,102 @@ class TaskStore:
                 raise
         return result
 
+    def _delete_workbench_task_nodes(
+        self,
+        connection: sqlite3.Connection,
+        node_ids: list[str],
+        *,
+        purge_runs: bool,
+        purge_feedback: bool = False,
+        detach_batch: bool = True,
+    ) -> dict[str, Any]:
+        unique_node_ids = list(dict.fromkeys(node_ids))
+        if not unique_node_ids:
+            return {
+                "task_ids": [],
+                "purged": [],
+                "feedback_count": 0,
+                "batch_links": [],
+            }
+        placeholders = ", ".join("?" for _ in unique_node_ids)
+        run_rows = connection.execute(
+            f"SELECT task_id FROM workbench_task_runs "
+            f"WHERE node_id IN ({placeholders}) "
+            f"ORDER BY created_at, task_id",
+            unique_node_ids,
+        ).fetchall()
+        task_ids = [str(row["task_id"]) for row in run_rows]
+        tasks = [
+            _task_from_row(row)
+            for row in (
+                connection.execute(
+                    "SELECT * FROM tasks WHERE task_id = ?", (task_id,)
+                ).fetchone()
+                for task_id in task_ids
+            )
+            if row is not None
+        ]
+        active = [
+            task.task_id
+            for task in tasks
+            if task.state not in TERMINAL_TASK_STATES
+        ]
+        if active:
+            raise CleanupError(
+                "task still has active runs: " + ", ".join(active)
+            )
+        feedback_ids, batch_links = self._cleanup_references(
+            connection, task_ids
+        )
+        if purge_runs:
+            active_builds = self._cleanup_active_builds(
+                connection, feedback_ids
+            )
+            if active_builds:
+                raise CleanupError(
+                    "task still has active build references: "
+                    + ", ".join(item["build_id"] for item in active_builds)
+                )
+            if batch_links and not detach_batch:
+                raise CleanupError(
+                    "task runs are still referenced by batch links; "
+                    "confirm detaching them first"
+                )
+        if purge_runs and feedback_ids and not purge_feedback:
+            raise CleanupError(
+                f"task still has {len(feedback_ids)} feedback record(s); "
+                "confirm purging them first"
+            )
+        purged: list[dict[str, Any]] = []
+        if purge_runs:
+            for task in tasks:
+                purged.append(
+                    self._purge_task_rows(
+                        connection,
+                        task.task_id,
+                        purge_feedback=purge_feedback,
+                        detach_batch=detach_batch,
+                    )
+                )
+        connection.execute(
+            f"DELETE FROM workbench_task_runs WHERE node_id IN ({placeholders})",
+            unique_node_ids,
+        )
+        connection.execute(
+            f"DELETE FROM workbench_task_defs WHERE node_id IN ({placeholders})",
+            unique_node_ids,
+        )
+        connection.execute(
+            f"DELETE FROM workbench_nodes WHERE node_id IN ({placeholders})",
+            unique_node_ids,
+        )
+        return {
+            "task_ids": task_ids,
+            "purged": purged,
+            "feedback_count": len(feedback_ids),
+            "batch_links": batch_links,
+        }
+
     def delete_workbench_task_definition(
         self,
         node_id: str,
@@ -2995,87 +3230,53 @@ class TaskStore:
                     raise KeyError(f"unknown workbench node: {node_id}")
                 if node["node_type"] != "task":
                     raise ValueError("only task nodes can be deleted")
-                run_rows = connection.execute(
-                    "SELECT task_id FROM workbench_task_runs WHERE node_id = ? "
-                    "ORDER BY created_at, task_id",
-                    (node_id,),
-                ).fetchall()
-                task_ids = [str(row["task_id"]) for row in run_rows]
-                tasks = [
-                    _task_from_row(row)
-                    for row in (
-                        connection.execute(
-                            "SELECT * FROM tasks WHERE task_id = ?", (task_id,)
-                        ).fetchone()
-                        for task_id in task_ids
-                    )
-                    if row is not None
-                ]
-                active = [
-                    task.task_id
-                    for task in tasks
-                    if task.state not in TERMINAL_TASK_STATES
-                ]
-                if active:
-                    raise CleanupError(
-                        "task still has active runs: "
-                        + ", ".join(active)
-                    )
-                feedback_ids, batch_links = self._cleanup_references(
-                    connection, task_ids
-                )
-                if purge_runs:
-                    active_builds = self._cleanup_active_builds(
-                        connection, feedback_ids
-                    )
-                    if active_builds:
-                        raise CleanupError(
-                            "task still has active build references: "
-                            + ", ".join(
-                                item["build_id"] for item in active_builds
-                            )
-                        )
-                    if batch_links and not detach_batch:
-                        raise CleanupError(
-                            "task runs are still referenced by batch links; "
-                            "confirm detaching them first"
-                        )
-                if purge_runs and feedback_ids and not purge_feedback:
-                    raise CleanupError(
-                        f"task still has {len(feedback_ids)} feedback record(s); "
-                        "confirm purging them first"
-                    )
-                purged: list[dict[str, Any]] = []
-                if purge_runs:
-                    for task in tasks:
-                        purged.append(
-                            self._purge_task_rows(
-                                connection,
-                                task.task_id,
-                                purge_feedback=purge_feedback,
-                                detach_batch=detach_batch,
-                            )
-                        )
-                connection.execute(
-                    "DELETE FROM workbench_task_runs WHERE node_id = ?", (node_id,)
-                )
-                connection.execute(
-                    "DELETE FROM workbench_task_defs WHERE node_id = ?", (node_id,)
-                )
-                connection.execute(
-                    "DELETE FROM workbench_nodes WHERE node_id = ?", (node_id,)
+                result = self._delete_workbench_task_nodes(
+                    connection,
+                    [node_id],
+                    purge_runs=purge_runs,
+                    purge_feedback=purge_feedback,
+                    detach_batch=detach_batch,
                 )
                 connection.commit()
             except Exception:
                 connection.rollback()
                 raise
-        return {
-            "node_id": node_id,
-            "task_ids": task_ids,
-            "purged": purged,
-            "feedback_count": len(feedback_ids),
-            "batch_links": batch_links,
-        }
+        return {"node_id": node_id, **result}
+
+    def delete_workbench_group_task_definitions(
+        self,
+        node_id: str,
+        *,
+        purge_runs: bool,
+        purge_feedback: bool = False,
+        detach_batch: bool = True,
+    ) -> dict[str, Any]:
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                node = connection.execute(
+                    "SELECT * FROM workbench_nodes WHERE node_id = ?", (node_id,)
+                ).fetchone()
+                if node is None:
+                    raise KeyError(f"unknown workbench node: {node_id}")
+                if node["node_type"] != "group":
+                    raise ValueError("only group nodes can be cleaned as subtrees")
+                task_nodes = self._workbench_subtree_task_nodes(
+                    connection, node_id
+                )
+                node_ids = [task_node_id for task_node_id, _ in task_nodes]
+                result = self._delete_workbench_task_nodes(
+                    connection,
+                    node_ids,
+                    purge_runs=purge_runs,
+                    purge_feedback=purge_feedback,
+                    detach_batch=detach_batch,
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        return {"node_id": node_id, "node_ids": node_ids, **result}
 
     def mark_task_cleanup(
         self, task_ids: list[str], *, level: str

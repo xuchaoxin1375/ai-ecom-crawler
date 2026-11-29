@@ -8195,7 +8195,7 @@ def create_app(
                     }
                 ]
             }
-        return {
+        summary = {
             "name": preview.get("name"),
             "runs": [
                 {
@@ -8211,6 +8211,10 @@ def create_app(
                 for run in preview.get("runs") or []
             ],
         }
+        if target_type == "group":
+            summary["node_ids"] = list(preview.get("node_ids") or [])
+            summary["task_count"] = int(preview.get("task_count") or 0)
+        return summary
 
     def _finish_cleanup(
         request_id: str,
@@ -8272,17 +8276,29 @@ def create_app(
             {"cleanup": existing},
         )
 
-    @app.get("/api/workbench/nodes/{node_id}/cleanup-preview")
-    def get_workbench_node_cleanup_preview(node_id: str) -> dict[str, Any]:
+    def _workbench_cleanup_target(
+        node_id: str,
+    ) -> tuple[dict[str, Any], str]:
+        node = store.get_workbench_node(node_id)
+        if node is None:
+            raise _error(
+                "NOT_FOUND", f"unknown workbench node: {node_id}", 404
+            )
         try:
-            preview = store.cleanup_definition_preview(node_id)
+            if node.node_type == "group":
+                return store.cleanup_group_preview(node_id), "group"
+            return store.cleanup_definition_preview(node_id), "task"
         except KeyError as exc:
             raise _error("NOT_FOUND", str(exc), 404) from exc
         except ValueError as exc:
             raise _error("INVALID_CLEANUP_TARGET", str(exc), 409) from exc
+
+    @app.get("/api/workbench/nodes/{node_id}/cleanup-preview")
+    def get_workbench_node_cleanup_preview(node_id: str) -> dict[str, Any]:
+        preview, target_type = _workbench_cleanup_target(node_id)
         preview = _with_cleanup_stats(root, preview)
         return _enrich_cleanup_preview(
-            store, root, preview, target_type="task"
+            store, root, preview, target_type=target_type
         )
 
     @app.post("/api/workbench/nodes/{node_id}/cleanup")
@@ -8294,34 +8310,38 @@ def create_app(
         if level not in {"details", "results", "remove_task", "delete_task"}:
             raise _error(
                 "INVALID_CLEANUP_LEVEL",
-                "任务清理需要选择 details、results、remove_task 或 delete_task",
+                "任务或目录清理需要选择 details、results、remove_task 或 delete_task",
                 400,
             )
+        node = store.get_workbench_node(node_id)
+        if node is None:
+            raise _error(
+                "NOT_FOUND", f"unknown workbench node: {node_id}", 404
+            )
+        target_type = "group" if node.node_type == "group" else "task"
         duplicate = _cleanup_duplicate(
-            request, target_type="task", target_id=node_id, level=level
+            request,
+            target_type=target_type,
+            target_id=node_id,
+            level=level,
         )
         if duplicate is not None:
             return duplicate
-        try:
-            preview = store.cleanup_definition_preview(node_id)
-        except KeyError as exc:
-            raise _error("NOT_FOUND", str(exc), 404) from exc
-        except ValueError as exc:
-            raise _error("INVALID_CLEANUP_TARGET", str(exc), 409) from exc
+        preview, target_type = _workbench_cleanup_target(node_id)
         preview = _with_cleanup_stats(root, preview)
         preview = _enrich_cleanup_preview(
-            store, root, preview, target_type="task"
+            store, root, preview, target_type=target_type
         )
         _cleanup_validate(preview, request, level=level)
         request_id = _cleanup_request_id(request)
         audit = store.start_data_cleanup(
             request_id=request_id,
-            target_type="task",
+            target_type=target_type,
             target_id=node_id,
             level=level,
             task_ids=list(preview.get("task_ids") or []),
             feedback_ids=list(preview.get("feedback_ids") or []),
-            summary=_cleanup_summary(preview, target_type="task"),
+            summary=_cleanup_summary(preview, target_type=target_type),
         )
         if audit["status"] != "RUNNING":
             if audit["status"] == "DONE":
@@ -8401,12 +8421,20 @@ def create_app(
                             "cleanup": store.get_data_cleanup_by_request(request_id),
                         },
                     )
-            result = store.delete_workbench_task_definition(
-                node_id,
-                purge_runs=level == "delete_task",
-                purge_feedback=request.purge_feedback,
-                detach_batch=request.detach_batch,
-            )
+            if target_type == "group":
+                result = store.delete_workbench_group_task_definitions(
+                    node_id,
+                    purge_runs=level == "delete_task",
+                    purge_feedback=request.purge_feedback,
+                    detach_batch=request.detach_batch,
+                )
+            else:
+                result = store.delete_workbench_task_definition(
+                    node_id,
+                    purge_runs=level == "delete_task",
+                    purge_feedback=request.purge_feedback,
+                    detach_batch=request.detach_batch,
+                )
             audit = _finish_cleanup(
                 request_id, status="DONE", file_result=file_result
             )

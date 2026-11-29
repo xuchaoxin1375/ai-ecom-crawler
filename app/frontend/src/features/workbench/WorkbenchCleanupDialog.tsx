@@ -10,6 +10,7 @@ import {
   type WorkbenchCleanupActionRequest,
   type WorkbenchCleanupLevel,
   type WorkbenchDefinitionCleanupPreview,
+  type WorkbenchGroupCleanupPreview,
   type WorkbenchRunCleanupPreview,
 } from "../../lib/api";
 import { formatBytes, formatNumber, taskStatusLabel } from "../../lib/format";
@@ -20,6 +21,7 @@ import { cn } from "../../lib/cn";
 
 export type WorkbenchCleanupTarget =
   | { kind: "node"; nodeId: string; name: string }
+  | { kind: "group"; nodeId: string; name: string }
   | { kind: "run"; taskId: string; name: string };
 
 export interface WorkbenchCleanupOutcome {
@@ -27,6 +29,8 @@ export interface WorkbenchCleanupOutcome {
   deleted: boolean;
   bytes: number;
   files: number;
+  nodeIds?: string[];
+  taskIds?: string[];
 }
 
 interface WorkbenchCleanupDialogProps {
@@ -78,7 +82,8 @@ const REQUIREMENT_LABELS: Record<string, string> = {
 
 function targetKey(target: WorkbenchCleanupTarget | null): string {
   if (!target) return "";
-  return target.kind === "node" ? `node:${target.nodeId}` : `run:${target.taskId}`;
+  if (target.kind === "run") return `run:${target.taskId}`;
+  return `${target.kind}:${target.nodeId}`;
 }
 
 function makeRequestId(target: WorkbenchCleanupTarget): string {
@@ -105,11 +110,16 @@ function batchLinkText(
   return [...unique].join("、");
 }
 
-function isTaskPreview(
-  target: WorkbenchCleanupTarget | null,
+function isDefinitionPreview(
   preview: WorkbenchDefinitionCleanupPreview | WorkbenchRunCleanupPreview | null,
-): preview is WorkbenchDefinitionCleanupPreview {
-  return target?.kind === "node" && Boolean(preview && "runs" in preview);
+): preview is WorkbenchDefinitionCleanupPreview | WorkbenchGroupCleanupPreview {
+  return Boolean(preview && "runs" in preview);
+}
+
+function isGroupPreview(
+  preview: WorkbenchDefinitionCleanupPreview | null,
+): preview is WorkbenchGroupCleanupPreview {
+  return Boolean(preview && "node_ids" in preview && "task_count" in preview);
 }
 
 function levelTitle(level: WorkbenchCleanupLevel): string {
@@ -136,20 +146,24 @@ export function WorkbenchCleanupDialog({
   }
 
   const previewQuery = useQuery<
-    WorkbenchDefinitionCleanupPreview | WorkbenchRunCleanupPreview
+    | WorkbenchDefinitionCleanupPreview
+    | WorkbenchGroupCleanupPreview
+    | WorkbenchRunCleanupPreview
   >({
     queryKey: ["cleanup-preview", target?.kind ?? "", targetKey(target)],
     queryFn: ({ signal }) => {
       if (!target) throw new Error("cleanup target is missing");
-      return target.kind === "node"
-        ? getWorkbenchNodeCleanup(target.nodeId, signal)
-        : getTaskCleanup(target.taskId, signal);
+      return target.kind === "run"
+        ? getTaskCleanup(target.taskId, signal)
+        : getWorkbenchNodeCleanup(target.nodeId, signal);
     },
     enabled: open && Boolean(target),
     retry: false,
   });
   const preview = previewQuery.data ?? null;
-  const taskPreview = isTaskPreview(target, preview) ? preview : null;
+  const taskPreview = isDefinitionPreview(preview) ? preview : null;
+  const groupPreview =
+    target?.kind === "group" && isGroupPreview(taskPreview) ? taskPreview : null;
 
   const levels = preview?.levels ?? [];
   const effectiveLevel =
@@ -193,30 +207,41 @@ export function WorkbenchCleanupDialog({
     }
     try {
       const result =
-        target.kind === "node"
-          ? await cleanupWorkbenchNode(target.nodeId, body)
-          : await cleanupTask(target.taskId, body);
+        target.kind === "run"
+          ? await cleanupTask(target.taskId, body)
+          : await cleanupWorkbenchNode(target.nodeId, body);
       const deleted =
         selected.level === "delete_run" ||
         selected.level === "remove_task" ||
         selected.level === "delete_task";
       const name =
-        taskPreview?.name ?? (target.kind === "node" ? target.name : target.taskId);
+        taskPreview?.name ?? (target.kind === "run" ? target.taskId : target.name);
+      const groupTaskCount = groupPreview?.task_count ?? taskPreview?.runs.length ?? 0;
       const message =
         selected.level === "details"
-          ? `已清理「${name}」的过程数据，释放 ${formatBytes(result.bytes)}；采集结果和运行摘要保留。`
+          ? target.kind === "group"
+            ? `已清理目录「${name}」下 ${groupTaskCount} 个任务的过程数据，释放 ${formatBytes(result.bytes)}；采集结果和运行摘要保留。`
+            : `已清理「${name}」的过程数据，释放 ${formatBytes(result.bytes)}；采集结果和运行摘要保留。`
           : selected.level === "results"
-            ? `已清理「${name}」的采集结果，释放 ${formatBytes(result.bytes)}；运行记录和运行摘要保留。`
+            ? target.kind === "group"
+              ? `已清理目录「${name}」下 ${groupTaskCount} 个任务的采集结果，释放 ${formatBytes(result.bytes)}；运行记录和运行摘要保留。`
+              : `已清理「${name}」的采集结果，释放 ${formatBytes(result.bytes)}；运行记录和运行摘要保留。`
             : selected.level === "remove_task"
-              ? `已删除任务「${name}」；运行记录和结果保留在最近运行。`
+              ? target.kind === "group"
+                ? `已删除目录「${name}」下的 ${groupTaskCount} 个任务；运行记录和结果保留在最近运行。`
+                : `已删除任务「${name}」；运行记录和结果保留在最近运行。`
               : selected.level === "delete_task"
-                ? `已删除任务「${name}」及其全部运行。`
+                ? target.kind === "group"
+                  ? `已删除目录「${name}」下的 ${groupTaskCount} 个任务及其全部运行。`
+                  : `已删除任务「${name}」及其全部运行。`
                 : `已删除运行记录 ${target.kind === "run" ? target.taskId : name}。`;
       onCompleted(result.duplicate ? `${message} 这次请求已经完成过。` : message, {
         level: selected.level,
         deleted,
         bytes: result.bytes,
         files: result.files,
+        nodeIds: result.node_ids,
+        taskIds: result.task_ids,
       });
       onOpenChange(false);
     } catch (exc) {
@@ -229,9 +254,13 @@ export function WorkbenchCleanupDialog({
   const title =
     target?.kind === "run"
       ? `清理数据 · ${target.name || target.taskId}`
-      : `清理数据 · ${target?.name ?? ""}`;
+      : target?.kind === "group"
+        ? `清理数据 · ${target?.name ?? ""}（目录）`
+        : `清理数据 · ${target?.name ?? ""}`;
   const description =
-    "选择保留层级；清理会删除部分数据，删除会移除对象记录。不可恢复的操作需要显式确认。";
+    target?.kind === "group"
+      ? "清理范围包含目录和嵌套目录下的全部任务；目录本身保留。选择保留层级后，不可恢复的操作需要显式确认。"
+      : "选择保留层级；清理会删除部分数据，删除会移除对象记录。不可恢复的操作需要显式确认。";
 
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
@@ -286,7 +315,7 @@ export function WorkbenchCleanupDialog({
               <p className="mt-0.5">
                 {target?.kind === "run"
                   ? `运行编号 ${target.taskId}`
-                  : `${formatNumber(taskPreview?.run_count ?? 0)} 个运行 · ${formatNumber(
+                  : `${groupPreview ? `目录下 ${formatNumber(groupPreview.task_count)} 个任务 · ` : ""}${formatNumber(taskPreview?.run_count ?? 0)} 个运行 · ${formatNumber(
                       taskPreview?.active_count ?? 0,
                     )} 个未结束`}
               </p>
@@ -296,6 +325,9 @@ export function WorkbenchCleanupDialog({
                   <span>{formatNumber(preview.files)} 个文件</span>
                   <span>关联验收反馈 {formatNumber(preview.feedback_count ?? 0)}</span>
                 </div>
+              ) : null}
+              {target?.kind === "group" ? (
+                <p className="mt-1">清理范围包含嵌套目录中的全部任务；目录本身保留。</p>
               ) : null}
             </div>
 
@@ -420,7 +452,8 @@ export function WorkbenchCleanupDialog({
                           htmlFor="workbench-cleanup-confirm-name"
                           className="block text-ink-2"
                         >
-                          输入任务名称「{confirmTarget}」以确认删除
+                          输入{target?.kind === "group" ? "目录" : "任务"}名称「
+                          {confirmTarget}」以确认删除
                         </label>
                         <Input
                           id="workbench-cleanup-confirm-name"
@@ -450,6 +483,9 @@ export function WorkbenchCleanupDialog({
                           className="flex flex-wrap items-center justify-between gap-2 border-t border-line/60 pt-1.5 first:border-0 first:pt-0"
                         >
                           <span className="min-w-0 truncate">
+                            {run.node_name ? (
+                              <span className="mr-2 text-ink-3">{run.node_name}</span>
+                            ) : null}
                             <span className="font-mono text-[11px]">{run.task_id}</span>
                             <span className="ml-2">
                               {taskStatusLabel(run.state, run.outcome)}

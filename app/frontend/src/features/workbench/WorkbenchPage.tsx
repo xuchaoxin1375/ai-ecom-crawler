@@ -620,6 +620,17 @@ export function WorkbenchPage() {
     }
     return map;
   }, [nodes]);
+
+  function subtreeHasTasks(nodeId: string): boolean {
+    const pending = [...(children.get(nodeId) ?? [])];
+    while (pending.length > 0) {
+      const node = pending.pop();
+      if (!node) continue;
+      if (node.node_type === "task") return true;
+      pending.push(...(children.get(node.node_id) ?? []));
+    }
+    return false;
+  }
   const groupIds = useMemo(
     () =>
       nodes.filter((node) => node.node_type === "group").map((node) => node.node_id),
@@ -908,6 +919,17 @@ export function WorkbenchPage() {
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
       showToast("success", message);
       return;
+    }
+    if (cleanupTarget?.kind === "group") {
+      if (
+        selectedNodeId === cleanupTarget.nodeId ||
+        (selectedNodeId && outcome.nodeIds?.includes(selectedNodeId))
+      ) {
+        setSelectedNodeId(null);
+      }
+      if (selectedTaskId && outcome.taskIds?.includes(selectedTaskId)) {
+        setSelectedTaskId(null);
+      }
     }
     if (cleanupTarget?.kind === "node" && selectedNodeId === cleanupTarget.nodeId) {
       setSelectedNodeId(null);
@@ -4069,6 +4091,24 @@ export function WorkbenchPage() {
                         disabled: readOnly,
                         onSelect: () => openMoveDialog(treeMenu.node!),
                       },
+                      ...(subtreeHasTasks(treeMenu.node!.node_id)
+                        ? [
+                            {
+                              key: "group-cleanup",
+                              label: "清理数据…",
+                              hint: "清理目录下全部任务的过程数据、结果或任务",
+                              icon: <Trash2 size={14} />,
+                              danger: true,
+                              disabled: readOnly,
+                              onSelect: () =>
+                                setCleanupTarget({
+                                  kind: "group" as const,
+                                  nodeId: treeMenu.node!.node_id,
+                                  name: treeMenu.node!.name,
+                                }),
+                            },
+                          ]
+                        : []),
                       {
                         key: "group-dissolve",
                         label: "解散目录",
@@ -4474,7 +4514,7 @@ export function WorkbenchPage() {
       {cleanupTarget ? (
         <WorkbenchCleanupDialog
           key={
-            cleanupTarget.kind === "node" ? cleanupTarget.nodeId : cleanupTarget.taskId
+            cleanupTarget.kind === "run" ? cleanupTarget.taskId : cleanupTarget.nodeId
           }
           open
           target={cleanupTarget}

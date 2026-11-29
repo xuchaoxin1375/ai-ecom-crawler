@@ -575,6 +575,48 @@ function stubFetch(
         attached: true,
       });
     }
+    if (path === "/api/workbench/nodes/g-1/cleanup-preview") {
+      return Response.json({
+        node_id: "g-1",
+        name: "英国",
+        node_ids: ["n-1"],
+        task_count: 1,
+        task_ids: ["web-1"],
+        runs: [
+          {
+            task_id: "web-1",
+            node_id: "n-1",
+            node_name: "fixture.example",
+            plan_id: "fixture",
+            plan_version: "2026.11.29-1",
+            state: "RUNNING",
+            outcome: null,
+            archived: false,
+            counts: {},
+            created_at: date,
+            started_at: date,
+            finished_at: null,
+            details_cleared_at: null,
+            results_cleared_at: null,
+            feedback_count: 0,
+            can_continue: false,
+            current_delivery: false,
+            bytes: 100,
+            files: 1,
+          },
+        ],
+        run_count: 1,
+        active_count: 1,
+        feedback_ids: [],
+        feedback_count: 0,
+        batch_links: [],
+        blockers: ["目录下仍有未结束运行，请先取消或等待结束: web-1"],
+        bytes: 100,
+        files: 1,
+        target_type: "group",
+        levels: [],
+      });
+    }
     if (path === "/api/workbench/tasks/n-1/start" && init?.method === "POST") {
       return Response.json({ created: true, node_id: "n-1", task });
     }
@@ -1463,6 +1505,20 @@ it("opens create actions from a tree node context menu", async () => {
   expect(
     await screen.findByRole("dialog", { name: "新建单个任务" }),
   ).toBeInTheDocument();
+});
+
+it("opens the directory cleanup dialog from a group menu", async () => {
+  stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const treePanel = await screen.findByLabelText("任务目录");
+  fireEvent.contextMenu(await within(treePanel).findByText("英国"));
+  fireEvent.click(await screen.findByRole("menuitem", { name: /清理数据/ }));
+  expect(
+    await screen.findByRole("dialog", { name: /清理数据 · 英国（目录）/ }),
+  ).toBeInTheDocument();
+  expect(await screen.findByText(/目录下 1 个任务/)).toBeVisible();
+  expect(screen.getByText(/嵌套目录中的全部任务/)).toBeVisible();
 });
 
 it("opens rename and dissolve dialogs from tree menus", async () => {

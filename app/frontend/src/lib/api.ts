@@ -660,7 +660,7 @@ export interface WorkbenchCleanupStats {
   active_builds?: WorkbenchCleanupActiveBuild[];
   can_continue?: boolean;
   current_delivery?: boolean;
-  target_type?: "run" | "task";
+  target_type?: "run" | "task" | "group";
 }
 
 export interface WorkbenchRunCleanupPreview extends WorkbenchCleanupStats {
@@ -686,6 +686,8 @@ export interface WorkbenchRunCleanupPreview extends WorkbenchCleanupStats {
 
 export interface WorkbenchDefinitionCleanupRun {
   task_id: string;
+  node_id?: string;
+  node_name?: string | null;
   plan_id: string;
   plan_version: string;
   state: string;
@@ -721,6 +723,11 @@ export interface WorkbenchDefinitionCleanupPreview extends WorkbenchCleanupStats
   blockers: string[];
 }
 
+export interface WorkbenchGroupCleanupPreview extends WorkbenchDefinitionCleanupPreview {
+  node_ids: string[];
+  task_count: number;
+}
+
 export interface WorkbenchCleanupActionRequest {
   level: WorkbenchCleanupLevel;
   purge_feedback?: boolean;
@@ -736,7 +743,7 @@ export interface WorkbenchCleanupActionRequest {
 export interface WorkbenchCleanupAudit {
   cleanup_id: string;
   request_id: string;
-  target_type: "run" | "task";
+  target_type: "run" | "task" | "group";
   target_id: string;
   level: WorkbenchCleanupLevel;
   task_ids: string[];
@@ -757,6 +764,8 @@ export interface WorkbenchCleanupResult {
   duplicate?: boolean;
   level?: WorkbenchCleanupLevel;
   node_id?: string;
+  node_ids?: string[];
+  task_count?: number;
   task_id?: string;
   task_ids?: string[];
   feedback_count?: number;
@@ -2623,8 +2632,8 @@ export function restoreWorkbenchRecent(
 export function getWorkbenchNodeCleanup(
   nodeId: string,
   signal?: AbortSignal,
-): Promise<WorkbenchDefinitionCleanupPreview> {
-  return getJson<WorkbenchDefinitionCleanupPreview>(
+): Promise<WorkbenchDefinitionCleanupPreview | WorkbenchGroupCleanupPreview> {
+  return getJson<WorkbenchDefinitionCleanupPreview | WorkbenchGroupCleanupPreview>(
     `/api/workbench/nodes/${encodeURIComponent(nodeId)}/cleanup-preview`,
     signal,
   );

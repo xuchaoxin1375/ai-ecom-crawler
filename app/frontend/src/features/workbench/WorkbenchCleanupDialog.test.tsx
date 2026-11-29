@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type {
   WorkbenchCleanupLevelOption,
   WorkbenchDefinitionCleanupPreview,
+  WorkbenchGroupCleanupPreview,
   WorkbenchRunCleanupPreview,
 } from "../../lib/api";
 import { renderPage } from "../../test/renderPage";
@@ -83,6 +84,36 @@ function nodePreview(
         requires: ["accept_unrecoverable", "confirm_name"],
       }),
     ],
+    ...overrides,
+  };
+}
+
+function groupPreview(
+  overrides: Partial<WorkbenchGroupCleanupPreview> = {},
+): WorkbenchGroupCleanupPreview {
+  const base = nodePreview();
+  return {
+    ...base,
+    node_id: "g-1",
+    name: "法国",
+    node_ids: ["n-1", "n-2"],
+    task_count: 2,
+    task_ids: ["web-1", "web-2"],
+    runs: [
+      {
+        ...base.runs[0],
+        node_id: "n-1",
+        node_name: "fixture.example",
+      },
+      {
+        ...base.runs[0],
+        task_id: "web-2",
+        node_id: "n-2",
+        node_name: "fixture-copy",
+      },
+    ],
+    run_count: 2,
+    target_type: "group",
     ...overrides,
   };
 }
@@ -311,5 +342,67 @@ it("requires the task name before deleting a task", async () => {
     level: "delete_task",
     confirm_name: "fixture.example",
     accept_unrecoverable: true,
+  });
+});
+
+it("deletes a directory subtree after confirming the directory name", async () => {
+  const onCompleted = vi.fn();
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if (path === "/api/workbench/nodes/g-1/cleanup-preview") {
+      return Response.json(groupPreview());
+    }
+    if (path === "/api/workbench/nodes/g-1/cleanup" && init?.method === "POST") {
+      return Response.json({
+        deleted: true,
+        level: "delete_task",
+        bytes: 1024,
+        files: 2,
+        node_ids: ["n-1", "n-2"],
+        task_ids: ["web-1", "web-2"],
+        cleanup: { status: "DONE" },
+      });
+    }
+    throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  renderPage(
+    "*",
+    "/",
+    <WorkbenchCleanupDialog
+      open
+      target={{ kind: "group", nodeId: "g-1", name: "法国" }}
+      onOpenChange={() => undefined}
+      onCompleted={onCompleted}
+    />,
+  );
+
+  expect(await screen.findByText(/目录下 2 个任务/)).toBeVisible();
+  expect(screen.getByText(/嵌套目录中的全部任务/)).toBeVisible();
+  fireEvent.click(screen.getByRole("radio", { name: /删除任务及全部数据/ }));
+  const confirm = screen.getByRole("button", { name: "删除任务和全部数据" });
+  expect(confirm).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox", { name: "我已知晓不可恢复" }));
+  const nameInput = screen.getByLabelText(/输入目录名称/);
+  fireEvent.change(nameInput, { target: { value: "法国" } });
+  expect(confirm).toBeEnabled();
+  fireEvent.click(confirm);
+
+  await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
+  const post = fetchMock.mock.calls.find(
+    ([url, init]) =>
+      String(url) === "/api/workbench/nodes/g-1/cleanup" && init?.method === "POST",
+  );
+  expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+    level: "delete_task",
+    confirm_name: "法国",
+    accept_unrecoverable: true,
+  });
+  expect(onCompleted.mock.calls[0][1]).toMatchObject({
+    level: "delete_task",
+    deleted: true,
+    nodeIds: ["n-1", "n-2"],
+    taskIds: ["web-1", "web-2"],
   });
 });
