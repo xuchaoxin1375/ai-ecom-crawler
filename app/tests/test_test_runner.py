@@ -52,13 +52,39 @@ class TestSelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "differ from full test discovery"):
             parallel_plan(shards, full_suite=full_suite)
 
-    def test_full_suite_defaults_to_two_workers(self) -> None:
-        self.assertEqual(resolve_jobs("all", None, []), 2)
+    def test_full_suite_defaults_by_cpu_and_respects_overrides(self) -> None:
+        with patch("tests.run.os.cpu_count", return_value=2):
+            self.assertEqual(resolve_jobs("all", None, []), 2)
+        with patch("tests.run.os.cpu_count", return_value=4):
+            self.assertEqual(resolve_jobs("all", None, []), 2)
+        with patch("tests.run.os.cpu_count", return_value=10):
+            self.assertEqual(resolve_jobs("all", None, []), 4)
         self.assertEqual(resolve_jobs("all", None, ["BatchApiTests"]), 1)
         self.assertEqual(resolve_jobs("all", 1, []), 1)
-        self.assertEqual(resolve_jobs("all", 2, []), 2)
+        self.assertEqual(resolve_jobs("all", 6, []), 6)
         self.assertEqual(resolve_jobs("quick", None, []), 1)
         self.assertEqual(resolve_jobs("parallel", None, []), 2)
+
+    def test_large_module_is_split_across_four_shards(self) -> None:
+        full_suite = load_suite("build", [])
+        shards = split_full_suite(full_suite, jobs=4)
+        plan = parallel_plan(shards, full_suite=full_suite)
+        self.assertEqual(len(plan), 4)
+        modules = [
+            {type(test).__module__ for test in iter_cases(shard)}
+            for shard in shards.values()
+        ]
+        build_shards = [names for names in modules if "tests.test_builds" in names]
+        self.assertGreater(len(build_shards), 1)
+
+    def test_suite_can_be_filtered_by_recorded_test_ids(self) -> None:
+        full_suite = load_suite("quick", [])
+        selected = list(iter_cases(full_suite))[:2]
+        ids = [test.id() for test in selected]
+        filtered = load_suite("quick", [], test_ids=ids)
+        self.assertEqual([test.id() for test in iter_cases(filtered)], ids)
+        with self.assertRaisesRegex(ValueError, "test selection not found"):
+            load_suite("quick", [], test_ids=["tests.missing.Test.case"])
 
     def test_quiet_suite_reports_module_timing_and_still_rejects_skips(self) -> None:
         class Fixture(unittest.TestCase):

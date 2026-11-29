@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _CLEANUP_SECONDS = 5
+_RESIDUE_GRACE_SECONDS = 2
 
 if sys.platform == "win32":
     import ctypes
@@ -245,16 +247,16 @@ def wait_for_start_gate(marker: Path) -> bool:
 
 def _start_worker(
     scope: _Job | _ProcessGroups, command: list[str], root: Path, name: str,
-    fingerprint: str, quiet: bool, deadline: float, modules: tuple[str, ...] = (),
+    fingerprint: str, quiet: bool, deadline: float, tests: tuple[str, ...] = (),
 ) -> _Worker:
     started = time.monotonic()
     temp = root / name
     temp.mkdir()
     log = root / f"{name}.log"
     receipt = root / f"{name}.passed"
-    if modules:
-        receipt.with_suffix(".modules").write_text(
-            "\n".join(modules), encoding="utf-8",
+    if tests:
+        receipt.with_suffix(".tests").write_text(
+            json.dumps(list(tests)), encoding="utf-8",
         )
     env = {
         **os.environ,
@@ -310,7 +312,7 @@ def _residue(scope: _Job | _ProcessGroups, workers: list[_Worker]) -> str:
 
 def run_parallel(
     command: list[str], plan: dict[str, str], *, quiet: bool, timeout: int,
-    modules_by_shard: dict[str, tuple[str, ...]] | None = None,
+    tests_by_shard: dict[str, tuple[str, ...]] | None = None,
 ) -> int:
     """Run a validated plan; require a completion receipt from every worker."""
     start = time.monotonic()
@@ -323,11 +325,11 @@ def run_parallel(
     try:
         scope = _process_scope()
         for name, fingerprint in plan.items():
-            modules = modules_by_shard[name] if modules_by_shard is not None else ()
+            tests = tests_by_shard[name] if tests_by_shard is not None else ()
             workers.append(
                 _start_worker(
                     scope, command, root, name, fingerprint, quiet, deadline,
-                    modules,
+                    tests,
                 ),
             )
             _report(f"Started {name} (PID {workers[-1].process.pid})")
@@ -351,6 +353,11 @@ def run_parallel(
                     code = 1
             if pending:
                 time.sleep(0.05)
+        # A descendant can outlive its worker by a few milliseconds while it
+        # exits. Give it a bounded grace period before calling it a leak.
+        grace = time.monotonic() + _RESIDUE_GRACE_SECONDS
+        while scope.active() and time.monotonic() < grace:
+            time.sleep(0.05)
         residue = _residue(scope, workers)
         if residue:
             raise OSError(
