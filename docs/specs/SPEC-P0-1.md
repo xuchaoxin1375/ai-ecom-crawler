@@ -2,7 +2,7 @@
 title: 构建取消竞态回归
 spec_id: SPEC-P0-1
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 updated: 2026-11-29
 design_doc: ../63-任务与构建重试入口设计.md
@@ -84,9 +84,10 @@ design_doc: ../63-任务与构建重试入口设计.md
 - 修复：`_start_repair` 入口和 `continue_after_finish` 返回后都在 `_install_lock` 下检查终态；取消后丢弃修复轮并返回 `False`。
 - 回归：取消与修复轮交错的定向用例连续 3 次通过；`test_cancel_during_validation_keeps_cancelled_state` 覆盖验证中取消且不安装规则、不创建任务；`test_cancel_during_feedback_repair_releases_feedback` 覆盖反馈修复取消后回到 `TRIAGED`；`build` 分组 151 项通过；`ruff check app` 通过。
 - 证据：仓库外 `workbench/p0-1-build-cancel-race-20261129/README.md`。
-- 边界：真实 8765 和真实模型不在本切片范围；AC 已全部覆盖，待项目方验收后转 `verified`。
+- 边界：真实 8765 和真实模型不在本切片范围；AC 已全部覆盖，项目方于 2026-11-29 验收通过，状态转 `verified`。
 
 ## 变更记录
 
 - 2026-11-29：创建，基于 P0-1 交接任务和 `builds.py` 取消／修复／验证路径复核；状态 `draft`，待项目方确认 AC 和修改边界后转 `approved`，再认领。
-- 2026-11-29：复现取消窗口并修复；定向回归、验证中取消回归、反馈修复取消回归、`build` 分组和 `ruff` 通过；状态转 `implemented`，待项目方验收。
+- 2026-11-29：复现取消窗口并修复；定向回归、验证中取消回归、反馈修复取消回归、`build` 分组和 `ruff` 通过；状态转 `implemented`。
+- 2026-11-29：项目方验收通过，状态转 `verified`。
