@@ -223,6 +223,17 @@ def summarize_task(payload: dict[str, Any]) -> dict[str, Any]:
     workbench = payload.get("workbench")
     if not isinstance(workbench, dict):
         workbench = None
+    quality = payload.get("quality_exceptions")
+    if not isinstance(quality, list):
+        quality = []
+    field_issues = [
+        {
+            "source_url": item.get("source_url"),
+            "issues": item.get("field_issues"),
+        }
+        for item in quality
+        if isinstance(item, dict) and item.get("field_issues")
+    ]
     return {
         "task_id": payload.get("task_id"),
         "state": payload.get("state"),
@@ -230,6 +241,11 @@ def summarize_task(payload: dict[str, Any]) -> dict[str, Any]:
         "stop_reason": payload.get("stop_reason"),
         "stop_detail_code": payload.get("stop_detail_code"),
         "counts": counts,
+        "quality": {
+            "exception_count": len(quality),
+            "field_issue_count": len(field_issues),
+            "field_issue_samples": field_issues[:3],
+        },
         "can_continue": bool(payload.get("can_continue")),
         "recovery_state": payload.get("recovery_state"),
         "rule": {

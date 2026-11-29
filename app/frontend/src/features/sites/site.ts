@@ -504,12 +504,45 @@ export function missingReasonsText(value: unknown): string {
     : "无";
 }
 
+const QUALITY_FIELD_LABELS: Record<string, string> = {
+  brand: "品牌",
+  category: "分类",
+  categories: "分类",
+  availability: "库存状态",
+  options: "选项",
+  sales_unit: "销售单位",
+};
+
+const FIELD_ISSUE_LABELS: Record<string, string> = {
+  looks_like_availability_text: "疑似库存、配送或时效文案",
+};
+
+export function fieldIssuesText(value: unknown): string {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return qualityValue(value);
+  }
+  const entries = Object.entries(value as Record<string, unknown>).filter(
+    ([, issue]) => issue,
+  );
+  return entries.length
+    ? entries
+        .map(
+          ([field, issue]) =>
+            `${QUALITY_FIELD_LABELS[field] ?? field}：${
+              FIELD_ISSUE_LABELS[String(issue)] ?? String(issue)
+            }`,
+        )
+        .join("；")
+    : "无";
+}
+
 export function qualityRows(exception: QualityException): Array<[string, string]> {
   const labels: Record<string, string> = {
     source_url: "来源",
     description_status: "描述状态",
     partial_reason: "不完整原因",
     missing_reasons: "缺失字段",
+    field_issues: "字段问题",
   };
   return Object.entries(exception).map(([key, value]) => {
     let shown: string;
@@ -517,6 +550,8 @@ export function qualityRows(exception: QualityException): Array<[string, string]
       shown = descriptionStatusLabel(String(value)) || "—";
     } else if (key === "missing_reasons") {
       shown = missingReasonsText(value);
+    } else if (key === "field_issues") {
+      shown = fieldIssuesText(value);
     } else {
       shown = qualityValue(value);
     }

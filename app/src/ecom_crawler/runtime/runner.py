@@ -31,7 +31,7 @@ from ecom_crawler.executor.runner import (
     summarize_content_audit,
     validate_product,
 )
-from ecom_crawler.model import OPTIONAL_QUALITY_FIELDS
+from ecom_crawler.model import OPTIONAL_QUALITY_FIELDS, brand_issue_reason
 from ecom_crawler.robots import extract_sitemaps, robots_url_for
 
 from .archive import ArchiveMissError
@@ -2358,19 +2358,23 @@ class TaskRunner:
                 for key, value in missing_reasons.items()
                 if key not in OPTIONAL_QUALITY_FIELDS
             }
+            brand_issue = brand_issue_reason(product.get("brand"))
+            field_issues = {"brand": brand_issue} if brand_issue else {}
             if (
                 str(product.get("description_status") or "").lower() == "complete"
                 and not quality_missing
+                and not field_issues
             ):
                 continue
-            quality_exceptions.append(
-                {
-                    "source_url": product["source_url"],
-                    "description_status": product.get("description_status", "complete"),
-                    "partial_reason": product.get("partial_reason"),
-                    "missing_reasons": quality_missing,
-                }
-            )
+            exception = {
+                "source_url": product["source_url"],
+                "description_status": product.get("description_status", "complete"),
+                "partial_reason": product.get("partial_reason"),
+                "missing_reasons": quality_missing,
+            }
+            if field_issues:
+                exception["field_issues"] = field_issues
+            quality_exceptions.append(exception)
         engine_info = self._engine_info()
         browser_launched = bool(engine_info.get("browser_launched"))
         limitations = [
@@ -2717,6 +2721,11 @@ def _record_payload(record: Any) -> dict[str, Any]:
         "price_pretax": record.price_pretax,
         "tax_basis": record.tax_basis,
         "description_audit": record.description_audit,
+        "field_issues": (
+            {"brand": issue}
+            if (issue := brand_issue_reason(record.brand))
+            else {}
+        ),
     }
 
 
@@ -2742,6 +2751,11 @@ def _preview_payload(product: dict[str, Any]) -> dict[str, Any]:
         },
         "field_sources": product.get("field_sources") or {},
         "description_audit": product.get("description_audit") or {},
+        "field_issues": (
+            {"brand": issue}
+            if (issue := brand_issue_reason(product.get("brand")))
+            else {}
+        ),
     }
 
 

@@ -540,6 +540,55 @@ class ExecutionTests(unittest.TestCase):
             )
             self.assertEqual(record["missing_reasons"]["brand"], "NOT_PROVIDED")
 
+    def test_suspicious_brand_is_quality_exception(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary, fixture_server() as base:
+            root = Path(temporary)
+            rule = root / "rule.yaml"
+            text = RULE_TEMPLATE.replace("__BASE__", base)
+            text = text.replace(
+                'value: "Fixture Brand"',
+                'value: "X Display 3 Weeks"',
+            )
+            rule.write_text(text, encoding="utf-8")
+            result = run_and_export(
+                rule_path=rule,
+                db_path=root / "tasks.db",
+                out_root=root / "tasks",
+                task_id="fixture-suspicious-brand",
+                task_type="product",
+                max_products=2,
+                max_seconds=30,
+                max_attempts=1,
+                per_domain_rps=50,
+            )
+            self.assertEqual(result.task_result["counts"]["valid_products"], 2)
+            exceptions = result.task_result["quality_exceptions"]
+            self.assertIsNotNone(result.app_export)
+            assert result.app_export is not None
+            self.assertEqual(
+                result.app_export.products[0].brand, "X Display 3 Weeks"
+            )
+            self.assertEqual(len(exceptions), 2)
+            self.assertTrue(
+                all(
+                    item["field_issues"]
+                    == {"brand": "looks_like_availability_text"}
+                    for item in exceptions
+                )
+            )
+            assert result.export_dir is not None
+            records = [
+                json.loads(line)
+                for line in (result.export_dir / "records.jsonl")
+                .read_text(encoding="utf-8")
+                .splitlines()
+                if line.strip()
+            ]
+            self.assertEqual(
+                records[0]["field_issues"],
+                {"brand": "looks_like_availability_text"},
+            )
+
     def test_cli_run_command(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, fixture_server() as base:
             root = Path(temporary)

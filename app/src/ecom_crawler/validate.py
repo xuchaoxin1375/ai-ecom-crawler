@@ -15,6 +15,7 @@ from .model import (
     COVERAGE_STATUSES,
     CSV_COLUMNS,
     DESCRIPTION_STATUSES,
+    OPTIONAL_QUALITY_FIELDS,
     OUTCOMES,
     STOP_REASONS,
     TASK_STATES,
@@ -246,6 +247,24 @@ def _check_quality_exceptions(
         missing = item.get("missing_reasons")
         if not isinstance(missing, Mapping):
             errors.append(f"quality_exceptions[{index}].missing_reasons must be an object")
+        field_issues = item.get("field_issues")
+        if field_issues is not None:
+            if not isinstance(field_issues, Mapping):
+                errors.append(
+                    f"quality_exceptions[{index}].field_issues must be an object"
+                )
+            else:
+                for field_name, issue in field_issues.items():
+                    if field_name not in OPTIONAL_QUALITY_FIELDS:
+                        errors.append(
+                            f"quality_exceptions[{index}].field_issues "
+                            f"unsupported field: {field_name}"
+                        )
+                    if not isinstance(issue, str) or not issue.strip():
+                        errors.append(
+                            f"quality_exceptions[{index}].field_issues[{field_name}] "
+                            "must be a non-empty string"
+                        )
     if (
         isinstance(counts.get("partial_description_products"), int)
         and partial != counts["partial_description_products"]
@@ -393,7 +412,9 @@ def validate_run(out_dir: Path) -> list[str]:
     expected_exception_urls = {
         str(record.get("source_url"))
         for record in records
-        if record.get("description_status") != "COMPLETE" or record.get("missing_reasons")
+        if record.get("description_status") != "COMPLETE"
+        or record.get("missing_reasons")
+        or record.get("field_issues")
     }
     actual_exception_urls = {
         str(item.get("source_url"))

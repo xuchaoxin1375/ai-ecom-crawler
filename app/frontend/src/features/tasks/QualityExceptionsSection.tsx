@@ -13,7 +13,7 @@ export function QualityExceptionsSection({
       <div className="border-b border-line px-5 py-4">
         <h2 className="text-[17px] leading-6 font-semibold text-ink">质量异常</h2>
         <p className="mt-0.5 text-xs leading-5 text-ink-3">
-          仅列正文不完整或非可选字段缺失的商品；品牌、分类等可空字段缺失不算异常。
+          仅列正文不完整、非可选字段缺失，或字段值疑似库存／配送文案的商品；品牌等可空字段单纯缺失不算异常。
         </p>
       </div>
       {exceptions.length ? (

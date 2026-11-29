@@ -10,6 +10,7 @@ import {
   buildServiceBlockReason,
   candidateActivationBlockedReason,
   hasPendingBuildApprovals,
+  qualityRows,
   siteNextStep,
   taskIsActive,
 } from "./site";
@@ -364,5 +365,18 @@ describe("active state helpers", () => {
     expect(taskIsActive(task({ state: "PAUSED" }))).toBe(true);
     expect(taskIsActive(task({ state: "CANCELLING" }))).toBe(true);
     expect(taskIsActive(task({ state: "FINISHED" }))).toBe(false);
+  });
+});
+
+describe("qualityRows", () => {
+  it("explains a suspicious brand field issue", () => {
+    const rows = qualityRows({
+      source_url: "https://shop.example/p/1",
+      description_status: "COMPLETE",
+      missing_reasons: {},
+      field_issues: { brand: "looks_like_availability_text" },
+    });
+
+    expect(rows).toContainEqual(["字段问题", "品牌：疑似库存、配送或时效文案"]);
   });
 });

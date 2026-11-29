@@ -43,6 +43,25 @@ class TaskResultValidationTests(unittest.TestCase):
         errors = validate_task_result(payload)
         self.assertTrue(any("UNKNOWN coverage" in error for error in errors), errors)
 
+    def test_suspicious_brand_is_a_quality_exception(self) -> None:
+        item = candidate(brand="X Display 3 Weeks")
+        result = export_candidates(base_task(), [item])
+        exceptions = result.task_result["quality_exceptions"]
+
+        self.assertEqual(len(exceptions), 1)
+        self.assertEqual(
+            exceptions[0]["field_issues"],
+            {"brand": "looks_like_availability_text"},
+        )
+        self.assertEqual(result.task_result["counts"]["valid_products"], 1)
+        self.assertEqual(validate_task_result(result.task_result), [])
+
+    def test_normal_brand_is_not_a_quality_exception(self) -> None:
+        item = candidate(brand="Connubia")
+        result = export_candidates(base_task(), [item])
+
+        self.assertEqual(result.task_result["quality_exceptions"], [])
+
 
 class RunValidationTests(unittest.TestCase):
     def test_exported_run_passes(self) -> None:
@@ -54,6 +73,23 @@ class RunValidationTests(unittest.TestCase):
             (run_dir / "task.json").write_text(json.dumps(base_task()), encoding="utf-8")
             (run_dir / "candidates.jsonl").write_text(
                 json.dumps(candidate(), ensure_ascii=False) + "\n", encoding="utf-8"
+            )
+            export_run(run_dir, out_dir)
+            self.assertEqual(validate_run(out_dir), [])
+
+    def test_exported_brand_issue_passes_run_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            run_dir = root / "run"
+            out_dir = root / "out"
+            run_dir.mkdir()
+            (run_dir / "task.json").write_text(json.dumps(base_task()), encoding="utf-8")
+            (run_dir / "candidates.jsonl").write_text(
+                json.dumps(
+                    candidate(brand="X Display 3 Weeks"), ensure_ascii=False
+                )
+                + "\n",
+                encoding="utf-8",
             )
             export_run(run_dir, out_dir)
             self.assertEqual(validate_run(out_dir), [])

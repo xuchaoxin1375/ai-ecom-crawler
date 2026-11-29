@@ -6,6 +6,7 @@ the machine-readable projection used by the export pipeline.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
@@ -28,6 +29,33 @@ OPTIONAL_QUALITY_FIELDS = frozenset(
         "sales_unit",
     }
 )
+
+SUSPICIOUS_BRAND_PATTERNS = (
+    re.compile(r"\b(?:in|out[-\s]?of)[-\s]?stock\b", re.IGNORECASE),
+    re.compile(r"\bex[-\s]?display\b", re.IGNORECASE),
+    re.compile(r"\bpre[-\s]?order\b", re.IGNORECASE),
+    re.compile(r"\bsold[-\s]?out\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:display|stock|delivery|dispatch|shipping|clearance)\b"
+        r".*\b\d+\s*(?:days?|weeks?|months?)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b\d+\s*(?:days?|weeks?|months?)\b"
+        r".*\b(?:display|stock|delivery|dispatch|shipping|clearance)\b",
+        re.IGNORECASE,
+    ),
+)
+
+
+def brand_issue_reason(brand: str | None) -> str | None:
+    """Return a conservative warning when a brand looks like availability text."""
+    text = " ".join(str(brand or "").split()).lower()
+    if not text:
+        return None
+    if any(pattern.search(text) for pattern in SUSPICIOUS_BRAND_PATTERNS):
+        return "looks_like_availability_text"
+    return None
 
 TASK_STATES = (
     "DRAFT",
@@ -183,7 +211,12 @@ class NormalizedProduct:
             "variants": [dict(item) for item in self.variants],
             "extracted_at": self.extracted_at,
             "field_sources": dict(self.field_sources),
+            "field_issues": self.field_issues(),
         }
+
+    def field_issues(self) -> dict[str, str]:
+        issue = brand_issue_reason(self.brand)
+        return {"brand": issue} if issue else {}
 
     def quality_exception(self) -> dict[str, Any] | None:
         """Return the docs/09 exception entry, or ``None`` for a clean record.
@@ -199,15 +232,19 @@ class NormalizedProduct:
             for key, value in self.missing_reasons.items()
             if key not in OPTIONAL_QUALITY_FIELDS
         }
+        field_issues = self.field_issues()
         status = str(self.description_status or "").upper()
-        if status == "COMPLETE" and not quality_missing:
+        if status == "COMPLETE" and not quality_missing and not field_issues:
             return None
-        return {
+        exception = {
             "source_url": self.source_url,
             "description_status": self.description_status,
             "partial_reason": self.partial_reason,
             "missing_reasons": quality_missing,
         }
+        if field_issues:
+            exception["field_issues"] = field_issues
+        return exception
 
 
 @dataclass(frozen=True)

@@ -95,6 +95,26 @@ class ProbeSummaryTests(unittest.TestCase):
         self.assertTrue(summary["workbench"]["can_start"])
         self.assertEqual(summary["workbench"]["node_id"], "n-1")
         self.assertEqual(summary["rule"]["rule_version"], "2026.11.29-1")
+        self.assertEqual(summary["quality"]["exception_count"], 0)
+
+    def test_task_summary_surfaces_field_issue_samples(self) -> None:
+        payload = {
+            **TASK_PAYLOAD,
+            "quality_exceptions": [
+                {
+                    "source_url": "https://example.test/p/1",
+                    "field_issues": {"brand": "looks_like_availability_text"},
+                }
+            ],
+        }
+        summary = live_probe.summarize_task(payload)
+
+        self.assertEqual(summary["quality"]["exception_count"], 1)
+        self.assertEqual(summary["quality"]["field_issue_count"], 1)
+        self.assertEqual(
+            summary["quality"]["field_issue_samples"][0]["issues"],
+            {"brand": "looks_like_availability_text"},
+        )
 
     def test_build_summary_normalizes_model_and_validation(self) -> None:
         summary = live_probe.summarize_build(BUILD_PAYLOAD["build"])
