@@ -44,6 +44,7 @@ updated: 2026-11-29
 | [SPEC-P0-2](SPEC-P0-2.md) | 扩大试点前的恢复与容量证据 | verified | 2026-11-29 | [45](../45-批次采集与交付改进计划.md) | `workbench/p0-2-recovery-capacity-20261129/` |
 | [SPEC-P0-1](SPEC-P0-1.md) | 构建取消竞态回归 | verified | 2026-11-29 | [63](../63-任务与构建重试入口设计.md)、[41](../41-构建详情与全局导航改版设计.md) | `workbench/p0-1-build-cancel-race-20261129/` |
 | [SPEC-64](SPEC-64.md) | 请求日志与任务明细收敛 | verified | 2026-11-29 | [64](../64-请求日志与任务明细收敛设计.md) | `workbench/request-log-20261129/` |
+| [SPEC-65](SPEC-65.md) | 规则全量重写第一切片 | verified | 2026-11-29 | [65](../65-采集中规则失效与重写链路设计.md) | `workbench/spec-65-rebuild-20261129/` |
 
 ## 编号与放置
 
