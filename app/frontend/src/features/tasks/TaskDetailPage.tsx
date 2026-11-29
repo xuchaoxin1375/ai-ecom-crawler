@@ -6,7 +6,13 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
@@ -29,6 +35,7 @@ import {
   pauseTask,
   restoreTask,
   resumeTask,
+  startWorkbenchTask,
   taskExportUrl,
   type TaskSummary,
 } from "../../lib/api";
@@ -157,9 +164,17 @@ async function copyText(value: string): Promise<void> {
   if (!copied) throw new Error("浏览器拒绝了复制操作");
 }
 
+function newStartRequestId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return `task-new-run-${crypto.randomUUID()}`;
+  }
+  return `task-new-run-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
 export function TaskDetailPage() {
   const { taskId = "" } = useParams<{ taskId: string }>();
   const location = useLocation();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeView = parseTaskView(searchParams.get("view"));
   const failedOnly = searchParams.get("items") === "failed";
@@ -170,7 +185,7 @@ export function TaskDetailPage() {
   const queryClient = useQueryClient();
 
   const [busy, setBusy] = useState("");
-  const [dialog, setDialog] = useState<"" | "cancel">("");
+  const [dialog, setDialog] = useState<"" | "cancel" | "new-run">("");
   const [confirmError, setConfirmError] = useState("");
   const [notice, setNotice] = useState<{
     tone: "success" | "warning";
@@ -336,6 +351,46 @@ export function TaskDetailPage() {
     }
   }
 
+  function openNewRun() {
+    if (!task?.workbench?.can_start) return;
+    setConfirmError("");
+    setDialog("new-run");
+  }
+
+  async function startNewRun() {
+    const context = task?.workbench;
+    if (!context?.can_start) {
+      setConfirmError(context?.blocked_reason ?? "当前不能新建运行。");
+      return;
+    }
+    setBusy("new-run");
+    setConfirmError("");
+    try {
+      const response = await startWorkbenchTask(context.node_id, {
+        request_id: newStartRequestId(),
+      });
+      if (response.task) {
+        setDialog("");
+        void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+        void queryClient.invalidateQueries({ queryKey: ["workbench"] });
+        navigate(`/tasks/${encodeURIComponent(response.task.task_id)}`);
+        return;
+      }
+      if (response.build?.build_id) {
+        setDialog("");
+        void queryClient.invalidateQueries({ queryKey: ["builds"] });
+        void queryClient.invalidateQueries({ queryKey: ["workbench"] });
+        navigate(`/builds/${encodeURIComponent(response.build.build_id)}`);
+        return;
+      }
+      setConfirmError("没有创建新运行；请检查任务定义和构建服务。");
+    } catch (exc) {
+      setConfirmError(exc instanceof Error ? exc.message : String(exc));
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function toggleArchive() {
     if (!task) return;
     setBusy("archive");
@@ -399,6 +454,11 @@ export function TaskDetailPage() {
     ? (task.counts.discovered_urls ?? 0)
     : (task.counts.valid_products ?? 0);
   const summaryLabel = isDiscovery ? "发现网址" : "有效商品";
+  const terminal = task.state === "FINISHED" || task.state === "CANCELLED";
+  const canStartNewRun = Boolean(task.workbench?.can_start) && !task.can_continue;
+  const zeroResult = task.outcome === "COMPLETED" && resultCount === 0;
+  const preferNewRun =
+    terminal && canStartNewRun && (task.outcome === "FAILED" || zeroResult);
 
   const summary = (
     <section
@@ -436,9 +496,11 @@ export function TaskDetailPage() {
         ? { kind: "resume" as const, label: "继续任务" }
         : task.state === "DRAFT" || task.state === "QUEUED"
           ? { kind: "cancel" as const, label: "取消任务" }
-          : task.state === "FINISHED" || task.state === "CANCELLED"
-            ? { kind: "export" as const, label: "导出 ZIP" }
-            : null;
+          : terminal && preferNewRun
+            ? { kind: "new-run" as const, label: "新建运行" }
+            : terminal
+              ? { kind: "export" as const, label: "导出 ZIP" }
+              : null;
 
   const moreGroups: RowActionItem[][] = [];
   if (primary?.kind !== "export") {
@@ -448,6 +510,18 @@ export function TaskDetailPage() {
         label: active ? "导出部分结果" : "导出 ZIP",
         icon: <Download size={14} />,
         onSelect: downloadTask,
+      },
+    ]);
+  }
+  if (terminal && task.workbench && !canStartNewRun && !task.can_continue) {
+    moreGroups.push([
+      {
+        key: "new-run-blocked",
+        label: "新建运行",
+        hint: task.workbench.blocked_reason ?? undefined,
+        icon: <RotateCcw size={14} />,
+        disabled: true,
+        onSelect: () => undefined,
       },
     ]);
   }
@@ -786,6 +860,12 @@ export function TaskDetailPage() {
                 <Link to="?items=failed">查看失败项</Link>
               </Button>
             ) : null}
+            {terminal && canStartNewRun && primary?.kind !== "new-run" ? (
+              <Button onClick={openNewRun} disabled={Boolean(busy)}>
+                <RotateCcw size={14} aria-hidden="true" />
+                新建运行
+              </Button>
+            ) : null}
             {primary ? (
               <Button
                 variant={
@@ -803,9 +883,15 @@ export function TaskDetailPage() {
                           setConfirmError("");
                           setDialog("cancel");
                         }
-                      : () => void control(primary.kind)
+                      : primary.kind === "new-run"
+                        ? openNewRun
+                        : () => void control(primary.kind)
                 }
-                disabled={Boolean(busy) || task.recovery_state === "EXPORT_PENDING"}
+                disabled={
+                  Boolean(busy) ||
+                  (primary.kind === "export" &&
+                    task.recovery_state === "EXPORT_PENDING")
+                }
               >
                 {primary.kind === "pause" ? (
                   <Pause size={14} aria-hidden="true" />
@@ -813,6 +899,8 @@ export function TaskDetailPage() {
                   <Play size={14} aria-hidden="true" />
                 ) : primary.kind === "cancel" ? (
                   <Ban size={14} aria-hidden="true" />
+                ) : primary.kind === "new-run" ? (
+                  <RotateCcw size={14} aria-hidden="true" />
                 ) : (
                   <Download size={14} aria-hidden="true" />
                 )}
@@ -994,6 +1082,29 @@ export function TaskDetailPage() {
           {activeView === view ? panels[view] : null}
         </section>
       ))}
+
+      <ConfirmBatchActionDialog
+        open={dialog === "new-run"}
+        title="按任务定义新建运行？"
+        description={
+          task.workbench
+            ? `将使用任务定义「${task.workbench.name}」的当前规则 ${task.workbench.definition.rule_id}@${task.workbench.definition.rule_version} 新建一次采集。旧运行和结果保留。`
+            : "将按任务定义新建一次采集；旧运行和结果保留。"
+        }
+        consequence={
+          task.workbench?.sample_url
+            ? "新运行是完整运行，不会沿用这次样本 URL；使用任务定义的当前配置和默认预算，完成后可在任务树和最近任务中查看。"
+            : "新运行使用任务定义的当前配置和默认预算；规则版本或限额与本次运行不同时，以任务定义当前值为准。"
+        }
+        confirmLabel="新建运行"
+        tone="warning"
+        busy={busy === "new-run"}
+        error={confirmError}
+        onOpenChange={(next) => {
+          if (!next && busy !== "new-run") setDialog("");
+        }}
+        onConfirm={() => void startNewRun()}
+      />
 
       <ConfirmBatchActionDialog
         open={dialog === "cancel"}

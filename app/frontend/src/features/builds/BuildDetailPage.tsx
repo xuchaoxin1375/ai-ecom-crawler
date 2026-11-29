@@ -1,5 +1,11 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -9,6 +15,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
 } from "lucide-react";
 import {
@@ -22,6 +29,7 @@ import {
   replyBuildPermission,
   resumeBuild,
   rerunFeedback,
+  rebuildBuild,
   buildTraceUrl,
   type BuildMessages,
   type BuildRepair,
@@ -73,6 +81,13 @@ function rerunRequestId(): string {
     return `fb-rerun-${crypto.randomUUID()}`;
   }
   return `fb-rerun-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function rebuildRequestId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return `build-rebuild-${crypto.randomUUID()}`;
+  }
+  return `build-rebuild-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 const BUILD_VIEWS = ["status", "evidence", "repairs", "logs"] as const;
@@ -289,6 +304,7 @@ function LinkedFeedbackCard({
 export function BuildDetailPage() {
   const { buildId = "" } = useParams<{ buildId: string }>();
   const location = useLocation();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeView = parseBuildView(searchParams.get("view"));
   const returnTo = readListReturn(location.state);
@@ -310,6 +326,9 @@ export function BuildDetailPage() {
   const [notice, setNotice] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [confirmError, setConfirmError] = useState("");
+  const [confirmRebuild, setConfirmRebuild] = useState(false);
+  const [rebuildBusy, setRebuildBusy] = useState(false);
+  const [rebuildError, setRebuildError] = useState("");
   const [continueDraft, setContinueDraft] = useState("");
   const [continueBusy, setContinueBusy] = useState(false);
   const [confirmRerun, setConfirmRerun] = useState(false);
@@ -342,6 +361,11 @@ export function BuildDetailPage() {
     loading: configQuery.isPending,
     error: configQuery.isError,
   });
+  const rebuildBlockedReason = build
+    ? buildIsActive(build)
+      ? "构建仍在进行；结束后才能重新构建。"
+      : configBlockReason
+    : null;
 
   const stream = useBuildStream(
     buildId,
@@ -435,6 +459,30 @@ export function BuildDetailPage() {
       else setError(message);
     } finally {
       setBusy("");
+    }
+  }
+
+  function openRebuild() {
+    if (!build || rebuildBlockedReason) return;
+    setRebuildError("");
+    setConfirmRebuild(true);
+  }
+
+  async function runRebuild() {
+    if (!build) return;
+    setRebuildBusy(true);
+    setRebuildError("");
+    try {
+      const response = await rebuildBuild(build.build_id, rebuildRequestId());
+      setConfirmRebuild(false);
+      void queryClient.invalidateQueries({ queryKey: ["builds"] });
+      void queryClient.invalidateQueries({ queryKey: ["workbench"] });
+      setRebuildBusy(false);
+      navigate(`/builds/${encodeURIComponent(response.build.build_id)}`);
+    } catch (exc) {
+      setRebuildError(exc instanceof Error ? exc.message : String(exc));
+    } finally {
+      setRebuildBusy(false);
     }
   }
 
@@ -699,6 +747,18 @@ export function BuildDetailPage() {
     });
   }
   if (primaryActions.length) moreGroups.push(primaryActions);
+  if (!buildIsActive(build)) {
+    moreGroups.push([
+      {
+        key: "rebuild",
+        label: "重新构建…",
+        hint: rebuildBlockedReason ?? "新建构建记录；旧记录保留",
+        icon: <RotateCcw size={14} />,
+        disabled: Boolean(rebuildBlockedReason) || rebuildBusy,
+        onSelect: openRebuild,
+      },
+    ]);
+  }
 
   const utilityActions: RowActionItem[] = [
     {
@@ -732,11 +792,23 @@ export function BuildDetailPage() {
       className="rounded-panel border border-warning/25 bg-warning-soft px-4 py-4 sm:px-5"
     >
       <div className="border-b border-warning/20 pb-3">
-        <h2 className="text-[17px] leading-6 font-semibold text-warning">继续原会话</h2>
-        <p className="mt-1 text-xs leading-5 text-ink-2">
-          沿用当前构建记录、会话和工作区，把补充指令发回同一模型会话，不产生新的
-          build。重新构建会创建新的构建记录，旧记录和证据保留。
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-[17px] leading-6 font-semibold text-warning">
+              继续原会话
+            </h2>
+            <p className="mt-1 text-xs leading-5 text-ink-2">
+              沿用当前构建记录、会话和工作区，把补充指令发回同一模型会话，不产生新的
+              build。重新构建会创建新的构建记录，旧记录和证据保留。
+            </p>
+          </div>
+          {!rebuildBlockedReason ? (
+            <Button size="sm" onClick={openRebuild} disabled={rebuildBusy}>
+              <RotateCcw size={14} aria-hidden="true" />
+              重新构建…
+            </Button>
+          ) : null}
+        </div>
       </div>
       <div className="mt-3 space-y-3">
         {canContinue ? (
@@ -1381,6 +1453,21 @@ export function BuildDetailPage() {
           {activeView === view ? panels[view] : null}
         </section>
       ))}
+
+      <ConfirmBatchActionDialog
+        open={confirmRebuild}
+        title="重新构建规则？"
+        description="会按这次构建的预算、存档和出口新建一次构建；站点已有生效规则时按规则修复处理。旧构建、会话和证据保留。"
+        consequence="会产生模型调用和费用；新构建完成后仍需验证和激活，才影响后续采集。继续原会话不会创建新构建。"
+        confirmLabel="重新构建"
+        tone="warning"
+        busy={rebuildBusy}
+        error={rebuildError}
+        onOpenChange={(next) => {
+          if (!next && !rebuildBusy) setConfirmRebuild(false);
+        }}
+        onConfirm={() => void runRebuild()}
+      />
 
       <ConfirmBatchActionDialog
         open={confirmCancel}

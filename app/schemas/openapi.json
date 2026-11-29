@@ -519,6 +519,24 @@
         "title": "BuildPermissionRequest",
         "type": "object"
       },
+      "BuildRebuildRequest": {
+        "properties": {
+          "request_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          }
+        },
+        "title": "BuildRebuildRequest",
+        "type": "object"
+      },
       "BuildStartRequest": {
         "properties": {
           "archive_max_bytes": {
@@ -5533,6 +5551,64 @@
           }
         },
         "summary": "Reply Build Permission"
+      }
+    },
+    "/api/builds/{build_id}/rebuild": {
+      "post": {
+        "operationId": "rebuild_build_api_builds__build_id__rebuild_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "build_id",
+            "required": true,
+            "schema": {
+              "title": "Build Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/BuildRebuildRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rebuild Build Api Builds  Build Id  Rebuild Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rebuild Build"
       }
     },
     "/api/builds/{build_id}/resume": {

@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskAnalysis, TaskSummary } from "../../lib/api";
 import { renderPage, type RenderEntry } from "../../test/renderPage";
@@ -34,6 +34,13 @@ function openTaskPage(
   const cancelTask = vi.fn(() =>
     Response.json({ error: { message: "服务暂不可用，请重试" } }, { status: 503 }),
   );
+  const startNewRun = vi.fn(() =>
+    Response.json({
+      created: true,
+      node_id: "node-1",
+      task: { ...initial, task_id: "web-2", state: "QUEUED" },
+    }),
+  );
   const sources: FakeEventSource[] = [];
   class FakeEventSource extends EventTarget {
     onopen: (() => void) | null = null;
@@ -53,6 +60,19 @@ function openTaskPage(
       if (path === "/api/tasks/web-1" && (!init?.method || init.method === "GET")) {
         return Response.json(getTask());
       }
+      if (path === "/api/workbench/tasks/node-1/start" && init?.method === "POST")
+        return startNewRun();
+      if (path.startsWith("/api/tasks/web-2")) {
+        if (path === "/api/tasks/web-2/items")
+          return Response.json({ items: [], total: 0 });
+        if (path === "/api/tasks/web-2/analysis")
+          return Response.json({ ...analysis, task_id: "web-2" });
+        if (path === "/api/tasks/web-2/csv")
+          return Response.json({ columns: [], rows: [], total: 0 });
+        if (path === "/api/tasks/web-2/feedback")
+          return Response.json({ items: [], total: 0 });
+        return Response.json({ ...initial, task_id: "web-2", state: "QUEUED" });
+      }
       if (path === "/api/tasks/web-1/cancel" && init?.method === "POST")
         return cancelTask();
       if (path === "/api/tasks/web-1/items" || path === "/api/tasks/web-1/feedback") {
@@ -70,7 +90,7 @@ function openTaskPage(
     }),
   );
   const { unmount } = renderPage("/tasks/:taskId", entry, <TaskDetailPage />);
-  return { getTask, cancelTask, sources, unmount };
+  return { getTask, cancelTask, startNewRun, sources, unmount };
 }
 
 function productCount() {
@@ -584,6 +604,41 @@ describe("task detail recovery", () => {
     try {
       expect(await screen.findByLabelText("期望结果")).toBeVisible();
       expect(screen.getByRole("button", { name: "提交反馈" })).toBeVisible();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("starts a new run from the task detail with the current definition", async () => {
+    const failed: TaskSummary = {
+      ...finishedTask,
+      outcome: "FAILED",
+      stop_reason: "ACCESS_DENIED",
+      counts: { valid_products: 0, failed_products: 3, excluded_products: 0 },
+      workbench: {
+        node_id: "node-1",
+        name: "Fixture task",
+        definition: {
+          input_url: "https://fixture.test/",
+          site_key: "fixture.test",
+          task_type: "product",
+          collection_mode: "formal",
+          rule_id: "fixture-rule",
+          rule_version: "2",
+          limits: { max_products: 3 },
+        },
+        active_run: null,
+        can_start: true,
+        blocked_reason: null,
+      },
+    };
+    const { startNewRun, unmount } = openTaskPage(failed);
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "新建运行" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText(/fixture-rule@2/)).toBeVisible();
+      fireEvent.click(within(dialog).getByRole("button", { name: "新建运行" }));
+      await waitFor(() => expect(startNewRun).toHaveBeenCalledTimes(1));
     } finally {
       unmount();
     }

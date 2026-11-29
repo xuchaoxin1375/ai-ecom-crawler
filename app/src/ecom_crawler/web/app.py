@@ -711,6 +711,10 @@ class BuildStartRequest(BaseModel):
     request_id: str | None = Field(default=None, max_length=200)
 
 
+class BuildRebuildRequest(BaseModel):
+    request_id: str | None = Field(default=None, max_length=200)
+
+
 class BuildModelCheckRequest(BaseModel):
     model_ref: str = Field(min_length=1, max_length=200)
 
@@ -1601,6 +1605,76 @@ def _summary(
         "updated_at": task.updated_at,
         "started_at": task.started_at,
         "finished_at": task.finished_at,
+    }
+
+
+def _task_workbench_context(
+    store: TaskStore, task: Task
+) -> dict[str, Any] | None:
+    run = next(
+        (
+            item
+            for item in store.list_workbench_task_runs()
+            if item.task_id == task.task_id
+        ),
+        None,
+    )
+    node_id = run.node_id if run is not None else str(
+        task.input.get("workbench_node_id") or ""
+    ).strip()
+    if not node_id:
+        return None
+    node = store.get_workbench_node(node_id)
+    definition = store.get_workbench_task_def(node_id)
+    if node is None or definition is None:
+        return None
+    runs = [item for item in store.list_workbench_task_runs() if item.node_id == node_id]
+    latest_task: Task | None = None
+    for item in sorted(runs, key=lambda entry: entry.created_at):
+        candidate = store.get_task(item.task_id)
+        if candidate is not None:
+            latest_task = candidate
+    active_run = (
+        latest_task
+        if latest_task is not None and latest_task.state not in TERMINAL_TASK_STATES
+        else None
+    )
+    blocked_reason: str | None = None
+    if task.state not in TERMINAL_TASK_STATES:
+        blocked_reason = "当前运行尚未结束，结束后才能新建运行。"
+    elif active_run is not None and active_run.task_id != task.task_id:
+        blocked_reason = f"该任务定义已有运行在运行中：{active_run.task_id}"
+    elif not definition.rule_id or not definition.rule_path:
+        blocked_reason = "任务定义尚未绑定规则；请先在工作台完成接入或编辑任务定义。"
+    else:
+        retired = _retired_site_rule(
+            store, site_key=definition.site_key, rule_id=definition.rule_id
+        )
+        if retired is not None:
+            blocked_reason = (
+                f"站点规则已停用：{retired.rule_id}@{retired.rule_version}；"
+                "请先在规则与修复中恢复。"
+            )
+    return {
+        "node_id": node.node_id,
+        "name": node.name,
+        "definition": {
+            "input_url": definition.input_url,
+            "site_key": definition.site_key,
+            "task_type": definition.task_type,
+            "collection_mode": definition.collection_mode,
+            "rule_id": definition.rule_id,
+            "rule_version": definition.rule_version,
+            "limits": definition.limits,
+        },
+        "active_run": (
+            {"task_id": active_run.task_id, "state": active_run.state}
+            if active_run is not None
+            else None
+        ),
+        "can_start": blocked_reason is None,
+        "blocked_reason": blocked_reason,
+        "sample_url": task.input.get("sample_url") or None,
     }
 
 
@@ -4715,7 +4789,10 @@ def create_app(
 
     @app.get("/api/tasks/{task_id}")
     def get_task(task_id: str) -> dict[str, Any]:
-        return _summary(store, require_task(task_id), root)
+        task = require_task(task_id)
+        payload = _summary(store, task, root)
+        payload["workbench"] = _task_workbench_context(store, task)
+        return payload
 
     @app.get("/api/tasks/{task_id}/analysis")
     def get_task_analysis(
@@ -8717,6 +8794,110 @@ def create_app(
         return {
             "accepted": True,
             "build": build_manager.describe(record.build_id),
+        }
+
+    @app.post("/api/builds/{build_id}/rebuild", status_code=202)
+    def rebuild_build(
+        build_id: str, payload: BuildRebuildRequest | None = None
+    ) -> dict[str, Any]:
+        if build_manager is None:
+            raise _error(
+                "BUILD_UNAVAILABLE",
+                "build agent is not configured; start serve with --rules-dir",
+                409,
+            )
+        if builds_disabled:
+            raise _error(
+                "BUILD_UNAVAILABLE",
+                "build agent is disabled in read-only preview",
+                409,
+            )
+        record = store.get_build(build_id)
+        if record is None:
+            raise _error("NOT_FOUND", f"unknown build: {build_id}", 404)
+        request = payload or BuildRebuildRequest()
+        if request.request_id:
+            existing = store.get_build_by_request_id(request.request_id)
+            if existing is not None:
+                if (
+                    existing.batch_id != record.batch_id
+                    or existing.site_key != record.site_key
+                ):
+                    raise _error(
+                        "CONFLICT", "request_id belongs to another build", 409
+                    )
+                return {
+                    "accepted": True,
+                    "build": build_manager.describe(existing.build_id),
+                }
+        if record.state in ACTIVE_BUILD_STATES:
+            raise _error(
+                "BUILD_ACTIVE",
+                f"构建仍在进行，不能重新构建：{build_id}",
+                409,
+            )
+        batch = require_batch(record.batch_id)
+        site = store.get_batch_site(record.batch_id, record.site_key)
+        if site is None:
+            raise _error("NOT_FOUND", "批次站点不存在", 404)
+        original = dict(record.request or {})
+        archive = (
+            original.get("archive") if isinstance(original.get("archive"), dict) else {}
+        )
+        catalog = (
+            original.get("catalog") if isinstance(original.get("catalog"), dict) else {}
+        )
+        archive_mode = str(archive.get("mode") or "off").lower()
+        if archive_mode not in {"off", "sample", "full"}:
+            archive_mode = "off"
+        catalog_scope = str(catalog.get("catalog_scope") or "sample").lower()
+        if catalog_scope not in {"sample", "target", "full"}:
+            catalog_scope = "sample"
+        common: dict[str, Any] = {
+            "max_products": original.get("max_products"),
+            "max_seconds": original.get("max_seconds"),
+            "max_total_seconds": original.get("max_total_seconds"),
+            "max_input_tokens": original.get("max_input_tokens"),
+            "max_output_tokens": original.get("max_output_tokens"),
+            "proxy": record.proxy,
+            "capture_reasoning": bool(original.get("capture_reasoning")),
+            "repair_rounds": original.get("repair_rounds"),
+            "archive_mode": archive_mode,
+            "archive_root": archive.get("root"),
+            "archive_sample_limit": archive.get("sample_limit"),
+            "archive_max_bytes": archive.get("max_bytes"),
+            "request_id": request.request_id,
+        }
+        active_rule = build_manager.ensure_site_rule(site.site_key)
+        installed_rule = bool(
+            site.rule_path
+            and rules is not None
+            and (rules / site.rule_path).is_file()
+        )
+        repair = site.readiness == "ready" and (
+            active_rule is not None or installed_rule
+        )
+        try:
+            if repair:
+                rebuilt = build_manager.repair(
+                    batch,
+                    site,
+                    reason=f"从构建 {build_id} 重新构建",
+                    **common,
+                )
+            else:
+                rebuilt = build_manager.start(
+                    batch,
+                    site,
+                    catalog_scope=catalog_scope,
+                    catalog_products=catalog.get("catalog_products"),
+                    **common,
+                )
+        except BuildError as exc:
+            raise _error("BUILD_CONFLICT", str(exc), 409) from exc
+        return {
+            "accepted": True,
+            "build": build_manager.describe(rebuilt.build_id),
         }
 
     def build_config_payload() -> dict[str, Any]:

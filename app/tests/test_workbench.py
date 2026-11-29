@@ -593,8 +593,17 @@ class WorkbenchApiTests(unittest.TestCase):
         summary = self.client.get(f"/api/tasks/{task_id}").json()
         self.assertEqual(summary["rule"]["active_version"], "2026.11.21-2")
         self.assertTrue(summary["rule"]["stale"])
+        self.assertEqual(summary["workbench"]["node_id"], node_id)
+        self.assertFalse(summary["workbench"]["can_start"])
+        self.assertIn("尚未结束", summary["workbench"]["blocked_reason"])
 
         self.store.update_task(task_id, state="FINISHED", outcome="COMPLETED")
+        finished = self.client.get(f"/api/tasks/{task_id}").json()
+        self.assertTrue(finished["workbench"]["can_start"])
+        self.assertIsNone(finished["workbench"]["blocked_reason"])
+        self.assertEqual(
+            finished["workbench"]["definition"]["rule_version"], "2026.11.21-1"
+        )
         self.store.activate_rule(
             site_key="fixture.example",
             rule_id="fixture-local",

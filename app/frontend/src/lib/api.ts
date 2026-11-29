@@ -314,6 +314,26 @@ export interface LanguageCheck {
   [key: string]: unknown;
 }
 
+export interface TaskWorkbenchDefinition {
+  input_url: string;
+  site_key: string;
+  task_type: string;
+  collection_mode: string;
+  rule_id: string;
+  rule_version: string;
+  limits: WorkbenchLimits;
+}
+
+export interface TaskWorkbenchContext {
+  node_id: string;
+  name: string;
+  definition: TaskWorkbenchDefinition;
+  active_run: { task_id: string; state: string } | null;
+  can_start: boolean;
+  blocked_reason: string | null;
+  sample_url?: string | null;
+}
+
 export interface TaskSummary {
   task_id: string;
   task_type: string;
@@ -358,6 +378,7 @@ export interface TaskSummary {
   updated_at: string;
   started_at: string | null;
   finished_at: string | null;
+  workbench?: TaskWorkbenchContext | null;
 }
 
 export type TaskRecoveryState =
@@ -2785,6 +2806,17 @@ export function startSiteBuild(
     )}/build`,
     "POST",
     body,
+  );
+}
+
+export function rebuildBuild(
+  buildId: string,
+  requestId?: string,
+): Promise<BuildResponse> {
+  return sendJson<BuildResponse>(
+    `/api/builds/${encodeURIComponent(buildId)}/rebuild`,
+    "POST",
+    requestId ? { request_id: requestId } : {},
   );
 }
 

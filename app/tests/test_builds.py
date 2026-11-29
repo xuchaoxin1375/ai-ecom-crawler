@@ -1995,6 +1995,58 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertIn("https://example.fr/p/1", brief)
             self.assertTrue((workspace / "out" / "plan" / "rule.yaml").is_file())
 
+    def test_rebuild_reuses_build_budget_and_is_idempotent(self) -> None:
+        adapter = FakeBuildAdapter(
+            self.root,
+            rule_payloads=[
+                rule_payload(version="2026.11.23-1"),
+                rule_payload(version="2026.11.23-2"),
+            ],
+        )
+        manager = self._manager(adapter, max_repair_rounds=1)
+        with self._client(manager) as client:
+            response = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={
+                    "max_products": 2,
+                    "max_seconds": 60,
+                    "max_total_seconds": 120,
+                    "archive_mode": "sample",
+                },
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            first_id = response.json()["build"]["build_id"]
+            first = self._wait_ready(client, first_id)
+            self.assertEqual(first["outcome"], "succeeded")
+
+            rebuilt = client.post(
+                f"/api/builds/{first_id}/rebuild",
+                json={"request_id": "rebuild-idempotent"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(rebuilt.status_code, 202, rebuilt.text)
+            rebuilt_id = rebuilt.json()["build"]["build_id"]
+            self.assertNotEqual(rebuilt_id, first_id)
+            record = self.store.get_build(rebuilt_id)
+            self.assertIsNotNone(record)
+            assert record is not None
+            self.assertEqual(record.mode, "repair")
+            self.assertEqual(record.request["max_products"], 2)
+            self.assertEqual(record.request["max_total_seconds"], 120)
+            self.assertEqual(record.request["archive"]["mode"], "sample")
+
+            duplicate = client.post(
+                f"/api/builds/{first_id}/rebuild",
+                json={"request_id": "rebuild-idempotent"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(duplicate.status_code, 202, duplicate.text)
+            self.assertEqual(duplicate.json()["build"]["build_id"], rebuilt_id)
+
+            second = self._wait_ready(client, rebuilt_id)
+            self.assertEqual(second["outcome"], "succeeded", second.get("error"))
+
     def test_repair_uses_active_rule_when_batch_site_fields_are_legacy(self) -> None:
         adapter = FakeBuildAdapter(
             self.root,

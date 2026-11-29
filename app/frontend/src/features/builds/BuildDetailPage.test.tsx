@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { BuildMessages, BuildStatus, SiteRuleResponse } from "../../lib/api";
 import { renderPage, type RenderEntry } from "../../test/renderPage";
@@ -70,6 +70,36 @@ async function renderBuild(
     if (path === "/api/builds/build-1") return Response.json({ build });
     if (path === "/api/builds/build-1/messages")
       return Response.json(messagesFixture(build));
+    if (path === "/api/builds/build-1/rebuild" && init?.method === "POST") {
+      return Response.json({
+        accepted: true,
+        build: {
+          ...build,
+          build_id: "build-2",
+          state: "QUEUED",
+          outcome: null,
+          started_at: null,
+          finished_at: null,
+        },
+      });
+    }
+    if (path === "/api/builds/build-2") {
+      return Response.json({
+        build: {
+          ...build,
+          build_id: "build-2",
+          state: "QUEUED",
+          outcome: null,
+          started_at: null,
+          finished_at: null,
+        },
+      });
+    }
+    if (path === "/api/builds/build-2/messages") {
+      return Response.json(
+        messagesFixture({ ...build, build_id: "build-2", state: "QUEUED" }),
+      );
+    }
     if (path === "/api/builds/config") {
       if (config instanceof Response) return config;
       return Response.json(config);
@@ -262,7 +292,7 @@ it("keeps build list filters on the back link", async () => {
   expect(back).toHaveAttribute("href", "/builds?state=active&mode=repair");
 });
 
-it("continues the session without offering rebuild", async () => {
+it("keeps continuing the session separate from rebuilding", async () => {
   const build = buildFixture({
     state: "FINISHED",
     outcome: "failed",
@@ -276,9 +306,38 @@ it("continues the session without offering rebuild", async () => {
 
   expect(await screen.findByRole("button", { name: "继续原会话" })).toBeVisible();
   expect(screen.getByRole("button", { name: "发送并继续" })).toBeVisible();
-  expect(
-    screen.queryByRole("button", { name: "重新构建（新 build）" }),
-  ).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "重新构建…" })).toBeVisible();
+});
+
+it("rebuilds from the build detail and opens the new build", async () => {
+  const build = buildFixture({
+    state: "FINISHED",
+    outcome: "failed",
+    error: "价格选择器为空",
+  });
+  const fetchMock = await renderBuild(build, {
+    available: true,
+    reasoning_capture_enabled: false,
+    max_repair_rounds: 1,
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: "重新构建…" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText(/站点已有生效规则时按规则修复处理/)).toBeVisible();
+  fireEvent.click(within(dialog).getByRole("button", { name: "重新构建" }));
+
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/builds/build-1/rebuild",
+      expect.objectContaining({ method: "POST" }),
+    ),
+  );
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/builds/build-2",
+      expect.objectContaining({ signal: expect.anything() }),
+    ),
+  );
 });
 
 it("activates a verified candidate from the build detail", async () => {
