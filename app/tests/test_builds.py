@@ -3246,6 +3246,135 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertEqual(site_after.readiness, "needs_onboarding")
         self.assertIn("取消", site_after.note or "")
 
+    def test_cancel_during_feedback_repair_releases_feedback(self) -> None:
+        initial_rule = rule_payload(version="2026.11.23-1")
+        repair_rule = rule_payload(version="2026.11.23-2")
+        validation_calls = {"count": 0}
+        first_turn_gate = threading.Event()
+        repair_gate = threading.Event()
+        repair_continued = threading.Event()
+        release_repair = threading.Event()
+
+        def valid_result() -> dict[str, Any]:
+            samples = [
+                {
+                    "source_url": f"https://example.fr/p/{index}",
+                    "name": f"Example product {index}",
+                    "price_amount": f"{index}0.00",
+                    "price_currency": "EUR",
+                    "primary_image_url": f"https://example.fr/images/{index}.jpg",
+                    "description_html": (
+                        f"<p>Example product {index} description with enough detail.</p>"
+                    ),
+                }
+                for index in (1, 2)
+            ]
+            return {
+                "counts": {"valid_products": 2, "failed_products": 0},
+                "outcome": "COMPLETED",
+                "stop_reason": "NATURAL_END",
+                "currencies": {"EUR": 2},
+                "product_samples": samples,
+            }
+
+        def validator(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            validation_calls["count"] += 1
+            if validation_calls["count"] == 1:
+                return valid_result()
+            # Hold the automatic repair turn until the test cancels it.
+            adapter.gate = repair_gate
+            return {
+                "counts": {"valid_products": 0, "failed_products": 1},
+                "outcome": "COMPLETED",
+                "stop_reason": "NATURAL_END",
+                "currencies": {"EUR": 1},
+                "product_samples": [],
+            }
+
+        adapter = FakeBuildAdapter(
+            self.root, rule_payloads=[initial_rule, repair_rule]
+        )
+        manager = self._manager(adapter, validator=validator, max_repair_rounds=1)
+        with self._client(manager) as client:
+            first = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(first.status_code, 202, first.text)
+            self._wait_ready(client, first.json()["build"]["build_id"])
+
+            self.store.create_task(
+                Task(
+                    task_id="task-existing",
+                    plan_id="example-fr-build",
+                    plan_version="2026.11.23-1",
+                    task_type="product",
+                    state="FINISHED",
+                    outcome="COMPLETED",
+                    stop_reason="NATURAL_END",
+                    batch_id="b-1",
+                    site_key="example.fr",
+                )
+            )
+            self.store.update_batch_site(
+                "b-1", "example.fr", task_id="task-existing"
+            )
+            feedback = client.post(
+                "/api/tasks/task-existing/feedback",
+                json={
+                    "request_id": "fb-cancel-repair",
+                    "category": "DESCRIPTION",
+                    "samples": ["https://example.fr/p/1"],
+                    "expectation": "description should contain specs",
+                },
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(feedback.status_code, 201, feedback.text)
+            feedback_id = feedback.json()["feedback"]["feedback_id"]
+
+            adapter.gate = first_turn_gate
+            repair = client.post(
+                f"/api/feedback/{feedback_id}/repair",
+                json={
+                    "request_id": "fb-repair-cancel",
+                    "reason": "description gap",
+                },
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(repair.status_code, 202, repair.text)
+            build_id = repair.json()["build"]["build_id"]
+            service = manager._service_for(build_id)
+            original_continue = service.continue_after_finish
+
+            def delayed_continue(build_id: str, text: str) -> dict[str, Any]:
+                result = original_continue(build_id, text)
+                repair_continued.set()
+                if not release_repair.wait(10):
+                    raise TimeoutError("repair continuation fixture was not released")
+                return result
+
+            with mock.patch.object(
+                service, "continue_after_finish", side_effect=delayed_continue
+            ):
+                first_turn_gate.set()
+                self.assertTrue(repair_continued.wait(10), "repair turn did not continue")
+                canceled = client.post(
+                    f"/api/builds/{build_id}/cancel", headers=CLIENT_HEADERS
+                )
+                self.assertEqual(canceled.status_code, 202, canceled.text)
+                self.assertEqual(canceled.json()["build"]["state"], "CANCELLED")
+                release_repair.set()
+                result = self._wait_ready(client, build_id)
+        repair_gate.set()
+        stored = self.store.get_build(build_id)
+        self.assertIsNotNone(stored)
+        self.assertEqual(stored.state, "CANCELLED", stored)
+        self.assertEqual(result["state"], "CANCELLED", result)
+        released = self.store.get_feedback(feedback_id)
+        self.assertIsNotNone(released)
+        self.assertEqual(released.status, "TRIAGED", released)
+
     def test_currency_mismatch_fails_without_installing_rule(self) -> None:
         adapter = FakeBuildAdapter(self.root)
         manager = self._manager(adapter, currencies={"CNY": 2})
