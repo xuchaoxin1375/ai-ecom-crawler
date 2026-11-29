@@ -38,6 +38,22 @@ design_doc: ../65-采集中规则失效与重写链路设计.md
 
 决策标准：只有 fork 能保证“新工作区、旧会话上下文、旧构建只读”三个条件同时成立时才采用；否则第一切片只做回放。
 
+## T-00 可行性结论（2026-11-29）
+
+环境：本机 OpenCode `2.4.2`，临时 `opencode serve`，未调用真实模型。证据在仓库外 `workbench/spec-65b-session-reuse-20261129/`，报告为 `T-00-report.md`，原始探测为 `probe*.json`。
+
+| 能力 | 结论 |
+| --- | --- |
+| 目录绑定 | `POST /api/session` 用 `location.directory` 决定初始目录；`GET` 返回 `location.directory` |
+| `parentID` 创建子会话 | 可用，但子会话仍在父会话目录；`parent_id` 和未知 `fork` 字段被忽略 |
+| fork | `POST /api/session/{id}/fork` 可用；空会话拒绝；有历史时复制历史并记录 `fork.sessionID`／`fork.boundary` |
+| move | `POST /api/session/{id}/move` 返回 `204`，并在 inbox 写入 `type=move` 项目标目录；`GET` 的当前目录在投递前仍是旧目录 |
+| 只读导出 | `GET /api/session/{id}/message` 和 `/api/experimental/session/{id}/export` 可只读读取 |
+| 无模型写入 | `prompt` 的 `resume=false` 只写 inbox，不启动模型；不能替代真实历史 |
+| 历史导入 | `POST /api/experimental/session/import` 可导入带历史的消息，已验证 fork 复制历史 |
+
+结论：**fork + move 在 API 层面可行**，但 `move` 是投递队列项，需要一次真实模型轮次确认目录切换和 `location-switched` 证据；`move` 之前不能声称新目录已生效。回放仍是默认安全路径，fork 只在一次模型轮次确认后启用。
+
 ## 已确认与假设
 
 - 新构建仍以失败候选为源，`source_rule_version`、`parent_build_id`、回归基线与 `SPEC-65A` 一致。
@@ -69,7 +85,7 @@ design_doc: ../65-采集中规则失效与重写链路设计.md
 
 | 任务 | 负责人 | 允许修改 | 只读／禁止 | 依赖 | 完成判据 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| T-00 会话复用可行性 | OpenCode | 仓库外证据目录；必要时 `experiments/build-agent/` 的只读探针脚本 | 业务代码、共享规则、真实模型 | 无 | 记录 session 目录绑定、fork、prompt 目录覆盖、权限继承和只读导出结论 | 本地 OpenCode API 探针 + 文档核对 | 仓库外 `workbench/spec-65b-session-reuse-20261129/` | PLANNED |
+| T-00 会话复用可行性 | OpenCode | 仓库外证据目录；必要时 `experiments/build-agent/` 的只读探针脚本 | 业务代码、共享规则、真实模型 | 无 | 记录 session 目录绑定、fork、move、权限继承和只读导出结论；目录切换待一次模型轮次 | 本地 OpenCode API 探针 + 文档核对 | 仓库外 `workbench/spec-65b-session-reuse-20261129/` | IMPLEMENTED |
 | T-01 上下文回放后端 | OpenCode | `app/src/ecom_crawler/builds.py`、`app/src/ecom_crawler/web/app.py`、`app/tests/test_builds.py`、`app/tests/test_web.py`、`app/schemas/openapi.json` | 任务状态机、激活门禁、旧构建写入 | T-00 | 回放文件、截断、脱敏、构建字段和失败回退通过 | `python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py build -q`、`api -q`、`ruff` | 同上 | PLANNED |
 | T-02 会话 fork（条件） | OpenCode | 仅 T-00 证明可行时修改 `app/src/ecom_crawler/harness/`、`builds.py` 和对应测试 | 旧会话追加、旧工作区写入、模型预算 | T-00、T-01 | 新工作区会话、旧会话只读、权限与清理通过 | 定向回归 + 可行性证据 | 同上 | PLANNED |
 | T-03 构建详情入口 | OpenCode | `app/frontend/src/features/builds/BuildDetailPage.tsx`、`BuildDetailPage.test.tsx`、`app/frontend/src/lib/api.ts` | 其他前端页面、共享组件行为 | T-01 | 选项、确认框、回退和禁用原因通过 | lint／typecheck／test／format／build | 同上 | PLANNED |
@@ -87,7 +103,7 @@ design_doc: ../65-采集中规则失效与重写链路设计.md
 | AC-01 | 设计页上下文延续入口 | `BuildDetailPage.tsx` | 前端定向回归 + 8765 | 待补 | PENDING |
 | AC-02 | 新构建血缘与模式字段 | `builds.py`、`runtime/store.py` | 后端构建分组 | 待补 | PENDING |
 | AC-03 | 回放文件、截断与脱敏 | `builds.py` | 工作区文件断言 | 待补 | PENDING |
-| AC-04 | fork 可行性结论 | `harness/`、`builds.py` | T-00 证据 + 定向回归 | 待补 | PENDING |
+| AC-04 | fork 可行性结论 | `harness/`、`builds.py` | T-00 证据 + 定向回归 | API 层已通过；目录切换待一次模型轮次 | PENDING |
 | AC-05 | 候选、基线和激活不变 | `builds.py`、`web/app.py` | 激活回归 | 待补 | PENDING |
 | AC-06 | 会话不可用与超限回退 | `web/app.py`、`builds.py` | 失败边界回归 | 待补 | PENDING |
 | AC-07 | 仓库质量门禁 | 全部改动 | 测试、lint、typecheck、format、build、文档检查 | 待补 | PENDING |
@@ -110,3 +126,4 @@ design_doc: ../65-采集中规则失效与重写链路设计.md
 ## 变更记录
 
 - 2026-11-29：创建。先做会话目录绑定和 fork 可行性；默认只做有界、脱敏的上下文回放，不共享旧工作区。
+- 2026-11-29：T-00 完成。OpenCode `2.4.2` 支持 fork；`move` 是投递队列项，需一次真实模型轮次确认目录切换。旧会话只读、历史复制和导出可用，未调用模型。
