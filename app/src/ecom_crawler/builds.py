@@ -132,6 +132,28 @@ MARKET_CURRENCY = {
 }
 RULE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 TIMELINE_LIMIT = 200
+REPLAY_MAX_BYTES = 64 * 1024
+REPLAY_FILE_BYTES = 16 * 1024
+_REPLAY_SECRET_PATTERNS = (
+    (
+        re.compile(
+            r"(?i)\b(authorization|cookie|set-cookie|x-api-key|api[_-]?key|"
+            r"token|password|secret)\b\s*[:=]\s*(?:bearer\s+)?[^\s,;]+"
+        ),
+        r"\1: [redacted]",
+    ),
+    (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+"), "Bearer [redacted]"),
+    (re.compile(r"(?i)(https?://)[^/\s:@]+:[^/\s@]+@"), r"\1[redacted]@"),
+)
+
+
+def _redact_replay_text(text: str, limit: int = REPLAY_FILE_BYTES) -> str:
+    redacted = text
+    for pattern, replacement in _REPLAY_SECRET_PATTERNS:
+        redacted = pattern.sub(replacement, redacted)
+    if len(redacted) > limit:
+        redacted = redacted[: max(0, limit - 40)] + "\n[truncated by host]"
+    return redacted
 ROBOTS_USER_AGENT = "ecom-crawler-build/0.1"
 ROBOTS_TIMEOUT_SECONDS = 10.0
 MODEL_POOL_SETTING = "build_model_pool"
@@ -1518,6 +1540,8 @@ class BuildManager:
         rebuild_reason: str | None = None,
         base_rule: RuleVersion | None = None,
         parent_build_id: str | None = None,
+        context_mode: str = "none",
+        context_source_build_id: str | None = None,
         feedback_id: str | None = None,
         feedback_ids: list[str] | None = None,
         request_id: str | None = None,
@@ -1527,6 +1551,11 @@ class BuildManager:
     ) -> BuildRecord:
         if self.read_only:
             raise BuildError("build manager is read-only")
+        resolved_context_mode = str(context_mode or "none").strip().lower()
+        if resolved_context_mode not in {"none", "replay"}:
+            raise BuildError(f"unsupported build context mode: {context_mode}")
+        if resolved_context_mode == "replay" and not (base_rule and parent_build_id):
+            raise BuildError("context replay requires a candidate base and parent build")
         if site.readiness in {"invalid", "duplicate"}:
             raise BuildError("invalid or duplicate sites cannot be built")
         if not repair and not rebuild and site.task_id:
@@ -1763,6 +1792,10 @@ class BuildManager:
                 "base_rule_path": base_rule_path or "",
                 "base_rule_sha256": base_rule_sha256 or "",
                 "parent_build_id": parent_build_id or "",
+                "context_mode": resolved_context_mode,
+                "context_source_build_id": (
+                    context_source_build_id or parent_build_id or ""
+                ),
                 "regression_rule_version": regression_rule_version or "",
                 "regression_rule_path": regression_rule_path or "",
                 "regression_rule_sha256": regression_rule_sha256 or "",
@@ -1878,6 +1911,7 @@ class BuildManager:
         *,
         base_rule: RuleVersion,
         parent_build_id: str,
+        context_mode: str = "replay",
         reason: str | None = None,
         max_products: int | None = None,
         max_seconds: int | None = None,
@@ -1915,6 +1949,8 @@ class BuildManager:
             repair_reason=reason,
             base_rule=base_rule,
             parent_build_id=parent_build_id,
+            context_mode=context_mode,
+            context_source_build_id=parent_build_id,
             request_id=request_id,
             model_ref=model_ref,
         )
@@ -2169,6 +2205,8 @@ class BuildManager:
                     str(request.get("repair_reason") or ""),
                     previous_readiness=str(request.get("previous_readiness") or ""),
                 )
+                if str(request.get("context_mode") or "") == "replay":
+                    self._write_replay_context(session, request)
             elif record.mode == "rebuild":
                 self._write_rebuild_inputs(
                     session,
@@ -2187,6 +2225,15 @@ class BuildManager:
                     else self._prompt(source_site)
                 )
             )
+            if (
+                record.mode == "repair"
+                and str(request.get("context_mode") or "") == "replay"
+            ):
+                prompt += (
+                    " Also read ../input/previous-build/summary.md and the files "
+                    "listed there as prior-build reference. They are a host-generated "
+                    "replay, not the original conversation; verify before relying on them."
+                )
             with self._install_lock:
                 current = self.store.get_build(build_id)
                 if current is None or current.state in TERMINAL_BUILD_STATES:
@@ -2459,6 +2506,110 @@ class BuildManager:
         )
         (session.workspace.work_dir / "AGENTS.md").write_text(
             self._agent_rules(),
+            encoding="utf-8",
+        )
+
+    def _write_replay_context(
+        self, session: BuildSession, request: dict[str, Any]
+    ) -> None:
+        """Write a bounded, redacted snapshot of the previous build for replay."""
+        target = session.workspace.input_dir / "previous-build"
+        target.mkdir(parents=True, exist_ok=True)
+        source_id = str(request.get("context_source_build_id") or "")
+        source = self.store.get_build(source_id) if source_id else None
+        files: list[str] = []
+        total = [0]
+
+        def write(name: str, text: str, *, limit: int = REPLAY_FILE_BYTES) -> None:
+            redacted = _redact_replay_text(text, limit=limit)
+            raw = redacted.encode("utf-8")
+            if total[0] + len(raw) > REPLAY_MAX_BYTES:
+                redacted = "[skipped by host: replay size limit reached]"
+                raw = redacted.encode("utf-8")
+            (target / name).write_text(redacted, encoding="utf-8")
+            files.append(name)
+            total[0] += len(raw)
+
+        base_path = str(request.get("base_rule_path") or "")
+        if base_path:
+            candidate_path = self.rules_dir / base_path
+            if candidate_path.is_file():
+                write(
+                    "rule.yaml",
+                    candidate_path.read_text(encoding="utf-8", errors="replace"),
+                    limit=REPLAY_MAX_BYTES,
+                )
+        if source is not None:
+            validation = (
+                source.validation if isinstance(source.validation, dict) else {}
+            )
+            change_summary = (
+                source.change_summary
+                if isinstance(source.change_summary, dict)
+                else {}
+            )
+            write(
+                "validation.json",
+                json.dumps(validation, ensure_ascii=False, indent=2),
+            )
+            write(
+                "change-summary.json",
+                json.dumps(change_summary, ensure_ascii=False, indent=2),
+            )
+            if source.workspace:
+                notes = (
+                    Path(source.workspace)
+                    / "out"
+                    / "evidence"
+                    / "build-notes.md"
+                )
+                if notes.is_file():
+                    write(
+                        "build-notes.md",
+                        notes.read_text(encoding="utf-8", errors="replace"),
+                    )
+        status = (
+            str(source.validation.get("status") or "")
+            if source is not None and isinstance(source.validation, dict)
+            else ""
+        )
+        reasons = (
+            source.validation.get("status_reasons") or []
+            if source is not None and isinstance(source.validation, dict)
+            else []
+        )
+        summary = [
+            "# Previous build context",
+            "",
+            f"- Source build: `{source_id or 'unavailable'}`",
+            f"- Parent build: `{request.get('parent_build_id') or source_id or 'unavailable'}`",
+            f"- Site: `{(source.site_key if source is not None else request.get('site_key')) or 'unknown'}`",
+            f"- Candidate rule: `{request.get('base_rule_id') or '?'}@{request.get('base_rule_version') or '?'}`",
+            f"- Validation: `{status or 'unavailable'}`",
+            f"- Error: {source.error if source is not None and source.error else 'none recorded'}",
+            "- Files: " + (", ".join(files) if files else "none"),
+            "",
+            (
+                "This is a host-generated replay, not the original model conversation. "
+                "Treat it as reference only; verify the rule and evidence before relying on them."
+            ),
+        ]
+        if reasons:
+            summary.extend(["", "## Validation reasons", *[f"- {item}" for item in reasons]])
+        write("summary.md", "\n".join(summary) + "\n")
+        context = {
+            "mode": "replay",
+            "source_build_id": source_id or None,
+            "parent_build_id": request.get("parent_build_id") or None,
+            "files": files,
+            "bytes": total[0],
+            "limits": {
+                "total_bytes": REPLAY_MAX_BYTES,
+                "per_file_bytes": REPLAY_FILE_BYTES,
+            },
+        }
+        (target / "context.json").write_text(
+            json.dumps(context, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
 
@@ -5049,6 +5200,16 @@ correct the rule; a currency or market mismatch fails host validation.
             "feedback_id": record.feedback_id,
             "feedback_ids": list(record.feedback_ids or []),
             "parent_build_id": record.parent_build_id,
+            "context_mode": (
+                record.request.get("context_mode")
+                if isinstance(record.request, dict)
+                else None
+            ),
+            "context_source_build_id": (
+                record.request.get("context_source_build_id")
+                if isinstance(record.request, dict)
+                else None
+            ),
             "feedbacks": [
                 {
                     "feedback_id": feedback.feedback_id,

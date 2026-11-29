@@ -3261,6 +3261,34 @@ class BuildWorkflowTests(unittest.TestCase):
                 if item["rule_version"] == "2026.11.23-2"
             )
             self.assertEqual(failed_candidate["validation_status"], "FAILED")
+            candidate_record = self.store.get_rule_version(
+                "example-fr-build", "2026.11.23-2"
+            )
+            self.assertIsNotNone(candidate_record)
+            assert candidate_record is not None
+            candidate_path = self.rules / candidate_record.path
+            candidate_bytes = candidate_path.read_bytes()
+            candidate_path.unlink()
+            missing = client.post(
+                f"/api/builds/{repair['build_id']}/repair-candidate",
+                json={"request_id": "candidate-missing"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(missing.status_code, 409, missing.text)
+            self.assertEqual(
+                missing.json()["error"]["code"], "CANDIDATE_NOT_FOUND"
+            )
+            candidate_path.write_bytes(candidate_bytes)
+
+            old_workspace = Path(adapter.sessions[repair["build_id"]].workspace.root)
+            old_notes = old_workspace / "out" / "evidence" / "build-notes.md"
+            old_notes.parent.mkdir(parents=True, exist_ok=True)
+            old_notes.write_text(
+                "Authorization: Bearer secret-token\n"
+                "Cookie: sid=abc\n"
+                "rule note for replay\n",
+                encoding="utf-8",
+            )
 
             continued = client.post(
                 f"/api/builds/{repair['build_id']}/repair-candidate",
@@ -3272,6 +3300,10 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertEqual(continued_build["mode"], "repair")
             self.assertEqual(
                 continued_build["parent_build_id"], repair["build_id"]
+            )
+            self.assertEqual(continued_build["context_mode"], "replay")
+            self.assertEqual(
+                continued_build["context_source_build_id"], repair["build_id"]
             )
             self.assertEqual(continued_build["source_rule"]["rule_version"], "2026.11.23-2")
             continued_id = continued_build["build_id"]
@@ -3310,6 +3342,22 @@ class BuildWorkflowTests(unittest.TestCase):
             )
             self.assertEqual(context["previous_rule_version"], "2026.11.23-2")
             self.assertIn("existing-rule.yaml", adapter.prompts[-1][1])
+            self.assertIn("previous-build", adapter.prompts[-1][1])
+            previous = workspace / "input" / "previous-build"
+            self.assertTrue((previous / "rule.yaml").is_file())
+            self.assertTrue((previous / "summary.md").is_file())
+            self.assertTrue((previous / "validation.json").is_file())
+            replay_context = yaml.safe_load(
+                (previous / "context.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(replay_context["mode"], "replay")
+            self.assertEqual(
+                replay_context["source_build_id"], repair["build_id"]
+            )
+            replay_notes = (previous / "build-notes.md").read_text(encoding="utf-8")
+            self.assertIn("[redacted]", replay_notes)
+            self.assertNotIn("secret-token", replay_notes)
+            self.assertNotIn("sid=abc", replay_notes)
 
             site_after = client.get("/api/sites/example.fr/rule").json()
             self.assertEqual(site_after["active"]["rule_version"], "2026.11.23-1")

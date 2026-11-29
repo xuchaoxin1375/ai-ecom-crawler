@@ -1663,7 +1663,7 @@ export function BuildDetailPage() {
       <ConfirmBatchActionDialog
         open={confirmCandidateRepair}
         title="基于这次候选继续修复？"
-        description="会以这次构建的失败候选为起点新建一次修复构建；回归基线仍是站点当前生效规则。旧构建、候选、会话和运行保留；新候选激活前旧规则继续生效。"
+        description="会以这次构建的失败候选为起点新建一次修复构建；会沿用上次构建的规则、验证结论和脱敏摘要，回归基线仍是站点当前生效规则。旧构建、候选、会话和运行保留；新候选激活前旧规则继续生效。"
         consequence={`${rebuildModelHint}。会产生模型调用和费用；新构建仍需验证和激活，不会自动开始采集。`}
         confirmLabel="继续修复"
         tone="warning"

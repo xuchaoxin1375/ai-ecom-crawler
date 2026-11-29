@@ -539,6 +539,15 @@
       },
       "BuildRepairCandidateRequest": {
         "properties": {
+          "context_mode": {
+            "default": "replay",
+            "enum": [
+              "none",
+              "replay"
+            ],
+            "title": "Context Mode",
+            "type": "string"
+          },
           "reason": {
             "anyOf": [
               {

@@ -747,6 +747,7 @@ class BuildRewriteRequest(BaseModel):
 class BuildRepairCandidateRequest(BaseModel):
     request_id: str | None = Field(default=None, max_length=200)
     reason: str | None = Field(default=None, max_length=2000)
+    context_mode: Literal["none", "replay"] = "replay"
 
 
 class BuildModelCheckRequest(BaseModel):
@@ -9934,6 +9935,7 @@ def create_app(
                 site,
                 base_rule=candidate,
                 parent_build_id=record.build_id,
+                context_mode=request.context_mode,
                 reason=request.reason or f"从构建 {build_id} 的候选继续修复",
                 max_products=original.get("max_products"),
                 max_seconds=original.get("max_seconds"),

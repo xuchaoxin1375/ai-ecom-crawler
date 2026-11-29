@@ -438,13 +438,17 @@ it("continues from a failed candidate and opens the new build", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "基于本次候选继续修复…" }));
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText(/以这次构建的失败候选为起点/)).toBeVisible();
+  expect(within(dialog).getByText(/脱敏摘要/)).toBeVisible();
   expect(within(dialog).getByText(/回归基线仍是站点当前生效规则/)).toBeVisible();
   fireEvent.click(within(dialog).getByRole("button", { name: "继续修复" }));
 
   await waitFor(() =>
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/builds/build-1/repair-candidate",
-      expect.objectContaining({ method: "POST" }),
+      expect.objectContaining({
+        method: "POST",
+        body: expect.stringContaining('"context_mode":"replay"'),
+      }),
     ),
   );
   await waitFor(() =>
