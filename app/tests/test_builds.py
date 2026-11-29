@@ -238,6 +238,7 @@ class FakeBuildAdapter:
         self.started: list[str] = []
         self.prompts: list[tuple[str, str]] = []
         self.continued: list[tuple[str, str]] = []
+        self.forked: list[tuple[str, str]] = []
         self.closed: list[str] = []
         self.canceled: list[str] = []
         self.adopted: list[str] = []
@@ -262,6 +263,12 @@ class FakeBuildAdapter:
         self.started.append(task.build_id)
         self.queues[task.build_id] = queue.Queue()
         return session
+
+    def start_build_from_fork(
+        self, task: BuildTask, *, source_session_id: str
+    ) -> BuildSession:
+        self.forked.append((task.build_id, source_session_id))
+        return self.start_build(task)
 
     def send_prompt(self, build_id: str, text: str) -> dict[str, Any]:
         index = len(self.prompts)
@@ -3232,6 +3239,7 @@ class BuildWorkflowTests(unittest.TestCase):
                 rule_payload(version="2026.11.23-1"),
                 rule_payload(version="2026.11.23-2"),
                 rule_payload(version="2026.11.23-3"),
+                rule_payload(version="2026.11.23-4"),
             ],
         )
         manager = self._manager(
@@ -3367,6 +3375,34 @@ class BuildWorkflowTests(unittest.TestCase):
                 if item["rule_version"] == "2026.11.23-3"
             )
             self.assertEqual(passed_candidate["validation_status"], "PASSED")
+
+            source_session_id = adapter.sessions[repair["build_id"]].session_id
+            forked = client.post(
+                f"/api/builds/{repair['build_id']}/repair-candidate",
+                json={
+                    "request_id": "candidate-fork-1",
+                    "context_mode": "fork",
+                },
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(forked.status_code, 202, forked.text)
+            forked_build = forked.json()["build"]
+            forked_id = forked_build["build_id"]
+            self.assertEqual(forked_build["context_mode"], "fork")
+            self.assertEqual(
+                forked_build["context_source_session_id"], source_session_id
+            )
+            self.assertEqual(
+                adapter.forked[-1], (forked_id, source_session_id)
+            )
+            forked_workspace = Path(adapter.sessions[forked_id].workspace.root)
+            self.assertFalse(
+                (forked_workspace / "input" / "previous-build").exists()
+            )
+            forked_result = self._wait_ready(client, forked_id)
+            self.assertEqual(
+                forked_result["outcome"], "succeeded", forked_result.get("error")
+            )
 
     def test_repair_candidate_rejects_passed_candidate(self) -> None:
         adapter = FakeBuildAdapter(

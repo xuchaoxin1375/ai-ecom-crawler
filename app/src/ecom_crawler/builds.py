@@ -1542,6 +1542,7 @@ class BuildManager:
         parent_build_id: str | None = None,
         context_mode: str = "none",
         context_source_build_id: str | None = None,
+        context_source_session_id: str | None = None,
         feedback_id: str | None = None,
         feedback_ids: list[str] | None = None,
         request_id: str | None = None,
@@ -1552,10 +1553,16 @@ class BuildManager:
         if self.read_only:
             raise BuildError("build manager is read-only")
         resolved_context_mode = str(context_mode or "none").strip().lower()
-        if resolved_context_mode not in {"none", "replay"}:
+        if resolved_context_mode not in {"none", "replay", "fork"}:
             raise BuildError(f"unsupported build context mode: {context_mode}")
-        if resolved_context_mode == "replay" and not (base_rule and parent_build_id):
-            raise BuildError("context replay requires a candidate base and parent build")
+        if resolved_context_mode in {"replay", "fork"} and not (
+            base_rule and parent_build_id
+        ):
+            raise BuildError(
+                "context replay/fork requires a candidate base and parent build"
+            )
+        if resolved_context_mode == "fork" and not context_source_session_id:
+            raise BuildError("context fork requires a source session id")
         if site.readiness in {"invalid", "duplicate"}:
             raise BuildError("invalid or duplicate sites cannot be built")
         if not repair and not rebuild and site.task_id:
@@ -1796,6 +1803,7 @@ class BuildManager:
                 "context_source_build_id": (
                     context_source_build_id or parent_build_id or ""
                 ),
+                "context_source_session_id": context_source_session_id or "",
                 "regression_rule_version": regression_rule_version or "",
                 "regression_rule_path": regression_rule_path or "",
                 "regression_rule_sha256": regression_rule_sha256 or "",
@@ -1912,6 +1920,7 @@ class BuildManager:
         base_rule: RuleVersion,
         parent_build_id: str,
         context_mode: str = "replay",
+        context_source_session_id: str | None = None,
         reason: str | None = None,
         max_products: int | None = None,
         max_seconds: int | None = None,
@@ -1951,6 +1960,7 @@ class BuildManager:
             parent_build_id=parent_build_id,
             context_mode=context_mode,
             context_source_build_id=parent_build_id,
+            context_source_session_id=context_source_session_id,
             request_id=request_id,
             model_ref=model_ref,
         )
@@ -2194,7 +2204,16 @@ class BuildManager:
         try:
             source_site = self._source_site(site, request)
             task = self._build_task(record, batch, source_site, request)
-            session = self._service_for(build_id).start_build(task)
+            service = self._service_for(build_id)
+            if str(request.get("context_mode") or "") == "fork":
+                session = service.start_build_from_fork(
+                    task,
+                    source_session_id=str(
+                        request.get("context_source_session_id") or ""
+                    ),
+                )
+            else:
+                session = service.start_build(task)
             self._write_inputs(session, batch, source_site, task)
             if record.mode == "repair":
                 self._write_repair_inputs(
@@ -5207,6 +5226,11 @@ correct the rule; a currency or market mismatch fails host validation.
             ),
             "context_source_build_id": (
                 record.request.get("context_source_build_id")
+                if isinstance(record.request, dict)
+                else None
+            ),
+            "context_source_session_id": (
+                record.request.get("context_source_session_id")
                 if isinstance(record.request, dict)
                 else None
             ),

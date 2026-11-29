@@ -298,6 +298,47 @@ class OpenCodeClient:
             raise OpenCodeProtocolError("session.create returned no data.id")
         return data
 
+    def fork_session(
+        self, session_id: str, *, before: str | None = None
+    ) -> dict[str, Any]:
+        response = self._request(
+            "POST",
+            f"/api/session/{_quote(session_id)}/fork",
+            {"before": before},
+        )
+        data = response.get("data") if isinstance(response, dict) else None
+        if not isinstance(data, dict) or not data.get("id"):
+            raise OpenCodeProtocolError("session.fork returned no data.id")
+        return data
+
+    def move_session(self, session_id: str, *, directory: str) -> None:
+        self._request(
+            "POST",
+            f"/api/session/{_quote(session_id)}/move",
+            {"directory": directory},
+        )
+
+    def update_session(
+        self,
+        session_id: str,
+        *,
+        permissions: list[dict[str, Any]] | None = None,
+    ) -> None:
+        payload: dict[str, Any] = {}
+        if permissions is not None:
+            payload["permissions"] = permissions
+        if payload:
+            self._request(
+                "PATCH", f"/api/session/{_quote(session_id)}", payload
+            )
+
+    def inbox(self, session_id: str) -> list[dict[str, Any]]:
+        response = self._request(
+            "GET", f"/api/session/{_quote(session_id)}/inbox"
+        )
+        data = response.get("data") if isinstance(response, dict) else None
+        return [item for item in (data or []) if isinstance(item, dict)]
+
     def get_session(self, session_id: str) -> dict[str, Any]:
         response = self._request("GET", f"/api/session/{_quote(session_id)}")
         data = response.get("data") if isinstance(response, dict) else None

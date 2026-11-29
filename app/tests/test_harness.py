@@ -32,12 +32,17 @@ from tests.support import serve_http_fixture
 PASSWORD = "test-password"
 AUTH = "Basic " + base64.b64encode(f"opencode:{PASSWORD}".encode()).decode()
 SESSION_ID = "ses_test"
+FORK_ID = "ses_fork"
 
 
 class FakeState:
     def __init__(self) -> None:
         self.session: dict[str, Any] | None = None
         self.prompt: str | None = None
+        self.forked: list[str] = []
+        self.move_dirs: list[str] = []
+        self.fork_permissions: list[dict[str, Any]] = []
+        self.fork_session: dict[str, Any] | None = None
         self.permissions: list[dict[str, Any]] = []
         self.decisions: list[tuple[str, str]] = []
         self.interrupts = 0
@@ -79,6 +84,26 @@ class FakeHandler(BaseHTTPRequestHandler):
         if self.path == f"/api/session/{SESSION_ID}":
             self._json(200, {"data": self.state.session})
             return
+        if self.path == f"/api/session/{FORK_ID}":
+            self._json(200, {"data": self.state.fork_session})
+            return
+        if self.path == f"/api/session/{FORK_ID}/inbox":
+            target = self.state.move_dirs[-1] if self.state.move_dirs else ""
+            self._json(
+                200,
+                {
+                    "data": [
+                        {
+                            "id": "msg_move",
+                            "type": "move",
+                            "payload": {
+                                "location": {"directory": target}
+                            },
+                        }
+                    ]
+                },
+            )
+            return
         if self.path == f"/api/session/{SESSION_ID}/permission":
             self._json(200, {"data": self.state.permissions})
             return
@@ -110,6 +135,27 @@ class FakeHandler(BaseHTTPRequestHandler):
                 "permissions": body.get("permissions"),
             }
             self._json(200, {"data": self.state.session})
+            return
+        if self.path == f"/api/session/{SESSION_ID}/fork":
+            self.state.forked.append(SESSION_ID)
+            location = (self.state.session or {}).get("location")
+            self.state.fork_session = {
+                "id": FORK_ID,
+                "fork": {"sessionID": SESSION_ID},
+                "projectID": "project-test",
+                "location": location,
+                "permissions": (self.state.session or {}).get("permissions"),
+            }
+            self._json(200, {"data": self.state.fork_session})
+            return
+        if self.path == f"/api/session/{FORK_ID}/move":
+            body = self._body()
+            directory = str(body.get("directory") or "")
+            self.state.move_dirs.append(directory)
+            if self.state.fork_session is not None:
+                self.state.fork_session["location"] = {"directory": directory}
+            self.send_response(204)
+            self.end_headers()
             return
         if self.path == f"/api/session/{SESSION_ID}/prompt":
             body = self._body()
@@ -159,6 +205,20 @@ class FakeHandler(BaseHTTPRequestHandler):
         if self.path == f"/api/session/{SESSION_ID}/interrupt":
             self.state.interrupts += 1
             self._json(200, {"data": {"interrupted": True}})
+            return
+        self._json(404, {"_tag": "NotFound", "message": self.path})
+
+    def do_PATCH(self) -> None:
+        if not self._authorized():
+            self._json(401, {"_tag": "UnauthorizedError", "message": "auth"})
+            return
+        if self.path == f"/api/session/{FORK_ID}":
+            body = self._body()
+            self.state.fork_permissions = list(body.get("permissions") or [])
+            if self.state.fork_session is not None:
+                self.state.fork_session["permissions"] = self.state.fork_permissions
+            self.send_response(204)
+            self.end_headers()
             return
         self._json(404, {"_tag": "NotFound", "message": self.path})
 
@@ -465,6 +525,27 @@ class HarnessTests(unittest.TestCase):
         result = json.loads(session.workspace.result_path.read_text(encoding="utf-8"))
         self.assertEqual(result["state"], "CANCELLED")
         self.assertTrue(result["artifacts"])
+
+    def test_adapter_starts_build_from_fork(self) -> None:
+        adapter = OpenCodeHttpAdapter(
+            self.root / "sessions",
+            client=self.client,
+        )
+        task = self._task("build-fork")
+        permissions = [{"action": "*", "resource": "*", "effect": "deny"}]
+        task.extra["permissions"] = permissions
+        session = adapter.start_build_from_fork(
+            task, source_session_id=SESSION_ID
+        )
+        self.assertEqual(session.state, "CREATED")
+        self.assertEqual(session.session_id, FORK_ID)
+        self.assertEqual(session.harness["forked_from"], SESSION_ID)
+        self.assertTrue(session.workspace.work_dir.is_dir())
+        self.assertEqual(FakeHandler.state.forked, [SESSION_ID])
+        self.assertEqual(
+            FakeHandler.state.move_dirs, [str(session.workspace.work_dir)]
+        )
+        self.assertEqual(FakeHandler.state.fork_permissions, permissions)
 
     def test_adapter_adopts_persisted_session_and_detaches_without_delete(self) -> None:
         adapter = OpenCodeHttpAdapter(

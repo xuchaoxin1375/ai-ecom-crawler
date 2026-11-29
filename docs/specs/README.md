@@ -34,7 +34,7 @@ updated: 2026-11-29
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [SPEC-65C](SPEC-65C.md) | fork/move 旧会话复用 | draft | — | [65](../65-采集中规则失效与重写链路设计.md) | 按 spec 任务表 | T-00b 已完成；待确认实现 T-01/T-02 | `workbench/spec-65c-fork-20261129/` |
+| [SPEC-65C](SPEC-65C.md) | fork/move 旧会话复用 | in-progress | OpenCode | [65](../65-采集中规则失效与重写链路设计.md) | 按 spec 任务表 | T-01/T-02 已实现；T-03 前端和 T-05 走查待做 | `workbench/spec-65c-fork-20261129/` |
 
 ## 已完成规格
 

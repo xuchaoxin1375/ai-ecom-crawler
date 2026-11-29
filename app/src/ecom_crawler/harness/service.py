@@ -87,6 +87,30 @@ class BuildService:
             self._start_bridge(task.build_id)
             return session
 
+    def start_build_from_fork(
+        self, task: BuildTask, *, source_session_id: str
+    ) -> BuildSession:
+        with self._lock:
+            if self._active_id is not None:
+                active = self.sessions.get(self._active_id)
+                if active is not None and active.state not in TERMINAL_STATES:
+                    raise HarnessStateError(
+                        f"build {self._active_id} is still active"
+                    )
+            if task.build_id in self.sessions:
+                raise HarnessStateError(f"build already exists: {task.build_id}")
+            session = self.adapter.start_build_from_fork(
+                task, source_session_id=source_session_id
+            )
+            self.sessions[task.build_id] = session
+            self.events[task.build_id] = deque(maxlen=self._max_events)
+            self.held_permissions[task.build_id] = set()
+            self.pending_permissions[task.build_id] = set()
+            self._active_id = task.build_id
+            self._start_pump(task.build_id)
+            self._start_bridge(task.build_id)
+            return session
+
     def _start_pump(self, build_id: str) -> None:
         thread = threading.Thread(
             target=self._pump,

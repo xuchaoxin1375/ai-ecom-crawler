@@ -747,7 +747,7 @@ class BuildRewriteRequest(BaseModel):
 class BuildRepairCandidateRequest(BaseModel):
     request_id: str | None = Field(default=None, max_length=200)
     reason: str | None = Field(default=None, max_length=2000)
-    context_mode: Literal["none", "replay"] = "replay"
+    context_mode: Literal["none", "replay", "fork"] = "replay"
 
 
 class BuildModelCheckRequest(BaseModel):
@@ -9922,6 +9922,19 @@ def create_app(
                 "站点没有可用的回归基线规则",
                 409,
             )
+        if request.context_mode == "fork":
+            if not record.session_id:
+                raise _error(
+                    "BUILD_SESSION_UNAVAILABLE",
+                    "源构建没有可复用的模型会话；请改用上下文回放",
+                    409,
+                )
+            if not record.workspace or not Path(record.workspace).is_dir():
+                raise _error(
+                    "BUILD_SESSION_UNAVAILABLE",
+                    "源构建工作区不可用；请改用上下文回放",
+                    409,
+                )
         original = dict(record.request or {})
         archive = (
             original.get("archive") if isinstance(original.get("archive"), dict) else {}
@@ -9936,6 +9949,9 @@ def create_app(
                 base_rule=candidate,
                 parent_build_id=record.build_id,
                 context_mode=request.context_mode,
+                context_source_session_id=(
+                    record.session_id if request.context_mode == "fork" else None
+                ),
                 reason=request.reason or f"从构建 {build_id} 的候选继续修复",
                 max_products=original.get("max_products"),
                 max_seconds=original.get("max_seconds"),

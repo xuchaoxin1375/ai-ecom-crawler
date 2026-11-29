@@ -79,6 +79,13 @@ class HarnessAdapter(ABC):
     def start_build(self, task: BuildTask) -> BuildSession:
         raise NotImplementedError
 
+    def start_build_from_fork(
+        self, task: BuildTask, *, source_session_id: str
+    ) -> BuildSession:
+        raise HarnessUnsupportedError(
+            "this adapter cannot start a build from a forked session"
+        )
+
     @abstractmethod
     def send_prompt(self, build_id: str, text: str) -> dict[str, Any]:
         raise NotImplementedError
@@ -310,6 +317,88 @@ class OpenCodeHttpAdapter(HarnessAdapter):
             )
             self.sessions[task.build_id] = session
             self._append_adapter_event(session, "build_created")
+            self._set_state(session, "CREATED")
+            return session
+
+    def start_build_from_fork(
+        self, task: BuildTask, *, source_session_id: str
+    ) -> BuildSession:
+        with self._lock:
+            if task.build_id in self.sessions:
+                raise HarnessStateError(f"build already exists: {task.build_id}")
+            workspace = BuildWorkspace.create(
+                self.workspace_root,
+                task,
+                pause_gate=self.pause_gate,
+                dependency_tool=self.dependency_tool,
+            )
+            client = self._ensure_client(cwd=workspace.work_dir)
+            permissions = task.extra.get("permissions")
+            if not isinstance(permissions, list):
+                permissions = self.permissions
+            fork_id: str | None = None
+            try:
+                forked = client.fork_session(source_session_id, before=None)
+                fork_id = str(forked["id"])
+                client.move_session(
+                    fork_id, directory=str(workspace.work_dir)
+                )
+                inbox = client.inbox(fork_id)
+                target = Path(workspace.work_dir).resolve()
+                moved = any(
+                    item.get("type") == "move"
+                    and Path(
+                        str(
+                            (item.get("payload") or {})
+                            .get("location", {})
+                            .get("directory", "")
+                        )
+                    ).resolve()
+                    == target
+                    for item in inbox
+                )
+                if not moved:
+                    raise HarnessStateError(
+                        "fork session move was not queued for the new workspace"
+                    )
+                if permissions:
+                    client.update_session(fork_id, permissions=permissions)
+            except Exception as exc:
+                if fork_id:
+                    try:
+                        client.delete_session(fork_id, timeout=3)
+                    except Exception:
+                        logger.debug("fork cleanup failed", exc_info=True)
+                workspace.update_result(
+                    state="FINISHED",
+                    outcome="failed",
+                    error=f"{type(exc).__name__}: {exc}",
+                )
+                raise HarnessStateError(
+                    f"cannot start build from fork: {type(exc).__name__}: {exc}"
+                ) from exc
+            harness = {
+                "name": "opencode",
+                "version": getattr(self.server, "version", None),
+                "adapter_version": ADAPTER_VERSION,
+                "transport": "http+sse",
+                "forked_from": source_session_id,
+            }
+            session = BuildSession(
+                build_id=task.build_id,
+                state="CREATED",
+                workspace=workspace,
+                session_id=fork_id,
+                model=task.model or self.model,
+                harness=harness,
+            )
+            self.sessions[task.build_id] = session
+            self._append_adapter_event(
+                session,
+                "build_forked",
+                source_session_id=source_session_id,
+                fork_session_id=fork_id,
+            )
             self._set_state(session, "CREATED")
             return session
 

@@ -543,7 +543,8 @@
             "default": "replay",
             "enum": [
               "none",
-              "replay"
+              "replay",
+              "fork"
             ],
             "title": "Context Mode",
             "type": "string"
