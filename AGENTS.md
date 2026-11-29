@@ -7,6 +7,13 @@
 - 当前状态和下一步以 [`docs/15-交接.md`](docs/15-交接.md) 顶部和 `git status` 为准；开始修改前先读，不要只依赖历史段落。
 - 同一仓库可能同时有多个 agent 或用户编辑；发现非本次改动先保留并说明，不用全量 `checkout`／`restore` 清掉，提交前区分本次与并行改动。
 
+## 规格与并行边界
+
+- 开始多 agent 或多切片工作前，先读 [`docs/specs/README.md`](docs/specs/README.md) 和目标任务 spec；一个 agent 同一时间只认领一个任务。
+- 只修改 spec 的“任务与边界”表声明的路径；共享文件（`docs/15-交接.md`、`docs/specs/README.md`、`docs/README.md`、`AGENTS.md`）只由协调者更新，agent 完成后回报状态和证据。
+- 规格、AC、测试或输入变化后旧证据失效；没有实际证据不写 `verified`。范围扩大、规格歧义、同一失败重复两次或发现并行改动时停下报告，不覆盖。
+- 并行写代码优先用 worktree 隔离；spec 只约束“该改哪里、算完成”，不解决同一文件的合并冲突。
+
 ## 目录与许可边界
 
 - 生产应用放在 `app/`（本仓库 monorepo）；`app/` 不进入 `scripts/export_docs.py` 的文档包。
