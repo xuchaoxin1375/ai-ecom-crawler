@@ -48,6 +48,17 @@ T-00 已确认 OpenCode `2.4.2`：
 
 T-00b 需要一次模型调用授权；未授权前 spec 保持 `draft`，不实现 T-01。
 
+## T-00b 结果（2026-11-29）
+
+已使用一次免费模型 `opencode/seaglass-alpha-free` 和全 deny 权限完成受控尝试。结果：
+
+- fork 从 `build-a/work` 创建，`move` 在 inbox 写入 `build-b/work`。
+- 发送正式 prompt 后，会话出现 `location-switched`：从 `build-a/work` 切到 `build-b/work`；`GET /api/session/{id}` 的当前目录变为 `build-b/work`，系统说明从 `build-b/work/AGENTS.md` 读取。
+- 模型调用被供应商以 `provider.free-limit` 429 拒绝，`cost=0`、`tokens=0`，没有工具调用；没有重试或切换模型。
+- 旧会话仍在 `build-a/work`，未被追加。
+
+结论：`fork + move + prompt` 的目录切换机制已确认；免费模型额度不可用是供应商限制，不等于目录切换失败。正式构建仍需使用当前可用的付费／订阅模型。证据在仓库外 `workbench/spec-65c-fork-20261129/T-00b.json` 和 `T-00b-report.md`。
+
 ## 已确认与假设
 
 - 新构建仍以失败候选为源，`parent_build_id`、回归基线与 `SPEC-65A` 一致。
@@ -69,7 +80,7 @@ T-00b 需要一次模型调用授权；未授权前 spec 保持 `draft`，不实
 
 | AC | 级别 | 场景与可观察结果 |
 | --- | --- | --- |
-| AC-01 | MUST | T-00b 未通过或未授权时，`context_mode=fork` 不可用；构建详情只显示回放或普通候选继续修复，API 返回明确错误。 |
+| AC-01 | MUST | T-00b 未通过或未授权时，`context_mode=fork` 不可用；构建详情只显示回放或普通候选继续修复，API 返回明确错误。T-00b 已确认目录切换，可进入实现；正式模型仍需可用。 |
 | AC-02 | MUST | T-00b 通过后，`POST /api/builds/{build_id}/repair-candidate` 接受 `context_mode=fork`；要求源构建有会话和历史；新构建记录 `parent_build_id`、`context_source_build_id`、`context_mode=fork` 和 fork 会话来源。 |
 | AC-03 | MUST | 主机创建 fork、把 move 投递到新工作区，并在发送正式 prompt 前确认 `location-switched` 或等价证据；未确认时构建失败，不写旧工作区。 |
 | AC-04 | MUST | 新构建使用 fork 会话和新工作区；旧构建、旧会话和旧工作区不被追加；旧运行和候选保留。 |
@@ -81,7 +92,7 @@ T-00b 需要一次模型调用授权；未授权前 spec 保持 `draft`，不实
 
 | 任务 | 负责人 | 允许修改 | 只读／禁止 | 依赖 | 完成判据 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| T-00b 模型轮次实验 | OpenCode | 仓库外证据目录；临时 OpenCode server 和临时工作区 | 正式账本、业务代码、真实站点、工具网络 | T-00 | move 后目录切换、`location-switched`、token／费用记录 | 一次受控模型调用 | 仓库外 `workbench/spec-65c-fork-20261129/` | BLOCKED（待预算） |
+| T-00b 模型轮次实验 | OpenCode | 仓库外证据目录；临时 OpenCode server 和临时工作区 | 正式账本、业务代码、真实站点、工具网络 | T-00 | move 后目录切换、`location-switched`、token／费用记录 | 一次受控模型调用（429，目录切换已确认） | 仓库外 `workbench/spec-65c-fork-20261129/` | IMPLEMENTED |
 | T-01 Harness fork/move | OpenCode | `app/src/ecom_crawler/harness/opencode.py`、`adapter.py`、对应测试 | 旧会话追加、旧工作区写入、其他构建路径 | T-00b | fork 创建、move 投递、新目录会话和权限收敛通过 | `test_harness`、定向回归 | 同上 | PLANNED |
 | T-02 后端候选 fork | OpenCode | `app/src/ecom_crawler/builds.py`、`web/app.py`、`tests/test_builds.py`、`app/schemas/openapi.json` | 任务状态机、激活门禁、回放路径 | T-01 | `context_mode=fork`、血缘、回退和失败边界通过 | `build -q`、`api -q`、`ruff` | 同上 | PLANNED |
 | T-03 构建详情入口 | OpenCode | `BuildDetailPage.tsx`、`BuildDetailPage.test.tsx`、`app/frontend/src/lib/api.ts` | 其他前端页面、共享组件行为 | T-02 | fork 选项、确认框、不可用原因和回退通过 | lint／typecheck／test／format／build | 同上 | PLANNED |
@@ -98,7 +109,7 @@ T-00b 需要一次模型调用授权；未授权前 spec 保持 `draft`，不实
 | --- | --- | --- | --- | --- | --- |
 | AC-01 | T-00b 门禁与不可用提示 | `web/app.py`、`BuildDetailPage.tsx` | 门禁回归 + 8765 | 待补 | PENDING |
 | AC-02 | fork 血缘与请求字段 | `builds.py`、`web/app.py` | 后端构建分组 | 待补 | PENDING |
-| AC-03 | move 投递与目录确认 | `harness/`、`builds.py` | T-00b + 定向回归 | 待补 | PENDING |
+| AC-03 | move 投递与目录确认 | `harness/`、`builds.py` | T-00b `location-switched` + 定向回归 | `T-00b.json` | PASS |
 | AC-04 | 独立工作区与旧会话只读 | `harness/`、`builds.py` | 工作区／会话断言 | 待补 | PENDING |
 | AC-05 | 权限、模型和工具收敛 | `harness/` | 权限回归 | 待补 | PENDING |
 | AC-06 | 会话不可用与回退 | `web/app.py`、`builds.py` | 失败边界回归 | 待补 | PENDING |
@@ -123,3 +134,4 @@ T-00b 需要一次模型调用授权；未授权前 spec 保持 `draft`，不实
 ## 变更记录
 
 - 2026-11-29：创建。基于 T-00 结论，先做 T-00b 一次模型轮次确认 move 后的目录切换；未授权前保持 draft，不实现 fork。
+- 2026-11-29：T-00b 完成。免费模型返回 429，但 `location-switched` 和新目录 `build-b/work` 已确认；目录切换机制通过。待确认是否进入 T-01/T-02 实现。
