@@ -143,6 +143,23 @@ python scripts/serve_dev.py prune --ports 8775,8877-8879
 
 详细决策与失败边界见[开发实例管理与前端热更新](../docs/50-开发实例与前端热更新.md)。
 
+### 结构化探测与证据输出
+
+读取任务、构建或页面 JSON-LD 时，优先用 `scripts/live_probe.py`，不要直接打印完整 API JSON 或整页 HTML。stdout 固定输出一个 JSON 报告，进度写 stderr，原始响应通过 `--out` 落盘；空结果、HTTP 错误和等待超时都返回 `ok: false` 与非零退出码。
+
+```powershell
+python scripts/live_probe.py health
+python scripts/live_probe.py task web-abc123
+python scripts/live_probe.py build build-abc123 --out "$data\evidence\build.json"
+python scripts/live_probe.py wait-build build-abc123 --timeout 900 --quiet
+python scripts/live_probe.py jsonld https://example.com/p/1 --proxy http://127.0.0.1:7897 --out "$data\evidence\page.html"
+```
+
+- `task`／`build` 只输出状态、计数、规则、模型、验证原因和 token 等关键字段；需要完整响应时加 `--out`。
+- `wait-task`／`wait-build` 默认每 5 秒检查一次，只在状态变化时向 stderr 写一行，结束时 stdout 输出最终摘要；`--quiet` 关闭进度。
+- `jsonld` 只输出 `Product`／`ProductGroup` 的字段；原始 HTML 只写入 `--out`，不回显全文。
+- 脚本只读，不创建任务或构建；退出码 `0` 成功，`2` 为可预期失败（含空结果、HTTP 错误、超时），`130` 为用户中断。`--help` 列出全部参数和示例。
+
 ### 备份与恢复批次交付
 
 1. 记录当前应用版本及 `--db`、`--rules-dir`、`--out-root`。先让在途任务结清，停止 `serve` 和同账本的独立 worker。
