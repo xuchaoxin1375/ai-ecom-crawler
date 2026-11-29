@@ -2,7 +2,7 @@
 title: 规则全量重写 rebuild
 spec_id: SPEC-65
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 updated: 2026-11-29
 design_doc: ../65-采集中规则失效与重写链路设计.md
@@ -100,3 +100,4 @@ design_doc: ../65-采集中规则失效与重写链路设计.md
 - 2026-11-29：创建。按设计页推荐顺序，第一切片为同市场、同币种的 `rebuild`；失败候选继续修复、旧会话复用和停止并重写向导留到后续。
 - 2026-11-29：用户以“继续”授权按推荐默认推进；spec 转为 `in-progress`。实现期间主仓库并行改动已收口，随后回到主仓库完成。
 - 2026-11-29：实现和自动验证完成；spec 状态 `implemented`，等待用户验收。共享文件与验收记录由协调者更新。
+- 2026-11-29：用户在 8765 走查 `build-0b05c9ee8e91` 的“全量重写规则…”入口和确认框后验收通过；spec 状态改为 `verified`。共享索引和交接记录仍由协调者更新。
