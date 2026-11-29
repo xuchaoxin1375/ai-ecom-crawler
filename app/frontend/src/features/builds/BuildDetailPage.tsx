@@ -30,6 +30,7 @@ import {
   resumeBuild,
   rerunFeedback,
   rebuildBuild,
+  rewriteBuild,
   buildTraceUrl,
   type BuildMessages,
   type BuildRepair,
@@ -88,6 +89,13 @@ function rebuildRequestId(): string {
     return `build-rebuild-${crypto.randomUUID()}`;
   }
   return `build-rebuild-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function rewriteRequestId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return `build-rewrite-${crypto.randomUUID()}`;
+  }
+  return `build-rewrite-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 const BUILD_VIEWS = ["status", "evidence", "repairs", "logs"] as const;
@@ -329,6 +337,9 @@ export function BuildDetailPage() {
   const [confirmRebuild, setConfirmRebuild] = useState(false);
   const [rebuildBusy, setRebuildBusy] = useState(false);
   const [rebuildError, setRebuildError] = useState("");
+  const [confirmRewrite, setConfirmRewrite] = useState(false);
+  const [rewriteBusy, setRewriteBusy] = useState(false);
+  const [rewriteError, setRewriteError] = useState("");
   const [continueDraft, setContinueDraft] = useState("");
   const [continueBusy, setContinueBusy] = useState(false);
   const [confirmRerun, setConfirmRerun] = useState(false);
@@ -365,6 +376,22 @@ export function BuildDetailPage() {
     ? buildIsActive(build)
       ? "构建仍在进行；结束后才能重新构建。"
       : configBlockReason
+    : null;
+  const hasInstalledRule = Boolean(
+    build &&
+    (build.rule ||
+      build.source_rule ||
+      build.mode === "repair" ||
+      build.mode === "rebuild"),
+  );
+  const rewriteBlockedReason = build
+    ? buildIsActive(build)
+      ? "构建仍在进行；结束后才能全量重写。"
+      : configBlockReason
+        ? configBlockReason
+        : !hasInstalledRule
+          ? "站点还没有可重写的生效规则；先完成一次构建。"
+          : null
     : null;
 
   const stream = useBuildStream(
@@ -483,6 +510,29 @@ export function BuildDetailPage() {
       setRebuildError(exc instanceof Error ? exc.message : String(exc));
     } finally {
       setRebuildBusy(false);
+    }
+  }
+
+  function openRewrite() {
+    if (!build || rewriteBlockedReason) return;
+    setRewriteError("");
+    setConfirmRewrite(true);
+  }
+
+  async function runRewrite() {
+    if (!build) return;
+    setRewriteBusy(true);
+    setRewriteError("");
+    try {
+      const response = await rewriteBuild(build.build_id, rewriteRequestId());
+      setConfirmRewrite(false);
+      void queryClient.invalidateQueries({ queryKey: ["builds"] });
+      void queryClient.invalidateQueries({ queryKey: ["workbench"] });
+      navigate(`/builds/${encodeURIComponent(response.build.build_id)}`);
+    } catch (exc) {
+      setRewriteError(exc instanceof Error ? exc.message : String(exc));
+    } finally {
+      setRewriteBusy(false);
     }
   }
 
@@ -766,6 +816,14 @@ export function BuildDetailPage() {
         disabled: Boolean(rebuildBlockedReason) || rebuildBusy,
         onSelect: openRebuild,
       },
+      {
+        key: "rewrite",
+        label: "全量重写规则…",
+        hint: rewriteBlockedReason ?? "从零重写规则；旧规则继续生效",
+        icon: <RefreshCw size={14} />,
+        disabled: Boolean(rewriteBlockedReason) || rewriteBusy,
+        onSelect: openRewrite,
+      },
     ]);
   }
 
@@ -811,12 +869,20 @@ export function BuildDetailPage() {
               build。重新构建会创建新的构建记录，旧记录和证据保留。
             </p>
           </div>
-          {!rebuildBlockedReason ? (
-            <Button size="sm" onClick={openRebuild} disabled={rebuildBusy}>
-              <RotateCcw size={14} aria-hidden="true" />
-              重新构建…
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {!rebuildBlockedReason ? (
+              <Button size="sm" onClick={openRebuild} disabled={rebuildBusy}>
+                <RotateCcw size={14} aria-hidden="true" />
+                重新构建…
+              </Button>
+            ) : null}
+            {!rewriteBlockedReason ? (
+              <Button size="sm" onClick={openRewrite} disabled={rewriteBusy}>
+                <RefreshCw size={14} aria-hidden="true" />
+                全量重写规则…
+              </Button>
+            ) : null}
+          </div>
         </div>
       </div>
       <div className="mt-3 space-y-3">
@@ -1493,6 +1559,21 @@ export function BuildDetailPage() {
           if (!next && !rebuildBusy) setConfirmRebuild(false);
         }}
         onConfirm={() => void runRebuild()}
+      />
+
+      <ConfirmBatchActionDialog
+        open={confirmRewrite}
+        title="全量重写规则？"
+        description="会按这次构建的预算、存档和出口新建一次重写构建；Agent 从站点入口重新分析，可能改变发现源和范围。市场和币种保持不变。旧规则在候选激活前继续生效，旧构建、会话和运行保留。"
+        consequence={`${rebuildModelHint}。会产生模型调用和费用；新构建产出候选，仍需验证和激活，不会自动开始采集。`}
+        confirmLabel="全量重写"
+        tone="warning"
+        busy={rewriteBusy}
+        error={rewriteError}
+        onOpenChange={(next) => {
+          if (!next && !rewriteBusy) setConfirmRewrite(false);
+        }}
+        onConfirm={() => void runRewrite()}
       />
 
       <ConfirmBatchActionDialog

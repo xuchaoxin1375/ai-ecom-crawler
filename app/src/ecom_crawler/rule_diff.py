@@ -620,6 +620,7 @@ def normalize_validation(
         "source_rule_sha256",
         "skipped",
         "reason",
+        "mode",
     ):
         if regression_raw.get(key) not in (None, "", []):
             regression[key] = regression_raw[key]

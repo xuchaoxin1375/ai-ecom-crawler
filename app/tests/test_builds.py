@@ -2047,6 +2047,202 @@ class BuildWorkflowTests(unittest.TestCase):
             second = self._wait_ready(client, rebuilt_id)
             self.assertEqual(second["outcome"], "succeeded", second.get("error"))
 
+    def test_rewrite_creates_rebuild_candidate_without_changing_active_rule(
+        self,
+    ) -> None:
+        adapter = FakeBuildAdapter(
+            self.root,
+            rule_payloads=[
+                rule_payload(version="2026.11.23-1"),
+                rule_payload(version="2026.11.23-2"),
+            ],
+        )
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            response = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            first_id = response.json()["build"]["build_id"]
+            first = self._wait_ready(client, first_id)
+            self.assertEqual(first["outcome"], "succeeded")
+
+            rewritten = client.post(
+                f"/api/builds/{first_id}/rewrite",
+                json={"request_id": "rewrite-idempotent"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(rewritten.status_code, 202, rewritten.text)
+            rewrite = rewritten.json()["build"]
+            self.assertEqual(rewrite["mode"], "rebuild")
+            rewrite_id = rewrite["build_id"]
+            self.assertNotEqual(rewrite_id, first_id)
+
+            duplicate = client.post(
+                f"/api/builds/{first_id}/rewrite",
+                json={"request_id": "rewrite-idempotent"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(duplicate.status_code, 202, duplicate.text)
+            self.assertEqual(duplicate.json()["build"]["build_id"], rewrite_id)
+
+            record = self.store.get_build(rewrite_id)
+            self.assertIsNotNone(record)
+            assert record is not None
+            self.assertEqual(record.mode, "rebuild")
+            self.assertEqual(record.source_rule_version, "2026.11.23-1")
+            self.assertTrue(record.request["rewrite"])
+
+            result = self._wait_ready(client, rewrite_id)
+            self.assertEqual(result["outcome"], "succeeded", result.get("error"))
+            self.assertIn("rebuild-brief.md", adapter.prompts[-1][1])
+            workspace = Path(adapter.sessions[rewrite_id].workspace.root)
+            self.assertTrue((workspace / "input" / "existing-rule.yaml").is_file())
+            self.assertTrue((workspace / "input" / "rebuild-brief.md").is_file())
+            context = yaml.safe_load(
+                (workspace / "input" / "rebuild-context.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(context["mode"], "rebuild")
+            self.assertEqual(context["previous_rule_version"], "2026.11.23-1")
+
+            site_rule = client.get("/api/sites/example.fr/rule").json()
+            self.assertEqual(site_rule["active"]["rule_version"], "2026.11.23-1")
+            candidate = next(
+                item
+                for item in site_rule["candidates"]
+                if item["rule_version"] == "2026.11.23-2"
+            )
+            self.assertEqual(candidate["validation_status"], "PASSED")
+            regression = candidate["validation"]["regression"]
+            self.assertFalse(regression["required"])
+            self.assertFalse(regression["executed"])
+            self.assertEqual(regression["mode"], "none")
+
+            activated = client.post(
+                "/api/sites/example.fr/rule/activate",
+                json={
+                    "request_id": "rewrite-activate",
+                    "rule_version": "2026.11.23-2",
+                    "expected_active_version": "2026.11.23-1",
+                },
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(activated.status_code, 200, activated.text)
+            active_after = client.get("/api/sites/example.fr/rule").json()
+            self.assertEqual(
+                active_after["active"]["rule_version"], "2026.11.23-2"
+            )
+
+    def test_rewrite_failure_keeps_active_rule(self) -> None:
+        bad_rule = rule_payload(version="2026.11.23-2")
+        bad_rule["rule_id"] = ""
+        adapter = FakeBuildAdapter(
+            self.root,
+            rule_payloads=[rule_payload(version="2026.11.23-1"), bad_rule],
+        )
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            response = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            first_id = response.json()["build"]["build_id"]
+            first = self._wait_ready(client, first_id)
+            self.assertEqual(first["outcome"], "succeeded")
+
+            rewritten = client.post(
+                f"/api/builds/{first_id}/rewrite",
+                json={"request_id": "rewrite-failure"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(rewritten.status_code, 202, rewritten.text)
+            rewrite_id = rewritten.json()["build"]["build_id"]
+            result = self._wait_ready(client, rewrite_id)
+            self.assertEqual(result["state"], "FINISHED")
+            self.assertEqual(result["outcome"], "failed")
+
+            site_rule = client.get("/api/sites/example.fr/rule").json()
+            self.assertEqual(site_rule["active"]["rule_version"], "2026.11.23-1")
+            self.assertEqual(site_rule["candidates"], [])
+            self.assertIsNotNone(client.get(f"/api/builds/{first_id}").json()["build"])
+            self.assertIsNotNone(client.get(f"/api/builds/{rewrite_id}").json()["build"])
+
+    def test_rewrite_rejects_market_and_currency_changes(self) -> None:
+        adapter = FakeBuildAdapter(
+            self.root,
+            rule_payloads=[rule_payload(version="2026.11.23-1")],
+        )
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            response = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            first_id = response.json()["build"]["build_id"]
+            first = self._wait_ready(client, first_id)
+            self.assertEqual(first["outcome"], "succeeded")
+
+            market = client.post(
+                f"/api/builds/{first_id}/rewrite",
+                json={"market": "US"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(market.status_code, 409, market.text)
+            self.assertEqual(
+                market.json()["error"]["code"], "MARKET_CHANGE_NOT_SUPPORTED"
+            )
+
+            currency = client.post(
+                f"/api/builds/{first_id}/rewrite",
+                json={"currency": "USD"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(currency.status_code, 409, currency.text)
+            self.assertEqual(
+                currency.json()["error"]["code"], "CURRENCY_CHANGE_NOT_SUPPORTED"
+            )
+
+    def test_rebuild_mode_starts_from_batch_site_endpoint(self) -> None:
+        adapter = FakeBuildAdapter(
+            self.root,
+            rule_payloads=[
+                rule_payload(version="2026.11.23-1"),
+                rule_payload(version="2026.11.23-2"),
+            ],
+        )
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            response = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            first = self._wait_ready(client, response.json()["build"]["build_id"])
+            self.assertEqual(first["outcome"], "succeeded")
+
+            response = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={"mode": "rebuild", "reason": "old rule has wrong discovery"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            rewrite = response.json()["build"]
+            self.assertEqual(rewrite["mode"], "rebuild")
+            result = self._wait_ready(client, rewrite["build_id"])
+            self.assertEqual(result["outcome"], "succeeded", result.get("error"))
+            self.assertIn("rebuild-brief.md", adapter.prompts[-1][1])
+            site_rule = client.get("/api/sites/example.fr/rule").json()
+            self.assertEqual(site_rule["active"]["rule_version"], "2026.11.23-1")
+
     def test_repair_uses_active_rule_when_batch_site_fields_are_legacy(self) -> None:
         adapter = FakeBuildAdapter(
             self.root,

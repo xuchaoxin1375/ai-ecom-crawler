@@ -1516,7 +1516,7 @@ export interface BuildStatus {
   state: string;
   outcome: string | null;
   queue_position?: number | null;
-  mode: "build" | "repair";
+  mode: "build" | "repair" | "rebuild";
   workspace: string | null;
   session_id: string | null;
   recoverable?: boolean;
@@ -3030,6 +3030,17 @@ export function rebuildBuild(
 ): Promise<BuildResponse> {
   return sendJson<BuildResponse>(
     `/api/builds/${encodeURIComponent(buildId)}/rebuild`,
+    "POST",
+    requestId ? { request_id: requestId } : {},
+  );
+}
+
+export function rewriteBuild(
+  buildId: string,
+  requestId?: string,
+): Promise<BuildResponse> {
+  return sendJson<BuildResponse>(
+    `/api/builds/${encodeURIComponent(buildId)}/rewrite`,
     "POST",
     requestId ? { request_id: requestId } : {},
   );

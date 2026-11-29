@@ -70,7 +70,11 @@ async function renderBuild(
     if (path === "/api/builds/build-1") return Response.json({ build });
     if (path === "/api/builds/build-1/messages")
       return Response.json(messagesFixture(build));
-    if (path === "/api/builds/build-1/rebuild" && init?.method === "POST") {
+    if (
+      (path === "/api/builds/build-1/rebuild" ||
+        path === "/api/builds/build-1/rewrite") &&
+      init?.method === "POST"
+    ) {
       return Response.json({
         accepted: true,
         build: {
@@ -330,6 +334,47 @@ it("rebuilds from the build detail and opens the new build", async () => {
   await waitFor(() =>
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/builds/build-1/rebuild",
+      expect.objectContaining({ method: "POST" }),
+    ),
+  );
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/builds/build-2",
+      expect.objectContaining({ signal: expect.anything() }),
+    ),
+  );
+});
+
+it("rewrites the rule from the build detail and opens the new build", async () => {
+  const build = buildFixture({
+    state: "FINISHED",
+    outcome: "failed",
+    error: "价格选择器为空",
+    rule: {
+      rule_id: "fixture-rule",
+      rule_version: "2026.11.28-1",
+      path: "rules/fixture.yaml",
+    },
+    source_rule: {
+      rule_version: "2026.11.27-1",
+      sha256: "b".repeat(64),
+    },
+  });
+  const fetchMock = await renderBuild(build, {
+    available: true,
+    reasoning_capture_enabled: false,
+    max_repair_rounds: 1,
+  });
+
+  fireEvent.click(await screen.findByRole("button", { name: "全量重写规则…" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText(/可能改变发现源和范围/)).toBeVisible();
+  expect(within(dialog).getByText(/旧规则在候选激活前继续生效/)).toBeVisible();
+  fireEvent.click(within(dialog).getByRole("button", { name: "全量重写" }));
+
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/builds/build-1/rewrite",
       expect.objectContaining({ method: "POST" }),
     ),
   );

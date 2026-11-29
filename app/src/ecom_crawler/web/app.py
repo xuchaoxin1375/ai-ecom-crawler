@@ -44,7 +44,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Valida
 
 from .. import __version__
 from ..build_models import ModelPoolError, discover_models, known_models
-from ..builds import ACTIVE_BUILD_STATES, BuildError, BuildManager
+from ..builds import ACTIVE_BUILD_STATES, MARKET_CURRENCY, BuildError, BuildManager
 from ..collection_policy import (
     COLLECTION_POLICY_SETTING,
     CollectionPolicyError,
@@ -713,7 +713,7 @@ class BatchStartRequest(BaseModel):
 
 
 class BuildStartRequest(BaseModel):
-    mode: Literal["build", "repair"] = "build"
+    mode: Literal["build", "repair", "rebuild"] = "build"
     model_ref: str | None = Field(default=None, max_length=200)
     reason: str | None = Field(default=None, max_length=2000)
     max_products: int = Field(default=6, ge=1, le=50)
@@ -736,6 +736,12 @@ class BuildStartRequest(BaseModel):
 
 class BuildRebuildRequest(BaseModel):
     request_id: str | None = Field(default=None, max_length=200)
+
+
+class BuildRewriteRequest(BaseModel):
+    request_id: str | None = Field(default=None, max_length=200)
+    market: str | None = Field(default=None, max_length=20)
+    currency: str | None = Field(default=None, max_length=10)
 
 
 class BuildModelCheckRequest(BaseModel):
@@ -9554,6 +9560,28 @@ def create_app(
                         request.feedback_id,
                         repair_build_id=record.build_id,
                     )
+            elif request.mode == "rebuild":
+                record = build_manager.rebuild(
+                    batch,
+                    site,
+                    reason=request.reason,
+                    max_products=request.max_products,
+                    max_seconds=request.max_seconds,
+                    max_total_seconds=request.max_total_seconds,
+                    max_input_tokens=request.max_input_tokens,
+                    max_output_tokens=request.max_output_tokens,
+                    proxy=request.proxy,
+                    capture_reasoning=request.capture_reasoning,
+                    repair_rounds=request.repair_rounds,
+                    archive_mode=request.archive_mode,
+                    archive_root=request.archive_root,
+                    archive_sample_limit=request.archive_sample_limit,
+                    archive_max_bytes=request.archive_max_bytes,
+                    catalog_scope=request.catalog_scope,
+                    catalog_products=request.catalog_products,
+                    request_id=request.request_id,
+                    model_ref=request.model_ref,
+                )
             else:
                 record = build_manager.start(
                     batch,
@@ -9683,6 +9711,107 @@ def create_app(
         return {
             "accepted": True,
             "build": build_manager.describe(rebuilt.build_id),
+        }
+
+    @app.post("/api/builds/{build_id}/rewrite", status_code=202)
+    def rewrite_build(
+        build_id: str, payload: BuildRewriteRequest | None = None
+    ) -> dict[str, Any]:
+        if build_manager is None:
+            raise _error(
+                "BUILD_UNAVAILABLE",
+                "build agent is not configured; start serve with --rules-dir",
+                409,
+            )
+        if builds_disabled:
+            raise _error(
+                "BUILD_UNAVAILABLE",
+                "build agent is disabled in read-only preview",
+                409,
+            )
+        record = store.get_build(build_id)
+        if record is None:
+            raise _error("NOT_FOUND", f"unknown build: {build_id}", 404)
+        request = payload or BuildRewriteRequest()
+        if request.request_id:
+            existing = store.get_build_by_request_id(request.request_id)
+            if existing is not None:
+                if (
+                    existing.batch_id != record.batch_id
+                    or existing.site_key != record.site_key
+                ):
+                    raise _error(
+                        "CONFLICT", "request_id belongs to another build", 409
+                    )
+                return {
+                    "accepted": True,
+                    "build": build_manager.describe(existing.build_id),
+                }
+        if record.state in ACTIVE_BUILD_STATES:
+            raise _error(
+                "BUILD_ACTIVE",
+                f"构建仍在进行，不能全量重写：{build_id}",
+                409,
+            )
+        batch = require_batch(record.batch_id)
+        site = store.get_batch_site(record.batch_id, record.site_key)
+        if site is None:
+            raise _error("NOT_FOUND", "批次站点不存在", 404)
+        requested_market = (request.market or "").strip().upper()
+        current_market = (batch.market or "").strip().upper()
+        if requested_market and requested_market != current_market:
+            raise _error(
+                "MARKET_CHANGE_NOT_SUPPORTED",
+                "全量重写暂不支持改变市场；请另立任务或先完成市场迁移",
+                409,
+            )
+        requested_currency = (request.currency or "").strip().upper()
+        expected_currency = MARKET_CURRENCY.get(current_market, "")
+        if requested_currency and expected_currency and requested_currency != expected_currency:
+            raise _error(
+                "CURRENCY_CHANGE_NOT_SUPPORTED",
+                "全量重写暂不支持改变币种；请另立任务或先完成市场迁移",
+                409,
+            )
+        original = dict(record.request or {})
+        archive = (
+            original.get("archive") if isinstance(original.get("archive"), dict) else {}
+        )
+        catalog = (
+            original.get("catalog") if isinstance(original.get("catalog"), dict) else {}
+        )
+        archive_mode = str(archive.get("mode") or "off").lower()
+        if archive_mode not in {"off", "sample", "full"}:
+            archive_mode = "off"
+        catalog_scope = str(catalog.get("catalog_scope") or "sample").lower()
+        if catalog_scope not in {"sample", "target", "full"}:
+            catalog_scope = "sample"
+        try:
+            rewritten = build_manager.rebuild(
+                batch,
+                site,
+                reason=f"从构建 {build_id} 全量重写",
+                max_products=original.get("max_products"),
+                max_seconds=original.get("max_seconds"),
+                max_total_seconds=original.get("max_total_seconds"),
+                max_input_tokens=original.get("max_input_tokens"),
+                max_output_tokens=original.get("max_output_tokens"),
+                proxy=record.proxy,
+                capture_reasoning=bool(original.get("capture_reasoning")),
+                repair_rounds=original.get("repair_rounds"),
+                archive_mode=archive_mode,
+                archive_root=archive.get("root"),
+                archive_sample_limit=archive.get("sample_limit"),
+                archive_max_bytes=archive.get("max_bytes"),
+                catalog_scope=catalog_scope,
+                catalog_products=catalog.get("catalog_products"),
+                request_id=request.request_id,
+            )
+        except BuildError as exc:
+            raise _error("BUILD_CONFLICT", str(exc), 409) from exc
+        return {
+            "accepted": True,
+            "build": build_manager.describe(rewritten.build_id),
         }
 
     def build_config_payload() -> dict[str, Any]:

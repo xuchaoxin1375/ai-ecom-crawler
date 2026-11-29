@@ -313,7 +313,7 @@ class BuildRecord:
     def __post_init__(self) -> None:
         if self.state not in BUILD_STATES:
             raise ValueError(f"unsupported build state: {self.state!r}")
-        if self.mode not in {"build", "repair"}:
+        if self.mode not in {"build", "repair", "rebuild"}:
             raise ValueError(f"unsupported build mode: {self.mode!r}")
 
 

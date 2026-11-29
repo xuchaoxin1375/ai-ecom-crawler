@@ -1514,6 +1514,8 @@ class BuildManager:
         catalog_products: int | None = None,
         repair: bool = False,
         repair_reason: str | None = None,
+        rebuild: bool = False,
+        rebuild_reason: str | None = None,
         feedback_id: str | None = None,
         feedback_ids: list[str] | None = None,
         request_id: str | None = None,
@@ -1525,9 +1527,9 @@ class BuildManager:
             raise BuildError("build manager is read-only")
         if site.readiness in {"invalid", "duplicate"}:
             raise BuildError("invalid or duplicate sites cannot be built")
-        if not repair and site.task_id:
+        if not repair and not rebuild and site.task_id:
             raise BuildError("site already has a task")
-        if repair:
+        if repair or rebuild:
             active_rule = self._ensure_site_rule(site)
             if active_rule is not None and not site.rule_path:
                 # Older batch sites can lose the denormalized rule fields while
@@ -1545,21 +1547,24 @@ class BuildManager:
                     rule_path=site.rule_path,
                 )
             if site.readiness != "ready" or not site.rule_path:
-                raise BuildError("only a ready site with an installed rule can be repaired")
+                raise BuildError(
+                    "only a ready site with an installed rule can be repaired or rebuilt"
+                )
             if not (self.rules_dir / site.rule_path).is_file():
                 raise BuildError(f"installed rule file not found: {site.rule_path}")
             if site.task_id:
                 current = self.store.get_task(site.task_id)
                 if current is not None and current.state in ACTIVE_TASK_STATES:
                     raise BuildError(
-                        "site has an active task; pause, cancel or wait before repairing "
-                        f"the rule: {current.task_id} ({current.state})"
+                        "site has an active task; pause, cancel or wait before "
+                        "repairing or rebuilding the rule: "
+                        f"{current.task_id} ({current.state})"
                     )
         if not self.rules_dir.is_dir():
             raise BuildError("rules directory is not configured")
         self._ensure_site_rule(site)
         source_rule_sha256 = None
-        if repair and site.rule_path:
+        if (repair or rebuild) and site.rule_path:
             source_rule_path = self.rules_dir / site.rule_path
             if source_rule_path.is_file():
                 source_rule_sha256 = hashlib.sha256(
@@ -1645,7 +1650,12 @@ class BuildManager:
             resolved_catalog_scope = str(catalog_scope or "sample").strip().lower()
             if resolved_catalog_scope not in {"sample", "target", "full"}:
                 resolved_catalog_scope = "sample"
-            if batch.collection_mode and not repair and resolved_catalog_scope == "sample":
+            if (
+                batch.collection_mode
+                and not repair
+                and not rebuild
+                and resolved_catalog_scope == "sample"
+            ):
                 resolved_catalog_scope = "batch"
             self._archive_configs[build_id] = {
                 "mode": resolved_archive_mode,
@@ -1692,6 +1702,8 @@ class BuildManager:
                 "repair_rounds": requested_repairs,
                 "capture_reasoning": bool(trace_reasoning),
                 "repair_reason": repair_reason or "",
+                "rebuild_reason": rebuild_reason or "",
+                "rewrite": bool(rebuild),
                 "previous_readiness": site.readiness,
                 "robots_note": robots_note,
                 "robots_sitemaps": robots_sitemaps,
@@ -1716,19 +1728,26 @@ class BuildManager:
                 model=selected_model,
                 proxy=resolved_proxy,
                 workspace=str(self.workspace_root / build_id),
-                mode="repair" if repair else "build",
+                mode="rebuild" if rebuild else ("repair" if repair else "build"),
                 feedback_id=feedback_id or (linked_feedback_ids[0] if linked_feedback_ids else None),
                 feedback_ids=linked_feedback_ids,
                 request_id=request_id,
                 request=request,
-                source_rule_version=site.rule_version if repair else None,
+                source_rule_version=(
+                    site.rule_version if (repair or rebuild) else None
+                ),
                 source_rule_sha256=source_rule_sha256,
             )
             try:
                 self.store.create_build(
                     record,
                     promote_trial=promote_trial,
-                    queued_site_note=f"{'规则修复' if repair else '构建'}排队中：{build_id}",
+                    queued_site_note=(
+                        "规则重写排队中："
+                        if rebuild
+                        else f"{'规则修复' if repair else '构建'}排队中："
+                    )
+                    + build_id,
                 )
             except BatchNotFoundError as exc:
                 raise BuildError(str(exc)) from exc
@@ -1783,6 +1802,53 @@ class BuildManager:
             model_ref=model_ref,
         )
 
+    def rebuild(
+        self,
+        batch: Batch,
+        site: BatchSite,
+        *,
+        reason: str | None = None,
+        max_products: int | None = None,
+        max_seconds: int | None = None,
+        max_total_seconds: int | None = None,
+        max_input_tokens: int | None = None,
+        max_output_tokens: int | None = None,
+        proxy: str | None = None,
+        capture_reasoning: bool | None = None,
+        repair_rounds: int | None = None,
+        archive_mode: str | None = None,
+        archive_root: str | Path | None = None,
+        archive_sample_limit: int | None = None,
+        archive_max_bytes: int | None = None,
+        catalog_scope: str = "sample",
+        catalog_products: int | None = None,
+        request_id: str | None = None,
+        model_ref: str | None = None,
+    ) -> BuildRecord:
+        """Rewrite an installed rule from scratch, preserving the old rule."""
+        return self.start(
+            batch,
+            site,
+            max_products=max_products,
+            max_seconds=max_seconds,
+            max_total_seconds=max_total_seconds,
+            max_input_tokens=max_input_tokens,
+            max_output_tokens=max_output_tokens,
+            proxy=proxy,
+            capture_reasoning=capture_reasoning,
+            repair_rounds=repair_rounds,
+            archive_mode=archive_mode,
+            archive_root=archive_root,
+            archive_sample_limit=archive_sample_limit,
+            archive_max_bytes=archive_max_bytes,
+            catalog_scope=catalog_scope,
+            catalog_products=catalog_products,
+            rebuild=True,
+            rebuild_reason=reason,
+            request_id=request_id,
+            model_ref=model_ref,
+        )
+
     # ----------------------------------------------------------------- queue
     def _next_queued(self) -> BuildRecord | None:
         queued = self.store.list_builds(
@@ -1810,9 +1876,10 @@ class BuildManager:
     ) -> str | None:
         if site.build_id and site.build_id != record.build_id:
             return f"站点已关联其他构建：{site.build_id}"
-        if record.mode == "repair":
+        if record.mode in {"repair", "rebuild"}:
+            action = "重写" if record.mode == "rebuild" else "修复"
             if site.readiness not in {"building", "ready"} or not site.rule_path:
-                return "站点已不再满足规则修复条件"
+                return f"站点已不再满足规则{action}条件"
             if not (self.rules_dir / site.rule_path).is_file():
                 return f"已安装规则文件不存在：{site.rule_path}"
             if record.source_rule_sha256:
@@ -1820,13 +1887,14 @@ class BuildManager:
                     (self.rules_dir / site.rule_path).read_bytes()
                 ).hexdigest()
                 if current_sha256 != record.source_rule_sha256:
-                    return "源规则文件在排队期间发生变化；请重新发起修复"
+                    return f"源规则文件在排队期间发生变化；请重新发起{action}"
             if site.task_id:
                 current = self.store.get_task(site.task_id)
                 if current is not None and current.state in ACTIVE_TASK_STATES:
                     return (
                         "site has an active task; pause, cancel or wait before "
-                        f"repairing the rule: {current.task_id} ({current.state})"
+                        f"{'rewriting' if record.mode == 'rebuild' else 'repairing'} "
+                        f"the rule: {current.task_id} ({current.state})"
                     )
         else:
             if site.readiness in {"invalid", "duplicate"}:
@@ -1943,10 +2011,23 @@ class BuildManager:
                     str(request.get("repair_reason") or ""),
                     previous_readiness=str(request.get("previous_readiness") or ""),
                 )
+            elif record.mode == "rebuild":
+                self._write_rebuild_inputs(
+                    session,
+                    batch,
+                    site,
+                    task,
+                    str(request.get("rebuild_reason") or ""),
+                    previous_readiness=str(request.get("previous_readiness") or ""),
+                )
             prompt = (
                 self._repair_run_prompt(site)
                 if record.mode == "repair"
-                else self._prompt(site)
+                else (
+                    self._rebuild_run_prompt(site)
+                    if record.mode == "rebuild"
+                    else self._prompt(site)
+                )
             )
             with self._install_lock:
                 current = self.store.get_build(build_id)
@@ -1968,7 +2049,11 @@ class BuildManager:
                     note=(
                         f"规则修复中：{build_id}"
                         if record.mode == "repair"
-                        else f"构建中：{build_id}"
+                        else (
+                            f"规则重写中：{build_id}"
+                            if record.mode == "rebuild"
+                            else f"构建中：{build_id}"
+                        )
                     ),
                 )
                 self._service_for(build_id).send_prompt(build_id, prompt)
@@ -2158,6 +2243,53 @@ class BuildManager:
         )
         (input_dir / "repair-brief.md").write_text(
             self._repair_brief(
+                batch,
+                site,
+                task,
+                reason,
+                runtime_task,
+                existing_versions=existing_versions,
+            ),
+            encoding="utf-8",
+        )
+        (session.workspace.work_dir / "AGENTS.md").write_text(
+            self._agent_rules(),
+            encoding="utf-8",
+        )
+
+    def _write_rebuild_inputs(
+        self,
+        session: BuildSession,
+        batch: Batch,
+        site: BatchSite,
+        task: BuildTask,
+        reason: str,
+        *,
+        previous_readiness: str | None = None,
+    ) -> None:
+        existing = self.rules_dir / str(site.rule_path)
+        input_dir = session.workspace.input_dir
+        shutil.copyfile(existing, input_dir / "existing-rule.yaml")
+        runtime_task = self._runtime_task_evidence(site)
+        existing_versions = self._existing_rule_versions(site.rule_id)
+        context = {
+            "mode": "rebuild",
+            "previous_readiness": previous_readiness or site.readiness,
+            "previous_rule_id": site.rule_id,
+            "previous_rule_version": site.rule_version,
+            "previous_rule_path": site.rule_path,
+            "existing_rule_versions": existing_versions,
+            "market": batch.market,
+            "language": batch.language,
+            "reason": reason,
+            "runtime_task": runtime_task,
+        }
+        (input_dir / "rebuild-context.json").write_text(
+            json.dumps(context, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        (input_dir / "rebuild-brief.md").write_text(
+            self._rebuild_brief(
                 batch,
                 site,
                 task,
@@ -2373,13 +2505,142 @@ Use these URLs only if relevant to the repair.
             "Follow the repair scope and write the outputs specified in the brief."
         )
 
+    def _rebuild_brief(
+        self,
+        batch: Batch,
+        site: BatchSite,
+        task: BuildTask,
+        reason: str,
+        runtime_task: dict[str, Any] | None = None,
+        *,
+        existing_versions: list[str] | None = None,
+    ) -> str:
+        try:
+            payload = yaml.safe_load(
+                (self.rules_dir / str(site.rule_path)).read_text(encoding="utf-8")
+            )
+        except (OSError, yaml.YAMLError):
+            payload = {}
+        evidence = payload.get("evidence") if isinstance(payload, dict) else {}
+        rule_samples = evidence.get("sample_urls") if isinstance(evidence, dict) else []
+        runtime = runtime_task or {}
+        runtime_samples = runtime.get("sample_urls") if isinstance(runtime, dict) else []
+        sample_urls = list(
+            dict.fromkeys(
+                [
+                    *(str(url) for url in (runtime_samples or [])),
+                    *(str(url) for url in (rule_samples or [])),
+                ]
+            )
+        )[:8]
+        sample_lines = "\n".join(f"- {url}" for url in sample_urls)
+        reason_text = reason.strip() or "Operator requested a full rule rewrite."
+        runtime_lines = _runtime_task_lines(runtime)
+        version_text = (
+            ", ".join(f"`{version}`" for version in existing_versions or [])
+            or "none recorded"
+        )
+        robots_note = str(task.extra.get("robots_note") or "robots.txt not probed")
+        robots_sitemaps = [
+            str(url) for url in (task.extra.get("robots_sitemaps") or [])
+        ][:20]
+        robots_lines = (
+            "\n".join(f"- {url}" for url in robots_sitemaps)
+            or "- No Sitemap lines found."
+        )
+        proxy = task.extra.get("proxy") or "direct"
+        return f"""# Rule rebuild brief: {site.site_key}
+
+You are rewriting an installed declarative rule from scratch. The previous rule
+is available at `../input/existing-rule.yaml` for reference only; there is no
+prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
+
+## Target
+
+- Site key: `{site.site_key}`
+- Entry URL: `{task.site["entry_urls"][0]}`
+- Market / locale: `{batch.market or "unknown"}` / `{batch.language or "unknown"}`
+- Egress: `{proxy}`
+- Model time budget: `{task.limits.get("max_seconds")}` seconds
+- Request budget: `{task.limits.get("max_requests")}`
+- Previous rule: `{site.rule_id or "?"}@{site.rule_version or "?"}`
+- Existing managed versions: {version_text}
+- Host validation sample: `{task.limits.get("max_products")}` products
+- Rebuild reason: {reason_text}
+
+## Current task evidence
+
+{runtime_lines}
+
+## Scope of this rebuild
+
+- Re-analyze the entry page, discovery sources, scope, field sources and
+  selectors. You may change the discovery sources and scope when the old rule
+  is structurally wrong.
+- Keep the market, locale and currency unchanged. The host rejects changes.
+- Keep the existing `rule_id`; bump `rule_version` to a new unique value that
+  is not in the existing managed versions list. The host rejects collisions.
+- Do not copy the old selectors blindly. Use the existing rule and task
+  evidence to understand what failed, then write a coherent replacement.
+- Inspect the entry page and 3–5 representative product pages. If descriptions
+  are split, use a `compose` fallback to merge the real blocks in DOM order and
+  `exclude_selectors` for promo badges. Use `parts:` for compose and `blocks:`
+  for audit; declare every merged block under
+  `extract.fields.description_html.audit.blocks`.
+- Keep specification tables in `description_html`; `options`/`attributes` are
+  only for purchasable options. Drop placeholder prompts such as `Select`,
+  `Select First:`, `Please select`, `Choose...`, `value=NULL_` and disabled or
+  hidden options; drop a group when it contains only placeholders.
+- For site-specific text cleanup, use `schema_version: "1.4"` or `"1.5"` and
+  field or fallback `transforms` (`regex_replace`, `strip_prefix/suffix`,
+  `replace_literals`, `reject_if`, `accept_if`, ...). Do not write arbitrary
+  code or apply transforms to prices or `options`.
+- For images, try `- preset: product_image` before enumerating meta, `srcset`
+  and gallery selectors. Relative image URLs are resolved by the host.
+- Validation is candidate smoke plus content audit. Cross-version regression is
+  not required for this slice because discovery and scope may change; record
+  that reason in the rule evidence. The candidate still requires operator
+  activation.
+- Write `../out/evidence/build-notes.md` with what changed and the sample URLs
+  you checked.
+
+## Known sample URLs
+
+{sample_lines or "- No sample URLs recorded in the previous run or rule."}
+
+## Output
+
+- `../out/plan/rule.yaml`
+- `../out/evidence/build-notes.md`
+- `../out/plan/change-summary.json`
+
+## Host discovery hints
+
+The host already probed `/robots.txt`; result: {robots_note}.
+
+Sitemap URLs from robots.txt:
+
+{robots_lines}
+
+Use these URLs only if relevant to the rebuild.
+"""
+
+    def _rebuild_run_prompt(self, site: BatchSite) -> str:
+        return (
+            "Read AGENTS.md, ../input/rebuild-brief.md and "
+            "../input/existing-rule.yaml, then rewrite the rule for "
+            f"{site.site_key} from scratch. Follow the rebuild scope and write "
+            "the outputs specified in the brief. The old rule stays active "
+            "until the candidate is activated."
+        )
+
     def _agent_rules(self) -> str:
         return """# Build agent operating rules
 
 Read first, in this order:
 
-1. the brief named in the prompt (`../input/build-brief.md` or
-   `../input/repair-brief.md`);
+1. the brief named in the prompt (`../input/build-brief.md`,
+   `../input/repair-brief.md` or `../input/rebuild-brief.md`);
 2. `../input/reference-rule.yaml` or `../input/existing-rule.yaml`;
 3. `../input/build-task.json` when present (machine-readable target and budget).
 
@@ -3513,7 +3774,8 @@ correct the rule; a currency or market mismatch fails host validation.
         validation_status = str(validation.get("status") or "FAILED")
         current_site_rule = self.store.get_site_rule(record.site_key)
         auto_activate = (
-            (record.mode == "build" or self.activation_mode == "legacy")
+            record.mode != "rebuild"
+            and (record.mode == "build" or self.activation_mode == "legacy")
             and validation_status == "PASSED"
             and not (
                 current_site_rule is not None
@@ -3765,6 +4027,19 @@ correct the rule; a currency or market mismatch fails host validation.
         new_rule: Any | None = None,
     ) -> dict[str, Any]:
         """Run the source rule over the candidate's fixed product page set."""
+        if record.mode == "rebuild":
+            return {
+                "executed": False,
+                "required": False,
+                "required_checked": 0,
+                "checked": 0,
+                "regressions": [],
+                "mode": "none",
+                "reason": (
+                    "rebuild may change discovery sources and scope; "
+                    "cross-version regression is not required for this slice"
+                ),
+            }
         if record.mode != "repair" and not has_parent:
             return {
                 "executed": False,
@@ -4222,17 +4497,18 @@ correct the rule; a currency or market mismatch fails host validation.
             raise BuildError("rule_id and rule_version are required")
         previous = self.store.get_batch_site(record.batch_id, record.site_key)
         existing = self.store.get_rule_version(rule_id, rule_version)
-        if record.mode == "repair" and previous is not None and previous.rule_id:
+        if record.mode in {"repair", "rebuild"} and previous is not None and previous.rule_id:
+            label = "rebuild" if record.mode == "rebuild" else "repair"
             if rule_id != previous.rule_id:
                 raise BuildError(
-                    "repair must keep the same rule_id: "
+                    f"{label} must keep the same rule_id: "
                     f"{previous.rule_id} != {rule_id}"
                 )
             if rule_version == previous.rule_version and (
                 existing is None or existing.source_build_id != record.build_id
             ):
                 raise BuildError(
-                    "repair must bump rule_version: "
+                    f"{label} must bump rule_version: "
                     f"{rule_id}@{rule_version} is already installed"
                 )
         parent_rule = self.store.get_site_rule(record.site_key)
@@ -4304,7 +4580,7 @@ correct the rule; a currency or market mismatch fails host validation.
         if package_rule.kind == "hybrid":
             target_dir = self.rules_dir / base
             if target_dir.exists():
-                if record.mode == "repair":
+                if record.mode in {"repair", "rebuild"}:
                     raise BuildError(
                         f"rule package already exists: {rule_id}@{rule_version}"
                     )
@@ -4321,7 +4597,7 @@ correct the rule; a currency or market mismatch fails host validation.
         else:
             target = self.rules_dir / f"{base}.yaml"
             if target.exists():
-                if record.mode == "repair":
+                if record.mode in {"repair", "rebuild"}:
                     raise BuildError(
                         f"rule version already exists: {rule_id}@{rule_version}"
                     )
