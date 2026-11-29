@@ -2,7 +2,7 @@
 title: 扩大试点前的恢复与容量证据
 spec_id: SPEC-P0-2
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 updated: 2026-11-29
 design_doc: ../45-批次采集与交付改进计划.md
@@ -76,6 +76,7 @@ design_doc: ../45-批次采集与交付改进计划.md
 - 干净环境：WSL2 Ubuntu、Python 3.13.16、uv 0.13.10；`uv sync --project app --extra dev --frozen` 安装 45 个包后运行同一 drill 通过。
 - 证据：仓库外 `workbench/p0-2-recovery-capacity-20261129/README.md`。
 - 边界：本地夹具与静态引擎；未测真实站点、真实模型、真实浏览器并发、多 worker 合计限速和批次 ZIP；AC-06 待授权。
+- 验收：2026-11-29 项目方验收本地范围，状态 `verified`；AC-06 保留为 `NOT_RUN` 的后续项，需站点和预算授权。
 
 ## 停止条件
 
@@ -88,4 +89,5 @@ design_doc: ../45-批次采集与交付改进计划.md
 ## 变更记录
 
 - 2026-11-29：创建。用户选择 P0-2，先做本地备份恢复、双槽夹具和干净环境；真实站点复测待授权。
-- 2026-11-29：本地备份恢复、缺失处理、双槽容量、取消隔离和 WSL 干净环境完成；状态转 `implemented`，待项目方验收。
+- 2026-11-29：本地备份恢复、缺失处理、双槽容量、取消隔离和 WSL 干净环境完成；状态转 `implemented`。
+- 2026-11-29：项目方验收本地范围，状态转 `verified`；AC-06 真实站点容量作为后续项。
