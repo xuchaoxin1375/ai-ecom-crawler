@@ -2,10 +2,24 @@ name: app
 
 on:
   push:
+    paths:
+      - "app/**"
+      - "docs/schema/**"
+      - "experiments/**"
+      - ".github/workflows/app.yml"
   pull_request:
+    paths:
+      - "app/**"
+      - "docs/schema/**"
+      - "experiments/**"
+      - ".github/workflows/app.yml"
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   backend:
@@ -32,14 +46,14 @@ jobs:
       - name: Sync backend dependencies
         run: python -m uv sync --project app --extra dev --frozen
 
+      - name: Run Ruff (fast gate)
+        run: python -m uv run --project app --extra dev --frozen --no-sync ruff check --output-format=github app
+
       - name: Install Chromium
         run: python -m uv run --project app --extra dev --frozen --no-sync python -m patchright install --with-deps chromium
 
       - name: Run backend tests
         run: python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py all -q
-
-      - name: Run Ruff
-        run: python -m uv run --project app --extra dev --frozen --no-sync ruff check app
 
   frontend:
     runs-on: ubuntu-latest

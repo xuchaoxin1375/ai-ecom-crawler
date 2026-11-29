@@ -2,10 +2,22 @@ name: docs
 
 on:
   push:
+    paths:
+      - "docs/**"
+      - "scripts/**"
+      - ".github/workflows/docs.yml"
   pull_request:
+    paths:
+      - "docs/**"
+      - "scripts/**"
+      - ".github/workflows/docs.yml"
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   docs:

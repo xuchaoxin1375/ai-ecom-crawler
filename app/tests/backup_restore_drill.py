@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """backup_restore_drill.py - 备份恢复手动演练。
 
 流程：
