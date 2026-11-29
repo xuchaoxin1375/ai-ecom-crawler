@@ -2,6 +2,7 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
@@ -29,13 +30,16 @@ import {
   X,
 } from "lucide-react";
 import {
+  ApiError,
   archiveTask,
   cancelTask,
   getBatch,
+  getBuilds,
   getTask,
   pauseTask,
   restoreTask,
   resumeTask,
+  rewriteBuild,
   startWorkbenchTask,
   taskExportUrl,
   type TaskSummary,
@@ -72,6 +76,11 @@ import { TaskRequestLogSection } from "./TaskRequestLogSection";
 import { taskRuleIsStale, taskTypeLabel } from "./task";
 import { useTaskStream } from "./useTaskStream";
 import { TaskNextActions } from "./TaskNextActions";
+import {
+  isTerminalTaskState,
+  StopRewriteTimeoutError,
+  waitForTaskTerminal,
+} from "./stopRewrite";
 
 const RunAnalysisPanel = lazy(() =>
   import("./analysis/RunAnalysisPanel").then((module) => ({
@@ -178,6 +187,31 @@ function newStartRequestId(): string {
   return `task-new-run-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
+const STOP_REWRITE_TASK_STATES = new Set([
+  "QUEUED",
+  "RUNNING",
+  "PAUSING",
+  "PAUSED",
+  "CANCELLING",
+]);
+
+const ACTIVE_BUILD_STATES = new Set([
+  "QUEUED",
+  "CREATED",
+  "RUNNING",
+  "PAUSING",
+  "PAUSED",
+  "CANCELLING",
+  "VALIDATING",
+]);
+
+function newStopRewriteRequestId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return `task-stop-rewrite-${crypto.randomUUID()}`;
+  }
+  return `task-stop-rewrite-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
 export function TaskDetailPage() {
   const { taskId = "" } = useParams<{ taskId: string }>();
   const location = useLocation();
@@ -193,8 +227,14 @@ export function TaskDetailPage() {
 
   const [busy, setBusy] = useState("");
   const [cleanupOpen, setCleanupOpen] = useState(false);
-  const [dialog, setDialog] = useState<"" | "cancel" | "new-run">("");
+  const [dialog, setDialog] = useState<"" | "cancel" | "new-run" | "stop-rewrite">("");
   const [confirmError, setConfirmError] = useState("");
+  const [stopRewriteStep, setStopRewriteStep] = useState<
+    "idle" | "cancelling" | "rewriting"
+  >("idle");
+  const [stopRewriteError, setStopRewriteError] = useState("");
+  const [stopRewriteRequestId, setStopRewriteRequestId] = useState("");
+  const stopRewriteToken = useRef(0);
   const [notice, setNotice] = useState<{
     tone: "success" | "warning";
     text: string;
@@ -237,6 +277,12 @@ export function TaskDetailPage() {
   }, [queryClient, stream.ended, taskId]);
 
   useEffect(() => {
+    return () => {
+      stopRewriteToken.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
     const raw = searchParams.get("view");
     if (!raw || TASK_VIEWS.includes(raw as TaskView)) return;
     const params = new URLSearchParams(searchParams);
@@ -264,6 +310,36 @@ export function TaskDetailPage() {
     task?.stop_detail_code === "language_mismatch" ? "" : task?.stop_detail;
   const activeVersion = task?.rule?.active_version ?? siteRule?.rule_version;
   const exportTaskId = site?.export_task_id ?? null;
+  const canStopRewrite = Boolean(task && STOP_REWRITE_TASK_STATES.has(task.state));
+  const buildsQuery = useQuery({
+    queryKey: ["builds", "site", task?.site_key],
+    queryFn: ({ signal }) =>
+      getBuilds({ siteKey: task?.site_key ?? "", limit: 20 }, signal),
+    enabled: Boolean(task?.site_key) && canStopRewrite,
+    staleTime: 10_000,
+  });
+  const siteBuilds = buildsQuery.data?.builds ?? [];
+  const activeSiteBuild = siteBuilds.find((build) =>
+    ACTIVE_BUILD_STATES.has(build.state),
+  );
+  const finishedSiteBuilds = siteBuilds.filter((build) => build.state === "FINISHED");
+  const rewriteSourceBuild =
+    finishedSiteBuilds.find(
+      (build) => Boolean(activeVersion) && build.rule?.rule_version === activeVersion,
+    ) ??
+    finishedSiteBuilds[0] ??
+    null;
+  const stopRewriteBlockedReason = !task?.site_key
+    ? "缺少站点"
+    : buildsQuery.isPending
+      ? "读取构建…"
+      : buildsQuery.isError
+        ? "构建读取失败"
+        : activeSiteBuild
+          ? "站点构建中"
+          : !rewriteSourceBuild
+            ? "无已结束构建"
+            : null;
   const currentDelivery = Boolean(
     task && exportTaskId && exportTaskId === task.task_id,
   );
@@ -398,6 +474,72 @@ export function TaskDetailPage() {
       setConfirmError(exc instanceof Error ? exc.message : String(exc));
     } finally {
       setBusy("");
+    }
+  }
+
+  function openStopRewrite() {
+    if (!task || stopRewriteBlockedReason || !rewriteSourceBuild) return;
+    setStopRewriteRequestId(newStopRewriteRequestId());
+    setStopRewriteError("");
+    setStopRewriteStep("idle");
+    setDialog("stop-rewrite");
+    void buildsQuery.refetch();
+  }
+
+  async function runStopRewrite() {
+    if (!task || !rewriteSourceBuild) return;
+    const requestId = stopRewriteRequestId;
+    const token = ++stopRewriteToken.current;
+    setStopRewriteError("");
+    setStopRewriteStep("cancelling");
+    try {
+      let current = task;
+      if (task.state !== "CANCELLING") {
+        try {
+          current = await cancelTask(task.task_id);
+        } catch (exc) {
+          if (exc instanceof ApiError && exc.status === 409) {
+            current = await getTask(task.task_id);
+            if (!isTerminalTaskState(current.state)) throw exc;
+          } else {
+            throw exc;
+          }
+        }
+        if (token !== stopRewriteToken.current) return;
+        applyTask(current);
+      }
+      if (!isTerminalTaskState(current.state)) {
+        const final = await waitForTaskTerminal({
+          getTask: () => getTask(task.task_id),
+        });
+        if (token !== stopRewriteToken.current) return;
+        applyTask(final);
+      }
+      if (token !== stopRewriteToken.current) return;
+      setStopRewriteStep("rewriting");
+      const response = await rewriteBuild(rewriteSourceBuild.build_id, requestId);
+      if (token !== stopRewriteToken.current) return;
+      setDialog("");
+      void queryClient.invalidateQueries({ queryKey: ["builds"] });
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["workbench"] });
+      if (task.batch_id) {
+        void queryClient.invalidateQueries({
+          queryKey: ["batch", task.batch_id],
+        });
+      }
+      navigate(`/builds/${encodeURIComponent(response.build.build_id)}`);
+    } catch (exc) {
+      if (token !== stopRewriteToken.current) return;
+      setStopRewriteError(
+        exc instanceof StopRewriteTimeoutError
+          ? `${exc.message}；请稍后在构建记录中手动重写。`
+          : exc instanceof Error
+            ? exc.message
+            : String(exc),
+      );
+    } finally {
+      if (token === stopRewriteToken.current) setStopRewriteStep("idle");
     }
   }
 
@@ -547,6 +689,19 @@ export function TaskDetailPage() {
       onSelect: () => void control("pause"),
     });
   }
+  if (canStopRewrite) {
+    controlActions.push({
+      key: "stop-rewrite",
+      label: "停止并重写规则…",
+      icon: <RefreshCw size={14} />,
+      disabled:
+        Boolean(stopRewriteBlockedReason) ||
+        Boolean(busy) ||
+        stopRewriteStep !== "idle",
+      hint: stopRewriteBlockedReason ?? "先取消运行，再全量重写",
+      onSelect: () => openStopRewrite(),
+    });
+  }
   if (active && primary?.kind !== "cancel") {
     controlActions.push({
       key: "cancel",
@@ -593,6 +748,24 @@ export function TaskDetailPage() {
     requests: "",
     detail: "",
   };
+
+  const stopRewriteSourceLabel = rewriteSourceBuild
+    ? `${rewriteSourceBuild.build_id} · ${rewriteSourceBuild.rule?.rule_version ?? "版本未知"}`
+    : "未选择";
+  const stopRewriteDescription =
+    stopRewriteStep === "cancelling"
+      ? `正在停止运行 ${task.task_id}；取消请求已受理后会保留已产生的部分结果，等运行结束后再创建重写构建。`
+      : stopRewriteStep === "rewriting"
+        ? "运行已停止，正在创建重写构建；完成后会打开新构建详情。"
+        : task.state === "CANCELLING"
+          ? `运行 ${task.task_id} 已在停止中；会等运行结束后，以站点生效规则 ${activeVersion ?? "（未知版本）"} 为基线新建一次全量重写构建。已产生的部分结果保留；旧运行、旧规则和旧构建不会被删除。`
+          : `会先取消运行 ${task.task_id}，再以站点生效规则 ${activeVersion ?? "（未知版本）"} 为基线新建一次全量重写构建。取消是终态，已产生的部分结果保留；旧运行、旧规则和旧构建不会被删除。`;
+  const stopRewriteConsequence =
+    stopRewriteStep === "cancelling"
+      ? "正在等待取消完成… 运行结束后才会创建重写构建。"
+      : stopRewriteStep === "rewriting"
+        ? "正在创建重写构建… 不会自动激活候选，也不会自动创建新运行。"
+        : `源构建：${stopRewriteSourceLabel}。重写会重新分析站点入口，可能改变发现源和范围；市场和币种保持不变。会产生模型调用和费用；新候选仍需验证和激活，不会自动开始采集。`;
 
   const qualityContent = (
     <>
@@ -1151,6 +1324,25 @@ export function TaskDetailPage() {
           if (!next && busy !== "new-run") setDialog("");
         }}
         onConfirm={() => void startNewRun()}
+      />
+
+      <ConfirmBatchActionDialog
+        open={dialog === "stop-rewrite"}
+        title="停止运行并重写规则？"
+        description={stopRewriteDescription}
+        consequence={stopRewriteConsequence}
+        confirmLabel="停止并重写"
+        tone="warning"
+        busy={stopRewriteStep !== "idle"}
+        error={stopRewriteError}
+        onOpenChange={(next) => {
+          if (!next && stopRewriteStep === "idle") {
+            stopRewriteToken.current += 1;
+            setStopRewriteError("");
+            setDialog("");
+          }
+        }}
+        onConfirm={() => void runStopRewrite()}
       />
 
       <ConfirmBatchActionDialog

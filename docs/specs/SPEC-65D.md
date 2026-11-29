@@ -2,7 +2,7 @@
 title: 停止并重写单流程
 spec_id: SPEC-65D
 document_type: spec
-status: draft
+status: verified
 owner: OpenCode
 updated: 2026-11-29
 design_doc: ../65-采集中规则失效与重写链路设计.md
@@ -114,10 +114,10 @@ sequenceDiagram
 
 | 任务 | 负责人 | 允许修改 | 只读／禁止 | 依赖 | 完成判据 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| T-01 设计确认 | OpenCode | 本 spec 和 `docs/65` | 生产代码 | — | 推荐默认和取舍获确认 | 文档审阅 | 本页 | PLANNED |
-| T-02 运行详情入口与编排 | OpenCode | `app/frontend/src/features/tasks/TaskDetailPage.tsx`、`TaskDetailPage.test.tsx`、`app/frontend/src/lib/api.ts` | 后端状态机、构建队列、其它页面 | T-01 | 入口、确认框、取消等待、重写和错误边界通过 | 前端 lint／typecheck／test／format／build | 待补 | PLANNED |
-| T-03 文档同步 | OpenCode | `docs/65`、`docs/55`、`docs/specs/README.md`、`docs/15-交接.md` | 其他设计正文 | T-02 | 两段式现状、单流程边界和未实现项一致 | 文档链接与导出 | 待补 | PLANNED |
-| T-04 真实入口走查 | OpenCode | 仅证据目录 | 真实运行取消、真实模型 | T-02 | 8765 入口和确认框可见；不点击确认 | 浏览器走查 | 待补 | PLANNED |
+| T-01 设计确认 | OpenCode | 本 spec 和 `docs/65` | 生产代码 | — | 推荐默认和取舍获确认 | 文档审阅 | 本页 | IMPLEMENTED |
+| T-02 运行详情入口与编排 | OpenCode | `app/frontend/src/features/tasks/TaskDetailPage.tsx`、`TaskDetailPage.test.tsx`、`stopRewrite.ts`、`stopRewrite.test.ts`、`app/frontend/src/lib/api.ts` | 后端状态机、构建队列、其它页面 | T-01 | 入口、确认框、取消等待、重写和错误边界通过 | 前端 lint／typecheck／test／format／build | `workbench/spec-65d-stop-rewrite-20261129/` | IMPLEMENTED |
+| T-03 文档同步 | OpenCode | `docs/65`、`docs/55`、`docs/34`、`docs/specs/README.md`、`docs/15-交接.md` | 其他设计正文 | T-02 | 两段式现状、单流程边界和未实现项一致 | 文档链接与导出 | 同上 | IMPLEMENTED |
+| T-04 真实入口走查 | OpenCode | 仅证据目录 | 真实运行取消、真实模型 | T-02 | 8765 入口和确认框可见；不点击确认 | 浏览器走查 | `T-04-dialog.png`、`T-04-report.md` | IMPLEMENTED |
 
 ## 共享文件
 
@@ -127,20 +127,34 @@ sequenceDiagram
 
 | AC | 正确结果依据 | 实现位置 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| AC-01 | 活跃运行入口和阻塞原因 | `TaskDetailPage.tsx` | 组件测试 + 8765 | 待补 | PENDING |
-| AC-02 | 确认框风险文案 | `TaskDetailPage.tsx` | 组件测试 | 待补 | PENDING |
-| AC-03 | 取消先于重写 | `TaskDetailPage.tsx` | 请求顺序回归 | 待补 | PENDING |
-| AC-04 | 失败和超时边界 | `TaskDetailPage.tsx` | 失败分支测试 | 待补 | PENDING |
-| AC-05 | 幂等与不自动执行 | `TaskDetailPage.tsx`、`api.ts` | 重试和状态断言 | 待补 | PENDING |
-| AC-06 | 仓库质量门禁 | 全部改动 | 测试、lint、typecheck、format、build、文档检查 | 待补 | PENDING |
+| AC-01 | 活跃运行入口和阻塞原因 | `TaskDetailPage.tsx` | 组件测试 + 8765 | 入口和确认框截图；有构建/无构建/构建中测试 | PASS |
+| AC-02 | 确认框风险文案 | `TaskDetailPage.tsx` | 组件测试 | `stops the run and starts a rewrite` | PASS |
+| AC-03 | 取消先于重写 | `TaskDetailPage.tsx` | 请求顺序回归 | 同一测试断言 `["cancel","rewrite"]` | PASS |
+| AC-04 | 失败和超时边界 | `stopRewrite.ts`、`TaskDetailPage.tsx` | 失败分支测试 | `stopRewrite.test.ts` 超时；重写失败保留对话框 | PASS |
+| AC-05 | 幂等与不自动执行 | `TaskDetailPage.tsx`、`api.ts` | 重试和状态断言 | 同一 `request_id`；未自动激活或新建运行 | PASS |
+| AC-06 | 仓库质量门禁 | 全部改动 | 测试、lint、typecheck、format、build、文档检查 | 前端 303 项、lint／typecheck／format／build、文档检查；8765 走查 | PASS |
 
-## 待确认决策
+## 实现与验证
 
-- 第一切片采用前端编排还是后端持久化任务；建议前端编排，先验证交互和边界，页面关闭不续跑写入文档。
-- 入口是否只放在运行详情；建议是，工作台任务菜单留到有实际重复需求时再加。
-- 确认后运行自然结束时是否继续重写；建议继续，取消和自然结束都保留部分结果。
-- 没有已结束构建时是否禁用；建议禁用，并提示先完成一次构建，不在本流程里创建首次构建。
-- 等待取消的超时是否取 60 秒；建议 60 秒，超时后提示到构建详情手动重写。
+2026-11-29 用户确认推荐默认后完成：
+
+- 运行详情“更多”菜单新增“停止并重写规则…”，当前任务状态为 `QUEUED`、`RUNNING`、`PAUSING`、`PAUSED` 或 `CANCELLING` 时显示。
+- 页面读取站点最近构建，区分活跃构建、无已结束构建和可用源构建；优先选择规则版本与站点生效版本一致的已结束构建。
+- 确认框显示运行、规则版本、源构建、取消终态、部分结果保留、市场和币种不变、模型费用、人工激活和不自动创建新运行。
+- 确认后按“取消 → 轮询到 `CANCELLED`／`FINISHED` → 重写”执行；取消竞态按 `409` 回读任务；超时 60 秒后停止并提示手动重写。
+- 重试复用同一 `request_id`；失败时保留对话框和错误，不自动改用其它构建。
+- `stopRewrite.ts` 提供可注入时钟和 sleep 的等待函数；`TaskDetailPage.test.tsx` 覆盖有构建、无构建、构建中、取消后重写和导航；`stopRewrite.test.ts` 覆盖立即终态、轮询和超时。
+- 前端 303 项、lint、typecheck、format、build 通过；未修改后端，未调用模型。
+- 8765 使用真实活跃运行 `web-b3817b78a895`（`bubutissus.fr`，规则 `2026.11.27-1`）打开入口和确认框；未点击确认、未取消运行、未创建构建。证据在仓库外 `workbench/spec-65d-stop-rewrite-20261129/`。
+- 2026-11-29 用户验收通过，spec 状态改为 `verified`。
+
+## 已确认决策
+
+- 第一切片采用前端编排现有接口，不做后端持久化任务；页面关闭后不保证继续发起重写。
+- 入口只在运行详情，工作台任务菜单留到有实际重复需求时再加。
+- 确认后运行自然结束仍继续重写；取消和自然结束都保留部分结果。
+- 没有已结束构建时禁用入口，并提示先完成一次构建。
+- 等待取消上限 60 秒，超时后提示到构建详情手动重写。
 
 ## 停止条件
 
@@ -153,3 +167,5 @@ sequenceDiagram
 ## 变更记录
 
 - 2026-11-29：创建草案。按设计页顺序，把“停止并重写”作为 `SPEC-65C` 之后的下一候选切片；第一切片建议前端编排现有取消与重写接口，待确认后实现。
+- 2026-11-29：用户确认推荐默认；完成前端入口、构建来源选择、取消轮询、重写、失败边界、测试和 8765 走查。spec 改为 `implemented`，待用户验收。
+- 2026-11-29：用户验收通过，spec 改为 `verified`；证据在仓库外 `workbench/spec-65d-stop-rewrite-20261129/`。

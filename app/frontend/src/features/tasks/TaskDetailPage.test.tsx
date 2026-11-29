@@ -1,6 +1,12 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Route } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { TaskAnalysis, TaskRequestPage, TaskSummary } from "../../lib/api";
+import type {
+  BuildStatus,
+  TaskAnalysis,
+  TaskRequestPage,
+  TaskSummary,
+} from "../../lib/api";
 import { renderPage, type RenderEntry } from "../../test/renderPage";
 import { TaskDetailPage } from "./TaskDetailPage";
 
@@ -24,15 +30,58 @@ const task: TaskSummary = {
   finished_at: null,
 };
 
+const finishedBuild = {
+  build_id: "build-1",
+  batch_id: "b-1",
+  site_key: "fixture.test",
+  state: "FINISHED",
+  outcome: "succeeded",
+  mode: "repair",
+  rule: {
+    rule_id: "fixture-rule",
+    rule_version: "1",
+    path: "rules/fixture.yaml",
+  },
+} as unknown as BuildStatus;
+
+const activeBuild = {
+  ...finishedBuild,
+  build_id: "build-active",
+  state: "RUNNING",
+  outcome: null,
+} as BuildStatus;
+
+interface TaskPageOptions {
+  builds?: BuildStatus[];
+  cancel?: () => Response;
+  rewrite?: () => Response;
+  buildRoute?: boolean;
+}
+
 function openTaskPage(
   initial: TaskSummary = task,
   entry: RenderEntry = "/tasks/web-1",
   batch: unknown = null,
   analysis: TaskAnalysis = analysisFixture,
+  options: TaskPageOptions = {},
 ) {
-  const getTask = vi.fn(() => initial);
-  const cancelTask = vi.fn(() =>
-    Response.json({ error: { message: "服务暂不可用，请重试" } }, { status: 503 }),
+  let currentTask = initial;
+  const getTask = vi.fn(() => currentTask);
+  const setTask = (next: TaskSummary) => {
+    currentTask = next;
+  };
+  const cancelTask = vi.fn(async () =>
+    options.cancel
+      ? options.cancel()
+      : Response.json({ error: { message: "服务暂不可用，请重试" } }, { status: 503 }),
+  );
+  const rewriteBuild = vi.fn(async () =>
+    options.rewrite
+      ? options.rewrite()
+      : Response.json({
+          accepted: true,
+          build: { ...finishedBuild, build_id: "build-2", state: "QUEUED" },
+        }),
   );
   const startNewRun = vi.fn(() =>
     Response.json({
@@ -53,47 +102,66 @@ function openTaskPage(
     }
   }
   vi.stubGlobal("EventSource", FakeEventSource);
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, init?: RequestInit) => {
-      const path = url.split("?")[0];
-      if (path === "/api/tasks/web-1" && (!init?.method || init.method === "GET")) {
-        return Response.json(getTask());
-      }
-      if (path === "/api/workbench/tasks/node-1/start" && init?.method === "POST")
-        return startNewRun();
-      if (path.startsWith("/api/tasks/web-2")) {
-        if (path === "/api/tasks/web-2/items")
-          return Response.json({ items: [], total: 0 });
-        if (path === "/api/tasks/web-2/analysis")
-          return Response.json({ ...analysis, task_id: "web-2" });
-        if (path === "/api/tasks/web-2/csv")
-          return Response.json({ columns: [], rows: [], total: 0 });
-        if (path === "/api/tasks/web-2/feedback")
-          return Response.json({ items: [], total: 0 });
-        return Response.json({ ...initial, task_id: "web-2", state: "QUEUED" });
-      }
-      if (path === "/api/tasks/web-1/cancel" && init?.method === "POST")
-        return cancelTask();
-      if (path === "/api/tasks/web-1/items" || path === "/api/tasks/web-1/feedback") {
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if (path === "/api/tasks/web-1" && (!init?.method || init.method === "GET")) {
+      return Response.json(getTask());
+    }
+    if (path === "/api/workbench/tasks/node-1/start" && init?.method === "POST")
+      return startNewRun();
+    if (path.startsWith("/api/tasks/web-2")) {
+      if (path === "/api/tasks/web-2/items")
         return Response.json({ items: [], total: 0 });
-      }
-      if (path === "/api/tasks/web-1/requests") {
-        return Response.json(requestsFixture);
-      }
-      if (path === "/api/tasks/web-1/analysis") {
-        return Response.json(analysis);
-      }
-      if (path === "/api/batches/b-1" && batch) {
-        return Response.json(batch);
-      }
-      if (path === "/api/tasks/web-1/csv")
+      if (path === "/api/tasks/web-2/analysis")
+        return Response.json({ ...analysis, task_id: "web-2" });
+      if (path === "/api/tasks/web-2/csv")
         return Response.json({ columns: [], rows: [], total: 0 });
-      throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
-    }),
+      if (path === "/api/tasks/web-2/feedback")
+        return Response.json({ items: [], total: 0 });
+      return Response.json({ ...initial, task_id: "web-2", state: "QUEUED" });
+    }
+    if (path === "/api/tasks/web-1/cancel" && init?.method === "POST")
+      return cancelTask();
+    if (path === "/api/builds") {
+      return Response.json({ builds: options.builds ?? [] });
+    }
+    if (path === "/api/builds/build-1/rewrite" && init?.method === "POST")
+      return rewriteBuild();
+    if (path === "/api/tasks/web-1/items" || path === "/api/tasks/web-1/feedback") {
+      return Response.json({ items: [], total: 0 });
+    }
+    if (path === "/api/tasks/web-1/requests") {
+      return Response.json(requestsFixture);
+    }
+    if (path === "/api/tasks/web-1/analysis") {
+      return Response.json(analysis);
+    }
+    if (path === "/api/batches/b-1" && batch) {
+      return Response.json(batch);
+    }
+    if (path === "/api/tasks/web-1/csv")
+      return Response.json({ columns: [], rows: [], total: 0 });
+    throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const { unmount } = renderPage(
+    "/tasks/:taskId",
+    entry,
+    <TaskDetailPage />,
+    options.buildRoute ? (
+      <Route path="/builds/:buildId" element={<div>构建详情</div>} />
+    ) : undefined,
   );
-  const { unmount } = renderPage("/tasks/:taskId", entry, <TaskDetailPage />);
-  return { getTask, cancelTask, startNewRun, sources, unmount };
+  return {
+    getTask,
+    setTask,
+    cancelTask,
+    rewriteBuild,
+    fetchMock,
+    startNewRun,
+    sources,
+    unmount,
+  };
 }
 
 function productCount() {
@@ -336,6 +404,96 @@ describe("task detail recovery", () => {
     fireEvent.click(dialog.getByRole("button", { name: "确认取消运行" }));
     expect(await dialog.findByText("服务暂不可用，请重试")).toBeVisible();
     expect(cancelTask).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops the run and starts a rewrite", async () => {
+    const events: string[] = [];
+    const { cancelTask, fetchMock, rewriteBuild, setTask, unmount } = openTaskPage(
+      task,
+      "/tasks/web-1",
+      null,
+      analysisFixture,
+      {
+        builds: [finishedBuild],
+        buildRoute: true,
+        cancel: () => {
+          events.push("cancel");
+          return Response.json({ accepted: true, state: "CANCELLED" });
+        },
+        rewrite: () => {
+          events.push("rewrite");
+          return Response.json({
+            accepted: true,
+            build: {
+              ...finishedBuild,
+              build_id: "build-2",
+              state: "QUEUED",
+            },
+          });
+        },
+      },
+    );
+    try {
+      const more = await screen.findByRole("button", { name: "更多运行操作" });
+      fireEvent.pointerDown(more, { button: 0 });
+      const item = await screen.findByRole("menuitem", {
+        name: /停止并重写规则/,
+      });
+      await waitFor(() => expect(item).not.toHaveAttribute("data-disabled"));
+      fireEvent.click(item);
+
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText(/取消是终态/)).toBeVisible();
+      expect(dialog).toHaveTextContent("市场和币种保持不变");
+      setTask({ ...task, state: "CANCELLED" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "停止并重写" }));
+
+      await waitFor(() => expect(rewriteBuild).toHaveBeenCalledTimes(1));
+      expect(events).toEqual(["cancel", "rewrite"]);
+      expect(cancelTask).toHaveBeenCalledTimes(1);
+      const rewriteCall = fetchMock.mock.calls.find(
+        ([url]) => url === "/api/builds/build-1/rewrite",
+      );
+      expect(rewriteCall).toBeDefined();
+      expect(String(rewriteCall?.[1]?.body)).toContain("task-stop-rewrite-");
+      expect(await screen.findByText("构建详情")).toBeVisible();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("disables stop-and-rewrite without a finished build", async () => {
+    const { unmount } = openTaskPage(task, "/tasks/web-1", null, analysisFixture, {
+      builds: [],
+    });
+    try {
+      const more = await screen.findByRole("button", { name: "更多运行操作" });
+      fireEvent.pointerDown(more, { button: 0 });
+      const item = await screen.findByRole("menuitem", {
+        name: /停止并重写规则/,
+      });
+      await waitFor(() => expect(item).toHaveTextContent("无已结束构建"));
+      expect(item).toHaveAttribute("data-disabled");
+    } finally {
+      unmount();
+    }
+  });
+
+  it("disables stop-and-rewrite while the site build is active", async () => {
+    const { unmount } = openTaskPage(task, "/tasks/web-1", null, analysisFixture, {
+      builds: [activeBuild, finishedBuild],
+    });
+    try {
+      const more = await screen.findByRole("button", { name: "更多运行操作" });
+      fireEvent.pointerDown(more, { button: 0 });
+      const item = await screen.findByRole("menuitem", {
+        name: /停止并重写规则/,
+      });
+      await waitFor(() => expect(item).toHaveTextContent("站点构建中"));
+      expect(item).toHaveAttribute("data-disabled");
+    } finally {
+      unmount();
+    }
   });
 
   it("switches task views from the tab bar with data as the default", async () => {
