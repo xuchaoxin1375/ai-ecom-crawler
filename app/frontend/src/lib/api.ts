@@ -1527,6 +1527,7 @@ export interface BuildStatus {
   rule: RuleRef | null;
   feedback_id?: string | null;
   feedback_ids?: string[];
+  parent_build_id?: string | null;
   feedbacks?: Array<{
     feedback_id: string;
     task_id: string;
@@ -3041,6 +3042,17 @@ export function rewriteBuild(
 ): Promise<BuildResponse> {
   return sendJson<BuildResponse>(
     `/api/builds/${encodeURIComponent(buildId)}/rewrite`,
+    "POST",
+    requestId ? { request_id: requestId } : {},
+  );
+}
+
+export function repairCandidateBuild(
+  buildId: string,
+  requestId?: string,
+): Promise<BuildResponse> {
+  return sendJson<BuildResponse>(
+    `/api/builds/${encodeURIComponent(buildId)}/repair-candidate`,
     "POST",
     requestId ? { request_id: requestId } : {},
   );

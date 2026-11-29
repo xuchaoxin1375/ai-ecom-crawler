@@ -1516,6 +1516,8 @@ class BuildManager:
         repair_reason: str | None = None,
         rebuild: bool = False,
         rebuild_reason: str | None = None,
+        base_rule: RuleVersion | None = None,
+        parent_build_id: str | None = None,
         feedback_id: str | None = None,
         feedback_ids: list[str] | None = None,
         request_id: str | None = None,
@@ -1563,14 +1565,66 @@ class BuildManager:
         if not self.rules_dir.is_dir():
             raise BuildError("rules directory is not configured")
         self._ensure_site_rule(site)
+        source_site = site
         source_rule_sha256 = None
-        if (repair or rebuild) and site.rule_path:
+        base_rule_version: str | None = None
+        base_rule_path: str | None = None
+        base_rule_sha256: str | None = None
+        regression_rule_version: str | None = None
+        regression_rule_path: str | None = None
+        regression_rule_sha256: str | None = None
+        if base_rule is not None:
+            if not repair:
+                raise BuildError("candidate continuation requires repair mode")
+            active_rule = self.store.get_site_rule(site.site_key)
+            if active_rule is None:
+                raise BuildError("candidate continuation requires an active rule")
+            expected_rule_id = site.rule_id or active_rule.rule_id
+            if not expected_rule_id or base_rule.rule_id != expected_rule_id:
+                raise BuildError(
+                    "candidate continuation must keep the site rule_id: "
+                    f"{expected_rule_id or '?'} != {base_rule.rule_id}"
+                )
+            base_path = self.rules_dir / base_rule.path
+            if not base_path.is_file():
+                raise BuildError(f"candidate rule file not found: {base_rule.path}")
+            base_digest = hashlib.sha256(base_path.read_bytes()).hexdigest()
+            if base_rule.sha256 and base_digest != base_rule.sha256:
+                raise BuildError(
+                    "candidate rule hash does not match the rule ledger: "
+                    f"{base_rule.rule_id}@{base_rule.rule_version}"
+                )
+            regression_path = self.rules_dir / active_rule.path
+            if not regression_path.is_file():
+                raise BuildError(
+                    f"regression rule file not found: {active_rule.path}"
+                )
+            regression_digest = hashlib.sha256(
+                regression_path.read_bytes()
+            ).hexdigest()
+            if active_rule.sha256 and regression_digest != active_rule.sha256:
+                raise BuildError(
+                    "regression rule hash does not match the rule ledger: "
+                    f"{active_rule.rule_id}@{active_rule.rule_version}"
+                )
+            source_site = copy.copy(site)
+            source_site.rule_id = base_rule.rule_id
+            source_site.rule_version = base_rule.rule_version
+            source_site.rule_path = base_rule.path
+            source_rule_sha256 = base_digest
+            base_rule_version = base_rule.rule_version
+            base_rule_path = base_rule.path
+            base_rule_sha256 = base_digest
+            regression_rule_version = active_rule.rule_version
+            regression_rule_path = active_rule.path
+            regression_rule_sha256 = regression_digest
+        elif (repair or rebuild) and site.rule_path:
             source_rule_path = self.rules_dir / site.rule_path
             if source_rule_path.is_file():
                 source_rule_sha256 = hashlib.sha256(
                     source_rule_path.read_bytes()
                 ).hexdigest()
-        entry_url = _entry_url(site)
+        entry_url = _entry_url(source_site)
         product_budget = max(1, int(max_products or self.max_products))
         # Per-build budgets must be honored exactly; the web API already
         # enforces its own minimum, while tests and internal callers may need
@@ -1704,6 +1758,14 @@ class BuildManager:
                 "repair_reason": repair_reason or "",
                 "rebuild_reason": rebuild_reason or "",
                 "rewrite": bool(rebuild),
+                "base_rule_id": base_rule.rule_id if base_rule else "",
+                "base_rule_version": base_rule_version or "",
+                "base_rule_path": base_rule_path or "",
+                "base_rule_sha256": base_rule_sha256 or "",
+                "parent_build_id": parent_build_id or "",
+                "regression_rule_version": regression_rule_version or "",
+                "regression_rule_path": regression_rule_path or "",
+                "regression_rule_sha256": regression_rule_sha256 or "",
                 "previous_readiness": site.readiness,
                 "robots_note": robots_note,
                 "robots_sitemaps": robots_sitemaps,
@@ -1731,10 +1793,13 @@ class BuildManager:
                 mode="rebuild" if rebuild else ("repair" if repair else "build"),
                 feedback_id=feedback_id or (linked_feedback_ids[0] if linked_feedback_ids else None),
                 feedback_ids=linked_feedback_ids,
+                parent_build_id=parent_build_id,
                 request_id=request_id,
                 request=request,
                 source_rule_version=(
-                    site.rule_version if (repair or rebuild) else None
+                    base_rule_version
+                    if base_rule_version
+                    else (site.rule_version if (repair or rebuild) else None)
                 ),
                 source_rule_sha256=source_rule_sha256,
             )
@@ -1745,7 +1810,11 @@ class BuildManager:
                     queued_site_note=(
                         "规则重写排队中："
                         if rebuild
-                        else f"{'规则修复' if repair else '构建'}排队中："
+                        else (
+                            "候选继续修复排队中："
+                            if base_rule
+                            else f"{'规则修复' if repair else '构建'}排队中："
+                        )
                     )
                     + build_id,
                 )
@@ -1798,6 +1867,54 @@ class BuildManager:
             repair_reason=reason,
             feedback_id=feedback_id,
             feedback_ids=feedback_ids,
+            request_id=request_id,
+            model_ref=model_ref,
+        )
+
+    def repair_candidate(
+        self,
+        batch: Batch,
+        site: BatchSite,
+        *,
+        base_rule: RuleVersion,
+        parent_build_id: str,
+        reason: str | None = None,
+        max_products: int | None = None,
+        max_seconds: int | None = None,
+        max_total_seconds: int | None = None,
+        max_input_tokens: int | None = None,
+        max_output_tokens: int | None = None,
+        proxy: str | None = None,
+        capture_reasoning: bool | None = None,
+        repair_rounds: int | None = None,
+        archive_mode: str | None = None,
+        archive_root: str | Path | None = None,
+        archive_sample_limit: int | None = None,
+        archive_max_bytes: int | None = None,
+        request_id: str | None = None,
+        model_ref: str | None = None,
+    ) -> BuildRecord:
+        """Continue from a failed candidate instead of the active rule."""
+        return self.start(
+            batch,
+            site,
+            max_products=max_products,
+            max_seconds=max_seconds,
+            max_total_seconds=max_total_seconds,
+            max_input_tokens=max_input_tokens,
+            max_output_tokens=max_output_tokens,
+            proxy=proxy,
+            capture_reasoning=capture_reasoning,
+            repair_rounds=repair_rounds,
+            archive_mode=archive_mode,
+            archive_root=archive_root,
+            archive_sample_limit=archive_sample_limit,
+            archive_max_bytes=archive_max_bytes,
+            catalog_scope="sample",
+            repair=True,
+            repair_reason=reason,
+            base_rule=base_rule,
+            parent_build_id=parent_build_id,
             request_id=request_id,
             model_ref=model_ref,
         )
@@ -1876,18 +1993,45 @@ class BuildManager:
     ) -> str | None:
         if site.build_id and site.build_id != record.build_id:
             return f"站点已关联其他构建：{site.build_id}"
+        request = record.request if isinstance(record.request, dict) else {}
         if record.mode in {"repair", "rebuild"}:
             action = "重写" if record.mode == "rebuild" else "修复"
             if site.readiness not in {"building", "ready"} or not site.rule_path:
                 return f"站点已不再满足规则{action}条件"
             if not (self.rules_dir / site.rule_path).is_file():
                 return f"已安装规则文件不存在：{site.rule_path}"
-            if record.source_rule_sha256:
+            source_path_name = str(
+                request.get("base_rule_path") or site.rule_path
+            )
+            source_sha256 = str(
+                request.get("base_rule_sha256")
+                or record.source_rule_sha256
+                or ""
+            )
+            if source_sha256:
+                source_path = self.rules_dir / source_path_name
+                if not source_path.is_file():
+                    return f"源规则文件不存在：{source_path_name}"
                 current_sha256 = hashlib.sha256(
-                    (self.rules_dir / site.rule_path).read_bytes()
+                    source_path.read_bytes()
                 ).hexdigest()
-                if current_sha256 != record.source_rule_sha256:
+                if current_sha256 != source_sha256:
                     return f"源规则文件在排队期间发生变化；请重新发起{action}"
+            regression_path_name = str(
+                request.get("regression_rule_path") or ""
+            )
+            regression_sha256 = str(
+                request.get("regression_rule_sha256") or ""
+            )
+            if regression_sha256:
+                regression_path = self.rules_dir / regression_path_name
+                if not regression_path.is_file():
+                    return f"回归基线规则文件不存在：{regression_path_name}"
+                current_sha256 = hashlib.sha256(
+                    regression_path.read_bytes()
+                ).hexdigest()
+                if current_sha256 != regression_sha256:
+                    return "回归基线规则在排队期间发生变化；请重新发起候选继续修复"
             if site.task_id:
                 current = self.store.get_task(site.task_id)
                 if current is not None and current.state in ACTIVE_TASK_STATES:
@@ -1902,6 +2046,19 @@ class BuildManager:
             if site.task_id:
                 return f"站点已有任务：{site.task_id}"
         return None
+
+    def _source_site(
+        self, site: BatchSite, request: dict[str, Any]
+    ) -> BatchSite:
+        """Return the rule source for the brief without changing the site pointer."""
+        base_path = str(request.get("base_rule_path") or "")
+        if not base_path:
+            return site
+        source = copy.copy(site)
+        source.rule_id = str(request.get("base_rule_id") or site.rule_id or "") or None
+        source.rule_version = str(request.get("base_rule_version") or "") or None
+        source.rule_path = base_path
+        return source
 
     def _build_task(
         self,
@@ -1999,14 +2156,15 @@ class BuildManager:
             return False
         session: BuildSession | None = None
         try:
-            task = self._build_task(record, batch, site, request)
+            source_site = self._source_site(site, request)
+            task = self._build_task(record, batch, source_site, request)
             session = self._service_for(build_id).start_build(task)
-            self._write_inputs(session, batch, site, task)
+            self._write_inputs(session, batch, source_site, task)
             if record.mode == "repair":
                 self._write_repair_inputs(
                     session,
                     batch,
-                    site,
+                    source_site,
                     task,
                     str(request.get("repair_reason") or ""),
                     previous_readiness=str(request.get("previous_readiness") or ""),
@@ -2021,12 +2179,12 @@ class BuildManager:
                     previous_readiness=str(request.get("previous_readiness") or ""),
                 )
             prompt = (
-                self._repair_run_prompt(site)
+                self._repair_run_prompt(source_site)
                 if record.mode == "repair"
                 else (
-                    self._rebuild_run_prompt(site)
+                    self._rebuild_run_prompt(source_site)
                     if record.mode == "rebuild"
-                    else self._prompt(site)
+                    else self._prompt(source_site)
                 )
             )
             with self._install_lock:
@@ -4049,9 +4207,43 @@ correct the rule; a currency or market mismatch fails host validation.
                 "regressions": [],
                 "reason": "initial build has no source rule to compare",
             }
-        source_path = self._source_rule_path(
-            record, site, has_parent=has_parent
+        request = record.request if isinstance(record.request, dict) else {}
+        regression_version = str(
+            request.get("regression_rule_version") or ""
         )
+        regression_path_name = str(
+            request.get("regression_rule_path") or ""
+        )
+        regression_sha256 = str(
+            request.get("regression_rule_sha256") or ""
+        )
+        source_rule_version = regression_version or record.source_rule_version
+        source_rule_sha256 = regression_sha256 or record.source_rule_sha256
+        if regression_path_name:
+            source_path = self.rules_dir / regression_path_name
+            if not source_path.is_file():
+                return {
+                    "executed": False,
+                    "required": True,
+                    "required_checked": 0,
+                    "checked": 0,
+                    "regressions": [],
+                    "reason": "regression baseline rule file is missing",
+                }
+            digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
+            if regression_sha256 and digest != regression_sha256:
+                return {
+                    "executed": False,
+                    "required": True,
+                    "required_checked": 0,
+                    "checked": 0,
+                    "regressions": [],
+                    "reason": "regression baseline rule hash changed",
+                }
+        else:
+            source_path = self._source_rule_path(
+                record, site, has_parent=has_parent
+            )
         if source_path is None:
             return {
                 "executed": False,
@@ -4124,8 +4316,8 @@ correct the rule; a currency or market mismatch fails host validation.
         result = compare_product_samples(
             old_result.get("product_samples") if isinstance(old_result, dict) else [],
             new_samples,
-            source_rule_version=record.source_rule_version,
-            source_rule_sha256=record.source_rule_sha256,
+            source_rule_version=source_rule_version,
+            source_rule_sha256=source_rule_sha256,
         )
         result["required_checked"] = min(3, len(seeds))
         return result
@@ -4511,20 +4703,31 @@ correct the rule; a currency or market mismatch fails host validation.
                     f"{label} must bump rule_version: "
                     f"{rule_id}@{rule_version} is already installed"
                 )
-        parent_rule = self.store.get_site_rule(record.site_key)
-        parent_version = (
-            parent_rule.rule_version
-            if parent_rule is not None
-            else (previous.rule_version if previous else None)
-        )
-        parent_path_name = (
-            parent_rule.path
-            if parent_rule is not None
-            else (previous.rule_path if previous else None)
-        )
+        request = record.request if isinstance(record.request, dict) else {}
+        base_rule_version = str(request.get("base_rule_version") or "")
+        base_rule_path = str(request.get("base_rule_path") or "")
+        if base_rule_version:
+            parent_version = base_rule_version
+            parent_path_name = base_rule_path
+        else:
+            parent_rule = self.store.get_site_rule(record.site_key)
+            parent_version = (
+                parent_rule.rule_version
+                if parent_rule is not None
+                else (previous.rule_version if previous else None)
+            )
+            parent_path_name = (
+                parent_rule.path
+                if parent_rule is not None
+                else (previous.rule_path if previous else None)
+            )
         if existing is not None and existing.source_build_id == record.build_id:
             parent_version = existing.parent_version
-            parent = self.store.get_rule_version(rule_id, parent_version) if parent_version else None
+            parent = (
+                self.store.get_rule_version(rule_id, parent_version)
+                if parent_version
+                else None
+            )
             parent_path_name = parent.path if parent else None
         parent_payload: Any = None
         if parent_path_name:
@@ -4845,6 +5048,7 @@ correct the rule; a currency or market mismatch fails host validation.
             ),
             "feedback_id": record.feedback_id,
             "feedback_ids": list(record.feedback_ids or []),
+            "parent_build_id": record.parent_build_id,
             "feedbacks": [
                 {
                     "feedback_id": feedback.feedback_id,

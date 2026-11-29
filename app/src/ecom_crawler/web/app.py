@@ -744,6 +744,11 @@ class BuildRewriteRequest(BaseModel):
     currency: str | None = Field(default=None, max_length=10)
 
 
+class BuildRepairCandidateRequest(BaseModel):
+    request_id: str | None = Field(default=None, max_length=200)
+    reason: str | None = Field(default=None, max_length=2000)
+
+
 class BuildModelCheckRequest(BaseModel):
     model_ref: str = Field(min_length=1, max_length=200)
 
@@ -9812,6 +9817,143 @@ def create_app(
         return {
             "accepted": True,
             "build": build_manager.describe(rewritten.build_id),
+        }
+
+    @app.post("/api/builds/{build_id}/repair-candidate", status_code=202)
+    def repair_candidate_build(
+        build_id: str, payload: BuildRepairCandidateRequest | None = None
+    ) -> dict[str, Any]:
+        if build_manager is None:
+            raise _error(
+                "BUILD_UNAVAILABLE",
+                "build agent is not configured; start serve with --rules-dir",
+                409,
+            )
+        if builds_disabled:
+            raise _error(
+                "BUILD_UNAVAILABLE",
+                "build agent is disabled in read-only preview",
+                409,
+            )
+        record = store.get_build(build_id)
+        if record is None:
+            raise _error("NOT_FOUND", f"unknown build: {build_id}", 404)
+        request = payload or BuildRepairCandidateRequest()
+        if record.state in ACTIVE_BUILD_STATES:
+            raise _error(
+                "BUILD_ACTIVE",
+                f"构建仍在进行，不能基于候选继续修复：{build_id}",
+                409,
+            )
+        batch = require_batch(record.batch_id)
+        site = store.get_batch_site(record.batch_id, record.site_key)
+        if site is None:
+            raise _error("NOT_FOUND", "批次站点不存在", 404)
+        if request.request_id:
+            existing = store.get_build_by_request_id(request.request_id)
+            if existing is not None:
+                if (
+                    existing.batch_id != record.batch_id
+                    or existing.site_key != record.site_key
+                ):
+                    raise _error(
+                        "CONFLICT", "request_id belongs to another build", 409
+                    )
+                return {
+                    "accepted": True,
+                    "build": build_manager.describe(existing.build_id),
+                }
+        candidate_version = record.target_rule_version or record.rule_version
+        candidate_rule_id = record.rule_id
+        if not candidate_rule_id or not candidate_version:
+            raise _error(
+                "CANDIDATE_NOT_FOUND",
+                "这次构建没有可继续修复的候选版本",
+                409,
+            )
+        candidate = store.get_rule_version(candidate_rule_id, candidate_version)
+        if candidate is None or candidate.status not in {"candidate", "active"}:
+            raise _error(
+                "CANDIDATE_NOT_FOUND",
+                f"候选版本不存在或不可继续：{candidate_rule_id}@{candidate_version}",
+                409,
+            )
+        if candidate.source_build_id != record.build_id:
+            raise _error(
+                "CANDIDATE_NOT_CONTINUABLE",
+                "候选版本不是由这次构建产生的",
+                409,
+            )
+        validation = record.validation if isinstance(record.validation, dict) else {}
+        validation_status = str(validation.get("status") or "").upper()
+        if validation_status == "PASSED":
+            raise _error(
+                "CANDIDATE_VALIDATION_PASSED",
+                "候选验证已通过；请直接激活或放弃，不要继续修复",
+                409,
+            )
+        if validation_status not in {"FAILED", "INCOMPLETE"}:
+            raise _error(
+                "CANDIDATE_NOT_CONTINUABLE",
+                "候选缺少可继续修复的验证状态",
+                409,
+            )
+        if rules is None:
+            raise _error("RULES_NOT_CONFIGURED", "rules directory is not set", 400)
+        candidate_path = rules / candidate.path
+        if not candidate_path.is_file():
+            raise _error(
+                "CANDIDATE_NOT_FOUND",
+                f"候选规则文件不存在：{candidate.path}",
+                409,
+            )
+        digest = hashlib.sha256(candidate_path.read_bytes()).hexdigest()
+        if digest != candidate.sha256:
+            raise _error(
+                "RULE_HASH_MISMATCH",
+                f"候选规则哈希与账本不一致：{candidate.path}",
+                409,
+            )
+        active_rule = store.get_site_rule(site.site_key)
+        if active_rule is None:
+            raise _error(
+                "RULE_NOT_ACTIVE",
+                "站点没有可用的回归基线规则",
+                409,
+            )
+        original = dict(record.request or {})
+        archive = (
+            original.get("archive") if isinstance(original.get("archive"), dict) else {}
+        )
+        archive_mode = str(archive.get("mode") or "off").lower()
+        if archive_mode not in {"off", "sample", "full"}:
+            archive_mode = "off"
+        try:
+            continued = build_manager.repair_candidate(
+                batch,
+                site,
+                base_rule=candidate,
+                parent_build_id=record.build_id,
+                reason=request.reason or f"从构建 {build_id} 的候选继续修复",
+                max_products=original.get("max_products"),
+                max_seconds=original.get("max_seconds"),
+                max_total_seconds=original.get("max_total_seconds"),
+                max_input_tokens=original.get("max_input_tokens"),
+                max_output_tokens=original.get("max_output_tokens"),
+                proxy=record.proxy,
+                capture_reasoning=bool(original.get("capture_reasoning")),
+                repair_rounds=original.get("repair_rounds"),
+                archive_mode=archive_mode,
+                archive_root=archive.get("root"),
+                archive_sample_limit=archive.get("sample_limit"),
+                archive_max_bytes=archive.get("max_bytes"),
+                request_id=request.request_id,
+            )
+        except BuildError as exc:
+            raise _error("BUILD_CONFLICT", str(exc), 409) from exc
+        return {
+            "accepted": True,
+            "build": build_manager.describe(continued.build_id),
         }
 
     def build_config_payload() -> dict[str, Any]:

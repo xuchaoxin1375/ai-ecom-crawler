@@ -2,7 +2,7 @@
 title: 基于失败候选继续修复
 spec_id: SPEC-65A
 document_type: spec
-status: draft
+status: implemented
 owner: OpenCode
 updated: 2026-11-29
 design_doc: ../65-采集中规则失效与重写链路设计.md
@@ -56,10 +56,10 @@ design_doc: ../65-采集中规则失效与重写链路设计.md
 
 | 任务 | 负责人 | 允许修改 | 只读／禁止 | 依赖 | 完成判据 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| T-01 候选继续修复后端 | OpenCode | `app/src/ecom_crawler/builds.py`、`app/src/ecom_crawler/web/app.py`、`app/src/ecom_crawler/runtime/models.py`、`app/src/ecom_crawler/runtime/store.py` 的构建字段与迁移、`app/tests/test_builds.py`、`app/tests/test_web.py`、`app/schemas/openapi.json` | 任务状态机、激活门禁、反馈复跑、其他 API | 无 | 入口校验、候选基线和回归基线分离、血缘字段、幂等和失败边界通过 | `python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py build -q`、`api -q`、`ruff` | 仓库外 `workbench/spec-65a-candidate-repair-20261129/` | PLANNED |
-| T-02 构建详情入口 | OpenCode | `app/frontend/src/features/builds/BuildDetailPage.tsx`、`BuildDetailPage.test.tsx`、`app/frontend/src/lib/api.ts` | 其他前端页面、共享组件行为、构建后端 | T-01 | 入口、确认框、候选状态和禁用原因通过 | `npm run lint`、`npm run typecheck`、`npm test`、`npm run format:check`、`npm run build` | 同上 | PLANNED |
-| T-03 设计文档同步 | OpenCode | `docs/65-采集中规则失效与重写链路设计.md`、`docs/55-数据清理与规则变更设计.md`、`docs/34-规则修复与异常工作流.md` | `docs/specs/README.md`、`docs/15-交接.md`、`docs/README.md`、`AGENTS.md` | T-01、T-02 | 入口、血缘、验证基线和未实现边界一致 | `python scripts/check_docs_links.py`、`python scripts/export_docs.py` | 同上 | PLANNED |
-| T-04 真实入口验证 | OpenCode | 仅证据目录 | 业务代码 | T-01、T-02 | 8765 走查入口、确认框和候选状态；不调用模型 | 浏览器走查 + 现有构建记录 | 同上 | PLANNED |
+| T-01 候选继续修复后端 | OpenCode | `app/src/ecom_crawler/builds.py`、`app/src/ecom_crawler/web/app.py`、`app/src/ecom_crawler/runtime/models.py`、`app/src/ecom_crawler/runtime/store.py` 的构建字段与迁移、`app/tests/test_builds.py`、`app/tests/test_web.py`、`app/schemas/openapi.json` | 任务状态机、激活门禁、反馈复跑、其他 API | 无 | 入口校验、候选基线和回归基线分离、血缘字段、幂等和失败边界通过 | `python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py build -q`、`api -q`、`ruff` | 仓库外 `workbench/spec-65a-candidate-repair-20261129/` | IMPLEMENTED |
+| T-02 构建详情入口 | OpenCode | `app/frontend/src/features/builds/BuildDetailPage.tsx`、`BuildDetailPage.test.tsx`、`app/frontend/src/lib/api.ts` | 其他前端页面、共享组件行为、构建后端 | T-01 | 入口、确认框、候选状态和禁用原因通过 | `npm run lint`、`npm run typecheck`、`npm test`、`npm run format:check`、`npm run build` | 同上 | IMPLEMENTED |
+| T-03 设计文档同步 | OpenCode | `docs/65-采集中规则失效与重写链路设计.md`、`docs/55-数据清理与规则变更设计.md`、`docs/34-规则修复与异常工作流.md` | `docs/specs/README.md`、`docs/15-交接.md`、`docs/README.md`、`AGENTS.md` | T-01、T-02 | 入口、血缘、验证基线和未实现边界一致 | `python scripts/check_docs_links.py`、`python scripts/export_docs.py` | 同上 | IMPLEMENTED |
+| T-04 真实入口验证 | OpenCode | 仅证据目录 | 业务代码 | T-01、T-02 | 8765 走查入口、确认框和候选状态；不调用模型 | 浏览器走查 + 现有构建记录 | 同上 | IMPLEMENTED |
 
 ## 共享文件
 
@@ -69,12 +69,12 @@ design_doc: ../65-采集中规则失效与重写链路设计.md
 
 | AC | 正确结果依据 | 实现位置 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| AC-01 | 设计页候选继续修复入口 | `BuildDetailPage.tsx` | 前端定向回归 + 8765 走查 | 待补 | PENDING |
-| AC-02 | 候选与站点空闲校验 | `web/app.py`、`builds.py` | 后端定向回归 | 待补 | PENDING |
-| AC-03 | 候选基线、血缘与 brief | `builds.py`、`runtime/models.py`、`runtime/store.py` | 后端构建分组 | 待补 | PENDING |
-| AC-04 | 回归基线为生效规则 | `builds.py` | 验证报告断言 | 待补 | PENDING |
-| AC-05 | 激活前指针不变、历史保留 | `store.py`、激活回归 | 激活断言 + 失败回归 | 待补 | PENDING |
-| AC-06 | 仓库质量门禁 | 全部改动 | 测试、lint、typecheck、format、build、文档检查 | 待补 | PENDING |
+| AC-01 | 设计页候选继续修复入口 | `BuildDetailPage.tsx` | 前端定向回归 + 8765 走查 | `candidate-repair-dialog-1280.png`、构建 `build-0b05c9ee8e91` | PASS |
+| AC-02 | 候选与站点空闲校验 | `web/app.py`、`builds.py` | 后端定向回归 | `test_repair_candidate_*` | PASS |
+| AC-03 | 候选基线、血缘与 brief | `builds.py`、`runtime/models.py`、`runtime/store.py` | 后端构建分组 | `test_repair_candidate_uses_failed_candidate_and_active_baseline` | PASS |
+| AC-04 | 回归基线为生效规则 | `builds.py` | 验证报告断言 | 同上回归断言 | PASS |
+| AC-05 | 激活前指针不变、历史保留 | `store.py`、激活回归 | 激活断言 + 失败回归 | 同上站点生效版本断言 | PASS |
+| AC-06 | 仓库质量门禁 | 全部改动 | 测试、lint、typecheck、format、build、文档检查 | 命令输出见下节 | PASS |
 
 ## 待确认决策
 
@@ -82,6 +82,20 @@ design_doc: ../65-采集中规则失效与重写链路设计.md
 - 回归基线在排队期间发生变化时，是重新读取生效规则并继续，还是让构建失败；建议失败并提示重新发起，避免静默换基线。
 - 候选验证 `INCOMPLETE` 是否允许继续修复；建议允许，因为它仍是有价值的基线，但需要显示缺口。
 - 旧会话复用是否在本切片内尝试；建议排除，另立 `SPEC-65B` 先验证跨构建复用会话的可行性和证据边界。
+
+## 实现与验证
+
+2026-11-29 完成第一切片：
+
+- 新增 `builds.parent_build_id` 列和 `BuildRecord.parent_build_id`，构建详情返回该字段；旧账本通过增量迁移补列。
+- 新增 `POST /api/builds/{build_id}/repair-candidate`；新构建 `mode=repair`，`source_rule_version` 指向失败候选，`parent_build_id` 指向原构建，回归基线记录为请求时站点生效规则。
+- 修复 brief 以候选规则为 `existing-rule.yaml`；`change_summary.parent_version` 为候选版本；验证回归使用生效规则，候选冒烟和问题样本检查正常执行。
+- 构建详情新增“候选未通过，可以继续修复”区和“基于本次候选继续修复…”按钮；确认框说明新构建、回归基线、旧记录保留和模型费用。
+- 后端构建分组 157 项、API 分组 182 项、`ruff` 通过；前端 296 项、lint、typecheck、format、build 通过；OpenAPI 快照已更新。
+- 8765 已重启并加载新构建；构建 `build-0b05c9ee8e91` 显示入口和确认框，未点击确认，未创建构建或调用模型。截图在仓库外 `workbench/spec-65a-candidate-repair-20261129/candidate-repair-dialog-1280.png`。
+- 文档链接 122 个文件、1716 条通过；示例检查、导出和 ZIP 复核通过。
+
+未覆盖：跨构建复用旧模型会话（`SPEC-65B`）、真实模型调用、真实站点采集、市场和币种变更、取消并重写单流程。
 
 ## 停止条件
 
@@ -94,3 +108,4 @@ design_doc: ../65-采集中规则失效与重写链路设计.md
 ## 变更记录
 
 - 2026-11-29：创建。按设计页 P2-5 先起草“基于失败候选继续修复”；旧会话复用暂列 `SPEC-65B`，市场／币种变更另立切片。
+- 2026-11-29：用户确认推荐默认；实现和自动验证完成；spec 状态 `implemented`，等待用户验收。共享文件与验收记录由协调者更新。

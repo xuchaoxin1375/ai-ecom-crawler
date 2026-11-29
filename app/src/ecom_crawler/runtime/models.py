@@ -295,6 +295,7 @@ class BuildRecord:
     mode: str = "build"
     feedback_id: str | None = None
     feedback_ids: list[str] = field(default_factory=list)
+    parent_build_id: str | None = None
     request_id: str | None = None
     request: dict[str, Any] = field(default_factory=dict)
     source_rule_version: str | None = None

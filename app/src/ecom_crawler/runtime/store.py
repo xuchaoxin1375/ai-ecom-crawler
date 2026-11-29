@@ -199,6 +199,7 @@ CREATE TABLE IF NOT EXISTS builds (
     mode TEXT NOT NULL DEFAULT 'build',
     feedback_id TEXT,
     feedback_ids_json TEXT NOT NULL DEFAULT '[]',
+    parent_build_id TEXT,
     request_id TEXT,
     request_json TEXT NOT NULL DEFAULT '{}',
     source_rule_version TEXT,
@@ -631,6 +632,7 @@ class TaskStore:
                 )
             for column in (
                 "feedback_id",
+                "parent_build_id",
                 "request_id",
                 "source_rule_version",
                 "source_rule_sha256",
@@ -3937,14 +3939,14 @@ class TaskStore:
                         build_id, batch_id, site_key, state, outcome, workspace,
                         session_id, model_json, proxy, error, rule_id, rule_version,
                         rule_path, mode, feedback_id, feedback_ids_json,
-                        request_id, request_json,
+                        parent_build_id, request_id, request_json,
                         source_rule_version, source_rule_sha256,
                         target_rule_version, target_rule_sha256, error_class,
                         change_summary_json, validation_json, evidence_sha256,
                         created_at, updated_at, started_at, finished_at
                     ) VALUES (
                         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                     )
                     """,
                     (
@@ -3964,6 +3966,7 @@ class TaskStore:
                         build.mode,
                         build.feedback_id,
                         json_dumps(build.feedback_ids or []),
+                        build.parent_build_id,
                         build.request_id,
                         json_dumps(build.request or {}),
                         build.source_rule_version,
@@ -5998,6 +6001,7 @@ def _build_from_row(row: sqlite3.Row) -> BuildRecord:
             for value in (json_loads(row["feedback_ids_json"], []) or [])
             if str(value).strip()
         ],
+        parent_build_id=dict(row).get("parent_build_id"),
         request_id=row["request_id"],
         request=json_loads(row["request_json"], {}),
         source_rule_version=row["source_rule_version"],

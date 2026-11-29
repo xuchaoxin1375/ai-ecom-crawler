@@ -537,6 +537,36 @@
         "title": "BuildRebuildRequest",
         "type": "object"
       },
+      "BuildRepairCandidateRequest": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          }
+        },
+        "title": "BuildRepairCandidateRequest",
+        "type": "object"
+      },
       "BuildRewriteRequest": {
         "properties": {
           "currency": {
@@ -5719,6 +5749,64 @@
           }
         },
         "summary": "Rebuild Build"
+      }
+    },
+    "/api/builds/{build_id}/repair-candidate": {
+      "post": {
+        "operationId": "repair_candidate_build_api_builds__build_id__repair_candidate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "build_id",
+            "required": true,
+            "schema": {
+              "title": "Build Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/BuildRepairCandidateRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Repair Candidate Build Api Builds  Build Id  Repair Candidate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Repair Candidate Build"
       }
     },
     "/api/builds/{build_id}/resume": {

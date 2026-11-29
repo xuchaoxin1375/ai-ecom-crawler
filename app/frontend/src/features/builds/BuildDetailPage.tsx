@@ -30,6 +30,7 @@ import {
   resumeBuild,
   rerunFeedback,
   rebuildBuild,
+  repairCandidateBuild,
   rewriteBuild,
   buildTraceUrl,
   type BuildMessages,
@@ -96,6 +97,13 @@ function rewriteRequestId(): string {
     return `build-rewrite-${crypto.randomUUID()}`;
   }
   return `build-rewrite-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+function candidateRepairRequestId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return `build-candidate-repair-${crypto.randomUUID()}`;
+  }
+  return `build-candidate-repair-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
 const BUILD_VIEWS = ["status", "evidence", "repairs", "logs"] as const;
@@ -340,6 +348,9 @@ export function BuildDetailPage() {
   const [confirmRewrite, setConfirmRewrite] = useState(false);
   const [rewriteBusy, setRewriteBusy] = useState(false);
   const [rewriteError, setRewriteError] = useState("");
+  const [confirmCandidateRepair, setConfirmCandidateRepair] = useState(false);
+  const [candidateRepairBusy, setCandidateRepairBusy] = useState(false);
+  const [candidateRepairError, setCandidateRepairError] = useState("");
   const [continueDraft, setContinueDraft] = useState("");
   const [continueBusy, setContinueBusy] = useState(false);
   const [confirmRerun, setConfirmRerun] = useState(false);
@@ -392,6 +403,20 @@ export function BuildDetailPage() {
         : !hasInstalledRule
           ? "站点还没有可重写的生效规则；先完成一次构建。"
           : null
+    : null;
+  const candidateRepairBlockedReason = build
+    ? buildIsActive(build)
+      ? "构建仍在进行；结束后才能基于候选继续修复。"
+      : configBlockReason
+        ? configBlockReason
+        : !build.rule
+          ? "这次构建没有可继续修复的候选版本。"
+          : build.validation?.status === "PASSED"
+            ? "候选验证已通过；请直接激活或放弃，不要继续修复。"
+            : build.validation?.status !== "FAILED" &&
+                build.validation?.status !== "INCOMPLETE"
+              ? "候选缺少可继续修复的验证状态。"
+              : null
     : null;
 
   const stream = useBuildStream(
@@ -533,6 +558,32 @@ export function BuildDetailPage() {
       setRewriteError(exc instanceof Error ? exc.message : String(exc));
     } finally {
       setRewriteBusy(false);
+    }
+  }
+
+  function openCandidateRepair() {
+    if (!build || candidateRepairBlockedReason) return;
+    setCandidateRepairError("");
+    setConfirmCandidateRepair(true);
+  }
+
+  async function runCandidateRepair() {
+    if (!build) return;
+    setCandidateRepairBusy(true);
+    setCandidateRepairError("");
+    try {
+      const response = await repairCandidateBuild(
+        build.build_id,
+        candidateRepairRequestId(),
+      );
+      setConfirmCandidateRepair(false);
+      void queryClient.invalidateQueries({ queryKey: ["builds"] });
+      void queryClient.invalidateQueries({ queryKey: ["workbench"] });
+      navigate(`/builds/${encodeURIComponent(response.build.build_id)}`);
+    } catch (exc) {
+      setCandidateRepairError(exc instanceof Error ? exc.message : String(exc));
+    } finally {
+      setCandidateRepairBusy(false);
     }
   }
 
@@ -824,6 +875,14 @@ export function BuildDetailPage() {
         disabled: Boolean(rewriteBlockedReason) || rewriteBusy,
         onSelect: openRewrite,
       },
+      {
+        key: "repair-candidate",
+        label: "基于本次候选继续修复…",
+        hint: candidateRepairBlockedReason ?? "以失败候选为起点；回归基线为生效规则",
+        icon: <RefreshCw size={14} />,
+        disabled: Boolean(candidateRepairBlockedReason) || candidateRepairBusy,
+        onSelect: openCandidateRepair,
+      },
     ]);
   }
 
@@ -1074,6 +1133,31 @@ export function BuildDetailPage() {
   const statusContent = (
     <>
       {continuePanel}
+      {!candidateRepairBlockedReason && candidateVersion ? (
+        <section
+          aria-label="基于候选继续修复"
+          className="rounded-panel border border-warning/25 bg-warning-soft px-4 py-4 sm:px-5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-[17px] leading-6 font-semibold text-warning">
+                候选未通过，可以继续修复
+              </h2>
+              <p className="mt-1 max-w-3xl text-xs leading-5 text-ink-2">
+                以这次构建的失败候选为起点新建一次修复构建；回归基线仍是站点当前生效规则。旧构建、候选、会话和运行保留，新候选激活前旧规则继续生效。
+              </p>
+            </div>
+            <Button
+              size="sm"
+              onClick={openCandidateRepair}
+              disabled={candidateRepairBusy}
+            >
+              <RefreshCw size={14} aria-hidden="true" />
+              基于本次候选继续修复…
+            </Button>
+          </div>
+        </section>
+      ) : null}
       {candidateVersion ? (
         <RuleCandidateCard
           siteKey={build.site_key}
@@ -1574,6 +1658,21 @@ export function BuildDetailPage() {
           if (!next && !rewriteBusy) setConfirmRewrite(false);
         }}
         onConfirm={() => void runRewrite()}
+      />
+
+      <ConfirmBatchActionDialog
+        open={confirmCandidateRepair}
+        title="基于这次候选继续修复？"
+        description="会以这次构建的失败候选为起点新建一次修复构建；回归基线仍是站点当前生效规则。旧构建、候选、会话和运行保留；新候选激活前旧规则继续生效。"
+        consequence={`${rebuildModelHint}。会产生模型调用和费用；新构建仍需验证和激活，不会自动开始采集。`}
+        confirmLabel="继续修复"
+        tone="warning"
+        busy={candidateRepairBusy}
+        error={candidateRepairError}
+        onOpenChange={(next) => {
+          if (!next && !candidateRepairBusy) setConfirmCandidateRepair(false);
+        }}
+        onConfirm={() => void runCandidateRepair()}
       />
 
       <ConfirmBatchActionDialog

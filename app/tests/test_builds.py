@@ -3187,6 +3187,169 @@ class BuildWorkflowTests(unittest.TestCase):
                 "2026.11.23-1",
             )
 
+    def test_repair_candidate_uses_failed_candidate_and_active_baseline(
+        self,
+    ) -> None:
+        def validator(
+            rule_path: Path,
+            work_dir: Path,
+            max_products: int,
+            max_seconds: int,
+            proxy: str | None = None,
+            **kwargs: Any,
+        ) -> dict[str, Any]:
+            payload = yaml.safe_load(rule_path.read_text(encoding="utf-8"))
+            version = str(payload.get("rule_version") or "")
+            price = (
+                "8.00"
+                if version == "2026.11.23-2" and kwargs.get("discover", True)
+                else "10.00"
+            )
+            samples = [
+                {
+                    "source_url": f"https://example.fr/p/{index}",
+                    "name": f"Example product {index}",
+                    "price_amount": price,
+                    "price_currency": "EUR",
+                    "primary_image_url": f"https://example.fr/{index}.jpg",
+                    "description_html": (
+                        f"<p>Example product {index} has a complete description.</p>"
+                    ),
+                }
+                for index in (1, 2)
+            ]
+            return {
+                "counts": {"valid_products": 2, "failed_products": 0},
+                "outcome": "COMPLETED",
+                "stop_reason": "NATURAL_END",
+                "currencies": {"EUR": 2},
+                "product_samples": samples,
+            }
+
+        adapter = FakeBuildAdapter(
+            self.root,
+            rule_payloads=[
+                rule_payload(version="2026.11.23-1"),
+                rule_payload(version="2026.11.23-2"),
+                rule_payload(version="2026.11.23-3"),
+            ],
+        )
+        manager = self._manager(
+            adapter, validator=validator, activation_mode="manual"
+        )
+        with self._client(manager) as client:
+            first = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={},
+                headers=CLIENT_HEADERS,
+            ).json()["build"]
+            self.assertEqual(
+                self._wait_ready(client, first["build_id"])["outcome"],
+                "succeeded",
+            )
+            repair = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={"mode": "repair"},
+                headers=CLIENT_HEADERS,
+            ).json()["build"]
+            repair_result = self._wait_ready(client, repair["build_id"])
+            self.assertEqual(repair_result["outcome"], "succeeded")
+            site_rule = client.get("/api/sites/example.fr/rule").json()
+            failed_candidate = next(
+                item
+                for item in site_rule["candidates"]
+                if item["rule_version"] == "2026.11.23-2"
+            )
+            self.assertEqual(failed_candidate["validation_status"], "FAILED")
+
+            continued = client.post(
+                f"/api/builds/{repair['build_id']}/repair-candidate",
+                json={"request_id": "candidate-repair-1"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(continued.status_code, 202, continued.text)
+            continued_build = continued.json()["build"]
+            self.assertEqual(continued_build["mode"], "repair")
+            self.assertEqual(
+                continued_build["parent_build_id"], repair["build_id"]
+            )
+            self.assertEqual(continued_build["source_rule"]["rule_version"], "2026.11.23-2")
+            continued_id = continued_build["build_id"]
+            record = self.store.get_build(continued_id)
+            self.assertIsNotNone(record)
+            assert record is not None
+            self.assertEqual(record.request["base_rule_version"], "2026.11.23-2")
+            self.assertEqual(record.request["regression_rule_version"], "2026.11.23-1")
+
+            duplicate = client.post(
+                f"/api/builds/{repair['build_id']}/repair-candidate",
+                json={"request_id": "candidate-repair-1"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(duplicate.status_code, 202, duplicate.text)
+            self.assertEqual(duplicate.json()["build"]["build_id"], continued_id)
+
+            result = self._wait_ready(client, continued_id)
+            self.assertEqual(result["outcome"], "succeeded", result.get("error"))
+            self.assertEqual(result["change_summary"]["parent_version"], "2026.11.23-2")
+            regression = result["validation"]["regression"]
+            self.assertTrue(regression["executed"])
+            self.assertEqual(regression["source_rule_version"], "2026.11.23-1")
+
+            workspace = Path(adapter.sessions[continued_id].workspace.root)
+            existing = yaml.safe_load(
+                (workspace / "input" / "existing-rule.yaml").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(existing["rule_version"], "2026.11.23-2")
+            context = yaml.safe_load(
+                (workspace / "input" / "repair-context.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            self.assertEqual(context["previous_rule_version"], "2026.11.23-2")
+            self.assertIn("existing-rule.yaml", adapter.prompts[-1][1])
+
+            site_after = client.get("/api/sites/example.fr/rule").json()
+            self.assertEqual(site_after["active"]["rule_version"], "2026.11.23-1")
+            passed_candidate = next(
+                item
+                for item in site_after["candidates"]
+                if item["rule_version"] == "2026.11.23-3"
+            )
+            self.assertEqual(passed_candidate["validation_status"], "PASSED")
+
+    def test_repair_candidate_rejects_passed_candidate(self) -> None:
+        adapter = FakeBuildAdapter(
+            self.root,
+            rule_payloads=[rule_payload(version="2026.11.23-1")],
+        )
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            first = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={},
+                headers=CLIENT_HEADERS,
+            ).json()["build"]
+            self.assertEqual(
+                self._wait_ready(client, first["build_id"])["outcome"],
+                "succeeded",
+            )
+            response = client.post(
+                f"/api/builds/{first['build_id']}/repair-candidate",
+                json={"request_id": "candidate-passed"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(
+                response.json()["error"]["code"],
+                "CANDIDATE_VALIDATION_PASSED",
+            )
+            self.assertIsNone(
+                self.store.get_build_by_request_id("candidate-passed")
+            )
+
     def test_content_audit_gap_fails_validation(self) -> None:
         def validator(*_: Any, **__: Any) -> dict[str, Any]:
             return {
