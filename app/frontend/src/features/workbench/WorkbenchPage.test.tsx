@@ -328,6 +328,28 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
+it("selects tasks in the tree for batch actions", async () => {
+  stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "选择任务" }));
+  const checkbox = await screen.findByRole("checkbox", {
+    name: "选择任务 fixture.example",
+  });
+  fireEvent.click(checkbox);
+  expect(screen.getByText(/已选/)).toHaveTextContent("1");
+  expect(screen.getByRole("button", { name: "清理数据…" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "退出选择模式" })).toBeInTheDocument();
+});
+
+it("offers batch cleanup from the recent runs selection bar", async () => {
+  stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  fireEvent.click(await screen.findByRole("checkbox", { name: "选择运行 web-1" }));
+  expect(screen.getByRole("button", { name: "清理所选…" })).toBeEnabled();
+});
+
 const emptyPending: WorkbenchPendingTargets = {
   total_batches: 0,
   total_pending: 0,

@@ -2361,6 +2361,116 @@ class WorkbenchApiTests(unittest.TestCase):
             (self.out_root / "_trash" / "_orphan" / "orphan-test").is_dir()
         )
 
+    def test_batch_run_cleanup_preview_and_trash(self) -> None:
+        _, node_id = self.create_task_node()
+        first = self.start_finished_run(node_id)
+        second = self.start_finished_run(node_id)
+        preview = self.client.post(
+            "/api/tasks/batch/cleanup-preview",
+            json={"task_ids": [first, second]},
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertEqual(body["target_type"], "runs")
+        self.assertEqual(body["run_count"], 2)
+        self.assertGreater(body["bytes"], 0)
+        delete = next(
+            item for item in body["levels"] if item["level"] == "delete_run"
+        )
+        self.assertTrue(delete["available"])
+        self.assertIn("accept_trash", delete["requires_trash"])
+
+        cleaned = self.client.post(
+            "/api/tasks/batch/cleanup",
+            json={
+                "task_ids": [first, second],
+                "level": "delete_run",
+                "disposition": "trash",
+                "accept_trash": True,
+                "request_id": "batch-runs-trash-1",
+            },
+        )
+        self.assertEqual(cleaned.status_code, 200, cleaned.text)
+        result = cleaned.json()
+        self.assertEqual(len(result["results"]), 2)
+        self.assertEqual(len(result["trash_ids"]), 2)
+        for task_id in (first, second):
+            self.assertEqual(self.client.get(f"/api/tasks/{task_id}").status_code, 404)
+        for trash_id in result["trash_ids"]:
+            restored = self.client.post(f"/api/trash/{trash_id}/restore")
+            self.assertEqual(restored.status_code, 200, restored.text)
+
+    def test_batch_run_cleanup_blocks_mixed_states(self) -> None:
+        _, node_id = self.create_task_node()
+        finished = self.start_finished_run(node_id)
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        active = started.json()["task"]["task_id"]
+        preview = self.client.post(
+            "/api/tasks/batch/cleanup-preview",
+            json={"task_ids": [finished, active]},
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        delete = next(
+            item for item in preview.json()["levels"] if item["level"] == "delete_run"
+        )
+        self.assertFalse(delete["available"])
+        blocked = self.client.post(
+            "/api/tasks/batch/cleanup",
+            json={
+                "task_ids": [finished, active],
+                "level": "delete_run",
+                "disposition": "trash",
+                "accept_trash": True,
+                "request_id": "batch-runs-blocked-1",
+            },
+        )
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        self.assertEqual(blocked.json()["error"]["code"], "CLEANUP_BLOCKED")
+
+    def test_batch_task_cleanup_trash_restores_nodes(self) -> None:
+        group_id, node_ids = self.create_group_tree()
+        for node_id in node_ids:
+            self.start_finished_run(node_id)
+        preview = self.client.post(
+            "/api/workbench/batch/cleanup-preview",
+            json={"node_ids": node_ids},
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertEqual(body["target_type"], "tasks")
+        self.assertEqual(len(body["node_ids"]), 2)
+        delete = next(
+            item for item in body["levels"] if item["level"] == "delete_task"
+        )
+        self.assertTrue(delete["available"])
+        self.assertIn("accept_trash", delete["requires_trash"])
+
+        cleaned = self.client.post(
+            "/api/workbench/batch/cleanup",
+            json={
+                "node_ids": node_ids,
+                "level": "delete_task",
+                "disposition": "trash",
+                "accept_trash": True,
+                "request_id": "batch-tasks-trash-1",
+            },
+        )
+        self.assertEqual(cleaned.status_code, 200, cleaned.text)
+        result = cleaned.json()
+        self.assertEqual(len(result["trash_ids"]), 2)
+        tree = self.client.get("/api/workbench/tree").json()["nodes"]
+        self.assertIn(group_id, [node["node_id"] for node in tree])
+        self.assertFalse(
+            any(node_id in [node["node_id"] for node in tree] for node_id in node_ids)
+        )
+        for trash_id in result["trash_ids"]:
+            restored = self.client.post(f"/api/trash/{trash_id}/restore")
+            self.assertEqual(restored.status_code, 200, restored.text)
+        tree = self.client.get("/api/workbench/tree").json()["nodes"]
+        for node_id in node_ids:
+            self.assertIn(node_id, [node["node_id"] for node in tree])
+
     def test_event_history_pages_and_totals(self) -> None:
         task_id = self.create_generic_task("req-log-pages")
         run_dir = self.out_root / task_id

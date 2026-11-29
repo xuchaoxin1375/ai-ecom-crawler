@@ -365,6 +365,9 @@ class WorkbenchCleanupRequest(BaseModel):
     accept_unrecoverable: bool = False
     accept_trash: bool = False
     confirm_name: str | None = Field(default=None, max_length=120)
+    confirm_phrase: str | None = Field(default=None, max_length=40)
+    task_ids: list[str] | None = Field(default=None, max_length=500)
+    node_ids: list[str] | None = Field(default=None, max_length=500)
     request_id: str | None = Field(default=None, max_length=120)
 
 
@@ -1601,6 +1604,256 @@ def _enrich_cleanup_preview(
         )
     preview["levels"] = _cleanup_levels(preview, target_type=target_type)
     return preview
+
+
+def _batch_cleanup_preview(
+    store: TaskStore,
+    out_root: Path,
+    *,
+    task_ids: list[str] | None = None,
+    node_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    run_ids = list(dict.fromkeys(str(item) for item in (task_ids or []) if item))
+    node_ids = list(dict.fromkeys(str(item) for item in (node_ids or []) if item))
+    if bool(run_ids) == bool(node_ids):
+        raise _error(
+            "INVALID_CLEANUP_TARGET",
+            "批量清理需要且只能指定 task_ids 或 node_ids",
+            400,
+        )
+    entries: list[tuple[str, dict[str, Any]]] = []
+    runs: list[dict[str, Any]] = []
+    nodes: list[dict[str, Any]] = []
+    if run_ids:
+        links = {
+            run.task_id: run.node_id for run in store.list_workbench_task_runs()
+        }
+        node_names = {
+            node.node_id: node.name for node in store.list_workbench_nodes()
+        }
+        for task_id in run_ids:
+            preview = store.cleanup_run_preview(task_id)
+            preview = _with_cleanup_stats(out_root, preview)
+            preview = _enrich_cleanup_preview(
+                store, out_root, preview, target_type="run"
+            )
+            label = node_names.get(links.get(task_id, ""), task_id)
+            entries.append((label, preview))
+            runs.append(
+                {
+                    "task_id": task_id,
+                    "node_id": links.get(task_id),
+                    "node_name": label,
+                    "plan_id": preview.get("plan_id"),
+                    "plan_version": preview.get("plan_version"),
+                    "state": preview.get("state"),
+                    "outcome": preview.get("outcome"),
+                    "created_at": preview.get("created_at"),
+                    "started_at": preview.get("started_at"),
+                    "finished_at": preview.get("finished_at"),
+                    "details_cleared_at": preview.get("details_cleared_at"),
+                    "results_cleared_at": preview.get("results_cleared_at"),
+                    "counts": preview.get("counts") or {},
+                    "feedback_count": preview.get("feedback_count", 0),
+                    "can_continue": preview.get("can_continue"),
+                    "current_delivery": preview.get("current_delivery"),
+                    "bytes": preview.get("bytes", 0),
+                    "files": preview.get("files", 0),
+                    "bytes_by_category": preview.get("bytes_by_category") or {},
+                }
+            )
+    else:
+        for node_id in node_ids:
+            preview = store.cleanup_definition_preview(node_id)
+            preview = _with_cleanup_stats(out_root, preview)
+            preview = _enrich_cleanup_preview(
+                store, out_root, preview, target_type="task"
+            )
+            entries.append((str(preview.get("name") or node_id), preview))
+            nodes.append(
+                {
+                    "node_id": node_id,
+                    "name": preview.get("name"),
+                    "task_ids": preview.get("task_ids") or [],
+                    "run_count": preview.get("run_count", 0),
+                    "active_count": preview.get("active_count", 0),
+                    "blockers": preview.get("blockers") or [],
+                }
+            )
+            for run in preview.get("runs") or []:
+                runs.append(
+                    {
+                        **run,
+                        "node_id": run.get("node_id") or node_id,
+                        "node_name": run.get("node_name")
+                        or preview.get("name")
+                        or node_id,
+                    }
+                )
+
+    level_order = ["details", "results", "remove_task", "delete_task", "delete_run"]
+    levels_by: dict[str, dict[str, Any]] = {}
+    for label, preview in entries:
+        for option in preview.get("levels") or []:
+            level = str(option.get("level"))
+            entry = levels_by.setdefault(
+                level,
+                {
+                    "level": level,
+                    "available": True,
+                    "frees_bytes": 0,
+                    "frees_files": 0,
+                    "process_bytes": 0,
+                    "process_files": 0,
+                    "trash_bytes": 0,
+                    "trash_files": 0,
+                    "blockers": [],
+                    "requires": [],
+                    "requires_trash": [],
+                    "requires_purge": [],
+                },
+            )
+            entry["available"] = entry["available"] and bool(option.get("available"))
+            for field in (
+                "frees_bytes",
+                "frees_files",
+                "process_bytes",
+                "process_files",
+                "trash_bytes",
+                "trash_files",
+            ):
+                entry[field] += int(option.get(field) or 0)
+            for blocker in option.get("blockers") or []:
+                entry["blockers"].append(f"{label}：{blocker}")
+            for field in ("requires", "requires_trash", "requires_purge"):
+                for requirement in option.get(field) or []:
+                    if requirement not in entry[field]:
+                        entry[field].append(requirement)
+    for entry in levels_by.values():
+        for field in ("requires", "requires_trash", "requires_purge"):
+            if "confirm_name" in entry[field]:
+                entry[field].remove("confirm_name")
+                if field != "requires_trash":
+                    entry[field].append("confirm_phrase")
+        entry["blockers"] = list(dict.fromkeys(entry["blockers"]))
+    levels = [
+        levels_by[level] for level in level_order if level in levels_by
+    ]
+
+    def total(field: str) -> int:
+        return sum(int(preview.get(field) or 0) for _, preview in entries)
+
+    categories_bytes: dict[str, int] = {}
+    categories_files: dict[str, int] = {}
+    for _, preview in entries:
+        for key, value in (preview.get("bytes_by_category") or {}).items():
+            categories_bytes[key] = categories_bytes.get(key, 0) + int(value)
+        for key, value in (preview.get("files_by_category") or {}).items():
+            categories_files[key] = categories_files.get(key, 0) + int(value)
+    feedback_ids: list[str] = []
+    batch_links: list[dict[str, Any]] = []
+    seen_links: set[tuple[str, str, str]] = set()
+    for _, preview in entries:
+        for feedback_id in preview.get("feedback_ids") or []:
+            if feedback_id not in feedback_ids:
+                feedback_ids.append(feedback_id)
+        for link in preview.get("batch_links") or []:
+            key = (str(link.get("batch_id")), str(link.get("site_key")), str(link.get("field")))
+            if key not in seen_links:
+                seen_links.add(key)
+                batch_links.append(link)
+    blockers: list[str] = []
+    for label, preview in entries:
+        for blocker in preview.get("blockers") or []:
+            blockers.append(f"{label}：{blocker}")
+    return {
+        "target_type": "runs" if run_ids else "tasks",
+        "name": f"{len(entries)} 个运行" if run_ids else f"{len(entries)} 个任务",
+        "task_ids": run_ids if run_ids else [
+            task_id
+            for _, preview in entries
+            for task_id in preview.get("task_ids") or []
+        ],
+        "node_ids": node_ids if node_ids else [],
+        "runs": runs,
+        "nodes": nodes,
+        "run_count": len(runs),
+        "active_count": sum(
+            1 for run in runs if run.get("state") not in TERMINAL_TASK_STATES
+        ),
+        "feedback_ids": feedback_ids,
+        "feedback_count": len(feedback_ids),
+        "batch_links": batch_links,
+        "bytes": total("bytes"),
+        "files": total("files"),
+        "bytes_by_category": categories_bytes,
+        "files_by_category": categories_files,
+        "blockers": list(dict.fromkeys(blockers)),
+        "levels": levels,
+        "targets": [
+            {"label": label, "blockers": preview.get("blockers") or []}
+            for label, preview in entries
+        ],
+        "can_continue": any(
+            bool(preview.get("can_continue")) for _, preview in entries
+        ),
+        "current_delivery": any(
+            bool(preview.get("current_delivery")) for _, preview in entries
+        ),
+    }
+
+
+def _batch_cleanup_validate(
+    preview: dict[str, Any],
+    request: WorkbenchCleanupRequest,
+    *,
+    level: str,
+    disposition: str,
+) -> dict[str, Any]:
+    entry = next(
+        (item for item in preview.get("levels") or [] if item.get("level") == level),
+        None,
+    )
+    if entry is None:
+        raise _error(
+            "INVALID_CLEANUP_LEVEL",
+            f"unsupported cleanup level for this target: {level}",
+            400,
+        )
+    if not entry.get("available"):
+        raise _error(
+            "CLEANUP_BLOCKED",
+            "所选对象中有不可清理或不可删除的运行",
+            409,
+            {"level": level, "blockers": entry.get("blockers") or []},
+        )
+    requires = list(entry.get("requires") or [])
+    if level in {"delete_run", "delete_task", "remove_task"}:
+        requires = list(
+            entry.get(
+                "requires_trash" if disposition == "trash" else "requires_purge",
+                requires,
+            )
+            or []
+        )
+    missing: list[str] = []
+    for requirement in requires:
+        if requirement == "confirm_phrase":
+            if (request.confirm_phrase or "").strip() != "彻底删除":
+                missing.append(requirement)
+        elif requirement == "accept_trash":
+            if not request.accept_trash:
+                missing.append(requirement)
+        elif not bool(getattr(request, requirement, False)):
+            missing.append(requirement)
+    if missing:
+        raise _error(
+            "CLEANUP_CONFIRMATION_REQUIRED",
+            "清理影响尚未确认",
+            409,
+            {"level": level, "disposition": disposition, "requires": missing},
+        )
+    return entry
 
 
 def _workbench_terminal_runs(store: TaskStore, node_id: str) -> list[tuple[Any, Task]]:
@@ -9686,6 +9939,242 @@ def create_app(
                     record["trash_id"],
                 )
 
+    def _batch_run_cleanup(
+        request: WorkbenchCleanupRequest,
+        level: str,
+        disposition: str,
+        request_id: str,
+        preview: dict[str, Any],
+    ) -> dict[str, Any]:
+        results: list[dict[str, Any]] = []
+        bytes_total = 0
+        files_total = 0
+        trash_bytes = 0
+        trash_ids: list[str] = []
+        residual_paths: list[str] = []
+        errors: list[str] = []
+        for task_id in preview.get("task_ids") or []:
+            if level in {"details", "results"}:
+                file_result = _cleanup_files([task_id], level)
+                bytes_total += int(file_result["bytes"])
+                files_total += int(file_result["files"])
+                residual_paths.extend(file_result["residual_paths"])
+                errors.extend(file_result["errors"])
+                if file_result["residual_paths"]:
+                    results.append(
+                        {
+                            "task_id": task_id,
+                            "status": "PARTIAL",
+                            "residual_paths": file_result["residual_paths"],
+                        }
+                    )
+                    continue
+                store.mark_task_cleanup([task_id], level=level)
+                results.append({"task_id": task_id, "status": "DONE"})
+                continue
+            if disposition == "trash":
+                try:
+                    run_preview = _with_cleanup_stats(
+                        root, store.cleanup_run_preview(task_id)
+                    )
+                    run_preview = _enrich_cleanup_preview(
+                        store, root, run_preview, target_type="run"
+                    )
+                    record = _trash_run_record(
+                        task_id,
+                        run_preview,
+                        f"{request_id}:{task_id}",
+                        detach_batch=request.detach_batch,
+                    )
+                except (CleanupError, TrashError, TaskNotFoundError, KeyError, ValueError, OSError) as exc:
+                    errors.append(f"{task_id}: {exc}")
+                    results.append(
+                        {"task_id": task_id, "status": "FAILED", "error": str(exc)}
+                    )
+                    continue
+                files = record["files"]
+                bytes_total += int(files["process_bytes"])
+                files_total += int(files["process_files"])
+                trash_bytes += int(files["bytes"])
+                trash_ids.append(record["trash_id"])
+                residual_paths.extend(files["residual_paths"])
+                errors.extend(files["errors"])
+                results.append(
+                    {
+                        "task_id": task_id,
+                        "status": "PARTIAL" if files["residual_paths"] else "DONE",
+                        "trash_id": record["trash_id"],
+                    }
+                )
+                continue
+            file_result = _cleanup_files([task_id], "delete_run")
+            bytes_total += int(file_result["bytes"])
+            files_total += int(file_result["files"])
+            residual_paths.extend(file_result["residual_paths"])
+            errors.extend(file_result["errors"])
+            if file_result["residual_paths"]:
+                results.append(
+                    {
+                        "task_id": task_id,
+                        "status": "PARTIAL",
+                        "residual_paths": file_result["residual_paths"],
+                    }
+                )
+                continue
+            try:
+                store.purge_run(
+                    task_id,
+                    purge_feedback=request.purge_feedback,
+                    detach_batch=request.detach_batch,
+                )
+            except (CleanupError, TrashError, TaskNotFoundError, KeyError, ValueError, OSError) as exc:
+                errors.append(f"{task_id}: {exc}")
+                results.append(
+                    {"task_id": task_id, "status": "FAILED", "error": str(exc)}
+                )
+                continue
+            results.append({"task_id": task_id, "status": "DONE"})
+        status = "PARTIAL" if any(
+            item["status"] != "DONE" for item in results
+        ) else "DONE"
+        return {
+            "results": results,
+            "bytes": bytes_total,
+            "files": files_total,
+            "trash_bytes": trash_bytes,
+            "trash_ids": trash_ids,
+            "residual_paths": residual_paths,
+            "errors": errors,
+            "status": status,
+        }
+
+    def _batch_task_cleanup(
+        request: WorkbenchCleanupRequest,
+        level: str,
+        disposition: str,
+        request_id: str,
+        preview: dict[str, Any],
+    ) -> dict[str, Any]:
+        results: list[dict[str, Any]] = []
+        bytes_total = 0
+        files_total = 0
+        trash_bytes = 0
+        trash_ids: list[str] = []
+        residual_paths: list[str] = []
+        errors: list[str] = []
+        for node_id in preview.get("node_ids") or []:
+            try:
+                node_preview = store.cleanup_definition_preview(node_id)
+            except (CleanupError, TrashError, TaskNotFoundError, KeyError, ValueError, OSError) as exc:
+                errors.append(f"{node_id}: {exc}")
+                results.append(
+                    {"node_id": node_id, "status": "FAILED", "error": str(exc)}
+                )
+                continue
+            if level in {"details", "results"}:
+                file_result = _cleanup_files(
+                    list(node_preview.get("task_ids") or []), level
+                )
+                bytes_total += int(file_result["bytes"])
+                files_total += int(file_result["files"])
+                residual_paths.extend(file_result["residual_paths"])
+                errors.extend(file_result["errors"])
+                if file_result["residual_paths"]:
+                    results.append(
+                        {
+                            "node_id": node_id,
+                            "status": "PARTIAL",
+                            "residual_paths": file_result["residual_paths"],
+                        }
+                    )
+                    continue
+                store.mark_task_cleanup(
+                    list(node_preview.get("task_ids") or []), level=level
+                )
+                results.append({"node_id": node_id, "status": "DONE"})
+                continue
+            purge_runs = level == "delete_task"
+            if disposition == "trash":
+                records = _prepare_task_trash_records(
+                    [node_id], f"{request_id}:{node_id}", purge_runs=purge_runs
+                )
+                try:
+                    store.delete_workbench_task_definition(
+                        node_id,
+                        purge_runs=purge_runs,
+                        purge_feedback=purge_runs,
+                        detach_batch=request.detach_batch,
+                    )
+                except (CleanupError, TrashError, TaskNotFoundError, KeyError, ValueError, OSError) as exc:
+                    _rollback_task_trash_records(records)
+                    errors.append(f"{node_id}: {exc}")
+                    results.append(
+                        {"node_id": node_id, "status": "FAILED", "error": str(exc)}
+                    )
+                    continue
+                for record in records:
+                    files = record["files"]
+                    bytes_total += int(files["process_bytes"])
+                    files_total += int(files["process_files"])
+                    trash_bytes += int(files["bytes"])
+                    trash_ids.append(record["trash_id"])
+                    residual_paths.extend(files["residual_paths"])
+                    errors.extend(files["errors"])
+                results.append(
+                    {
+                        "node_id": node_id,
+                        "status": "PARTIAL"
+                        if any(record["files"]["residual_paths"] for record in records)
+                        else "DONE",
+                        "trash_ids": [record["trash_id"] for record in records],
+                    }
+                )
+                continue
+            if purge_runs:
+                file_result = _cleanup_files(
+                    list(node_preview.get("task_ids") or []), "delete_task"
+                )
+                bytes_total += int(file_result["bytes"])
+                files_total += int(file_result["files"])
+                residual_paths.extend(file_result["residual_paths"])
+                errors.extend(file_result["errors"])
+                if file_result["residual_paths"]:
+                    results.append(
+                        {
+                            "node_id": node_id,
+                            "status": "PARTIAL",
+                            "residual_paths": file_result["residual_paths"],
+                        }
+                    )
+                    continue
+            try:
+                store.delete_workbench_task_definition(
+                    node_id,
+                    purge_runs=purge_runs,
+                    purge_feedback=request.purge_feedback,
+                    detach_batch=request.detach_batch,
+                )
+            except (CleanupError, TrashError, TaskNotFoundError, KeyError, ValueError, OSError) as exc:
+                errors.append(f"{node_id}: {exc}")
+                results.append(
+                    {"node_id": node_id, "status": "FAILED", "error": str(exc)}
+                )
+                continue
+            results.append({"node_id": node_id, "status": "DONE"})
+        status = "PARTIAL" if any(
+            item["status"] != "DONE" for item in results
+        ) else "DONE"
+        return {
+            "results": results,
+            "bytes": bytes_total,
+            "files": files_total,
+            "trash_bytes": trash_bytes,
+            "trash_ids": trash_ids,
+            "residual_paths": residual_paths,
+            "errors": errors,
+            "status": status,
+        }
+
     def _workbench_cleanup_target(
         node_id: str,
     ) -> tuple[dict[str, Any], str]:
@@ -9702,6 +10191,216 @@ def create_app(
             raise _error("NOT_FOUND", str(exc), 404) from exc
         except ValueError as exc:
             raise _error("INVALID_CLEANUP_TARGET", str(exc), 409) from exc
+
+    @app.post("/api/tasks/batch/cleanup-preview")
+    def batch_task_cleanup_preview(
+        payload: WorkbenchCleanupRequest,
+    ) -> dict[str, Any]:
+        task_ids = [str(item) for item in payload.task_ids or [] if item]
+        if not task_ids:
+            raise _error("INVALID_CLEANUP_TARGET", "task_ids 不能为空", 400)
+        try:
+            return _batch_cleanup_preview(store, root, task_ids=task_ids)
+        except TaskNotFoundError as exc:
+            raise _error("NOT_FOUND", str(exc), 404) from exc
+
+    @app.post("/api/tasks/batch/cleanup")
+    def batch_task_cleanup(
+        payload: WorkbenchCleanupRequest,
+    ) -> dict[str, Any]:
+        request = payload
+        level = request.level
+        if level not in {"details", "results", "delete_run"}:
+            raise _error(
+                "INVALID_CLEANUP_LEVEL",
+                "运行批量清理需要选择 details、results 或 delete_run",
+                400,
+            )
+        disposition = request.disposition if level == "delete_run" else None
+        if level == "delete_run" and disposition is None:
+            disposition = "trash"
+        if level in {"details", "results"} and request.disposition is not None:
+            raise _error(
+                "INVALID_CLEANUP_DISPOSITION",
+                "清理过程数据和采集结果不支持回收站",
+                400,
+            )
+        task_ids = [str(item) for item in request.task_ids or [] if item]
+        if not task_ids:
+            raise _error("INVALID_CLEANUP_TARGET", "task_ids 不能为空", 400)
+        request_id = _cleanup_request_id(request)
+        existing = store.get_data_cleanup_by_request(request_id)
+        if existing is not None:
+            if (
+                existing.get("target_type") != "runs"
+                or existing.get("level") != level
+                or existing.get("disposition") != disposition
+                or sorted(existing.get("task_ids") or []) != sorted(set(task_ids))
+            ):
+                raise _error(
+                    "CLEANUP_REQUEST_REUSED",
+                    "这个清理请求编号已被其他批量目标或方式使用",
+                    409,
+                )
+            if existing["status"] == "DONE":
+                return {"duplicate": True, "cleanup": existing}
+            raise _error(
+                "CLEANUP_IN_PROGRESS" if existing["status"] == "RUNNING" else "CLEANUP_REQUEST_REUSED",
+                "这次批量清理请求仍在执行或已部分完成，请使用新的请求编号",
+                409,
+            )
+        try:
+            preview = _batch_cleanup_preview(store, root, task_ids=task_ids)
+        except TaskNotFoundError as exc:
+            raise _error("NOT_FOUND", str(exc), 404) from exc
+        _batch_cleanup_validate(
+            preview, request, level=level, disposition=disposition or "purge"
+        )
+        audit = store.start_data_cleanup(
+            request_id=request_id,
+            target_type="runs",
+            target_id="batch",
+            level=level,
+            task_ids=task_ids,
+            feedback_ids=list(preview.get("feedback_ids") or []),
+            summary={
+                "targets": preview.get("targets") or [],
+                "node_ids": [],
+            },
+            disposition=disposition,
+        )
+        result = _batch_run_cleanup(
+            request, level, disposition or "purge", request_id, preview
+        )
+        audit = _finish_cleanup(
+            request_id,
+            status=result["status"],
+            file_result=result,
+            error="; ".join(result["errors"]) or None,
+            trash_ids=result["trash_ids"] if disposition == "trash" else None,
+        )
+        return {
+            "deleted": level == "delete_run",
+            "cleaned": level in {"details", "results"},
+            "disposition": disposition,
+            "level": level,
+            "task_ids": task_ids,
+            "results": result["results"],
+            "bytes": result["bytes"],
+            "files": result["files"],
+            "trash_bytes": result["trash_bytes"],
+            "trash_ids": result["trash_ids"],
+            "residual_paths": result["residual_paths"],
+            "cleanup": audit,
+        }
+
+    @app.post("/api/workbench/batch/cleanup-preview")
+    def batch_workbench_cleanup_preview(
+        payload: WorkbenchCleanupRequest,
+    ) -> dict[str, Any]:
+        node_ids = [str(item) for item in payload.node_ids or [] if item]
+        if not node_ids:
+            raise _error("INVALID_CLEANUP_TARGET", "node_ids 不能为空", 400)
+        try:
+            return _batch_cleanup_preview(store, root, node_ids=node_ids)
+        except KeyError as exc:
+            raise _error("NOT_FOUND", str(exc), 404) from exc
+        except ValueError as exc:
+            raise _error("INVALID_CLEANUP_TARGET", str(exc), 409) from exc
+
+    @app.post("/api/workbench/batch/cleanup")
+    def batch_workbench_cleanup(
+        payload: WorkbenchCleanupRequest,
+    ) -> dict[str, Any]:
+        request = payload
+        level = request.level
+        if level not in {"details", "results", "remove_task", "delete_task"}:
+            raise _error(
+                "INVALID_CLEANUP_LEVEL",
+                "任务批量清理需要选择 details、results、remove_task 或 delete_task",
+                400,
+            )
+        disposition = request.disposition if level in {"remove_task", "delete_task"} else None
+        if level in {"remove_task", "delete_task"} and disposition is None:
+            disposition = "trash"
+        if level in {"details", "results"} and request.disposition is not None:
+            raise _error(
+                "INVALID_CLEANUP_DISPOSITION",
+                "清理过程数据和采集结果不支持回收站",
+                400,
+            )
+        node_ids = [str(item) for item in request.node_ids or [] if item]
+        if not node_ids:
+            raise _error("INVALID_CLEANUP_TARGET", "node_ids 不能为空", 400)
+        request_id = _cleanup_request_id(request)
+        existing = store.get_data_cleanup_by_request(request_id)
+        if existing is not None:
+            summary = existing.get("summary") or {}
+            if (
+                existing.get("target_type") != "tasks"
+                or existing.get("level") != level
+                or existing.get("disposition") != disposition
+                or sorted(summary.get("node_ids") or []) != sorted(set(node_ids))
+            ):
+                raise _error(
+                    "CLEANUP_REQUEST_REUSED",
+                    "这个清理请求编号已被其他批量目标或方式使用",
+                    409,
+                )
+            if existing["status"] == "DONE":
+                return {"duplicate": True, "cleanup": existing}
+            raise _error(
+                "CLEANUP_IN_PROGRESS" if existing["status"] == "RUNNING" else "CLEANUP_REQUEST_REUSED",
+                "这次批量清理请求仍在执行或已部分完成，请使用新的请求编号",
+                409,
+            )
+        try:
+            preview = _batch_cleanup_preview(store, root, node_ids=node_ids)
+        except KeyError as exc:
+            raise _error("NOT_FOUND", str(exc), 404) from exc
+        except ValueError as exc:
+            raise _error("INVALID_CLEANUP_TARGET", str(exc), 409) from exc
+        _batch_cleanup_validate(
+            preview, request, level=level, disposition=disposition or "purge"
+        )
+        audit = store.start_data_cleanup(
+            request_id=request_id,
+            target_type="tasks",
+            target_id="batch",
+            level=level,
+            task_ids=list(preview.get("task_ids") or []),
+            feedback_ids=list(preview.get("feedback_ids") or []),
+            summary={
+                "targets": preview.get("targets") or [],
+                "node_ids": node_ids,
+            },
+            disposition=disposition,
+        )
+        result = _batch_task_cleanup(
+            request, level, disposition or "purge", request_id, preview
+        )
+        audit = _finish_cleanup(
+            request_id,
+            status=result["status"],
+            file_result=result,
+            error="; ".join(result["errors"]) or None,
+            trash_ids=result["trash_ids"] if disposition == "trash" else None,
+        )
+        return {
+            "deleted": level in {"remove_task", "delete_task"},
+            "cleaned": level in {"details", "results"},
+            "disposition": disposition,
+            "level": level,
+            "node_ids": node_ids,
+            "task_ids": list(preview.get("task_ids") or []),
+            "results": result["results"],
+            "bytes": result["bytes"],
+            "files": result["files"],
+            "trash_bytes": result["trash_bytes"],
+            "trash_ids": result["trash_ids"],
+            "residual_paths": result["residual_paths"],
+            "cleanup": audit,
+        }
 
     @app.get("/api/workbench/nodes/{node_id}/cleanup-preview")
     def get_workbench_node_cleanup_preview(node_id: str) -> dict[str, Any]:

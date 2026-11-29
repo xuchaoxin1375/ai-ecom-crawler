@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
+  WorkbenchBatchCleanupPreview,
   WorkbenchCleanupLevelOption,
   WorkbenchDefinitionCleanupPreview,
   WorkbenchGroupCleanupPreview,
@@ -447,6 +448,219 @@ it("moves a run to trash by default", async () => {
     deleted: true,
     trash: true,
     trashBytes: 512,
+  });
+});
+
+function batchPreview(
+  overrides: Partial<WorkbenchBatchCleanupPreview> = {},
+): WorkbenchBatchCleanupPreview {
+  const base = nodePreview();
+  return {
+    ...base,
+    node_id: undefined,
+    name: "2 个运行",
+    target_type: "runs",
+    node_ids: [],
+    nodes: [],
+    task_ids: ["web-1", "web-2"],
+    runs: [
+      { ...base.runs[0], task_id: "web-1", node_name: "fixture.example" },
+      { ...base.runs[0], task_id: "web-2", node_name: "fixture-copy" },
+    ],
+    run_count: 2,
+    levels: [
+      level({ level: "details" }),
+      level({ level: "results", requires: ["accept_unrecoverable"] }),
+      level({
+        level: "delete_run",
+        frees_bytes: 1024,
+        frees_files: 2,
+        process_bytes: 512,
+        process_files: 1,
+        trash_bytes: 512,
+        trash_files: 1,
+        requires: ["accept_unrecoverable"],
+        requires_trash: ["accept_trash"],
+        requires_purge: ["confirm_phrase"],
+      }),
+    ],
+    ...overrides,
+  };
+}
+
+it("moves selected runs to trash in one batch", async () => {
+  const onCompleted = vi.fn();
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if (path === "/api/tasks/batch/cleanup-preview") {
+      return Response.json(batchPreview());
+    }
+    if (path === "/api/tasks/batch/cleanup" && init?.method === "POST") {
+      return Response.json({
+        deleted: true,
+        disposition: "trash",
+        level: "delete_run",
+        task_ids: ["web-1", "web-2"],
+        trash_ids: ["tr-1", "tr-2"],
+        trash_bytes: 512,
+        bytes: 512,
+        files: 1,
+        results: [
+          { task_id: "web-1", status: "DONE" },
+          { task_id: "web-2", status: "DONE" },
+        ],
+        cleanup: { status: "DONE" },
+      });
+    }
+    throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  renderPage(
+    "*",
+    "/",
+    <WorkbenchCleanupDialog
+      open
+      target={{ kind: "runs", taskIds: ["web-1", "web-2"], name: "2 个运行" }}
+      onOpenChange={() => undefined}
+      onCompleted={onCompleted}
+    />,
+  );
+
+  fireEvent.click(await screen.findByRole("radio", { name: /删除运行记录/ }));
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "我已知晓这些记录会移入回收站" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "移入回收站" }));
+
+  await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
+  const post = fetchMock.mock.calls.find(
+    ([url, init]) =>
+      String(url) === "/api/tasks/batch/cleanup" && init?.method === "POST",
+  );
+  expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+    task_ids: ["web-1", "web-2"],
+    level: "delete_run",
+    disposition: "trash",
+    accept_trash: true,
+  });
+  expect(onCompleted.mock.calls[0][1]).toMatchObject({
+    level: "delete_run",
+    deleted: true,
+    trash: true,
+  });
+});
+
+it("requires the batch phrase before permanently deleting selected tasks", async () => {
+  const onCompleted = vi.fn();
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if (path === "/api/workbench/batch/cleanup-preview") {
+      return Response.json(
+        batchPreview({
+          name: "2 个任务",
+          target_type: "tasks",
+          node_ids: ["n-1", "n-2"],
+          nodes: [
+            {
+              node_id: "n-1",
+              name: "fixture.example",
+              task_ids: ["web-1"],
+              run_count: 1,
+              active_count: 0,
+              blockers: [],
+            },
+            {
+              node_id: "n-2",
+              name: "fixture-copy",
+              task_ids: ["web-2"],
+              run_count: 1,
+              active_count: 0,
+              blockers: [],
+            },
+          ],
+          levels: [
+            level({ level: "details" }),
+            level({ level: "results", requires: ["accept_unrecoverable"] }),
+            level({
+              level: "remove_task",
+              frees_bytes: 0,
+              frees_files: 0,
+              process_bytes: 0,
+              process_files: 0,
+              trash_bytes: 0,
+              trash_files: 0,
+              requires: ["confirm_name"],
+              requires_trash: ["accept_trash"],
+              requires_purge: ["confirm_phrase"],
+            }),
+            level({
+              level: "delete_task",
+              frees_bytes: 1024,
+              frees_files: 2,
+              process_bytes: 512,
+              process_files: 1,
+              trash_bytes: 512,
+              trash_files: 1,
+              requires: ["accept_unrecoverable", "confirm_name"],
+              requires_trash: ["accept_trash"],
+              requires_purge: ["confirm_phrase"],
+            }),
+          ],
+        }),
+      );
+    }
+    if (path === "/api/workbench/batch/cleanup" && init?.method === "POST") {
+      return Response.json({
+        deleted: true,
+        disposition: "purge",
+        level: "delete_task",
+        node_ids: ["n-1", "n-2"],
+        task_ids: ["web-1", "web-2"],
+        bytes: 1024,
+        files: 2,
+        results: [
+          { node_id: "n-1", status: "DONE" },
+          { node_id: "n-2", status: "DONE" },
+        ],
+        cleanup: { status: "DONE" },
+      });
+    }
+    throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  renderPage(
+    "*",
+    "/",
+    <WorkbenchCleanupDialog
+      open
+      target={{ kind: "tasks", nodeIds: ["n-1", "n-2"], name: "2 个任务" }}
+      onOpenChange={() => undefined}
+      onCompleted={onCompleted}
+    />,
+  );
+
+  fireEvent.click(await screen.findByRole("radio", { name: /删除任务及全部数据/ }));
+  fireEvent.click(screen.getByRole("radio", { name: "彻底删除" }));
+  const confirm = screen.getByRole("button", { name: "彻底删除" });
+  expect(confirm).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("输入「彻底删除」以确认批量删除"), {
+    target: { value: "彻底删除" },
+  });
+  expect(confirm).toBeEnabled();
+  fireEvent.click(confirm);
+
+  await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
+  const post = fetchMock.mock.calls.find(
+    ([url, init]) =>
+      String(url) === "/api/workbench/batch/cleanup" && init?.method === "POST",
+  );
+  expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+    node_ids: ["n-1", "n-2"],
+    level: "delete_task",
+    disposition: "purge",
+    confirm_phrase: "彻底删除",
   });
 });
 

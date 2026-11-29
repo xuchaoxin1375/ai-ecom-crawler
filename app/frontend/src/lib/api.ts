@@ -780,7 +780,7 @@ export interface WorkbenchCleanupStats {
   active_builds?: WorkbenchCleanupActiveBuild[];
   can_continue?: boolean;
   current_delivery?: boolean;
-  target_type?: "run" | "task" | "group";
+  target_type?: "run" | "task" | "group" | "runs" | "tasks";
 }
 
 export interface WorkbenchRunCleanupPreview extends WorkbenchCleanupStats {
@@ -848,9 +848,30 @@ export interface WorkbenchGroupCleanupPreview extends WorkbenchDefinitionCleanup
   task_count: number;
 }
 
+export interface WorkbenchBatchCleanupNode {
+  node_id: string;
+  name: string | null;
+  task_ids: string[];
+  run_count: number;
+  active_count: number;
+  blockers: string[];
+}
+
+export type WorkbenchBatchCleanupPreview = Omit<
+  WorkbenchDefinitionCleanupPreview,
+  "node_id"
+> & {
+  node_id?: string;
+  target_type: "runs" | "tasks";
+  node_ids: string[];
+  nodes: WorkbenchBatchCleanupNode[];
+};
+
 export interface WorkbenchCleanupActionRequest {
   level: WorkbenchCleanupLevel;
   disposition?: "trash" | "purge";
+  task_ids?: string[];
+  node_ids?: string[];
   purge_feedback?: boolean;
   detach_batch?: boolean;
   accept_delivery_impact?: boolean;
@@ -859,6 +880,7 @@ export interface WorkbenchCleanupActionRequest {
   accept_unrecoverable?: boolean;
   accept_trash?: boolean;
   confirm_name?: string;
+  confirm_phrase?: string;
   request_id?: string;
 }
 
@@ -900,6 +922,15 @@ export interface WorkbenchCleanupResult {
   trash_ids?: string[];
   trash_bytes?: number;
   residual_paths?: string[];
+  results?: Array<{
+    task_id?: string;
+    node_id?: string;
+    status: "DONE" | "PARTIAL" | "FAILED";
+    error?: string;
+    residual_paths?: string[];
+    trash_id?: string;
+    trash_ids?: string[];
+  }>;
   bytes: number;
   files: number;
   cleanup?: WorkbenchCleanupAudit | null;
@@ -2922,6 +2953,46 @@ export function cleanupTask(
     "POST",
     body,
   );
+}
+
+export function getBatchRunCleanupPreview(
+  taskIds: string[],
+): Promise<WorkbenchBatchCleanupPreview> {
+  return sendJson<WorkbenchBatchCleanupPreview>(
+    "/api/tasks/batch/cleanup-preview",
+    "POST",
+    { task_ids: taskIds },
+  );
+}
+
+export function cleanupBatchRuns(
+  taskIds: string[],
+  body: WorkbenchCleanupActionRequest,
+): Promise<WorkbenchCleanupResult> {
+  return sendJson<WorkbenchCleanupResult>("/api/tasks/batch/cleanup", "POST", {
+    ...body,
+    task_ids: taskIds,
+  });
+}
+
+export function getBatchTaskCleanupPreview(
+  nodeIds: string[],
+): Promise<WorkbenchBatchCleanupPreview> {
+  return sendJson<WorkbenchBatchCleanupPreview>(
+    "/api/workbench/batch/cleanup-preview",
+    "POST",
+    { node_ids: nodeIds },
+  );
+}
+
+export function cleanupBatchTasks(
+  nodeIds: string[],
+  body: WorkbenchCleanupActionRequest,
+): Promise<WorkbenchCleanupResult> {
+  return sendJson<WorkbenchCleanupResult>("/api/workbench/batch/cleanup", "POST", {
+    ...body,
+    node_ids: nodeIds,
+  });
 }
 
 export function getTrash(

@@ -3,10 +3,15 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import {
+  cleanupBatchRuns,
+  cleanupBatchTasks,
   cleanupTask,
   cleanupWorkbenchNode,
+  getBatchRunCleanupPreview,
+  getBatchTaskCleanupPreview,
   getTaskCleanup,
   getWorkbenchNodeCleanup,
+  type WorkbenchBatchCleanupPreview,
   type WorkbenchCleanupActionRequest,
   type WorkbenchCleanupLevel,
   type WorkbenchCleanupLevelOption,
@@ -23,7 +28,9 @@ import { cn } from "../../lib/cn";
 export type WorkbenchCleanupTarget =
   | { kind: "node"; nodeId: string; name: string }
   | { kind: "group"; nodeId: string; name: string }
-  | { kind: "run"; taskId: string; name: string };
+  | { kind: "run"; taskId: string; name: string }
+  | { kind: "runs"; taskIds: string[]; name: string }
+  | { kind: "tasks"; nodeIds: string[]; name: string };
 
 export interface WorkbenchCleanupOutcome {
   level: WorkbenchCleanupLevel;
@@ -102,6 +109,8 @@ const REQUIREMENT_LABELS: Record<string, string> = {
 function targetKey(target: WorkbenchCleanupTarget | null): string {
   if (!target) return "";
   if (target.kind === "run") return `run:${target.taskId}`;
+  if (target.kind === "runs") return `runs:${target.taskIds.join(",")}`;
+  if (target.kind === "tasks") return `tasks:${target.nodeIds.join(",")}`;
   return `${target.kind}:${target.nodeId}`;
 }
 
@@ -114,7 +123,10 @@ function makeRequestId(target: WorkbenchCleanupTarget): string {
 }
 
 function batchLinkText(
-  preview: WorkbenchDefinitionCleanupPreview | WorkbenchRunCleanupPreview,
+  preview:
+    | WorkbenchDefinitionCleanupPreview
+    | WorkbenchBatchCleanupPreview
+    | WorkbenchRunCleanupPreview,
 ): string {
   const links = preview.batch_links ?? [];
   if (!links.length) return "";
@@ -130,13 +142,20 @@ function batchLinkText(
 }
 
 function isDefinitionPreview(
-  preview: WorkbenchDefinitionCleanupPreview | WorkbenchRunCleanupPreview | null,
-): preview is WorkbenchDefinitionCleanupPreview | WorkbenchGroupCleanupPreview {
+  preview:
+    | WorkbenchDefinitionCleanupPreview
+    | WorkbenchBatchCleanupPreview
+    | WorkbenchRunCleanupPreview
+    | null,
+): preview is
+  | WorkbenchDefinitionCleanupPreview
+  | WorkbenchGroupCleanupPreview
+  | WorkbenchBatchCleanupPreview {
   return Boolean(preview && "runs" in preview);
 }
 
 function isGroupPreview(
-  preview: WorkbenchDefinitionCleanupPreview | null,
+  preview: WorkbenchDefinitionCleanupPreview | WorkbenchBatchCleanupPreview | null,
 ): preview is WorkbenchGroupCleanupPreview {
   return Boolean(preview && "node_ids" in preview && "task_count" in preview);
 }
@@ -151,6 +170,7 @@ export function WorkbenchCleanupDialog({
   const [disposition, setDisposition] = useState<CleanupDisposition>("trash");
   const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
   const [confirmName, setConfirmName] = useState("");
+  const [confirmPhrase, setConfirmPhrase] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [requestId] = useState(() => (target ? makeRequestId(target) : ""));
@@ -159,6 +179,7 @@ export function WorkbenchCleanupDialog({
     setLevel(next);
     setConfirmed({});
     setConfirmName("");
+    setConfirmPhrase("");
     if (LEVEL_META[next].group === "delete") {
       setDisposition("trash");
     }
@@ -168,19 +189,26 @@ export function WorkbenchCleanupDialog({
     setDisposition(next);
     setConfirmed({});
     setConfirmName("");
+    setConfirmPhrase("");
   }
 
   const previewQuery = useQuery<
     | WorkbenchDefinitionCleanupPreview
     | WorkbenchGroupCleanupPreview
     | WorkbenchRunCleanupPreview
+    | WorkbenchBatchCleanupPreview
   >({
     queryKey: ["cleanup-preview", target?.kind ?? "", targetKey(target)],
     queryFn: ({ signal }) => {
       if (!target) throw new Error("cleanup target is missing");
-      return target.kind === "run"
-        ? getTaskCleanup(target.taskId, signal)
-        : getWorkbenchNodeCleanup(target.nodeId, signal);
+      if (target.kind === "run") return getTaskCleanup(target.taskId, signal);
+      if (target.kind === "runs") {
+        return getBatchRunCleanupPreview(target.taskIds);
+      }
+      if (target.kind === "tasks") {
+        return getBatchTaskCleanupPreview(target.nodeIds);
+      }
+      return getWorkbenchNodeCleanup(target.nodeId, signal);
     },
     enabled: open && Boolean(target),
     retry: false,
@@ -213,8 +241,12 @@ export function WorkbenchCleanupDialog({
   const confirmNameMatches =
     !requiresConfirmName ||
     (confirmName.trim() !== "" && confirmName.trim() === String(confirmTarget).trim());
+  const requiresConfirmPhrase = requires.includes("confirm_phrase");
+  const confirmPhraseMatches =
+    !requiresConfirmPhrase || confirmPhrase.trim() === "彻底删除";
   const requirementsMet = requires.every((requirement) => {
     if (requirement === "confirm_name") return confirmNameMatches;
+    if (requirement === "confirm_phrase") return confirmPhraseMatches;
     return Boolean(confirmed[requirement]);
   });
   const canConfirm =
@@ -303,6 +335,8 @@ export function WorkbenchCleanupDialog({
     for (const requirement of requires) {
       if (requirement === "confirm_name") {
         body.confirm_name = confirmName.trim();
+      } else if (requirement === "confirm_phrase") {
+        body.confirm_phrase = confirmPhrase.trim();
       } else if (requirement === "purge_feedback") {
         body.purge_feedback = true;
       } else if (requirement === "detach_batch") {
@@ -315,36 +349,61 @@ export function WorkbenchCleanupDialog({
     }
     try {
       const result =
-        target.kind === "run"
-          ? await cleanupTask(target.taskId, body)
-          : await cleanupWorkbenchNode(target.nodeId, body);
+        target.kind === "runs"
+          ? await cleanupBatchRuns(target.taskIds, body)
+          : target.kind === "tasks"
+            ? await cleanupBatchTasks(target.nodeIds, body)
+            : target.kind === "run"
+              ? await cleanupTask(target.taskId, body)
+              : await cleanupWorkbenchNode(target.nodeId, body);
       const deleted = isDeleteLevel;
       const trash = isDeleteLevel && disposition === "trash";
       const name =
         taskPreview?.name ?? (target.kind === "run" ? target.taskId : target.name);
+      const isBatch = target.kind === "runs" || target.kind === "tasks";
+      const batchCount =
+        target.kind === "runs"
+          ? target.taskIds.length
+          : target.kind === "tasks"
+            ? target.nodeIds.length
+            : 0;
       const groupTaskCount = groupPreview?.task_count ?? taskPreview?.runs.length ?? 0;
+      const subject =
+        target.kind === "runs"
+          ? `${batchCount} 个运行`
+          : target.kind === "tasks"
+            ? `${batchCount} 个任务`
+            : `「${name}」`;
       const trashBytes = result.trash_bytes ?? selected.trash_bytes ?? 0;
       const message =
         selected.level === "details"
           ? target.kind === "group"
             ? `已清理目录「${name}」下 ${groupTaskCount} 个任务的过程数据，释放 ${formatBytes(result.bytes)}；采集结果和运行摘要保留。`
-            : `已清理「${name}」的过程数据，释放 ${formatBytes(result.bytes)}；采集结果和运行摘要保留。`
+            : `已清理${isBatch ? subject : `「${name}」`}的过程数据，释放 ${formatBytes(result.bytes)}；采集结果和运行摘要保留。`
           : selected.level === "results"
             ? target.kind === "group"
               ? `已清理目录「${name}」下 ${groupTaskCount} 个任务的采集结果，释放 ${formatBytes(result.bytes)}；运行记录和运行摘要保留。`
-              : `已清理「${name}」的采集结果，释放 ${formatBytes(result.bytes)}；运行记录和运行摘要保留。`
+              : `已清理${isBatch ? subject : `「${name}」`}的采集结果，释放 ${formatBytes(result.bytes)}；运行记录和运行摘要保留。`
             : trash
               ? selected.level === "remove_task"
-                ? `已把任务「${name}」移出任务树并移入回收站；运行记录和结果保留。`
+                ? `已把${isBatch ? subject : `任务「${name}」`}移出任务树并移入回收站；运行记录和结果保留。`
                 : target.kind === "group"
                   ? `已把目录「${name}」下的 ${groupTaskCount} 个任务移入回收站；立即释放 ${formatBytes(result.bytes)}，结果和摘要 ${formatBytes(trashBytes)} 保留在回收站。`
-                  : `已把「${name}」移入回收站；立即释放 ${formatBytes(result.bytes)}，结果和摘要 ${formatBytes(trashBytes)} 保留在回收站。`
+                  : `已把${isBatch ? subject : `「${name}」`}移入回收站；立即释放 ${formatBytes(result.bytes)}，结果和摘要 ${formatBytes(trashBytes)} 保留在回收站。`
               : selected.level === "remove_task"
-                ? `已彻底删除任务「${name}」的配置和节点；运行记录保留。`
+                ? `已彻底删除${isBatch ? subject : `任务「${name}」`}的配置和节点；运行记录保留。`
                 : target.kind === "group"
                   ? `已彻底删除目录「${name}」下的 ${groupTaskCount} 个任务及其全部数据。`
-                  : `已彻底删除「${name}」及其全部数据。`;
-      onCompleted(result.duplicate ? `${message} 这次请求已经完成过。` : message, {
+                  : `已彻底删除${isBatch ? subject : `「${name}」`}及其全部数据。`;
+      const partial = (result.results ?? []).filter(
+        (item) => item.status !== "DONE",
+      ).length;
+      const finalMessage = result.duplicate
+        ? `${message} 这次请求已经完成过。`
+        : partial
+          ? `${message} ${partial} 项未完成，请检查逐项结果。`
+          : message;
+      onCompleted(finalMessage, {
         level: selected.level,
         disposition: isDeleteLevel ? disposition : undefined,
         deleted,
@@ -630,6 +689,27 @@ export function WorkbenchCleanupDialog({
                         />
                         {confirmName && !confirmNameMatches ? (
                           <p className="text-danger">名称不一致，不能继续。</p>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {requires.includes("confirm_phrase") ? (
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="workbench-cleanup-confirm-phrase"
+                          className="block text-ink-2"
+                        >
+                          输入「彻底删除」以确认批量删除
+                        </label>
+                        <Input
+                          id="workbench-cleanup-confirm-phrase"
+                          value={confirmPhrase}
+                          onChange={(event) => setConfirmPhrase(event.target.value)}
+                          placeholder="彻底删除"
+                          autoComplete="off"
+                          disabled={busy}
+                        />
+                        {confirmPhrase && !confirmPhraseMatches ? (
+                          <p className="text-danger">请完整输入「彻底删除」。</p>
                         ) : null}
                       </div>
                     ) : null}

@@ -35,7 +35,7 @@ updated: 2026-11-29
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [SPEC-65E](SPEC-65E.md) | 结果有效性与默认导出白名单 | implemented | OpenCode | [55](../55-数据清理与规则变更设计.md) | 按 spec 任务表 | 待用户验收；T-01～T-04 已实现 | `workbench/spec-65e-result-validity-20261129/` |
-| [SPEC-68B](SPEC-68B.md) | 批量清理与任务树选择 | approved | OpenCode | [68](../68-批量清理与回收站设计.md) | 按 spec 任务表 | 实现最近运行与任务树批量清理 | 待实现 |
+| [SPEC-68B](SPEC-68B.md) | 批量清理与任务树选择 | implemented | OpenCode | [68](../68-批量清理与回收站设计.md) | 按 spec 任务表 | 待用户验收；最近运行与任务树批量已实现 | `workbench/spec-68b-batch-20261130/` |
 
 `SPEC-65C` 和 `SPEC-65D` 已验收，见下方已完成规格。
 

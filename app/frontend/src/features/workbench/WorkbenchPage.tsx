@@ -28,6 +28,7 @@ import {
   FolderPlus,
   GitBranchPlus,
   Layers,
+  ListChecks,
   ListPlus,
   Maximize2,
   MoreHorizontal,
@@ -408,6 +409,8 @@ export function WorkbenchPage() {
   const [queryValue, setQueryValue] = useState("");
   const [treeSearch, setTreeSearch] = useState("");
   const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(new Set());
+  const [treeSelectionMode, setTreeSelectionMode] = useState(false);
+  const [selectedNodeIds, setSelectedNodeIds] = useState<Set<string>>(new Set());
   const [recentWidthsCustomized, setRecentWidthsCustomized] = useState(false);
   const resetRecentWidthsRef = useRef<(() => void) | null>(null);
   const [treeWidth, setTreeWidth] = useState(() =>
@@ -985,6 +988,11 @@ export function WorkbenchPage() {
   }
 
   function handleCleanupCompleted(message: string, outcome: WorkbenchCleanupOutcome) {
+    if (cleanupTarget?.kind === "runs" || cleanupTarget?.kind === "tasks") {
+      setSelectedTaskIds(new Set());
+      setSelectedNodeIds(new Set());
+      setTreeSelectionMode(false);
+    }
     if (!outcome.deleted) {
       setCleanupTarget(null);
       void refreshWorkbench();
@@ -1844,6 +1852,67 @@ export function WorkbenchPage() {
     );
   }
 
+  function taskNodeIdsUnder(nodeId: string): string[] {
+    const result: string[] = [];
+    const stack = [nodeId];
+    while (stack.length) {
+      const current = stack.pop();
+      if (!current) continue;
+      const node = nodesById.get(current);
+      if (node?.node_type === "task") result.push(node.node_id);
+      for (const child of children.get(current) ?? []) stack.push(child.node_id);
+    }
+    return result;
+  }
+
+  function toggleTreeSelectionMode() {
+    setTreeSelectionMode((current) => !current);
+    setSelectedNodeIds(new Set());
+  }
+
+  function toggleNodeSelection(nodeId: string) {
+    setSelectedNodeIds((current) => {
+      const next = new Set(current);
+      if (next.has(nodeId)) next.delete(nodeId);
+      else next.add(nodeId);
+      return next;
+    });
+  }
+
+  function toggleSubtreeSelection(nodeId: string) {
+    const ids = taskNodeIdsUnder(nodeId);
+    if (!ids.length) return;
+    setSelectedNodeIds((current) => {
+      const allSelected = ids.every((id) => current.has(id));
+      const next = new Set(current);
+      for (const id of ids) {
+        if (allSelected) next.delete(id);
+        else next.add(id);
+      }
+      return next;
+    });
+  }
+
+  function selectAllVisibleTasks() {
+    const ids = nodes
+      .filter(
+        (node) =>
+          node.node_type === "task" &&
+          (!visibleNodeIds || visibleNodeIds.has(node.node_id)),
+      )
+      .map((node) => node.node_id);
+    setSelectedNodeIds(new Set(ids));
+  }
+
+  function openTreeBatchCleanup() {
+    if (selectedNodeIds.size === 0) return;
+    setCleanupTarget({
+      kind: "tasks",
+      nodeIds: [...selectedNodeIds],
+      name: `${selectedNodeIds.size} 个任务`,
+    });
+  }
+
   async function pauseSelected() {
     if (readOnly || bulkPauseIds.length === 0) return;
     setActionBusy("pause:bulk");
@@ -2639,6 +2708,18 @@ export function WorkbenchPage() {
     const isGroup = node.node_type === "group";
     const open = searchNeedle ? true : !collapsed.has(node.node_id);
     const selected = selectedNodeId === node.node_id;
+    const subtreeTaskIds = isGroup ? taskNodeIdsUnder(node.node_id) : [];
+    const checked =
+      treeSelectionMode &&
+      (isGroup
+        ? subtreeTaskIds.length > 0 &&
+          subtreeTaskIds.every((id) => selectedNodeIds.has(id))
+        : selectedNodeIds.has(node.node_id));
+    const indeterminate =
+      treeSelectionMode &&
+      isGroup &&
+      !checked &&
+      subtreeTaskIds.some((id) => selectedNodeIds.has(id));
     const run = node.current_run;
     const runState = run?.state ?? null;
     const definition = node.definition;
@@ -2668,16 +2749,18 @@ export function WorkbenchPage() {
       <div key={node.node_id}>
         <div
           data-tree-row
-          draggable={!readOnly}
+          draggable={!readOnly && !treeSelectionMode}
           onDragStart={(event) => handleTreeDragStart(event, node)}
           onDragEnd={handleTreeDragEnd}
           onDragOver={(event) => handleNodeDragOver(event, node)}
           onDragLeave={(event) => handleNodeDragLeave(event, node)}
           onDrop={(event) => handleNodeDrop(event, node)}
-          onContextMenu={(event) => openNodeMenu(event, node)}
+          onContextMenu={(event) => {
+            if (!treeSelectionMode) openNodeMenu(event, node);
+          }}
           className={cn(
             "group relative flex min-w-0 items-center gap-1 rounded-control pr-1 text-sm",
-            selected
+            selected || (treeSelectionMode && checked)
               ? "bg-accent-soft text-accent"
               : "text-ink-2 hover:bg-surface-muted",
             draggedNodeId === node.node_id && "opacity-50",
@@ -2687,6 +2770,23 @@ export function WorkbenchPage() {
           )}
           style={{ paddingLeft: 4 + depth * 14 }}
         >
+          {treeSelectionMode ? (
+            <input
+              type="checkbox"
+              className="ml-1 h-3.5 w-3.5 shrink-0 cursor-pointer accent-accent"
+              aria-label={
+                isGroup ? `选择 ${node.name} 下全部任务` : `选择任务 ${node.name}`
+              }
+              checked={checked}
+              onChange={() => {
+                if (isGroup) toggleSubtreeSelection(node.node_id);
+                else toggleNodeSelection(node.node_id);
+              }}
+              ref={(element) => {
+                if (element) element.indeterminate = indeterminate;
+              }}
+            />
+          ) : null}
           {depth > 0
             ? Array.from({ length: depth }, (_, index) => (
                 <span
@@ -2727,10 +2827,25 @@ export function WorkbenchPage() {
               "flex min-w-0 flex-1 gap-1.5 py-1.5 text-left",
               isGroup ? "items-center" : "items-start",
             )}
-            onClick={() => selectNode(node)}
-            onDoubleClick={() => openNodeDetail(node)}
+            onClick={() => {
+              if (treeSelectionMode) {
+                if (isGroup) toggleSubtreeSelection(node.node_id);
+                else toggleNodeSelection(node.node_id);
+              } else {
+                selectNode(node);
+              }
+            }}
+            onDoubleClick={() => {
+              if (!treeSelectionMode) openNodeDetail(node);
+            }}
             title={`${paths.get(node.node_id) ?? node.name} · ${
-              isGroup ? "双击展开或收起" : "双击打开任务详情"
+              treeSelectionMode
+                ? isGroup
+                  ? "点击选择整棵子树"
+                  : "点击切换选择"
+                : isGroup
+                  ? "双击展开或收起"
+                  : "双击打开任务详情"
             }`}
           >
             {isGroup ? (
@@ -2767,6 +2882,7 @@ export function WorkbenchPage() {
                     const rect = event.currentTarget.getBoundingClientRect();
                     openCreateMenu({ x: rect.left, y: rect.bottom + 4 }, node);
                   }}
+                  hidden={treeSelectionMode}
                 >
                   <Plus size={11} aria-hidden="true" />
                 </button>
@@ -3039,6 +3155,19 @@ export function WorkbenchPage() {
                     aria-hidden="true"
                   />
                 </Button>
+                {!readOnly ? (
+                  <Button
+                    size="sm"
+                    variant={treeSelectionMode ? "secondary" : "ghost"}
+                    className="h-7 w-7 shrink-0 px-0"
+                    onClick={toggleTreeSelectionMode}
+                    aria-label={treeSelectionMode ? "退出选择模式" : "选择任务"}
+                    aria-pressed={treeSelectionMode}
+                    title={treeSelectionMode ? "退出选择模式" : "选择任务"}
+                  >
+                    <ListChecks size={13} aria-hidden="true" />
+                  </Button>
+                ) : null}
               </div>
             </div>
             <div className="border-t border-line px-2 py-1.5">
@@ -3053,6 +3182,36 @@ export function WorkbenchPage() {
               />
             </div>
           </div>
+          {treeSelectionMode ? (
+            <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent-soft px-2 py-1.5 text-[11px] text-ink-2">
+              <span>
+                已选 <b className="tabular">{selectedNodeIds.size}</b> 个任务
+              </span>
+              <Button
+                size="sm"
+                className="h-6 px-2 text-[11px]"
+                onClick={selectAllVisibleTasks}
+                disabled={matchingTaskCount === 0}
+              >
+                全选当前列表
+              </Button>
+              <Button
+                size="sm"
+                className="h-6 px-2 text-[11px]"
+                onClick={openTreeBatchCleanup}
+                disabled={selectedNodeIds.size === 0}
+              >
+                清理数据…
+              </Button>
+              <button
+                type="button"
+                className="ml-auto rounded-control px-2 py-1 text-ink-3 hover:bg-surface-muted hover:text-ink"
+                onClick={() => setSelectedNodeIds(new Set())}
+              >
+                清除选择
+              </button>
+            </div>
+          ) : null}
           {treeError ? (
             <div className="p-2">
               <ErrorNotice
@@ -3422,6 +3581,20 @@ export function WorkbenchPage() {
                   onClick={() => void pauseSelected()}
                 >
                   暂停所选
+                </Button>
+                <Button
+                  size="sm"
+                  className="h-6 px-2 text-[11px]"
+                  disabled={readOnly || visibleSelected.length === 0}
+                  onClick={() =>
+                    setCleanupTarget({
+                      kind: "runs",
+                      taskIds: visibleSelected.map((item) => item.task_id),
+                      name: `${visibleSelected.length} 个运行`,
+                    })
+                  }
+                >
+                  清理所选…
                 </Button>
                 <Button
                   size="sm"
@@ -4586,7 +4759,13 @@ export function WorkbenchPage() {
       {cleanupTarget ? (
         <WorkbenchCleanupDialog
           key={
-            cleanupTarget.kind === "run" ? cleanupTarget.taskId : cleanupTarget.nodeId
+            cleanupTarget.kind === "runs"
+              ? `runs:${cleanupTarget.taskIds.join(",")}`
+              : cleanupTarget.kind === "tasks"
+                ? `tasks:${cleanupTarget.nodeIds.join(",")}`
+                : cleanupTarget.kind === "run"
+                  ? `run:${cleanupTarget.taskId}`
+                  : `${cleanupTarget.kind}:${cleanupTarget.nodeId}`
           }
           open
           target={cleanupTarget}
