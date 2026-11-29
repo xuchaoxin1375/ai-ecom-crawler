@@ -276,7 +276,7 @@ export interface TaskContentAudit {
 export interface QualityException {
   source_url?: string;
   description_status?: string;
-  partial_reason?: string;
+  partial_reason?: string | null;
   missing_reasons?: Record<string, unknown> | string | null;
   [key: string]: unknown;
 }
@@ -1097,6 +1097,37 @@ export interface TaskItem {
 export interface TaskItemPage {
   total: number;
   items: TaskItem[];
+}
+
+export type TaskRequestLevel = "all" | "errors" | "retry" | "429";
+
+export interface TaskRequestRecord {
+  seq: number;
+  ts: string;
+  attempt: number;
+  engine: string;
+  item_type: string | null;
+  url: string;
+  status: number;
+  duration_ms: number;
+  bytes: number;
+  error: string | null;
+  retry_after: number | null;
+}
+
+export interface TaskRequestPage {
+  task_id: string;
+  state: string;
+  live: boolean;
+  available: boolean;
+  reason: "legacy" | "empty" | "not_started" | null;
+  truncated: boolean;
+  truncated_reason: "records" | "bytes" | null;
+  skipped_lines: number;
+  total: number;
+  offset: number;
+  limit: number;
+  items: TaskRequestRecord[];
 }
 
 export interface TaskCsvPage {
@@ -2163,6 +2194,28 @@ export function getTaskCsv(
 ): Promise<TaskCsvPage> {
   return getJson<TaskCsvPage>(
     `/api/tasks/${encodeURIComponent(taskId)}/csv${query({ limit, offset })}`,
+    signal,
+  );
+}
+
+export function getTaskRequests(
+  taskId: string,
+  params: {
+    limit?: number;
+    offset?: number;
+    level?: TaskRequestLevel;
+    q?: string;
+  } = {},
+  signal?: AbortSignal,
+): Promise<TaskRequestPage> {
+  const level = params.level && params.level !== "all" ? params.level : undefined;
+  return getJson<TaskRequestPage>(
+    `/api/tasks/${encodeURIComponent(taskId)}/requests${query({
+      limit: params.limit ?? 50,
+      offset: params.offset ?? 0,
+      level,
+      q: params.q?.trim() || undefined,
+    })}`,
     signal,
   );
 }

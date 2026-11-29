@@ -124,6 +124,11 @@ from ..runtime.models import (
     WorkItem,
     utc_now,
 )
+from ..runtime.request_log import (
+    read_request_page,
+    request_log_etag,
+    request_log_fingerprint,
+)
 from ..runtime.rule import RuleError, RulePackage, load_rule
 from ..runtime.store import (
     BatchFolderConflictError,
@@ -4849,6 +4854,56 @@ def create_app(
             start=start,
             end=end,
         )
+        return JSONResponse(content=payload, headers=headers)
+
+    @app.get("/api/tasks/{task_id}/requests")
+    def list_task_requests(
+        task_id: str,
+        request: Request,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        level: Annotated[str, Query(pattern="^(all|errors|retry|429)$")] = "all",
+        q: Annotated[str | None, Query(max_length=2048)] = None,
+    ) -> Response:
+        task = require_task(task_id)
+        task_dir = root / task.task_id
+        path = task_dir / "requests.ndjson"
+        page = read_request_page(
+            path,
+            limit=limit,
+            offset=offset,
+            level=level,
+            query=q,
+        )
+        if (
+            page["reason"] == "legacy"
+            and task.state in {"DRAFT", "QUEUED"}
+            and not task.started_at
+        ):
+            page["reason"] = "not_started"
+        fingerprint = request_log_fingerprint(
+            path,
+            limit=limit,
+            offset=offset,
+            level=level,
+            query=q,
+            state=task.state,
+            updated_at=task.updated_at,
+        )
+        etag = request_log_etag(fingerprint)
+        terminal = task.state in {"FINISHED", "CANCELLED"}
+        headers = {
+            "ETag": etag,
+            "Cache-Control": "private, max-age=15" if terminal else "no-store",
+        }
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        payload = {
+            "task_id": task.task_id,
+            "state": task.state,
+            "live": not terminal,
+            **page,
+        }
         return JSONResponse(content=payload, headers=headers)
 
     @app.get("/api/tasks/{task_id}/csv")

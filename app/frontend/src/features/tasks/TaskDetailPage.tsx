@@ -63,6 +63,7 @@ import { taskIsActive } from "../sites/site";
 import { FeedbackPanel } from "./FeedbackPanel";
 import { QualityExceptionsSection } from "./QualityExceptionsSection";
 import { TaskItemsSection } from "./TaskItemsSection";
+import { TaskRequestLogSection } from "./TaskRequestLogSection";
 import { taskRuleIsStale, taskTypeLabel } from "./task";
 import { useTaskStream } from "./useTaskStream";
 import { TaskNextActions } from "./TaskNextActions";
@@ -131,13 +132,14 @@ function DetailSkeleton() {
   );
 }
 
-const TASK_VIEWS = ["data", "quality", "analysis", "detail"] as const;
+const TASK_VIEWS = ["data", "quality", "analysis", "requests", "detail"] as const;
 type TaskView = (typeof TASK_VIEWS)[number];
 
 const TASK_VIEW_LABELS: Record<TaskView, string> = {
   data: "数据明细",
   quality: "质量与验收",
   analysis: "运行分析",
+  requests: "请求日志",
   detail: "运行明细",
 };
 
@@ -570,6 +572,7 @@ export function TaskDetailPage() {
         ),
     quality: formatNumber(quality.length + (task.feedback?.open ?? 0)),
     analysis: "",
+    requests: "",
     detail: "",
   };
 
@@ -600,15 +603,17 @@ export function TaskDetailPage() {
       ) : null}
       {failedOnly ? (
         <Link className="text-sm text-accent underline" to="?view=data">
-          查看全部工作项
+          返回数据明细
         </Link>
       ) : null}
-      <TaskItemsSection
-        key={String(failedOnly)}
-        taskId={task.task_id}
-        taskActive={active}
-        failedOnly={failedOnly}
-      />
+      {isDiscovery || failedOnly ? (
+        <TaskItemsSection
+          key={String(failedOnly)}
+          taskId={task.task_id}
+          taskActive={active}
+          failedOnly={failedOnly}
+        />
+      ) : null}
     </>
   );
 
@@ -732,10 +737,15 @@ export function TaskDetailPage() {
     </Suspense>
   );
 
+  const requestsContent = (
+    <TaskRequestLogSection taskId={task.task_id} taskState={task.state} />
+  );
+
   const panels: Record<TaskView, ReactNode> = {
     data: dataContent,
     quality: qualityContent,
     analysis: analysisContent,
+    requests: requestsContent,
     detail: detailContent,
   };
 

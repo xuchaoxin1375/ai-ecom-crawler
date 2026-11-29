@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { TaskAnalysis, TaskSummary } from "../../lib/api";
+import type { TaskAnalysis, TaskRequestPage, TaskSummary } from "../../lib/api";
 import { renderPage, type RenderEntry } from "../../test/renderPage";
 import { TaskDetailPage } from "./TaskDetailPage";
 
@@ -77,6 +77,9 @@ function openTaskPage(
         return cancelTask();
       if (path === "/api/tasks/web-1/items" || path === "/api/tasks/web-1/feedback") {
         return Response.json({ items: [], total: 0 });
+      }
+      if (path === "/api/tasks/web-1/requests") {
+        return Response.json(requestsFixture);
       }
       if (path === "/api/tasks/web-1/analysis") {
         return Response.json(analysis);
@@ -227,6 +230,48 @@ const analysisFixture: TaskAnalysis = {
     legacy_reasons: false,
   },
   diagnostics: [],
+};
+
+const requestsFixture: TaskRequestPage = {
+  task_id: "web-1",
+  state: "FINISHED",
+  live: false,
+  available: true,
+  reason: null,
+  truncated: false,
+  truncated_reason: null,
+  skipped_lines: 0,
+  total: 2,
+  offset: 0,
+  limit: 50,
+  items: [
+    {
+      seq: 1,
+      ts: "2026-11-24T10:19:00.123Z",
+      attempt: 1,
+      engine: "static",
+      item_type: "product",
+      url: "https://fixture.test/p/1",
+      status: 200,
+      duration_ms: 123.4,
+      bytes: 1024,
+      error: null,
+      retry_after: null,
+    },
+    {
+      seq: 0,
+      ts: "2026-11-24T10:18:00.123Z",
+      attempt: 2,
+      engine: "browser",
+      item_type: "product",
+      url: "https://fixture.test/p/2",
+      status: 429,
+      duration_ms: 90,
+      bytes: 0,
+      error: "rate limited",
+      retry_after: 2,
+    },
+  ],
 };
 
 const emptyTask: TaskSummary = {
@@ -456,6 +501,55 @@ describe("task detail recovery", () => {
       expect(
         screen.queryByRole("heading", { name: "已采数据预览" }),
       ).not.toBeInTheDocument();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("keeps product data detail focused on live data", async () => {
+    const { unmount } = openTaskPage(finishedTask);
+    try {
+      expect(
+        await screen.findByRole("heading", { name: "CSV 表格预览" }),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("heading", { name: "任务明细" }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: /请求日志/ })).toBeVisible();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("keeps failed work items reachable from the deep link", async () => {
+    const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?items=failed");
+    try {
+      expect(await screen.findByRole("heading", { name: "失败工作项" })).toBeVisible();
+      expect(
+        screen.queryByRole("heading", { name: "CSV 表格预览" }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByRole("link", { name: "返回数据明细" })).toHaveAttribute(
+        "href",
+        "/tasks/web-1?view=data",
+      );
+    } finally {
+      unmount();
+    }
+  });
+
+  it("opens the request log from the tab bar", async () => {
+    const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?view=requests");
+    try {
+      expect(await screen.findByRole("tab", { name: /请求日志/ })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(await screen.findByRole("heading", { name: "请求日志" })).toBeVisible();
+      const table = await screen.findByRole("table", { name: "请求日志" });
+      expect(
+        within(table).getByRole("link", { name: "https://fixture.test/p/1" }),
+      ).toHaveAttribute("href", "https://fixture.test/p/1");
+      expect(within(table).getByText("429")).toBeVisible();
     } finally {
       unmount();
     }
