@@ -4772,6 +4772,25 @@ export function WorkbenchPage() {
           onOpenChange={(open) => {
             if (!open) setCleanupTarget(null);
           }}
+          onExcludeBlocked={(ids) => {
+            if (cleanupTarget.kind === "runs") {
+              setSelectedTaskIds((current) => {
+                const next = new Set(current);
+                for (const id of ids) next.delete(id);
+                return next;
+              });
+            } else if (cleanupTarget.kind === "tasks") {
+              setSelectedNodeIds((current) => {
+                const next = new Set(current);
+                for (const id of ids) next.delete(id);
+                return next;
+              });
+            }
+            showToast(
+              "info",
+              `已排除 ${ids.length} 个阻断项；请重新打开清理确认剩余对象。`,
+            );
+          }}
           onCompleted={handleCleanupCompleted}
         />
       ) : null}

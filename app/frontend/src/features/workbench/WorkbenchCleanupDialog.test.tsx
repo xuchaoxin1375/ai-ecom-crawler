@@ -664,6 +664,66 @@ it("requires the batch phrase before permanently deleting selected tasks", async
   });
 });
 
+it("excludes blocked batch targets", async () => {
+  const onExcludeBlocked = vi.fn();
+  const fetchMock = vi.fn(async (url: string) => {
+    const path = url.split("?")[0];
+    if (path === "/api/workbench/batch/cleanup-preview") {
+      return Response.json(
+        batchPreview({
+          name: "2 个任务",
+          target_type: "tasks",
+          node_ids: ["n-1", "n-2"],
+          nodes: [
+            {
+              node_id: "n-1",
+              name: "fixture.example",
+              task_ids: ["web-1"],
+              run_count: 1,
+              active_count: 0,
+              blockers: [],
+            },
+            {
+              node_id: "n-2",
+              name: "fixture-copy",
+              task_ids: ["web-2"],
+              run_count: 1,
+              active_count: 1,
+              blockers: ["任务下仍有未结束运行"],
+            },
+          ],
+          blockers: ["fixture-copy：任务下仍有未结束运行"],
+          levels: [
+            level({
+              level: "delete_task",
+              available: false,
+              blockers: ["fixture-copy：任务下仍有未结束运行"],
+              requires_trash: ["accept_trash"],
+            }),
+          ],
+        }),
+      );
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  renderPage(
+    "*",
+    "/",
+    <WorkbenchCleanupDialog
+      open
+      target={{ kind: "tasks", nodeIds: ["n-1", "n-2"], name: "2 个任务" }}
+      onOpenChange={() => undefined}
+      onCompleted={() => undefined}
+      onExcludeBlocked={onExcludeBlocked}
+    />,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "排除阻断项（1）" }));
+  expect(onExcludeBlocked).toHaveBeenCalledWith(["n-2"]);
+});
+
 it("deletes a directory subtree after confirming the directory name", async () => {
   const onCompleted = vi.fn();
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {

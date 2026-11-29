@@ -49,6 +49,7 @@ interface WorkbenchCleanupDialogProps {
   target: WorkbenchCleanupTarget | null;
   onOpenChange: (open: boolean) => void;
   onCompleted: (message: string, outcome: WorkbenchCleanupOutcome) => void;
+  onExcludeBlocked?: (ids: string[]) => void;
 }
 
 type CleanupDisposition = "trash" | "purge";
@@ -165,6 +166,7 @@ export function WorkbenchCleanupDialog({
   target,
   onOpenChange,
   onCompleted,
+  onExcludeBlocked,
 }: WorkbenchCleanupDialogProps) {
   const [level, setLevel] = useState<WorkbenchCleanupLevel | null>(null);
   const [disposition, setDisposition] = useState<CleanupDisposition>("trash");
@@ -227,6 +229,18 @@ export function WorkbenchCleanupDialog({
   const selectedGroup = selected ? LEVEL_META[selected.level].group : "clean";
   const isDeleteLevel = selectedGroup === "delete";
   const blockers = selected?.blockers ?? preview?.blockers ?? [];
+  const batchRuns = preview && "runs" in preview ? preview.runs : [];
+  const batchNodes = preview && "nodes" in preview ? preview.nodes : [];
+  const blockedBatchIds =
+    target?.kind === "runs"
+      ? batchRuns
+          .filter((run) => run.state !== "FINISHED" && run.state !== "CANCELLED")
+          .map((run) => run.task_id)
+      : target?.kind === "tasks"
+        ? batchNodes
+            .filter((node) => node.blockers.length > 0)
+            .map((node) => node.node_id)
+        : [];
   const requires = isDeleteLevel
     ? ((disposition === "trash"
         ? selected?.requires_trash
@@ -634,6 +648,20 @@ export function WorkbenchCleanupDialog({
                     {blockers.map((blocker) => (
                       <p key={blocker}>{blocker}</p>
                     ))}
+                    {onExcludeBlocked && blockedBatchIds.length ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        className="mt-2 h-7 px-2 text-[11px]"
+                        onClick={() => {
+                          onExcludeBlocked(blockedBatchIds);
+                          onOpenChange(false);
+                        }}
+                      >
+                        排除阻断项（{blockedBatchIds.length}）
+                      </Button>
+                    ) : null}
                   </div>
                 ) : null}
 
