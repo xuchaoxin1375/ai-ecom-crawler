@@ -2,7 +2,7 @@
 title: 旧构建上下文回放
 spec_id: SPEC-65B
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 updated: 2026-11-29
 design_doc: ../65-采集中规则失效与重写链路设计.md
@@ -142,3 +142,4 @@ design_doc: ../65-采集中规则失效与重写链路设计.md
 - 2026-11-29：创建。先做会话目录绑定和 fork 可行性；默认只做有界、脱敏的上下文回放，不共享旧工作区。
 - 2026-11-29：T-00 完成。OpenCode `2.4.2` 支持 fork；`move` 是投递队列项，需一次真实模型轮次确认目录切换。旧会话只读、历史复制和导出可用，未调用模型。
 - 2026-11-29：用户选择先实现回放；回放后端、构建详情入口和验证完成。spec 状态 `implemented`，等待验收；fork/move 留给 `SPEC-65C`。
+- 2026-11-29：用户在 8765 走查 `build-0b05c9ee8e91` 的回放确认框后验收通过；spec 状态改为 `verified`。
