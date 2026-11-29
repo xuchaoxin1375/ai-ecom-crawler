@@ -35,7 +35,6 @@ updated: 2026-11-29
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [SPEC-65E](SPEC-65E.md) | 结果有效性与默认导出白名单 | implemented | OpenCode | [55](../55-数据清理与规则变更设计.md) | 按 spec 任务表 | 待用户验收；T-01～T-04 已实现 | `workbench/spec-65e-result-validity-20261129/` |
-| [SPEC-68B](SPEC-68B.md) | 批量清理与任务树选择 | implemented | OpenCode | [68](../68-批量清理与回收站设计.md) | 按 spec 任务表 | 待用户验收；最近运行与任务树批量已实现 | `workbench/spec-68b-batch-20261130/` |
 
 `SPEC-65C` 和 `SPEC-65D` 已验收，见下方已完成规格。
 
@@ -44,6 +43,7 @@ updated: 2026-11-29
 | 规格 | 标题 | 状态 | 验收日期 | 设计文档 | 证据 |
 | --- | --- | --- | --- | --- | --- |
 | [SPEC-68A](SPEC-68A.md) | 删除面板与回收站 | verified | 2026-11-30 | [68](../68-批量清理与回收站设计.md) | `workbench/spec-68a-trash-20261130/` |
+| [SPEC-68B](SPEC-68B.md) | 批量清理与任务树选择 | verified | 2026-11-30 | [68](../68-批量清理与回收站设计.md) | `workbench/spec-68b-batch-20261130/` |
 | [SPEC-67](SPEC-67.md) | 原网页预览与加载策略 | verified | 2026-11-29 | [67](../67-原网页预览与加载策略设计.md) | `workbench/page-preview-20261129/` |
 | [SPEC-66B](SPEC-66B.md) | 任务详情路由与运行历史 | verified | 2026-11-29 | [66](../66-任务运行与规则版本模型设计.md) | `workbench/spec-66b-task-detail-20261129/` |
 | [SPEC-66A](SPEC-66A.md) | 批次启动按任务绑定与旧任务物化 | verified | 2026-11-29 | [66](../66-任务运行与规则版本模型设计.md) | `workbench/spec-66a-batch-binding-20261129/` |

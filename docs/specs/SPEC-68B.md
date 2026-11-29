@@ -2,7 +2,7 @@
 title: 批量清理与任务树选择
 spec_id: SPEC-68B
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 updated: 2026-11-29
 design_doc: ../68-批量清理与回收站设计.md
@@ -52,3 +52,4 @@ design_doc: ../68-批量清理与回收站设计.md
 
 - 2026-11-29：用户确认批量范围包含最近运行和任务树；先做 SPEC-68A，本 spec 保持 draft。
 - 2026-11-30：批量预检、批量执行、最近运行批量条、任务树选择模式和弹窗完成；`api` 234 项、前端 344 项通过；8765 只读走查并留证。
+- 2026-11-30：项目方在 8765 验收通过；spec 状态改为 verified。真实账本未执行批量删除、还原或彻底删除。
