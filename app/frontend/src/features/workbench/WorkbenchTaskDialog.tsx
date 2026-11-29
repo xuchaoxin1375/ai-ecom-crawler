@@ -379,7 +379,7 @@ export function WorkbenchTaskDialog({
                 <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
                   {editing
                     ? "属性只对之后创建的运行生效；当前运行的预算请在下方「运行配置」页签调整。"
-                    : "任务可以独立存在，不强制批次；目录只决定位置。"}
+                    : "任务可以独立存在，不强制分组；目录只决定位置。"}
                 </Dialog.Description>
               </div>
             </div>
@@ -406,7 +406,7 @@ export function WorkbenchTaskDialog({
             {validRules.length === 0 ? (
               <ErrorNotice
                 title="没有可用规则包"
-                message={`当前规则目录没有支持${taskType === "discovery" ? "发现" : "商品"}任务的规则。请先在采集批次中完成接入或激活规则。`}
+                message={`当前规则目录没有支持${taskType === "discovery" ? "发现" : "商品"}任务的规则。请先在采集分组中完成接入或激活规则。`}
                 compact
               />
             ) : null}
@@ -833,7 +833,7 @@ export function WorkbenchTaskDialog({
                   value={note}
                   rows={3}
                   maxLength={2000}
-                  placeholder="只影响后续运行；不改变批次或导出归属。"
+                  placeholder="只影响后续运行；不改变分组或导出归属。"
                   onChange={(event) => setNote(event.target.value)}
                 />
               </div>

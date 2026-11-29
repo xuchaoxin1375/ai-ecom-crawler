@@ -42,6 +42,7 @@ updated: 2026-11-29
 
 | 规格 | 标题 | 状态 | 验收日期 | 设计文档 | 证据 |
 | --- | --- | --- | --- | --- | --- |
+| [SPEC-66A](SPEC-66A.md) | 批次启动按任务绑定与旧任务物化 | verified | 2026-11-29 | [66](../66-任务运行与规则版本模型设计.md) | `workbench/spec-66a-batch-binding-20261129/` |
 | [SPEC-66](SPEC-66.md) | 任务独立、版本可见性与单任务导出 | verified | 2026-11-29 | [66](../66-任务运行与规则版本模型设计.md) | `workbench/spec-66-task-independent-20261129/` |
 | [SPEC-65D](SPEC-65D.md) | 停止并重写单流程 | verified | 2026-11-29 | [65](../65-采集中规则失效与重写链路设计.md) | `workbench/spec-65d-stop-rewrite-20261129/` |
 | [SPEC-65C](SPEC-65C.md) | fork/move 旧会话复用 | verified | 2026-11-29 | [65](../65-采集中规则失效与重写链路设计.md) | `workbench/spec-65c-fork-20261129/` |

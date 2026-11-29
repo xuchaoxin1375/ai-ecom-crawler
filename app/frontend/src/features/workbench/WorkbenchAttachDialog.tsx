@@ -88,7 +88,7 @@ export function WorkbenchAttachDialog({
                   加入任务树
                 </Dialog.Title>
                 <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
-                  为这次历史运行创建或复用任务；不会新增运行，也不改变批次。
+                  为这次历史运行创建或复用任务；不会新增运行，也不改变分组。
                 </Dialog.Description>
               </div>
             </div>

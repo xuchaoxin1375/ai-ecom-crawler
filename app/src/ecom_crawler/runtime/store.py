@@ -3779,12 +3779,21 @@ class TaskStore:
         expected_task_id: str | None = None,
         promote_trial: bool = False,
         onboarding_build_id: str | None = None,
+        workbench_node_id: str | None = None,
+        promote_workbench_mode: str | None = None,
+        materialize_limits: dict[str, Any] | None = None,
     ) -> bool:
         """Create a task and link it to a batch site in one transaction.
 
         Returns ``False`` when the site already has a task, which makes a
         repeated batch start idempotent even with concurrent callers. Pass
         ``expected_task_id`` to replace that specific terminal task link.
+
+        ``workbench_node_id`` attaches the run to a workbench task in the same
+        transaction. When set, the task definition's mode and limits are
+        authoritative; the batch collection mode is only a grouping default.
+        ``promote_workbench_mode`` and ``materialize_limits`` update the task
+        definition alongside the new run so the task stays self-contained.
         """
         if not task.batch_id:
             raise ValueError("task.batch_id is required for batch starts")
@@ -3804,7 +3813,9 @@ class TaskStore:
                     raise BatchNotFoundError(
                         f"unknown batch site: {task.batch_id}/{site_key}"
                     )
-                if row["collection_mode"] != task.input.get("collection_mode"):
+                if workbench_node_id is None and row["collection_mode"] != task.input.get(
+                    "collection_mode"
+                ):
                     connection.rollback()
                     return False
                 if row["task_id"] != expected_task_id or row["state"] not in {
@@ -3826,6 +3837,35 @@ class TaskStore:
                 ).fetchone() is None:
                     connection.rollback()
                     return False
+                if workbench_node_id is not None:
+                    definition = connection.execute(
+                        "SELECT batch_id, site_key FROM workbench_task_defs "
+                        "WHERE node_id = ?",
+                        (workbench_node_id,),
+                    ).fetchone()
+                    if (
+                        definition is None
+                        or definition["batch_id"] != task.batch_id
+                        or definition["site_key"] != site_key
+                    ):
+                        connection.rollback()
+                        return False
+                    if promote_workbench_mode is not None:
+                        connection.execute(
+                            "UPDATE workbench_task_defs SET collection_mode = ?, "
+                            "updated_at = ? WHERE node_id = ?",
+                            (promote_workbench_mode, utc_now(), workbench_node_id),
+                        )
+                    if materialize_limits is not None:
+                        connection.execute(
+                            "UPDATE workbench_task_defs SET limits_json = ?, "
+                            "updated_at = ? WHERE node_id = ?",
+                            (
+                                json_dumps(materialize_limits),
+                                utc_now(),
+                                workbench_node_id,
+                            ),
+                        )
                 self._insert_task(connection, task)
                 connection.execute(
                     "UPDATE batch_sites SET task_id = ?, updated_at = ? "
@@ -3836,6 +3876,12 @@ class TaskStore:
                     "UPDATE batches SET updated_at = ? WHERE batch_id = ?",
                     (utc_now(), task.batch_id),
                 )
+                if workbench_node_id is not None:
+                    connection.execute(
+                        "INSERT INTO workbench_task_runs (node_id, task_id, created_at) "
+                        "VALUES (?, ?, ?)",
+                        (workbench_node_id, task.task_id, utc_now()),
+                    )
                 connection.commit()
             except Exception:
                 connection.rollback()

@@ -781,7 +781,7 @@ describe("task detail recovery", () => {
         "href",
         "/tasks/web-new",
       );
-      expect(screen.getByText(/批次当前交付已切换/)).toBeVisible();
+      expect(screen.getByText(/分组当前交付已切换/)).toBeVisible();
       expect(screen.getAllByText("fixture-rule@2").length).toBeGreaterThan(0);
     } finally {
       unmount();

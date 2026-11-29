@@ -264,7 +264,7 @@ export function WorkbenchCloneDialog({
                     <span>
                       <span className="font-medium">复制最近运行数据</span>
                       <span className="mt-0.5 block text-xs leading-5 text-ink-3">
-                        作为克隆下的历史运行保留，可查看和导出；不修改原任务，也不进入原批次。
+                        作为克隆下的历史运行保留，可查看和导出；不修改原任务，也不进入原分组。
                       </span>
                       {preview.data_blockers.length ? (
                         <span className="mt-1 block text-xs leading-5 text-danger">

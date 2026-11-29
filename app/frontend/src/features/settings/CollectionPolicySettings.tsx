@@ -253,7 +253,7 @@ export function CollectionPolicySettings() {
               className="text-xs font-medium text-accent hover:underline"
               to="/batches"
             >
-              去批次列表设置站点速率
+              去任务工作台设置站点速率
             </Link>
             <span className="text-xs text-ink-3">
               {sitePolicies.length

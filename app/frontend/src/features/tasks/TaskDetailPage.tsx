@@ -1179,7 +1179,7 @@ export function TaskDetailPage() {
           className="rounded-panel border border-line bg-surface-muted px-4 py-3 text-sm leading-6 text-ink-2"
           role="status"
         >
-          批次当前交付已切换到{" "}
+          分组当前交付已切换到{" "}
           <Link
             className="font-medium text-accent underline"
             to={`/tasks/${encodeURIComponent(exportTaskId)}`}

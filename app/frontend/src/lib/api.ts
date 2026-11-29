@@ -1843,6 +1843,11 @@ export interface BatchActionAccepted {
   site_key: string;
   domain: string;
   task_id: string;
+  node_id?: string | null;
+  rule_id?: string;
+  rule_version?: string;
+  collection_mode?: string;
+  limits_materialized?: boolean;
   state?: string;
   outcome?: string | null;
 }
@@ -1851,12 +1856,20 @@ export interface BatchActionSkipped {
   site_key: string;
   domain: string;
   task_id: string | null;
+  node_id?: string | null;
   reason: string;
+}
+
+export interface BatchMaterializedLimits {
+  site_key: string;
+  node_id: string;
+  limits: Record<string, number | null>;
 }
 
 export interface BatchActionResponse {
   accepted: BatchActionAccepted[];
   skipped: BatchActionSkipped[];
+  materialized?: BatchMaterializedLimits[];
   onboarding?: { site_key: string; build_id: string }[];
   cancelled_onboarding?: string[];
   batch: BatchDetail;

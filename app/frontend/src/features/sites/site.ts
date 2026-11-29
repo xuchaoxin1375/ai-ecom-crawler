@@ -211,7 +211,7 @@ export function siteNextStep(
     return {
       tone: "neutral",
       title: "该条目不进入采集",
-      description: "无效和重复条目只保留在批次记录中，不创建运行、不计为失败。",
+      description: "无效和重复条目只保留在分组记录中，不创建运行、不计为失败。",
       action: "none",
     };
   }
@@ -240,7 +240,7 @@ export function siteNextStep(
           activeBuild.outcome === "succeeded" ? "规则已构建完成" : "最近构建未通过",
         description:
           activeBuild.outcome === "succeeded"
-            ? "站点规则已安装；刷新后如仍为待接入，回批次详情重新匹配。"
+            ? "站点规则已安装；刷新后如仍为待接入，回任务工作台重新匹配。"
             : activeBuild.error || "构建失败或验证未通过；查看构建记录后可以重新构建。",
         action: activeBuild.outcome === "succeeded" ? "none" : "build",
         actionLabel: activeBuild.outcome === "succeeded" ? undefined : "重新构建",
@@ -260,7 +260,7 @@ export function siteNextStep(
     return {
       tone: "info",
       title: "待正式采集",
-      description: "按批次计划启动当前站点，已有试采结果仍可导出。",
+      description: "按分组计划启动当前站点，已有试采结果仍可导出。",
       action: "start",
       actionLabel: "启动正式采集",
     };
@@ -318,8 +318,8 @@ export function siteNextStep(
           tone: "success",
           title: "采集完成",
           description: site.delivery_task
-            ? "导出已采用结果，或回批次详情复跑该站点。"
-            : "导出站点结果，或回批次详情复跑该站点。",
+            ? "导出已采用结果，或回任务工作台复跑该站点。"
+            : "导出站点结果，或回任务工作台复跑该站点。",
           action: "export",
           actionLabel: siteExportLabel(site),
         };
@@ -328,16 +328,17 @@ export function siteNextStep(
         return {
           tone: "neutral",
           title: "运行已取消",
-          description: "回批次详情可以复跑该站点；旧运行和结果保留。",
+          description: "回任务工作台可以复跑该站点；旧运行和结果保留。",
           action: "batch",
-          actionLabel: "回批次复跑",
+          actionLabel: "回任务工作台复跑",
         };
       }
       if (site.rule) {
         return {
           tone: "warning",
           title: "运行未完整完成",
-          description: "先查看质量异常；需要时对已安装规则做定向修复，再回批次复跑。",
+          description:
+            "先查看质量异常；需要时对已安装规则做定向修复，再回任务工作台复跑。",
           action: "repair",
           actionLabel: "修复规则",
         };
@@ -345,18 +346,18 @@ export function siteNextStep(
       return {
         tone: "warning",
         title: "运行未完整完成",
-        description: "查看质量异常后回批次详情复跑该站点。",
+        description: "查看质量异常后回任务工作台复跑该站点。",
         action: "batch",
-        actionLabel: "回批次复跑",
+        actionLabel: "回任务工作台复跑",
       };
     }
     if (task.state === "CANCELLED") {
       return {
         tone: "neutral",
         title: "运行已取消",
-        description: "回批次详情可以复跑该站点；旧运行和结果保留。",
+        description: "回任务工作台可以复跑该站点；旧运行和结果保留。",
         action: "batch",
-        actionLabel: "回批次复跑",
+        actionLabel: "回任务工作台复跑",
       };
     }
   }
@@ -374,9 +375,9 @@ export function siteNextStep(
   return {
     tone: "neutral",
     title: "等待下一步",
-    description: "刷新站点状态，或回批次详情查看站点清单。",
+    description: "刷新站点状态，或回任务工作台查看任务清单。",
     action: "batch",
-    actionLabel: "回批次详情",
+    actionLabel: "回任务工作台",
   };
 }
 

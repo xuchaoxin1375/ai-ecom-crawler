@@ -120,7 +120,7 @@ export function WorkbenchGroupDialog({
                   新建目录
                 </Dialog.Title>
                 <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
-                  目录只负责组织任务；不改变任务、批次、规则或导出。
+                  目录只负责组织任务；不改变任务、分组、规则或导出。
                 </Dialog.Description>
               </div>
             </div>

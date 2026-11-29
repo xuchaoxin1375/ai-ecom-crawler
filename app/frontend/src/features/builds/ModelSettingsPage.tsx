@@ -98,7 +98,7 @@ function OnboardingBudgetForm({ config }: { config: BuildConfig }) {
       className="space-y-3 rounded-panel border border-line bg-surface px-4 py-4"
     >
       <h2 id="onboarding-budget-heading" className="text-[17px] font-semibold text-ink">
-        批次接入预算
+        分组接入预算
       </h2>
       <p className="text-sm text-ink-2">
         每个自动接入目标的限额。保存后从新任务起生效。

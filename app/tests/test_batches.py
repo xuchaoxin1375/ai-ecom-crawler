@@ -24,6 +24,8 @@ from ecom_crawler.runtime.models import (
     RuleVersion,
     SiteRule,
     Task,
+    WorkbenchNode,
+    WorkbenchTaskDef,
     utc_now,
 )
 from ecom_crawler.runtime.rule import load_rule
@@ -230,6 +232,45 @@ class BatchApiTests(unittest.TestCase):
         }
         body.update(overrides)
         return self.client.post("/api/batches", json=body).json()
+
+    def _bind_workbench_task(
+        self,
+        batch: dict,
+        *,
+        node_id: str,
+        rule_version: str = "2026.11.21-1",
+        rule_path: str = "familidoo.yaml",
+        collection_mode: str = "formal",
+        limits: dict | None = None,
+    ) -> tuple[str, dict]:
+        site = batch["sites"][0]
+        now = utc_now()
+        self.store.create_workbench_task(
+            WorkbenchNode(
+                node_id=node_id,
+                node_type="task",
+                name=node_id,
+                created_at=now,
+                updated_at=now,
+            ),
+            WorkbenchTaskDef(
+                node_id=node_id,
+                input_url=site["input_value"],
+                domain=site["domain"],
+                site_key=site["site_key"],
+                batch_id=batch["batch_id"],
+                market=batch["market"],
+                task_type="product",
+                collection_mode=collection_mode,
+                rule_id="familidoo-fr-d03",
+                rule_version=rule_version,
+                rule_path=rule_path,
+                limits=limits if limits is not None else {},
+                created_at=now,
+                updated_at=now,
+            ),
+        )
+        return node_id, site
 
     def _add_familidoo_version(
         self, version: str, *, source_build_id: str | None = None,
@@ -978,6 +1019,215 @@ class BatchApiTests(unittest.TestCase):
         )
         self.assertEqual(
             third_site["rule"]["rule_version"], "2026.11.21-1"
+        )
+
+    def test_batch_start_uses_task_bound_rule_when_site_rule_moves(self) -> None:
+        batch = self._create(
+            collection_mode="formal",
+            market="FR",
+            sites=["https://www.familidoo.fr/fr/"],
+        )["batch"]
+        _, digest = self._add_familidoo_version("2026.11.22-2")
+        self._switch_site_rule(
+            "2026.11.22-2",
+            digest,
+            action="activate",
+            request_id="task-binding-activate",
+        )
+        node_id, site = self._bind_workbench_task(
+            batch, node_id="n-task-bound-rule"
+        )
+        with self.store._connect() as connection:
+            connection.execute(
+                "UPDATE batch_sites SET delivery_task_id = ? "
+                "WHERE batch_id = ? AND site_key = ?",
+                ("prior-delivery", batch["batch_id"], site["site_key"]),
+            )
+
+        response = self.client.post(
+            f"/api/batches/{batch['batch_id']}/start", json={}
+        )
+        self.assertEqual(response.status_code, 202, response.text)
+        payload = response.json()
+        self.assertEqual(len(payload["accepted"]), 1, payload)
+        accepted = payload["accepted"][0]
+        self.assertEqual(accepted["node_id"], node_id)
+        self.assertEqual(
+            (accepted["rule_id"], accepted["rule_version"]),
+            ("familidoo-fr-d03", "2026.11.21-1"),
+        )
+        self.assertEqual(accepted["collection_mode"], "formal")
+
+        task = self.store.get_task(accepted["task_id"])
+        assert task is not None
+        self.assertEqual(
+            (task.plan_id, task.plan_version),
+            ("familidoo-fr-d03", "2026.11.21-1"),
+        )
+        self.assertEqual(task.rule_path, str(self.rules_dir / "familidoo.yaml"))
+        self.assertEqual(task.input.get("workbench_node_id"), node_id)
+        updated_site = self.store.get_batch_site(
+            batch["batch_id"], site["site_key"]
+        )
+        self.assertEqual(updated_site.task_id, task.task_id)
+        self.assertEqual(updated_site.delivery_task_id, "prior-delivery")
+        mapped = {
+            run.task_id
+            for run in self.store.list_workbench_task_runs()
+            if run.node_id == node_id
+        }
+        self.assertEqual(mapped, {task.task_id})
+
+    def test_batch_start_materializes_empty_task_limits_once(self) -> None:
+        batch = self._create(
+            collection_mode="sample",
+            market="FR",
+            sites=["https://www.familidoo.fr/fr/"],
+        )["batch"]
+        node_id, _ = self._bind_workbench_task(
+            batch,
+            node_id="n-task-empty-limits",
+            collection_mode="sample",
+            limits={},
+        )
+
+        response = self.client.post(
+            f"/api/batches/{batch['batch_id']}/start", json={}
+        )
+        self.assertEqual(response.status_code, 202, response.text)
+        payload = response.json()
+        self.assertEqual(len(payload["accepted"]), 1, payload)
+        accepted = payload["accepted"][0]
+        self.assertTrue(accepted["limits_materialized"])
+        self.assertEqual(
+            payload["materialized"],
+            [
+                {
+                    "site_key": accepted["site_key"],
+                    "node_id": node_id,
+                    "limits": {
+                        "max_urls": 100,
+                        "max_products": 20,
+                        "max_seconds": 180,
+                    },
+                }
+            ],
+        )
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        self.assertEqual(
+            definition.limits,
+            {"max_urls": 100, "max_products": 20, "max_seconds": 180},
+        )
+        task = self.store.get_task(accepted["task_id"])
+        assert task is not None
+        self.assertEqual(
+            {key: task.limits[key] for key in definition.limits},
+            definition.limits,
+        )
+
+        self.store.update_task(task.task_id, state="FINISHED", outcome="COMPLETED")
+        replay = self.client.post(
+            f"/api/batches/{batch['batch_id']}/start",
+            json={"rerun_finished": True},
+        ).json()
+        self.assertEqual(replay["materialized"], [])
+        self.assertFalse(replay["accepted"][0]["limits_materialized"])
+
+    def test_batch_promote_updates_task_mode_and_batch(self) -> None:
+        batch = self._create(
+            collection_mode="sample",
+            market="FR",
+            sites=["https://www.familidoo.fr/fr/"],
+        )["batch"]
+        node_id, _ = self._bind_workbench_task(
+            batch,
+            node_id="n-task-promote",
+            collection_mode="sample",
+            limits={"max_urls": 5, "max_products": 2, "max_seconds": 30},
+        )
+
+        response = self.client.post(
+            f"/api/batches/{batch['batch_id']}/start",
+            json={"promote_trial": True},
+        )
+        self.assertEqual(response.status_code, 202, response.text)
+        payload = response.json()
+        self.assertEqual(len(payload["accepted"]), 1, payload)
+        accepted = payload["accepted"][0]
+        self.assertEqual(accepted["collection_mode"], "formal")
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        self.assertEqual(definition.collection_mode, "formal")
+        self.assertEqual(self.store.get_batch(batch["batch_id"]).collection_mode, "formal")
+        task = self.store.get_task(accepted["task_id"])
+        assert task is not None
+        self.assertEqual(task.input.get("collection_mode"), "formal")
+        self.assertEqual(task.limits.get("max_products"), 2)
+
+    def test_batch_start_uses_task_mode_when_batch_mode_differs(self) -> None:
+        batch = self._create(
+            collection_mode="sample",
+            market="FR",
+            sites=["https://www.familidoo.fr/fr/"],
+        )["batch"]
+        node_id, _ = self._bind_workbench_task(
+            batch,
+            node_id="n-task-mode",
+            collection_mode="formal",
+            limits={"max_urls": 7, "max_products": 3, "max_seconds": 40},
+        )
+
+        response = self.client.post(
+            f"/api/batches/{batch['batch_id']}/start", json={}
+        )
+        self.assertEqual(response.status_code, 202, response.text)
+        payload = response.json()
+        self.assertEqual(len(payload["accepted"]), 1, payload)
+        accepted = payload["accepted"][0]
+        self.assertEqual(accepted["collection_mode"], "formal")
+        task = self.store.get_task(accepted["task_id"])
+        assert task is not None
+        self.assertEqual(task.input.get("collection_mode"), "formal")
+        self.assertEqual(task.limits.get("max_products"), 3)
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        self.assertEqual(definition.collection_mode, "formal")
+        self.assertEqual(self.store.get_batch(batch["batch_id"]).collection_mode, "sample")
+
+    def test_batch_start_skips_retired_task_rule(self) -> None:
+        batch = self._create(
+            collection_mode="formal",
+            market="FR",
+            sites=["https://www.familidoo.fr/fr/"],
+        )["batch"]
+        rule_path, _ = self._add_familidoo_version("2026.11.23-9")
+        with self.store._connect() as connection:
+            connection.execute(
+                "UPDATE rule_versions SET status = 'retired' "
+                "WHERE rule_id = ? AND rule_version = ?",
+                ("familidoo-fr-d03", "2026.11.23-9"),
+            )
+        node_id, site = self._bind_workbench_task(
+            batch,
+            node_id="n-task-retired-rule",
+            rule_version="2026.11.23-9",
+            rule_path=rule_path,
+        )
+
+        response = self.client.post(
+            f"/api/batches/{batch['batch_id']}/start", json={}
+        )
+        self.assertEqual(response.status_code, 202, response.text)
+        payload = response.json()
+        self.assertEqual(payload["accepted"], [])
+        self.assertEqual(len(payload["skipped"]), 1, payload)
+        skipped = payload["skipped"][0]
+        self.assertEqual(skipped["node_id"], node_id)
+        self.assertEqual(skipped["site_key"], site["site_key"])
+        self.assertIn("retired", skipped["reason"])
+        self.assertIsNone(
+            self.store.get_batch_site(batch["batch_id"], site["site_key"]).task_id
         )
 
     def test_candidate_only_rule_is_not_ready(self) -> None:

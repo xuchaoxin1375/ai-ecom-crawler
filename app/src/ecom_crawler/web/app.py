@@ -9276,6 +9276,7 @@ def create_app(
                 "accepted": [],
                 "onboarding": [],
                 "skipped": [],
+                "materialized": [],
                 "batch": batch_payload(current, detail=True),
             }
 
@@ -9305,22 +9306,139 @@ def create_app(
             limits = Limits(**formal_collection_limits(collection_policy))
         rate_policies = load_policies(store)
         default_rate = default_rate_overrides(collection_policy)
+        definitions_by_site: dict[str, list[WorkbenchTaskDef]] = {}
+        for definition in store.list_workbench_task_defs():
+            if definition.batch_id == batch_id:
+                definitions_by_site.setdefault(definition.site_key, []).append(
+                    definition
+                )
+        materialized: list[dict[str, Any]] = []
+
+        def bound_rule_for(
+            definition: WorkbenchTaskDef,
+        ) -> tuple[dict[str, Any] | None, str]:
+            if rules is None or not rules.is_dir():
+                return None, "服务未配置规则目录"
+            version = store.get_rule_version(
+                definition.rule_id, definition.rule_version
+            )
+            if version is not None and version.status in {"rejected", "retired"}:
+                return None, (
+                    f"任务规则 {definition.rule_id}@{definition.rule_version} "
+                    f"状态为 {version.status}，请先更新任务版本"
+                )
+            site_rule = store.get_site_rule(definition.site_key)
+            if (
+                site_rule is not None
+                and site_rule.retired_at
+                and site_rule.rule_id == definition.rule_id
+                and site_rule.rule_version == definition.rule_version
+            ):
+                return None, (
+                    f"任务规则已停用："
+                    f"{definition.rule_id}@{definition.rule_version}"
+                )
+            if not definition.rule_path:
+                return None, "任务尚未绑定规则，请先接入"
+            try:
+                root = rules.resolve()
+                rule_path = (root / definition.rule_path).resolve()
+            except OSError:
+                return None, "任务规则路径不可用"
+            if not rule_path.is_relative_to(root) or not rule_path.is_file():
+                return None, (
+                    f"任务规则文件缺失："
+                    f"{definition.rule_id}@{definition.rule_version}"
+                )
+            try:
+                package = load_rule(rule_path)
+            except (RuleError, ContractError) as exc:
+                return None, f"任务规则无法读取：{exc}"
+            if (
+                package.rule_id != definition.rule_id
+                or package.rule_version != definition.rule_version
+            ):
+                return None, (
+                    "任务规则文件版本不一致："
+                    f"{package.rule_id}@{package.rule_version}，"
+                    f"任务绑定 {definition.rule_id}@{definition.rule_version}"
+                )
+            try:
+                sha256 = hashlib.sha256(rule_path.read_bytes()).hexdigest()
+            except OSError as exc:
+                return None, f"任务规则无法读取：{exc}"
+            if version is not None and sha256 != version.sha256:
+                return None, (
+                    f"任务规则哈希与账本不一致："
+                    f"{definition.rule_id}@{definition.rule_version}"
+                )
+            capabilities = (
+                package.capabilities if isinstance(package.capabilities, dict) else {}
+            )
+            task_types = [
+                name for name in ("product", "discovery") if capabilities.get(name)
+            ]
+            if definition.task_type not in task_types:
+                return None, f"规则不支持 {definition.task_type} 任务"
+            rule_market = normalize_market(package.site.get("market"))
+            task_market = normalize_market(definition.market) or normalize_market(
+                batch.market
+            )
+            if rule_market and task_market and rule_market != task_market:
+                return None, f"市场不匹配：规则 {rule_market}，任务 {task_market}"
+            return (
+                {
+                    "path": definition.rule_path,
+                    "rule_id": definition.rule_id,
+                    "rule_version": definition.rule_version,
+                    "sha256": sha256,
+                    "package_sha256": package.package_sha256,
+                    "task_types": task_types,
+                    "status": package.raw.get("status", "candidate"),
+                    "market": package.site.get("market"),
+                },
+                "",
+            )
+
         for site in sites:
             if wanted and site.site_key not in wanted:
                 continue
+            definition_candidates = definitions_by_site.get(site.site_key, [])
+            if len(definition_candidates) > 1:
+                skipped.append(
+                    {
+                        "site_key": site.site_key,
+                        "domain": site.domain,
+                        "task_id": site.task_id,
+                        "reason": "同站存在多个任务定义，无法确定批次绑定",
+                    }
+                )
+                continue
+            definition = (
+                definition_candidates[0] if definition_candidates else None
+            )
             rate_policy = {
                 **default_rate,
                 **rate_policies.get(normalize_domain(site.domain), {}),
             }
+            task_mode = (
+                definition.collection_mode
+                if definition is not None
+                and definition.collection_mode in {"sample", "formal"}
+                else collection_mode
+            )
+            if promote and definition is not None and task_mode == "sample":
+                task_mode = "formal"
             item = {
                 "site_key": site.site_key,
                 "domain": site.domain,
                 "task_id": site.task_id,
+                "node_id": definition.node_id if definition is not None else None,
             }
             rerun = promote or bool(payload is not None and payload.rerun_finished)
             if site.task_id:
                 existing = store.get_task(site.task_id)
-                if not rerun and not awaits_formal_collection(collection_mode, existing):
+                if not rerun and not awaits_formal_collection(task_mode, existing):
                     skipped.append({**item, "reason": "站点已开始"})
                     continue
                 if existing is not None and existing.state in ACTIVE_TASK_STATES:
@@ -9334,9 +9452,6 @@ def create_app(
                         {**item, "reason": f"站点任务状态为 {existing.state}"}
                     )
                     continue
-            if rules is None or not rules.is_dir():
-                skipped.append({**item, "reason": "服务未配置规则目录"})
-                continue
             if site.readiness in {"invalid", "duplicate"}:
                 skipped.append(
                     {
@@ -9346,6 +9461,218 @@ def create_app(
                         ),
                     }
                 )
+                continue
+            if definition is not None:
+                if not definition.rule_id or not definition.rule_path:
+                    if (
+                        onboarding_budget is not None
+                        and build_manager is not None
+                        and site.readiness == "needs_onboarding"
+                        and not site.task_id
+                    ):
+                        try:
+                            build = build_manager.start(
+                                batch,
+                                site,
+                                max_products=6,
+                                max_total_seconds=onboarding_budget["max_seconds"],
+                                repair_rounds=1,
+                                proxy=proxy_override
+                                or definition.proxy
+                                or site.proxy,
+                                auto_collect=True,
+                                promote_trial=promotion_pending,
+                                **onboarding_budget,
+                            )
+                        except BatchTransitionError as exc:
+                            current = require_batch(batch_id)
+                            if current.collection_mode == "formal":
+                                return promotion_result(current)
+                            raise _error(
+                                "INVALID_STATE",
+                                "请先完成或取消当前试采和接入任务",
+                                409,
+                            ) from exc
+                        except BuildError as exc:
+                            skipped.append({**item, "reason": str(exc)})
+                        else:
+                            onboarding.append({**item, "build_id": build.build_id})
+                            promotion_pending = False
+                    else:
+                        skipped.append(
+                            {**item, "reason": "任务尚未绑定规则，请先接入"}
+                        )
+                    continue
+                if site.readiness == "building":
+                    skipped.append({**item, "reason": "站点正在构建"})
+                    continue
+                rule, rule_note = bound_rule_for(definition)
+                if rule is None:
+                    skipped.append({**item, "reason": rule_note})
+                    continue
+                if rules is None or not rules.is_dir():
+                    skipped.append({**item, "reason": "服务未配置规则目录"})
+                    continue
+                definition_limits = dict(definition.limits or {})
+                if task_mode == "sample":
+                    base_limit_values = dict(BATCH_COLLECTION_LIMITS["sample"])
+                elif explicit_limits is not None:
+                    base_limit_values = explicit_limits.model_dump()
+                else:
+                    base_limit_values = formal_collection_limits(
+                        collection_policy
+                    )
+                if definition_limits:
+                    effective_limits = {
+                        key: definition_limits.get(
+                            key, base_limit_values.get(key)
+                        )
+                        for key in ("max_urls", "max_products", "max_seconds")
+                    }
+                    materialize_limits = None
+                else:
+                    effective_limits = {
+                        key: base_limit_values.get(key)
+                        for key in ("max_urls", "max_products", "max_seconds")
+                    }
+                    materialize_limits = dict(effective_limits)
+                task_rate = {
+                    **default_rate,
+                    **rate_policies.get(
+                        normalize_domain(definition.domain), {}
+                    ),
+                }
+                raw_concurrency = definition_limits.get("concurrency")
+                if isinstance(raw_concurrency, dict):
+                    raw_concurrency = raw_concurrency.get(
+                        "product", raw_concurrency.get("navigation")
+                    )
+                if raw_concurrency is not None:
+                    task_rate["concurrency"] = int(raw_concurrency)
+                if definition_limits.get("per_domain_rps") is not None:
+                    task_rate["per_domain_rps"] = float(
+                        definition_limits["per_domain_rps"]
+                    )
+                if definition_limits.get("delay_ms") is not None:
+                    task_rate["delay_ms"] = int(definition_limits["delay_ms"])
+                max_attempts = definition_limits.get("max_attempts")
+                if max_attempts is None:
+                    max_attempts = task_rate.get("max_attempts") or 2
+                try:
+                    task = build_task(
+                        rule_path=rules / str(rule["path"]),
+                        task_id=f"web-{uuid.uuid4().hex[:12]}",
+                        task_type=definition.task_type,
+                        max_urls=effective_limits["max_urls"],
+                        max_products=effective_limits["max_products"],
+                        max_seconds=effective_limits["max_seconds"],
+                        max_attempts=int(max_attempts),
+                        proxy=proxy_override or definition.proxy or site.proxy,
+                        target_entry=target_entry(definition.input_url),
+                        archive_mode=(
+                            payload.archive_mode if payload is not None else "off"
+                        ),
+                        archive_root=(
+                            payload.archive_root if payload is not None else None
+                        ),
+                        archive_sample_limit=(
+                            payload.archive_sample_limit
+                            if payload is not None
+                            else 20
+                        ),
+                        archive_max_bytes=(
+                            payload.archive_max_bytes
+                            if payload is not None
+                            else None
+                        ),
+                        archive_reuse=(
+                            payload.archive_reuse
+                            if payload is not None
+                            else False
+                        ),
+                        offline=payload.offline if payload is not None else False,
+                        concurrency=task_rate.get("concurrency"),
+                        delay_ms=task_rate.get("delay_ms"),
+                        retry_backoff_ms=task_rate.get("backoff_ms"),
+                        rate_policy=task_rate,
+                        max_navigation=definition_limits.get("max_navigation"),
+                    )
+                except (RuleError, ContractError) as exc:
+                    skipped.append(
+                        {**item, "reason": f"规则包无法构建任务：{exc}"}
+                    )
+                    continue
+                task.batch_id = batch_id
+                task.site_key = site.site_key
+                task.domain_key = definition.domain or site.domain
+                task.market = (
+                    normalize_market(definition.market)
+                    or normalize_market(rule.get("market"))
+                    or normalize_market(batch.market)
+                    or None
+                )
+                task.input["collection_mode"] = task_mode
+                task.input["workbench_node_id"] = definition.node_id
+                if entry := target_entry(definition.input_url):
+                    task.input["target_entry"] = entry
+                task.state = "QUEUED"
+                if rule.get("sha256"):
+                    task.rule_sha256 = str(rule["sha256"])
+                if rule.get("package_sha256"):
+                    task.rule_package_sha256 = str(rule["package_sha256"])
+                try:
+                    created = store.create_task_for_site(
+                        task,
+                        site_key=site.site_key,
+                        expected_task_id=site.task_id,
+                        promote_trial=promotion_pending and promote,
+                        workbench_node_id=definition.node_id,
+                        promote_workbench_mode=(
+                            "formal"
+                            if promote and definition.collection_mode != "formal"
+                            else None
+                        ),
+                        materialize_limits=materialize_limits,
+                    )
+                except BatchTransitionError as exc:
+                    current = require_batch(batch_id)
+                    if current.collection_mode == "formal":
+                        return promotion_result(current)
+                    raise _error(
+                        "INVALID_STATE",
+                        "请先完成或取消当前试采和接入任务",
+                        409,
+                    ) from exc
+                except BatchNotFoundError:
+                    skipped.append({**item, "reason": "站点在批次中不存在"})
+                    continue
+                if not created:
+                    skipped.append({**item, "reason": "站点已开始"})
+                    continue
+                promotion_pending = False
+                if materialize_limits is not None:
+                    materialized.append(
+                        {
+                            "site_key": site.site_key,
+                            "node_id": definition.node_id,
+                            "limits": materialize_limits,
+                        }
+                    )
+                accepted.append(
+                    {
+                        "site_key": site.site_key,
+                        "domain": site.domain,
+                        "task_id": task.task_id,
+                        "node_id": definition.node_id,
+                        "rule_id": definition.rule_id,
+                        "rule_version": definition.rule_version,
+                        "collection_mode": task_mode,
+                        "limits_materialized": materialize_limits is not None,
+                    }
+                )
+                continue
+            if rules is None or not rules.is_dir():
+                skipped.append({**item, "reason": "服务未配置规则目录"})
                 continue
             retired = _retired_site_rule(
                 store, site_key=site.site_key, rule_id=site.rule_id
@@ -9501,6 +9828,7 @@ def create_app(
             "accepted": accepted,
             "onboarding": onboarding,
             "skipped": skipped,
+            "materialized": materialized,
             "batch": batch_payload(require_batch(batch_id), detail=True),
         }
 

@@ -154,7 +154,7 @@ export function WorkbenchRenameDialog({
       open={open}
       busy={busy}
       title="重命名"
-      description="只改显示名称，不改任务 ID、批次、规则或导出。"
+      description="只改显示名称，不改任务 ID、分组、规则或导出。"
       icon={<Pencil size={17} />}
       onOpenChange={onOpenChange}
     >
@@ -230,7 +230,7 @@ export function WorkbenchMoveDialog({
       open={open}
       busy={busy}
       title="移动到目录"
-      description="只改树中的归属和顺序；批次来源、规则、市场与导出不变。"
+      description="只改树中的归属和顺序；分组来源、规则、市场与导出不变。"
       icon={<FolderInput size={17} />}
       onOpenChange={onOpenChange}
     >

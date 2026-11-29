@@ -181,20 +181,20 @@ export function WorkbenchImportBatchDialog({
     <DialogShell
       open={open}
       busy={busy}
-      title="添加已有批次"
-      description="批次只批量添加任务；已在树中的站点和未匹配规则的站点会跳过。"
+      title="添加已有分组"
+      description="分组只批量添加任务；已在树中的站点和未匹配规则的站点会跳过。"
       icon="import"
       onOpenChange={onOpenChange}
     >
       <div className="space-y-4 px-4 py-5 sm:px-6">
-        {error ? <ErrorNotice title="未能添加批次" message={error} compact /> : null}
+        {error ? <ErrorNotice title="未能添加分组" message={error} compact /> : null}
         {batchesQuery.isError ? (
           <ErrorNotice
-            title="读取批次失败"
+            title="读取分组失败"
             message={
               batchesQuery.error instanceof Error
                 ? batchesQuery.error.message
-                : "暂时无法读取批次列表。"
+                : "暂时无法读取分组列表。"
             }
             onRetry={() => void batchesQuery.refetch()}
             compact
@@ -202,11 +202,11 @@ export function WorkbenchImportBatchDialog({
         ) : null}
         {batchesQuery.isPending ? (
           <p className="text-xs text-ink-3" role="status">
-            正在读取批次…
+            正在读取分组…
           </p>
         ) : batches.length === 0 ? (
           <div className="rounded-panel border border-dashed border-line-strong px-3 py-4 text-xs text-ink-3">
-            还没有可添加的批次记录。先用任务工作台的“新建批次”创建并选择目标目录。
+            还没有可添加的分组记录。先用任务工作台的“新建分组”创建并选择目标目录。
           </div>
         ) : (
           <>
@@ -215,7 +215,7 @@ export function WorkbenchImportBatchDialog({
                 className="mb-1 block text-xs font-medium text-ink-3"
                 htmlFor="workbench-import-batch"
               >
-                批次
+                分组
               </label>
               <Select
                 id="workbench-import-batch"
@@ -325,10 +325,10 @@ function BatchResultBody({
     <>
       <div className="space-y-4 px-4 py-5 sm:px-6">
         {result.error ? (
-          <ErrorNotice title="批次已创建，但加入未完成" message={result.error} />
+          <ErrorNotice title="分组已创建，但加入未完成" message={result.error} />
         ) : null}
         <p className="text-sm leading-6 text-ink-2">
-          批次「{result.batchName}」已创建。已加入 {result.added} 个目标
+          分组「{result.batchName}」已创建。已加入 {result.added} 个目标
           {pending ? `，${pending} 个目标待接入或加入失败` : ""}。
         </p>
         <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
@@ -424,8 +424,8 @@ export function WorkbenchNewBatchDialog({
       <DialogShell
         open={open}
         busy={busy}
-        title="批次加入结果"
-        description="已创建批次并尝试加入任务树；待接入目标可继续构建或重试。"
+        title="分组加入结果"
+        description="已创建分组并尝试加入任务树；待接入目标可继续构建或重试。"
         icon="pending"
         onOpenChange={onOpenChange}
       >
@@ -447,7 +447,7 @@ export function WorkbenchNewBatchDialog({
       .map((line) => line.trim())
       .filter(Boolean);
     if (!batchName) {
-      setLocalError("请填写批次名称。");
+      setLocalError("请填写分组名称。");
       return;
     }
     if (!sites.length) {
@@ -471,20 +471,20 @@ export function WorkbenchNewBatchDialog({
     <DialogShell
       open={open}
       busy={busy}
-      title="新建批次"
-      description="复用批次导入与规则匹配；创建后把匹配到规则的站点任务加入任务树。"
+      title="新建分组"
+      description="复用分组导入与规则匹配；创建后把匹配到规则的站点任务加入任务树。"
       icon="new"
       onOpenChange={onOpenChange}
     >
       <div className="space-y-4 px-4 py-5 sm:px-6">
-        {error ? <ErrorNotice title="未能创建批次" message={error} compact /> : null}
+        {error ? <ErrorNotice title="未能创建分组" message={error} compact /> : null}
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="sm:col-span-2">
             <label
               className="mb-1 block text-xs font-medium text-ink-3"
               htmlFor="workbench-new-batch-name"
             >
-              批次名称 <span className="text-danger">*</span>
+              分组名称 <span className="text-danger">*</span>
             </label>
             <Input
               id="workbench-new-batch-name"
@@ -596,7 +596,7 @@ export function WorkbenchNewBatchDialog({
           取消
         </Button>
         <Button type="button" variant="primary" onClick={submit} disabled={busy}>
-          {busy ? "创建中…" : "创建批次并添加"}
+          {busy ? "创建中…" : "创建分组并添加"}
         </Button>
       </footer>
     </DialogShell>
@@ -679,7 +679,7 @@ function PendingBatchSection({
               onClick={() => onDismiss(batch)}
               disabled={readOnly || Boolean(busy)}
             >
-              忽略此批次
+              忽略此分组
             </Button>
           </div>
         </div>
@@ -759,7 +759,7 @@ function PendingBatchSection({
                       <span className="text-xs text-ink-3">可加入任务树</span>
                     ) : null}
                     {site.action === "none" ? (
-                      <span className="text-xs text-ink-3">需先调整批次或规则</span>
+                      <span className="text-xs text-ink-3">需先调整分组或规则</span>
                     ) : null}
                   </div>
                 </div>
@@ -772,7 +772,7 @@ function PendingBatchSection({
       )}
       {batch.truncated ? (
         <div className="border-t border-line px-3 py-2 text-xs text-ink-3">
-          仅显示前 500 个站点，计数仍按完整批次统计。
+          仅显示前 500 个站点，计数仍按完整分组统计。
         </div>
       ) : null}
     </section>
@@ -797,7 +797,7 @@ export function WorkbenchPendingTargetsDialog({
       open={open}
       busy={false}
       title="待接入目标"
-      description="查看未加入任务树的批次目标，重试加入或启动接入构建。"
+      description="查看未加入任务树的分组目标，重试加入或启动接入构建。"
       icon="pending"
       wide
       onOpenChange={onOpenChange}

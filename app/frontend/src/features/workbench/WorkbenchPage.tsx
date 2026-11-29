@@ -1404,14 +1404,14 @@ export function WorkbenchPage() {
       if (joinError) {
         showToast(
           "error",
-          `批次「${created.batch.name}」已创建，但加入任务树失败：${joinError}`,
+          `分组「${created.batch.name}」已创建，但加入任务树失败：${joinError}`,
         );
       } else {
         showToast(
           counts.added ? "success" : "info",
           counts.added
-            ? `批次「${created.batch.name}」已创建，并加入 ${counts.added} 个任务。`
-            : `批次「${created.batch.name}」已创建，但没有匹配到可加入的任务。`,
+            ? `分组「${created.batch.name}」已创建，并加入 ${counts.added} 个任务。`
+            : `分组「${created.batch.name}」已创建，但没有匹配到可加入的任务。`,
         );
       }
     } catch (error) {
@@ -1494,7 +1494,7 @@ export function WorkbenchPage() {
           ? `已补加 ${imported.counts.added} 个任务${pending ? `，${pending} 个目标仍待处理` : ""}。`
           : pending
             ? `没有新增任务，${pending} 个目标仍待处理。`
-            : "批次目标已全部加入任务树。",
+            : "分组目标已全部加入任务树。",
       );
     } catch (error) {
       setPendingError(errorText(error));
@@ -1538,7 +1538,7 @@ export function WorkbenchPage() {
       await dismissWorkbenchPendingTarget(dismissPendingTarget.batch_id);
       setDismissPendingTarget(null);
       await refreshWorkbench();
-      showToast("success", "已忽略该批次的待接入提醒；构建和任务不受影响。");
+      showToast("success", "已忽略该分组的待接入提醒；构建和任务不受影响。");
     } catch (error) {
       setPendingError(errorText(error));
     } finally {
@@ -3037,7 +3037,7 @@ export function WorkbenchPage() {
             ) : rootNodes.length === 0 ? (
               <EmptyState
                 title="任务目录为空"
-                description="先新建目录、添加已有批次，或创建一个独立任务。"
+                description="先新建目录、添加已有分组，或创建一个独立任务。"
                 action={
                   <div className="flex flex-wrap justify-center gap-2">
                     <Button
@@ -3045,14 +3045,14 @@ export function WorkbenchPage() {
                       onClick={() => openImportBatchAt(null)}
                       disabled={readOnly}
                     >
-                      添加已有批次
+                      添加已有分组
                     </Button>
                     <Button
                       size="sm"
                       onClick={() => openNewBatchAt(null)}
                       disabled={readOnly}
                     >
-                      新建批次
+                      新建分组
                     </Button>
                     <Button
                       size="sm"
@@ -4078,7 +4078,7 @@ export function WorkbenchPage() {
                     </a>
                     <p className="text-[11px] leading-5 text-ink-3">
                       导出包包含 products.csv、task-result.json、records.jsonl 和
-                      diagnostics；批次 ZIP 导出已随批次页面退役。
+                      diagnostics；分组 ZIP 导出已随分组页面退役。
                     </p>
                     {selectedTaskUrl ? (
                       <Link
@@ -4140,7 +4140,7 @@ export function WorkbenchPage() {
                     },
                     {
                       key: "create-import-batch",
-                      label: "添加已有批次",
+                      label: "添加已有分组",
                       icon: <ListPlus size={14} />,
                       disabled: readOnly || formBusy !== "",
                       onSelect: () =>
@@ -4152,7 +4152,7 @@ export function WorkbenchPage() {
                     },
                     {
                       key: "create-new-batch",
-                      label: "新建批次",
+                      label: "新建分组",
                       icon: <Layers size={14} />,
                       disabled: readOnly || formBusy !== "",
                       onSelect: () =>
@@ -4183,14 +4183,14 @@ export function WorkbenchPage() {
                       },
                       {
                         key: "node-import-batch",
-                        label: "添加已有批次",
+                        label: "添加已有分组",
                         icon: <ListPlus size={14} />,
                         disabled: readOnly || formBusy !== "",
                         onSelect: () => openImportBatchAt(treeMenu.node!.node_id),
                       },
                       {
                         key: "node-new-batch",
-                        label: "新建批次",
+                        label: "新建分组",
                         icon: <Layers size={14} />,
                         disabled: readOnly || formBusy !== "",
                         onSelect: () => openNewBatchAt(treeMenu.node!.node_id),
@@ -4590,8 +4590,8 @@ export function WorkbenchPage() {
             ? `不再在待接入清单显示「${dismissPendingTarget.name}」的剩余目标。`
             : ""
         }
-        detail="只隐藏提醒，不取消正在进行的构建，不删除批次、任务或运行；再次添加同一批次会重新出现。"
-        confirmLabel="忽略此批次"
+        detail="只隐藏提醒，不取消正在进行的构建，不删除分组、任务或运行；再次添加同一分组会重新出现。"
+        confirmLabel="忽略此分组"
         busy={dismissPendingBusy}
         error={pendingError}
         onOpenChange={(open) => {

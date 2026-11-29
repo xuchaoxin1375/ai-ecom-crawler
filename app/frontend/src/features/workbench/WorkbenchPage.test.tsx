@@ -1056,8 +1056,8 @@ it("opens the import and new batch dialogs from the tree", async () => {
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
   fireEvent.click(await screen.findByRole("button", { name: "新建" }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "添加已有批次" }));
-  const importDialog = await screen.findByRole("dialog", { name: "添加已有批次" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "添加已有分组" }));
+  const importDialog = await screen.findByRole("dialog", { name: "添加已有分组" });
   expect(
     await within(importDialog).findByRole("option", { name: /Fixture batch/ }),
   ).toBeInTheDocument();
@@ -1071,16 +1071,16 @@ it("opens the import and new batch dialogs from the tree", async () => {
   );
 
   fireEvent.click(screen.getByRole("button", { name: "新建" }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "新建批次" }));
-  const newBatchDialog = await screen.findByRole("dialog", { name: "新建批次" });
-  fireEvent.change(within(newBatchDialog).getByLabelText(/批次名称/), {
+  fireEvent.click(await screen.findByRole("menuitem", { name: "新建分组" }));
+  const newBatchDialog = await screen.findByRole("dialog", { name: "新建分组" });
+  fireEvent.change(within(newBatchDialog).getByLabelText(/分组名称/), {
     target: { value: "202612 法国纺织" },
   });
   fireEvent.change(within(newBatchDialog).getByLabelText(/站点 URL/), {
     target: { value: "https://fixture.example/" },
   });
   fireEvent.click(
-    within(newBatchDialog).getByRole("button", { name: "创建批次并添加" }),
+    within(newBatchDialog).getByRole("button", { name: "创建分组并添加" }),
   );
   await waitFor(() =>
     expect(
@@ -1100,7 +1100,7 @@ it("opens the import and new batch dialogs from the tree", async () => {
     ).toBe(true),
   );
   expect(
-    await screen.findByRole("dialog", { name: "批次加入结果" }),
+    await screen.findByRole("dialog", { name: "分组加入结果" }),
   ).toBeInTheDocument();
 });
 

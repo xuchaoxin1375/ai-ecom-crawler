@@ -269,7 +269,7 @@ it("requires feedback, batch and unrecoverable confirmation before deleting a ru
   expect(confirm).toBeDisabled();
   fireEvent.click(screen.getByRole("checkbox", { name: "我已知晓不可恢复" }));
   fireEvent.click(screen.getByRole("checkbox", { name: /同时删除 1 条验收反馈/ }));
-  fireEvent.click(screen.getByRole("checkbox", { name: "同时解除批次关联" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "同时解除分组关联" }));
   expect(confirm).toBeEnabled();
   fireEvent.click(confirm);
 

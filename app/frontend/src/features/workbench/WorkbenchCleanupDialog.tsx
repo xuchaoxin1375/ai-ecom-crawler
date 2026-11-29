@@ -73,9 +73,9 @@ const LEVEL_META: Record<
 
 const REQUIREMENT_LABELS: Record<string, string> = {
   accept_no_continue: "我知晓清理后不能续采",
-  accept_delivery_impact: "我接受批次导出缺少该站点结果",
+  accept_delivery_impact: "我接受分组导出缺少该站点结果",
   accept_feedback_impact: "我接受验收反馈中的样本可能无法预览",
-  detach_batch: "同时解除批次关联",
+  detach_batch: "同时解除分组关联",
   purge_feedback: "同时删除关联验收反馈",
   accept_unrecoverable: "我已知晓不可恢复",
 };
@@ -417,7 +417,7 @@ export function WorkbenchCleanupDialog({
                   <div className="space-y-2 rounded-control border border-warning/30 bg-warning-soft px-3 py-3 text-xs leading-5 text-warning">
                     <p className="font-medium">执行前确认</p>
                     {requires.includes("detach_batch") && batchLinkText(preview) ? (
-                      <p>会解除批次关联：{batchLinkText(preview)}</p>
+                      <p>会解除分组关联：{batchLinkText(preview)}</p>
                     ) : null}
                     {requires
                       .filter((requirement) => requirement !== "confirm_name")
