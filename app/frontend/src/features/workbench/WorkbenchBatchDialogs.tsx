@@ -182,7 +182,7 @@ export function WorkbenchImportBatchDialog({
       open={open}
       busy={busy}
       title="添加已有批次"
-      description="批次只批量添加任务定义；已在树中的站点和未匹配规则的站点会跳过。"
+      description="批次只批量添加任务；已在树中的站点和未匹配规则的站点会跳过。"
       icon="import"
       onOpenChange={onOpenChange}
     >
@@ -472,7 +472,7 @@ export function WorkbenchNewBatchDialog({
       open={open}
       busy={busy}
       title="新建批次"
-      description="复用批次导入与规则匹配；创建后把匹配到规则的站点定义加入任务树。"
+      description="复用批次导入与规则匹配；创建后把匹配到规则的站点任务加入任务树。"
       icon="new"
       onOpenChange={onOpenChange}
     >

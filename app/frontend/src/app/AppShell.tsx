@@ -311,7 +311,7 @@ export function AppShell() {
 
   useEffect(() => {
     const title = isTaskDetail
-      ? "任务详情"
+      ? "运行详情"
       : isBuildDetail
         ? "构建详情"
         : isModelSettings
@@ -321,7 +321,7 @@ export function AppShell() {
             : location.pathname.startsWith("/workbench")
               ? "任务工作台"
               : location.pathname.startsWith("/tasks")
-                ? "全部任务"
+                ? "运行记录"
                 : location.pathname.startsWith("/builds")
                   ? "构建记录"
                   : "任务工作台";
@@ -537,12 +537,12 @@ export function AppShell() {
             {isTaskDetail ? (
               <>
                 <a className="hover:text-ink" href="#/tasks">
-                  全部任务
+                  运行记录
                 </a>
                 <span className="text-line-strong" aria-hidden="true">
                   /
                 </span>
-                <span className="font-medium text-ink">任务详情</span>
+                <span className="font-medium text-ink">运行详情</span>
               </>
             ) : isBuildDetail ? (
               <>
@@ -600,7 +600,7 @@ export function AppShell() {
                 <SidebarLink
                   to="/tasks"
                   icon={<ListTodo size={17} />}
-                  label="全部任务"
+                  label="运行记录"
                   expanded={visualOpen}
                   onPointerNavigate={() => {
                     if (!pinned) setFocused(false);
@@ -728,7 +728,7 @@ export function AppShell() {
                   <SidebarLink
                     to="/tasks"
                     icon={<ListTodo size={17} />}
-                    label="全部任务"
+                    label="运行记录"
                     expanded
                     onPointerNavigate={closeMobile}
                   />

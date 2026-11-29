@@ -295,13 +295,13 @@ describe("siteNextStep", () => {
       null,
     );
     expect(step.action).toBe("none");
-    expect(step.title).toBe("正在取消任务");
+    expect(step.title).toBe("正在取消运行");
   });
 
   it("offers a direct collection start for ready sites without a task", () => {
     const step = siteNextStep(site(), null);
     expect(step.action).toBe("start");
-    expect(step.actionLabel).toBe("启动采集");
+    expect(step.actionLabel).toBe("开始采集");
   });
 
   it("does not offer collection for invalid or duplicate entries", () => {

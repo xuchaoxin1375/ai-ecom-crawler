@@ -481,7 +481,7 @@ export function ProductPreviewDialog({
             ) : (
               <div className="space-y-3 rounded-panel border border-line bg-surface-muted px-4 py-4">
                 <p className="text-sm text-ink-2">
-                  这个预览没有正文；完整描述请查看任务 CSV 或导出结果。
+                  这个预览没有正文；完整描述请查看运行 CSV 或导出结果。
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   {product.description_status ? (

@@ -118,7 +118,7 @@ function DetailSkeleton() {
   return (
     <div className="space-y-6" aria-busy="true">
       <span className="sr-only" role="status">
-        正在读取任务…
+        正在读取运行详情…
       </span>
       <div className="rounded-panel border border-line bg-surface p-6">
         <div className="h-3 w-28 animate-pulse rounded bg-surface-sunken" />
@@ -188,7 +188,7 @@ export function TaskDetailPage() {
   const newFeedback = searchParams.get("feedback") === "new";
   const returnTo = readListReturn(location.state);
   const backHref = returnTo?.href ?? "/tasks";
-  const backLabel = returnTo?.label ?? "全部任务";
+  const backLabel = returnTo?.label ?? "运行记录";
   const queryClient = useQueryClient();
 
   const [busy, setBusy] = useState("");
@@ -347,9 +347,9 @@ export function TaskDetailPage() {
         tone: "success",
         text:
           kind === "pause"
-            ? "暂停请求已受理，任务状态会随后更新。"
+            ? "暂停请求已受理，运行状态会随后更新。"
             : kind === "resume"
-              ? "继续请求已受理，任务会从暂停点恢复。"
+              ? "继续请求已受理，运行会从暂停点恢复。"
               : "取消请求已受理，已产生的部分结果保留。",
       });
     } catch (exc) {
@@ -393,7 +393,7 @@ export function TaskDetailPage() {
         navigate(`/builds/${encodeURIComponent(response.build.build_id)}`);
         return;
       }
-      setConfirmError("没有创建新运行；请检查任务定义和构建服务。");
+      setConfirmError("没有创建新运行；请检查任务配置和构建服务。");
     } catch (exc) {
       setConfirmError(exc instanceof Error ? exc.message : String(exc));
     } finally {
@@ -413,8 +413,8 @@ export function TaskDetailPage() {
       setNotice({
         tone: "success",
         text: task.archived_at
-          ? "任务已恢复，重新出现在默认任务列表中。"
-          : "任务已归档；结果和导出文件保留。",
+          ? "运行已恢复，重新出现在默认运行列表中。"
+          : "运行已归档；结果和导出文件保留。",
       });
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
@@ -427,7 +427,7 @@ export function TaskDetailPage() {
     if (!task) return;
     try {
       await copyText(task.task_id);
-      setNotice({ tone: "success", text: "任务 ID 已复制。" });
+      setNotice({ tone: "success", text: "运行编号已复制。" });
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
     }
@@ -447,11 +447,11 @@ export function TaskDetailPage() {
           返回{backLabel}
         </Link>
         <ErrorNotice
-          title="读取任务失败"
+          title="读取运行详情失败"
           message={
             taskQuery.error instanceof Error
               ? taskQuery.error.message
-              : "任务不存在或服务暂时不可用。"
+              : "运行不存在或服务暂时不可用。"
           }
           onRetry={refresh}
         />
@@ -472,7 +472,7 @@ export function TaskDetailPage() {
 
   const summary = (
     <section
-      aria-label="任务概览"
+      aria-label="运行概览"
       className="rounded-panel border border-line bg-surface px-4 py-3"
     >
       <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm leading-5 xl:grid-cols-4">
@@ -501,11 +501,11 @@ export function TaskDetailPage() {
 
   const primary =
     task.state === "RUNNING" || task.state === "PAUSING"
-      ? { kind: "pause" as const, label: "暂停任务" }
+      ? { kind: "pause" as const, label: "暂停运行" }
       : task.state === "PAUSED"
-        ? { kind: "resume" as const, label: "继续任务" }
+        ? { kind: "resume" as const, label: "继续运行" }
         : task.state === "DRAFT" || task.state === "QUEUED"
-          ? { kind: "cancel" as const, label: "取消任务" }
+          ? { kind: "cancel" as const, label: "取消运行" }
           : terminal && preferNewRun
             ? { kind: "new-run" as const, label: "新建运行" }
             : terminal
@@ -542,7 +542,7 @@ export function TaskDetailPage() {
   if (task.state === "QUEUED") {
     controlActions.push({
       key: "pause",
-      label: "暂停任务",
+      label: "暂停运行",
       icon: <Pause size={14} />,
       onSelect: () => void control("pause"),
     });
@@ -550,7 +550,7 @@ export function TaskDetailPage() {
   if (active && primary?.kind !== "cancel") {
     controlActions.push({
       key: "cancel",
-      label: "取消任务…",
+      label: "取消运行…",
       icon: <Ban size={14} />,
       danger: true,
       onSelect: () => {
@@ -561,13 +561,13 @@ export function TaskDetailPage() {
   }
   controlActions.push({
     key: "copy",
-    label: "复制任务 ID",
+    label: "复制运行编号",
     icon: <Copy size={14} />,
     onSelect: () => void copyId(),
   });
   controlActions.push({
     key: "archive",
-    label: task.archived_at ? "恢复任务" : "归档任务",
+    label: task.archived_at ? "恢复运行" : "归档运行",
     icon: task.archived_at ? <RotateCcw size={14} /> : <Archive size={14} />,
     onSelect: () => void toggleArchive(),
     disabled: Boolean(busy) || active,
@@ -605,7 +605,7 @@ export function TaskDetailPage() {
       {isDiscovery ? (
         <section className="rounded-panel border border-line bg-surface px-4 py-4 sm:px-5">
           <p className="text-xs leading-5 text-ink-3">
-            网址发现任务不产生商品质量异常；如果发现问题，请在结果验收中记录访问或范围问题。
+            网址发现运行不产生商品质量异常；如果发现问题，请在结果验收中记录访问或范围问题。
           </p>
         </section>
       ) : (
@@ -639,13 +639,13 @@ export function TaskDetailPage() {
     <>
       <section className="rounded-panel border border-line bg-surface">
         <div className="border-b border-line px-4 py-4 sm:px-5">
-          <h2 className="text-[17px] leading-6 font-semibold text-ink">任务事实</h2>
+          <h2 className="text-[17px] leading-6 font-semibold text-ink">运行事实</h2>
           <p className="mt-0.5 text-xs leading-5 text-ink-3">
             状态、规则和站点；低频技术信息不占结果首屏。
           </p>
         </div>
         <dl className="grid grid-cols-1 gap-x-6 px-4 py-2 sm:grid-cols-2 sm:px-5">
-          <Fact label="任务 ID">
+          <Fact label="运行编号">
             <code className="break-all font-mono text-[11px]">{task.task_id}</code>
           </Fact>
           <Fact label="类型">{taskTypeLabel(task.task_type)}</Fact>
@@ -936,11 +936,11 @@ export function TaskDetailPage() {
               </Button>
             ) : null}
             <RowActionsMenu
-              label="更多任务操作"
+              label="更多运行操作"
               groups={moreGroups}
               busy={busy === "archive"}
               trigger={
-                <Button aria-label="更多任务操作">
+                <Button aria-label="更多运行操作">
                   <MoreHorizontal size={16} aria-hidden="true" />
                   更多
                 </Button>
@@ -1060,7 +1060,7 @@ export function TaskDetailPage() {
 
       <div className="sm:hidden">
         <label className="sr-only" htmlFor="task-view-select">
-          切换任务视图
+          切换运行视图
         </label>
         <select
           id="task-view-select"
@@ -1082,7 +1082,7 @@ export function TaskDetailPage() {
       <div
         className="hidden gap-1 overflow-x-auto border-b border-line sm:flex"
         role="tablist"
-        aria-label="任务视图"
+        aria-label="运行视图"
       >
         {TASK_VIEWS.map((view) => {
           const selected = activeView === view;
@@ -1132,16 +1132,16 @@ export function TaskDetailPage() {
 
       <ConfirmBatchActionDialog
         open={dialog === "new-run"}
-        title="按任务定义新建运行？"
+        title="按任务配置再次采集？"
         description={
           task.workbench
-            ? `将使用任务定义「${task.workbench.name}」的当前规则 ${task.workbench.definition.rule_id}@${task.workbench.definition.rule_version} 新建一次采集。旧运行和结果保留。`
-            : "将按任务定义新建一次采集；旧运行和结果保留。"
+            ? `将使用任务「${task.workbench.name}」的当前规则 ${task.workbench.definition.rule_id}@${task.workbench.definition.rule_version} 新建一次采集。旧运行和结果保留。`
+            : "将按任务配置再次采集；旧运行和结果保留。"
         }
         consequence={
           task.workbench?.sample_url
-            ? "新运行是完整运行，不会沿用这次样本 URL；使用任务定义的当前配置和默认预算，完成后可在任务树和最近任务中查看。"
-            : "新运行使用任务定义的当前配置和默认预算；规则版本或限额与本次运行不同时，以任务定义当前值为准。"
+            ? "新运行是完整运行，不会沿用这次样本 URL；使用任务的当前配置和默认预算，完成后可在任务树和最近运行中查看。"
+            : "新运行使用任务的当前配置和默认预算；规则版本或限额与本次运行不同时，以任务当前值为准。"
         }
         confirmLabel="新建运行"
         tone="warning"
@@ -1155,10 +1155,10 @@ export function TaskDetailPage() {
 
       <ConfirmBatchActionDialog
         open={dialog === "cancel"}
-        title="取消这个任务？"
-        description="取消是终态：排队或运行中的任务会停止，已产生的部分结果保留，可继续导出。暂停不是取消，暂停后仍然不能启动规则修复。"
+        title="取消这次运行？"
+        description="取消是终态：排队或正在进行的运行会停止，已产生的部分结果保留，可继续导出。暂停不是取消，暂停后仍然不能启动规则修复。"
         consequence="取消后可以记录意见并发起修复；新规则激活后需要创建新的运行，旧运行保留为历史结果。"
-        confirmLabel="确认取消任务"
+        confirmLabel="确认取消运行"
         tone="danger"
         busy={busy === "cancel"}
         error={confirmError}

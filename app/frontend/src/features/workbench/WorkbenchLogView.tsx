@@ -337,7 +337,7 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
   if (!taskId) {
     return (
       <p className="px-2.5 py-4 text-xs text-ink-3">
-        从左侧或最近任务选择一条运行，查看运行日志。
+        从左侧或最近运行选择一条运行，查看运行日志。
       </p>
     );
   }
@@ -468,7 +468,7 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
           </div>
         ) : !log.items.length ? (
           <p className="px-2.5 py-4 text-xs text-ink-3">
-            这次运行还没有事件；任务开始后会自动刷新。
+            这次运行还没有事件；运行开始后会自动刷新。
           </p>
         ) : !filtered.length ? (
           <p className="px-2.5 py-4 text-xs text-ink-3">

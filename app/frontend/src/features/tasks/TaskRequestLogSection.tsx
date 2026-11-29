@@ -509,7 +509,7 @@ export function TaskRequestLogSection({
                 }}
                 disabled={!polling}
                 aria-label="自动刷新频率"
-                title={polling ? "运行中自动刷新频率" : "任务已结束，停止自动刷新"}
+                title={polling ? "运行中自动刷新频率" : "运行已结束，停止自动刷新"}
               >
                 {REFRESH_OPTIONS.map((seconds) => (
                   <option key={seconds} value={seconds}>
@@ -809,7 +809,7 @@ export function TaskRequestLogSection({
           }
           description={
             data.reason === "not_started"
-              ? "任务开始后，每次抓取尝试会出现在这里。"
+              ? "运行开始后，每次抓取尝试会出现在这里。"
               : data.reason === "legacy"
                 ? "旧运行没有请求记录；请求数、重试和 429 只对新运行可用。"
                 : polling

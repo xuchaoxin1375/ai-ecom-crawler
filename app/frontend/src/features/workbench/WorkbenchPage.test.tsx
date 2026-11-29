@@ -596,7 +596,7 @@ it("renders the task tree, recent run and structured events", async () => {
 
   const treePanel = await screen.findByLabelText("任务目录");
   expect(await within(treePanel).findByText("fixture.example")).toBeInTheDocument();
-  const recentSection = screen.getByLabelText("最近任务");
+  const recentSection = screen.getByLabelText("最近运行");
   fireEvent.click(within(recentSection).getByText(/web-1/));
   expect((await screen.findAllByText("task_started")).length).toBeGreaterThan(0);
   expect(screen.getByRole("button", { name: "暂停 web-1" })).toBeInTheDocument();
@@ -609,13 +609,13 @@ it("opens the task detail page when a recent run is double-clicked", async () =>
     "/workbench",
     { pathname: "/workbench" },
     <WorkbenchPage />,
-    <Route path="/tasks/:taskId" element={<div>任务详情页</div>} />,
+    <Route path="/tasks/:taskId" element={<div>运行详情页</div>} />,
   );
 
   const row = await screen.findByRole("row", { name: "运行 web-1，运行中" });
   fireEvent.doubleClick(within(row).getByText(/web-1/));
 
-  expect(await screen.findByText("任务详情页")).toBeInTheDocument();
+  expect(await screen.findByText("运行详情页")).toBeInTheDocument();
 });
 
 it("sorts recent runs from the table header and updates the sort badge", async () => {
@@ -637,7 +637,7 @@ it("sorts recent runs from the table header and updates the sort badge", async (
   stubFetch(false, page);
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
-  const table = await screen.findByRole("table", { name: "最近任务列表" });
+  const table = await screen.findByRole("table", { name: "最近运行列表" });
   const dataRows = () => within(table).getAllByRole("row").slice(1);
   await waitFor(() => expect(dataRows()[0]).toHaveTextContent("fixture.example"));
 
@@ -654,7 +654,7 @@ it("switches recent runs to the field view with separate single-line columns", a
 
   fireEvent.click(await screen.findByRole("button", { name: "字段" }));
 
-  const table = await screen.findByRole("table", { name: "最近任务列表" });
+  const table = await screen.findByRole("table", { name: "最近运行列表" });
   expect(
     within(table).getByRole("button", { name: "按「模式」排序" }),
   ).toBeInTheDocument();
@@ -695,20 +695,20 @@ it("selects recent runs and switches the bottom pane tabs", async () => {
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
   const checkbox = await screen.findByRole("checkbox", {
-    name: "选择任务 web-1",
+    name: "选择运行 web-1",
   });
   fireEvent.click(checkbox);
-  expect(screen.getByText(/已选/)).toHaveTextContent("已选 1 个任务");
-  expect(screen.getByRole("button", { name: "从最近移除" })).toBeDisabled();
+  expect(screen.getByText(/已选/)).toHaveTextContent("已选 1 个运行");
+  expect(screen.getByRole("button", { name: "从最近隐藏" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "暂停所选" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "清除选择" }));
   expect(screen.queryByText(/已选/)).not.toBeInTheDocument();
-  fireEvent.click(within(screen.getByLabelText("最近任务")).getByText(/web-1/));
+  fireEvent.click(within(screen.getByLabelText("最近运行")).getByText(/web-1/));
 
-  fireEvent.click(screen.getByRole("tab", { name: "任务详情" }));
+  fireEvent.click(screen.getByRole("tab", { name: "运行详情" }));
   expect(screen.getByText("规则")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("tab", { name: "文件与导出" }));
-  expect(screen.getByRole("link", { name: /下载当前任务导出包/ })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /下载当前运行导出包/ })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("tab", { name: "运行配置" }));
   const budgetToggle = await screen.findByRole("checkbox", {
     name: "启用有限预算",
@@ -751,10 +751,10 @@ it("clears workbench search inputs from the inline button", async () => {
   expect(treeSearch).toHaveFocus();
 
   const recentSearch = screen.getByRole("searchbox", {
-    name: "搜索最近任务",
+    name: "搜索最近运行",
   });
   fireEvent.change(recentSearch, { target: { value: "web" } });
-  fireEvent.click(await screen.findByRole("button", { name: "清除最近任务搜索" }));
+  fireEvent.click(await screen.findByRole("button", { name: "清除最近运行搜索" }));
   expect(recentSearch).toHaveValue("");
   expect(recentSearch).toHaveFocus();
 });
@@ -789,8 +789,8 @@ it("resizes and collapses the workbench panels", async () => {
   ).not.toBeInTheDocument();
   expect(screen.queryByRole("tabpanel", { name: "运行日志" })).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("tab", { name: "任务详情" }));
-  expect(screen.getByRole("tabpanel", { name: "任务详情" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: "运行详情" }));
+  expect(screen.getByRole("tabpanel", { name: "运行详情" })).toBeInTheDocument();
   expect(screen.getByRole("separator", { name: "调整上下窗格高度" })).toHaveAttribute(
     "aria-valuenow",
     "62",
@@ -814,7 +814,7 @@ it("uses the configured realtime preview limit", async () => {
     </PreviewSettingsContext.Provider>,
   );
 
-  const recentSection = await screen.findByLabelText("最近任务");
+  const recentSection = await screen.findByLabelText("最近运行");
   fireEvent.click(await within(recentSection).findByText(/web-1/));
   fireEvent.click(screen.getByRole("tab", { name: "实时数据" }));
   expect(await screen.findByText("Fixture product")).toBeInTheDocument();
@@ -857,7 +857,7 @@ it("loads older products on wheel and returns to the live tail", async () => {
     </PreviewSettingsContext.Provider>,
   );
 
-  const recentSection = await screen.findByLabelText("最近任务");
+  const recentSection = await screen.findByLabelText("最近运行");
   fireEvent.click(await within(recentSection).findByText(/web-1/));
   fireEvent.click(screen.getByRole("tab", { name: "实时数据" }));
   expect(await screen.findByText("Fixture product 1")).toBeInTheDocument();
@@ -891,7 +891,7 @@ it("shows live product data and runtime log lines", async () => {
   stubFetch();
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
-  const recentSection = await screen.findByLabelText("最近任务");
+  const recentSection = await screen.findByLabelText("最近运行");
   fireEvent.click(await within(recentSection).findByText(/web-1/));
   fireEvent.click(screen.getByRole("tab", { name: "实时数据" }));
   expect(await screen.findByText("Fixture product")).toBeInTheDocument();
@@ -969,7 +969,7 @@ it("runs header bulk actions and exports the selected run", async () => {
   const fetchMock = stubFetch();
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
-  const start = await screen.findByRole("button", { name: "启动可采站点" });
+  const start = await screen.findByRole("button", { name: "开始采集可采任务" });
   await waitFor(() => expect(start).toBeEnabled());
   fireEvent.click(start);
   await waitFor(() =>
@@ -982,7 +982,7 @@ it("runs header bulk actions and exports the selected run", async () => {
 
   const exportButton = screen.getByRole("button", { name: "导出结果" });
   expect(exportButton).toBeDisabled();
-  fireEvent.click(within(await screen.findByLabelText("最近任务")).getByText(/web-1/));
+  fireEvent.click(within(await screen.findByLabelText("最近运行")).getByText(/web-1/));
   await waitFor(() => expect(exportButton).toBeEnabled());
 
   const pause = screen.getByRole("button", { name: "暂停运行中" });
@@ -1094,12 +1094,12 @@ it("edits a task definition from the tree menu", async () => {
 
   const treePanel = await screen.findByLabelText("任务目录");
   fireEvent.contextMenu(await within(treePanel).findByText("fixture.example"));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "编辑任务定义" }));
-  const dialog = await screen.findByRole("dialog", { name: "编辑任务定义" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "编辑任务" }));
+  const dialog = await screen.findByRole("dialog", { name: "编辑任务" });
   fireEvent.change(within(dialog).getByLabelText("市场"), {
     target: { value: "FR" },
   });
-  fireEvent.click(within(dialog).getByRole("button", { name: "保存定义" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "保存任务" }));
   await waitFor(() =>
     expect(
       fetchMock.mock.calls.some(
@@ -1136,11 +1136,11 @@ it("offers data cleanup from the recent run menu", async () => {
   stubFetch(false, finished);
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
-  const recentPanel = await screen.findByLabelText("最近任务");
+  const recentPanel = await screen.findByLabelText("最近运行");
   const row = (await within(recentPanel).findByText(/web-1/)).closest("tr");
   expect(row).not.toBeNull();
   fireEvent.contextMenu(row!);
-  const menu = await screen.findByRole("menu", { name: "最近任务操作" });
+  const menu = await screen.findByRole("menu", { name: "最近运行操作" });
   expect(within(menu).getByRole("menuitem", { name: /清理数据/ })).toBeVisible();
 });
 
@@ -1153,13 +1153,13 @@ it("continues a paused run from the recent task context menu", async () => {
   const fetchMock = stubFetch(false, paused);
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
-  const recentPanel = await screen.findByLabelText("最近任务");
+  const recentPanel = await screen.findByLabelText("最近运行");
   const row = (await within(recentPanel).findByText(/web-1/)).closest("tr");
   expect(row).not.toBeNull();
   fireEvent.contextMenu(row!);
 
-  const menu = await screen.findByRole("menu", { name: "最近任务操作" });
-  fireEvent.click(within(menu).getByRole("menuitem", { name: "继续任务" }));
+  const menu = await screen.findByRole("menu", { name: "最近运行操作" });
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "继续运行" }));
   await waitFor(() =>
     expect(
       fetchMock.mock.calls.some(
@@ -1186,12 +1186,12 @@ it("starts a finished task from the recent task context menu", async () => {
   const fetchMock = stubFetch(false, finished);
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
-  const recentPanel = await screen.findByLabelText("最近任务");
+  const recentPanel = await screen.findByLabelText("最近运行");
   const row = (await within(recentPanel).findByText(/web-1/)).closest("tr");
   expect(row).not.toBeNull();
   fireEvent.contextMenu(row!);
 
-  const menu = await screen.findByRole("menu", { name: "最近任务操作" });
+  const menu = await screen.findByRole("menu", { name: "最近运行操作" });
   fireEvent.click(within(menu).getByRole("menuitem", { name: /新建运行/ }));
   await waitFor(() =>
     expect(
@@ -1225,7 +1225,7 @@ it("opens the existing run configuration from the budget stop action", async () 
   expect(screen.queryByText(/任务时长达到/)).not.toBeInTheDocument();
 
   const info = screen.getByRole("button", {
-    name: "查看任务 web-1 的可续采说明",
+    name: "查看运行 web-1 的可续采说明",
   });
   fireEvent.mouseEnter(info);
   expect(await screen.findByRole("tooltip")).toHaveTextContent(
@@ -1267,7 +1267,7 @@ it("explains that an unstarted tree task has no detail page", async () => {
 
   const treePanel = await screen.findByLabelText("任务目录");
   fireEvent.doubleClick(await within(treePanel).findByText("fixture.example"));
-  expect(await screen.findByText(/尚未启动，暂无任务详情/)).toBeInTheDocument();
+  expect(await screen.findByText(/尚未开始采集，暂无运行详情/)).toBeInTheDocument();
 });
 
 it("attaches an unlinked run to the task tree", async () => {

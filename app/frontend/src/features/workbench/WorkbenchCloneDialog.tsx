@@ -145,7 +145,7 @@ export function WorkbenchCloneDialog({
                   克隆任务
                 </Dialog.Title>
                 <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
-                  复制任务定义做实验；可单独复制规则和最近一次运行数据。
+                  复制任务做实验；可单独复制规则和最近一次运行数据。
                 </Dialog.Description>
               </div>
             </div>

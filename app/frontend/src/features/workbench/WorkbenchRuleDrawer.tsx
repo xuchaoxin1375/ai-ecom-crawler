@@ -246,14 +246,14 @@ export function WorkbenchRuleDrawer({
       setPending(null);
       setNotice(
         action === "activateOnly"
-          ? `候选规则 ${targetVersion} 已激活；任务定义仍使用 ${taskVersion ?? "原版本"}，可再点击更新任务。`
+          ? `候选规则 ${targetVersion} 已激活；任务仍使用 ${taskVersion ?? "原版本"}，可再点击更新任务。`
           : action === "updateTask"
-            ? `任务定义已更新到 ${targetVersion}；下一次运行使用该版本。`
-            : `规则 ${targetVersion} 已激活，任务定义已同步；下一次运行使用该版本。`,
+            ? `任务已更新到 ${targetVersion}；下一次运行使用该版本。`
+            : `规则 ${targetVersion} 已激活，任务已同步；下一次运行使用该版本。`,
       );
     } catch (exc) {
       const message = exc instanceof Error ? exc.message : String(exc);
-      setError(activated ? `规则已激活，但任务定义未更新：${message}` : message);
+      setError(activated ? `规则已激活，但任务未更新：${message}` : message);
       if (activated) void siteRuleQuery.refetch();
     } finally {
       setBusy(false);
@@ -378,7 +378,7 @@ export function WorkbenchRuleDrawer({
                   ) : null}
                 </div>
                 <div>
-                  <p className="text-[11px] text-ink-3">任务定义规则</p>
+                  <p className="text-[11px] text-ink-3">任务规则</p>
                   <p
                     className={cn(
                       "mt-1 font-mono text-sm",
@@ -388,13 +388,13 @@ export function WorkbenchRuleDrawer({
                     {taskVersion ?? "未绑定"}
                   </p>
                   <p className="mt-0.5 text-[11px] text-ink-3">
-                    下一次运行使用任务定义版本
+                    下一次运行使用任务版本
                   </p>
                 </div>
               </div>
               {needsTaskUpdate ? (
                 <p className="mt-3 rounded-control bg-warning-soft px-3 py-2 text-xs leading-5 text-warning">
-                  站点已有更新版本，但任务定义仍固定在 {taskVersion ?? "原版本"}
+                  站点已有更新版本，但任务仍固定在 {taskVersion ?? "原版本"}
                   。激活或更新后，历史结果不会改写。
                 </p>
               ) : null}
@@ -535,7 +535,7 @@ export function WorkbenchRuleDrawer({
               </p>
               {needsTaskUpdate ? (
                 <p className="mt-2 rounded-control bg-warning-soft px-3 py-2 text-xs leading-5 text-warning">
-                  先更新任务定义到生效版本，再运行样本，否则样本仍使用旧规则。
+                  先更新任务到生效版本，再运行样本，否则样本仍使用旧规则。
                 </p>
               ) : null}
               <div className="mt-2 flex flex-col gap-2 sm:flex-row">
@@ -664,8 +664,8 @@ export function WorkbenchRuleDrawer({
                 <p className="mt-1 text-xs leading-5 text-ink-2">
                   站点规则将切换到 <span className="font-mono">{targetVersion}</span>
                   {pending !== "activateOnly"
-                    ? `，任务定义同步到同一版本；下一次运行使用 ${targetVersion}。`
-                    : "；任务定义保持当前版本。"}
+                    ? `，任务同步到同一版本；下一次运行使用 ${targetVersion}。`
+                    : "；任务保持当前版本。"}
                   历史运行和导出不会被改写。
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">

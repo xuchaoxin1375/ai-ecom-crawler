@@ -688,7 +688,7 @@ export function WorkbenchPage() {
         "info",
         node.definition && !node.definition.rule_id
           ? `「${node.name}」尚未接入采集规则；请点击节点右侧的接入按钮，或右键选择「接入并生成规则」。`
-          : `「${node.name}」尚未启动，暂无任务详情；请先启动任务，或右键编辑任务定义。`,
+          : `「${node.name}」尚未开始采集，暂无运行详情；请先开始采集，或右键编辑任务。`,
       );
       return;
     }
@@ -799,7 +799,7 @@ export function WorkbenchPage() {
   function openEditTask(node: WorkbenchNode) {
     if (node.node_type !== "task") return;
     if (!node.definition) {
-      showToast("error", "该任务节点缺少定义属性，暂时不能编辑。");
+      showToast("error", "该任务节点缺少任务配置，暂时不能编辑。");
       return;
     }
     setDialogError("");
@@ -1254,7 +1254,7 @@ export function WorkbenchPage() {
       setTaskDialogOpen(false);
       setSelectedNodeId(response.node.node_id);
       await refreshWorkbench();
-      showToast("success", `任务定义「${response.node.name}」已创建。`);
+      showToast("success", `任务「${response.node.name}」已创建。`);
     } catch (error) {
       if (!leafCreated && createdIds.length) {
         await removeCreatedPathGroups(createdIds);
@@ -1276,7 +1276,7 @@ export function WorkbenchPage() {
       await updateWorkbenchTask(editNode.node_id, values);
       setEditNode(null);
       await refreshWorkbench();
-      showToast("success", `任务定义「${editNode.name}」已保存；后续运行使用新属性。`);
+      showToast("success", `任务「${editNode.name}」已保存；后续运行使用新属性。`);
     } catch (error) {
       setDialogError(errorText(error));
     } finally {
@@ -1298,10 +1298,10 @@ export function WorkbenchPage() {
       showToast(
         changed ? "success" : "info",
         changed
-          ? `已加入 ${response.added.length} 个任务定义${pending ? `，${pending} 个目标待接入` : ""}。`
+          ? `已加入 ${response.added.length} 个任务${pending ? `，${pending} 个目标待接入` : ""}。`
           : pending
-            ? `没有新增任务定义，${pending} 个目标待接入或加入失败。`
-            : "没有新增任务定义；站点已存在或规则不可用。",
+            ? `没有新增任务，${pending} 个目标待接入或加入失败。`
+            : "没有新增任务；站点已存在或规则不可用。",
       );
       if (pending > 0) {
         setPendingDialogOpen(true);
@@ -1367,8 +1367,8 @@ export function WorkbenchPage() {
         showToast(
           counts.added ? "success" : "info",
           counts.added
-            ? `批次「${created.batch.name}」已创建，并加入 ${counts.added} 个任务定义。`
-            : `批次「${created.batch.name}」已创建，但没有匹配到可加入的任务定义。`,
+            ? `批次「${created.batch.name}」已创建，并加入 ${counts.added} 个任务。`
+            : `批次「${created.batch.name}」已创建，但没有匹配到可加入的任务。`,
         );
       }
     } catch (error) {
@@ -1398,8 +1398,8 @@ export function WorkbenchPage() {
       showToast(
         imported.counts.added ? "success" : "info",
         imported.counts.added
-          ? `已补加 ${imported.counts.added} 个任务定义。`
-          : "没有可补加的任务定义；待接入目标仍保留在清单中。",
+          ? `已补加 ${imported.counts.added} 个任务。`
+          : "没有可补加的任务；待接入目标仍保留在清单中。",
       );
     } catch (error) {
       setBatchResult({
@@ -1448,9 +1448,9 @@ export function WorkbenchPage() {
       showToast(
         imported.counts.added ? "success" : "info",
         imported.counts.added
-          ? `已补加 ${imported.counts.added} 个任务定义${pending ? `，${pending} 个目标仍待处理` : ""}。`
+          ? `已补加 ${imported.counts.added} 个任务${pending ? `，${pending} 个目标仍待处理` : ""}。`
           : pending
-            ? `没有新增任务定义，${pending} 个目标仍待处理。`
+            ? `没有新增任务，${pending} 个目标仍待处理。`
             : "批次目标已全部加入任务树。",
       );
     } catch (error) {
@@ -1518,9 +1518,7 @@ export function WorkbenchPage() {
       await refreshWorkbench();
       showToast(
         "success",
-        response.created
-          ? "已创建任务定义并加入任务树。"
-          : "已把运行挂到现有任务定义。",
+        response.created ? "已创建任务并加入任务树。" : "已把运行挂到现有任务。",
       );
     } catch (error) {
       setDialogError(errorText(error));
@@ -1574,7 +1572,7 @@ export function WorkbenchPage() {
     await refreshWorkbench();
     showToast(
       failed ? "info" : "success",
-      `已启动 ${started} 个任务定义${failed ? `，${failed} 个失败` : ""}。`,
+      `已开始采集 ${started} 个任务${failed ? `，${failed} 个失败` : ""}。`,
     );
     setActionBusy("");
   }
@@ -1586,7 +1584,7 @@ export function WorkbenchPage() {
       const running = await getWorkbenchRecent({ scope: "running", limit: 200 });
       const taskIds = running.items.map((item) => item.task_id);
       if (taskIds.length === 0) {
-        showToast("info", "当前没有运行中的任务。");
+        showToast("info", "当前没有正在进行的运行。");
         return;
       }
       const results = await Promise.allSettled(
@@ -1596,7 +1594,7 @@ export function WorkbenchPage() {
       await refreshWorkbench();
       showToast(
         paused === results.length ? "success" : "info",
-        `已请求暂停 ${paused} 个运行中的任务${paused < results.length ? "，部分失败" : ""}。`,
+        `已请求暂停 ${paused} 个运行${paused < results.length ? "，部分失败" : ""}。`,
       );
     } finally {
       setActionBusy("");
@@ -1610,7 +1608,7 @@ export function WorkbenchPage() {
 
   async function runNode(node: WorkbenchNode) {
     if (readOnly) {
-      showToast("error", "只读预览不能启动任务。");
+      showToast("error", "只读预览不能开始采集。");
       return;
     }
     setActionBusy(`start:${node.node_id}`);
@@ -1641,7 +1639,7 @@ export function WorkbenchPage() {
     action: "pause" | "resume" | "cancel",
   ) {
     if (readOnly) {
-      showToast("error", "只读预览不能控制任务。");
+      showToast("error", "只读预览不能控制运行。");
       return;
     }
     setActionBusy(`${action}:${task.task_id}`);
@@ -1652,7 +1650,7 @@ export function WorkbenchPage() {
       await refreshWorkbench();
       showToast(
         "success",
-        `任务已${action === "pause" ? "请求暂停" : action === "resume" ? "继续" : "请求取消"}。`,
+        `运行已${action === "pause" ? "请求暂停" : action === "resume" ? "继续" : "请求取消"}。`,
       );
     } catch (error) {
       showToast("error", `操作失败：${errorText(error)}`);
@@ -1666,7 +1664,7 @@ export function WorkbenchPage() {
     const message = result.applied.continued
       ? "已排入队列，保留此前已采结果。"
       : result.applied.definition && !result.applied.run
-        ? "已保存到任务定义；历史运行限额不变。"
+        ? "已保存到任务；历史运行限额不变。"
         : "运行配置已保存。";
     const warnings = result.warnings.filter(Boolean);
     showToast(
@@ -1677,7 +1675,7 @@ export function WorkbenchPage() {
 
   async function dismissItem(item: WorkbenchRecentItem) {
     if (readOnly) {
-      showToast("error", "只读预览不能移除最近任务。");
+      showToast("error", "只读预览不能隐藏最近运行。");
       return;
     }
     setActionBusy(`dismiss:${item.task_id}`);
@@ -1685,9 +1683,9 @@ export function WorkbenchPage() {
       await dismissWorkbenchRecent(item.task_id);
       if (selectedTaskId === item.task_id) setSelectedTaskId(null);
       await refreshWorkbench();
-      showToast("success", "已从最近列表移除；任务树不受影响。");
+      showToast("success", "已从最近列表隐藏；任务树不受影响。");
     } catch (error) {
-      showToast("error", `移除失败：${errorText(error)}`);
+      showToast("error", `隐藏失败：${errorText(error)}`);
     } finally {
       setActionBusy("");
     }
@@ -1695,7 +1693,7 @@ export function WorkbenchPage() {
 
   async function restoreItem(item: WorkbenchRecentItem) {
     if (readOnly) {
-      showToast("error", "只读预览不能恢复最近任务。");
+      showToast("error", "只读预览不能恢复最近运行。");
       return;
     }
     setActionBusy(`restore:${item.task_id}`);
@@ -1742,7 +1740,7 @@ export function WorkbenchPage() {
   async function dismissSelected() {
     if (readOnly || visibleSelected.length === 0) return;
     if (bulkRemoveBlocked) {
-      showToast("error", "所选包含未结束任务，结束后才能移除。");
+      showToast("error", "所选包含未结束运行，结束后才能隐藏。");
       return;
     }
     const taskIds = visibleSelected.map((item) => item.task_id);
@@ -1754,9 +1752,9 @@ export function WorkbenchPage() {
         setSelectedTaskId(null);
       }
       await refreshWorkbench();
-      showToast("success", `已从最近列表移除 ${taskIds.length} 个运行。`);
+      showToast("success", `已从最近列表隐藏 ${taskIds.length} 个运行。`);
     } catch (error) {
-      showToast("error", `批量移除失败：${errorText(error)}`);
+      showToast("error", `批量隐藏失败：${errorText(error)}`);
     } finally {
       setActionBusy("");
     }
@@ -1776,7 +1774,7 @@ export function WorkbenchPage() {
     if (item.state === "RUNNING" || item.state === "QUEUED") {
       first.push({
         key: "pause",
-        label: "暂停任务",
+        label: "暂停运行",
         icon: <Pause size={14} />,
         disabled: readOnly,
         onSelect: () => void controlTask(item, "pause"),
@@ -1785,7 +1783,7 @@ export function WorkbenchPage() {
     if (item.state === "PAUSED") {
       first.push({
         key: "resume",
-        label: "继续任务",
+        label: "继续运行",
         icon: <Play size={14} />,
         disabled: readOnly,
         onSelect: () => void controlTask(item, "resume"),
@@ -1794,7 +1792,7 @@ export function WorkbenchPage() {
     if (active) {
       first.push({
         key: "cancel",
-        label: "取消任务",
+        label: "取消运行",
         icon: <X size={14} />,
         disabled: readOnly,
         onSelect: () => void controlTask(item, "cancel"),
@@ -1825,7 +1823,7 @@ export function WorkbenchPage() {
       first.push({
         key: retry ? "retry" : "start",
         label: "新建运行",
-        hint: "按任务定义重新采集",
+        hint: "按任务重新采集",
         icon: retry ? <RotateCcw size={14} /> : <Play size={14} />,
         disabled: readOnly,
         onSelect: () => void runNode(node),
@@ -1848,7 +1846,7 @@ export function WorkbenchPage() {
           ? [
               {
                 key: "edit-definition",
-                label: "编辑任务定义",
+                label: "编辑任务",
                 icon: <Pencil size={14} />,
                 disabled: readOnly,
                 onSelect: () => {
@@ -1892,7 +1890,7 @@ export function WorkbenchPage() {
         },
         {
           key: "detail",
-          label: "打开任务详情",
+          label: "打开运行详情",
           icon: <ExternalLink size={14} />,
           onSelect: () => navigate(`/tasks/${encodeURIComponent(item.task_id)}`),
         },
@@ -1926,7 +1924,7 @@ export function WorkbenchPage() {
             }
           : {
               key: "dismiss",
-              label: item.can_dismiss ? "从最近列表移除" : "结束后才能移除",
+              label: item.can_dismiss ? "从最近列表隐藏" : "结束后才能隐藏",
               icon: <X size={14} />,
               danger: item.can_dismiss,
               disabled: readOnly || !item.can_dismiss,
@@ -1945,7 +1943,7 @@ export function WorkbenchPage() {
           type="checkbox"
           className="h-3.5 w-3.5 cursor-pointer accent-accent"
           checked={allVisibleSelected}
-          aria-label="选择全部最近任务"
+          aria-label="选择全部最近运行"
           onChange={toggleAllVisibleSelection}
           ref={(element) => {
             if (element) element.indeterminate = someVisibleSelected;
@@ -1964,7 +1962,7 @@ export function WorkbenchPage() {
           type="checkbox"
           className="h-3.5 w-3.5 cursor-pointer accent-accent"
           checked={selectedTaskIds.has(item.task_id)}
-          aria-label={`选择任务 ${item.task_id}`}
+          aria-label={`选择运行 ${item.task_id}`}
           onChange={() => toggleRunSelection(item.task_id)}
         />
       ),
@@ -1988,7 +1986,7 @@ export function WorkbenchPage() {
             {statusHint ? (
               <InfoHint
                 content={statusHint}
-                label={`查看任务 ${item.task_id} 的${statusLabel}说明`}
+                label={`查看运行 ${item.task_id} 的${statusLabel}说明`}
               />
             ) : null}
           </div>
@@ -2202,7 +2200,7 @@ export function WorkbenchPage() {
                 variant="ghost"
                 className="h-7 w-7 px-0"
                 aria-label={`取消 ${item.task_id}`}
-                title="取消任务"
+                title="取消运行"
                 disabled={readOnly || busy}
                 onClick={() => void controlTask(item, "cancel")}
               >
@@ -2224,8 +2222,8 @@ export function WorkbenchPage() {
                 size="sm"
                 variant="ghost"
                 className="h-7 w-7 px-0"
-                aria-label={`重试 ${item.task_id}`}
-                title="按任务定义新建一次运行"
+                aria-label={`再次采集 ${item.task_id}`}
+                title="按任务新建一次运行"
                 disabled={readOnly || busy}
                 onClick={() => {
                   const node = nodes.find(
@@ -2241,7 +2239,7 @@ export function WorkbenchPage() {
                 className="inline-flex h-7 w-7 items-center justify-center rounded-control text-ink-2 hover:bg-surface-muted"
                 href={taskExportUrl(item.task_id)}
                 aria-label={`导出 ${item.task_id}`}
-                title="导出当前任务结果"
+                title="导出当前运行结果"
               >
                 <Download size={14} aria-hidden="true" />
               </a>
@@ -2608,7 +2606,7 @@ export function WorkbenchPage() {
             onClick={() => selectNode(node)}
             onDoubleClick={() => openNodeDetail(node)}
             title={`${paths.get(node.node_id) ?? node.name} · ${
-              isGroup ? "双击展开或收起" : "双击打开任务详情"
+              isGroup ? "双击展开或收起" : "双击打开运行详情"
             }`}
           >
             {isGroup ? (
@@ -2660,7 +2658,9 @@ export function WorkbenchPage() {
                 title={taskStatusLabel(runState, run?.outcome)}
               />
             ) : (
-              <span className="ml-auto shrink-0 text-[11px] text-ink-3">未启动</span>
+              <span className="ml-auto shrink-0 text-[11px] text-ink-3">
+                未开始采集
+              </span>
             )}
           </button>
           {!isGroup && (buildActive || buildCandidate) && build ? (
@@ -2688,7 +2688,7 @@ export function WorkbenchPage() {
                     ? "续采此运行"
                     : run
                       ? "新建运行"
-                      : "启动任务"
+                      : "开始采集"
               }
               disabled={readOnly || actionBusy === `start:${node.node_id}`}
               onClick={() => {
@@ -2754,7 +2754,7 @@ export function WorkbenchPage() {
   const recentError = recentQuery.isError ? errorText(recentQuery.error) : "";
   const taskDataItems: TaskItem[] = realtimeData.items;
   const selectedLabel = selectedTaskId
-    ? selectedRecent?.definition_name || selectedNode?.name || `任务 ${selectedTaskId}`
+    ? selectedRecent?.definition_name || selectedNode?.name || `运行 ${selectedTaskId}`
     : (selectedNode?.name ?? "");
   const selectedDefinition =
     selectedRecent?.definition ?? selectedNode?.definition ?? null;
@@ -2769,7 +2769,7 @@ export function WorkbenchPage() {
     <div className="flex min-h-[calc(100vh-3.5rem)] flex-col xl:h-[calc(100vh-3.5rem)]">
       {readOnly ? (
         <p className="border-b border-line bg-info-soft px-2.5 py-1.5 text-xs text-info">
-          只读预览：只能查看任务目录、最近任务和运行事件；新建、启动、控制和移除入口已禁用。
+          只读预览：只能查看任务目录、最近运行和运行事件；新建、开始采集、控制和隐藏入口已禁用。
         </p>
       ) : null}
 
@@ -2913,7 +2913,7 @@ export function WorkbenchPage() {
             ) : rootNodes.length === 0 ? (
               <EmptyState
                 title="任务目录为空"
-                description="先新建目录、添加已有批次，或创建一个独立任务定义。"
+                description="先新建目录、添加已有批次，或创建一个独立任务。"
                 action={
                   <div className="flex flex-wrap justify-center gap-2">
                     <Button
@@ -3030,13 +3030,13 @@ export function WorkbenchPage() {
               "flex min-h-[320px] flex-col overflow-hidden bg-surface xl:min-h-[220px]",
               bottomCollapsed ? "flex-1" : "flex-1 xl:flex-[0_0_var(--top-pane)]",
             )}
-            aria-label="最近任务"
+            aria-label="最近运行"
           >
             <div className="border-b border-line">
               <div className="flex flex-wrap items-start justify-between gap-2 px-2.5 py-2">
                 <div className="min-w-0">
                   <h2 className="flex items-center gap-2 text-sm leading-5 font-semibold text-ink">
-                    {scope === "removed" ? "已移除的任务" : "最近任务"}
+                    {scope === "removed" ? "已隐藏的运行" : "最近运行"}
                     <Badge
                       tone={scope === "removed" ? "neutral" : "info"}
                       className="px-1.5 py-0 text-[10px] font-medium"
@@ -3055,7 +3055,7 @@ export function WorkbenchPage() {
                           ? "—"
                           : formatNumber(recentCounts.recent)}
                       </b>{" "}
-                      个任务
+                      个运行
                     </span>
                     <span>
                       运行中{" "}
@@ -3069,7 +3069,7 @@ export function WorkbenchPage() {
                         {formatNumber(recentCounts.queued)}
                       </b>
                     </span>
-                    <span>仅已结束任务可移除</span>
+                    <span>仅已结束运行可隐藏</span>
                   </p>
                 </div>
                 <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5">
@@ -3083,17 +3083,17 @@ export function WorkbenchPage() {
                       startableNodes.length === 0 ||
                       actionBusy === "start:bulk"
                     }
-                    aria-label="启动可采站点"
+                    aria-label="开始采集可采任务"
                     title={
                       readOnly
-                        ? "只读预览不能启动任务"
+                        ? "只读预览不能开始采集"
                         : startableNodes.length
-                          ? `启动 ${startableNodes.length} 个没有进行中运行的任务定义`
-                          : "当前没有可启动的任务定义"
+                          ? `开始采集 ${startableNodes.length} 个没有进行中运行的任务`
+                          : "当前没有可开始采集的任务"
                     }
                   >
                     <Play size={12} aria-hidden="true" />
-                    <span className="hidden sm:inline">启动可采</span>
+                    <span className="hidden sm:inline">开始采集</span>
                     <span className="tabular">{startableNodes.length}</span>
                   </Button>
                   <Button
@@ -3106,7 +3106,7 @@ export function WorkbenchPage() {
                       actionBusy === "pause:running"
                     }
                     aria-label="暂停运行中"
-                    title={`暂停 ${recentCounts.running} 个运行中的任务`}
+                    title={`暂停 ${recentCounts.running} 个运行`}
                   >
                     <Pause size={12} aria-hidden="true" />
                     <span className="hidden lg:inline">暂停运行中</span>
@@ -3130,7 +3130,7 @@ export function WorkbenchPage() {
 
               <div className="flex flex-wrap divide-x divide-line border-t border-line bg-surface-muted">
                 {[
-                  ["最近任务", recentCounts.recent, "当前列表"],
+                  ["最近运行", recentCounts.recent, "当前列表"],
                   ["运行中", recentCounts.running, "实时"],
                   ["排队中", recentCounts.queued, "等待槽位"],
                   ["有效商品", validCount, "当前列表"],
@@ -3157,7 +3157,7 @@ export function WorkbenchPage() {
                     [
                       ["recent", "最近", recentCounts.recent],
                       ["running", "运行中", recentCounts.running],
-                      ["removed", "已移除", recentCounts.removed],
+                      ["removed", "已隐藏", recentCounts.removed],
                     ] as const
                   ).map(([value, label, count]) => (
                     <button
@@ -3179,7 +3179,7 @@ export function WorkbenchPage() {
                   ))}
                 </div>
                 <span className="hidden text-[10.5px] text-ink-3 sm:inline">
-                  双击打开任务详情 · 右键或 ⋯ 操作
+                  双击打开运行详情 · 右键或 ⋯ 操作
                 </span>
                 <div className="ml-auto flex flex-wrap items-center gap-1.5">
                   <TableViewToggle
@@ -3198,8 +3198,8 @@ export function WorkbenchPage() {
                     className="w-44 sm:w-56"
                     density="sm"
                     value={queryDraft}
-                    placeholder="搜索任务、站点或位置"
-                    aria-label="搜索最近任务"
+                    placeholder="搜索运行、站点或位置"
+                    aria-label="搜索最近运行"
                     onChange={(event) => setQueryDraft(event.target.value)}
                     onBlur={() => setQueryValue(queryDraft.trim())}
                     onKeyDown={(event) => {
@@ -3209,7 +3209,7 @@ export function WorkbenchPage() {
                       setQueryDraft("");
                       setQueryValue("");
                     }}
-                    clearLabel="清除最近任务搜索"
+                    clearLabel="清除最近运行搜索"
                   />
                   <Button
                     size="sm"
@@ -3217,8 +3217,8 @@ export function WorkbenchPage() {
                     className="h-7 w-7 shrink-0 px-0"
                     onClick={() => void runRecentRefresh(() => recentQuery.refetch())}
                     disabled={recentRefreshing}
-                    aria-label="刷新最近任务"
-                    title="刷新最近任务"
+                    aria-label="刷新最近运行"
+                    title="刷新最近运行"
                   >
                     <RefreshCw
                       size={13}
@@ -3233,7 +3233,7 @@ export function WorkbenchPage() {
             {visibleSelected.length ? (
               <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent-soft px-2.5 py-1.5 text-[11px] text-ink-2">
                 <span>
-                  已选 <b className="tabular">{visibleSelected.length}</b> 个任务
+                  已选 <b className="tabular">{visibleSelected.length}</b> 个运行
                 </span>
                 <Button
                   size="sm"
@@ -3241,7 +3241,9 @@ export function WorkbenchPage() {
                   disabled={
                     readOnly || bulkPauseIds.length === 0 || actionBusy === "pause:bulk"
                   }
-                  title={bulkPauseIds.length === 0 ? "所选没有运行中的任务" : undefined}
+                  title={
+                    bulkPauseIds.length === 0 ? "所选没有正在进行的运行" : undefined
+                  }
                   onClick={() => void pauseSelected()}
                 >
                   暂停所选
@@ -3254,12 +3256,12 @@ export function WorkbenchPage() {
                   }
                   title={
                     bulkRemoveBlocked
-                      ? "所选包含未结束任务，结束后才能移除"
-                      : "只从最近列表移除，任务仍在任务树中"
+                      ? "所选包含未结束运行，结束后才能隐藏"
+                      : "只从最近列表隐藏，任务仍在任务树中"
                   }
                   onClick={() => void dismissSelected()}
                 >
-                  从最近移除
+                  从最近隐藏
                 </Button>
                 <Button
                   size="sm"
@@ -3299,7 +3301,7 @@ export function WorkbenchPage() {
             {recentError ? (
               <div className="p-4">
                 <ErrorNotice
-                  title="读取最近任务失败"
+                  title="读取最近运行失败"
                   message={recentError}
                   onRetry={() => void recentQuery.refetch()}
                   compact
@@ -3310,7 +3312,7 @@ export function WorkbenchPage() {
             <div className="min-h-0 flex-1">
               <DataTable
                 key={recentView}
-                caption="最近任务列表"
+                caption="最近运行列表"
                 columns={recentTable.visibleColumns}
                 rows={recentTable.sortRows(recentItems)}
                 rowKey={(item) => item.task_id}
@@ -3348,15 +3350,15 @@ export function WorkbenchPage() {
                     <EmptyState
                       title={
                         scope === "removed"
-                          ? "没有已移除的任务"
+                          ? "没有已隐藏的运行"
                           : scope === "running"
-                            ? "当前没有运行中的任务"
-                            : "最近还没有任务"
+                            ? "当前没有正在进行的运行"
+                            : "最近还没有运行"
                       }
                       description={
                         scope === "removed"
-                          ? "移除过的已结束任务会在这里出现，可随时恢复。"
-                          : "从左侧任务目录启动任务后，运行会出现在这里。"
+                          ? "隐藏过的已结束运行会在这里出现，可随时恢复。"
+                          : "从左侧任务目录开始采集后，运行会出现在这里。"
                       }
                     />
                   )
@@ -3447,7 +3449,7 @@ export function WorkbenchPage() {
                   [
                     ["logs", "运行日志", "日志"],
                     ["data", "实时数据", "数据"],
-                    ["detail", "任务详情", "详情"],
+                    ["detail", "运行详情", "详情"],
                     ["config", "运行配置", "配置"],
                     ["files", "文件与导出", "文件"],
                   ] as const
@@ -3591,7 +3593,7 @@ export function WorkbenchPage() {
                   ) : null}
                   {selectedTaskUrl ? (
                     <Link className="text-accent hover:underline" to={selectedTaskUrl}>
-                      打开任务详情
+                      打开运行详情
                     </Link>
                   ) : null}
                   <DescriptionModeToggle
@@ -3602,7 +3604,7 @@ export function WorkbenchPage() {
                 </div>
                 {!selectedTaskId ? (
                   <p className="px-2.5 py-4 text-xs text-ink-3">
-                    从左侧或最近任务选择一条运行，查看已采集商品。
+                    从左侧或最近运行选择一条运行，查看已采集商品。
                   </p>
                 ) : realtimeData.error && taskDataItems.length === 0 ? (
                   <div className="p-2">
@@ -3620,7 +3622,7 @@ export function WorkbenchPage() {
                 ) : taskDataItems.length === 0 ? (
                   <p className="px-2.5 py-4 text-xs text-ink-3">
                     {activeSelected
-                      ? "还没有有效商品；任务运行中，数据会自动刷新。"
+                      ? "还没有有效商品；运行中数据会自动刷新。"
                       : "这次运行没有有效商品。"}
                   </p>
                 ) : (
@@ -3798,28 +3800,25 @@ export function WorkbenchPage() {
             ) : bottomTab === "detail" ? (
               <div
                 role="tabpanel"
-                aria-label="任务详情"
+                aria-label="运行详情"
                 className="min-h-0 flex-1 overflow-y-auto"
               >
                 {!selectedTaskId && !selectedNode ? (
                   <p className="px-2.5 py-4 text-xs text-ink-3">
-                    选择一个任务或运行查看定义、路径和计数。
+                    选择一个任务或运行查看任务配置、路径和计数。
                   </p>
                 ) : (
                   <div className="px-2.5 py-2">
                     <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
                       {[
-                        [
-                          "任务定义",
-                          selectedLabel || selectedDefinition?.site_key || "—",
-                        ],
+                        ["任务", selectedLabel || selectedDefinition?.site_key || "—"],
                         [
                           "状态",
                           selectedState
                             ? taskStatusLabel(selectedState, selectedOutcome)
-                            : "未启动",
+                            : "未开始采集",
                         ],
-                        ["任务 ID", selectedTaskId || "—"],
+                        ["运行编号", selectedTaskId || "—"],
                         ["位置", selectedPath],
                         [
                           "规则",
@@ -3882,7 +3881,7 @@ export function WorkbenchPage() {
                             className="text-xs font-medium text-accent hover:underline"
                             to={selectedTaskUrl}
                           >
-                            打开完整任务详情
+                            打开完整运行详情
                           </Link>
                         ) : null}
                       </div>
@@ -3910,7 +3909,7 @@ export function WorkbenchPage() {
                       href={taskExportUrl(selectedTaskId)}
                     >
                       <Download size={13} aria-hidden="true" />
-                      下载当前任务导出包
+                      下载当前运行导出包
                     </a>
                     <p className="text-[11px] leading-5 text-ink-3">
                       导出包包含 products.csv、task-result.json、records.jsonl 和
@@ -3921,12 +3920,12 @@ export function WorkbenchPage() {
                         className="w-fit text-[11px] font-medium text-accent hover:underline"
                         to={selectedTaskUrl}
                       >
-                        打开任务详情查看文件记录
+                        打开运行详情查看文件记录
                       </Link>
                     ) : null}
                   </div>
                 ) : (
-                  <p className="text-xs text-ink-3">选择一个运行后可下载任务导出包。</p>
+                  <p className="text-xs text-ink-3">选择一个运行后可下载运行导出包。</p>
                 )}
               </div>
             )}
@@ -4127,7 +4126,7 @@ export function WorkbenchPage() {
                           ? "接入并生成规则"
                           : run
                             ? "新建运行"
-                            : "启动任务",
+                            : "开始采集",
                         icon: !ruleReady ? (
                           <GitBranchPlus size={14} />
                         ) : (
@@ -4179,7 +4178,7 @@ export function WorkbenchPage() {
                         },
                         {
                           key: "open",
-                          label: "打开任务详情",
+                          label: "打开运行详情",
                           icon: <ExternalLink size={14} />,
                           onSelect: () =>
                             navigate(`/tasks/${encodeURIComponent(run.task_id)}`),
@@ -4203,7 +4202,7 @@ export function WorkbenchPage() {
                       },
                       {
                         key: "task-edit",
-                        label: "编辑任务定义",
+                        label: "编辑任务",
                         icon: <Pencil size={14} />,
                         disabled: readOnly,
                         onSelect: () => openEditTask(node),
@@ -4260,7 +4259,7 @@ export function WorkbenchPage() {
         <WorkbenchContextMenu
           open
           position={{ x: recentMenu.x, y: recentMenu.y }}
-          label="最近任务操作"
+          label="最近运行操作"
           header={`${
             recentMenu.item.definition_name ||
             recentMenu.item.site_key ||
@@ -4400,7 +4399,7 @@ export function WorkbenchPage() {
             ? `不再在待接入清单显示「${dismissPendingTarget.name}」的剩余目标。`
             : ""
         }
-        detail="只隐藏提醒，不取消正在进行的构建，不删除批次、任务定义或运行；再次添加同一批次会重新出现。"
+        detail="只隐藏提醒，不取消正在进行的构建，不删除批次、任务或运行；再次添加同一批次会重新出现。"
         confirmLabel="忽略此批次"
         busy={dismissPendingBusy}
         error={pendingError}
@@ -4490,7 +4489,7 @@ export function WorkbenchPage() {
         <WorkbenchConfirmDialog
           open
           title={`解散「${dissolveNode.name}」`}
-          description="目录本身会移除，子目录和任务定义上移到上一级。"
+          description="目录本身会解散，子目录和任务上移到上一级。"
           confirmLabel="解散目录"
           busy={nodeActionBusy}
           error={nodeDialogError}

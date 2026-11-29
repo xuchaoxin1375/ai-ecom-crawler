@@ -151,7 +151,7 @@ export function RuleCandidateCard({
           feedback_id: feedbackId ?? null,
           reason: "从构建详情人工激活候选规则",
         });
-        setNotice("候选规则已激活；旧任务会标记为基于旧规则。");
+        setNotice("候选规则已激活；旧运行会标记为基于旧规则。");
       } else if (action === "reject") {
         if (!ruleId) throw new Error("缺少规则 ID，无法放弃候选版本。");
         await rejectRuleVersion(ruleId, ruleVersion, {
@@ -353,17 +353,17 @@ export function RuleCandidateCard({
           ) : null}
           {isPointerRetired ? (
             <p className="text-xs leading-5 text-ink-2">
-              站点规则已停用；新任务和采集会被阻止。活跃任务继续使用锁定规则。可直接恢复当前版本，或激活候选版本。
+              站点规则已停用；新任务和采集会被阻止。活跃运行继续使用锁定规则。可直接恢复当前版本，或激活候选版本。
             </p>
           ) : null}
           {isActive ? (
             <p className="text-xs leading-5 text-ink-2">
-              站点当前使用这个版本。回滚只改站点指针，旧任务、旧规则和候选版本都会保留。
+              站点当前使用这个版本。回滚只改站点指针，旧运行、旧规则和候选版本都会保留。
             </p>
           ) : null}
           {candidate && !isActive ? (
             <p className="text-xs leading-5 text-ink-2">
-              激活前旧版本继续生效；激活后旧任务会标记为“结果基于旧规则”，新运行使用新版本。
+              激活前旧版本继续生效；激活后旧运行会标记为“结果基于旧规则”，新运行使用新版本。
             </p>
           ) : null}
           {blocker && !isActive ? (
@@ -414,14 +414,14 @@ export function RuleCandidateCard({
         }
         consequence={
           pending === "activate"
-            ? "激活是站点指针切换；旧任务保留并标记为基于旧规则，新运行才使用新版本。不会删除旧结果。"
+            ? "激活是站点指针切换；旧运行保留并标记为基于旧规则，新运行才使用新版本。不会删除旧结果。"
             : pending === "reject"
               ? "当前生效版本不变；候选文件和历史构建保留，反馈会按放弃结果处理。"
               : pending === "retire"
-                ? "活跃任务会继续按锁定规则完成；活跃构建需先取消或结束。规则版本、构建历史和已有结果都会保留，可恢复当前版本或激活候选。"
+                ? "活跃运行会继续按锁定规则完成；活跃构建需先取消或结束。规则版本、构建历史和已有结果都会保留，可恢复当前版本或激活候选。"
                 : pending === "restore"
-                  ? "恢复只解除站点停用指针并清除停用标记；规则版本、任务历史和已有结果不变。"
-                  : "回滚只改站点指针；当前版本、候选版本、旧任务和旧结果都会保留。"
+                  ? "恢复只解除站点停用指针并清除停用标记；规则版本、运行历史和已有结果不变。"
+                  : "回滚只改站点指针；当前版本、候选版本、旧运行和旧结果都会保留。"
         }
         confirmLabel={
           pending === "activate"

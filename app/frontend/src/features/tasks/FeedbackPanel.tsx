@@ -120,7 +120,7 @@ function FeedbackCard({
     (feedback.triage === "RUNTIME" || feedback.triage === "BUSINESS");
   const repairBlocked = taskActive || Boolean(feedback.active_repair_build_id);
   const repairBlockedReason = taskActive
-    ? "任务仍在运行；等任务结束或取消后才能启动修复。"
+    ? "运行仍在进行；等运行结束或取消后才能启动修复。"
     : feedback.active_repair_build_id
       ? "当前修复未包含这条反馈；构建入队后不能追加，等构建结束后可再次发起修复。"
       : "";
@@ -167,7 +167,7 @@ function FeedbackCard({
       });
       const count = response.feedbacks?.length ?? 1;
       setActionMessage(
-        `复跑任务已创建：${response.task.task_id}${
+        `复跑运行已创建：${response.task.task_id}${
           count > 1 ? `（本次修复的 ${count} 条反馈共用）` : ""
         }`,
       );
@@ -459,7 +459,7 @@ function FeedbackCard({
                 ? "创建中…"
                 : rerunFailed
                   ? "重新创建复跑"
-                  : "创建复跑任务"}
+                  : "创建复跑"}
             </Button>
           ) : null}
           {rerunId ? (
@@ -838,7 +838,7 @@ function MergeRepairDialog({
                             {feedback.expectation}
                           </span>
                           <span className="block text-xs leading-5 text-ink-3">
-                            任务 {feedback.task_id}
+                            运行 {feedback.task_id}
                             {differentRule ? " · 规则版本不同，不能合并" : ""}
                           </span>
                         </span>
@@ -965,7 +965,7 @@ export function FeedbackPanel({
         response.feedback.active_repair_build_id
           ? `反馈已记录；当前修复 ${response.feedback.active_repair_build_id} 未包含这条意见，构建结束后可再次发起修复。`
           : taskActive
-            ? "反馈已记录。当前运行继续使用入队时锁定的规则；任务结束或取消后才能启动修复。"
+            ? "反馈已记录。当前运行继续使用入队时锁定的规则；运行结束或取消后才能启动修复。"
             : "反馈已记录，可在下方查看和分诊。",
       );
       feedbackId.current = requestId("fb-request");
@@ -985,7 +985,7 @@ export function FeedbackPanel({
         <div>
           <h2 className="text-[17px] leading-6 font-semibold text-ink">结果验收</h2>
           <p className="mt-0.5 max-w-2xl text-xs leading-5 text-ink-3">
-            记录问题不会改变任务状态和计数；反馈按独立账本保存。合并修复只处理未启动的反馈，分诊只决定问题去向。
+            记录问题不会改变运行状态和计数；反馈按独立账本保存。合并修复只处理未启动的反馈，分诊只决定问题去向。
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -1016,7 +1016,7 @@ export function FeedbackPanel({
 
       {taskActive ? (
         <p className="border-b border-line bg-surface-muted px-5 py-2.5 text-xs leading-5 text-ink-2">
-          任务仍在运行：记录的意见不会改变当前运行，当前运行继续使用入队时锁定的规则。要让意见生效，可在任务结束后发起修复；取消任务后也可以修复，已产生的部分结果会保留。
+          运行仍在进行：记录的意见不会改变当前运行，当前运行继续使用入队时锁定的规则。要让意见生效，可在运行结束后发起修复；取消运行后也可以修复，已产生的部分结果会保留。
         </p>
       ) : null}
 

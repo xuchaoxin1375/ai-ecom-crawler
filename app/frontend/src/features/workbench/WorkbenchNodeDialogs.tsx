@@ -313,7 +313,7 @@ export function WorkbenchConfirmDialog({
       <div className="px-4 py-5 sm:px-5">
         {error ? <ErrorNotice title="操作失败" message={error} compact /> : null}
         <p className="text-sm leading-6 text-ink-2">
-          {detail ?? "子目录和任务定义会移动到上一级，不删除定义、运行或导出。"}
+          {detail ?? "子目录和任务会移动到上一级，不删除任务、运行或导出。"}
         </p>
       </div>
       <footer className="flex justify-end gap-2 border-t border-line bg-surface-muted px-4 py-3 sm:px-5">
@@ -355,7 +355,7 @@ export function WorkbenchDefaultAttachDialog({
       open={open}
       busy={busy}
       title="归入 Default 目录"
-      description="把未加入任务树的运行挂到 Default；同站点已有定义时复用，不新增运行。"
+      description="把未加入任务树的运行挂到 Default；同站点已有任务时复用，不新增运行。"
       icon={<FolderInput size={17} />}
       onOpenChange={onOpenChange}
     >
@@ -387,7 +387,7 @@ export function WorkbenchDefaultAttachDialog({
             ) : null}
             {attachedCount > 0 ? (
               <p className="text-[11px] leading-5 text-ink-3">
-                已刷新的目录树位于左侧；任务定义在 Default 下按站点聚合。
+                已刷新的目录树位于左侧；任务在 Default 下按站点聚合。
               </p>
             ) : null}
           </>
@@ -399,7 +399,7 @@ export function WorkbenchDefaultAttachDialog({
             </p>
             <ul className="space-y-1 rounded-panel border border-line bg-surface-muted p-3 text-[11px] leading-5 text-ink-2">
               <li>· 创建或复用根目录 Default。</li>
-              <li>· 同站点已有任务定义时直接复用，不新增运行。</li>
+              <li>· 同站点已有任务时直接复用，不新增运行。</li>
               <li>· 规则包不可用或站点不匹配的运行会跳过并保留原状。</li>
             </ul>
           </>

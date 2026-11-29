@@ -29,7 +29,7 @@ function requestId(prefix: string): string {
 
 function referenceRows(preview: RuleVersionCleanupPreview): Array<[string, number]> {
   return [
-    ["任务", preview.references.tasks],
+    ["运行", preview.references.tasks],
     ["进行中构建", preview.references.builds_active],
     [
       "已结束构建",
@@ -38,7 +38,7 @@ function referenceRows(preview: RuleVersionCleanupPreview): Array<[string, numbe
     ["反馈", preview.references.feedback],
     ["站点指针", preview.references.site_rules],
     ["批次站点", preview.references.batch_sites],
-    ["任务定义", preview.references.workbench_defs],
+    ["任务", preview.references.workbench_defs],
     ["审计", preview.references.activations],
     ["子版本", preview.references.child_versions],
   ];

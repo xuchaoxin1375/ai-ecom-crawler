@@ -161,7 +161,7 @@ function buildStep(state: string, queuePosition?: number | null): SiteNextStep |
       tone: "info",
       title: "正在构建规则",
       description:
-        "构建和主机验证进行中；完成后站点才会变为可采。构建会话与采集任务分开。",
+        "构建和主机验证进行中；完成后站点才会变为可采。构建会话与采集运行分开。",
       action: "pause-build",
       actionLabel: "暂停构建",
     };
@@ -211,7 +211,7 @@ export function siteNextStep(
     return {
       tone: "neutral",
       title: "该条目不进入采集",
-      description: "无效和重复条目只保留在批次记录中，不创建任务、不计为失败。",
+      description: "无效和重复条目只保留在批次记录中，不创建运行、不计为失败。",
       action: "none",
     };
   }
@@ -272,36 +272,36 @@ export function siteNextStep(
       return {
         tone: "info",
         title: "采集运行中",
-        description: "结果会随任务追加；可以先预览已采商品，暂停后仍可继续。",
+        description: "结果会随运行追加；可以先预览已采商品，暂停后仍可继续。",
         action: "pause-task",
-        actionLabel: "暂停任务",
+        actionLabel: "暂停运行",
       };
     }
     if (task.state === "PAUSED") {
       return {
         tone: "warning",
         title: "采集已暂停",
-        description: "继续任务会从暂停点恢复；已产生的部分结果保留。",
+        description: "继续运行会从暂停点恢复；已产生的部分结果保留。",
         action: "resume-task",
-        actionLabel: "继续任务",
+        actionLabel: "继续运行",
       };
     }
     if (task.state === "CANCELLING") {
       return {
         tone: "neutral",
-        title: "正在取消任务",
+        title: "正在取消运行",
         description:
-          "取消完成后任务进入已取消；已产生的部分结果保留，可继续导出部分结果。",
+          "取消完成后运行进入已取消；已产生的部分结果保留，可继续导出部分结果。",
         action: "none",
       };
     }
     if (task.state === "QUEUED" || task.state === "DRAFT") {
       return {
         tone: "warning",
-        title: "任务等待启动",
-        description: "排队任务不能暂停；可以取消后在当前页重新启动。",
+        title: "运行等待启动",
+        description: "排队运行不能暂停；可以取消后在当前页重新开始采集。",
         action: "cancel-task",
-        actionLabel: "取消任务",
+        actionLabel: "取消运行",
       };
     }
     if (task.state === "FINISHED") {
@@ -310,7 +310,7 @@ export function siteNextStep(
           return {
             tone: "warning",
             title: "采集已结束，暂无可交付结果",
-            description: "任务详情可查看本次结果和验收状态。",
+            description: "运行详情可查看本次结果和验收状态。",
             action: "none",
           };
         }
@@ -327,8 +327,8 @@ export function siteNextStep(
       if (task.outcome === "CANCELLED") {
         return {
           tone: "neutral",
-          title: "任务已取消",
-          description: "回批次详情可以复跑该站点；旧任务和结果保留。",
+          title: "运行已取消",
+          description: "回批次详情可以复跑该站点；旧运行和结果保留。",
           action: "batch",
           actionLabel: "回批次复跑",
         };
@@ -336,7 +336,7 @@ export function siteNextStep(
       if (site.rule) {
         return {
           tone: "warning",
-          title: "任务未完整完成",
+          title: "运行未完整完成",
           description: "先查看质量异常；需要时对已安装规则做定向修复，再回批次复跑。",
           action: "repair",
           actionLabel: "修复规则",
@@ -344,7 +344,7 @@ export function siteNextStep(
       }
       return {
         tone: "warning",
-        title: "任务未完整完成",
+        title: "运行未完整完成",
         description: "查看质量异常后回批次详情复跑该站点。",
         action: "batch",
         actionLabel: "回批次复跑",
@@ -353,8 +353,8 @@ export function siteNextStep(
     if (task.state === "CANCELLED") {
       return {
         tone: "neutral",
-        title: "任务已取消",
-        description: "回批次详情可以复跑该站点；旧任务和结果保留。",
+        title: "运行已取消",
+        description: "回批次详情可以复跑该站点；旧运行和结果保留。",
         action: "batch",
         actionLabel: "回批次复跑",
       };
@@ -364,10 +364,10 @@ export function siteNextStep(
   if (site.readiness === "ready") {
     return {
       tone: "info",
-      title: "站点可采，尚未启动",
-      description: "在当前页启动这个站点，任务会进入队列；其他站点不受影响。",
+      title: "站点可采，尚未开始采集",
+      description: "在当前页开始采集这个站点，运行会进入队列；其他站点不受影响。",
       action: "start",
-      actionLabel: "启动采集",
+      actionLabel: "开始采集",
     };
   }
 
@@ -386,7 +386,7 @@ export function siteStatusSentence(
 ): string {
   if (site.formal_pending) return "待正式采集";
   if (site.readiness === "invalid" || site.readiness === "duplicate") {
-    return "不进入采集，不计为任务失败";
+    return "不进入采集，不计为运行失败";
   }
   const activeBuild = build ?? site.build;
   if (activeBuild && buildIsActive(activeBuild)) {
@@ -395,9 +395,9 @@ export function siteStatusSentence(
   if (site.task) {
     const state = taskStateLabel(site.task.state);
     const outcome = site.task.outcome ? ` · ${site.task.outcome}` : "";
-    return `任务${state}${outcome}`;
+    return `运行 · ${state}${outcome}`;
   }
-  if (site.readiness === "ready") return "可采 · 未启动";
+  if (site.readiness === "ready") return "可采 · 未开始采集";
   if (site.readiness === "needs_onboarding") return "待接入 · 需要规则包";
   if (site.readiness === "building") return "规则构建中";
   return "";

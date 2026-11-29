@@ -270,7 +270,7 @@ function LinkedFeedbackCard({
             className="text-sm font-medium text-accent underline"
             to={`/tasks/${encodeURIComponent(rerunTaskId)}`}
           >
-            查看复跑任务
+            查看复跑运行
           </Link>
         ) : (
           <span className="text-xs text-ink-3">
@@ -502,7 +502,7 @@ export function BuildDetailPage() {
       const count = response.feedbacks?.length ?? awaiting.length;
       setConfirmRerun(false);
       setRerunNotice(
-        `复跑任务已创建：${response.task.task_id}（覆盖 ${count} 条反馈）。`,
+        `复跑运行已创建：${response.task.task_id}（覆盖 ${count} 条反馈）。`,
       );
       await buildQuery.refetch();
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
@@ -1499,7 +1499,7 @@ export function BuildDetailPage() {
         open={confirmCancel}
         title="取消这次构建？"
         description="构建会停止，站点回到待接入；已经生成的中间文件和原因会保留。"
-        consequence="取消构建不影响已有采集任务和结果；之后可以重新开始构建。"
+        consequence="取消构建不影响已有采集运行和结果；之后可以重新开始构建。"
         confirmLabel="确认取消构建"
         tone="warning"
         busy={busy === "cancel"}
@@ -1512,7 +1512,7 @@ export function BuildDetailPage() {
 
       <ConfirmBatchActionDialog
         open={confirmRerun}
-        title="创建复跑任务？"
+        title="创建复跑运行？"
         description={`会新建一个采集运行，使用当前生效规则，覆盖本次修复关联的 ${awaitingFeedbackCount} 条反馈。`}
         consequence="旧运行和结果保留；复跑完成后可在各反馈卡逐条采用结果并关闭反馈。"
         confirmLabel="创建复跑"

@@ -76,11 +76,11 @@ describe("task result refresh on terminal transition", () => {
 
     renderWithQuery(<Harness />);
     expect(
-      await screen.findByText("还没有可预览的 CSV 行；任务运行中会自动刷新。"),
+      await screen.findByText("还没有可预览的 CSV 行；运行中会自动刷新。"),
     ).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "结束任务" }));
-    expect(await screen.findByText("任务已结束，正在更新结果…")).toBeVisible();
+    expect(await screen.findByText("运行已结束，正在更新结果…")).toBeVisible();
 
     final.resolve(
       Response.json({
@@ -125,7 +125,7 @@ describe("task result refresh on terminal transition", () => {
     expect(await screen.findByText("没有明细")).toBeVisible();
 
     fireEvent.click(screen.getByRole("button", { name: "结束任务" }));
-    expect(await screen.findByText("任务已结束，正在更新结果…")).toBeVisible();
+    expect(await screen.findByText("运行已结束，正在更新结果…")).toBeVisible();
 
     final.resolve(Response.json({ items: [productItem], total: 1 }));
     expect(await screen.findByText(/最终商品/)).toBeVisible();

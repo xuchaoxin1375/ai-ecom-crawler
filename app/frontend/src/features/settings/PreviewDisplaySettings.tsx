@@ -238,7 +238,7 @@ export function PreviewDisplayForm({ readOnly = false }: { readOnly?: boolean })
                 id={thumbnailsDescriptionId}
                 className="mt-1 max-w-2xl text-xs leading-5 text-ink-3"
               >
-                关闭后，工作台实时数据和任务 CSV
+                关闭后，工作台实时数据和运行 CSV
                 的商品列显示占位块，不再预加载图片；点击占位块或「图片」链接仍可打开预览，弹窗内只加载当前大图，不显示底部缩略图轨道。
               </p>
             </div>

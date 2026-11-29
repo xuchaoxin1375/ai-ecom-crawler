@@ -244,8 +244,8 @@ export function TasksPage() {
             : kind === "resume"
               ? `继续请求已受理：${task.task_id}`
               : kind === "archive"
-                ? `任务已归档：${task.task_id}`
-                : `任务已恢复：${task.task_id}`,
+                ? `运行已归档：${task.task_id}`
+                : `运行已恢复：${task.task_id}`,
       );
       refresh();
     } catch (exc) {
@@ -274,7 +274,7 @@ export function TasksPage() {
   async function copyId(task: TaskSummary) {
     try {
       await copyText(task.task_id);
-      setNotice(`任务 ID 已复制：${task.task_id}`);
+      setNotice(`运行编号已复制：${task.task_id}`);
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
     }
@@ -305,7 +305,7 @@ export function TasksPage() {
     navigate(`/tasks/${encodeURIComponent(task.task_id)}`, {
       state: rememberListReturn(location.key, {
         href: `${location.pathname}${location.search}`,
-        label: "全部任务",
+        label: "全部运行",
         scrollTop: window.scrollY,
         focusKey: task.task_id,
       }),
@@ -318,13 +318,13 @@ export function TasksPage() {
       [
         {
           key: "view",
-          label: "查看任务详情",
+          label: "查看运行详情",
           icon: <Eye size={14} />,
           onSelect: () => openTask(task),
         },
         {
           key: "copy",
-          label: "复制任务 ID",
+          label: "复制运行编号",
           icon: <Copy size={14} />,
           onSelect: () => void copyId(task),
         },
@@ -335,7 +335,7 @@ export function TasksPage() {
     if (task.state === "QUEUED" || task.state === "RUNNING") {
       control.push({
         key: "pause",
-        label: "暂停任务",
+        label: "暂停运行",
         icon: <Pause size={14} />,
         onSelect: () => void runAction(task, "pause"),
       });
@@ -343,7 +343,7 @@ export function TasksPage() {
     if (task.state === "PAUSED") {
       control.push({
         key: "resume",
-        label: "继续任务",
+        label: "继续运行",
         icon: <Play size={14} />,
         onSelect: () => void runAction(task, "resume"),
       });
@@ -351,7 +351,7 @@ export function TasksPage() {
     if (["DRAFT", "QUEUED", "RUNNING", "PAUSING", "PAUSED"].includes(task.state)) {
       control.push({
         key: "cancel",
-        label: "取消任务",
+        label: "取消运行",
         icon: <Ban size={14} />,
         danger: true,
         onSelect: () => {
@@ -371,7 +371,7 @@ export function TasksPage() {
       },
       {
         key: "archive",
-        label: task.archived_at ? "恢复任务" : "归档任务",
+        label: task.archived_at ? "恢复运行" : "归档运行",
         icon: task.archived_at ? <RotateCcw size={14} /> : <Archive size={14} />,
         onSelect: () => void runAction(task, task.archived_at ? "restore" : "archive"),
         disabled: active,
@@ -385,8 +385,8 @@ export function TasksPage() {
   const columns: DataTableColumn<TaskSummary>[] = [
     {
       key: "task",
-      header: "任务",
-      label: "任务",
+      header: "站点 / 运行",
+      label: "站点 / 运行",
       sortable: true,
       sortValue: (task) => task.site_key || task.plan_id,
       width: 260,
@@ -603,10 +603,10 @@ export function TasksPage() {
               <RowControlButton
                 label={
                   control === "start"
-                    ? `启动任务 ${task.task_id}`
+                    ? `开始采集 ${task.task_id}`
                     : control === "pause"
-                      ? `暂停任务 ${task.task_id}`
-                      : `继续任务 ${task.task_id}`
+                      ? `暂停运行 ${task.task_id}`
+                      : `继续运行 ${task.task_id}`
                 }
                 icon={
                   control === "pause" ? (
@@ -621,7 +621,7 @@ export function TasksPage() {
               />
             ) : null}
             <RowActionsMenu
-              label={`打开任务「${task.task_id}」的操作菜单`}
+              label={`打开运行「${task.task_id}」的操作菜单`}
               groups={taskActions(task)}
               busy={rowBusy}
             />
@@ -643,14 +643,14 @@ export function TasksPage() {
   return (
     <div ref={listRef} tabIndex={-1} className="space-y-6">
       <PageHeader
-        eyebrow="任务控制台"
-        title="全部任务"
-        description="按站点查看每一次采集运行；任务结果、反馈和导出都属于单个任务。"
+        eyebrow="采集运行"
+        title="运行记录"
+        description="按站点查看每一次采集运行；采集结果、验收反馈和导出都属于单次运行。"
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {liveRefresh ? (
               <span className="text-xs text-ink-3" role="status">
-                活动任务每 3 秒自动刷新
+                运行中记录每 3 秒自动刷新
               </span>
             ) : null}
             <Button onClick={() => void refresh()} disabled={refreshing}>
@@ -687,7 +687,7 @@ export function TasksPage() {
       <MetricStrip
         items={[
           {
-            label: "任务",
+            label: "运行",
             value: query.isPending ? "—" : formatNumber(summary.total),
             hint: "当前筛选",
           },
@@ -707,12 +707,12 @@ export function TasksPage() {
             hint: "当前页",
           },
         ]}
-        label="任务概览"
+        label="运行概览"
       />
 
       <section
         className="rounded-panel border border-line bg-surface p-4"
-        aria-label="任务筛选"
+        aria-label="运行筛选"
       >
         <div className="flex flex-wrap items-end gap-3">
           <FilterField label="状态">
@@ -768,8 +768,8 @@ export function TasksPage() {
             <SearchInput
               className="w-48"
               value={queryDraft}
-              placeholder="任务或站点"
-              aria-label="搜索当前页任务"
+              placeholder="运行或站点"
+              aria-label="搜索当前页运行"
               onChange={(event) => setQueryDraft(event.target.value)}
               onBlur={() => commitText("q", queryDraft.trim())}
               onKeyDown={(event) => {
@@ -807,9 +807,9 @@ export function TasksPage() {
 
       {query.isError ? (
         <ErrorNotice
-          title="读取任务失败"
+          title="读取运行记录失败"
           message={
-            query.error instanceof Error ? query.error.message : "无法读取任务列表。"
+            query.error instanceof Error ? query.error.message : "无法读取运行记录。"
           }
           onRetry={refresh}
           compact={Boolean(query.data)}
@@ -817,16 +817,16 @@ export function TasksPage() {
       ) : null}
 
       <section
-        aria-label="任务列表"
+        aria-label="运行记录"
         className="overflow-hidden rounded-panel border border-line bg-surface"
       >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4">
           <div>
-            <h2 className="text-[17px] leading-6 font-semibold text-ink">任务列表</h2>
+            <h2 className="text-[17px] leading-6 font-semibold text-ink">运行记录</h2>
             <p className="mt-0.5 text-xs text-ink-3" role="status">
               {query.isPending
-                ? "正在读取任务…"
-                : `共 ${formatNumber(total)} 个任务，当前页显示 ${formatNumber(
+                ? "正在读取运行记录…"
+                : `共 ${formatNumber(total)} 个运行，当前页显示 ${formatNumber(
                     visibleItems.length,
                   )} 个${showUpdating ? " · 更新中…" : ""}`}
             </p>
@@ -848,7 +848,7 @@ export function TasksPage() {
         </div>
 
         <DataTable
-          caption="全部任务"
+          caption="运行记录"
           columns={table.visibleColumns}
           rows={visibleItems}
           rowKey={(task) => task.task_id}
@@ -865,11 +865,11 @@ export function TasksPage() {
           loading={query.isPending}
           empty={
             <EmptyState
-              title={hasFilters ? "没有符合条件的任务" : "还没有任务"}
+              title={hasFilters ? "没有符合条件的运行" : "还没有运行记录"}
               description={
                 hasFilters
-                  ? "换一个筛选条件，或重置后查看全部任务。"
-                  : "从任务工作台启动采集后，任务会出现在这里。"
+                  ? "换一个筛选条件，或重置后查看全部运行。"
+                  : "从任务工作台开始采集后，运行记录会出现在这里。"
               }
               action={
                 hasFilters ? (
@@ -915,14 +915,14 @@ export function TasksPage() {
 
       <ConfirmBatchActionDialog
         open={Boolean(confirmCancel)}
-        title="取消这个任务？"
+        title="取消这次运行？"
         description={
           confirmCancel
-            ? `任务 ${confirmCancel.task_id} 会停止；已经产生的部分结果保留。`
+            ? `运行 ${confirmCancel.task_id} 会停止；已经产生的部分结果保留。`
             : ""
         }
-        consequence="取消是任务级操作，不会删除任务定义或已有结果；可在任务工作台重新启动。"
-        confirmLabel="确认取消任务"
+        consequence="取消是运行级操作，不会删除任务或已有结果；可在任务工作台再次采集。"
+        confirmLabel="确认取消运行"
         tone="danger"
         busy={confirmBusy}
         error={confirmError}

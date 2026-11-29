@@ -121,7 +121,7 @@ export function WorkbenchRunConfigPanel({
       >
         <EmptyState
           title="未选择运行"
-          description="从最近任务或任务树选择一条运行，查看预算、速度和发现上限。"
+          description="从最近运行或任务树选择一条运行，查看预算、速度和发现上限。"
         />
       </div>
     );
@@ -326,12 +326,12 @@ function RunConfigForm({
       return { body: {}, error: "没有需要保存的修改" };
     }
     if (action === "save" && !editable && !canSaveDefinition) {
-      return { body: {}, error: "该运行已结束且未关联任务定义，不能保存" };
+      return { body: {}, error: "该运行已结束且未关联任务，不能保存" };
     }
     if (action === "save" && !editable && !syncDefinition) {
       return {
         body: {},
-        error: "已结束的运行只能同步到任务定义，请勾选同步",
+        error: "已结束的运行只能同步到任务，请勾选同步",
       };
     }
     const body: WorkbenchRunConfigUpdate = {
@@ -365,7 +365,7 @@ function RunConfigForm({
         result.applied.continued
           ? "已排入队列，保留此前已采结果。"
           : result.applied.definition && !result.applied.run
-            ? "已保存到任务定义；历史运行限额不变。"
+            ? "已保存到任务；历史运行限额不变。"
             : "运行配置已保存。",
       );
       if (result.warnings.length > 0) {
@@ -384,7 +384,7 @@ function RunConfigForm({
       : "保存后在本运行恢复或领取时生效。"
     : config.can_continue
       ? "该运行已结束，但仍有可续采的剩余工作。"
-      : "该运行已结束，保存只影响任务定义的下次运行。";
+      : "该运行已结束，保存只影响任务的下次运行。";
 
   return (
     <>
@@ -400,7 +400,7 @@ function RunConfigForm({
           <span className="font-mono text-[11px] text-ink-3">{config.task_id}</span>
           {config.definition ? (
             <span className="text-[11px] text-ink-3">
-              定义：{config.definition.name}
+              任务：{config.definition.name}
             </span>
           ) : (
             <span className="text-[11px] text-ink-3">未加入任务树</span>
@@ -680,7 +680,7 @@ function RunConfigForm({
                   setLocalError("");
                 }}
               />
-              <label htmlFor="run-sync-definition">同步到任务定义，后续运行沿用</label>
+              <label htmlFor="run-sync-definition">同步到任务，后续运行沿用</label>
             </div>
           ) : null}
           {config.can_continue ? (

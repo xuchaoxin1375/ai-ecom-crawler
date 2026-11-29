@@ -84,7 +84,7 @@ it("allows recording feedback while the task is running", async () => {
     <FeedbackPanel task={{ ...task, state: "RUNNING" }} />,
   );
 
-  expect(await screen.findByText(/任务仍在运行/)).toBeInTheDocument();
+  expect(await screen.findByText(/运行仍在进行/)).toBeInTheDocument();
   const trigger = screen.getByRole("button", { name: "记录问题" });
   expect(trigger).toBeEnabled();
   fireEvent.click(trigger);

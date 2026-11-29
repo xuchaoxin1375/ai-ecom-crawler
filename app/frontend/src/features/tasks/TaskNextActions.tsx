@@ -96,7 +96,7 @@ export function taskNextStep(task: TaskSummary): TaskNextStep | null {
       title: "结果正在恢复或需要重建",
       description:
         task.recovery_state === "EXPORT_PENDING"
-          ? "任务已结束，但导出仍在处理；先查看运行日志，必要时重新导出。"
+          ? "运行已结束，但导出仍在处理；先查看运行日志，必要时重新导出。"
           : "商品明细不完整，系统已保留可用结果；先查看运行日志，再决定是否新建运行。",
       actions: ["logs", "feedback"],
     };

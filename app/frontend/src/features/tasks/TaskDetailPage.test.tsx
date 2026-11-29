@@ -97,7 +97,7 @@ function openTaskPage(
 }
 
 function productCount() {
-  const overview = screen.getByRole("region", { name: "任务概览" });
+  const overview = screen.getByRole("region", { name: "运行概览" });
   return within(overview).getByText("有效商品").parentElement!;
 }
 
@@ -315,7 +315,7 @@ describe("task detail recovery", () => {
       expect(productCount()).toHaveTextContent("有效商品7");
       expect(screen.getByRole("button", { name: "导出 ZIP" })).toBeVisible();
       expect(
-        screen.queryByRole("button", { name: "暂停任务" }),
+        screen.queryByRole("button", { name: "暂停运行" }),
       ).not.toBeInTheDocument();
     } finally {
       unmount();
@@ -324,16 +324,16 @@ describe("task detail recovery", () => {
 
   it("keeps the cancellation dialog retryable when the request fails", async () => {
     const { cancelTask } = openTaskPage();
-    const more = await screen.findByRole("button", { name: "更多任务操作" });
+    const more = await screen.findByRole("button", { name: "更多运行操作" });
     fireEvent.pointerDown(more, { button: 0 });
-    fireEvent.click(await screen.findByRole("menuitem", { name: /取消任务/ }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /取消运行/ }));
     const dialog = within(screen.getByRole("dialog"));
-    fireEvent.click(dialog.getByRole("button", { name: "确认取消任务" }));
+    fireEvent.click(dialog.getByRole("button", { name: "确认取消运行" }));
     expect(await dialog.findByText("服务暂不可用，请重试")).toBeVisible();
-    expect(dialog.getByRole("button", { name: "确认取消任务" })).toBeEnabled();
+    expect(dialog.getByRole("button", { name: "确认取消运行" })).toBeEnabled();
     expect(screen.queryByText(/取消请求已受理/)).not.toBeInTheDocument();
     expect(cancelTask).toHaveBeenCalledTimes(1);
-    fireEvent.click(dialog.getByRole("button", { name: "确认取消任务" }));
+    fireEvent.click(dialog.getByRole("button", { name: "确认取消运行" }));
     expect(await dialog.findByText("服务暂不可用，请重试")).toBeVisible();
     expect(cancelTask).toHaveBeenCalledTimes(2);
   });
@@ -354,7 +354,7 @@ describe("task detail recovery", () => {
       expect(await screen.findByRole("heading", { name: "结果验收" })).toBeVisible();
 
       fireEvent.click(screen.getByRole("tab", { name: /运行明细/ }));
-      expect(await screen.findByRole("heading", { name: "任务事实" })).toBeVisible();
+      expect(await screen.findByRole("heading", { name: "运行事实" })).toBeVisible();
     } finally {
       unmount();
     }
@@ -480,7 +480,7 @@ describe("task detail recovery", () => {
     try {
       expect(await screen.findByRole("button", { name: "导出 ZIP" })).toBeVisible();
       expect(screen.getAllByRole("button", { name: /导出 ZIP/ })).toHaveLength(1);
-      const more = screen.getByRole("button", { name: "更多任务操作" });
+      const more = screen.getByRole("button", { name: "更多运行操作" });
       fireEvent.pointerDown(more, { button: 0 });
       expect(screen.queryByRole("menuitem", { name: /导出/ })).not.toBeInTheDocument();
     } finally {
@@ -495,7 +495,7 @@ describe("task detail recovery", () => {
         "aria-selected",
         "true",
       );
-      expect(await screen.findByRole("heading", { name: "任务明细" })).toBeVisible();
+      expect(await screen.findByRole("heading", { name: "运行明细" })).toBeVisible();
       expect(
         screen.queryByRole("heading", { name: "CSV 表格预览" }),
       ).not.toBeInTheDocument();
@@ -514,7 +514,7 @@ describe("task detail recovery", () => {
         await screen.findByRole("heading", { name: "CSV 表格预览" }),
       ).toBeVisible();
       expect(
-        screen.queryByRole("heading", { name: "任务明细" }),
+        screen.queryByRole("heading", { name: "运行明细" }),
       ).not.toBeInTheDocument();
       expect(screen.getByRole("tab", { name: /请求日志/ })).toBeVisible();
     } finally {
@@ -562,7 +562,7 @@ describe("task detail recovery", () => {
       expect(
         await screen.findByRole("heading", { name: "CSV 表格预览" }),
       ).toBeVisible();
-      expect(await screen.findByText("本次任务没有 CSV 数据。")).toBeVisible();
+      expect(await screen.findByText("本次运行没有 CSV 数据。")).toBeVisible();
       fireEvent.click(screen.getByRole("tab", { name: /质量与验收/ }));
       expect(await screen.findByRole("heading", { name: "结果验收" })).toBeVisible();
     } finally {
@@ -576,14 +576,14 @@ describe("task detail recovery", () => {
       state: {
         listReturn: {
           href: "/tasks?state=FINISHED&site=fixture.test",
-          label: "全部任务",
+          label: "运行记录",
           scrollTop: 480,
           focusKey: "web-1",
         },
       },
     });
     try {
-      const back = await screen.findByRole("link", { name: /返回全部任务/ });
+      const back = await screen.findByRole("link", { name: /返回运行记录/ });
       expect(back).toHaveAttribute("href", "/tasks?state=FINISHED&site=fixture.test");
     } finally {
       unmount();
@@ -776,7 +776,7 @@ describe("task detail recovery", () => {
       expect(await screen.findByText(/过程数据已清理/)).toBeVisible();
       expect(screen.getByText(/采集结果已清理/)).toBeVisible();
       expect(screen.getByRole("button", { name: "下载运行摘要" })).toBeVisible();
-      fireEvent.pointerDown(screen.getByRole("button", { name: "更多任务操作" }), {
+      fireEvent.pointerDown(screen.getByRole("button", { name: "更多运行操作" }), {
         button: 0,
       });
       expect(await screen.findByRole("menuitem", { name: /清理数据/ })).toBeVisible();

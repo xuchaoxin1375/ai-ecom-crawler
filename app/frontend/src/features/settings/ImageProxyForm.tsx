@@ -152,7 +152,7 @@ export function ImageProxyForm({
             : ""}
         </p>
         <p>
-          任务或站点代理来自任务定义，优先于这里；修改后对正在加载的图片立即生效，不需要重启服务。
+          任务或站点代理来自任务，优先于这里；修改后对正在加载的图片立即生效，不需要重启服务。
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">

@@ -595,6 +595,6 @@ it("links merged feedback and creates one shared rerun", async () => {
   fireEvent.click(within(dialog).getByRole("button", { name: "创建复跑" }));
 
   expect(
-    await screen.findByText(/复跑任务已创建：web-rerun（覆盖 2 条反馈）/),
+    await screen.findByText(/复跑运行已创建：web-rerun（覆盖 2 条反馈）/),
   ).toBeVisible();
 });

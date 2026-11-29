@@ -11,7 +11,7 @@ import {
 
 const position: ListReturn = {
   href: "/tasks?state=FINISHED",
-  label: "全部任务",
+  label: "运行记录",
   scrollTop: 420,
   focusKey: "web-1",
 };

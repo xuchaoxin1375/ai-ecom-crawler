@@ -122,7 +122,7 @@ export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
         <div>
           <h2 className="text-[17px] leading-6 font-semibold text-ink">CSV 表格预览</h2>
           <p className="mt-0.5 text-xs leading-5 text-ink-3">
-            按导出的 9 列结构显示；任务运行中读取 products.jsonl，结束后读取
+            按导出的 9 列结构显示；运行中读取 products.jsonl，结束后读取
             products.csv。描述去标签显示，可切换单行或换行，点击描述查看全文。
           </p>
         </div>
@@ -163,7 +163,7 @@ export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
       {rows.length ? (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[920px] table-fixed border-collapse bg-surface text-xs">
-            <caption className="sr-only">任务 CSV 预览</caption>
+            <caption className="sr-only">运行 CSV 预览</caption>
             <colgroup>
               {columns.map((column) => (
                 <col
@@ -319,10 +319,10 @@ export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
           {query.isPending
             ? live
               ? "正在读取 CSV…"
-              : "任务已结束，正在更新结果…"
+              : "运行已结束，正在更新结果…"
             : live
-              ? "还没有可预览的 CSV 行；任务运行中会自动刷新。"
-              : "本次任务没有 CSV 数据。"}
+              ? "还没有可预览的 CSV 行；运行中会自动刷新。"
+              : "本次运行没有 CSV 数据。"}
         </p>
       )}
 

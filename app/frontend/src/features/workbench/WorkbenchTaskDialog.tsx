@@ -335,12 +335,12 @@ export function WorkbenchTaskDialog({
               </span>
               <div>
                 <Dialog.Title className="text-[20px] leading-7 font-semibold tracking-[-0.01em] text-ink">
-                  {editing ? "编辑任务定义" : "新建单个任务"}
+                  {editing ? "编辑任务" : "新建单个任务"}
                 </Dialog.Title>
                 <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
                   {editing
                     ? "属性只对之后创建的运行生效；当前运行的预算请在下方「运行配置」页签调整。"
-                    : "任务定义可以独立存在，不强制批次；目录只决定位置。"}
+                    : "任务可以独立存在，不强制批次；目录只决定位置。"}
                 </Dialog.Description>
               </div>
             </div>
@@ -359,7 +359,7 @@ export function WorkbenchTaskDialog({
           <div className="space-y-5 px-4 py-5 sm:px-6">
             {error ? (
               <ErrorNotice
-                title={editing ? "未能保存任务定义" : "未能创建任务"}
+                title={editing ? "未能保存任务" : "未能创建任务"}
                 message={error}
                 compact
               />
@@ -391,7 +391,7 @@ export function WorkbenchTaskDialog({
                 />
                 {editing ? (
                   <p className="mt-1 text-[11px] text-ink-3">
-                    站点身份只读；需要换站点时请新建任务定义。
+                    站点身份只读；需要换站点时请新建任务。
                   </p>
                 ) : null}
               </div>
@@ -776,7 +776,7 @@ export function WorkbenchTaskDialog({
                   ? "保存中…"
                   : "创建中…"
                 : editing
-                  ? "保存定义"
+                  ? "保存任务"
                   : "创建任务"}
             </Button>
           </footer>

@@ -347,7 +347,7 @@ export function BuildsPage() {
       <PageHeader
         eyebrow="规则生产"
         title="构建记录"
-        description="查看站点方案构建和规则修复的会话、自动修复轮次、主机验证与审批请求。构建与采集任务分开记录。"
+        description="查看站点方案构建和规则修复的会话、自动修复轮次、主机验证与审批请求。构建与采集运行分开记录。"
         actions={
           <Button
             onClick={() => void runRefresh(() => query.refetch())}

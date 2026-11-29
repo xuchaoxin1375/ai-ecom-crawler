@@ -152,17 +152,17 @@ export function TaskItemsSection({
       <div className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
         <div>
           <h2 className="text-[17px] leading-6 font-semibold text-ink">
-            {failedOnly ? "失败工作项" : "任务明细"}
+            {failedOnly ? "失败工作项" : "运行明细"}
           </h2>
           <p className="mt-0.5 text-xs leading-5 text-ink-3" role="status">
             {itemsQuery.isPending
               ? taskActive
                 ? failedOnly
                   ? "正在读取失败项…"
-                  : "正在读取任务明细…"
+                  : "正在读取运行明细…"
                 : failedOnly
-                  ? "任务已结束，正在更新失败项…"
-                  : "任务已结束，正在更新结果…"
+                  ? "运行已结束，正在更新失败项…"
+                  : "运行已结束，正在更新结果…"
               : `共 ${formatNumber(total)} 条${
                   failedOnly ? "失败项" : ""
                 }${taskActive ? "，运行中每 3 秒刷新" : ""}${
@@ -213,13 +213,13 @@ export function TaskItemsSection({
       {itemsQuery.isError ? (
         <div className="px-4 pt-4">
           <ErrorNotice
-            title={failedOnly ? "读取失败项失败" : "读取任务明细失败"}
+            title={failedOnly ? "读取失败项失败" : "读取运行明细失败"}
             message={
               itemsQuery.error instanceof Error
                 ? itemsQuery.error.message
                 : failedOnly
                   ? "暂时无法读取失败项。"
-                  : "暂时无法读取任务明细。"
+                  : "暂时无法读取运行明细。"
             }
             compact
             onRetry={() => void itemsQuery.refetch()}
@@ -228,7 +228,7 @@ export function TaskItemsSection({
       ) : null}
 
       <DataTable
-        caption={failedOnly ? "失败工作项" : "任务明细"}
+        caption={failedOnly ? "失败工作项" : "运行明细"}
         columns={columns}
         rows={itemsQuery.data?.items ?? []}
         rowKey={(item) => item.item_id}
@@ -238,7 +238,7 @@ export function TaskItemsSection({
           <EmptyState
             title={failedOnly ? "没有失败项" : "没有明细"}
             description={
-              failedOnly ? "本次运行没有失败的工作项。" : "任务还没有产生这类条目。"
+              failedOnly ? "本次运行没有失败的工作项。" : "运行还没有产生这类条目。"
             }
           />
         }
