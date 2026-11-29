@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
+  WorkbenchCleanupLevelOption,
   WorkbenchDefinitionCleanupPreview,
   WorkbenchRunCleanupPreview,
 } from "../../lib/api";
@@ -9,43 +10,79 @@ import { WorkbenchCleanupDialog } from "./WorkbenchCleanupDialog";
 
 afterEach(() => vi.unstubAllGlobals());
 
+function level(
+  overrides: Partial<WorkbenchCleanupLevelOption> & {
+    level: WorkbenchCleanupLevelOption["level"];
+  },
+): WorkbenchCleanupLevelOption {
+  return {
+    available: true,
+    frees_bytes: 512,
+    frees_files: 1,
+    blockers: [],
+    requires: [],
+    ...overrides,
+  };
+}
+
 function nodePreview(
   overrides: Partial<WorkbenchDefinitionCleanupPreview> = {},
 ): WorkbenchDefinitionCleanupPreview {
   return {
     node_id: "n-1",
     name: "fixture.example",
-    task_ids: ["web-1", "web-2"],
+    task_ids: ["web-1"],
     runs: [
       {
         task_id: "web-1",
+        plan_id: "fixture",
+        plan_version: "2026.11.29-1",
         state: "FINISHED",
         outcome: "COMPLETED",
         archived: false,
+        counts: { valid_products: 1 },
+        created_at: "2026-11-29T00:00:00Z",
+        started_at: "2026-11-29T00:00:01Z",
+        finished_at: "2026-11-29T00:01:00Z",
+        details_cleared_at: null,
+        results_cleared_at: null,
         feedback_count: 0,
-        bytes: 512,
-        files: 1,
-      },
-      {
-        task_id: "web-2",
-        state: "FINISHED",
-        outcome: "COMPLETED",
-        archived: false,
-        feedback_count: 0,
+        can_continue: false,
+        current_delivery: false,
         bytes: 512,
         files: 1,
       },
     ],
-    run_count: 2,
+    run_count: 1,
     active_count: 0,
     feedback_ids: [],
     feedback_count: 0,
     batch_links: [],
+    can_remove_task: true,
     can_delete: true,
     can_purge_runs: true,
     blockers: [],
     bytes: 1024,
     files: 2,
+    target_type: "task",
+    bytes_by_category: { process: 512, results: 512, summary: 0, other: 0 },
+    files_by_category: { process: 1, results: 1, summary: 0, other: 0 },
+    levels: [
+      level({ level: "details" }),
+      level({ level: "results", requires: ["accept_unrecoverable"] }),
+      level({
+        level: "remove_task",
+        frees_bytes: 0,
+        frees_files: 0,
+        requires: ["confirm_name"],
+      }),
+      level({
+        level: "delete_task",
+        frees_bytes: 1024,
+        frees_files: 2,
+        requires: ["accept_unrecoverable", "confirm_name"],
+      }),
+    ],
     ...overrides,
   };
 }
@@ -55,9 +92,17 @@ function runPreview(
 ): WorkbenchRunCleanupPreview {
   return {
     task_id: "web-1",
+    plan_id: "fixture",
+    plan_version: "2026.11.29-1",
     state: "FINISHED",
     outcome: "COMPLETED",
     archived: false,
+    counts: { valid_products: 1 },
+    created_at: "2026-11-29T00:00:00Z",
+    started_at: "2026-11-29T00:00:01Z",
+    finished_at: "2026-11-29T00:01:00Z",
+    details_cleared_at: null,
+    results_cleared_at: null,
     feedback_ids: [],
     feedback_count: 0,
     batch_links: [],
@@ -65,23 +110,34 @@ function runPreview(
     blockers: [],
     bytes: 1024,
     files: 2,
+    target_type: "run",
+    bytes_by_category: { process: 512, results: 512, summary: 0, other: 0 },
+    files_by_category: { process: 1, results: 1, summary: 0, other: 0 },
+    can_continue: false,
+    current_delivery: false,
+    levels: [
+      level({ level: "details" }),
+      level({ level: "results", requires: ["accept_unrecoverable"] }),
+      level({ level: "delete_run", requires: ["accept_unrecoverable"] }),
+    ],
     ...overrides,
   };
 }
 
-it("removes a task definition and optionally purges its runs", async () => {
+it("cleans process data by default", async () => {
   const onCompleted = vi.fn();
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];
     if (path === "/api/workbench/nodes/n-1/cleanup-preview") {
       return Response.json(nodePreview());
     }
-    if (path === "/api/workbench/nodes/n-1/delete" && init?.method === "POST") {
+    if (path === "/api/workbench/nodes/n-1/cleanup" && init?.method === "POST") {
       return Response.json({
-        deleted: true,
-        task_ids: ["web-1", "web-2"],
-        bytes: 1024,
-        files: 2,
+        cleaned: true,
+        level: "details",
+        bytes: 512,
+        files: 1,
+        cleanup: { status: "DONE" },
       });
     }
     throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
@@ -99,24 +155,24 @@ it("removes a task definition and optionally purges its runs", async () => {
     />,
   );
 
-  const purgeRuns = await screen.findByRole("checkbox", {
-    name: /同时删除 2 个运行及其结果/,
-  });
-  fireEvent.click(purgeRuns);
-  fireEvent.click(screen.getByRole("button", { name: "删除定义和运行" }));
+  expect(await screen.findByRole("radio", { name: /清理过程数据/ })).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "清理过程数据" }));
 
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
     ([url, init]) =>
-      String(url) === "/api/workbench/nodes/n-1/delete" && init?.method === "POST",
+      String(url) === "/api/workbench/nodes/n-1/cleanup" && init?.method === "POST",
   );
-  expect(JSON.parse(String(post?.[1]?.body))).toEqual({
-    purge_runs: true,
-    purge_feedback: false,
+  const body = JSON.parse(String(post?.[1]?.body));
+  expect(body).toMatchObject({ level: "details" });
+  expect(body.request_id).toMatch(/^cleanup-node-/);
+  expect(onCompleted.mock.calls[0][1]).toMatchObject({
+    level: "details",
+    deleted: false,
   });
 });
 
-it("requires explicit feedback confirmation before purging a run", async () => {
+it("requires feedback, batch and unrecoverable confirmation before deleting a run", async () => {
   const onCompleted = vi.fn();
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];
@@ -125,15 +181,41 @@ it("requires explicit feedback confirmation before purging a run", async () => {
         runPreview({
           feedback_ids: ["fb-1"],
           feedback_count: 1,
+          batch_links: [
+            {
+              batch_id: "b-1",
+              site_key: "fixture.example",
+              task_id: "web-1",
+              field: "delivery_task_id",
+            },
+          ],
+          current_delivery: true,
+          levels: [
+            level({ level: "details" }),
+            level({
+              level: "results",
+              requires: [
+                "accept_delivery_impact",
+                "accept_feedback_impact",
+                "accept_unrecoverable",
+              ],
+            }),
+            level({
+              level: "delete_run",
+              requires: ["purge_feedback", "detach_batch", "accept_unrecoverable"],
+            }),
+          ],
         }),
       );
     }
-    if (path === "/api/tasks/web-1/purge" && init?.method === "POST") {
+    if (path === "/api/tasks/web-1/cleanup" && init?.method === "POST") {
       return Response.json({
         purged: true,
+        level: "delete_run",
         task_id: "web-1",
         bytes: 1024,
         files: 2,
+        cleanup: { status: "DONE" },
       });
     }
     throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
@@ -151,18 +233,83 @@ it("requires explicit feedback confirmation before purging a run", async () => {
     />,
   );
 
-  const confirm = await screen.findByRole("button", { name: "永久删除运行" });
+  fireEvent.click(await screen.findByRole("radio", { name: /删除运行记录/ }));
+  const confirm = screen.getByRole("button", { name: "删除运行记录" });
   expect(confirm).toBeDisabled();
-  fireEvent.click(
-    await screen.findByRole("checkbox", { name: /同时删除 1 条关联反馈/ }),
-  );
+  fireEvent.click(screen.getByRole("checkbox", { name: "我已知晓不可恢复" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: /同时删除 1 条验收反馈/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "同时解除批次关联" }));
   expect(confirm).toBeEnabled();
   fireEvent.click(confirm);
 
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
     ([url, init]) =>
-      String(url) === "/api/tasks/web-1/purge" && init?.method === "POST",
+      String(url) === "/api/tasks/web-1/cleanup" && init?.method === "POST",
   );
-  expect(JSON.parse(String(post?.[1]?.body))).toEqual({ purge_feedback: true });
+  const body = JSON.parse(String(post?.[1]?.body));
+  expect(body).toMatchObject({
+    level: "delete_run",
+    purge_feedback: true,
+    detach_batch: true,
+    accept_unrecoverable: true,
+  });
+  expect(onCompleted.mock.calls[0][1]).toMatchObject({
+    level: "delete_run",
+    deleted: true,
+  });
+});
+
+it("requires the task name before deleting a task", async () => {
+  const onCompleted = vi.fn();
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if (path === "/api/workbench/nodes/n-1/cleanup-preview") {
+      return Response.json(nodePreview());
+    }
+    if (path === "/api/workbench/nodes/n-1/cleanup" && init?.method === "POST") {
+      return Response.json({
+        deleted: true,
+        level: "delete_task",
+        bytes: 1024,
+        files: 2,
+        cleanup: { status: "DONE" },
+      });
+    }
+    throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  renderPage(
+    "*",
+    "/",
+    <WorkbenchCleanupDialog
+      open
+      target={{ kind: "node", nodeId: "n-1", name: "fixture.example" }}
+      onOpenChange={() => undefined}
+      onCompleted={onCompleted}
+    />,
+  );
+
+  fireEvent.click(await screen.findByRole("radio", { name: /删除任务及全部数据/ }));
+  const confirm = screen.getByRole("button", { name: "删除任务和全部数据" });
+  expect(confirm).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox", { name: "我已知晓不可恢复" }));
+  const nameInput = screen.getByLabelText(/输入任务名称/);
+  fireEvent.change(nameInput, { target: { value: "wrong" } });
+  expect(confirm).toBeDisabled();
+  fireEvent.change(nameInput, { target: { value: "fixture.example" } });
+  expect(confirm).toBeEnabled();
+  fireEvent.click(confirm);
+
+  await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
+  const post = fetchMock.mock.calls.find(
+    ([url, init]) =>
+      String(url) === "/api/workbench/nodes/n-1/cleanup" && init?.method === "POST",
+  );
+  expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+    level: "delete_task",
+    confirm_name: "fixture.example",
+    accept_unrecoverable: true,
+  });
 });

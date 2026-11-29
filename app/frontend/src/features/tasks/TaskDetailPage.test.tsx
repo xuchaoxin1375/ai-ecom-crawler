@@ -763,4 +763,25 @@ describe("task detail recovery", () => {
       unmount();
     }
   });
+
+  it("shows cleanup markers and the cleanup entry", async () => {
+    const { unmount } = openTaskPage({
+      ...finishedTask,
+      cleanup: {
+        details_cleared_at: "2026-11-29T10:00:00Z",
+        results_cleared_at: "2026-11-29T10:00:00Z",
+      },
+    });
+    try {
+      expect(await screen.findByText(/过程数据已清理/)).toBeVisible();
+      expect(screen.getByText(/采集结果已清理/)).toBeVisible();
+      expect(screen.getByRole("button", { name: "下载运行摘要" })).toBeVisible();
+      fireEvent.pointerDown(screen.getByRole("button", { name: "更多任务操作" }), {
+        button: 0,
+      });
+      expect(await screen.findByRole("menuitem", { name: /清理数据/ })).toBeVisible();
+    } finally {
+      unmount();
+    }
+  });
 });

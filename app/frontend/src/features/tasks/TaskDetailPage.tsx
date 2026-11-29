@@ -25,6 +25,7 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  Trash2,
   X,
 } from "lucide-react";
 import {
@@ -58,6 +59,10 @@ import { Button } from "../../components/ui/Button";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { RowActionsMenu, type RowActionItem } from "../../components/ui/DropdownMenu";
 import { ConfirmBatchActionDialog } from "../batches/ConfirmBatchActionDialog";
+import {
+  WorkbenchCleanupDialog,
+  type WorkbenchCleanupOutcome,
+} from "../workbench/WorkbenchCleanupDialog";
 import { TaskCsvPreview } from "../sites/TaskCsvPreview";
 import { taskIsActive } from "../sites/site";
 import { FeedbackPanel } from "./FeedbackPanel";
@@ -187,6 +192,7 @@ export function TaskDetailPage() {
   const queryClient = useQueryClient();
 
   const [busy, setBusy] = useState("");
+  const [cleanupOpen, setCleanupOpen] = useState(false);
   const [dialog, setDialog] = useState<"" | "cancel" | "new-run">("");
   const [confirmError, setConfirmError] = useState("");
   const [notice, setNotice] = useState<{
@@ -247,6 +253,8 @@ export function TaskDetailPage() {
 
   const task: TaskSummary | undefined = taskQuery.data;
   const active = taskIsActive(task);
+  const detailsCleared = Boolean(task?.cleanup?.details_cleared_at);
+  const resultsCleared = Boolean(task?.cleanup?.results_cleared_at);
   const quality = task?.quality_exceptions ?? [];
   const site = batchQuery.data?.sites.find((item) => item.site_key === task?.site_key);
   const siteRule = site?.rule ?? null;
@@ -501,7 +509,10 @@ export function TaskDetailPage() {
           : terminal && preferNewRun
             ? { kind: "new-run" as const, label: "新建运行" }
             : terminal
-              ? { kind: "export" as const, label: "导出 ZIP" }
+              ? {
+                  kind: "export" as const,
+                  label: resultsCleared ? "下载运行摘要" : "导出 ZIP",
+                }
               : null;
 
   const moreGroups: RowActionItem[][] = [];
@@ -509,7 +520,7 @@ export function TaskDetailPage() {
     moreGroups.push([
       {
         key: "export",
-        label: active ? "导出部分结果" : "导出 ZIP",
+        label: resultsCleared ? "下载运行摘要" : active ? "导出部分结果" : "导出 ZIP",
         icon: <Download size={14} />,
         onSelect: downloadTask,
       },
@@ -561,6 +572,13 @@ export function TaskDetailPage() {
     onSelect: () => void toggleArchive(),
     disabled: Boolean(busy) || active,
     hint: active ? "运行中不能归档" : undefined,
+  });
+  controlActions.push({
+    key: "cleanup",
+    label: "清理数据…",
+    icon: <Trash2 size={14} />,
+    danger: true,
+    onSelect: () => setCleanupOpen(true),
   });
   moreGroups.push(controlActions);
 
@@ -986,6 +1004,25 @@ export function TaskDetailPage() {
         </div>
       ) : null}
 
+      {detailsCleared ? (
+        <div
+          className="rounded-panel border border-line bg-surface-muted px-4 py-3 text-sm leading-6 text-ink-2"
+          role="status"
+        >
+          过程数据已清理：运行日志、工作项和请求记录不可用，这次运行也不能续采；采集结果和运行摘要仍保留。
+        </div>
+      ) : null}
+
+      {resultsCleared ? (
+        <div
+          className="rounded-panel border border-warning/25 bg-warning-soft px-4 py-3 text-sm leading-6 text-warning"
+          role="status"
+        >
+          采集结果已清理：商品
+          CSV、明细和导出文件已移除，只保留运行摘要；导出只包含摘要。
+        </div>
+      ) : null}
+
       <TaskNextActions task={task} onRecordIssue={openFeedback} />
 
       {notice ? (
@@ -1130,6 +1167,34 @@ export function TaskDetailPage() {
         }}
         onConfirm={() => void control("cancel")}
       />
+
+      {cleanupOpen ? (
+        <WorkbenchCleanupDialog
+          key={task?.task_id ?? "cleanup"}
+          open
+          target={
+            task
+              ? {
+                  kind: "run",
+                  taskId: task.task_id,
+                  name: task.workbench?.name ?? task.site_key ?? task.task_id,
+                }
+              : null
+          }
+          onOpenChange={setCleanupOpen}
+          onCompleted={(message: string, outcome: WorkbenchCleanupOutcome) => {
+            if (outcome.deleted) {
+              navigate("/workbench");
+              return;
+            }
+            setNotice({ tone: "success", text: message });
+            void queryClient.invalidateQueries({ queryKey: ["task", taskId] });
+            void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+            void queryClient.invalidateQueries({ queryKey: ["workbench"] });
+            void queryClient.invalidateQueries({ queryKey: ["feedback"] });
+          }}
+        />
+      ) : null}
     </div>
   );
 }

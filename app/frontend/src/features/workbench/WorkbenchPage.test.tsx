@@ -1110,6 +1110,40 @@ it("edits a task definition from the tree menu", async () => {
   );
 });
 
+it("offers data cleanup from the tree task menu", async () => {
+  stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const treePanel = await screen.findByLabelText("任务目录");
+  fireEvent.contextMenu(await within(treePanel).findByText("fixture.example"));
+  const menu = await screen.findByRole("menu");
+  expect(within(menu).getByRole("menuitem", { name: /清理数据/ })).toBeVisible();
+});
+
+it("offers data cleanup from the recent run menu", async () => {
+  const finished: WorkbenchRecentPage = {
+    ...recent,
+    counts: { ...recent.counts, running: 0 },
+    items: [
+      {
+        ...recent.items[0],
+        state: "FINISHED",
+        outcome: "COMPLETED",
+        can_dismiss: true,
+      },
+    ],
+  };
+  stubFetch(false, finished);
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const recentPanel = await screen.findByLabelText("最近任务");
+  const row = (await within(recentPanel).findByText(/web-1/)).closest("tr");
+  expect(row).not.toBeNull();
+  fireEvent.contextMenu(row!);
+  const menu = await screen.findByRole("menu", { name: "最近任务操作" });
+  expect(within(menu).getByRole("menuitem", { name: /清理数据/ })).toBeVisible();
+});
+
 it("continues a paused run from the recent task context menu", async () => {
   const paused: WorkbenchRecentPage = {
     ...recent,

@@ -136,6 +136,7 @@ import { WorkbenchContextMenu } from "./WorkbenchContextMenu";
 import type { WorkbenchMenuItem } from "./WorkbenchContextMenu";
 import {
   WorkbenchCleanupDialog,
+  type WorkbenchCleanupOutcome,
   type WorkbenchCleanupTarget,
 } from "./WorkbenchCleanupDialog";
 import { WorkbenchAttachDialog } from "./WorkbenchAttachDialog";
@@ -900,7 +901,14 @@ export function WorkbenchPage() {
     }
   }
 
-  function handleCleanupCompleted(message: string) {
+  function handleCleanupCompleted(message: string, outcome: WorkbenchCleanupOutcome) {
+    if (!outcome.deleted) {
+      setCleanupTarget(null);
+      void refreshWorkbench();
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      showToast("success", message);
+      return;
+    }
     if (cleanupTarget?.kind === "node" && selectedNodeId === cleanupTarget.nodeId) {
       setSelectedNodeId(null);
     }
@@ -1894,8 +1902,9 @@ export function WorkbenchPage() {
           ? [
               {
                 key: "purge",
-                label: "永久删除运行…",
+                label: "清理数据…",
                 icon: <Trash2 size={14} />,
+                hint: "可只清理过程数据",
                 danger: true,
                 disabled: readOnly,
                 onSelect: () =>
@@ -4227,10 +4236,10 @@ export function WorkbenchPage() {
                       },
                       {
                         key: "task-delete",
-                        label: "删除任务定义…",
+                        label: "清理数据…",
                         icon: <Trash2 size={14} />,
                         danger: true,
-                        hint: "可同时清理运行和结果",
+                        hint: "清理过程数据、结果或删除任务",
                         disabled: readOnly,
                         onSelect: () =>
                           setCleanupTarget({

@@ -3071,6 +3071,61 @@
       },
       "WorkbenchCleanupRequest": {
         "properties": {
+          "accept_delivery_impact": {
+            "default": false,
+            "title": "Accept Delivery Impact",
+            "type": "boolean"
+          },
+          "accept_feedback_impact": {
+            "default": false,
+            "title": "Accept Feedback Impact",
+            "type": "boolean"
+          },
+          "accept_no_continue": {
+            "default": false,
+            "title": "Accept No Continue",
+            "type": "boolean"
+          },
+          "accept_unrecoverable": {
+            "default": false,
+            "title": "Accept Unrecoverable",
+            "type": "boolean"
+          },
+          "confirm_name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm Name"
+          },
+          "detach_batch": {
+            "default": false,
+            "title": "Detach Batch",
+            "type": "boolean"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "enum": [
+                  "details",
+                  "results",
+                  "remove_task",
+                  "delete_task",
+                  "delete_run"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
           "purge_feedback": {
             "default": false,
             "title": "Purge Feedback",
@@ -3080,6 +3135,18 @@
             "default": false,
             "title": "Purge Runs",
             "type": "boolean"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
           }
         },
         "title": "WorkbenchCleanupRequest",
@@ -7560,6 +7627,64 @@
         "summary": "Cancel Task"
       }
     },
+    "/api/tasks/{task_id}/cleanup": {
+      "post": {
+        "operationId": "cleanup_task_run_api_tasks__task_id__cleanup_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WorkbenchCleanupRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cleanup Task Run Api Tasks  Task Id  Cleanup Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cleanup Task Run"
+      }
+    },
     "/api/tasks/{task_id}/cleanup-preview": {
       "get": {
         "operationId": "get_task_cleanup_preview_api_tasks__task_id__cleanup_preview_get",
@@ -8704,6 +8829,64 @@
           }
         },
         "summary": "Rename Workbench Node"
+      }
+    },
+    "/api/workbench/nodes/{node_id}/cleanup": {
+      "post": {
+        "operationId": "cleanup_workbench_node_api_workbench_nodes__node_id__cleanup_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WorkbenchCleanupRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cleanup Workbench Node Api Workbench Nodes  Node Id  Cleanup Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cleanup Workbench Node"
       }
     },
     "/api/workbench/nodes/{node_id}/cleanup-preview": {

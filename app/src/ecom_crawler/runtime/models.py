@@ -66,6 +66,8 @@ class Task:
     rule_package_sha256: str | None = None
     archived_at: str | None = None
     batch_id: str | None = None
+    details_cleared_at: str | None = None
+    results_cleared_at: str | None = None
     lease_owner: str | None = None
     lease_token: int = 0
     lease_expires_at: float | None = None

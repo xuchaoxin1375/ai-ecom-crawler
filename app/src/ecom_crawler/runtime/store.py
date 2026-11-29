@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 import uuid
@@ -53,6 +54,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     rule_package_sha256 TEXT,
     archived_at TEXT,
     batch_id TEXT,
+    details_cleared_at TEXT,
+    results_cleared_at TEXT,
     lease_owner TEXT,
     lease_token INTEGER NOT NULL DEFAULT 0,
     lease_expires_at REAL,
@@ -345,6 +348,27 @@ CREATE TABLE IF NOT EXISTS rule_cleanups (
 CREATE INDEX IF NOT EXISTS idx_rule_cleanups_rule
     ON rule_cleanups(rule_id, rule_version, created_at DESC);
 
+CREATE TABLE IF NOT EXISTS data_cleanups (
+    cleanup_id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL UNIQUE,
+    target_type TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    level TEXT NOT NULL,
+    task_ids_json TEXT NOT NULL DEFAULT '[]',
+    feedback_ids_json TEXT NOT NULL DEFAULT '[]',
+    summary_json TEXT NOT NULL DEFAULT '{}',
+    bytes INTEGER NOT NULL DEFAULT 0,
+    files INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL,
+    residual_paths_json TEXT NOT NULL DEFAULT '[]',
+    error TEXT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_data_cleanups_target
+    ON data_cleanups(target_type, target_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS task_items (
     task_id TEXT NOT NULL,
     item_id TEXT NOT NULL,
@@ -416,6 +440,16 @@ TASK_COLUMNS = {
     "archived_at",
     "batch_id",
     "updated_at",
+}
+
+ACTIVE_BUILD_STATES = {
+    "QUEUED",
+    "CREATED",
+    "RUNNING",
+    "PAUSING",
+    "PAUSED",
+    "CANCELLING",
+    "VALIDATING",
 }
 
 
@@ -554,6 +588,8 @@ class TaskStore:
                 "rule_package_sha256",
                 "archived_at",
                 "batch_id",
+                "details_cleared_at",
+                "results_cleared_at",
             ):
                 if column not in task_columns:
                     connection.execute(f"ALTER TABLE tasks ADD COLUMN {column} TEXT")
@@ -2606,9 +2642,11 @@ class TaskStore:
             [*unique_ids, *unique_ids],
         ).fetchall()
         link_rows = connection.execute(
-            f"SELECT batch_id, site_key, task_id, delivery_task_id FROM batch_sites "
-            f"WHERE task_id IN ({placeholders}) "
-            f"OR delivery_task_id IN ({placeholders})",
+            f"SELECT bs.batch_id, bs.site_key, bs.task_id, bs.delivery_task_id, "
+            f"b.name AS batch_name FROM batch_sites bs "
+            f"LEFT JOIN batches b ON b.batch_id = bs.batch_id "
+            f"WHERE bs.task_id IN ({placeholders}) "
+            f"OR bs.delivery_task_id IN ({placeholders})",
             [*unique_ids, *unique_ids],
         ).fetchall()
         links: list[dict[str, str]] = []
@@ -2618,7 +2656,11 @@ class TaskStore:
                     links.append(
                         {
                             "batch_id": str(row["batch_id"]),
+                            "batch_name": (
+                                str(row["batch_name"]) if row["batch_name"] else None
+                            ),
                             "site_key": str(row["site_key"]),
+                            "task_id": str(row[field]),
                             "field": field,
                         }
                     )
@@ -2626,6 +2668,35 @@ class TaskStore:
             [str(row["feedback_id"]) for row in feedback_rows],
             links,
         )
+
+    def _cleanup_active_builds(
+        self,
+        connection: sqlite3.Connection,
+        feedback_ids: list[str],
+    ) -> list[dict[str, str]]:
+        wanted = {str(item) for item in feedback_ids if item}
+        if not wanted:
+            return []
+        states = sorted(ACTIVE_BUILD_STATES)
+        placeholders = ", ".join("?" for _ in states)
+        rows = connection.execute(
+            f"SELECT build_id, state, feedback_id, feedback_ids_json FROM builds "
+            f"WHERE state IN ({placeholders})",
+            states,
+        ).fetchall()
+        builds: list[dict[str, str]] = []
+        for row in rows:
+            linked = set(json_loads(row["feedback_ids_json"], []))
+            if row["feedback_id"]:
+                linked.add(str(row["feedback_id"]))
+            if linked & wanted:
+                builds.append(
+                    {
+                        "build_id": str(row["build_id"]),
+                        "state": str(row["state"]),
+                    }
+                )
+        return builds
 
     def cleanup_run_preview(self, task_id: str) -> dict[str, Any]:
         task = self.get_task(task_id)
@@ -2635,19 +2706,46 @@ class TaskStore:
             feedback_ids, batch_links = self._cleanup_references(
                 connection, [task_id]
             )
+            active_builds = self._cleanup_active_builds(connection, feedback_ids)
         blockers: list[str] = []
         if task.state not in TERMINAL_TASK_STATES:
-            blockers.append(f"任务状态为 {task.state}，只有已结束的任务可以永久移除")
+            blockers.append(
+                f"运行状态为 {task.state}，只有已结束的运行可以清理或删除"
+            )
+        details_blockers = list(blockers)
+        build_blockers: list[str] = []
+        if active_builds:
+            build_blockers.append(
+                "有进行中的构建引用关联验收反馈: "
+                + ", ".join(item["build_id"] for item in active_builds)
+            )
+        blockers = [*blockers, *build_blockers]
+        result_blockers = [*blockers]
+        delete_blockers = [*blockers]
         return {
             "task_id": task.task_id,
+            "plan_id": task.plan_id,
+            "plan_version": task.plan_version,
             "state": task.state,
             "outcome": task.outcome,
             "archived": task.archived_at is not None,
+            "counts": dict(task.counters),
+            "created_at": task.created_at,
+            "started_at": task.started_at,
+            "finished_at": task.finished_at,
+            "details_cleared_at": task.details_cleared_at,
+            "results_cleared_at": task.results_cleared_at,
             "feedback_ids": feedback_ids,
             "feedback_count": len(feedback_ids),
             "batch_links": batch_links,
-            "can_purge": not blockers,
+            "active_builds": active_builds,
             "blockers": blockers,
+            "details_blockers": details_blockers,
+            "result_blockers": result_blockers,
+            "delete_blockers": delete_blockers,
+            "can_clean_details": not details_blockers,
+            "can_clean_results": not result_blockers,
+            "can_purge": not delete_blockers,
         }
 
     def cleanup_definition_preview(self, node_id: str) -> dict[str, Any]:
@@ -2655,7 +2753,7 @@ class TaskStore:
         if node is None:
             raise KeyError(f"unknown workbench node: {node_id}")
         if node.node_type != "task":
-            raise ValueError("only task definitions can be deleted")
+            raise ValueError("only task nodes can be cleaned")
         with self._connect() as connection:
             run_rows = connection.execute(
                 "SELECT task_id FROM workbench_task_runs WHERE node_id = ? "
@@ -2666,6 +2764,7 @@ class TaskStore:
             feedback_ids, batch_links = self._cleanup_references(
                 connection, task_ids
             )
+            active_builds = self._cleanup_active_builds(connection, feedback_ids)
         runs: list[dict[str, Any]] = []
         active: list[str] = []
         for task_id in task_ids:
@@ -2679,17 +2778,34 @@ class TaskStore:
             runs.append(
                 {
                     "task_id": task.task_id,
+                    "plan_id": task.plan_id,
+                    "plan_version": task.plan_version,
                     "state": task.state,
                     "outcome": task.outcome,
                     "archived": task.archived_at is not None,
+                    "counts": dict(task.counters),
+                    "created_at": task.created_at,
+                    "started_at": task.started_at,
+                    "finished_at": task.finished_at,
+                    "details_cleared_at": task.details_cleared_at,
+                    "results_cleared_at": task.results_cleared_at,
                     "feedback_count": len(run_feedback),
                 }
             )
         blockers = []
         if active:
             blockers.append(
-                "定义下仍有未结束运行，请先取消或等待结束: " + ", ".join(active)
+                "任务下仍有未结束运行，请先取消或等待结束: " + ", ".join(active)
             )
+        details_blockers = list(blockers)
+        build_blockers: list[str] = []
+        if active_builds:
+            build_blockers.append(
+                "有进行中的构建引用关联验收反馈: "
+                + ", ".join(item["build_id"] for item in active_builds)
+            )
+        result_blockers = [*blockers, *build_blockers]
+        delete_blockers = [*blockers, *build_blockers]
         return {
             "node_id": node.node_id,
             "name": node.name,
@@ -2700,10 +2816,64 @@ class TaskStore:
             "feedback_ids": feedback_ids,
             "feedback_count": len(feedback_ids),
             "batch_links": batch_links,
-            "can_delete": not blockers,
-            "can_purge_runs": not blockers,
+            "active_builds": active_builds,
             "blockers": blockers,
+            "details_blockers": details_blockers,
+            "result_blockers": result_blockers,
+            "delete_blockers": delete_blockers,
+            "can_remove_task": not details_blockers,
+            "can_clean_details": not details_blockers,
+            "can_clean_results": not result_blockers,
+            "can_delete": not delete_blockers,
+            "can_purge_runs": not delete_blockers,
         }
+
+    def _detach_feedback_from_builds(
+        self,
+        connection: sqlite3.Connection,
+        feedback_ids: list[str],
+    ) -> None:
+        wanted = {str(item) for item in feedback_ids if item}
+        if not wanted:
+            return
+        rows = connection.execute(
+            "SELECT build_id, feedback_id, feedback_ids_json FROM builds"
+        ).fetchall()
+        for row in rows:
+            changed = False
+            if row["feedback_id"] in wanted:
+                connection.execute(
+                    "UPDATE builds SET feedback_id = NULL WHERE build_id = ?",
+                    (row["build_id"],),
+                )
+                changed = True
+            linked = [
+                str(item)
+                for item in json_loads(row["feedback_ids_json"], [])
+                if str(item) not in wanted
+            ]
+            if len(linked) != len(json_loads(row["feedback_ids_json"], [])):
+                connection.execute(
+                    "UPDATE builds SET feedback_ids_json = ? WHERE build_id = ?",
+                    (json.dumps(linked, ensure_ascii=False), row["build_id"]),
+                )
+                changed = True
+            if changed:
+                connection.execute(
+                    "UPDATE builds SET updated_at = ? WHERE build_id = ?",
+                    (utc_now(), row["build_id"]),
+                )
+        placeholders = ", ".join("?" for _ in wanted)
+        connection.execute(
+            f"UPDATE quality_feedback SET duplicate_of = NULL "
+            f"WHERE duplicate_of IN ({placeholders})",
+            sorted(wanted),
+        )
+        connection.execute(
+            f"UPDATE rule_versions SET source_feedback_id = NULL "
+            f"WHERE source_feedback_id IN ({placeholders})",
+            sorted(wanted),
+        )
 
     def _purge_task_rows(
         self,
@@ -2711,6 +2881,7 @@ class TaskStore:
         task_id: str,
         *,
         purge_feedback: bool,
+        detach_batch: bool = True,
     ) -> dict[str, Any]:
         return_row = connection.execute(
             "SELECT * FROM tasks WHERE task_id = ?", (task_id,)
@@ -2720,14 +2891,35 @@ class TaskStore:
         task = _task_from_row(return_row)
         if task.state not in TERMINAL_TASK_STATES:
             raise CleanupError(
-                f"task {task_id} is {task.state}; only terminal tasks can be removed"
+                f"run {task_id} is {task.state}; only terminal runs can be removed"
             )
         feedback_ids, batch_links = self._cleanup_references(connection, [task_id])
+        active_builds = self._cleanup_active_builds(connection, feedback_ids)
+        if active_builds:
+            raise CleanupError(
+                "run still has active build references: "
+                + ", ".join(item["build_id"] for item in active_builds)
+            )
         if feedback_ids and not purge_feedback:
             raise CleanupError(
-                f"task {task_id} still has {len(feedback_ids)} feedback record(s); "
+                f"run {task_id} still has {len(feedback_ids)} feedback record(s); "
                 "confirm purging them first"
             )
+        if batch_links and not detach_batch:
+            raise CleanupError(
+                f"run {task_id} is still referenced by {len(batch_links)} batch link(s); "
+                "confirm detaching them first"
+            )
+        summary = {
+            "task_id": task.task_id,
+            "state": task.state,
+            "outcome": task.outcome,
+            "plan_id": task.plan_id,
+            "plan_version": task.plan_version,
+            "counts": dict(task.counters),
+            "started_at": task.started_at,
+            "finished_at": task.finished_at,
+        }
         now = utc_now()
         connection.execute(
             "UPDATE batch_sites SET task_id = NULL, updated_at = ? WHERE task_id = ?",
@@ -2739,12 +2931,8 @@ class TaskStore:
             (now, task_id),
         )
         if feedback_ids:
+            self._detach_feedback_from_builds(connection, feedback_ids)
             placeholders = ", ".join("?" for _ in feedback_ids)
-            connection.execute(
-                f"UPDATE builds SET feedback_id = NULL "
-                f"WHERE feedback_id IN ({placeholders})",
-                feedback_ids,
-            )
             connection.execute(
                 f"DELETE FROM quality_feedback "
                 f"WHERE feedback_id IN ({placeholders})",
@@ -2764,14 +2952,24 @@ class TaskStore:
             "task_id": task_id,
             "feedback_deleted": len(feedback_ids),
             "batch_links": batch_links,
+            "summary": summary,
         }
 
-    def purge_run(self, task_id: str, *, purge_feedback: bool = False) -> dict[str, Any]:
+    def purge_run(
+        self,
+        task_id: str,
+        *,
+        purge_feedback: bool = False,
+        detach_batch: bool = True,
+    ) -> dict[str, Any]:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 result = self._purge_task_rows(
-                    connection, task_id, purge_feedback=purge_feedback
+                    connection,
+                    task_id,
+                    purge_feedback=purge_feedback,
+                    detach_batch=detach_batch,
                 )
                 connection.commit()
             except Exception:
@@ -2785,6 +2983,7 @@ class TaskStore:
         *,
         purge_runs: bool,
         purge_feedback: bool = False,
+        detach_batch: bool = True,
     ) -> dict[str, Any]:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -2795,7 +2994,7 @@ class TaskStore:
                 if node is None:
                     raise KeyError(f"unknown workbench node: {node_id}")
                 if node["node_type"] != "task":
-                    raise ValueError("only task definitions can be deleted")
+                    raise ValueError("only task nodes can be deleted")
                 run_rows = connection.execute(
                     "SELECT task_id FROM workbench_task_runs WHERE node_id = ? "
                     "ORDER BY created_at, task_id",
@@ -2819,15 +3018,31 @@ class TaskStore:
                 ]
                 if active:
                     raise CleanupError(
-                        "task definition still has active runs: "
+                        "task still has active runs: "
                         + ", ".join(active)
                     )
                 feedback_ids, batch_links = self._cleanup_references(
                     connection, task_ids
                 )
+                if purge_runs:
+                    active_builds = self._cleanup_active_builds(
+                        connection, feedback_ids
+                    )
+                    if active_builds:
+                        raise CleanupError(
+                            "task still has active build references: "
+                            + ", ".join(
+                                item["build_id"] for item in active_builds
+                            )
+                        )
+                    if batch_links and not detach_batch:
+                        raise CleanupError(
+                            "task runs are still referenced by batch links; "
+                            "confirm detaching them first"
+                        )
                 if purge_runs and feedback_ids and not purge_feedback:
                     raise CleanupError(
-                        f"definition still has {len(feedback_ids)} feedback record(s); "
+                        f"task still has {len(feedback_ids)} feedback record(s); "
                         "confirm purging them first"
                     )
                 purged: list[dict[str, Any]] = []
@@ -2838,6 +3053,7 @@ class TaskStore:
                                 connection,
                                 task.task_id,
                                 purge_feedback=purge_feedback,
+                                detach_batch=detach_batch,
                             )
                         )
                 connection.execute(
@@ -2860,6 +3076,160 @@ class TaskStore:
             "feedback_count": len(feedback_ids),
             "batch_links": batch_links,
         }
+
+    def mark_task_cleanup(
+        self, task_ids: list[str], *, level: str
+    ) -> list[str]:
+        if level not in {"details", "results"}:
+            raise ValueError(f"unsupported cleanup marker level: {level}")
+        unique_ids = sorted({str(task_id) for task_id in task_ids if task_id})
+        if not unique_ids:
+            return []
+        now = utc_now()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                placeholders = ", ".join("?" for _ in unique_ids)
+                existing = {
+                    str(row["task_id"])
+                    for row in connection.execute(
+                        f"SELECT task_id FROM tasks WHERE task_id IN ({placeholders})",
+                        unique_ids,
+                    )
+                }
+                for task_id in unique_ids:
+                    if task_id not in existing:
+                        continue
+                    if level == "details":
+                        connection.execute(
+                            "UPDATE tasks SET details_cleared_at = "
+                            "COALESCE(details_cleared_at, ?), updated_at = ? "
+                            "WHERE task_id = ?",
+                            (now, now, task_id),
+                        )
+                    else:
+                        connection.execute(
+                            "UPDATE tasks SET details_cleared_at = "
+                            "COALESCE(details_cleared_at, ?), "
+                            "results_cleared_at = COALESCE(results_cleared_at, ?), "
+                            "updated_at = ? WHERE task_id = ?",
+                            (now, now, now, task_id),
+                        )
+                    connection.execute(
+                        "DELETE FROM task_items WHERE task_id = ?", (task_id,)
+                    )
+                    connection.execute(
+                        "DELETE FROM task_requests WHERE task_id = ?", (task_id,)
+                    )
+                    connection.execute(
+                        "DELETE FROM task_resources WHERE task_id = ?", (task_id,)
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        return [task_id for task_id in unique_ids if task_id in existing]
+
+    def get_data_cleanup_by_request(self, request_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM data_cleanups WHERE request_id = ?", (request_id,)
+            ).fetchone()
+        return _data_cleanup_from_row(row) if row is not None else None
+
+    def start_data_cleanup(
+        self,
+        *,
+        request_id: str,
+        target_type: str,
+        target_id: str,
+        level: str,
+        task_ids: list[str],
+        feedback_ids: list[str],
+        summary: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if not request_id:
+            raise ValueError("request_id is required")
+        cleanup_id = f"cln-{uuid.uuid4().hex[:12]}"
+        now = utc_now()
+        try:
+            with self._connect() as connection:
+                connection.execute(
+                    """
+                    INSERT INTO data_cleanups (
+                        cleanup_id, request_id, target_type, target_id, level,
+                        task_ids_json, feedback_ids_json, summary_json,
+                        bytes, files, status, residual_paths_json, error,
+                        created_at, finished_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'RUNNING', '[]', NULL, ?, NULL)
+                    """,
+                    (
+                        cleanup_id,
+                        request_id,
+                        target_type,
+                        target_id,
+                        level,
+                        json.dumps(sorted(set(task_ids)), ensure_ascii=False),
+                        json.dumps(sorted(set(feedback_ids)), ensure_ascii=False),
+                        json.dumps(summary or {}, ensure_ascii=False),
+                        now,
+                    ),
+                )
+        except sqlite3.IntegrityError:
+            existing = self.get_data_cleanup_by_request(request_id)
+            if existing is None:
+                raise
+            return existing
+        current = self.get_data_cleanup_by_request(request_id)
+        if current is None:
+            raise RuntimeError(f"cleanup audit was not persisted: {request_id}")
+        return current
+
+    def finish_data_cleanup(
+        self,
+        request_id: str,
+        *,
+        status: str,
+        bytes: int = 0,
+        files: int = 0,
+        residual_paths: list[str] | None = None,
+        error: str | None = None,
+    ) -> dict[str, Any]:
+        if status not in {"DONE", "PARTIAL", "FAILED"}:
+            raise ValueError(f"unsupported cleanup status: {status}")
+        now = utc_now()
+        with self._connect() as connection:
+            result = connection.execute(
+                """
+                UPDATE data_cleanups
+                SET status = ?, bytes = ?, files = ?, residual_paths_json = ?,
+                    error = ?, finished_at = ?
+                WHERE request_id = ?
+                """,
+                (
+                    status,
+                    max(0, int(bytes)),
+                    max(0, int(files)),
+                    json.dumps(sorted(set(residual_paths or [])), ensure_ascii=False),
+                    error,
+                    now,
+                    request_id,
+                ),
+            )
+            if result.rowcount == 0:
+                raise KeyError(f"unknown cleanup request: {request_id}")
+        current = self.get_data_cleanup_by_request(request_id)
+        if current is None:
+            raise RuntimeError(f"cleanup audit disappeared: {request_id}")
+        return current
+
+    def list_data_cleanups(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM data_cleanups ORDER BY created_at DESC LIMIT ?",
+                (max(1, min(int(limit), 200)),),
+            ).fetchall()
+        return [_data_cleanup_from_row(row) for row in rows]
 
     def list_workbench_task_defs(self) -> list[WorkbenchTaskDef]:
         with self._connect() as connection:
@@ -5456,7 +5826,32 @@ def _build_continuation_from_row(row: sqlite3.Row) -> BuildContinuation:
     )
 
 
+def _data_cleanup_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "cleanup_id": row["cleanup_id"],
+        "request_id": row["request_id"],
+        "target_type": row["target_type"],
+        "target_id": row["target_id"],
+        "level": row["level"],
+        "task_ids": json_loads(row["task_ids_json"], []),
+        "feedback_ids": json_loads(row["feedback_ids_json"], []),
+        "summary": json_loads(row["summary_json"], {}),
+        "bytes": int(row["bytes"] or 0),
+        "files": int(row["files"] or 0),
+        "status": row["status"],
+        "residual_paths": json_loads(row["residual_paths_json"], []),
+        "error": row["error"],
+        "created_at": row["created_at"],
+        "finished_at": row["finished_at"],
+    }
+
+
 def _task_from_row(row: sqlite3.Row) -> Task:
+    keys = row.keys()
+
+    def optional(name: str) -> Any:
+        return row[name] if name in keys else None
+
     return Task(
         task_id=row["task_id"],
         plan_id=row["plan_id"],
@@ -5481,6 +5876,8 @@ def _task_from_row(row: sqlite3.Row) -> Task:
         rule_package_sha256=row["rule_package_sha256"],
         archived_at=row["archived_at"],
         batch_id=row["batch_id"],
+        details_cleared_at=optional("details_cleared_at"),
+        results_cleared_at=optional("results_cleared_at"),
         lease_owner=row["lease_owner"],
         lease_token=int(row["lease_token"] or 0),
         lease_expires_at=row["lease_expires_at"],

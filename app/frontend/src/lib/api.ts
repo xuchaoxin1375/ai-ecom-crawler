@@ -334,6 +334,11 @@ export interface TaskWorkbenchContext {
   sample_url?: string | null;
 }
 
+export interface TaskCleanupState {
+  details_cleared_at: string | null;
+  results_cleared_at: string | null;
+}
+
 export interface TaskSummary {
   task_id: string;
   task_type: string;
@@ -374,6 +379,7 @@ export interface TaskSummary {
     latest_status: FeedbackStatus | null;
   } | null;
   archived_at?: string | null;
+  cleanup?: TaskCleanupState | null;
   created_at: string;
   updated_at: string;
   started_at: string | null;
@@ -619,35 +625,87 @@ export interface WorkbenchRecentPage {
 
 export interface WorkbenchCleanupBatchLink {
   batch_id: string;
+  batch_name?: string | null;
   site_key: string;
+  task_id: string;
   field: "task_id" | "delivery_task_id";
 }
 
-export interface WorkbenchRunCleanupPreview {
+export type WorkbenchCleanupLevel =
+  "details" | "results" | "remove_task" | "delete_task" | "delete_run";
+
+export interface WorkbenchCleanupLevelOption {
+  level: WorkbenchCleanupLevel;
+  available: boolean;
+  frees_bytes: number;
+  frees_files: number;
+  blockers: string[];
+  requires: string[];
+}
+
+export interface WorkbenchCleanupActiveBuild {
+  build_id: string;
+  state: string;
+}
+
+export interface WorkbenchCleanupStats {
+  bytes: number;
+  files: number;
+  bytes_by_category?: Record<string, number>;
+  files_by_category?: Record<string, number>;
+  details_blockers?: string[];
+  result_blockers?: string[];
+  delete_blockers?: string[];
+  levels?: WorkbenchCleanupLevelOption[];
+  active_builds?: WorkbenchCleanupActiveBuild[];
+  can_continue?: boolean;
+  current_delivery?: boolean;
+  target_type?: "run" | "task";
+}
+
+export interface WorkbenchRunCleanupPreview extends WorkbenchCleanupStats {
   task_id: string;
+  plan_id: string;
+  plan_version: string;
   state: string;
   outcome: string | null;
   archived: boolean;
+  counts: Record<string, number>;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  details_cleared_at: string | null;
+  results_cleared_at: string | null;
   feedback_ids: string[];
   feedback_count: number;
   batch_links: WorkbenchCleanupBatchLink[];
   can_purge: boolean;
   blockers: string[];
-  bytes: number;
-  files: number;
+  cleanup?: TaskCleanupState | null;
 }
 
 export interface WorkbenchDefinitionCleanupRun {
   task_id: string;
+  plan_id: string;
+  plan_version: string;
   state: string;
   outcome: string | null;
   archived: boolean;
+  counts: Record<string, number>;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  details_cleared_at: string | null;
+  results_cleared_at: string | null;
   feedback_count: number;
+  can_continue?: boolean;
+  current_delivery?: boolean;
   bytes: number;
   files: number;
+  bytes_by_category?: Record<string, number>;
 }
 
-export interface WorkbenchDefinitionCleanupPreview {
+export interface WorkbenchDefinitionCleanupPreview extends WorkbenchCleanupStats {
   node_id: string;
   name: string;
   task_ids: string[];
@@ -657,16 +715,47 @@ export interface WorkbenchDefinitionCleanupPreview {
   feedback_ids: string[];
   feedback_count: number;
   batch_links: WorkbenchCleanupBatchLink[];
+  can_remove_task?: boolean;
   can_delete: boolean;
   can_purge_runs: boolean;
   blockers: string[];
+}
+
+export interface WorkbenchCleanupActionRequest {
+  level: WorkbenchCleanupLevel;
+  purge_feedback?: boolean;
+  detach_batch?: boolean;
+  accept_delivery_impact?: boolean;
+  accept_no_continue?: boolean;
+  accept_feedback_impact?: boolean;
+  accept_unrecoverable?: boolean;
+  confirm_name?: string;
+  request_id?: string;
+}
+
+export interface WorkbenchCleanupAudit {
+  cleanup_id: string;
+  request_id: string;
+  target_type: "run" | "task";
+  target_id: string;
+  level: WorkbenchCleanupLevel;
+  task_ids: string[];
+  feedback_ids: string[];
   bytes: number;
   files: number;
+  status: "RUNNING" | "DONE" | "PARTIAL" | "FAILED";
+  residual_paths: string[];
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
 }
 
 export interface WorkbenchCleanupResult {
+  cleaned?: boolean;
   deleted?: boolean;
   purged?: boolean | unknown[];
+  duplicate?: boolean;
+  level?: WorkbenchCleanupLevel;
   node_id?: string;
   task_id?: string;
   task_ids?: string[];
@@ -675,6 +764,7 @@ export interface WorkbenchCleanupResult {
   deleted_directories?: number;
   bytes: number;
   files: number;
+  cleanup?: WorkbenchCleanupAudit | null;
 }
 
 export interface WorkbenchCloneRule {
@@ -2567,6 +2657,28 @@ export function purgeTask(
 ): Promise<WorkbenchCleanupResult> {
   return sendJson<WorkbenchCleanupResult>(
     `/api/tasks/${encodeURIComponent(taskId)}/purge`,
+    "POST",
+    body,
+  );
+}
+
+export function cleanupWorkbenchNode(
+  nodeId: string,
+  body: WorkbenchCleanupActionRequest,
+): Promise<WorkbenchCleanupResult> {
+  return sendJson<WorkbenchCleanupResult>(
+    `/api/workbench/nodes/${encodeURIComponent(nodeId)}/cleanup`,
+    "POST",
+    body,
+  );
+}
+
+export function cleanupTask(
+  taskId: string,
+  body: WorkbenchCleanupActionRequest,
+): Promise<WorkbenchCleanupResult> {
+  return sendJson<WorkbenchCleanupResult>(
+    `/api/tasks/${encodeURIComponent(taskId)}/cleanup`,
     "POST",
     body,
   );
