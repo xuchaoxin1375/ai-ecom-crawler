@@ -2,7 +2,7 @@
 title: 批量清理与任务树选择
 spec_id: SPEC-68B
 document_type: spec
-status: draft
+status: approved
 owner: OpenCode
 updated: 2026-11-29
 design_doc: ../68-批量清理与回收站设计.md
