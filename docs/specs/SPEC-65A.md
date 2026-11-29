@@ -2,7 +2,7 @@
 title: 基于失败候选继续修复
 spec_id: SPEC-65A
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 updated: 2026-11-29
 design_doc: ../65-采集中规则失效与重写链路设计.md
@@ -109,3 +109,4 @@ design_doc: ../65-采集中规则失效与重写链路设计.md
 
 - 2026-11-29：创建。按设计页 P2-5 先起草“基于失败候选继续修复”；旧会话复用暂列 `SPEC-65B`，市场／币种变更另立切片。
 - 2026-11-29：用户确认推荐默认；实现和自动验证完成；spec 状态 `implemented`，等待用户验收。共享文件与验收记录由协调者更新。
+- 2026-11-29：用户在 8765 走查 `build-0b05c9ee8e91` 的候选继续修复入口和确认框后验收通过；spec 状态改为 `verified`。
