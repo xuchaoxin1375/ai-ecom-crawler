@@ -636,6 +636,9 @@ export function BuildDetailPage() {
     candidateVersion && build.validation
       ? validationActivationBlockedReason(build.validation)
       : null;
+  const rebuildModelHint = buildConfig?.default_model
+    ? `模型按当前模型池重新选择（当前默认 ${buildConfig.default_model}）`
+    : "模型按当前模型池重新选择";
 
   const primary =
     build.state === "QUEUED" || build.state === "CREATED"
@@ -680,7 +683,13 @@ export function BuildDetailPage() {
           <dt className="font-semibold text-ink">状态</dt>
           <dd className="min-w-0 text-ink-2">
             {buildStateLabel(build.state)}
-            {build.outcome ? ` · ${buildOutcomeLabel(build.outcome)}` : ""}
+            {build.outcome
+              ? ` · ${
+                  candidateBlockedReason
+                    ? "候选未通过"
+                    : buildOutcomeLabel(build.outcome)
+                }`
+              : ""}
           </dd>
         </div>
         <div className="flex min-w-0 flex-wrap gap-x-2">
@@ -1190,8 +1199,15 @@ export function BuildDetailPage() {
                 {buildStateLabel(build.state)}
               </Badge>
               {build.outcome ? (
-                <Badge tone={buildTone(null, build.outcome)} dot={false}>
-                  {buildOutcomeLabel(build.outcome)}
+                <Badge
+                  tone={
+                    candidateBlockedReason ? "warning" : buildTone(null, build.outcome)
+                  }
+                  dot={false}
+                >
+                  {candidateBlockedReason
+                    ? "候选未通过"
+                    : buildOutcomeLabel(build.outcome)}
                 </Badge>
               ) : null}
             </div>
@@ -1263,6 +1279,16 @@ export function BuildDetailPage() {
           </div>
         </div>
       </header>
+
+      {candidateBlockedReason ? (
+        <InlineNotice tone="warning" title="候选规则不能激活">
+          {candidateBlockedReason}
+          。现有生效规则不受影响；
+          {canContinue
+            ? "可继续原会话补充指令，或重新构建。"
+            : "可重新构建，或在「验证证据」查看回归样本。"}
+        </InlineNotice>
+      ) : null}
 
       {notice ? (
         <InlineNotice tone="success" onDismiss={() => setNotice("")}>
@@ -1457,8 +1483,8 @@ export function BuildDetailPage() {
       <ConfirmBatchActionDialog
         open={confirmRebuild}
         title="重新构建规则？"
-        description="会按这次构建的预算、存档和出口新建一次构建；站点已有生效规则时按规则修复处理。旧构建、会话和证据保留。"
-        consequence="会产生模型调用和费用；新构建完成后仍需验证和激活，才影响后续采集。继续原会话不会创建新构建。"
+        description="会按这次构建的预算、存档、出口和当前模型池新建一次构建；站点已有生效规则时按规则修复处理。旧构建、会话和证据保留。"
+        consequence={`${rebuildModelHint}。会产生模型调用和费用；新构建完成后仍需验证和激活，才影响后续采集。继续原会话不会创建新构建。`}
         confirmLabel="重新构建"
         tone="warning"
         busy={rebuildBusy}

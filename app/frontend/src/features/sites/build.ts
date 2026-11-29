@@ -16,6 +16,21 @@ const VISIBLE_EVENT_TYPES = new Set([
   "error",
 ]);
 
+export interface BuildCandidateLike {
+  outcome?: string | null;
+  validation?: { status?: string | null } | null;
+}
+
+export function buildCandidateBlocked(
+  build: BuildCandidateLike | null | undefined,
+): boolean {
+  return Boolean(
+    build?.outcome === "succeeded" &&
+    build.validation &&
+    ["FAILED", "INCOMPLETE"].includes(build.validation.status ?? ""),
+  );
+}
+
 export function visibleBuildEvents(build: BuildStatus | null): BuildEvent[] {
   if (!build) return [];
   return build.events.filter((event) => VISIBLE_EVENT_TYPES.has(event.type)).slice(-10);

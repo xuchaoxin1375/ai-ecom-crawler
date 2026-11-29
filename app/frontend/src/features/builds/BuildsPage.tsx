@@ -10,7 +10,7 @@ import {
   formatTime,
 } from "../../lib/format";
 import { buildIsActive } from "../sites/site";
-import { buildModeLabel } from "../sites/build";
+import { buildCandidateBlocked, buildModeLabel } from "../sites/build";
 import { useDelayedFlag, useManualRefresh } from "../../lib/liveRefresh";
 import { rememberListReturn, useListReturnRestore } from "../../lib/listReturn";
 import { Badge } from "../../components/ui/Badge";
@@ -86,7 +86,10 @@ export function BuildsPage() {
 
   const activeCount = builds.filter(buildIsActive).length;
   const queuedCount = builds.filter((build) => build.state === "QUEUED").length;
-  const succeeded = builds.filter((build) => build.outcome === "succeeded").length;
+  const succeeded = builds.filter(
+    (build) => build.outcome === "succeeded" && !buildCandidateBlocked(build),
+  ).length;
+  const blocked = builds.filter(buildCandidateBlocked).length;
   const failed = builds.filter((build) => build.outcome === "failed").length;
   const cancelled = builds.filter(
     (build) => build.outcome === "cancelled" || build.state === "CANCELLED",
@@ -233,8 +236,17 @@ export function BuildsPage() {
               {buildStateLabel(build.state)}
             </Badge>
             {build.outcome ? (
-              <Badge tone={buildTone(null, build.outcome)} dot={false}>
-                {buildOutcomeLabel(build.outcome)}
+              <Badge
+                tone={
+                  buildCandidateBlocked(build)
+                    ? "warning"
+                    : buildTone(null, build.outcome)
+                }
+                dot={false}
+              >
+                {buildCandidateBlocked(build)
+                  ? "候选未通过"
+                  : buildOutcomeLabel(build.outcome)}
               </Badge>
             ) : null}
           </div>
@@ -365,6 +377,11 @@ export function BuildsPage() {
             hint: `排队 ${queuedCount} · 含暂停与审批`,
           },
           { label: "成功", value: succeeded, hint: "主机验证通过" },
+          {
+            label: "候选未通过",
+            value: blocked,
+            hint: "构建完成但验证未通过",
+          },
           {
             label: "未成功",
             value: failed + cancelled,

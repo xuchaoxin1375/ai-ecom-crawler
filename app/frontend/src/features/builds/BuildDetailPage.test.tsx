@@ -324,6 +324,7 @@ it("rebuilds from the build detail and opens the new build", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "重新构建…" }));
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText(/站点已有生效规则时按规则修复处理/)).toBeVisible();
+  expect(within(dialog).getByText(/模型按当前模型池重新选择/)).toBeVisible();
   fireEvent.click(within(dialog).getByRole("button", { name: "重新构建" }));
 
   await waitFor(() =>
@@ -533,6 +534,8 @@ it("explains why incomplete candidate evidence blocks activation", async () => {
   );
 
   expect(await screen.findByText("验证证据不完整，不能激活")).toBeVisible();
+  expect(await screen.findByText("候选规则不能激活")).toBeVisible();
+  expect(screen.getByText(/现有生效规则不受影响/)).toBeVisible();
   expect(screen.queryByRole("button", { name: "激活规则" })).not.toBeInTheDocument();
   expect(
     await screen.findByText("构建完成，候选规则已安装；验证证据不完整，不能激活。"),
