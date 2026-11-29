@@ -1037,6 +1037,23 @@ def _directory_stats(path: Path) -> dict[str, int]:
     return {"bytes": total_bytes, "files": file_count}
 
 
+def _sqlite_bytes(db_path: Path) -> int:
+    """Count the database and sidecars that exist at this instant.
+
+    SQLite removes WAL/SHM sidecars when the last connection closes.  A
+    request that enumerates them can therefore race with that removal, so a
+    missing sidecar is treated as already gone instead of failing the request.
+    """
+    total = 0
+    for path in (db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
+        try:
+            if path.is_file():
+                total += path.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
 def _with_cleanup_stats(out_root: Path, preview: dict[str, Any]) -> dict[str, Any]:
     total_bytes = 0
     total_files = 0
@@ -4344,15 +4361,7 @@ def create_app(
         )
         build_counts = Counter(record.state for record in active_builds)
         db_path = Path(store.path)
-        db_bytes = sum(
-            path.stat().st_size
-            for path in (
-                db_path,
-                Path(f"{db_path}-wal"),
-                Path(f"{db_path}-shm"),
-            )
-            if path.is_file()
-        )
+        db_bytes = _sqlite_bytes(db_path)
         disk_target = _disk_target(root)
         disk = shutil.disk_usage(disk_target)
         worker = (

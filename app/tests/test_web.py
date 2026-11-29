@@ -25,6 +25,7 @@ from ecom_crawler.web.access import (
 from ecom_crawler.web.app import (
     FRONTEND_DIST_DIR,
     Limits,
+    _sqlite_bytes,
     create_app,
 )
 
@@ -1211,6 +1212,27 @@ class WebApiTests(unittest.TestCase):
             self.assertGreaterEqual(resources["cpu_percent"], 0)
             self.assertLessEqual(resources["cpu_percent"], 100)
             self.assertGreater(resources["cpu_window_ms"], 0)
+
+    def test_sqlite_size_ignores_sidecar_removed_between_checks(self) -> None:
+        db_path = self.root / "size.db"
+        db_path.write_bytes(b"x" * 4096)
+        wal = Path(f"{db_path}-wal")
+        real_is_file = Path.is_file
+        real_stat = Path.stat
+
+        def is_file(path: Path) -> bool:
+            return True if path == wal else real_is_file(path)
+
+        def stat(path: Path, *args: object, **kwargs: object) -> os.stat_result:
+            if path == wal:
+                raise FileNotFoundError(path)
+            return real_stat(path, *args, **kwargs)
+
+        with (
+            mock.patch.object(Path, "is_file", is_file),
+            mock.patch.object(Path, "stat", stat),
+        ):
+            self.assertEqual(_sqlite_bytes(db_path), 4096)
 
     def test_collection_slots_apply_on_restart_and_cli_overrides_saved_value(self) -> None:
         path = "/api/system/collection-slots"

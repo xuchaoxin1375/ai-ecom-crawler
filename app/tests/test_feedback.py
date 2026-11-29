@@ -309,7 +309,12 @@ class FeedbackApiTests(unittest.TestCase):
 
         snapshot = Path(__file__).parents[1] / "schemas" / "openapi.json"
         expected = json.loads(snapshot.read_text(encoding="utf-8"))
-        self.assertEqual(schema, expected)
+        self.assertEqual(
+            schema,
+            expected,
+            "OpenAPI snapshot changed; regenerate it with "
+            "`python -m uv run --project app python app/tools/export_openapi.py`",
+        )
 
     def test_validation_error_uses_unified_envelope(self) -> None:
         response = self.client.post(
