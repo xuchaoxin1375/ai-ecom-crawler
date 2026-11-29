@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import tempfile
 import threading
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -382,6 +384,42 @@ class WorkbenchApiTests(unittest.TestCase):
             rule_path="fixture.yaml",
         )
         return batch_id
+
+    def create_batch_task_node(
+        self, batch_id: str, *, node_id: str = "n-batch-sample"
+    ) -> str:
+        now = utc_now()
+        self.store.create_workbench_task(
+            WorkbenchNode(
+                node_id=node_id,
+                node_type="task",
+                name="batch sample",
+                created_at=now,
+                updated_at=now,
+            ),
+            WorkbenchTaskDef(
+                node_id=node_id,
+                input_url="https://fixture.example/",
+                domain="fixture.example",
+                site_key="fixture.example",
+                batch_id=batch_id,
+                market="GB",
+                task_type="product",
+                collection_mode="formal",
+                rule_id="fixture-local",
+                rule_version="2026.11.21-1",
+                rule_path="fixture.yaml",
+                limits={
+                    "max_urls": 10,
+                    "max_products": 3,
+                    "max_seconds": 60,
+                    "max_attempts": 1,
+                },
+                created_at=now,
+                updated_at=now,
+            ),
+        )
+        return node_id
 
     def seed_active_rule(self, site_key: str) -> None:
         rule_path = self.rules_dir / "fixture.yaml"
@@ -2684,11 +2722,12 @@ class WorkbenchApiTests(unittest.TestCase):
         )
         self.assertEqual(remaining.json()["unassigned_total"], 2)
 
-    def test_duplicate_site_and_bad_parent_are_rejected(self) -> None:
-        self.create_task_node()
+    def test_duplicate_site_requires_confirmation(self) -> None:
+        _, node_id = self.create_task_node()
         duplicate = self.client.post(
             "/api/workbench/tasks",
             json={
+                "name": "fixture-copy",
                 "input_url": "https://fixture.example/",
                 "rule_id": "fixture-local",
                 "rule_version": "2026.11.21-1",
@@ -2698,6 +2737,22 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(
             duplicate.json()["error"]["code"], "WORKBENCH_TASK_EXISTS"
         )
+        existing = duplicate.json()["error"]["details"]["existing"]
+        self.assertEqual([item["node_id"] for item in existing], [node_id])
+
+        created = self.client.post(
+            "/api/workbench/tasks",
+            json={
+                "name": "fixture-copy",
+                "input_url": "https://fixture.example/",
+                "rule_id": "fixture-local",
+                "rule_version": "2026.11.21-1",
+                "allow_duplicate": True,
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertNotEqual(created.json()["node"]["node_id"], node_id)
+        self.assertEqual(len(self.store.list_workbench_task_defs()), 2)
 
         bad_parent = self.client.post(
             "/api/workbench/groups",
@@ -2715,6 +2770,198 @@ class WorkbenchApiTests(unittest.TestCase):
         )
         self.assertEqual(mismatch.status_code, 422)
         self.assertEqual(mismatch.json()["error"]["code"], "RULE_SITE_MISMATCH")
+
+    def test_tree_exposes_task_and_active_rule_versions(self) -> None:
+        _, node_id = self.create_task_node()
+        self.seed_active_rule("fixture.example")
+
+        tree = self.client.get("/api/workbench/tree")
+        self.assertEqual(tree.status_code, 200, tree.text)
+        node = next(
+            item for item in tree.json()["nodes"] if item["node_id"] == node_id
+        )
+        self.assertEqual(node["active_rule_version"], "2026.11.21-1")
+        self.assertFalse(node["needs_update"])
+        self.assertFalse(node["result_stale"])
+
+        digest, path = self.seed_rule_version("2026.11.29-1")
+        self.store.upsert_site_rule(
+            SiteRule(
+                site_key="fixture.example",
+                rule_id="fixture-local",
+                rule_version="2026.11.29-1",
+                sha256=digest,
+                path=path,
+                updated_at=utc_now(),
+            )
+        )
+        task_id = self.start_finished_run(node_id)
+        tree = self.client.get("/api/workbench/tree")
+        node = next(
+            item for item in tree.json()["nodes"] if item["node_id"] == node_id
+        )
+        self.assertTrue(node["needs_update"])
+        self.assertTrue(node["result_stale"])
+        self.assertEqual(node["current_run"]["task_id"], task_id)
+
+    def test_sample_run_is_not_current_and_does_not_link_batch(self) -> None:
+        batch_id = self.create_batch()
+        node_id = self.create_batch_task_node(batch_id)
+
+        sample = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"sample_url": "https://fixture.example/p1.html"},
+        )
+        self.assertEqual(sample.status_code, 202, sample.text)
+        sample_id = sample.json()["task"]["task_id"]
+        site = self.store.get_batch_site(batch_id, "fixture.example")
+        self.assertIsNotNone(site)
+        self.assertIsNone(site.task_id)
+        self.assertIsNone(site.delivery_task_id)
+
+        tree = self.client.get("/api/workbench/tree")
+        node = next(
+            item for item in tree.json()["nodes"] if item["node_id"] == node_id
+        )
+        self.assertIsNone(node["current_run"])
+        self.assertEqual(node["latest_sample_run"]["task_id"], sample_id)
+
+        self.store.update_task(sample_id, state="FINISHED", outcome="COMPLETED")
+        production = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(production.status_code, 202, production.text)
+        production_id = production.json()["task"]["task_id"]
+        site = self.store.get_batch_site(batch_id, "fixture.example")
+        self.assertEqual(site.task_id, production_id)
+
+        tree = self.client.get("/api/workbench/tree")
+        node = next(
+            item for item in tree.json()["nodes"] if item["node_id"] == node_id
+        )
+        self.assertEqual(node["current_run"]["task_id"], production_id)
+        self.assertEqual(node["latest_sample_run"]["task_id"], sample_id)
+
+    def test_formal_batch_treats_sample_pointer_as_waiting_for_production(self) -> None:
+        created = self.client.post(
+            "/api/batches",
+            json={
+                "name": "formal sample pointer",
+                "collection_mode": "formal",
+                "sites": ["https://fixture.example/"],
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        batch_id = created.json()["batch"]["batch_id"]
+        self.store.update_batch_site(
+            batch_id,
+            "fixture.example",
+            readiness="ready",
+            rule_id="fixture-local",
+            rule_version="2026.11.21-1",
+            rule_path="fixture.yaml",
+        )
+        self.seed_active_rule("fixture.example")
+        node_id = self.create_batch_task_node(batch_id)
+        sample = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"sample_url": "https://fixture.example/p1.html"},
+        )
+        self.assertEqual(sample.status_code, 202, sample.text)
+        sample_id = sample.json()["task"]["task_id"]
+        self.store.update_task(sample_id, state="FINISHED", outcome="COMPLETED")
+        with self.store._connect() as connection:
+            connection.execute(
+                "UPDATE batch_sites SET task_id = ?, updated_at = ? "
+                "WHERE batch_id = ? AND site_key = ?",
+                (sample_id, utc_now(), batch_id, "fixture.example"),
+            )
+
+        started = self.client.post(f"/api/batches/{batch_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        accepted = started.json()["accepted"]
+        self.assertEqual(len(accepted), 1, started.text)
+        production_id = accepted[0]["task_id"]
+        self.assertNotEqual(production_id, sample_id)
+        site = self.store.get_batch_site(batch_id, "fixture.example")
+        self.assertEqual(site.task_id, production_id)
+
+    def test_workbench_task_export_prefers_delivery_and_rejects_samples(self) -> None:
+        batch_id = self.create_batch()
+        node_id = self.create_batch_task_node(batch_id)
+        production_id = self.start_finished_run(node_id)
+        with self.store._connect() as connection:
+            connection.execute(
+                "UPDATE batch_sites SET delivery_task_id = ?, updated_at = ? "
+                "WHERE batch_id = ? AND site_key = ?",
+                (production_id, utc_now(), batch_id, "fixture.example"),
+            )
+
+        exported = self.client.get(f"/api/workbench/tasks/{node_id}/export")
+        self.assertEqual(exported.status_code, 200, exported.text)
+        with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+            payload = json.loads(archive.read("export.json"))
+        self.assertEqual(payload["node_id"], node_id)
+        self.assertEqual(payload["selection"], "delivery")
+        self.assertEqual(payload["task_id"], production_id)
+
+        explicit = self.client.get(
+            f"/api/workbench/tasks/{node_id}/export",
+            params={"run_id": production_id},
+        )
+        self.assertEqual(explicit.status_code, 200, explicit.text)
+        with zipfile.ZipFile(io.BytesIO(explicit.content)) as archive:
+            payload = json.loads(archive.read("export.json"))
+        self.assertEqual(payload["selection"], "explicit_run")
+
+        sample = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"sample_url": "https://fixture.example/p1.html"},
+        )
+        self.assertEqual(sample.status_code, 202, sample.text)
+        sample_id = sample.json()["task"]["task_id"]
+        self.store.update_task(sample_id, state="FINISHED", outcome="COMPLETED")
+        rejected = self.client.get(
+            f"/api/workbench/tasks/{node_id}/export",
+            params={"run_id": sample_id},
+        )
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        self.assertEqual(
+            rejected.json()["error"]["code"], "SAMPLE_RUN_NOT_EXPORTABLE"
+        )
+
+    def test_workbench_task_export_rejects_sample_only_task(self) -> None:
+        _, node_id = self.create_task_node()
+        sample = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"sample_url": "https://fixture.example/p1.html"},
+        )
+        self.assertEqual(sample.status_code, 202, sample.text)
+        sample_id = sample.json()["task"]["task_id"]
+        self.store.update_task(sample_id, state="FINISHED", outcome="COMPLETED")
+        self.write_cleanup_files(sample_id)
+
+        exported = self.client.get(f"/api/workbench/tasks/{node_id}/export")
+        self.assertEqual(exported.status_code, 409, exported.text)
+        self.assertEqual(
+            exported.json()["error"]["code"], "TASK_EXPORT_NOT_READY"
+        )
+
+    def test_workbench_task_export_partial_active_run(self) -> None:
+        _, node_id = self.create_task_node()
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        task_id = started.json()["task"]["task_id"]
+        self.write_cleanup_files(task_id)
+
+        blocked = self.client.get(f"/api/workbench/tasks/{node_id}/export")
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        exported = self.client.get(
+            f"/api/workbench/tasks/{node_id}/export",
+            params={"partial": "true"},
+        )
+        self.assertEqual(exported.status_code, 200, exported.text)
+        with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+            payload = json.loads(archive.read("export.json"))
+        self.assertEqual(payload["selection"], "partial")
 
     def test_start_rejects_active_run(self) -> None:
         _, node_id = self.create_task_node()

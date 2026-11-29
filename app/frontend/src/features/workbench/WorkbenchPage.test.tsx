@@ -620,6 +620,18 @@ function stubFetch(
     if (path === "/api/workbench/tasks/n-1/start" && init?.method === "POST") {
       return Response.json({ created: true, node_id: "n-1", task });
     }
+    if (path === "/api/workbench/tasks/n-1/export") {
+      return Response.json(
+        {
+          error: {
+            code: "TASK_EXPORT_NOT_READY",
+            message: "task has no exportable production run",
+            details: { node_id: "n-1" },
+          },
+        },
+        { status: 409 },
+      );
+    }
     if (path === "/api/tasks/web-1/pause" && init?.method === "POST") {
       return Response.json({ accepted: true });
     }
@@ -1022,7 +1034,7 @@ it("runs header bulk actions and exports the selected run", async () => {
     ).toBe(true),
   );
 
-  const exportButton = screen.getByRole("button", { name: "导出结果" });
+  const exportButton = screen.getByRole("button", { name: "导出本次运行" });
   expect(exportButton).toBeDisabled();
   fireEvent.click(within(await screen.findByLabelText("最近运行")).getByText(/web-1/));
   await waitFor(() => expect(exportButton).toBeEnabled());
@@ -1471,6 +1483,7 @@ it("creates intermediate groups for a nested task name", async () => {
   ).toBeInTheDocument();
 
   fireEvent.click(within(dialog).getByRole("button", { name: "创建任务" }));
+  fireEvent.click(await within(dialog).findByRole("button", { name: "仍然创建" }));
   await waitFor(() => {
     const taskCalls = fetchMock.mock.calls.filter(
       ([url]) => String(url) === "/api/workbench/tasks",
@@ -1490,8 +1503,56 @@ it("creates intermediate groups for a nested task name", async () => {
     expect.objectContaining({
       name: "fixture.example",
       parent_id: "g-created-2",
+      allow_duplicate: true,
     }),
   );
+});
+
+it("shows task rule version, stale markers and sample-only state", async () => {
+  const sampleRun = {
+    ...task,
+    task_id: "web-sample",
+    sample_url: "https://fixture.example/p1.html",
+    sample_baseline_task_id: null,
+  };
+  const customTree: WorkbenchTreePayload = {
+    nodes: [
+      nodes[0],
+      {
+        ...nodes[1],
+        active_rule_version: "2026.11.29-1",
+        needs_update: true,
+        result_stale: true,
+        latest_sample_run: sampleRun,
+      },
+    ],
+  };
+  stubFetch(false, recent, customTree);
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  expect(await screen.findByText("v2026.11.21-1")).toBeInTheDocument();
+  expect(screen.getByText("有更新")).toBeInTheDocument();
+  expect(screen.getByText("旧结果")).toBeInTheDocument();
+  expect(screen.getByText("仅有样本")).toBeInTheDocument();
+});
+
+it("shows a task export error without leaving the workbench", async () => {
+  const fetchMock = stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const treePanel = await screen.findByLabelText("任务目录");
+  fireEvent.click(
+    await within(treePanel).findByRole("button", {
+      name: "fixture.example 操作",
+    }),
+  );
+  fireEvent.click(await screen.findByRole("menuitem", { name: "导出任务结果" }));
+  expect(await screen.findByText(/导出任务结果失败/)).toBeInTheDocument();
+  expect(
+    fetchMock.mock.calls.some(
+      ([url]) => String(url) === "/api/workbench/tasks/n-1/export",
+    ),
+  ).toBe(true);
 });
 
 it("opens create actions from a tree node context menu", async () => {

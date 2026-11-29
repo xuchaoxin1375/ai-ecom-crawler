@@ -2,17 +2,19 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, CheckCircle2, ShieldCheck, X } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, Play, ShieldCheck, X } from "lucide-react";
 import {
   activateSiteRule,
   getBuild,
   getBuildMessages,
+  getRuleVersions,
   getSiteRule,
   getTask,
   getTaskItems,
   startWorkbenchTask,
   updateWorkbenchTask,
   type RuleChangeSummary,
+  type RuleVersionRecord,
   type WorkbenchNode,
 } from "../../lib/api";
 import {
@@ -78,6 +80,31 @@ function candidateChangeText(change: RuleChangeSummary | null | undefined): stri
   return fields.join("、");
 }
 
+function versionStatusLabel(status: RuleVersionRecord["status"]): string {
+  if (status === "active") return "站点生效";
+  if (status === "candidate") return "候选";
+  if (status === "superseded") return "已被替换";
+  if (status === "rejected") return "已放弃";
+  return "已停用";
+}
+
+function versionStatusTone(
+  status: RuleVersionRecord["status"],
+): "success" | "warning" | "danger" | "neutral" | "info" {
+  if (status === "active") return "success";
+  if (status === "candidate") return "info";
+  if (status === "superseded") return "warning";
+  if (status === "rejected") return "danger";
+  return "neutral";
+}
+
+function runIsActive(state: string | null | undefined): boolean {
+  return Boolean(
+    state &&
+    ["QUEUED", "RUNNING", "PAUSING", "PAUSED", "CANCEL_REQUESTED"].includes(state),
+  );
+}
+
 export function WorkbenchRuleDrawer({
   open,
   node,
@@ -101,6 +128,10 @@ export function WorkbenchRuleDrawer({
   const [sampleBusy, setSampleBusy] = useState(false);
   const [sampleError, setSampleError] = useState("");
   const [sampleNotice, setSampleNotice] = useState("");
+  const [pendingVersion, setPendingVersion] = useState<RuleVersionRecord | null>(null);
+  const [pendingVersionActivate, setPendingVersionActivate] = useState(false);
+  const [versionBusy, setVersionBusy] = useState(false);
+  const [versionOverride, setVersionOverride] = useState<string | null>(null);
 
   const definition = node?.definition ?? null;
   const siteKey = definition?.site_key ?? "";
@@ -110,6 +141,19 @@ export function WorkbenchRuleDrawer({
     enabled: open && Boolean(siteKey),
   });
   const rule = siteRuleQuery.data ?? null;
+  const ruleId = rule?.rule_id ?? definition?.rule_id ?? "";
+  const versionsQuery = useQuery({
+    queryKey: ["rule-versions", ruleId],
+    queryFn: ({ signal }) => getRuleVersions(ruleId, 50, signal),
+    enabled: open && Boolean(ruleId),
+  });
+  const versions = useMemo(
+    () =>
+      [...(versionsQuery.data?.items ?? [])].sort((left, right) =>
+        right.created_at.localeCompare(left.created_at),
+      ),
+    [versionsQuery.data?.items],
+  );
   const candidates = useMemo(
     () =>
       [...(rule?.candidates ?? [])].sort((left, right) =>
@@ -188,7 +232,7 @@ export function WorkbenchRuleDrawer({
   });
 
   const active = rule?.active ?? null;
-  const taskVersion = definition?.rule_version ?? null;
+  const taskVersion = versionOverride ?? definition?.rule_version ?? null;
   const targetVersion = candidate?.rule_version ?? active?.rule_version ?? null;
   const needsActivation = Boolean(
     candidate && candidate.rule_version !== active?.rule_version,
@@ -199,6 +243,10 @@ export function WorkbenchRuleDrawer({
   );
   const canApply =
     !readOnly && !busy && !activationBlocked && (needsActivation || needsTaskUpdate);
+  const currentRunActive = runIsActive(node?.current_run?.state);
+  const canStartRun = Boolean(
+    node && taskVersion && !currentRunActive && !readOnly && !versionBusy,
+  );
 
   const reasoning = (messagesQuery.data?.timeline ?? [])
     .filter((item) => item.kind === "reasoning" && item.text?.trim())
@@ -235,6 +283,7 @@ export function WorkbenchRuleDrawer({
           rule_id: rule?.rule_id ?? definition?.rule_id ?? undefined,
           rule_version: targetVersion,
         });
+        setVersionOverride(targetVersion);
       }
       await Promise.all([
         siteRuleQuery.refetch(),
@@ -257,6 +306,82 @@ export function WorkbenchRuleDrawer({
       if (activated) void siteRuleQuery.refetch();
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function applyVersion(version: RuleVersionRecord) {
+    if (!node) return;
+    setVersionBusy(true);
+    setError("");
+    setNotice("");
+    let activated = false;
+    try {
+      if (pendingVersionActivate) {
+        await activateSiteRule(siteKey, {
+          request_id: requestId("rule-version-activate"),
+          rule_id: ruleId || null,
+          rule_version: version.rule_version,
+          expected_active_version: active?.rule_version ?? null,
+          expected_active_sha256: active?.sha256 ?? null,
+          reason: "从规则版本列表激活并更新任务",
+        });
+        activated = true;
+        await siteRuleQuery.refetch();
+      }
+      await updateWorkbenchTask(node.node_id, {
+        rule_id: ruleId || undefined,
+        rule_version: version.rule_version,
+      });
+      setVersionOverride(version.rule_version);
+      await Promise.all([
+        siteRuleQuery.refetch(),
+        versionsQuery.refetch(),
+        queryClient.invalidateQueries({ queryKey: ["workbench-tree"] }),
+        queryClient.invalidateQueries({ queryKey: ["rules"] }),
+      ]);
+      setPendingVersion(null);
+      setNotice(
+        activated
+          ? `规则 ${version.rule_version} 已激活，任务已更新；下一次运行使用该版本。历史运行保留。`
+          : `任务已更新到 ${version.rule_version}；下一次运行使用该版本。历史运行保留。`,
+      );
+      onChanged();
+    } catch (exc) {
+      const message = exc instanceof Error ? exc.message : String(exc);
+      setError(
+        activated
+          ? `规则已激活，但任务未更新：${message}`
+          : `更新任务版本失败：${message}`,
+      );
+      if (activated) void siteRuleQuery.refetch();
+    } finally {
+      setVersionBusy(false);
+    }
+  }
+
+  async function startRunWithTaskRule() {
+    if (!node || !taskVersion) return;
+    setVersionBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const response = await startWorkbenchTask(node.node_id);
+      if (!response.task) {
+        throw new Error(response.build?.error || "运行未创建，请检查规则状态");
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["workbench-tree"] }),
+        queryClient.invalidateQueries({ queryKey: ["workbench-recent"] }),
+      ]);
+      setNotice(
+        `已创建运行 ${response.task.task_id}，使用任务版本 ${taskVersion}。旧运行和旧结果保留。`,
+      );
+      onChanged();
+    } catch (exc) {
+      const message = exc instanceof Error ? exc.message : String(exc);
+      setError(`新建运行失败：${message}`);
+    } finally {
+      setVersionBusy(false);
     }
   }
 
@@ -403,6 +528,188 @@ export function WorkbenchRuleDrawer({
                   站点规则已停用，新的采集运行会被阻止。
                 </p>
               ) : null}
+            </section>
+
+            <section
+              aria-label="规则版本"
+              className="mt-4 rounded-panel border border-line p-4"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-ink">规则版本</h2>
+                  <p className="mt-0.5 text-[11px] text-ink-3">
+                    共 {versions.length} 个版本；任务当前 {taskVersion ?? "未绑定"}。
+                  </p>
+                </div>
+                {!readOnly ? (
+                  <Button
+                    size="sm"
+                    onClick={() => void startRunWithTaskRule()}
+                    disabled={!canStartRun}
+                    title={
+                      currentRunActive
+                        ? "当前任务还有未结束的运行"
+                        : !taskVersion
+                          ? "任务未绑定规则"
+                          : "使用任务当前版本新建运行"
+                    }
+                  >
+                    <Play size={13} aria-hidden="true" />
+                    新建运行
+                    {taskVersion ? `（${taskVersion}）` : ""}
+                  </Button>
+                ) : null}
+              </div>
+
+              {versionsQuery.isLoading ? (
+                <p className="mt-2 text-xs text-ink-3">正在读取规则版本…</p>
+              ) : versionsQuery.isError ? (
+                <p className="mt-2 text-xs text-danger">
+                  规则版本暂时不可读；请打开构建详情或刷新后重试。
+                </p>
+              ) : versions.length === 0 ? (
+                <p className="mt-2 text-xs text-ink-3">
+                  还没有版本记录；完成一次接入或修复构建后会出现在这里。
+                </p>
+              ) : (
+                <div className="mt-3 divide-y divide-line">
+                  {versions.map((version) => {
+                    const isTaskVersion = version.rule_version === taskVersion;
+                    const isActive = version.rule_version === active?.rule_version;
+                    const canUse =
+                      !readOnly &&
+                      !versionBusy &&
+                      !isTaskVersion &&
+                      version.status !== "rejected" &&
+                      version.status !== "retired";
+                    return (
+                      <div key={version.rule_version} className="py-2.5 first:pt-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-xs text-ink">
+                            {version.rule_version}
+                          </span>
+                          <Badge tone={versionStatusTone(version.status)} dot={false}>
+                            {versionStatusLabel(version.status)}
+                          </Badge>
+                          {isTaskVersion ? (
+                            <Badge tone="info" dot={false}>
+                              当前任务
+                            </Badge>
+                          ) : null}
+                          {isActive ? (
+                            <Badge tone="success" dot={false}>
+                              站点生效
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <p className="mt-1 text-[11px] leading-5 text-ink-3">
+                          {version.created_at
+                            ? `创建 ${formatTime(version.created_at)}`
+                            : ""}
+                          {version.activated_at
+                            ? ` · 激活 ${formatTime(version.activated_at)}`
+                            : ""}
+                          {version.source_build_id
+                            ? ` · 构建 ${version.source_build_id}`
+                            : ""}
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                          {version.status === "candidate" && canUse ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setPendingVersion(version);
+                                setPendingVersionActivate(true);
+                              }}
+                            >
+                              激活并设为任务
+                            </Button>
+                          ) : null}
+                          {(version.status === "active" ||
+                            version.status === "superseded") &&
+                          canUse ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setPendingVersion(version);
+                                setPendingVersionActivate(false);
+                              }}
+                            >
+                              使用此版本
+                            </Button>
+                          ) : null}
+                          {version.source_build_id ? (
+                            <Link
+                              className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
+                              to={`/builds/${encodeURIComponent(
+                                version.source_build_id,
+                              )}`}
+                              onClick={onClose}
+                            >
+                              查看构建
+                              <ArrowUpRight size={12} aria-hidden="true" />
+                            </Link>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {pendingVersion ? (
+                <div
+                  role="alert"
+                  className="mt-3 rounded-control border border-warning/25 bg-warning-soft px-3 py-2 text-xs leading-5"
+                >
+                  <p className="font-semibold text-warning">
+                    {pendingVersionActivate ? "激活并更新任务？" : "更新任务版本？"}
+                  </p>
+                  <p className="mt-1 text-ink-2">
+                    将任务从 {taskVersion ?? "未绑定"} 更新到{" "}
+                    {pendingVersion.rule_version}。
+                    {pendingVersionActivate
+                      ? "站点生效指针也会切换；"
+                      : "站点生效指针不变；"}
+                    历史运行和结果不会改写。
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      onClick={() => void applyVersion(pendingVersion)}
+                      disabled={versionBusy}
+                    >
+                      {versionBusy ? "处理中…" : "确认"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setPendingVersion(null)}
+                      disabled={versionBusy}
+                    >
+                      取消
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+
+              <p className="mt-3 text-[11px] leading-5 text-ink-3">
+                历史运行不会改写。需要删除旧版本数据时，先新建运行，成功后在旧运行详情使用“清理数据…”。
+                {node?.current_run ? (
+                  <>
+                    {" "}
+                    <Link
+                      className="font-medium text-accent hover:underline"
+                      to={`/tasks/${encodeURIComponent(node.current_run.task_id)}`}
+                      onClick={onClose}
+                    >
+                      打开当前运行
+                    </Link>
+                  </>
+                ) : null}
+              </p>
             </section>
 
             <section className="mt-4 rounded-panel border border-line p-4">

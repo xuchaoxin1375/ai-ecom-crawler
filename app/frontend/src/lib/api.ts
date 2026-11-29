@@ -603,6 +603,10 @@ export interface WorkbenchNode {
   running_count?: number;
   definition?: WorkbenchDefinition | null;
   current_run?: WorkbenchRunBrief | null;
+  latest_sample_run?: WorkbenchRunBrief | null;
+  active_rule_version?: string | null;
+  needs_update?: boolean;
+  result_stale?: boolean;
   path?: string | null;
   site_readiness?: string | null;
   build?: WorkbenchNodeBuild | null;
@@ -975,6 +979,7 @@ export interface WorkbenchTaskCreateRequest {
   name?: string | null;
   input_url: string;
   parent_id?: string | null;
+  allow_duplicate?: boolean;
   rule_id: string;
   rule_version: string;
   task_type?: "product" | "discovery";
@@ -1378,6 +1383,11 @@ export interface RuleVersionRecord {
   notes: string | null;
   change_summary?: RuleChangeSummary | null;
   validation?: RuleValidation | null;
+}
+
+export interface RuleVersionListResponse {
+  total: number;
+  items: RuleVersionRecord[];
 }
 
 export interface SiteRuleCandidate {
@@ -2882,6 +2892,17 @@ export function getSiteRule(
   );
 }
 
+export function getRuleVersions(
+  ruleId: string,
+  limit = 50,
+  signal?: AbortSignal,
+): Promise<RuleVersionListResponse> {
+  return getJson<RuleVersionListResponse>(
+    `/api/rules/${encodeURIComponent(ruleId)}/versions?limit=${limit}`,
+    signal,
+  );
+}
+
 export function getRuleVersion(
   ruleId: string,
   ruleVersion: string,
@@ -3018,6 +3039,12 @@ export function taskEventsUrl(taskId: string, after?: number | null): string {
 
 export function taskExportUrl(taskId: string, partial = true): string {
   return `/api/tasks/${encodeURIComponent(taskId)}/export${
+    partial ? "?partial=true" : ""
+  }`;
+}
+
+export function workbenchTaskExportUrl(nodeId: string, partial = false): string {
+  return `/api/workbench/tasks/${encodeURIComponent(nodeId)}/export${
     partial ? "?partial=true" : ""
   }`;
 }

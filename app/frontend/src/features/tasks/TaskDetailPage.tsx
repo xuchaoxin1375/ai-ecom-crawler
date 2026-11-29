@@ -26,6 +26,7 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Trash2,
   X,
 } from "lucide-react";
@@ -1048,6 +1049,18 @@ export function TaskDetailPage() {
           </div>
 
           <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:shrink-0 lg:justify-end">
+            {task.workbench?.node_id ? (
+              <Button asChild variant="secondary">
+                <Link
+                  to={`/workbench?node=${encodeURIComponent(
+                    task.workbench.node_id,
+                  )}&rule=1`}
+                >
+                  <ShieldCheck size={14} aria-hidden="true" />
+                  规则版本
+                </Link>
+              </Button>
+            ) : null}
             {task.can_continue ? (
               <Button asChild variant="primary">
                 <Link to={`/workbench?continue=${encodeURIComponent(task.task_id)}`}>
@@ -1145,6 +1158,19 @@ export function TaskDetailPage() {
             {task.plan_id}@{task.plan_version}
           </code>
           。需要复跑后再判断新规则是否改善。
+          {task.workbench?.node_id ? (
+            <div className="mt-2">
+              <Button asChild size="sm" variant="secondary">
+                <Link
+                  to={`/workbench?node=${encodeURIComponent(
+                    task.workbench.node_id,
+                  )}&rule=1`}
+                >
+                  查看规则版本
+                </Link>
+              </Button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 

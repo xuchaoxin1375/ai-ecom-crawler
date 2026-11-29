@@ -236,6 +236,7 @@ class WorkbenchTaskCreateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
     input_url: str = Field(min_length=1, max_length=1000)
     parent_id: str | None = Field(default=None, max_length=40)
+    allow_duplicate: bool = False
     rule_id: str = Field(min_length=1, max_length=200)
     rule_version: str = Field(min_length=1, max_length=120)
     task_type: Literal["product", "discovery"] = "product"
@@ -1976,6 +1977,28 @@ def _workbench_host_key(value: str) -> str:
     return normalize_domain(value).removeprefix("www.")
 
 
+def _is_sample_task(task: Task | None) -> bool:
+    return bool(task and task.input.get("sample_url"))
+
+
+def _workbench_site_rule_for_definition(
+    site_rules: list[SiteRule], definition: WorkbenchTaskDef | None
+) -> SiteRule | None:
+    if definition is None:
+        return None
+    exact = next(
+        (rule for rule in site_rules if rule.site_key == definition.site_key),
+        None,
+    )
+    if exact is not None:
+        return exact
+    domain = _workbench_host_key(definition.input_url or definition.domain)
+    for rule in site_rules:
+        if _workbench_host_key(rule.site_key.split("--", 1)[0]) == domain:
+            return rule
+    return None
+
+
 def _workbench_definition_payload(definition: WorkbenchTaskDef | None) -> dict[str, Any] | None:
     if definition is None:
         return None
@@ -2342,18 +2365,24 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
         if builds:
             build_by_node[node_id] = builds[0]
     runs = sorted(store.list_workbench_task_runs(), key=lambda item: item.created_at)
-    current_by_node: dict[str, Task] = {}
+    production_by_node: dict[str, Task] = {}
+    sample_by_node: dict[str, Task] = {}
     for run in runs:
         task = store.get_task(run.task_id)
-        if task is not None:
-            current_by_node[run.node_id] = task
+        if task is None:
+            continue
+        if _is_sample_task(task):
+            sample_by_node[run.node_id] = task
+        else:
+            production_by_node[run.node_id] = task
+    site_rules = store.list_site_rules()
 
     task_counts = {node.node_id: 0 for node in nodes if node.node_type == "group"}
     running_counts = {node.node_id: 0 for node in nodes if node.node_type == "group"}
     for node in nodes:
         if node.node_type != "task":
             continue
-        task = current_by_node.get(node.node_id)
+        task = production_by_node.get(node.node_id)
         parent_id = node.parent_id
         seen: set[str] = set()
         while parent_id and parent_id not in seen:
@@ -2393,8 +2422,30 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
                 if build is not None
                 else None
             )
+            definition = definitions.get(node.node_id)
+            production = production_by_node.get(node.node_id)
+            sample = sample_by_node.get(node.node_id)
+            site_rule = _workbench_site_rule_for_definition(site_rules, definition)
+            active_rule_version = (
+                site_rule.rule_version if site_rule is not None else None
+            )
+            payload["active_rule_version"] = active_rule_version
+            payload["needs_update"] = bool(
+                active_rule_version
+                and definition is not None
+                and definition.rule_version
+                and definition.rule_version != active_rule_version
+            )
+            payload["result_stale"] = bool(
+                active_rule_version
+                and production is not None
+                and production.plan_version != active_rule_version
+            )
             payload["current_run"] = _workbench_task_brief(
-                store, current_by_node.get(node.node_id), root,
+                store, production, root,
+            )
+            payload["latest_sample_run"] = _workbench_task_brief(
+                store, sample, root,
             )
             payload["path"] = _workbench_path(node, nodes_by_id)
         items.append(payload)
@@ -4200,7 +4251,10 @@ def create_app(
         return (
             mode == "formal" and task is not None
             and task.state in {"FINISHED", "CANCELLED"}
-            and task.input.get("collection_mode") == "sample"
+            and (
+                task.input.get("collection_mode") == "sample"
+                or _is_sample_task(task)
+            )
         )
 
     def build_summary(build_id: str | None) -> dict[str, Any] | None:
@@ -5403,9 +5457,12 @@ def create_app(
         )
         return page
 
-    @app.get("/api/tasks/{task_id}/export")
-    def export_task(task_id: str, partial: bool = False) -> Response:
-        task = require_task(task_id)
+    def _task_export_response(
+        task: Task,
+        partial: bool,
+        extra: dict[str, Any] | None = None,
+    ) -> Response:
+        task_id = task.task_id
         if task.output.get("recovery_export_pending"):
             raise _error("EXPORT_NOT_READY", "正在恢复已采数据，恢复完成后可导出", 409)
         if task.state not in {"FINISHED", "CANCELLED"} and not partial:
@@ -5423,27 +5480,26 @@ def create_app(
                 f"结果有效性为 {validity}：{summary['result_validity_reason']}；"
                 "此包仅用于历史对照，不代表站点当前生效规则下的结果。"
             )
+        export_payload: dict[str, Any] = {
+            "exported_at": utc_now(),
+            "task_id": task.task_id,
+            "site_key": task.site_key,
+            "rule_id": task.plan_id,
+            "rule_version": task.plan_version,
+            "rule_sha256": task.rule_sha256,
+            "result_validity": validity,
+            "result_validity_reason": summary["result_validity_reason"],
+            "warning": warning,
+        }
+        if extra:
+            export_payload.update(extra)
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             for name, path in task_export_files(task_id):
                 archive.write(path, arcname=name)
                 written += 1
             archive.writestr(
                 "export.json",
-                json.dumps(
-                    {
-                        "exported_at": utc_now(),
-                        "task_id": task.task_id,
-                        "site_key": task.site_key,
-                        "rule_id": task.plan_id,
-                        "rule_version": task.plan_version,
-                        "rule_sha256": task.rule_sha256,
-                        "result_validity": validity,
-                        "result_validity_reason": summary["result_validity_reason"],
-                        "warning": warning,
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                ),
+                json.dumps(export_payload, ensure_ascii=False, indent=2),
             )
         if written == 0:
             raise _error("NOT_FOUND", "no exportable files", 404)
@@ -5453,6 +5509,10 @@ def create_app(
             media_type="application/zip",
             headers=headers,
         )
+
+    @app.get("/api/tasks/{task_id}/export")
+    def export_task(task_id: str, partial: bool = False) -> Response:
+        return _task_export_response(require_task(task_id), partial)
 
     @app.post(
         "/api/tasks/{task_id}/feedback",
@@ -6975,19 +7035,44 @@ def create_app(
             if parent.node_type != "group":
                 raise _error("INVALID_PARENT", "parent must be a workbench group", 409)
         site_key = parsed.site_key or parsed.domain
-        existing = next(
-            (
-                item
-                for item in store.list_workbench_task_defs()
-                if item.site_key == site_key
-            ),
-            None,
-        )
-        if existing is not None:
+        host_key = _workbench_host_key(parsed.domain or payload.input_url)
+        normalized_market = normalize_market(payload.market) or ""
+        existing_definitions = [
+            item
+            for item in store.list_workbench_task_defs()
+            if _workbench_host_key(item.input_url or item.domain) == host_key
+            and (
+                not normalized_market
+                or not normalize_market(item.market)
+                or normalize_market(item.market) == normalized_market
+            )
+        ]
+        if existing_definitions and not payload.allow_duplicate:
+            nodes_by_id = {
+                node.node_id: node for node in store.list_workbench_nodes()
+            }
+            existing = [
+                {
+                    "node_id": item.node_id,
+                    "name": (
+                        nodes_by_id[item.node_id].name
+                        if item.node_id in nodes_by_id
+                        else item.domain or item.site_key
+                    ),
+                    "site_key": item.site_key,
+                    "market": item.market,
+                    "rule_id": item.rule_id,
+                    "rule_version": item.rule_version,
+                    "created_at": item.created_at,
+                }
+                for item in existing_definitions
+            ]
             raise _error(
                 "WORKBENCH_TASK_EXISTS",
-                f"task definition already exists for {site_key}",
+                "same site and market already has a workbench task; "
+                "confirm to create another one",
                 409,
+                {"existing": existing, "allow_duplicate": True},
             )
         siblings = [
             node
@@ -8069,6 +8154,7 @@ def create_app(
                 node_id=node_id,
                 request_id=request_id,
                 request_json=request_json,
+                link_batch=not sample_url,
             )
         except (ValueError, RequestConflictError, BatchTransitionError) as exc:
             raise _error("CONFLICT", str(exc), 409) from exc
@@ -8077,6 +8163,116 @@ def create_app(
             "task": _summary(store, created_task, root),
             "node_id": node_id,
         }
+
+    def _workbench_task_export_run(
+        node_id: str,
+        run_id: str | None,
+        partial: bool,
+    ) -> tuple[Task, str]:
+        definition = store.get_workbench_task_def(node_id)
+        if definition is None:
+            raise _error("NOT_FOUND", f"unknown workbench task: {node_id}", 404)
+        mapped = {
+            run.task_id
+            for run in store.list_workbench_task_runs()
+            if run.node_id == node_id
+        }
+
+        def usable(task: Task, *, allow_active: bool = False) -> bool:
+            if _is_sample_task(task):
+                return False
+            return task.state in {"FINISHED", "CANCELLED"} or allow_active
+
+        if run_id:
+            task = store.get_task(run_id)
+            if task is None or run_id not in mapped:
+                raise _error(
+                    "NOT_FOUND",
+                    f"run {run_id} does not belong to task {node_id}",
+                    404,
+                )
+            if _is_sample_task(task):
+                raise _error(
+                    "SAMPLE_RUN_NOT_EXPORTABLE",
+                    "样本运行不能作为任务结果导出",
+                    409,
+                )
+            if not usable(task, allow_active=partial):
+                raise _error(
+                    "EXPORT_NOT_READY",
+                    "run is not terminal; use partial=true",
+                    409,
+                )
+            return task, "explicit_run"
+
+        if definition.batch_id:
+            site = store.get_batch_site(definition.batch_id, definition.site_key)
+            if (
+                site is not None
+                and site.delivery_task_id
+                and site.delivery_task_id in mapped
+            ):
+                delivery = store.get_task(site.delivery_task_id)
+                if delivery is not None and usable(delivery, allow_active=partial):
+                    return delivery, "delivery"
+
+        production = [
+            task
+            for task_id in mapped
+            for task in [store.get_task(task_id)]
+            if task is not None and usable(task)
+        ]
+        if production:
+            latest = max(
+                production,
+                key=lambda task: (task.started_at or task.created_at or "", task.task_id),
+            )
+            return latest, "latest_production"
+
+        if partial:
+            active = [
+                task
+                for task_id in mapped
+                for task in [store.get_task(task_id)]
+                if task is not None and usable(task, allow_active=True)
+            ]
+            if active:
+                latest = max(
+                    active,
+                    key=lambda task: (
+                        task.started_at or task.created_at or "",
+                        task.task_id,
+                    ),
+                )
+                return latest, "partial"
+
+        raise _error(
+            "TASK_EXPORT_NOT_READY",
+            "task has no exportable production run",
+            409,
+            {"node_id": node_id},
+        )
+
+    @app.get("/api/workbench/tasks/{node_id}/export")
+    def export_workbench_task(
+        node_id: str,
+        run_id: str | None = None,
+        partial: bool = False,
+    ) -> Response:
+        task, selection = _workbench_task_export_run(node_id, run_id, partial)
+        node = store.get_workbench_node(node_id)
+        definition = store.get_workbench_task_def(node_id)
+        return _task_export_response(
+            task,
+            partial,
+            {
+                "node_id": node_id,
+                "task_name": node.name if node is not None else None,
+                "selection": selection,
+                "requested_run_id": run_id,
+                "batch_id": definition.batch_id if definition is not None else None,
+            },
+        )
 
     @app.get("/api/workbench/recent")
     def list_workbench_recent(

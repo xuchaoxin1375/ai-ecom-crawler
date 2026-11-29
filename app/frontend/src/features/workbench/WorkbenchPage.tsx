@@ -68,6 +68,7 @@ import {
   startSiteBuild,
   startWorkbenchTask,
   taskExportUrl,
+  workbenchTaskExportUrl,
   updateWorkbenchTask,
   type BatchDraftRequest,
   type TaskItem,
@@ -384,6 +385,8 @@ export function WorkbenchPage() {
   const [searchParams] = useSearchParams();
   const continueTaskId = searchParams.get("continue");
   const requestedTaskId = searchParams.get("task");
+  const requestedNodeId = searchParams.get("node");
+  const openRuleParameter = searchParams.get("rule") === "1";
   const { toast, showToast, dismissToast } = useToast();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -533,6 +536,24 @@ export function WorkbenchPage() {
   const pendingTotal = pendingTargets?.total_pending ?? 0;
   const pendingQueryError = pendingQuery.isError ? errorText(pendingQuery.error) : "";
   const nodes = useMemo(() => treeQuery.data?.nodes ?? [], [treeQuery.data]);
+  const requestedNodeHandled = useRef(false);
+
+  useEffect(() => {
+    if (requestedNodeHandled.current || !requestedNodeId || !nodes.length) {
+      return;
+    }
+    const node = nodes.find(
+      (item) => item.node_id === requestedNodeId && item.node_type === "task",
+    );
+    if (!node) return;
+    requestedNodeHandled.current = true;
+    // Deep links from run detail use ?node=&rule=1; the tree must load first.
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setSelectedNodeId(node.node_id);
+    if (node.current_run) setSelectedTaskId(node.current_run.task_id);
+    if (openRuleParameter) setRuleDrawerNode(node);
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [nodes, openRuleParameter, requestedNodeId]);
   const defaultGroupId = useMemo(
     () =>
       nodes.find((node) => node.node_type === "group" && node.name === "Default")
@@ -1628,6 +1649,33 @@ export function WorkbenchPage() {
     window.location.href = taskExportUrl(exportTaskId);
   }
 
+  async function exportWorkbenchTaskResult(nodeId: string) {
+    try {
+      const response = await fetch(workbenchTaskExportUrl(nodeId));
+      if (!response.ok) {
+        const payload = await response.json().catch(() => null);
+        const message = payload?.error?.message ?? `服务器返回 ${response.status}`;
+        showToast("error", `导出任务结果失败：${message}`);
+        return;
+      }
+      const blob = await response.blob();
+      const disposition = response.headers.get("Content-Disposition") ?? "";
+      const match = /filename="?([^";]+)"?/i.exec(disposition);
+      const filename = match?.[1] || "task-export.zip";
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      showToast("success", "任务结果已开始下载。");
+    } catch (error) {
+      showToast("error", `导出任务结果失败：${errorText(error)}`);
+    }
+  }
+
   async function runNode(node: WorkbenchNode) {
     if (readOnly) {
       showToast("error", "只读预览不能开始采集。");
@@ -1904,7 +1952,7 @@ export function WorkbenchPage() {
             ]),
         {
           key: "export",
-          label: "导出结果",
+          label: "导出本次运行",
           icon: <Download size={14} />,
           onSelect: () => {
             window.location.href = taskExportUrl(item.task_id);
@@ -2624,7 +2672,10 @@ export function WorkbenchPage() {
           )}
           <button
             type="button"
-            className="flex min-w-0 flex-1 items-center gap-1.5 py-1.5 text-left"
+            className={cn(
+              "flex min-w-0 flex-1 gap-1.5 py-1.5 text-left",
+              isGroup ? "items-center" : "items-start",
+            )}
             onClick={() => selectNode(node)}
             onDoubleClick={() => openNodeDetail(node)}
             title={`${paths.get(node.node_id) ?? node.name} · ${
@@ -2640,13 +2691,17 @@ export function WorkbenchPage() {
             ) : (
               <FileText
                 size={14}
-                className={selected ? "text-accent" : "text-ink-3"}
+                className={cn(
+                  "shrink-0",
+                  !isGroup && "mt-0.5",
+                  selected ? "text-accent" : "text-ink-3",
+                )}
                 aria-hidden="true"
               />
             )}
-            <span className="truncate font-medium">{node.name}</span>
             {isGroup ? (
               <>
+                <span className="truncate font-medium">{node.name}</span>
                 <span className="ml-auto shrink-0 text-[11px] text-ink-3">
                   {node.running_count ? `${node.running_count} 跑 · ` : ""}
                   {node.task_count ?? 0}
@@ -2665,23 +2720,70 @@ export function WorkbenchPage() {
                   <Plus size={11} aria-hidden="true" />
                 </button>
               </>
-            ) : needsOnboarding ? (
-              <span className="ml-auto shrink-0 text-[11px] text-ink-3">
-                {buildActive ? "构建中" : buildCandidate ? "待激活" : "待接入"}
-              </span>
-            ) : runState ? (
-              <span
-                className={cn(
-                  "ml-auto h-1.5 w-1.5 shrink-0 rounded-full",
-                  stateDotClass(runState, run?.outcome),
-                )}
-                role="img"
-                aria-label={taskStatusLabel(runState, run?.outcome)}
-                title={taskStatusLabel(runState, run?.outcome)}
-              />
             ) : (
-              <span className="ml-auto shrink-0 text-[11px] text-ink-3">
-                未开始采集
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-medium">{node.name}</span>
+                  {needsOnboarding ? (
+                    <span className="ml-auto shrink-0 text-[11px] text-ink-3">
+                      {buildActive ? "构建中" : buildCandidate ? "待激活" : "待接入"}
+                    </span>
+                  ) : runState ? (
+                    <span
+                      className={cn(
+                        "ml-auto h-1.5 w-1.5 shrink-0 rounded-full",
+                        stateDotClass(runState, run?.outcome),
+                      )}
+                      role="img"
+                      aria-label={taskStatusLabel(runState, run?.outcome)}
+                      title={taskStatusLabel(runState, run?.outcome)}
+                    />
+                  ) : node.latest_sample_run ? (
+                    <span
+                      className="ml-auto shrink-0 text-[11px] text-ink-3"
+                      title={`最近样本 ${node.latest_sample_run.task_id}`}
+                    >
+                      仅有样本
+                    </span>
+                  ) : (
+                    <span className="ml-auto shrink-0 text-[11px] text-ink-3">
+                      未开始采集
+                    </span>
+                  )}
+                </span>
+                {definition?.rule_version || node.needs_update || node.result_stale ? (
+                  <span className="flex min-w-0 flex-wrap items-center gap-1 text-[9px] leading-3 text-ink-3">
+                    {definition?.rule_version ? (
+                      <span
+                        className="shrink-0 rounded bg-surface-sunken px-1 py-0.5 font-mono"
+                        aria-label={`规则版本 ${definition.rule_id}@${definition.rule_version}`}
+                        title={`任务规则 ${definition.rule_id}@${definition.rule_version}${
+                          node.active_rule_version
+                            ? `；站点生效 ${node.active_rule_version}`
+                            : ""
+                        }`}
+                      >
+                        v{definition.rule_version}
+                      </span>
+                    ) : null}
+                    {node.needs_update ? (
+                      <span
+                        className="shrink-0 font-medium text-warning"
+                        title="站点已有新规则版本；任务仍使用当前绑定版本"
+                      >
+                        有更新
+                      </span>
+                    ) : null}
+                    {node.result_stale ? (
+                      <span
+                        className="shrink-0 font-medium text-danger"
+                        title="最近生产结果基于旧规则，仅供对照"
+                      >
+                        旧结果
+                      </span>
+                    ) : null}
+                  </span>
+                ) : null}
               </span>
             )}
           </button>
@@ -3139,13 +3241,13 @@ export function WorkbenchPage() {
                     className="h-7 gap-1 px-2 text-[11px]"
                     onClick={exportSelectedResult}
                     disabled={!exportTaskId}
-                    aria-label="导出结果"
+                    aria-label="导出本次运行"
                     title={
                       exportTaskId ? "导出所选运行的当前结果" : "先选择一个运行后再导出"
                     }
                   >
                     <Download size={12} aria-hidden="true" />
-                    <span className="hidden lg:inline">导出结果</span>
+                    <span className="hidden lg:inline">导出本次运行</span>
                   </Button>
                 </div>
               </div>
@@ -3848,6 +3950,18 @@ export function WorkbenchPage() {
                             ? `${selectedDefinition.rule_id} · ${selectedDefinition.rule_version}`
                             : "—",
                         ],
+                        ["站点版本", selectedNode?.active_rule_version ?? "—"],
+                        [
+                          "版本状态",
+                          selectedNode?.needs_update
+                            ? "有更新"
+                            : selectedNode?.result_stale
+                              ? "结果基于旧规则"
+                              : selectedDefinition?.rule_version
+                                ? "当前"
+                                : "—",
+                        ],
+                        ["最近样本", selectedNode?.latest_sample_run?.task_id ?? "—"],
                         [
                           "市场 / 品类",
                           selectedDefinition
@@ -3889,14 +4003,26 @@ export function WorkbenchPage() {
                     {selectedTaskUrl || selectedNode?.node_type === "task" ? (
                       <div className="mt-3 flex flex-wrap gap-2">
                         {selectedNode?.node_type === "task" ? (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => setRuleDrawerNode(selectedNode)}
-                          >
-                            <ShieldCheck size={14} aria-hidden="true" />
-                            规则与修复
-                          </Button>
+                          <>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                void exportWorkbenchTaskResult(selectedNode.node_id);
+                              }}
+                            >
+                              <Download size={14} aria-hidden="true" />
+                              导出任务结果
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => setRuleDrawerNode(selectedNode)}
+                            >
+                              <ShieldCheck size={14} aria-hidden="true" />
+                              规则与修复
+                            </Button>
+                          </>
                         ) : null}
                         {selectedTaskUrl ? (
                           <Link
@@ -3924,6 +4050,23 @@ export function WorkbenchPage() {
                 aria-label="文件与导出"
                 className="min-h-0 flex-1 overflow-y-auto px-2.5 py-2"
               >
+                {selectedNode?.node_type === "task" ? (
+                  <div className="mb-2 flex flex-col gap-1 text-xs text-ink-2">
+                    <button
+                      type="button"
+                      className="inline-flex w-fit items-center gap-1.5 font-medium text-accent hover:underline"
+                      onClick={() => {
+                        void exportWorkbenchTaskResult(selectedNode.node_id);
+                      }}
+                    >
+                      <Download size={13} aria-hidden="true" />
+                      下载任务结果（当前交付／最近生产）
+                    </button>
+                    <p className="text-[11px] leading-5 text-ink-3">
+                      任务导出自动选择当前交付运行；没有交付时使用最近一次终态生产运行。
+                    </p>
+                  </div>
+                ) : null}
                 {selectedTaskId ? (
                   <div className="flex flex-col gap-2 text-xs text-ink-2">
                     <a
@@ -4225,7 +4368,7 @@ export function WorkbenchPage() {
                         },
                         {
                           key: "export",
-                          label: "导出结果",
+                          label: "导出本次运行",
                           icon: <Download size={14} />,
                           onSelect: () => {
                             window.location.href = taskExportUrl(run.task_id);
@@ -4234,6 +4377,14 @@ export function WorkbenchPage() {
                       );
                     }
                     const third: WorkbenchMenuItem[] = [
+                      {
+                        key: "task-export",
+                        label: "导出任务结果",
+                        icon: <Download size={14} />,
+                        onSelect: () => {
+                          void exportWorkbenchTaskResult(node.node_id);
+                        },
+                      },
                       {
                         key: "task-rule",
                         label: "规则与修复…",

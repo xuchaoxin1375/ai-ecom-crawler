@@ -3539,6 +3539,7 @@ class TaskStore:
         node_id: str,
         request_id: str,
         request_json: str,
+        link_batch: bool = True,
     ) -> tuple[Task, bool]:
         """Insert a task run and its workbench definition mapping atomically."""
         with self._connect() as connection:
@@ -3569,7 +3570,7 @@ class TaskStore:
                     "VALUES (?, ?, ?)",
                     (node_id, task.task_id, utc_now()),
                 )
-                if task.batch_id and task.site_key:
+                if link_batch and task.batch_id and task.site_key:
                     site = connection.execute(
                         "SELECT 1 FROM batch_sites WHERE batch_id = ? AND site_key = ?",
                         (task.batch_id, task.site_key),

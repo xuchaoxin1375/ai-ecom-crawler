@@ -34,6 +34,19 @@ function optionalNumberText(value: unknown): string {
   return typeof value === "number" ? String(value) : "";
 }
 
+function dialogHostKey(value: string): string {
+  const text = value.trim();
+  if (!text) return "";
+  try {
+    const url = new URL(
+      /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`,
+    );
+    return url.hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
 function nodePaths(nodes: WorkbenchNode[]): Map<string, string> {
   const byId = new Map(nodes.map((node) => [node.node_id, node]));
   const paths = new Map<string, string>();
@@ -140,6 +153,7 @@ export function WorkbenchTaskDialog({
   const [proxy, setProxy] = useState(definition?.proxy ?? "");
   const [note, setNote] = useState(definition?.note ?? "");
   const [localError, setLocalError] = useState("");
+  const [showDuplicateWarning, setShowDuplicateWarning] = useState(false);
 
   const paths = useMemo(() => nodePaths(nodes), [nodes]);
   const trimmedName = name.trim();
@@ -173,6 +187,24 @@ export function WorkbenchTaskDialog({
     validRules.find((rule) => `${rule.rule_id}@${rule.rule_version}` === ruleKey) ??
     validRules[0];
 
+  const duplicateCandidates = useMemo(() => {
+    if (editing) return [];
+    const host = dialogHostKey(inputUrl);
+    if (!host) return [];
+    const marketKey = market.trim().toUpperCase();
+    return nodes
+      .filter((node) => {
+        if (node.node_type !== "task" || !node.definition) return false;
+        const candidate = node.definition;
+        if (dialogHostKey(candidate.input_url || candidate.domain) !== host) {
+          return false;
+        }
+        const candidateMarket = (candidate.market ?? "").trim().toUpperCase();
+        return !marketKey || !candidateMarket || candidateMarket === marketKey;
+      })
+      .slice(0, 5);
+  }, [editing, inputUrl, market, nodes]);
+
   function changeCollectionMode(next: "sample" | "formal") {
     setCollectionMode(next);
     if (limitsTouched) return;
@@ -195,7 +227,7 @@ export function WorkbenchTaskDialog({
     setLocalError("");
   }
 
-  function submit() {
+  function submit(forceDuplicate = false) {
     const url = inputUrl.trim();
     if (!editing && !url) {
       setLocalError("站点 URL 不能为空");
@@ -298,6 +330,12 @@ export function WorkbenchTaskDialog({
     const parsedUrl = new URL(
       /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `https://${url}`,
     );
+    if (!forceDuplicate && duplicateCandidates.length > 0) {
+      setShowDuplicateWarning(true);
+      setLocalError("");
+      return;
+    }
+    setShowDuplicateWarning(false);
     onSubmit(
       {
         ...update,
@@ -307,6 +345,7 @@ export function WorkbenchTaskDialog({
         name: name.trim() || null,
         input_url: parsedUrl.toString(),
         parent_id: parentId || null,
+        allow_duplicate: forceDuplicate || undefined,
       },
       { nested: nestedPathEnabled },
     );
@@ -371,6 +410,42 @@ export function WorkbenchTaskDialog({
                 compact
               />
             ) : null}
+            {showDuplicateWarning && duplicateCandidates.length > 0 ? (
+              <div
+                role="alert"
+                className="rounded-panel border border-warning/25 bg-warning-soft px-4 py-3"
+              >
+                <p className="text-sm font-semibold text-warning">同一站点已有任务</p>
+                <p className="mt-1 text-xs leading-5 text-ink-2">
+                  仍然创建会得到独立任务；两个任务各自保存规则版本、限额和运行历史，互不覆盖。
+                </p>
+                <ul className="mt-2 space-y-1 text-xs leading-5 text-ink-2">
+                  {duplicateCandidates.map((candidate) => (
+                    <li key={candidate.node_id}>
+                      <span className="font-medium">{candidate.name}</span>
+                      {" · "}
+                      {candidate.definition?.rule_version
+                        ? `v${candidate.definition.rule_version}`
+                        : "待接入"}
+                      {" · "}
+                      {candidate.definition?.market || "未设市场"}
+                    </li>
+                  ))}
+                </ul>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button size="sm" onClick={() => submit(true)}>
+                    仍然创建
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => setShowDuplicateWarning(false)}
+                  >
+                    取消
+                  </Button>
+                </div>
+              </div>
+            ) : null}
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
                 <label
@@ -387,6 +462,7 @@ export function WorkbenchTaskDialog({
                   onChange={(event) => {
                     setInputUrl(event.target.value);
                     setLocalError("");
+                    setShowDuplicateWarning(false);
                   }}
                 />
                 {editing ? (
@@ -571,7 +647,10 @@ export function WorkbenchTaskDialog({
                   id="workbench-task-market"
                   value={market}
                   maxLength={20}
-                  onChange={(event) => setMarket(event.target.value)}
+                  onChange={(event) => {
+                    setMarket(event.target.value);
+                    setShowDuplicateWarning(false);
+                  }}
                 />
               </div>
               <div>
@@ -768,7 +847,7 @@ export function WorkbenchTaskDialog({
             </Dialog.Close>
             <Button
               variant="primary"
-              onClick={submit}
+              onClick={() => submit()}
               disabled={busy || validRules.length === 0}
             >
               {busy
