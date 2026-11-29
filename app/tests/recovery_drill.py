@@ -257,6 +257,7 @@ class Server:
         log: Path,
         *,
         no_worker: bool = False,
+        read_only: bool = False,
     ) -> None:
         self.root = root
         self.port = port
@@ -265,6 +266,7 @@ class Server:
         self.rules = rules
         self.log = log
         self.no_worker = no_worker
+        self.read_only = read_only
         self.proc: subprocess.Popen[bytes] | None = None
 
     @property
@@ -293,6 +295,8 @@ class Server:
         ]
         if self.no_worker:
             cmd.append("--no-worker")
+        if self.read_only:
+            cmd.append("--read-only")
         self.proc = subprocess.Popen(
             cmd,
             env=child_env(scratch),
