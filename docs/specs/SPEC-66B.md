@@ -2,7 +2,7 @@
 title: 任务详情路由与运行历史
 spec_id: SPEC-66B
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 updated: 2026-11-29
 design_doc: ../66-任务运行与规则版本模型设计.md
@@ -63,12 +63,12 @@ design_doc: ../66-任务运行与规则版本模型设计.md
 
 | 任务 | 负责人 | 允许修改 | 只读／禁止 | 依赖 | 完成判据 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| T-01 任务详情读模型 | OpenCode | `app/src/ecom_crawler/web/app.py`、`app/frontend/src/lib/api.ts`、`app/tests/test_workbench.py` | 运行状态机、规则账本、导出格式 | — | API 返回配置、版本、运行、样本、交付和可启动状态 | `api -k Workbench` | 测试 | IMPLEMENTED |
-| T-02 任务详情页与路由 | OpenCode | `app/frontend/src/app/router.tsx`、`app/frontend/src/features/workbench/WorkbenchTaskDetailPage.tsx`、测试 | 运行详情页主体、工作台树行为 | T-01 | 独立路由、配置、历史和样本展示 | 前端测试 | 测试和截图 | IMPLEMENTED |
-| T-03 双击与入口 | OpenCode | `app/frontend/src/features/workbench/WorkbenchPage.tsx`、相关测试 | 运行行双击、目录双击 | T-02 | 双击任务进入详情；未开始也能进入 | 前端测试 | 测试 | IMPLEMENTED |
-| T-04 动作与只读 | OpenCode | 任务详情页、`app/frontend/src/lib/api.ts` | 运行控制、清理、编辑表单 | T-02 | 开始、规则、导出、最新运行可用；只读禁用写操作 | 前端测试 | 测试 | IMPLEMENTED |
-| T-05 文档同步 | OpenCode | `docs/15-交接.md`、`docs/49-任务树与最近任务工作台设计.md`、`docs/66-任务运行与规则版本模型设计.md`、`docs/specs/README.md`、本 spec | 其他设计页、历史验收 | T-01～T-04 | 口径一致，链接和导出通过 | 文档检查 | 命令输出 | IMPLEMENTED |
-| T-06 8765 走查 | OpenCode | 仅证据目录 | 真实账本写操作、真实站点采集 | T-01～T-05 | 8765 打开任务详情、运行历史和样本块；不执行真实开始 | 浏览器走查 | `workbench/spec-66b-task-detail-20261129/` | IMPLEMENTED |
+| T-01 任务详情读模型 | OpenCode | `app/src/ecom_crawler/web/app.py`、`app/frontend/src/lib/api.ts`、`app/tests/test_workbench.py` | 运行状态机、规则账本、导出格式 | — | API 返回配置、版本、运行、样本、交付和可启动状态 | `api -k Workbench` | 测试 | VERIFIED |
+| T-02 任务详情页与路由 | OpenCode | `app/frontend/src/app/router.tsx`、`app/frontend/src/features/workbench/WorkbenchTaskDetailPage.tsx`、测试 | 运行详情页主体、工作台树行为 | T-01 | 独立路由、配置、历史和样本展示 | 前端测试 | 测试和截图 | VERIFIED |
+| T-03 双击与入口 | OpenCode | `app/frontend/src/features/workbench/WorkbenchPage.tsx`、相关测试 | 运行行双击、目录双击 | T-02 | 双击任务进入详情；未开始也能进入 | 前端测试 | 测试 | VERIFIED |
+| T-04 动作与只读 | OpenCode | 任务详情页、`app/frontend/src/lib/api.ts` | 运行控制、清理、编辑表单 | T-02 | 开始、规则、导出、最新运行可用；只读禁用写操作 | 前端测试 | 测试 | VERIFIED |
+| T-05 文档同步 | OpenCode | `docs/15-交接.md`、`docs/49-任务树与最近任务工作台设计.md`、`docs/66-任务运行与规则版本模型设计.md`、`docs/specs/README.md`、本 spec | 其他设计页、历史验收 | T-01～T-04 | 口径一致，链接和导出通过 | 文档检查 | 命令输出 | VERIFIED |
+| T-06 8765 走查 | OpenCode | 仅证据目录 | 真实账本写操作、真实站点采集 | T-01～T-05 | 8765 打开任务详情、运行历史和样本块；不执行真实开始 | 浏览器走查 | `workbench/spec-66b-task-detail-20261129/` | VERIFIED |
 
 ## 验证计划
 
@@ -111,9 +111,10 @@ design_doc: ../66-任务运行与规则版本模型设计.md
 
 ## 验收记录
 
-待项目方在 8765 验收。验收重点是任务详情路由、生产/样本分离、运行历史和动作入口。
+2026-11-29 项目方验收通过：任务详情路由、生产运行与样本分列、版本/旧规则标记、双击任务进入详情和运行行进入运行详情符合预期。验收基于 71 项 Workbench API、746 项后端全量、325 项前端测试和 8765 走查；未执行开始采集或导出，未改写真实账本。
 
 ## 变更记录
 
 - 2026-11-29：创建并进入实现；任务详情使用独立路由 `/workbench/tasks/{node_id}`，启动预览和旧版本确认留到后续切片。
 - 2026-11-29：实现和自动验证完成；8765 已走查任务详情、双击入口和运行行分流，未执行开始或导出。
+- 2026-11-29：项目方验收通过；spec 状态改为 `verified`。
