@@ -65,7 +65,7 @@ design_doc: ../63-任务与构建重试入口设计.md
 | AC | 正确结果依据 | 实现位置 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | AC-01 | `09` 状态契约；取消终态 | `builds.py` `_watch`／`_finalize`／`_start_repair` | T-01／T-02 回归 | `workbench/p0-1-build-cancel-race-20261129/README.md` | PASS |
-| AC-02 | `34` 验证与激活边界 | `_complete_validated_build` | T-02 回归 | 未运行；现有 batch cancel 用例不等同用户取消 | NOT_RUN |
+| AC-02 | `34` 验证与激活边界 | `_complete_validated_build` | T-02 回归 | `test_cancel_during_validation_keeps_cancelled_state`；未安装规则、未创建任务 | PASS |
 | AC-03 | `41` 站点状态语义；`_release_site` | `builds.py` `_release_site` | T-02 回归 | 同证据；站点 readiness／rule 指针断言 | PASS |
 | AC-04 | `34` 反馈状态 | `_release_feedback` | T-02 回归 | 未运行；本用例没有关联反馈 | NOT_RUN |
 | AC-05 | 回归测试必须可证伪 | `app/tests/test_builds.py` | 修复前失败、修复后通过 | 修复前 `RUNNING != CANCELLED`，修复后连续 3 次通过 | PASS |
@@ -82,11 +82,11 @@ design_doc: ../63-任务与构建重试入口设计.md
 
 - 复现：`test_cancel_after_repair_continue_keeps_cancelled_state` 在修复前失败，store 中记录为 `RUNNING`，API 因会话 `CANCELLED` 掩盖了记录。
 - 修复：`_start_repair` 入口和 `continue_after_finish` 返回后都在 `_install_lock` 下检查终态；取消后丢弃修复轮并返回 `False`。
-- 回归：定向用例连续 3 次通过；`build` 分组 149 项通过；`ruff check app` 通过。
+- 回归：取消与修复轮交错的定向用例连续 3 次通过；`test_cancel_during_validation_keeps_cancelled_state` 覆盖验证中取消且不安装规则、不创建任务；`build` 分组 150 项通过；`ruff check app` 通过。
 - 证据：仓库外 `workbench/p0-1-build-cancel-race-20261129/README.md`。
-- 缺口：AC-02（用户取消发生在 `VALIDATING`）和 AC-04（关联反馈）尚未单独覆盖；真实 8765 和真实模型不在本切片范围。
+- 缺口：AC-04（关联反馈回到 `TRIAGED`）尚未单独覆盖；真实 8765 和真实模型不在本切片范围。
 
 ## 变更记录
 
 - 2026-11-29：创建，基于 P0-1 交接任务和 `builds.py` 取消／修复／验证路径复核；状态 `draft`，待项目方确认 AC 和修改边界后转 `approved`，再认领。
-- 2026-11-29：复现取消窗口并修复；定向回归、`build` 分组和 `ruff` 通过；状态转 `implemented`，AC-02／AC-04 仍待补。
+- 2026-11-29：复现取消窗口并修复；定向回归、验证中取消回归、`build` 分组和 `ruff` 通过；状态转 `implemented`，AC-04 仍待补。

@@ -3204,6 +3204,48 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertIsNone(site_after.rule_version)
         self.assertIn("取消", site_after.note or "")
 
+    def test_cancel_during_validation_keeps_cancelled_state(self) -> None:
+        validation_started = threading.Event()
+        release_validation = threading.Event()
+
+        def validator(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            validation_started.set()
+            if not release_validation.wait(10):
+                raise TimeoutError("validation fixture was not released")
+            return {
+                "counts": {"valid_products": 2, "failed_products": 0},
+                "outcome": "COMPLETED",
+                "stop_reason": "NATURAL_END",
+                "currencies": {"EUR": 2},
+                "product_samples": [],
+            }
+
+        adapter = FakeBuildAdapter(self.root)
+        manager = self._manager(adapter, validator=validator)
+        site = self.store.get_batch_site("b-1", "example.fr")
+        self.assertIsNotNone(site)
+        record = manager.start(self.batch, site)
+        with self._client(manager) as client:
+            self.assertTrue(validation_started.wait(10), "validation did not start")
+            canceled = client.post(
+                f"/api/builds/{record.build_id}/cancel", headers=CLIENT_HEADERS
+            )
+            self.assertEqual(canceled.status_code, 202, canceled.text)
+            self.assertEqual(canceled.json()["build"]["state"], "CANCELLED")
+            release_validation.set()
+            result = self._wait_ready(client, record.build_id)
+        stored = self.store.get_build(record.build_id)
+        self.assertIsNotNone(stored)
+        self.assertEqual(stored.state, "CANCELLED", stored)
+        self.assertEqual(stored.outcome, "cancelled", stored)
+        self.assertEqual(result["state"], "CANCELLED", result)
+        self.assertEqual(list(self.rules.glob("*.yaml")), [])
+        self.assertEqual(self.store.list_batch_tasks("b-1"), [])
+        site_after = self.store.get_batch_site("b-1", "example.fr")
+        self.assertIsNotNone(site_after)
+        self.assertEqual(site_after.readiness, "needs_onboarding")
+        self.assertIn("取消", site_after.note or "")
+
     def test_currency_mismatch_fails_without_installing_rule(self) -> None:
         adapter = FakeBuildAdapter(self.root)
         manager = self._manager(adapter, currencies={"CNY": 2})
