@@ -9,13 +9,14 @@ import sqlite3
 import tempfile
 import unittest
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
 from fastapi.testclient import TestClient
 
 from ecom_crawler.runtime.identity import frontend_info
-from ecom_crawler.runtime.models import Task, WorkItem
+from ecom_crawler.runtime.models import SiteRule, Task, WorkItem
 from ecom_crawler.runtime.store import TaskStore
 from ecom_crawler.web.access import (
     SETTING_DEV_NO_AUTH,
@@ -25,6 +26,7 @@ from ecom_crawler.web.access import (
 from ecom_crawler.web.app import (
     FRONTEND_DIST_DIR,
     Limits,
+    _result_validity,
     _sqlite_bytes,
     create_app,
 )
@@ -351,6 +353,8 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(task["counts"]["valid_products"], 1)
         self.assertEqual(task["coverage"]["status"], "KNOWN")
         self.assertEqual(len(task["quality_exceptions"]), 1)
+        self.assertEqual(task["result_validity"], "UNKNOWN")
+        self.assertFalse(task["result_exportable"])
 
         self.assertEqual(self.client.get("/api/tasks?state=FINISHED").json()["total"], 1)
         self.assertEqual(self.client.get("/api/tasks?state=RUNNING").json()["total"], 0)
@@ -360,6 +364,53 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(detail.status_code, 200)
         self.assertEqual(detail.json()["plan_id"], "fixture-web")
         self.assertEqual(self.client.get("/api/tasks/missing").status_code, 404)
+
+    def test_result_validity_read_model(self) -> None:
+        active = SiteRule(
+            site_key="fixture-web",
+            rule_id="fixture-web",
+            rule_version="1.0.0",
+            sha256="a" * 64,
+            path="rules/fixture.yaml",
+        )
+        base = make_task("validity-1")
+        current = replace(base, rule_sha256="a" * 64)
+        self.assertEqual(_result_validity(current, active)[0], "CURRENT")
+        self.assertEqual(
+            _result_validity(replace(current, rule_sha256="b" * 64), active)[0],
+            "STALE_RULE",
+        )
+        self.assertEqual(
+            _result_validity(replace(current, outcome="PARTIAL"), active)[0],
+            "PARTIAL",
+        )
+        self.assertEqual(
+            _result_validity(
+                replace(current, state="CANCELLED", outcome="CANCELLED"), active
+            )[0],
+            "CANCELLED",
+        )
+        self.assertEqual(
+            _result_validity(replace(current, outcome="FAILED"), active)[0],
+            "FAILED",
+        )
+        self.assertEqual(
+            _result_validity(
+                replace(current, results_cleared_at="2026-11-29T00:00:00Z"), active
+            )[0],
+            "PURGED",
+        )
+        self.assertEqual(
+            _result_validity(
+                replace(current, state="RUNNING", outcome=None), active
+            )[0],
+            "PENDING",
+        )
+        self.assertEqual(
+            _result_validity(replace(current, rule_sha256=None), active)[0],
+            "UNKNOWN",
+        )
+        self.assertEqual(_result_validity(current, None)[0], "UNKNOWN")
 
     def test_live_task_counts_use_canonical_keys(self) -> None:
         self.store.create_task(make_task("task-running", state="RUNNING"))
@@ -608,11 +659,20 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(response.headers["content-type"], "application/zip")
         with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
             names = set(archive.namelist())
+            export_manifest = json.loads(archive.read("export.json"))
         self.assertEqual(
             names,
-            {"products.csv", "task-result.json", "records.jsonl", "diagnostics/excluded.jsonl"},
+            {
+                "products.csv",
+                "task-result.json",
+                "records.jsonl",
+                "diagnostics/excluded.jsonl",
+                "export.json",
+            },
         )
         self.assertNotIn("secret.txt", names)
+        self.assertEqual(export_manifest["result_validity"], "UNKNOWN")
+        self.assertIn("历史对照", export_manifest["warning"])
 
     def test_export_requires_finished_task(self) -> None:
         self.store.create_task(make_task("running-1", state="RUNNING"))

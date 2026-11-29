@@ -1190,6 +1190,7 @@ class BatchApiTests(unittest.TestCase):
         self.assertIn("delivery_source", header)
         self.assertIn("rule_version", header)
         self.assertIn("finished_at", header)
+        self.assertIn("result_validity", header)
 
     def test_export_manifest_and_site_files(self) -> None:
         batch = self._create()["batch"]
@@ -1294,6 +1295,8 @@ class BatchApiTests(unittest.TestCase):
             item for item in manifest["sites"] if item["site_key"] == "familidoo.fr"
         )
         self.assertEqual(ready["export_status"], "complete")
+        self.assertEqual(ready["result_validity"], "CURRENT")
+        self.assertTrue(ready["result_exportable"])
         self.assertEqual(ready["counts"]["valid_products"], 1)
         self.assertEqual(ready["delivery_source"], "current")
         stored = self.store.get_task(task_id)
@@ -1302,6 +1305,67 @@ class BatchApiTests(unittest.TestCase):
         self.assertEqual(manifest["batch"]["counts"]["failed"], 0)
         self.assertEqual(manifest["batch"]["valid_products"], 1)
         self.assertEqual(self.client.get(f"/api/batches/{batch_id}").json()["counts"]["failed"], 1)
+
+        self.store.update_task(
+            task_id,
+            state="FINISHED",
+            outcome="COMPLETED",
+            stop_reason="NATURAL_END",
+            rule_sha256="0" * 64,
+        )
+        for suffix in ("", "?partial=true"):
+            stale = self.client.get(f"/api/batches/{batch_id}/export{suffix}")
+            self.assertEqual(stale.status_code, 200)
+            with zipfile.ZipFile(io.BytesIO(stale.content)) as archive:
+                stale_names = set(archive.namelist())
+                stale_row = next(
+                    item
+                    for item in json.loads(archive.read("batch.json"))["sites"]
+                    if item["site_key"] == "familidoo.fr"
+                )
+            self.assertEqual(stale_row["result_validity"], "STALE_RULE")
+            self.assertEqual(stale_row["export_status"], "stale_rule")
+            self.assertFalse(stale_row["result_exportable"])
+            self.assertEqual(stale_row["files"], [])
+            self.assertNotIn("sites/familidoo.fr/products.csv", stale_names)
+
+        site_rule = self.store.get_site_rule("familidoo.fr")
+        self.assertIsNotNone(site_rule)
+        assert site_rule is not None
+        self.store.update_task(
+            task_id,
+            state="FINISHED",
+            outcome="PARTIAL",
+            rule_sha256=site_rule.sha256,
+        )
+        default_partial = self.client.get(f"/api/batches/{batch_id}/export")
+        self.assertEqual(default_partial.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(default_partial.content)) as archive:
+            default_row = next(
+                item
+                for item in json.loads(archive.read("batch.json"))["sites"]
+                if item["site_key"] == "familidoo.fr"
+            )
+            default_names = set(archive.namelist())
+        self.assertEqual(default_row["result_validity"], "PARTIAL")
+        self.assertEqual(default_row["export_status"], "partial")
+        self.assertFalse(default_row["result_exportable"])
+        self.assertNotIn("sites/familidoo.fr/products.csv", default_names)
+
+        explicit_partial = self.client.get(
+            f"/api/batches/{batch_id}/export?partial=true"
+        )
+        self.assertEqual(explicit_partial.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(explicit_partial.content)) as archive:
+            partial_row = next(
+                item
+                for item in json.loads(archive.read("batch.json"))["sites"]
+                if item["site_key"] == "familidoo.fr"
+            )
+            partial_names = set(archive.namelist())
+        self.assertEqual(partial_row["result_validity"], "PARTIAL")
+        self.assertTrue(partial_row["result_exportable"])
+        self.assertIn("sites/familidoo.fr/products.csv", partial_names)
 
     def test_unknown_batch_returns_404(self) -> None:
         self.assertEqual(self.client.get("/api/batches/missing").status_code, 404)

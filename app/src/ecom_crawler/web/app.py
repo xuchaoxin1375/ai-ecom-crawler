@@ -1755,6 +1755,36 @@ def _utc_datetime(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
+def _result_validity(task: Task, site_rule: SiteRule | None) -> tuple[str, str]:
+    """Return the read-model validity and a short human-readable reason."""
+    if task.results_cleared_at:
+        return "PURGED", "结果文件已清理"
+    if task.state == "CANCELLED" or task.outcome == "CANCELLED":
+        return "CANCELLED", "运行已取消，仅保留部分结果"
+    if task.state != "FINISHED":
+        return "PENDING", "运行尚未结束"
+    if task.outcome == "FAILED":
+        return "FAILED", "运行失败或没有可交付结果"
+    if task.outcome == "PARTIAL":
+        return "PARTIAL", "运行部分完成，默认不进入当前导出"
+    if task.outcome != "COMPLETED":
+        return "UNKNOWN", f"无法识别的运行结论：{task.outcome or '空'}"
+    if site_rule is None:
+        return "UNKNOWN", "站点没有生效规则指针，无法判断结果是否仍有效"
+    if not task.plan_version:
+        return "UNKNOWN", "运行缺少规则版本，无法判断结果是否仍有效"
+    if not task.rule_sha256 or not site_rule.sha256:
+        return "UNKNOWN", "运行或站点规则缺少哈希，无法判断结果是否仍有效"
+    if task.rule_sha256 != site_rule.sha256:
+        return "STALE_RULE", f"站点已使用新规则 {site_rule.rule_version}"
+    if task.plan_version != site_rule.rule_version:
+        return (
+            "STALE_RULE",
+            f"运行规则版本 {task.plan_version} 与站点生效版本 {site_rule.rule_version} 不一致",
+        )
+    return "CURRENT", "运行规则与站点生效版本一致"
+
+
 def _summary(
     store: TaskStore,
     task: Task,
@@ -1801,6 +1831,7 @@ def _summary(
         }
     counts = _counts(store, task, result)
     continuation = _workbench_run_can_continue(store, task, result)
+    result_validity, result_validity_reason = _result_validity(task, site_rule)
     return {
         "task_id": task.task_id,
         "task_type": task.task_type,
@@ -1834,6 +1865,9 @@ def _summary(
             "active_sha256": active_sha256,
             "stale": stale,
         },
+        "result_validity": result_validity,
+        "result_validity_reason": result_validity_reason,
+        "result_exportable": result_validity == "CURRENT",
         "feedback": feedback_payload,
         "cleanup": {
             "details_cleared_at": task.details_cleared_at,
@@ -5381,10 +5415,36 @@ def create_app(
             raise _error("NOT_FOUND", f"no output directory for task: {task_id}", 404)
         buffer = io.BytesIO()
         written = 0
+        summary = _summary(store, task, root)
+        validity = summary["result_validity"]
+        warning = None
+        if validity != "CURRENT":
+            warning = (
+                f"结果有效性为 {validity}：{summary['result_validity_reason']}；"
+                "此包仅用于历史对照，不代表站点当前生效规则下的结果。"
+            )
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             for name, path in task_export_files(task_id):
                 archive.write(path, arcname=name)
                 written += 1
+            archive.writestr(
+                "export.json",
+                json.dumps(
+                    {
+                        "exported_at": utc_now(),
+                        "task_id": task.task_id,
+                        "site_key": task.site_key,
+                        "rule_id": task.plan_id,
+                        "rule_version": task.plan_version,
+                        "rule_sha256": task.rule_sha256,
+                        "result_validity": validity,
+                        "result_validity_reason": summary["result_validity_reason"],
+                        "warning": warning,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+            )
         if written == 0:
             raise _error("NOT_FOUND", "no exportable files", 404)
         headers = {"Content-Disposition": f'attachment; filename="{_safe_filename(task)}"'}
@@ -9303,8 +9363,18 @@ def create_app(
                 current = tasks.get(site.task_id or "")
                 task = delivery_task(site, tasks)
                 summary = summaries[task.task_id] if task else None
+                validity = summary["result_validity"] if summary else None
+                include_files = bool(
+                    task
+                    and exportable_delivery(task)
+                    and validity
+                    and (
+                        validity == "CURRENT"
+                        or (partial and validity in {"PARTIAL", "CANCELLED"})
+                    )
+                )
                 files: list[str] = []
-                if task and exportable_delivery(task):
+                if include_files and task:
                     safe_site = re.sub(r"[^A-Za-z0-9_.-]+", "-", site.site_key)
                     for name, path in task_export_files(task.task_id):
                         archive.write(path, arcname=f"sites/{safe_site}/{name}")
@@ -9332,6 +9402,12 @@ def create_app(
                     export_status = "partial"
                 else:
                     export_status = "failed"
+                if (
+                    summary is not None
+                    and not include_files
+                    and validity in {"STALE_RULE", "PURGED", "UNKNOWN"}
+                ):
+                    export_status = validity.lower()
                 delivery_source = None
                 if task is not None:
                     delivery_source = (
@@ -9359,6 +9435,11 @@ def create_app(
                         "task_state": summary["state"] if summary else None,
                         "outcome": summary["outcome"] if summary else None,
                         "stop_reason": summary["stop_reason"] if summary else None,
+                        "result_validity": validity,
+                        "result_validity_reason": (
+                            summary["result_validity_reason"] if summary else None
+                        ),
+                        "result_exportable": bool(files),
                         "export_status": export_status,
                         "files": files,
                         "counts": summary["counts"] if summary and export_status != "running" else None,
@@ -9398,6 +9479,7 @@ def create_app(
                     "finished_at",
                     "task_state",
                     "outcome",
+                    "result_validity",
                     "export_status",
                     "valid_products",
                     "failed_products",
@@ -9418,6 +9500,7 @@ def create_app(
                         item["finished_at"] or "",
                         item["task_state"] or "",
                         item["outcome"] or "",
+                        item["result_validity"] or "",
                         item["export_status"],
                         counts.get("valid_products", 0),
                         counts.get("failed_products", 0),

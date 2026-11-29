@@ -373,6 +373,17 @@ export interface TaskSummary {
     active_sha256: string | null;
     stale: boolean | null;
   } | null;
+  result_validity?:
+    | "PENDING"
+    | "CURRENT"
+    | "STALE_RULE"
+    | "PARTIAL"
+    | "CANCELLED"
+    | "FAILED"
+    | "PURGED"
+    | "UNKNOWN";
+  result_validity_reason?: string;
+  result_exportable?: boolean;
   feedback?: {
     open: number;
     latest_id: string | null;
