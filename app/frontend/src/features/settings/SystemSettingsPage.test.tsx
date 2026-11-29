@@ -98,6 +98,7 @@ function stubFetch(
   let previewThumbnailsEnabled = true;
   let previewRealtimeLimit = 5;
   let previewRealtimeBatchSize = 50;
+  let previewSourceLinkMode: "window" | "tab" = "window";
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];
     if (path === "/api/system" && (!init?.method || init.method === "GET")) {
@@ -109,15 +110,18 @@ function stubFetch(
           thumbnails_enabled: boolean;
           realtime_limit: number;
           realtime_batch_size: number;
+          source_link_mode: "window" | "tab";
         };
         previewThumbnailsEnabled = body.thumbnails_enabled;
         previewRealtimeLimit = body.realtime_limit;
         previewRealtimeBatchSize = body.realtime_batch_size;
+        previewSourceLinkMode = body.source_link_mode ?? "window";
       }
       return Response.json({
         thumbnails_enabled: previewThumbnailsEnabled,
         realtime_limit: previewRealtimeLimit,
         realtime_batch_size: previewRealtimeBatchSize,
+        source_link_mode: previewSourceLinkMode,
       });
     }
     if (path === "/api/system/collection-slots" && init?.method === "PUT") {
@@ -604,7 +608,31 @@ describe("system settings", () => {
       thumbnails_enabled: false,
       realtime_limit: 5,
       realtime_batch_size: 50,
+      source_link_mode: "window",
     });
+  });
+
+  it("saves the default source link behaviour", async () => {
+    const fetchMock = stubFetch(systemInfo());
+    renderPage("/settings", "/settings", <SystemSettingsPage />);
+
+    const select = await screen.findByLabelText("来源页与图片默认行为");
+    expect(select).toHaveValue("window");
+    fireEvent.change(select, { target: { value: "tab" } });
+
+    await waitFor(() =>
+      expect(screen.getByText(/已设置为普通点击打开新标签页/)).toBeVisible(),
+    );
+    const put = fetchMock.mock.calls.find(
+      ([url, init]) => url === "/api/system/preview-settings" && init?.method === "PUT",
+    );
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({
+      thumbnails_enabled: true,
+      realtime_limit: 5,
+      realtime_batch_size: 50,
+      source_link_mode: "tab",
+    });
+    expect(select).toHaveValue("tab");
   });
 
   it("saves a preset initial preview limit", async () => {
@@ -623,6 +651,7 @@ describe("system settings", () => {
       thumbnails_enabled: true,
       realtime_limit: 10,
       realtime_batch_size: 50,
+      source_link_mode: "window",
     });
   });
 
@@ -644,6 +673,7 @@ describe("system settings", () => {
       thumbnails_enabled: true,
       realtime_limit: 5,
       realtime_batch_size: 100,
+      source_link_mode: "window",
     });
   });
 
@@ -667,6 +697,7 @@ describe("system settings", () => {
       thumbnails_enabled: true,
       realtime_limit: 137,
       realtime_batch_size: 50,
+      source_link_mode: "window",
     });
   });
 
@@ -690,6 +721,7 @@ describe("system settings", () => {
       thumbnails_enabled: true,
       realtime_limit: 5,
       realtime_batch_size: 80,
+      source_link_mode: "window",
     });
   });
 

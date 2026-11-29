@@ -11,6 +11,7 @@ import { DescriptionModeToggle } from "./DescriptionModeToggle";
 import { ProductThumb } from "./ProductThumb";
 import { AttributePreviewDialog } from "./AttributePreviewDialog";
 import { ProductPreviewDialog } from "./ProductPreviewDialog";
+import { PagePreviewLink, ImagePreviewButton } from "../preview/PagePreviewProvider";
 import { PreviewSettingsButton } from "./PreviewSettingsButton";
 import { useDescriptionMode } from "./descriptionMode";
 import { htmlToText, previewImage } from "./site";
@@ -221,12 +222,12 @@ export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
                       >
                         {column === "primary_image_url" && imageUrl(row[column]) ? (
                           <div className="flex flex-col items-start gap-1">
-                            <button
-                              type="button"
+                            <ImagePreviewButton
+                              imageUrl={imageUrl(row[column])}
                               className="group relative block h-9 w-9 overflow-hidden rounded-control border border-line bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
                               title={`查看大图：${String(row.name || "商品")}`}
                               aria-label={`查看大图：${String(row.name || "商品")}`}
-                              onClick={() => {
+                              onOpenInternal={() => {
                                 const preview = previewItems[index];
                                 if (preview) openPreview(preview, "image");
                               }}
@@ -237,32 +238,32 @@ export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
                                 taskId={taskId}
                                 className="h-full w-full transition-transform duration-150 group-hover:scale-105"
                               />
-                            </button>
+                            </ImagePreviewButton>
                             {showImageLink ? (
-                              <button
-                                type="button"
+                              <ImagePreviewButton
+                                imageUrl={imageUrl(row[column])}
                                 className="text-[10px] font-medium leading-4 text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                                title={`查看大图：${String(row.name || "商品")}`}
                                 aria-label={`预览图片：${String(row.name || "商品")}`}
-                                onClick={() => {
+                                onOpenInternal={() => {
                                   const preview = previewItems[index];
                                   if (preview) openPreview(preview, "image");
                                 }}
                               >
                                 图片
-                              </button>
+                              </ImagePreviewButton>
                             ) : null}
                           </div>
                         ) : column === "primary_image_url" ? (
                           <span className="text-ink-3">—</span>
                         ) : column === "source_url" && imageUrl(row[column]) ? (
-                          <a
+                          <PagePreviewLink
                             href={imageUrl(row[column])}
-                            target="_blank"
-                            rel="noreferrer"
+                            taskId={taskId}
                             className="text-accent hover:underline"
                           >
                             来源页
-                          </a>
+                          </PagePreviewLink>
                         ) : column === "description_html" ? (
                           descriptionText ? (
                             <button
@@ -367,6 +368,7 @@ export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
         attributes={attributePreview?.attributes ?? ""}
         productName={attributePreview?.name}
         sourceUrl={attributePreview?.sourceUrl}
+        taskId={taskId}
         returnFocusTo={attributeTriggerRef}
         onOpenChange={(open) => {
           if (!open) setAttributePreview(null);

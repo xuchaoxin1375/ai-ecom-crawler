@@ -54,15 +54,15 @@ describe("PreviewSettingsButton", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     renderWithQuery(<PreviewSettingsButton />);
-    fireEvent.click(screen.getByRole("button", { name: "预览设置：图片与列表" }));
+    fireEvent.click(screen.getByRole("button", { name: "预览设置：图片、网页与列表" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("预览设置")).toBeInTheDocument();
-    const mode = await within(dialog).findByLabelText("取图方式");
+    const mode = await within(dialog).findByLabelText("加载方式");
     fireEvent.change(mode, { target: { value: "specified" } });
-    fireEvent.change(within(dialog).getByLabelText("系统图片代理"), {
+    fireEvent.change(within(dialog).getByLabelText("系统预览代理"), {
       target: { value: "http://127.0.0.1:7890" },
     });
-    fireEvent.click(within(dialog).getByRole("button", { name: "保存图片代理" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存预览代理" }));
 
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
@@ -102,7 +102,7 @@ describe("PreviewSettingsButton", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     renderWithQuery(<PreviewSettingsButton />);
-    fireEvent.click(screen.getByRole("button", { name: "预览设置：图片与列表" }));
+    fireEvent.click(screen.getByRole("button", { name: "预览设置：图片、网页与列表" }));
     const dialog = await screen.findByRole("dialog");
     const toggle = await within(dialog).findByRole("switch", {
       name: "在列表中加载商品缩略图",
@@ -118,6 +118,7 @@ describe("PreviewSettingsButton", () => {
       thumbnails_enabled: false,
       realtime_limit: 5,
       realtime_batch_size: 50,
+      source_link_mode: "window",
     });
   });
 });

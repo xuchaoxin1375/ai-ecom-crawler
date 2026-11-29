@@ -26,6 +26,7 @@ import {
 import { getHealth, getSystemInfo } from "../lib/api";
 import { cn } from "../lib/cn";
 import { PreviewSettingsProvider } from "../lib/previewSettings";
+import { PagePreviewProvider } from "../features/preview/PagePreviewProvider";
 
 const SIDEBAR_KEY = "ecom.sidebar.pinned";
 const SIDEBAR_EXPANDED = 248;
@@ -784,7 +785,9 @@ export function AppShell() {
           )}
         >
           <PreviewSettingsProvider>
-            <Outlet />
+            <PagePreviewProvider>
+              <Outlet />
+            </PagePreviewProvider>
           </PreviewSettingsProvider>
         </div>
       </main>

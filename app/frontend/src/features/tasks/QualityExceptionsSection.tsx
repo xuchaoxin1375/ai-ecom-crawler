@@ -1,12 +1,15 @@
 import type { QualityException } from "../../lib/api";
 import { qualityRows } from "../sites/site";
+import { PagePreviewLink } from "../preview/PagePreviewProvider";
 
 interface QualityExceptionsSectionProps {
   exceptions: QualityException[];
+  taskId?: string | null;
 }
 
 export function QualityExceptionsSection({
   exceptions,
+  taskId,
 }: QualityExceptionsSectionProps) {
   return (
     <section className="rounded-panel border border-line bg-surface">
@@ -26,14 +29,13 @@ export function QualityExceptionsSection({
                     <dt className="text-ink-3">{label}</dt>
                     <dd className="min-w-0 break-words text-ink-2">
                       {label === "来源" && value.startsWith("http") ? (
-                        <a
+                        <PagePreviewLink
                           className="text-accent hover:underline"
                           href={value}
-                          target="_blank"
-                          rel="noreferrer"
+                          taskId={taskId}
                         >
                           {value}
-                        </a>
+                        </PagePreviewLink>
                       ) : (
                         value
                       )}

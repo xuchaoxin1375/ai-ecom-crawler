@@ -53,12 +53,14 @@ design_doc: ../67-原网页预览与加载策略设计.md
 
 ### 配置与文案
 
-- 设置页把「图片加载代理」改为「预览加载代理（图片与原网页）」，说明内嵌实时页面不走该设置；接口、设置键和 JSON 形状不变。
+- 设置页把「图片加载代理」改为「预览加载代理（图片与原网页）」，说明内嵌实时页面不走该设置；同一「列表与预览」卡片新增「来源页默认行为」（`source_link_mode`：窗口预览或新标签页，默认窗口）。接口、设置键和 JSON 形状保持兼容，只追加字段。
+- 来源链接悬停约 220ms 显示“内部窗口预览／新标签页打开”菜单；普通点击按 `source_link_mode` 执行，修饰键点击和右键保持原生新标签页。
 - 文档同步更新图片代理设计的“只处理图片”边界，并新增本设计、ADR 和 spec 的索引。
 
 ## 已确认与假设
 
 - 窗口形态采用可拖动浮动窗口，不使用居中 Dialog 或右侧抽屉。
+- 来源链接悬停菜单与默认行为由服务端 `source_link_mode` 控制，默认窗口；菜单始终提供另一种打开方式。
 - 覆盖全部来源类外链，不只商品来源页。
 - 默认自动探测并切换，存档优先，实时抓取可手动选择。
 - 页面源码抓取复用图片代理设置，不新增第二套代理配置。
@@ -79,7 +81,7 @@ design_doc: ../67-原网页预览与加载策略设计.md
 
 | AC | 级别 | 场景与可观察结果 |
 | --- | --- | --- |
-| AC-01 | MUST | 入口清单中的来源页链接普通点击打开同一个浮动窗口；修饰键点击、右键和复制链接仍按浏览器新标签页工作；关闭后焦点回到触发点或主区域；同一时间只有一个窗口。 |
+| AC-01 | MUST | 入口清单中的来源页链接悬停显示“内部窗口预览／新标签页打开”菜单并标记默认项；普通点击按 `source_link_mode` 执行（默认窗口），菜单可选择另一种；修饰键点击、右键和复制链接保持原生；`source_link_mode` 在系统设置和页内预览设置可保存并即时生效；关闭窗口后焦点回到触发点或主区域；同一时间只有一个窗口。 |
 | AC-02 | MUST | 有抓取时存档时优先显示存档并标注时间／写入任务；可切实时再切回存档；无存档时不显示存档入口。 |
 | AC-03 | MUST | 实时抓取按站点响应自动选择：X-Frame-Options／CSP 拒绝时直接源码渲染并显示原因；允许内嵌且探测直连时显示 iframe；探测经过代理时默认源码渲染并说明出口一致性。 |
 | AC-04 | MUST | iframe 12 秒未加载或报错时自动切源码渲染；手动切换、重新抓取和“在新标签页打开”可用；错误状态保留可读原因和重试。 |
@@ -88,6 +90,7 @@ design_doc: ../67-原网页预览与加载策略设计.md
 | AC-07 | MUST | 私网、非 HTTP(S)、带账号密码和超长 URL 返回 400；非 HTML 返回 415；超限返回 413；重定向到私网被拒；不转发 Cookie／Authorization／Referer。 |
 | AC-08 | MUST | 窗口可拖动、可缩放，窄屏全屏；Esc 只在窗口内关闭；1280／390 无页面级横向溢出、控制台 0 错误；打开 Dialog 时窗口不抢焦点。 |
 | AC-09 | MUST | 后端 `api` 分组、ruff、OpenAPI 快照、前端 lint／typecheck／test／format／build 和文档检查通过；8765 加载新构建并走查真实站点、存档、禁用内嵌和代理场景。 |
+| AC-10 | MUST | 工作台实时数据和 CSV 的缩略图／「图片」入口悬停显示“弹窗内预览／新标签页打开原图”，默认项复用 `source_link_mode`；窗口默认时普通点击打开商品大图，新标签页默认时普通点击打开原图；Ctrl／Cmd 点击始终打开原图；实时数据商品列显示完整图片 URL 和复制按钮，没有图片显示 `—`。 |
 
 ## 任务与边界
 
@@ -95,8 +98,8 @@ design_doc: ../67-原网页预览与加载策略设计.md
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | T-01 设计确认 | OpenCode | `docs/67`、`docs/adr/0035`、本 spec | 生产代码 | — | 窗口形态、覆盖范围、策略和代理口径获确认 | 文档审阅 | 本页 | VERIFIED |
 | T-02 后端抓取与清洗 | OpenCode | `app/src/ecom_crawler/page_preview.py`、`net_guard.py`、`image_proxy.py`、`web/app.py`、`app/tests/test_page_preview.py`、`test_image_proxy.py`、`app/tests/run.py`、`app/schemas/openapi.json` | 采集器、构建器、账本、存档写入 | T-01 | AC-05～AC-07 的后端部分通过 | `api` 分组、ruff、OpenAPI | `workbench/page-preview-20261129/` | IMPLEMENTED |
-| T-03 预览窗口核心 | OpenCode | `app/frontend/src/features/preview/**`、`app/frontend/src/lib/pagePreview.tsx`、`app/frontend/src/lib/api.ts`、`api.test.ts`、`app/frontend/src/app/AppShell.tsx` | 现有页面组件 | T-02 | 窗口、策略、拖动／缩放和错误状态可用 | 前端 test／lint／typecheck／build | 同上 | IMPLEMENTED |
-| T-04 入口替换 | OpenCode | 入口清单中的页面组件及其测试 | 后端、其它页面 | T-03 | AC-01～AC-04 的入口部分通过 | 前端 test／8765 | 同上 | IMPLEMENTED |
+| T-03 预览窗口核心 | OpenCode | `app/frontend/src/features/preview/**`、`app/frontend/src/lib/previewSettings.tsx`、`app/frontend/src/lib/api.ts`、`api.test.ts`、`app/frontend/src/app/AppShell.tsx` | 现有页面组件 | T-02 | 窗口、菜单、策略、拖动／缩放和错误状态可用 | 前端 test／lint／typecheck／build | 同上 | IMPLEMENTED |
+| T-04 入口替换 | OpenCode | 入口清单中的页面组件及其测试、`features/preview/ImagePreviewButton*`、`PreviewDisplaySettings.tsx`、`SystemSettingsPage.test.tsx`、`preview_settings.py`、`test_preview_settings.py` | 后端运行时、其它页面 | T-03 | AC-01～AC-04、AC-10 的入口和默认行为通过 | 前端 test／8765 | 同上 | IMPLEMENTED |
 | T-05 文案与文档同步 | OpenCode | 系统设置页、`app/README.md`、`docs/52`、`docs/67`、`docs/README.md`、`docs/specs/README.md`、`docs/15-交接.md` | 其它设计正文 | T-04 | 设置文案、接口说明和索引一致 | 文档链接与导出 | 同上 | IMPLEMENTED |
 | T-06 真实走查 | OpenCode | 仅证据目录 | 真实任务删除、真实模型、真实订单 | T-04 | AC-08／AC-09 走查通过 | 8765 + 截图 | `workbench/page-preview-20261129/` | IMPLEMENTED |
 
@@ -108,7 +111,7 @@ design_doc: ../67-原网页预览与加载策略设计.md
 
 | AC | 正确结果依据 | 实现位置 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| AC-01 | 来源链接点击拦截和单窗口状态 | `PagePreviewLink`、入口组件 | 组件测试 + 8765 | 入口走查截图 | PASS |
+| AC-01 | 悬停菜单、默认项和单窗口状态 | `PagePreviewLink`、`PreviewDisplaySettings` | 组件测试 + 8765 | 菜单 DOM、默认 tab 新标签页走查 | PASS |
 | AC-02 | 存档优先级、标注和切换 | `page_preview.py`、窗口来源切换 | 后端 + 前端测试 | 存档走查 | PASS |
 | AC-03 | XFO／CSP 和出口默认策略 | `page_preview.py`、`PagePreviewWindow` | 单元 + 组件测试 | GitHub XFO API、允许内嵌站点走查 | PASS |
 | AC-04 | 超时、手动切换和错误回退 | `PagePreviewWindow` | 组件测试（fake timers） | 截图 | PASS |
@@ -117,11 +120,12 @@ design_doc: ../67-原网页预览与加载策略设计.md
 | AC-07 | URL、重定向、大小和类型边界 | `net_guard.py`、`page_preview.py` | 后端测试 | 测试输出 | PASS |
 | AC-08 | 拖动、缩放、窄屏和焦点 | `PagePreviewWindow` | 组件测试 + 1280／390 | 截图 | PASS |
 | AC-09 | 全量检查和真实入口 | 全仓 | 后端 `api`、前端五项、文档检查、8765 | `workbench/page-preview-20261129/` | PASS |
+| AC-10 | 图片悬浮菜单、默认行为和图片 URL 字段 | `ImagePreviewButton`、`WorkbenchPage`、`TaskCsvPreview` | 组件测试 + 8765 | 图片菜单和 URL 字段走查 | PASS |
 
 ## 验证结果（2026-11-29）
 
-- 后端 `api` 分组 221 项通过，其中 `test_page_preview` 22 项、`test_image_proxy` 10 项；OpenAPI 快照已重新生成；全仓 `ruff check app` 通过。
-- 前端全量 326 项通过；`lint`、`typecheck`、`format:check`、`build` 通过。本切片的预览测试 15 项。
+- 后端 `api` 分组 221 项通过，其中 `test_page_preview` 22 项、`test_image_proxy` 10 项、`test_preview_settings` 4 项；OpenAPI 快照已重新生成；全仓 `ruff check app` 通过。
+- 前端全量 333 项通过；`lint`、`typecheck`、`format:check`、`build` 通过。本切片的预览测试 21 项。
 - 8765 已重启加载新后端和前端构建 `index-…`；走查 `web-5a6ef774c604` 的 bennytex 存档页 `31172`、`30617`，实时内嵌、商品弹窗打开来源页、拖动、缩放、390 全屏、Esc 关闭和焦点返回可用。
 - `https://github.com/` 经 `/api/page-preview` 返回 `frame_block_reason=x-frame-options`；`https://www.bennytex.fr/9-dentelle` 命中存档；强制 `source=archive` 的不存在 URL 返回 `ARCHIVE_MISS`。
 - 证据在仓库外 `workbench/page-preview-20261129/`：`archive-desktop-1375.png`、`archive-window-1280.png`、`live-frame-window.png`、`narrow-390.png`、`from-product-dialog-1375.png`。

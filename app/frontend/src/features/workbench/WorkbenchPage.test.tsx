@@ -861,6 +861,7 @@ it("uses the configured realtime preview limit", async () => {
         thumbnailsEnabled: true,
         realtimeLimit: 137,
         realtimeBatchSize: 50,
+        sourceLinkMode: "window",
         ready: true,
       }}
     >
@@ -904,6 +905,7 @@ it("loads older products on wheel and returns to the live tail", async () => {
         thumbnailsEnabled: true,
         realtimeLimit: 5,
         realtimeBatchSize: 50,
+        sourceLinkMode: "window",
         ready: true,
       }}
     >
@@ -970,7 +972,7 @@ it("shows live product data and runtime log lines", async () => {
   await waitFor(() => expect(attributeTrigger).toHaveFocus());
 
   expect(
-    screen.getByRole("button", { name: "预览设置：图片与列表" }),
+    screen.getByRole("button", { name: "预览设置：图片、网页与列表" }),
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "换行" }));
   expect(screen.getByRole("button", { name: "换行" })).toHaveAttribute(
@@ -995,6 +997,9 @@ it("shows live product data and runtime log lines", async () => {
   const thumb = screen.getByTitle("查看大图：Fixture product");
   const thumbSrc = thumb.querySelector("img")?.getAttribute("src") ?? "";
   expect(thumbSrc.startsWith("/api/media/image?")).toBe(true);
+  expect(
+    screen.getByText("https://images.example.test/fixture.jpg"),
+  ).toBeInTheDocument();
   expect(new URLSearchParams(thumbSrc.split("?")[1]).get("task_id")).toBe("web-1");
 
   fireEvent.click(thumb);

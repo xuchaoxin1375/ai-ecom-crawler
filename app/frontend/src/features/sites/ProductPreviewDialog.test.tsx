@@ -132,6 +132,7 @@ describe("ProductPreviewDialog", () => {
           thumbnailsEnabled: false,
           realtimeLimit: 50,
           realtimeBatchSize: 50,
+          sourceLinkMode: "window",
           ready: true,
         }}
       >

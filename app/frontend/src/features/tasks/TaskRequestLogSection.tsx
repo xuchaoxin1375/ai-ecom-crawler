@@ -12,6 +12,7 @@ import { formatBytes, formatNumber, formatTime, type Tone } from "../../lib/form
 import { cn } from "../../lib/cn";
 import { useDelayedFlag, useManualRefresh } from "../../lib/liveRefresh";
 import { Badge } from "../../components/ui/Badge";
+import { PagePreviewLink } from "../preview/PagePreviewProvider";
 import { Button } from "../../components/ui/Button";
 import { DataTable, type DataTableColumn } from "../../components/ui/DataTable";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -195,7 +196,7 @@ function errorText(item: TaskRequestRecord): string {
   return parts.join(" · ");
 }
 
-function requestUrl(item: TaskRequestRecord) {
+function requestUrl(item: TaskRequestRecord, taskId: string | null) {
   if (!/^https?:\/\//i.test(item.url)) {
     return (
       <code className="block truncate font-mono text-[11px] text-ink-2">
@@ -204,15 +205,14 @@ function requestUrl(item: TaskRequestRecord) {
     );
   }
   return (
-    <a
+    <PagePreviewLink
       className="block truncate font-mono text-[11px] text-accent hover:underline"
       href={item.url}
-      target="_blank"
-      rel="noreferrer"
+      taskId={taskId}
       title={item.url}
     >
       {item.url}
-    </a>
+    </PagePreviewLink>
   );
 }
 
@@ -414,7 +414,7 @@ export function TaskRequestLogSection({
       key: "url",
       header: "URL",
       width: 360,
-      cell: requestUrl,
+      cell: (item) => requestUrl(item, taskId),
     },
     {
       key: "attempt",

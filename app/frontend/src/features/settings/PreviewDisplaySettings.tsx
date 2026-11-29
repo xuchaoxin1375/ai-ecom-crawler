@@ -171,6 +171,8 @@ export function PreviewDisplayForm({ readOnly = false }: { readOnly?: boolean })
   const queryClient = useQueryClient();
   const formId = useId();
   const thumbnailsDescriptionId = `preview-thumbnails-description-${formId}`;
+  const sourceLinkId = `preview-source-link-${formId}`;
+  const sourceLinkDescriptionId = `preview-source-link-description-${formId}`;
   const [notice, setNotice] = useState("");
   const query = useQuery({
     queryKey: PREVIEW_SETTINGS_QUERY_KEY,
@@ -191,6 +193,7 @@ export function PreviewDisplayForm({ readOnly = false }: { readOnly?: boolean })
   const realtimeLimit = query.data?.realtime_limit ?? DEFAULT_REALTIME_LIMIT;
   const realtimeBatchSize =
     query.data?.realtime_batch_size ?? DEFAULT_REALTIME_BATCH_SIZE;
+  const sourceLinkMode = query.data?.source_link_mode ?? "window";
   const loadError = query.isError && !query.data;
   const disabled = readOnly || query.isPending || loadError || save.isPending;
 
@@ -199,6 +202,7 @@ export function PreviewDisplayForm({ readOnly = false }: { readOnly?: boolean })
       thumbnails_enabled: checked,
       realtime_limit: realtimeLimit,
       realtime_batch_size: realtimeBatchSize,
+      source_link_mode: sourceLinkMode,
       ...patch,
     };
   }
@@ -260,6 +264,43 @@ export function PreviewDisplayForm({ readOnly = false }: { readOnly?: boolean })
                   );
                 }}
               />
+            </div>
+          </div>
+
+          <div className="mt-4 border-t border-line pt-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0">
+                <label htmlFor={sourceLinkId} className="text-sm font-medium text-ink">
+                  来源页与图片默认行为
+                </label>
+                <p
+                  id={sourceLinkDescriptionId}
+                  className="mt-1 max-w-2xl text-xs leading-5 text-ink-3"
+                >
+                  普通点击来源链接或商品图片时，打开应用内预览（原网页窗口或商品大图），或直接打开新标签页。悬停仍可选择另一种方式；Ctrl／Cmd
+                  点击始终在新标签页打开。
+                </p>
+              </div>
+              <Select
+                id={sourceLinkId}
+                className="w-40"
+                value={sourceLinkMode}
+                disabled={disabled}
+                aria-describedby={sourceLinkDescriptionId}
+                onChange={(event) => {
+                  const next = event.target
+                    .value as PreviewSettings["source_link_mode"];
+                  void saveSettings(
+                    { source_link_mode: next },
+                    next === "window"
+                      ? "已设置为普通点击打开应用内预览（原网页窗口或商品大图）；当前页面立即生效。"
+                      : "已设置为普通点击打开新标签页；当前页面立即生效。",
+                  );
+                }}
+              >
+                <option value="window">应用内预览</option>
+                <option value="tab">新标签页打开</option>
+              </Select>
             </div>
           </div>
 
@@ -333,7 +374,7 @@ export function PreviewDisplaySettings({ readOnly = false }: { readOnly?: boolea
       <header className="border-b border-line px-4 py-4 sm:px-6">
         <h2 className="text-[17px] leading-6 font-semibold text-ink">列表与预览</h2>
         <p className="mt-1 max-w-3xl text-sm leading-6 text-ink-2">
-          控制商品列表是否预加载缩略图、工作台实时数据首次读取多少条，以及向下滚动时每次追加多少条。设置保存在服务端，所有浏览器共享。
+          控制商品列表是否预加载缩略图、来源链接的默认打开方式、工作台实时数据首次读取多少条，以及向下滚动时每次追加多少条。设置保存在服务端，所有浏览器共享。
         </p>
       </header>
       <div className="px-4 py-4 sm:px-6">

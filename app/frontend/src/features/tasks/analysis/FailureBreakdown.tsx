@@ -1,13 +1,15 @@
 import { Link } from "react-router-dom";
 import type { TaskAnalysis } from "../../../lib/api";
 import { formatClock, formatNumber } from "../../../lib/format";
+import { PagePreviewLink } from "../../preview/PagePreviewProvider";
 import { formatPercent } from "./analysis";
 
 interface FailureBreakdownProps {
   analysis: TaskAnalysis;
+  taskId?: string | null;
 }
 
-export function FailureBreakdown({ analysis }: FailureBreakdownProps) {
+export function FailureBreakdown({ analysis, taskId }: FailureBreakdownProps) {
   const failures = analysis.failures;
   return (
     <section className="rounded-panel border border-line bg-surface">
@@ -58,15 +60,14 @@ export function FailureBreakdown({ analysis }: FailureBreakdownProps) {
                   />
                 </div>
                 {reason.sample_url ? (
-                  <a
+                  <PagePreviewLink
                     className="mt-1 block truncate text-[11px] text-accent hover:underline"
                     href={reason.sample_url}
-                    target="_blank"
-                    rel="noreferrer"
+                    taskId={taskId}
                     title={reason.sample_url}
                   >
                     样例：{reason.sample_url}
-                  </a>
+                  </PagePreviewLink>
                 ) : null}
               </li>
             ))}

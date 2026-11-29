@@ -117,6 +117,7 @@ import { ProductThumb } from "../sites/ProductThumb";
 import { AttributePreviewDialog } from "../sites/AttributePreviewDialog";
 import { ProductPreviewDialog } from "../sites/ProductPreviewDialog";
 import { PreviewSettingsButton } from "../sites/PreviewSettingsButton";
+import { PagePreviewLink, ImagePreviewButton } from "../preview/PagePreviewProvider";
 import { usePreviewDisplaySettings } from "../../lib/previewSettings";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -780,6 +781,15 @@ export function WorkbenchPage() {
     setPreviewItem(item);
     setPreviewTab(tab);
     setPreviewOpen(true);
+  }
+
+  async function copyImageUrl(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast("success", "图片 URL 已复制");
+    } catch {
+      showToast("error", "复制图片 URL 失败");
+    }
   }
 
   function parentForCreate(): string | null {
@@ -3764,18 +3774,19 @@ export function WorkbenchPage() {
                           const description = previewDescription(item);
                           const attributes = previewAttributes(item);
                           const descriptionStatus = previewDescriptionStatusRaw(item);
+                          const imageUrl = previewImage(item);
                           return (
                             <tr key={item.item_id} className="hover:bg-surface-muted">
                               <td className="px-2.5 py-1.5 align-top">
-                                <button
-                                  type="button"
+                                <ImagePreviewButton
+                                  imageUrl={imageUrl}
                                   className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-control text-left hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
                                   title={`查看大图：${previewName(item)}`}
                                   aria-label={`查看大图：${previewName(item)}`}
-                                  onClick={() => openPreview(item)}
+                                  onOpenInternal={() => openPreview(item)}
                                 >
                                   <ProductThumb
-                                    src={previewImage(item)}
+                                    src={imageUrl}
                                     alt={previewName(item)}
                                     taskId={selectedTaskId}
                                     className="h-9 w-9 shrink-0 rounded-control border border-line bg-surface-muted"
@@ -3791,7 +3802,32 @@ export function WorkbenchPage() {
                                       {previewMeta(item) || item.url}
                                     </span>
                                   </span>
-                                </button>
+                                </ImagePreviewButton>
+                                <div className="mt-1 flex min-w-0 items-center gap-1 pl-1 text-[10px] leading-4 text-ink-3">
+                                  <span className="shrink-0">图片</span>
+                                  {imageUrl ? (
+                                    <>
+                                      <a
+                                        className="min-w-0 truncate text-accent hover:underline"
+                                        href={imageUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        title={imageUrl}
+                                      >
+                                        {imageUrl}
+                                      </a>
+                                      <button
+                                        type="button"
+                                        className="shrink-0 text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                                        onClick={() => void copyImageUrl(imageUrl)}
+                                      >
+                                        复制
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <span>—</span>
+                                  )}
+                                </div>
                               </td>
                               <td className="px-2 py-1.5 align-top">
                                 <div className="flex min-w-0 flex-col gap-1">
@@ -3850,24 +3886,24 @@ export function WorkbenchPage() {
                               </td>
                               <td className="px-2 py-1.5 align-top text-right">
                                 <div className="flex flex-col items-end gap-0.5">
-                                  {showImageLink && previewImage(item) ? (
-                                    <button
-                                      type="button"
+                                  {showImageLink && imageUrl ? (
+                                    <ImagePreviewButton
+                                      imageUrl={imageUrl}
                                       className="text-[11px] leading-4 text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                                      title={`查看大图：${previewName(item)}`}
                                       aria-label={`预览图片：${previewName(item)}`}
-                                      onClick={() => openPreview(item)}
+                                      onOpenInternal={() => openPreview(item)}
                                     >
                                       图片
-                                    </button>
+                                    </ImagePreviewButton>
                                   ) : null}
-                                  <a
+                                  <PagePreviewLink
                                     className="text-[11px] text-accent hover:underline"
                                     href={item.url}
-                                    target="_blank"
-                                    rel="noreferrer"
+                                    taskId={selectedTaskId}
                                   >
                                     来源页
-                                  </a>
+                                  </PagePreviewLink>
                                 </div>
                               </td>
                             </tr>
@@ -4726,6 +4762,7 @@ export function WorkbenchPage() {
         attributes={attributeItem ? previewAttributes(attributeItem) : ""}
         productName={attributeItem ? previewName(attributeItem) : undefined}
         sourceUrl={attributeItem?.url}
+        taskId={selectedTaskId}
         returnFocusTo={attributeTriggerRef}
         onOpenChange={(open) => {
           if (!open) setAttributeItem(null);

@@ -30,6 +30,7 @@ import { formatTime, outcomeLabel, stopReasonLabel } from "../../lib/format";
 import { cn } from "../../lib/cn";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
+import { PagePreviewLink } from "../preview/PagePreviewProvider";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { Input, Select, Textarea } from "../../components/ui/Input";
 import {
@@ -285,14 +286,13 @@ function FeedbackCard({
           <ul className="space-y-0.5 text-xs leading-5">
             {feedback.samples.map((sample) => (
               <li key={sample}>
-                <a
+                <PagePreviewLink
                   className="break-all text-accent hover:underline"
                   href={sample}
-                  target="_blank"
-                  rel="noreferrer"
+                  taskId={feedback.task_id}
                 >
                   {sample}
-                </a>
+                </PagePreviewLink>
               </li>
             ))}
           </ul>

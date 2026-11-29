@@ -12,6 +12,7 @@ import {
 import type { TaskSummary } from "../../lib/api";
 import { formatNumber, stopDetailCodeLabel, stopReasonLabel } from "../../lib/format";
 import { Button } from "../../components/ui/Button";
+import { PagePreviewLink } from "../preview/PagePreviewProvider";
 
 type NextActionKind =
   "continue" | "failed-items" | "feedback" | "suggested" | "copy-suggested" | "logs";
@@ -211,10 +212,10 @@ export function TaskNextActions({ task, onRecordIssue }: TaskNextActionsProps) {
         ) : null}
         {step.actions.includes("suggested") && suggestedUrl ? (
           <Button asChild size="sm" variant="primary">
-            <a href={suggestedUrl} target="_blank" rel="noreferrer">
+            <PagePreviewLink href={suggestedUrl} taskId={task.task_id}>
               <ExternalLink size={13} aria-hidden="true" />
               打开建议入口
-            </a>
+            </PagePreviewLink>
           </Button>
         ) : null}
         {step.actions.includes("copy-suggested") && suggestedUrl ? (

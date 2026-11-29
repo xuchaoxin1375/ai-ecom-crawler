@@ -38,6 +38,7 @@ import {
 } from "./site";
 import { AttributePreview } from "./AttributePreview";
 import { ProductThumb } from "./ProductThumb";
+import { PagePreviewLink } from "../preview/PagePreviewProvider";
 
 interface ProductPreviewDialogProps {
   open: boolean;
@@ -468,10 +469,14 @@ export function ProductPreviewDialog({
                   ) : null}
                   {activeItem ? (
                     <Button asChild size="sm">
-                      <a href={activeItem.url} target="_blank" rel="noreferrer">
+                      <PagePreviewLink
+                        href={activeItem.url}
+                        taskId={taskId}
+                        onBeforeOpen={() => onOpenChange(false)}
+                      >
                         <ExternalLink size={13} aria-hidden="true" />
                         打开来源页
-                      </a>
+                      </PagePreviewLink>
                     </Button>
                   ) : null}
                 </div>
@@ -506,10 +511,14 @@ export function ProductPreviewDialog({
                 ) : null}
                 {activeItem ? (
                   <Button asChild size="sm">
-                    <a href={activeItem.url} target="_blank" rel="noreferrer">
+                    <PagePreviewLink
+                      href={activeItem.url}
+                      taskId={taskId}
+                      onBeforeOpen={() => onOpenChange(false)}
+                    >
                       <ExternalLink size={13} aria-hidden="true" />
                       打开来源页
-                    </a>
+                    </PagePreviewLink>
                   </Button>
                 ) : null}
               </div>

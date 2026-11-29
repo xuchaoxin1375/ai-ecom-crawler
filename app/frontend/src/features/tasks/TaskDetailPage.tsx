@@ -69,6 +69,7 @@ import {
   type WorkbenchCleanupOutcome,
 } from "../workbench/WorkbenchCleanupDialog";
 import { TaskCsvPreview } from "../sites/TaskCsvPreview";
+import { PagePreviewLink } from "../preview/PagePreviewProvider";
 import { taskIsActive } from "../sites/site";
 import { FeedbackPanel } from "./FeedbackPanel";
 import { QualityExceptionsSection } from "./QualityExceptionsSection";
@@ -783,7 +784,7 @@ export function TaskDetailPage() {
           </p>
         </section>
       ) : (
-        <QualityExceptionsSection exceptions={quality} />
+        <QualityExceptionsSection exceptions={quality} taskId={task.task_id} />
       )}
     </>
   );
@@ -889,14 +890,13 @@ export function TaskDetailPage() {
                 <ul className="space-y-1">
                   {task.content_audit.samples.slice(0, 5).map((sample) => (
                     <li key={sample.source_url} className="break-all">
-                      <a
+                      <PagePreviewLink
                         className="text-accent hover:underline"
                         href={sample.source_url}
-                        target="_blank"
-                        rel="noreferrer"
+                        taskId={task.task_id}
                       >
                         {sample.source_url}
-                      </a>
+                      </PagePreviewLink>
                       <span className="text-ink-3">
                         {" "}
                         · {sample.missing_blocks.join("、")}

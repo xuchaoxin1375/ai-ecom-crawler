@@ -11,6 +11,7 @@ describe("ProductThumb", () => {
           thumbnailsEnabled: true,
           realtimeLimit: 50,
           realtimeBatchSize: 50,
+          sourceLinkMode: "window",
           ready: true,
         }}
       >
@@ -34,6 +35,7 @@ describe("ProductThumb", () => {
           thumbnailsEnabled: false,
           realtimeLimit: 50,
           realtimeBatchSize: 50,
+          sourceLinkMode: "window",
           ready: true,
         }}
       >
@@ -54,6 +56,7 @@ describe("ProductThumb", () => {
           thumbnailsEnabled: true,
           realtimeLimit: 50,
           realtimeBatchSize: 50,
+          sourceLinkMode: "window",
           ready: false,
         }}
       >

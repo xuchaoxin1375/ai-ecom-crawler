@@ -58,7 +58,7 @@ describe("TaskCsvPreview", () => {
     renderWithQuery(<TaskCsvPreview taskId="web-1" live={false} />);
 
     expect(
-      screen.getByRole("button", { name: "预览设置：图片与列表" }),
+      screen.getByRole("button", { name: "预览设置：图片、网页与列表" }),
     ).toBeInTheDocument();
 
     const thumb = await screen.findByRole("button", {
@@ -199,6 +199,7 @@ describe("TaskCsvPreview", () => {
             thumbnailsEnabled: false,
             realtimeLimit: 50,
             realtimeBatchSize: 50,
+            sourceLinkMode: "window",
             ready: true,
           }}
         >

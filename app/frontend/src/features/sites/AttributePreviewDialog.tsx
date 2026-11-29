@@ -2,6 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { ExternalLink, X } from "lucide-react";
 import type { RefObject } from "react";
 import { Button } from "../../components/ui/Button";
+import { PagePreviewLink } from "../preview/PagePreviewProvider";
 import { AttributePreview } from "./AttributePreview";
 
 interface AttributePreviewDialogProps {
@@ -9,6 +10,7 @@ interface AttributePreviewDialogProps {
   attributes: string;
   productName?: string;
   sourceUrl?: string;
+  taskId?: string | null;
   returnFocusTo?: RefObject<HTMLElement | null>;
   onOpenChange: (open: boolean) => void;
 }
@@ -18,6 +20,7 @@ export function AttributePreviewDialog({
   attributes,
   productName,
   sourceUrl,
+  taskId,
   returnFocusTo,
   onOpenChange,
 }: AttributePreviewDialogProps) {
@@ -66,10 +69,14 @@ export function AttributePreviewDialog({
                 {sourceUrl}
               </p>
               <Button asChild size="sm" variant="ghost">
-                <a href={sourceUrl} target="_blank" rel="noreferrer">
+                <PagePreviewLink
+                  href={sourceUrl}
+                  taskId={taskId}
+                  onBeforeOpen={() => onOpenChange(false)}
+                >
                   <ExternalLink size={13} aria-hidden="true" />
                   打开来源页
-                </a>
+                </PagePreviewLink>
               </Button>
             </footer>
           ) : null}

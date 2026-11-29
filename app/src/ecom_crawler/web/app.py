@@ -70,6 +70,21 @@ from ..image_proxy import (
     validate_image_proxy,
 )
 from ..model import ContractError
+from ..page_preview import (
+    PagePreviewError,
+    PagePreviewTooLargeError,
+    PagePreviewTypeError,
+    PagePreviewUrlError,
+    archive_payload,
+    fetch_page_with_attempts,
+    frame_block_reason,
+    load_archived_page,
+    preview_timestamp,
+    read_archive_meta,
+    resolve_archive_root,
+    sanitize_page_html,
+    validate_page_url,
+)
 from ..preview_settings import (
     PREVIEW_SETTINGS_SETTING,
     PreviewSettingsError,
@@ -686,6 +701,7 @@ class PreviewSettingsRequest(BaseModel):
     thumbnails_enabled: StrictBool = True
     realtime_limit: StrictInt = 5
     realtime_batch_size: StrictInt = 50
+    source_link_mode: Literal["window", "tab"] = "window"
 
 
 class SiteRatePolicyRequest(BaseModel):
@@ -5601,6 +5617,123 @@ def create_app(
                 "X-Content-Type-Options": "nosniff",
             },
         )
+
+    @app.get("/api/page-preview")
+    def page_preview(
+        request: Request,
+        response: Response,
+        url: Annotated[str, Query(min_length=1, max_length=2048)],
+        task_id: Annotated[str | None, Query(max_length=100)] = None,
+        source: Annotated[Literal["auto", "live", "archive"], Query()] = "auto",
+    ) -> dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        task = require_task(task_id) if task_id else None
+        try:
+            validate_page_url(url)
+        except PagePreviewUrlError as exc:
+            raise _error("INVALID_PAGE_URL", str(exc), 400) from exc
+        archive_root = (
+            resolve_archive_root(task, root) if task is not None else root / "archive"
+        )
+        archive_meta = read_archive_meta(archive_root, url)
+        archived = None
+        if source in {"auto", "archive"}:
+            try:
+                archived = load_archived_page(archive_root, url)
+            except PagePreviewTooLargeError as exc:
+                if source == "archive":
+                    raise _error("PAGE_TOO_LARGE", str(exc), 413) from exc
+                archived = None
+            if archived is None and source == "archive":
+                raise _error(
+                    "ARCHIVE_MISS",
+                    "该 URL 没有可用的抓取时存档",
+                    404,
+                )
+        if archived is not None:
+            try:
+                page_html, title = sanitize_page_html(
+                    archived.body,
+                    base_url=archived.final_url,
+                )
+            except PagePreviewTooLargeError as exc:
+                raise _error("PAGE_TOO_LARGE", str(exc), 413) from exc
+            return {
+                "url": url,
+                "final_url": archived.final_url,
+                "title": title,
+                "strategy": "source",
+                "origin": "archive",
+                "frame_allowed": False,
+                "frame_block_reason": None,
+                "http_status": archived.status,
+                "content_type": archived.content_type or None,
+                "proxy_route": None,
+                "fetched_at": archived.fetched_at,
+                "bytes": len(archived.body),
+                "html": page_html,
+                "archive_available": True,
+                "archive": archive_payload(
+                    {
+                        "fetched_at": archived.fetched_at,
+                        "status": archived.status,
+                        "task_id": archived.task_id,
+                    }
+                ),
+            }
+
+        setting = load_image_proxy(store)
+        task_proxy = None
+        if task is not None:
+            task_proxy = str(task.input.get("proxy") or "").strip() or None
+        attempts = image_proxy_attempts(
+            mode=str(setting["mode"]),
+            task_proxy=task_proxy,
+            service_proxy=proxy,
+            system_proxy=setting.get("proxy"),
+        )
+        try:
+            page, attempt = fetch_page_with_attempts(url, attempts)
+        except PagePreviewUrlError as exc:
+            raise _error("INVALID_PAGE_URL", str(exc), 400) from exc
+        except PagePreviewTypeError as exc:
+            raise _error("PAGE_TYPE_UNSUPPORTED", str(exc), 415) from exc
+        except PagePreviewTooLargeError as exc:
+            raise _error("PAGE_TOO_LARGE", str(exc), 413) from exc
+        except PagePreviewError as exc:
+            logger.warning(
+                "page preview failed: task=%s host=%s attempts=%s",
+                task_id or "none",
+                urlsplit(url).hostname or "unknown",
+                exc.attempts,
+            )
+            raise _error("PAGE_FETCH_FAILED", str(exc), 502) from exc
+        block = frame_block_reason(
+            page.headers,
+            frame_origin=str(request.base_url).rstrip("/"),
+            page_url=page.final_url,
+        )
+        try:
+            page_html, title = sanitize_page_html(page.body, base_url=page.final_url)
+        except PagePreviewTooLargeError as exc:
+            raise _error("PAGE_TOO_LARGE", str(exc), 413) from exc
+        return {
+            "url": url,
+            "final_url": page.final_url,
+            "title": title,
+            "strategy": "frame" if block is None and attempt.proxy is None else "source",
+            "origin": "live",
+            "frame_allowed": block is None,
+            "frame_block_reason": block,
+            "http_status": page.status,
+            "content_type": page.content_type or None,
+            "proxy_route": attempt.source,
+            "fetched_at": preview_timestamp(),
+            "bytes": len(page.body),
+            "html": page_html,
+            "archive_available": archive_meta is not None,
+            "archive": archive_payload(archive_meta),
+        }
 
     @app.post("/api/tasks/{task_id}/start", status_code=202)
     def start_task(task_id: str) -> dict[str, Any]:

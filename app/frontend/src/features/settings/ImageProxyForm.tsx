@@ -63,7 +63,7 @@ export function ImageProxyForm({
     onSuccess: (data) => {
       queryClient.setQueryData(["image-proxy"], data);
       setDraft(null);
-      setNotice("已保存；之后加载的商品图片立即使用新设置。");
+      setNotice("已保存；之后加载的商品图片和原网页源码抓取立即使用新设置。");
       onSaved?.();
     },
   });
@@ -72,14 +72,14 @@ export function ImageProxyForm({
   if (query.isPending) {
     return (
       <p className="text-sm text-ink-2" role="status">
-        正在读取图片代理设置…
+        正在读取预览代理设置…
       </p>
     );
   }
   if (query.isError || !query.data) {
     return (
       <p className="text-sm text-danger" role="alert">
-        读取图片代理设置失败：{errorText(query.error)}
+        读取预览代理设置失败：{errorText(query.error)}
       </p>
     );
   }
@@ -99,7 +99,7 @@ export function ImageProxyForm({
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1 text-sm text-ink-2">
           <label className="font-medium text-ink" htmlFor="image-proxy-mode">
-            取图方式
+            加载方式
           </label>
           <Select
             id="image-proxy-mode"
@@ -116,15 +116,15 @@ export function ImageProxyForm({
           </Select>
           <p className="text-xs leading-5 text-ink-3">
             {current.mode === "auto"
-              ? "任务或站点已配置的代理优先；没有任务代理时用服务默认代理，再用下面设置的系统图片代理。"
+              ? "任务或站点已配置的代理优先；没有任务代理时用服务默认代理，再用下面设置的系统预览代理。"
               : current.mode === "specified"
-                ? "所有图片只走下面填写的代理；代理不可用时显示图片加载失败，不会静默直连。"
-                : "所有图片直接连接来源站；适合确认图片 CDN 不需要代理时使用。"}
+                ? "商品图片和原网页源码只走下面填写的代理；不可用时直接报错，不会静默直连。内嵌实时页面不受影响。"
+                : "商品图片和原网页源码直接连接来源站；内嵌实时页面仍由浏览器直连。"}
           </p>
         </div>
         <div className="space-y-1 text-sm text-ink-2">
           <label className="font-medium text-ink" htmlFor="image-proxy-url">
-            系统图片代理
+            系统预览代理
           </label>
           <Input
             id="image-proxy-url"
@@ -152,12 +152,13 @@ export function ImageProxyForm({
             : ""}
         </p>
         <p>
-          任务或站点代理来自任务，优先于这里；修改后对正在加载的图片立即生效，不需要重启服务。
+          任务或站点代理来自任务，优先于这里；修改后对之后加载的商品图片和原网页源码抓取生效，不需要重启服务。
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs leading-5 text-ink-3">
-          图片只通过本机服务取回，不会把任务账本或 Cookie 发给图片站点。
+          图片和原网页由本机服务取出，不会把任务账本或 Cookie
+          发给目标站点；内嵌实时页面使用浏览器本地会话。
         </p>
         <Button
           size="sm"
@@ -165,7 +166,7 @@ export function ImageProxyForm({
           disabled={isPending || Boolean(validationError)}
           onClick={() => saveSettings(current)}
         >
-          {isPending ? "保存中…" : "保存图片代理"}
+          {isPending ? "保存中…" : "保存预览代理"}
         </Button>
       </div>
       {validationError ? (

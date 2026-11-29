@@ -9,6 +9,8 @@ export interface PreviewDisplaySettings {
   realtimeLimit: number;
   /** How many older products each scroll load appends. */
   realtimeBatchSize: number;
+  /** What a normal click on a source link does. */
+  sourceLinkMode: "window" | "tab";
   /** False while the server preference is still being read. */
   ready: boolean;
 }
@@ -25,6 +27,7 @@ const DEFAULT_PREVIEW_DISPLAY_SETTINGS: PreviewDisplaySettings = {
   thumbnailsEnabled: true,
   realtimeLimit: DEFAULT_REALTIME_LIMIT,
   realtimeBatchSize: DEFAULT_REALTIME_BATCH_SIZE,
+  sourceLinkMode: "window",
   ready: true,
 };
 
@@ -49,6 +52,7 @@ export function PreviewSettingsProvider({ children }: { children: ReactNode }) {
       thumbnailsEnabled: query.data?.thumbnails_enabled ?? true,
       realtimeLimit: query.data?.realtime_limit ?? DEFAULT_REALTIME_LIMIT,
       realtimeBatchSize: query.data?.realtime_batch_size ?? DEFAULT_REALTIME_BATCH_SIZE,
+      sourceLinkMode: query.data?.source_link_mode ?? "window",
       ready: !query.isPending,
     }),
     [query.data, query.isPending],

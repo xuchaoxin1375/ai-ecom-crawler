@@ -2002,6 +2002,15 @@
             "title": "Realtime Limit",
             "type": "integer"
           },
+          "source_link_mode": {
+            "default": "window",
+            "enum": [
+              "window",
+              "tab"
+            ],
+            "title": "Source Link Mode",
+            "type": "string"
+          },
           "thumbnails_enabled": {
             "default": true,
             "title": "Thumbnails Enabled",
@@ -6448,6 +6457,81 @@
           }
         },
         "summary": "Media Image"
+      }
+    },
+    "/api/page-preview": {
+      "get": {
+        "operationId": "page_preview_api_page_preview_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "url",
+            "required": true,
+            "schema": {
+              "maxLength": 2048,
+              "minLength": 1,
+              "title": "Url",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Task Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "auto",
+              "enum": [
+                "auto",
+                "live",
+                "archive"
+              ],
+              "title": "Source",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Page Preview Api Page Preview Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Page Preview"
       }
     },
     "/api/rules": {

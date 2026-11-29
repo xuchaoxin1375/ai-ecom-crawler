@@ -40,19 +40,21 @@ describe("ImageProxySettings", () => {
 
     renderWithQuery(<ImageProxySettings />);
 
-    const mode = await screen.findByLabelText("取图方式");
+    const mode = await screen.findByLabelText("加载方式");
     fireEvent.change(mode, { target: { value: "specified" } });
     expect(screen.getByText("指定代理模式需要填写代理 URL。")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "保存图片代理" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "保存预览代理" })).toBeDisabled();
 
-    fireEvent.change(screen.getByLabelText("系统图片代理"), {
+    fireEvent.change(screen.getByLabelText("系统预览代理"), {
       target: { value: "http://127.0.0.1:7890" },
     });
-    const save = screen.getByRole("button", { name: "保存图片代理" });
+    const save = screen.getByRole("button", { name: "保存预览代理" });
     expect(save).not.toBeDisabled();
     fireEvent.click(save);
     expect(
-      await screen.findByText("已保存；之后加载的商品图片立即使用新设置。"),
+      await screen.findByText(
+        "已保存；之后加载的商品图片和原网页源码抓取立即使用新设置。",
+      ),
     ).toBeInTheDocument();
     expect(saved.mode).toBe("specified");
     expect(saved.proxy).toBe("http://127.0.0.1:7890");
@@ -71,10 +73,10 @@ describe("ImageProxySettings", () => {
     );
     renderWithQuery(<ImageProxySettings />);
     expect(await screen.findByText(/服务默认代理：/)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("取图方式"), {
+    fireEvent.change(screen.getByLabelText("加载方式"), {
       target: { value: "direct" },
     });
-    expect(screen.getByLabelText("系统图片代理")).toBeDisabled();
+    expect(screen.getByLabelText("系统预览代理")).toBeDisabled();
     await waitFor(() => expect(screen.getByText(/当前生效：直连/)).toBeInTheDocument());
   });
 });

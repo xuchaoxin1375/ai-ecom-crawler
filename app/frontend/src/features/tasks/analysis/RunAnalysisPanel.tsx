@@ -765,7 +765,7 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
       )}
 
       <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
-        <FailureBreakdown analysis={analysis} />
+        <FailureBreakdown analysis={analysis} taskId={task.task_id} />
         <DiscoveryBudget analysis={analysis} />
       </div>
     </div>

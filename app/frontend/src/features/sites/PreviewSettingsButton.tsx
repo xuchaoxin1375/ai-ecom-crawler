@@ -22,8 +22,8 @@ export function PreviewSettingsButton({ className }: { className?: string }) {
             "inline-flex h-7 items-center gap-1 rounded-full border border-line bg-surface px-2.5 text-[11px] font-medium text-ink-2 hover:bg-surface-muted hover:text-ink",
             className,
           )}
-          title="调整图片代理、列表缩略图与实时数据加载"
-          aria-label="预览设置：图片与列表"
+          title="调整预览代理、列表缩略图与实时数据加载"
+          aria-label="预览设置：图片、网页与列表"
         >
           <SlidersHorizontal size={13} aria-hidden="true" />
           预览设置
@@ -38,7 +38,7 @@ export function PreviewSettingsButton({ className }: { className?: string }) {
                 预览设置
               </Dialog.Title>
               <Dialog.Description className="mt-0.5 text-xs leading-5 text-ink-3">
-                调整商品图片的取图出口、列表缩略图，以及实时数据首批条数和滚动加载批量；保存后当前页立即生效。
+                调整商品图片和原网页源码抓取的出口、列表缩略图，以及实时数据首批条数和滚动加载批量；保存后当前页立即生效。
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -61,7 +61,7 @@ export function PreviewSettingsButton({ className }: { className?: string }) {
             </div>
             <p className="mt-4 border-t border-line pt-3 text-xs leading-5 text-ink-3">
               描述显示方式（单行／换行）在 CSV
-              表格表头直接切换；这里调整图片取图、列表缩略图、实时数据首批条数和滚动加载批量。
+              表格表头直接切换；这里调整预览代理、列表缩略图、实时数据首批条数和滚动加载批量。
             </p>
           </div>
         </Dialog.Content>

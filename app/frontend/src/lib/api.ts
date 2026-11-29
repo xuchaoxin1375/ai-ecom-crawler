@@ -138,6 +138,36 @@ export interface PreviewSettings {
   thumbnails_enabled: boolean;
   realtime_limit: number;
   realtime_batch_size: number;
+  source_link_mode: "window" | "tab";
+}
+
+export type PagePreviewStrategy = "frame" | "source";
+export type PagePreviewOrigin = "archive" | "live";
+export type PagePreviewSource = "auto" | "live" | "archive";
+export type PagePreviewProxyRoute = "task" | "service" | "system" | "direct";
+
+export interface PagePreviewArchive {
+  fetched_at: string | null;
+  status: number;
+  task_id: string | null;
+}
+
+export interface PagePreviewResult {
+  url: string;
+  final_url: string;
+  title: string | null;
+  strategy: PagePreviewStrategy;
+  origin: PagePreviewOrigin;
+  frame_allowed: boolean;
+  frame_block_reason: "x-frame-options" | "csp-frame-ancestors" | null;
+  http_status: number;
+  content_type: string | null;
+  proxy_route: PagePreviewProxyRoute | null;
+  fetched_at: string | null;
+  bytes: number;
+  html: string;
+  archive_available: boolean;
+  archive: PagePreviewArchive | null;
 }
 
 export interface SystemAccessResponse {
@@ -2076,6 +2106,20 @@ export function setCollectionPolicy(
 
 export function getImageProxy(signal?: AbortSignal): Promise<ImageProxySettings> {
   return getJson<ImageProxySettings>("/api/system/image-proxy", signal);
+}
+
+export function getPagePreview(
+  input: { url: string; taskId?: string | null; source?: PagePreviewSource },
+  signal?: AbortSignal,
+): Promise<PagePreviewResult> {
+  return getJson<PagePreviewResult>(
+    `/api/page-preview${query({
+      url: input.url,
+      task_id: input.taskId ?? undefined,
+      source: input.source ?? "auto",
+    })}`,
+    signal,
+  );
 }
 
 export function setImageProxy(

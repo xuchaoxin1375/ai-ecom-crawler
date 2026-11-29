@@ -21,6 +21,7 @@ import {
 import type { TaskEventItem } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
+import { PagePreviewLink } from "../preview/PagePreviewProvider";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { SearchInput } from "../../components/ui/SearchInput";
 import type { ToastTone } from "../../components/ui/Toast";
@@ -591,15 +592,15 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
                   >
                     复制 URL
                   </Button>
-                  <a
+                  <PagePreviewLink
                     className="inline-flex h-8 items-center gap-1 text-xs text-accent hover:underline"
                     href={eventUrl(detail)}
-                    target="_blank"
-                    rel="noreferrer"
+                    taskId={taskId}
+                    onBeforeOpen={() => setDetail(null)}
                   >
                     <ExternalLink size={13} aria-hidden="true" />
                     打开来源页
-                  </a>
+                  </PagePreviewLink>
                 </>
               ) : null}
               <span className="ml-auto text-[11px] text-ink-3">

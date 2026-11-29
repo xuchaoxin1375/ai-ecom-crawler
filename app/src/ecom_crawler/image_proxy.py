@@ -8,16 +8,16 @@ proxy setting, then fetches the image with a bounded, validated request.
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import logging
-import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import httpx
+
+from .net_guard import PublicUrlError, validate_public_http_url
 
 IMAGE_PROXY_SETTING = "image_proxy"
 IMAGE_PROXY_MODES = ("auto", "specified", "direct")
@@ -179,54 +179,15 @@ def image_proxy_attempts(
     return attempts
 
 
-def _address_is_public(value: str) -> bool:
-    try:
-        address = ipaddress.ip_address(value)
-    except ValueError:
-        return False
-    return bool(address.is_global)
-
-
-def _hostname_is_public(hostname: str) -> bool:
-    host = hostname.strip().strip("[]").rstrip(".")
-    if not host:
-        raise ImageProxyUrlError("图片 URL 缺少主机名")
-    lowered = host.lower()
-    if lowered == "localhost" or lowered.endswith((".localhost", ".local", ".internal")):
-        raise ImageProxyUrlError("图片地址不是公网地址")
-    try:
-        addresses = {
-            item[4][0]
-            for item in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-        }
-    except OSError as exc:
-        raise ImageProxyUrlError("无法解析图片域名") from exc
-    if not addresses or not all(_address_is_public(item) for item in addresses):
-        raise ImageProxyUrlError("图片地址不是公网地址")
-    return True
-
-
 def validate_image_url(value: str) -> str:
-    text = str(value or "").strip()
-    if not text:
-        raise ImageProxyUrlError("图片 URL 不能为空")
-    if len(text) > MAX_IMAGE_URL_LENGTH:
-        raise ImageProxyUrlError("图片 URL 过长")
-    parsed = urlsplit(text)
-    if parsed.scheme not in {"http", "https"}:
-        raise ImageProxyUrlError("图片 URL 只支持 http 或 https")
-    if not parsed.hostname:
-        raise ImageProxyUrlError("图片 URL 缺少主机名")
-    if parsed.username or parsed.password:
-        raise ImageProxyUrlError("图片 URL 不能包含账号或密码")
     try:
-        port = parsed.port
-    except ValueError as exc:
-        raise ImageProxyUrlError("图片 URL 端口无效") from exc
-    if port is not None and not 1 <= port <= 65535:
-        raise ImageProxyUrlError("图片 URL 端口无效")
-    _hostname_is_public(parsed.hostname)
-    return text
+        return validate_public_http_url(
+            value,
+            subject="图片 URL",
+            max_length=MAX_IMAGE_URL_LENGTH,
+        )
+    except PublicUrlError as exc:
+        raise ImageProxyUrlError(str(exc)) from exc
 
 
 def _content_type(response: httpx.Response, content: bytes) -> str:
