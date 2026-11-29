@@ -29,6 +29,7 @@ import {
   GitBranchPlus,
   Layers,
   ListPlus,
+  Maximize2,
   MoreHorizontal,
   PanelBottomClose,
   PanelBottomOpen,
@@ -82,8 +83,6 @@ import {
   type WorkbenchTaskUpdateRequest,
 } from "../../lib/api";
 import {
-  descriptionStatusLabel,
-  descriptionStatusTone,
   formatClock,
   formatNumber,
   formatTime,
@@ -99,29 +98,20 @@ import {
   useManualRefresh,
   useStableUpdatedAt,
 } from "../../lib/liveRefresh";
-import {
-  previewAttributes,
-  previewDescription,
-  previewDescriptionStatusRaw,
-  previewMeta,
-  previewName,
-  previewPrice,
-  previewImage,
-} from "../sites/site";
+import { previewAttributes, previewName } from "../sites/site";
 import { DescriptionModeToggle } from "../sites/DescriptionModeToggle";
 import {
   useDescriptionMode,
   WORKBENCH_DESCRIPTION_MODE_KEY,
 } from "../sites/descriptionMode";
-import { ProductThumb } from "../sites/ProductThumb";
 import { AttributePreviewDialog } from "../sites/AttributePreviewDialog";
 import { ProductPreviewDialog } from "../sites/ProductPreviewDialog";
 import { PreviewSettingsButton } from "../sites/PreviewSettingsButton";
-import { PagePreviewLink, ImagePreviewButton } from "../preview/PagePreviewProvider";
 import { usePreviewDisplaySettings } from "../../lib/previewSettings";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { DataTable, type DataTableColumn } from "../../components/ui/DataTable";
+import { FullscreenTableDialog } from "../../components/ui/FullscreenTableDialog";
 import { InfoHint } from "../../components/ui/InfoHint";
 import { SearchInput } from "../../components/ui/SearchInput";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -133,6 +123,7 @@ import {
   type TableViewOption,
 } from "../../components/ui/TableViewToggle";
 import { useTablePreferences } from "../../components/ui/tablePreferences";
+import { RealtimeProductTable } from "./RealtimeProductTable";
 import { Toast, useToast } from "../../components/ui/Toast";
 import { WorkbenchContextMenu } from "./WorkbenchContextMenu";
 import type { WorkbenchMenuItem } from "./WorkbenchContextMenu";
@@ -489,6 +480,7 @@ export function WorkbenchPage() {
   const paneRef = useRef<HTMLDivElement>(null);
   const dataScrollRef = useRef<HTMLDivElement>(null);
   const leftLiveTopRef = useRef(false);
+  const [dataFullscreenOpen, setDataFullscreenOpen] = useState(false);
 
   const treeQuery = useQuery({
     queryKey: ["workbench-tree"],
@@ -790,6 +782,65 @@ export function WorkbenchPage() {
     } catch {
       showToast("error", "复制图片 URL 失败");
     }
+  }
+
+  function openRealtimeAttributes(item: TaskItem, trigger: HTMLButtonElement) {
+    attributeTriggerRef.current = trigger;
+    setAttributeItem(item);
+  }
+
+  function renderRealtimeTable(fillHeight = false) {
+    return (
+      <RealtimeProductTable
+        items={taskDataItems}
+        taskId={selectedTaskId}
+        descriptionMode={descriptionMode}
+        showImageLink={showImageLink}
+        onOpenPreview={openPreview}
+        onOpenAttributes={openRealtimeAttributes}
+        onCopyImageUrl={copyImageUrl}
+        scrollerRef={dataScrollRef}
+        onScrollerScroll={handleDataScroll}
+        onScrollerWheel={handleDataWheel}
+        fillHeight={fillHeight}
+      />
+    );
+  }
+
+  function renderRealtimeFooter() {
+    return (
+      <div className="flex flex-wrap items-center justify-center gap-2 border-t border-line px-3 py-2 text-[11px] text-ink-3">
+        {realtimeData.loadingOlder ? (
+          <span role="status">正在加载更早的商品…</span>
+        ) : realtimeData.loadError ? (
+          <>
+            <span className="text-danger">
+              加载更早商品失败：{realtimeData.loadError}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void realtimeData.loadOlder()}
+            >
+              重试
+            </Button>
+          </>
+        ) : realtimeData.hasMore ? (
+          <>
+            <span>向下滚动自动加载更早的商品</span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void realtimeData.loadOlder()}
+            >
+              加载更早的 {realtimeBatchSize} 条
+            </Button>
+          </>
+        ) : (
+          <span>已加载全部 {formatNumber(realtimeData.totalAtStart)} 条</span>
+        )}
+      </div>
+    );
   }
 
   function parentForCreate(): string | null {
@@ -3614,26 +3665,39 @@ export function WorkbenchPage() {
                     : ""}
                 </span>
                 {bottomTab === "data" ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="hidden h-7 w-7 shrink-0 px-0 sm:inline-flex"
-                    disabled={!selectedTaskId || panelRefreshing}
-                    onClick={() =>
-                      void runPanelRefresh(async () => {
-                        showLatest();
-                        await realtimeData.refetch();
-                      })
-                    }
-                    aria-label="刷新实时数据"
-                    title="刷新实时数据"
-                  >
-                    <RefreshCw
-                      size={13}
-                      className={panelRefreshing ? "animate-spin" : undefined}
-                      aria-hidden="true"
-                    />
-                  </Button>
+                  <>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 w-7 shrink-0 px-0"
+                      disabled={!selectedTaskId || !taskDataItems.length}
+                      onClick={() => setDataFullscreenOpen(true)}
+                      aria-label="全屏查看实时数据"
+                      title="全屏查看实时数据"
+                    >
+                      <Maximize2 size={13} aria-hidden="true" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="hidden h-7 w-7 shrink-0 px-0 sm:inline-flex"
+                      disabled={!selectedTaskId || panelRefreshing}
+                      onClick={() =>
+                        void runPanelRefresh(async () => {
+                          showLatest();
+                          await realtimeData.refetch();
+                        })
+                      }
+                      aria-label="刷新实时数据"
+                      title="刷新实时数据"
+                    >
+                      <RefreshCw
+                        size={13}
+                        className={panelRefreshing ? "animate-spin" : undefined}
+                        aria-hidden="true"
+                      />
+                    </Button>
+                  </>
                 ) : null}
                 <Button
                   size="sm"
@@ -3749,201 +3813,12 @@ export function WorkbenchPage() {
                       ? "还没有有效商品；运行中数据会自动刷新。"
                       : "这次运行没有有效商品。"}
                   </p>
+                ) : dataFullscreenOpen ? (
+                  <p className="px-2.5 py-4 text-xs text-ink-3">全屏查看中…</p>
                 ) : (
-                  <div
-                    ref={dataScrollRef}
-                    role="region"
-                    aria-label="实时数据商品列表"
-                    className="min-h-0 flex-1 overflow-auto"
-                    onScroll={handleDataScroll}
-                    onWheel={handleDataWheel}
-                  >
-                    <table className="w-full min-w-[720px] table-fixed text-left text-xs">
-                      <thead className="sticky top-0 z-10 bg-surface-muted text-[10.5px] font-medium text-ink-3">
-                        <tr>
-                          <th className="w-[28%] px-2.5 py-1.5">商品</th>
-                          <th className="w-[28%] px-2 py-1.5">描述</th>
-                          <th className="w-[72px] px-2 py-1.5">价格</th>
-                          <th className="w-[10%] px-2 py-1.5">属性</th>
-                          <th className="w-[88px] px-2 py-1.5">采集时间</th>
-                          <th className="w-[52px] px-2 py-1.5 text-right">来源</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-line">
-                        {taskDataItems.map((item) => {
-                          const description = previewDescription(item);
-                          const attributes = previewAttributes(item);
-                          const descriptionStatus = previewDescriptionStatusRaw(item);
-                          const imageUrl = previewImage(item);
-                          return (
-                            <tr key={item.item_id} className="hover:bg-surface-muted">
-                              <td className="px-2.5 py-1.5 align-top">
-                                <ImagePreviewButton
-                                  imageUrl={imageUrl}
-                                  className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-control text-left hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-                                  title={`查看大图：${previewName(item)}`}
-                                  aria-label={`查看大图：${previewName(item)}`}
-                                  onOpenInternal={() => openPreview(item)}
-                                >
-                                  <ProductThumb
-                                    src={imageUrl}
-                                    alt={previewName(item)}
-                                    taskId={selectedTaskId}
-                                    className="h-9 w-9 shrink-0 rounded-control border border-line bg-surface-muted"
-                                  />
-                                  <span className="min-w-0">
-                                    <span className="block truncate font-medium text-ink">
-                                      {previewName(item)}
-                                    </span>
-                                    <span
-                                      className="block truncate text-[10.5px] text-ink-3"
-                                      title={previewMeta(item) || item.url}
-                                    >
-                                      {previewMeta(item) || item.url}
-                                    </span>
-                                  </span>
-                                </ImagePreviewButton>
-                                <div className="mt-1 flex min-w-0 items-center gap-1 pl-1 text-[10px] leading-4 text-ink-3">
-                                  <span className="shrink-0">图片</span>
-                                  {imageUrl ? (
-                                    <>
-                                      <a
-                                        className="min-w-0 truncate text-accent hover:underline"
-                                        href={imageUrl}
-                                        target="_blank"
-                                        rel="noreferrer"
-                                        title={imageUrl}
-                                      >
-                                        {imageUrl}
-                                      </a>
-                                      <button
-                                        type="button"
-                                        className="shrink-0 text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-                                        onClick={() => void copyImageUrl(imageUrl)}
-                                      >
-                                        复制
-                                      </button>
-                                    </>
-                                  ) : (
-                                    <span>—</span>
-                                  )}
-                                </div>
-                              </td>
-                              <td className="px-2 py-1.5 align-top">
-                                <div className="flex min-w-0 flex-col gap-1">
-                                  {description ? (
-                                    <button
-                                      type="button"
-                                      className={cn(
-                                        "block w-full text-left text-[11px] leading-4 text-ink-2 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40",
-                                        descriptionMode === "wrap"
-                                          ? "whitespace-pre-wrap break-words"
-                                          : "truncate",
-                                      )}
-                                      title="点击查看完整描述"
-                                      aria-label={`查看完整描述：${previewName(item)}`}
-                                      onClick={() => openPreview(item, "description")}
-                                    >
-                                      {description}
-                                    </button>
-                                  ) : (
-                                    <span className="text-[11px] text-ink-3">—</span>
-                                  )}
-                                  {descriptionStatus &&
-                                  descriptionStatus.toLowerCase() !== "complete" ? (
-                                    <Badge
-                                      tone={descriptionStatusTone(descriptionStatus)}
-                                      dot={false}
-                                    >
-                                      {descriptionStatusLabel(descriptionStatus)}
-                                    </Badge>
-                                  ) : null}
-                                </div>
-                              </td>
-                              <td className="px-2 py-1.5 align-top text-ink-2 tabular">
-                                {previewPrice(item)}
-                              </td>
-                              <td className="px-2 py-1.5 align-top">
-                                {attributes ? (
-                                  <button
-                                    type="button"
-                                    className="line-clamp-2 w-full break-words rounded-control text-left text-[11px] text-ink-2 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-                                    title="查看属性结构与 JSON"
-                                    aria-label={`查看属性：${previewName(item)}`}
-                                    onClick={(event) => {
-                                      attributeTriggerRef.current = event.currentTarget;
-                                      setAttributeItem(item);
-                                    }}
-                                  >
-                                    {attributes}
-                                  </button>
-                                ) : (
-                                  <span className="text-[11px] text-ink-3">—</span>
-                                )}
-                              </td>
-                              <td className="px-2 py-1.5 align-top text-[10.5px] text-ink-3 tabular">
-                                {formatTime(item.occurred_at)}
-                              </td>
-                              <td className="px-2 py-1.5 align-top text-right">
-                                <div className="flex flex-col items-end gap-0.5">
-                                  {showImageLink && imageUrl ? (
-                                    <ImagePreviewButton
-                                      imageUrl={imageUrl}
-                                      className="text-[11px] leading-4 text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-                                      title={`查看大图：${previewName(item)}`}
-                                      aria-label={`预览图片：${previewName(item)}`}
-                                      onOpenInternal={() => openPreview(item)}
-                                    >
-                                      图片
-                                    </ImagePreviewButton>
-                                  ) : null}
-                                  <PagePreviewLink
-                                    className="text-[11px] text-accent hover:underline"
-                                    href={item.url}
-                                    taskId={selectedTaskId}
-                                  >
-                                    来源页
-                                  </PagePreviewLink>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                    <div className="flex flex-wrap items-center justify-center gap-2 border-t border-line px-3 py-2 text-[11px] text-ink-3">
-                      {realtimeData.loadingOlder ? (
-                        <span role="status">正在加载更早的商品…</span>
-                      ) : realtimeData.loadError ? (
-                        <>
-                          <span className="text-danger">
-                            加载更早商品失败：{realtimeData.loadError}
-                          </span>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => void realtimeData.loadOlder()}
-                          >
-                            重试
-                          </Button>
-                        </>
-                      ) : realtimeData.hasMore ? (
-                        <>
-                          <span>向下滚动自动加载更早的商品</span>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => void realtimeData.loadOlder()}
-                          >
-                            加载更早的 {realtimeBatchSize} 条
-                          </Button>
-                        </>
-                      ) : (
-                        <span>
-                          已加载全部 {formatNumber(realtimeData.totalAtStart)} 条
-                        </span>
-                      )}
-                    </div>
+                  <div className="flex min-h-0 flex-1 flex-col">
+                    {renderRealtimeTable()}
+                    {renderRealtimeFooter()}
                   </div>
                 )}
               </div>
@@ -4747,6 +4622,57 @@ export function WorkbenchPage() {
         onClose={() => setRuleDrawerNode(null)}
         onChanged={() => void refreshWorkbench()}
       />
+      <FullscreenTableDialog
+        open={dataFullscreenOpen}
+        onOpenChange={setDataFullscreenOpen}
+        title="实时数据"
+        description={
+          <>
+            {selectedLabel || "未选择运行"} · 最近 {formatNumber(taskDataItems.length)}{" "}
+            条有效商品 / 共 {formatNumber(realtimeData.total)} 条
+            {activeSelected
+              ? realtimeData.browsing
+                ? " · 已暂停跟随"
+                : " · 运行中每 3 秒刷新"
+              : selectedTaskId
+                ? " · 已停止刷新"
+                : ""}
+          </>
+        }
+        actions={
+          <>
+            <DescriptionModeToggle
+              value={descriptionMode}
+              onChange={setDescriptionMode}
+            />
+            <PreviewSettingsButton />
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 w-7 shrink-0 px-0"
+              disabled={!selectedTaskId || panelRefreshing}
+              onClick={() =>
+                void runPanelRefresh(async () => {
+                  showLatest();
+                  await realtimeData.refetch();
+                })
+              }
+              aria-label="刷新实时数据"
+              title="刷新实时数据"
+            >
+              <RefreshCw
+                size={13}
+                className={panelRefreshing ? "animate-spin" : undefined}
+                aria-hidden="true"
+              />
+            </Button>
+          </>
+        }
+        footer={renderRealtimeFooter()}
+        closeLabel="关闭全屏实时数据"
+      >
+        {renderRealtimeTable(true)}
+      </FullscreenTableDialog>
       <ProductPreviewDialog
         key={`${previewItem?.item_id ?? "none"}-${previewTab}-${previewOpen}`}
         open={previewOpen}

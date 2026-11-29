@@ -2,12 +2,16 @@
    scrollable table region needs a keyboard entry point. */
 import {
   Fragment,
+  useCallback,
   useEffect,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
+  type RefObject,
+  type UIEvent as ReactUIEvent,
+  type WheelEvent as ReactWheelEvent,
 } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { cn } from "../../lib/cn";
@@ -24,6 +28,8 @@ export interface TableCellContext {
   /** Compact view: render one primary line per cell. */
   compact: boolean;
 }
+
+export type DataTableHeaderAppearance = "default" | "preview";
 
 export interface DataTableColumn<T> {
   key: string;
@@ -87,6 +93,18 @@ interface DataTableProps<T> {
   scrollerClassName?: string;
   /** Extra vertical padding for embedded panes that need a denser row. */
   cellPaddingClassName?: string;
+  /**
+   * "preview" uses the compact, muted header band shared by data previews.
+   * The default keeps the standard list header used elsewhere in the app.
+   */
+  headerAppearance?: DataTableHeaderAppearance;
+  /** Extra classes for the <table>, e.g. text-xs for dense preview tables. */
+  tableClassName?: string;
+  /** Scroll and wheel hooks for infinite lists that live inside the table. */
+  onScrollerScroll?: (event: ReactUIEvent<HTMLDivElement>) => void;
+  onScrollerWheel?: (event: ReactWheelEvent<HTMLDivElement>) => void;
+  /** Lets an infinite list reset or observe the table's scroll container. */
+  scrollContainerRef?: RefObject<HTMLDivElement | null>;
   onWidthsCustomizedChange?: (customized: boolean) => void;
   onResetWidthsReady?: (reset: () => void) => void;
 }
@@ -123,6 +141,11 @@ export function DataTable<T>({
   headerTopClassName,
   scrollerClassName,
   cellPaddingClassName,
+  headerAppearance = "default",
+  tableClassName,
+  onScrollerScroll,
+  onScrollerWheel,
+  scrollContainerRef,
   onWidthsCustomizedChange,
   onResetWidthsReady,
 }: DataTableProps<T>) {
@@ -145,6 +168,13 @@ export function DataTable<T>({
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
   const colRefs = useRef(new Map<string, HTMLTableColElement>());
+  const setScrollerNode = useCallback(
+    (node: HTMLDivElement | null) => {
+      scrollerRef.current = node;
+      if (scrollContainerRef) scrollContainerRef.current = node;
+    },
+    [scrollContainerRef],
+  );
   const [overflowing, setOverflowing] = useState(resizable);
   const [containerWidth, setContainerWidth] = useState(0);
   const [scrollEdges, setScrollEdges] = useState<ScrollEdges>({
@@ -357,7 +387,14 @@ export function DataTable<T>({
 
   const compact = density === "compact";
   const cellPadding = cn(compact ? "px-3 py-1.5" : "px-4 py-3", cellPaddingClassName);
-  const headerPadding = "h-10 px-3 py-0";
+  const previewHeader = headerAppearance === "preview";
+  const headerPadding = previewHeader ? "h-9 px-3 py-0" : "h-10 px-3 py-0";
+  const headerCellClass = previewHeader
+    ? "border-b border-line bg-surface-muted text-[11px] font-semibold tracking-[0.06em] whitespace-nowrap text-ink-3 uppercase"
+    : "border-b border-line bg-surface text-sm font-medium whitespace-nowrap text-ink";
+  const headerFillerClass = previewHeader
+    ? "border-b border-line bg-surface-muted"
+    : "border-b border-line bg-surface";
   const headerTopClass =
     headerTopClassName ?? (resizable && overflowing ? "top-0" : "top-0 lg:top-14");
   const scrollerClass = cn(
@@ -474,8 +511,8 @@ export function DataTable<T>({
             : undefined
         }
         className={cn(
-          "sticky z-10 border-b border-line bg-surface text-sm font-medium whitespace-nowrap text-ink",
-          "align-middle",
+          "sticky z-10 align-middle",
+          headerCellClass,
           headerTopClass,
           stickyClasses(column, true),
           headerPadding,
@@ -584,9 +621,11 @@ export function DataTable<T>({
   if (cards) {
     return (
       <div
-        ref={scrollerRef}
+        ref={setScrollerNode}
         className={cn("max-w-full bg-surface", scrollerClassName)}
         aria-busy={loading || undefined}
+        onScroll={onScrollerScroll}
+        onWheel={onScrollerWheel}
       >
         {renderCardToolbar()}
         {loading ? (
@@ -670,16 +709,22 @@ export function DataTable<T>({
 
   return (
     <div
-      ref={scrollerRef}
+      ref={setScrollerNode}
       className={scrollerClass}
       role="region"
       aria-label={caption}
       tabIndex={0}
+      onScroll={onScrollerScroll}
+      onWheel={onScrollerWheel}
     >
       <table
         ref={tableRef}
-        className="ecom-data-table w-full table-fixed border-separate border-spacing-0 text-sm"
+        className={cn(
+          "ecom-data-table w-full table-fixed border-separate border-spacing-0 text-sm",
+          tableClassName,
+        )}
         style={resizable ? { minWidth: `${Math.round(totalWidth)}px` } : undefined}
+        data-header-appearance={headerAppearance}
         aria-busy={loading || undefined}
       >
         <caption className="sr-only">{caption}</caption>
@@ -710,7 +755,8 @@ export function DataTable<T>({
                   key={entry.id}
                   aria-hidden="true"
                   className={cn(
-                    "sticky z-10 border-b border-line bg-surface",
+                    "sticky z-10",
+                    headerFillerClass,
                     headerTopClass,
                     headerPadding,
                   )}

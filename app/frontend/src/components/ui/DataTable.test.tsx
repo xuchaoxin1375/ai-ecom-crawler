@@ -76,6 +76,31 @@ describe("DataTable column resizing", () => {
     ]);
   });
 
+  it("supports the compact preview header and scroller hooks", () => {
+    const onScroll = vi.fn();
+    render(
+      <DataTable
+        caption="测试列表"
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => row.id}
+        resizeKey="test-table"
+        headerAppearance="preview"
+        tableClassName="text-xs"
+        onScrollerScroll={onScroll}
+      />,
+    );
+
+    const table = screen.getByRole("table", { name: "测试列表" });
+    expect(table).toHaveAttribute("data-header-appearance", "preview");
+    expect(table).toHaveClass("text-xs");
+    expect(screen.getByRole("columnheader", { name: /^名称/ })).toHaveClass(
+      "uppercase",
+    );
+    fireEvent.scroll(screen.getByRole("region", { name: "测试列表" }));
+    expect(onScroll).toHaveBeenCalledTimes(1);
+  });
+
   it("changes width with the keyboard and persists the committed value", () => {
     renderTable();
     const handle = screen.getByRole("separator", { name: "调整「名称」列宽" });

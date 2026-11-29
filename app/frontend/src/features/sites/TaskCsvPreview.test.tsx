@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PreviewSettingsContext } from "../../lib/previewSettings";
 import { TaskCsvPreview } from "./TaskCsvPreview";
@@ -218,5 +218,67 @@ describe("TaskCsvPreview", () => {
       within(dialog).queryByRole("group", { name: "商品缩略图" }),
     ).not.toBeInTheDocument();
     expect(within(dialog).getByText("CSV 商品")).toBeInTheDocument();
+  });
+
+  it("keeps the image URL in its own column and opens the fullscreen table", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          task_id: "web-1",
+          state: "FINISHED",
+          live: false,
+          columns: ["name", "primary_image_url", "description_html", "source_url"],
+          rows: [
+            {
+              name: "CSV 商品",
+              primary_image_url: "https://images.example.test/csv.jpg",
+              description_html: "<p>CSV 描述</p>",
+              source_url: "https://example.test/p/1",
+            },
+          ],
+          total: 1,
+          source: "products.csv",
+        }),
+      ),
+    );
+
+    renderWithQuery(<TaskCsvPreview taskId="web-1" live={false} />);
+
+    expect(
+      await screen.findByRole("columnheader", { name: /^图片链接/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", {
+        name: "https://images.example.test/csv.jpg",
+      }),
+    ).toHaveAttribute("href", "https://images.example.test/csv.jpg");
+    expect(
+      screen.getByRole("button", { name: "复制图片链接：CSV 商品" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("separator", { name: "调整「图片链接」列宽" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "全屏查看 CSV 表格预览" }));
+    const dialog = await screen.findByRole("dialog", { name: "CSV 表格预览" });
+    expect(
+      within(dialog).getByRole("table", { name: "运行 CSV 预览" }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("link", {
+        name: "https://images.example.test/csv.jpg",
+      }),
+    ).toHaveAttribute("href", "https://images.example.test/csv.jpg");
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "关闭全屏 CSV 表格预览" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "CSV 表格预览" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("table", { name: "运行 CSV 预览" })).toBeInTheDocument();
   });
 });

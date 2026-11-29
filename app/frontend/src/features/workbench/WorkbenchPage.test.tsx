@@ -883,6 +883,37 @@ it("uses the configured realtime preview limit", async () => {
   expect(params.get("include_description")).toBe("true");
 });
 
+it("shows the image link in its own column and opens fullscreen realtime data", async () => {
+  stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const recentSection = await screen.findByLabelText("最近运行");
+  fireEvent.click(await within(recentSection).findByText(/web-1/));
+  fireEvent.click(screen.getByRole("tab", { name: "实时数据" }));
+  expect(await screen.findByText("Fixture product")).toBeInTheDocument();
+
+  expect(screen.getByRole("columnheader", { name: /^图片链接/ })).toBeInTheDocument();
+  expect(
+    screen.getByRole("separator", { name: "调整「图片链接」列宽" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "复制图片链接：Fixture product" }),
+  ).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "全屏查看实时数据" }));
+  const dialog = await screen.findByRole("dialog", { name: "实时数据" });
+  expect(
+    within(dialog).getByRole("table", { name: "实时数据商品列表" }),
+  ).toBeInTheDocument();
+  expect(within(dialog).getByText("Fixture product")).toBeInTheDocument();
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭全屏实时数据" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "实时数据" })).not.toBeInTheDocument(),
+  );
+  expect(screen.getByText("Fixture product")).toBeInTheDocument();
+});
+
 it("loads older products on wheel and returns to the live tail", async () => {
   const doneItems = Array.from({ length: 6 }, (_, index) => ({
     ...productItem,
