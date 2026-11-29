@@ -2,7 +2,7 @@
 title: 原网页预览与加载策略
 spec_id: SPEC-67
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 updated: 2026-11-29
 design_doc: ../67-原网页预览与加载策略设计.md
@@ -97,11 +97,11 @@ design_doc: ../67-原网页预览与加载策略设计.md
 | 任务 | 负责人 | 允许修改 | 只读／禁止 | 依赖 | 完成判据 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | T-01 设计确认 | OpenCode | `docs/67`、`docs/adr/0035`、本 spec | 生产代码 | — | 窗口形态、覆盖范围、策略和代理口径获确认 | 文档审阅 | 本页 | VERIFIED |
-| T-02 后端抓取与清洗 | OpenCode | `app/src/ecom_crawler/page_preview.py`、`net_guard.py`、`image_proxy.py`、`web/app.py`、`app/tests/test_page_preview.py`、`test_image_proxy.py`、`app/tests/run.py`、`app/schemas/openapi.json` | 采集器、构建器、账本、存档写入 | T-01 | AC-05～AC-07 的后端部分通过 | `api` 分组、ruff、OpenAPI | `workbench/page-preview-20261129/` | IMPLEMENTED |
-| T-03 预览窗口核心 | OpenCode | `app/frontend/src/features/preview/**`、`app/frontend/src/lib/previewSettings.tsx`、`app/frontend/src/lib/api.ts`、`api.test.ts`、`app/frontend/src/app/AppShell.tsx` | 现有页面组件 | T-02 | 窗口、菜单、策略、拖动／缩放和错误状态可用 | 前端 test／lint／typecheck／build | 同上 | IMPLEMENTED |
-| T-04 入口替换 | OpenCode | 入口清单中的页面组件及其测试、`features/preview/ImagePreviewButton*`、`PreviewDisplaySettings.tsx`、`SystemSettingsPage.test.tsx`、`preview_settings.py`、`test_preview_settings.py` | 后端运行时、其它页面 | T-03 | AC-01～AC-04、AC-10 的入口和默认行为通过 | 前端 test／8765 | 同上 | IMPLEMENTED |
-| T-05 文案与文档同步 | OpenCode | 系统设置页、`app/README.md`、`docs/52`、`docs/67`、`docs/README.md`、`docs/specs/README.md`、`docs/15-交接.md` | 其它设计正文 | T-04 | 设置文案、接口说明和索引一致 | 文档链接与导出 | 同上 | IMPLEMENTED |
-| T-06 真实走查 | OpenCode | 仅证据目录 | 真实任务删除、真实模型、真实订单 | T-04 | AC-08／AC-09 走查通过 | 8765 + 截图 | `workbench/page-preview-20261129/` | IMPLEMENTED |
+| T-02 后端抓取与清洗 | OpenCode | `app/src/ecom_crawler/page_preview.py`、`net_guard.py`、`image_proxy.py`、`web/app.py`、`app/tests/test_page_preview.py`、`test_image_proxy.py`、`app/tests/run.py`、`app/schemas/openapi.json` | 采集器、构建器、账本、存档写入 | T-01 | AC-05～AC-07 的后端部分通过 | `api` 分组、ruff、OpenAPI | `workbench/page-preview-20261129/` | VERIFIED |
+| T-03 预览窗口核心 | OpenCode | `app/frontend/src/features/preview/**`、`app/frontend/src/lib/previewSettings.tsx`、`app/frontend/src/lib/api.ts`、`api.test.ts`、`app/frontend/src/app/AppShell.tsx` | 现有页面组件 | T-02 | 窗口、菜单、策略、拖动／缩放和错误状态可用 | 前端 test／lint／typecheck／build | 同上 | VERIFIED |
+| T-04 入口替换 | OpenCode | 入口清单中的页面组件及其测试、`features/preview/ImagePreviewButton*`、`PreviewDisplaySettings.tsx`、`SystemSettingsPage.test.tsx`、`preview_settings.py`、`test_preview_settings.py` | 后端运行时、其它页面 | T-03 | AC-01～AC-04、AC-10 的入口和默认行为通过 | 前端 test／8765 | 同上 | VERIFIED |
+| T-05 文案与文档同步 | OpenCode | 系统设置页、`app/README.md`、`docs/52`、`docs/67`、`docs/README.md`、`docs/specs/README.md`、`docs/15-交接.md` | 其它设计正文 | T-04 | 设置文案、接口说明和索引一致 | 文档链接与导出 | 同上 | VERIFIED |
+| T-06 真实走查 | OpenCode | 仅证据目录 | 真实任务删除、真实模型、真实订单 | T-04 | AC-08／AC-09 走查通过 | 8765 + 截图 | `workbench/page-preview-20261129/` | VERIFIED |
 
 ## 共享文件
 
@@ -129,4 +129,6 @@ design_doc: ../67-原网页预览与加载策略设计.md
 - 8765 已重启加载新后端和前端构建 `index-…`；走查 `web-5a6ef774c604` 的 bennytex 存档页 `31172`、`30617`，实时内嵌、商品弹窗打开来源页、拖动、缩放、390 全屏、Esc 关闭和焦点返回可用。
 - `https://github.com/` 经 `/api/page-preview` 返回 `frame_block_reason=x-frame-options`；`https://www.bennytex.fr/9-dentelle` 命中存档；强制 `source=archive` 的不存在 URL 返回 `ARCHIVE_MISS`。
 - 证据在仓库外 `workbench/page-preview-20261129/`：`archive-desktop-1375.png`、`archive-window-1280.png`、`live-frame-window.png`、`narrow-390.png`、`from-product-dialog-1375.png`。
-- 未覆盖：真实 XFO 站点的 UI 打开（XFO 由 API 和组件测试验证）、需要浏览器登录态的站点、页面子资源代理、真实挑战页。
+- 项目方 2026-11-29 在 8765 验收通过；按反馈把图片菜单的“查看大图”改为“弹窗内预览”后确认。
+- 提交 `96d5710` 已推送；GitHub Actions `docs` success（run 46278149928）、`app` success（run 46278149871）。
+- 未覆盖：真实 XFO 站点的 UI 打开（XFO 由 API 和组件测试验证）、需要浏览器登录态的站点、页面子资源代理、真实挑战页、真实触屏 hover。
