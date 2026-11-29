@@ -343,6 +343,8 @@ CREATE TABLE IF NOT EXISTS rule_cleanups (
     reason TEXT,
     file_removed INTEGER NOT NULL DEFAULT 0,
     residual_path TEXT,
+    disposition TEXT,
+    trash_id TEXT,
     created_at TEXT NOT NULL
 );
 
@@ -363,12 +365,38 @@ CREATE TABLE IF NOT EXISTS data_cleanups (
     status TEXT NOT NULL,
     residual_paths_json TEXT NOT NULL DEFAULT '[]',
     error TEXT,
+    disposition TEXT,
+    trash_ids_json TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL,
     finished_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_data_cleanups_target
     ON data_cleanups(target_type, target_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS trash_items (
+    trash_id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL,
+    payload_version INTEGER NOT NULL DEFAULT 1,
+    payload_json TEXT NOT NULL,
+    files_path TEXT,
+    bytes INTEGER NOT NULL DEFAULT 0,
+    process_bytes INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'READY',
+    error TEXT,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    restored_at TEXT,
+    purged_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_trash_items_status
+    ON trash_items(status, expires_at);
+
+CREATE INDEX IF NOT EXISTS idx_trash_items_kind
+    ON trash_items(kind, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS task_items (
     task_id TEXT NOT NULL,
@@ -523,6 +551,14 @@ class SiteRuleNotFoundError(ValueError):
 
 class CleanupError(ValueError):
     """A cleanup request is blocked by task state or retained references."""
+
+
+class TrashError(ValueError):
+    """A trash item cannot be created, restored or purged."""
+
+
+class TrashConflictError(TrashError):
+    """Restoring a trash item would collide with live ledger rows or names."""
 
 
 class RuleActivationNotFoundError(ValueError):
@@ -730,6 +766,31 @@ class TaskStore:
             if "expires_at" not in resource_columns:
                 connection.execute(
                     "ALTER TABLE task_resources ADD COLUMN expires_at REAL"
+                )
+            cleanup_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(data_cleanups)")
+            }
+            if "disposition" not in cleanup_columns:
+                connection.execute(
+                    "ALTER TABLE data_cleanups ADD COLUMN disposition TEXT"
+                )
+            if "trash_ids_json" not in cleanup_columns:
+                connection.execute(
+                    "ALTER TABLE data_cleanups ADD COLUMN trash_ids_json TEXT "
+                    "NOT NULL DEFAULT '[]'"
+                )
+            rule_cleanup_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(rule_cleanups)")
+            }
+            if "disposition" not in rule_cleanup_columns:
+                connection.execute(
+                    "ALTER TABLE rule_cleanups ADD COLUMN disposition TEXT"
+                )
+            if "trash_id" not in rule_cleanup_columns:
+                connection.execute(
+                    "ALTER TABLE rule_cleanups ADD COLUMN trash_id TEXT"
                 )
             connection.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_task_resources_browser_slot "
@@ -3350,6 +3411,8 @@ class TaskStore:
         task_ids: list[str],
         feedback_ids: list[str],
         summary: dict[str, Any] | None = None,
+        disposition: str | None = None,
+        trash_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         if not request_id:
             raise ValueError("request_id is required")
@@ -3363,8 +3426,9 @@ class TaskStore:
                         cleanup_id, request_id, target_type, target_id, level,
                         task_ids_json, feedback_ids_json, summary_json,
                         bytes, files, status, residual_paths_json, error,
-                        created_at, finished_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'RUNNING', '[]', NULL, ?, NULL)
+                        disposition, trash_ids_json, created_at, finished_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'RUNNING', '[]', NULL,
+                              ?, ?, ?, NULL)
                     """,
                     (
                         cleanup_id,
@@ -3375,6 +3439,8 @@ class TaskStore:
                         json.dumps(sorted(set(task_ids)), ensure_ascii=False),
                         json.dumps(sorted(set(feedback_ids)), ensure_ascii=False),
                         json.dumps(summary or {}, ensure_ascii=False),
+                        disposition,
+                        json.dumps(sorted(set(trash_ids or [])), ensure_ascii=False),
                         now,
                     ),
                 )
@@ -3397,6 +3463,7 @@ class TaskStore:
         files: int = 0,
         residual_paths: list[str] | None = None,
         error: str | None = None,
+        trash_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         if status not in {"DONE", "PARTIAL", "FAILED"}:
             raise ValueError(f"unsupported cleanup status: {status}")
@@ -3406,7 +3473,8 @@ class TaskStore:
                 """
                 UPDATE data_cleanups
                 SET status = ?, bytes = ?, files = ?, residual_paths_json = ?,
-                    error = ?, finished_at = ?
+                    error = ?, finished_at = ?,
+                    trash_ids_json = COALESCE(?, trash_ids_json)
                 WHERE request_id = ?
                 """,
                 (
@@ -3416,6 +3484,11 @@ class TaskStore:
                     json.dumps(sorted(set(residual_paths or [])), ensure_ascii=False),
                     error,
                     now,
+                    (
+                        json.dumps(sorted(set(trash_ids)), ensure_ascii=False)
+                        if trash_ids is not None
+                        else None
+                    ),
                     request_id,
                 ),
             )
@@ -3433,6 +3506,556 @@ class TaskStore:
                 (max(1, min(int(limit), 200)),),
             ).fetchall()
         return [_data_cleanup_from_row(row) for row in rows]
+
+    def create_trash_item(
+        self,
+        *,
+        request_id: str,
+        kind: str,
+        label: str,
+        payload: dict[str, Any],
+        files_path: str | None,
+        bytes_count: int,
+        process_bytes: int,
+        expires_at: str,
+    ) -> dict[str, Any]:
+        if not request_id:
+            raise ValueError("request_id is required")
+        if kind not in {"run", "task", "task_config", "rule_version"}:
+            raise ValueError(f"unsupported trash kind: {kind}")
+        now = utc_now()
+        trash_id = f"tr-{uuid.uuid4().hex[:12]}"
+        try:
+            with self._connect() as connection:
+                connection.execute(
+                    """
+                    INSERT INTO trash_items (
+                        trash_id, request_id, kind, label, payload_version,
+                        payload_json, files_path, bytes, process_bytes, status,
+                        error, created_at, expires_at, restored_at, purged_at
+                    ) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 'PREPARING', NULL, ?, ?,
+                              NULL, NULL)
+                    """,
+                    (
+                        trash_id,
+                        request_id,
+                        kind,
+                        label,
+                        json_dumps(payload),
+                        files_path,
+                        max(0, int(bytes_count)),
+                        max(0, int(process_bytes)),
+                        now,
+                        expires_at,
+                    ),
+                )
+        except sqlite3.IntegrityError:
+            existing = self.get_trash_item_by_request(request_id)
+            if existing is None:
+                raise
+            return existing
+        current = self.get_trash_item(trash_id)
+        if current is None:
+            raise RuntimeError(f"trash item was not persisted: {trash_id}")
+        return current
+
+    def update_trash_item(
+        self,
+        trash_id: str,
+        *,
+        status: str | None = None,
+        error: str | None = None,
+        files_path: str | None = None,
+        bytes_count: int | None = None,
+        process_bytes: int | None = None,
+        restored_at: str | None = None,
+        purged_at: str | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        allowed = {
+            "status": status,
+            "error": error,
+            "files_path": files_path,
+            "bytes": bytes_count,
+            "process_bytes": process_bytes,
+            "restored_at": restored_at,
+            "purged_at": purged_at,
+            "payload_json": json_dumps(payload) if payload is not None else None,
+        }
+        updates = {key: value for key, value in allowed.items() if value is not None}
+        if not updates:
+            return self.get_trash_item(trash_id) or {}
+        assignments = ", ".join(f"{key} = ?" for key in updates)
+        with self._connect() as connection:
+            result = connection.execute(
+                f"UPDATE trash_items SET {assignments} WHERE trash_id = ?",
+                [*updates.values(), trash_id],
+            )
+            if result.rowcount == 0:
+                raise KeyError(f"unknown trash item: {trash_id}")
+        current = self.get_trash_item(trash_id)
+        if current is None:
+            raise RuntimeError(f"trash item disappeared: {trash_id}")
+        return current
+
+    def get_trash_item(self, trash_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM trash_items WHERE trash_id = ?", (trash_id,)
+            ).fetchone()
+        return _trash_from_row(row) if row is not None else None
+
+    def get_trash_item_by_request(self, request_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM trash_items WHERE request_id = ?", (request_id,)
+            ).fetchone()
+        return _trash_from_row(row) if row is not None else None
+
+    def list_trash_items(
+        self,
+        *,
+        kinds: list[str] | None = None,
+        statuses: list[str] | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        values: list[Any] = []
+        if kinds:
+            placeholders = ", ".join("?" for _ in kinds)
+            clauses.append(f"kind IN ({placeholders})")
+            values.extend(kinds)
+        if statuses:
+            placeholders = ", ".join("?" for _ in statuses)
+            clauses.append(f"status IN ({placeholders})")
+            values.extend(statuses)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        values.append(max(1, min(int(limit), 500)))
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"SELECT * FROM trash_items {where} "
+                f"ORDER BY created_at DESC LIMIT ?",
+                values,
+            ).fetchall()
+        return [_trash_from_row(row) for row in rows]
+
+    def list_expired_trash(
+        self, *, now: str | None = None, limit: int = 5
+    ) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM trash_items WHERE status = 'READY' "
+                "AND expires_at <= ? ORDER BY expires_at LIMIT ?",
+                (now or utc_now(), max(1, min(int(limit), 50))),
+            ).fetchall()
+        return [_trash_from_row(row) for row in rows]
+
+    def trash_summary(self) -> dict[str, Any]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT status, COUNT(*) AS items, "
+                "COALESCE(SUM(bytes), 0) AS bytes, "
+                "COALESCE(SUM(process_bytes), 0) AS process_bytes "
+                "FROM trash_items GROUP BY status"
+            ).fetchall()
+            next_row = connection.execute(
+                "SELECT MIN(expires_at) AS expires_at FROM trash_items "
+                "WHERE status = 'READY'"
+            ).fetchone()
+        by_status = {
+            str(row["status"]): {
+                "items": int(row["items"] or 0),
+                "bytes": int(row["bytes"] or 0),
+                "process_bytes": int(row["process_bytes"] or 0),
+            }
+            for row in rows
+        }
+        active = by_status.get("READY", {"items": 0, "bytes": 0})
+        failed = by_status.get("FAILED", {"items": 0, "bytes": 0})
+        return {
+            "items": active["items"],
+            "bytes": active["bytes"],
+            "failed_items": failed["items"],
+            "failed_bytes": failed["bytes"],
+            "next_expires_at": next_row["expires_at"] if next_row else None,
+            "by_status": by_status,
+        }
+
+    def build_run_trash_payload(
+        self, task_id: str, *, details_cleared: bool = False
+    ) -> dict[str, Any]:
+        with self._connect() as connection:
+            task_row = connection.execute(
+                "SELECT * FROM tasks WHERE task_id = ?", (task_id,)
+            ).fetchone()
+            if task_row is None:
+                raise CleanupError(f"unknown task: {task_id}")
+            link_rows = connection.execute(
+                "SELECT * FROM workbench_task_runs WHERE task_id = ?", (task_id,)
+            ).fetchall()
+            feedback_rows = self._trash_feedback_rows(connection, [task_id])
+            dismissal_rows = connection.execute(
+                "SELECT * FROM workbench_recent_dismissals WHERE task_id = ?",
+                (task_id,),
+            ).fetchall()
+        task = dict(task_row)
+        if details_cleared and not task.get("details_cleared_at"):
+            task["details_cleared_at"] = utc_now()
+        return {
+            "task": task,
+            "run_links": [dict(row) for row in link_rows],
+            "feedback": feedback_rows,
+            "dismissals": [dict(row) for row in dismissal_rows],
+        }
+
+    def build_task_trash_payload(
+        self,
+        node_id: str,
+        *,
+        purge_runs: bool,
+        details_cleared: dict[str, bool] | None = None,
+    ) -> dict[str, Any]:
+        with self._connect() as connection:
+            node_row = connection.execute(
+                "SELECT * FROM workbench_nodes WHERE node_id = ?", (node_id,)
+            ).fetchone()
+            if node_row is None or node_row["node_type"] != "task":
+                raise CleanupError(f"unknown task node: {node_id}")
+            definition_row = connection.execute(
+                "SELECT * FROM workbench_task_defs WHERE node_id = ?", (node_id,)
+            ).fetchone()
+            link_rows = connection.execute(
+                "SELECT * FROM workbench_task_runs WHERE node_id = ? ORDER BY created_at",
+                (node_id,),
+            ).fetchall()
+            task_ids = [str(row["task_id"]) for row in link_rows]
+            task_rows = []
+            if task_ids:
+                placeholders = ", ".join("?" for _ in task_ids)
+                task_rows = [
+                    dict(row)
+                    for row in connection.execute(
+                        f"SELECT * FROM tasks WHERE task_id IN ({placeholders})",
+                        task_ids,
+                    ).fetchall()
+                ]
+            feedback_rows = self._trash_feedback_rows(connection, task_ids)
+            dismissal_rows: list[dict[str, Any]] = []
+            if task_ids:
+                placeholders = ", ".join("?" for _ in task_ids)
+                dismissal_rows = [
+                    dict(row)
+                    for row in connection.execute(
+                        f"SELECT * FROM workbench_recent_dismissals "
+                        f"WHERE task_id IN ({placeholders})",
+                        task_ids,
+                    ).fetchall()
+                ]
+        cleared = details_cleared or {}
+        for task in task_rows:
+            if cleared.get(str(task["task_id"])) and not task.get("details_cleared_at"):
+                task["details_cleared_at"] = utc_now()
+        return {
+            "node": dict(node_row),
+            "definition": dict(definition_row) if definition_row is not None else None,
+            "run_links": [dict(row) for row in link_rows],
+            "tasks": task_rows if purge_runs else [],
+            "feedback": feedback_rows if purge_runs else [],
+            "dismissals": dismissal_rows if purge_runs else [],
+            "purge_runs": bool(purge_runs),
+        }
+
+    def build_task_config_trash_payload(self, node_id: str) -> dict[str, Any]:
+        payload = self.build_task_trash_payload(node_id, purge_runs=False)
+        payload["purge_runs"] = False
+        return payload
+
+    def build_rule_trash_payload(
+        self, rule_id: str, rule_version: str
+    ) -> dict[str, Any]:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM rule_versions WHERE rule_id = ? AND rule_version = ?",
+                (rule_id, rule_version),
+            ).fetchone()
+        if row is None:
+            raise RuleVersionError(f"unknown rule version: {rule_id}@{rule_version}")
+        return {"version": dict(row)}
+
+    def restore_trash_item(self, trash_id: str) -> dict[str, Any]:
+        item = self.get_trash_item(trash_id)
+        if item is None:
+            raise TrashError(f"unknown trash item: {trash_id}")
+        if item["payload_version"] != 1:
+            raise TrashError("回收站条目版本过旧，不能还原")
+        if item["status"] != "READY":
+            raise TrashError(f"回收站条目状态为 {item['status']}，不能还原")
+        payload = item["payload"]
+        warnings: list[str] = []
+        restored: dict[str, Any] = {}
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                if item["kind"] == "run":
+                    restored = self._restore_run_payload(
+                        connection, payload, warnings
+                    )
+                elif item["kind"] == "task":
+                    restored = self._restore_task_payload(
+                        connection, payload, warnings
+                    )
+                elif item["kind"] == "task_config":
+                    restored = self._restore_task_config_payload(
+                        connection, payload, warnings
+                    )
+                elif item["kind"] == "rule_version":
+                    restored = self._restore_rule_payload(connection, payload)
+                else:
+                    raise TrashError(f"unsupported trash kind: {item['kind']}")
+                connection.execute(
+                    "UPDATE trash_items SET status = 'RESTORED', restored_at = ?, "
+                    "error = NULL WHERE trash_id = ?",
+                    (utc_now(), trash_id),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        return {
+            "trash_id": trash_id,
+            "kind": item["kind"],
+            "restored": restored,
+            "warnings": warnings,
+        }
+
+    def mark_trash_purged(
+        self, trash_id: str, *, error: str | None = None
+    ) -> dict[str, Any]:
+        now = utc_now()
+        with self._connect() as connection:
+            result = connection.execute(
+                "UPDATE trash_items SET status = 'PURGED', purged_at = ?, "
+                "payload_json = '{}', files_path = NULL, bytes = 0, "
+                "process_bytes = 0, error = ? WHERE trash_id = ?",
+                (now, error, trash_id),
+            )
+            if result.rowcount == 0:
+                raise KeyError(f"unknown trash item: {trash_id}")
+        current = self.get_trash_item(trash_id)
+        if current is None:
+            raise RuntimeError(f"trash item disappeared: {trash_id}")
+        return current
+
+    def mark_trash_failed(self, trash_id: str, error: str) -> dict[str, Any]:
+        return self.update_trash_item(
+            trash_id,
+            status="FAILED",
+            error=error[:2000],
+        )
+
+    def _trash_feedback_rows(
+        self, connection: sqlite3.Connection, task_ids: list[str]
+    ) -> list[dict[str, Any]]:
+        unique_ids = sorted({str(task_id) for task_id in task_ids if task_id})
+        if not unique_ids:
+            return []
+        placeholders = ", ".join("?" for _ in unique_ids)
+        rows = connection.execute(
+            f"SELECT * FROM quality_feedback "
+            f"WHERE task_id IN ({placeholders}) "
+            f"OR rerun_task_id IN ({placeholders})",
+            [*unique_ids, *unique_ids],
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def _restore_run_payload(
+        self,
+        connection: sqlite3.Connection,
+        payload: dict[str, Any],
+        warnings: list[str],
+    ) -> dict[str, Any]:
+        task = payload.get("task") or {}
+        task_id = str(task.get("task_id") or "")
+        if not task_id:
+            raise TrashError("回收站条目缺少运行编号")
+        if connection.execute(
+            "SELECT 1 FROM tasks WHERE task_id = ?", (task_id,)
+        ).fetchone():
+            raise TrashConflictError(f"运行 {task_id} 已存在，不能还原")
+        self._insert_snapshot_row(connection, "tasks", task)
+        for link in payload.get("run_links") or []:
+            node_id = str(link.get("node_id") or "")
+            if not node_id:
+                continue
+            node = connection.execute(
+                "SELECT node_type FROM workbench_nodes WHERE node_id = ?", (node_id,)
+            ).fetchone()
+            if node is None or node["node_type"] != "task":
+                warnings.append(f"任务节点 {node_id} 已不存在，运行按未加入任务树还原")
+                continue
+            existing = connection.execute(
+                "SELECT node_id FROM workbench_task_runs WHERE task_id = ?", (task_id,)
+            ).fetchone()
+            if existing is not None:
+                raise TrashConflictError(f"运行 {task_id} 已有任务树映射")
+            self._insert_snapshot_row(connection, "workbench_task_runs", link)
+        self._restore_feedback_rows(connection, payload.get("feedback") or [])
+        for dismissal in payload.get("dismissals") or []:
+            connection.execute(
+                "INSERT OR IGNORE INTO workbench_recent_dismissals (task_id, dismissed_at) "
+                "VALUES (?, ?)",
+                (dismissal.get("task_id"), dismissal.get("dismissed_at")),
+            )
+        return {"task_id": task_id}
+
+    def _restore_task_payload(
+        self,
+        connection: sqlite3.Connection,
+        payload: dict[str, Any],
+        warnings: list[str],
+    ) -> dict[str, Any]:
+        node = payload.get("node") or {}
+        node_id = str(node.get("node_id") or "")
+        if not node_id:
+            raise TrashError("回收站条目缺少任务节点")
+        if connection.execute(
+            "SELECT 1 FROM workbench_nodes WHERE node_id = ?", (node_id,)
+        ).fetchone():
+            raise TrashConflictError(f"任务节点 {node_id} 已存在，不能还原")
+        parent_id = node.get("parent_id")
+        if parent_id and not connection.execute(
+            "SELECT 1 FROM workbench_nodes WHERE node_id = ?", (parent_id,)
+        ).fetchone():
+            node = {**node, "parent_id": None}
+            warnings.append("原父目录已不存在，任务还原到根目录")
+        conflict = connection.execute(
+            "SELECT 1 FROM workbench_nodes WHERE parent_id IS ? AND name = ?",
+            (node.get("parent_id"), node.get("name")),
+        ).fetchone()
+        if conflict:
+            raise TrashConflictError(
+                f"同一目录下已有名为「{node.get('name')}」的节点，请先改名或移动"
+            )
+        self._insert_snapshot_row(connection, "workbench_nodes", node)
+        definition = payload.get("definition")
+        if definition:
+            self._insert_snapshot_row(connection, "workbench_task_defs", definition)
+        for link in payload.get("run_links") or []:
+            task_id = str(link.get("task_id") or "")
+            if connection.execute(
+                "SELECT 1 FROM workbench_task_runs WHERE task_id = ?", (task_id,)
+            ).fetchone():
+                raise TrashConflictError(f"运行 {task_id} 已有任务树映射")
+            self._insert_snapshot_row(connection, "workbench_task_runs", link)
+        for task in payload.get("tasks") or []:
+            task_id = str(task.get("task_id") or "")
+            if connection.execute(
+                "SELECT 1 FROM tasks WHERE task_id = ?", (task_id,)
+            ).fetchone():
+                raise TrashConflictError(f"运行 {task_id} 已存在，不能还原")
+            self._insert_snapshot_row(connection, "tasks", task)
+        self._restore_feedback_rows(connection, payload.get("feedback") or [])
+        for dismissal in payload.get("dismissals") or []:
+            connection.execute(
+                "INSERT OR IGNORE INTO workbench_recent_dismissals (task_id, dismissed_at) "
+                "VALUES (?, ?)",
+                (dismissal.get("task_id"), dismissal.get("dismissed_at")),
+            )
+        return {"node_id": node_id, "runs": len(payload.get("tasks") or [])}
+
+    def _restore_task_config_payload(
+        self,
+        connection: sqlite3.Connection,
+        payload: dict[str, Any],
+        warnings: list[str],
+    ) -> dict[str, Any]:
+        node = payload.get("node") or {}
+        node_id = str(node.get("node_id") or "")
+        if not node_id:
+            raise TrashError("回收站条目缺少任务节点")
+        if connection.execute(
+            "SELECT 1 FROM workbench_nodes WHERE node_id = ?", (node_id,)
+        ).fetchone():
+            raise TrashConflictError(f"任务节点 {node_id} 已存在，不能还原")
+        parent_id = node.get("parent_id")
+        if parent_id and not connection.execute(
+            "SELECT 1 FROM workbench_nodes WHERE node_id = ?", (parent_id,)
+        ).fetchone():
+            node = {**node, "parent_id": None}
+            warnings.append("原父目录已不存在，任务还原到根目录")
+        conflict = connection.execute(
+            "SELECT 1 FROM workbench_nodes WHERE parent_id IS ? AND name = ?",
+            (node.get("parent_id"), node.get("name")),
+        ).fetchone()
+        if conflict:
+            raise TrashConflictError(
+                f"同一目录下已有名为「{node.get('name')}」的节点，请先改名或移动"
+            )
+        self._insert_snapshot_row(connection, "workbench_nodes", node)
+        definition = payload.get("definition")
+        if definition:
+            self._insert_snapshot_row(connection, "workbench_task_defs", definition)
+        restored_links = 0
+        for link in payload.get("run_links") or []:
+            task_id = str(link.get("task_id") or "")
+            if not connection.execute(
+                "SELECT 1 FROM tasks WHERE task_id = ?", (task_id,)
+            ).fetchone():
+                warnings.append(f"运行 {task_id} 已不存在，未挂回任务")
+                continue
+            if connection.execute(
+                "SELECT 1 FROM workbench_task_runs WHERE task_id = ?", (task_id,)
+            ).fetchone():
+                warnings.append(f"运行 {task_id} 已有任务树映射，未重复挂回")
+                continue
+            self._insert_snapshot_row(connection, "workbench_task_runs", link)
+            restored_links += 1
+        return {"node_id": node_id, "runs": restored_links}
+
+    def _restore_rule_payload(
+        self,
+        connection: sqlite3.Connection,
+        payload: dict[str, Any],
+    ) -> dict[str, Any]:
+        version = payload.get("version") or {}
+        rule_id = str(version.get("rule_id") or "")
+        rule_version = str(version.get("rule_version") or "")
+        if not rule_id or not rule_version:
+            raise TrashError("回收站条目缺少规则版本")
+        if connection.execute(
+            "SELECT 1 FROM rule_versions WHERE rule_id = ? AND rule_version = ?",
+            (rule_id, rule_version),
+        ).fetchone():
+            raise TrashConflictError(f"规则版本 {rule_id}@{rule_version} 已存在")
+        self._insert_snapshot_row(connection, "rule_versions", version)
+        return {"rule_id": rule_id, "rule_version": rule_version}
+
+    def _restore_feedback_rows(
+        self, connection: sqlite3.Connection, feedback: list[dict[str, Any]]
+    ) -> None:
+        for row in feedback:
+            feedback_id = str(row.get("feedback_id") or "")
+            if connection.execute(
+                "SELECT 1 FROM quality_feedback WHERE feedback_id = ?", (feedback_id,)
+            ).fetchone():
+                raise TrashConflictError(f"验收反馈 {feedback_id} 已存在，不能还原")
+            self._insert_snapshot_row(connection, "quality_feedback", row)
+
+    def _insert_snapshot_row(
+        self,
+        connection: sqlite3.Connection,
+        table: str,
+        row: dict[str, Any],
+    ) -> None:
+        if not row:
+            return
+        columns = list(row.keys())
+        placeholders = ", ".join("?" for _ in columns)
+        column_sql = ", ".join(columns)
+        connection.execute(
+            f"INSERT INTO {table} ({column_sql}) VALUES ({placeholders})",
+            [row[column] for column in columns],
+        )
 
     def list_workbench_task_defs(self) -> list[WorkbenchTaskDef]:
         with self._connect() as connection:
@@ -5439,6 +6062,8 @@ class TaskStore:
         references: dict[str, Any] | None = None,
         actor: str = "local-user",
         reason: str | None = None,
+        disposition: str = "purge",
+        trash_id: str | None = None,
     ) -> dict[str, Any]:
         now = utc_now()
         with self._connect() as connection:
@@ -5470,10 +6095,15 @@ class TaskStore:
                 version = _rule_version_from_row(version_row)
                 if version.sha256 != sha256:
                     raise RuleVersionError("rule version hash does not match ledger")
-                if version.status not in {"candidate", "rejected"}:
+                if version.status not in {
+                    "candidate",
+                    "rejected",
+                    "superseded",
+                    "retired",
+                }:
                     raise RuleVersionError(
-                        f"rule version is {version.status}; only candidate or rejected "
-                        "versions can be purged"
+                        f"rule version is {version.status}; only candidate, rejected, "
+                        "superseded or retired versions can be cleaned"
                     )
                 current_refs = self._rule_version_references(
                     connection, rule_id, rule_version, sha256
@@ -5494,6 +6124,8 @@ class TaskStore:
                     "reason": reason,
                     "file_removed": False,
                     "residual_path": None,
+                    "disposition": disposition,
+                    "trash_id": trash_id,
                     "created_at": now,
                 }
                 connection.execute(
@@ -5501,8 +6133,8 @@ class TaskStore:
                     INSERT INTO rule_cleanups (
                         cleanup_id, request_id, rule_id, rule_version, sha256,
                         path, bytes, references_json, actor, reason, file_removed,
-                        residual_path, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?)
+                        residual_path, disposition, trash_id, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?)
                     """,
                     (
                         cleanup["cleanup_id"],
@@ -5515,6 +6147,8 @@ class TaskStore:
                         json_dumps(cleanup["references"]),
                         cleanup["actor"],
                         cleanup["reason"],
+                        cleanup["disposition"],
+                        cleanup["trash_id"],
                         cleanup["created_at"],
                     ),
                 )
@@ -6078,6 +6712,33 @@ def _build_continuation_from_row(row: sqlite3.Row) -> BuildContinuation:
     )
 
 
+def _trash_from_row(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "trash_id": row["trash_id"],
+        "request_id": row["request_id"],
+        "kind": row["kind"],
+        "label": row["label"],
+        "payload_version": int(row["payload_version"] or 1),
+        "payload": json_loads(row["payload_json"], {}),
+        "files_path": row["files_path"],
+        "bytes": int(row["bytes"] or 0),
+        "process_bytes": int(row["process_bytes"] or 0),
+        "status": row["status"],
+        "error": row["error"],
+        "created_at": row["created_at"],
+        "expires_at": row["expires_at"],
+        "restored_at": row["restored_at"],
+        "purged_at": row["purged_at"],
+    }
+
+
+def _optional_row_value(row: sqlite3.Row, key: str) -> Any:
+    try:
+        return row[key]
+    except IndexError:
+        return None
+
+
 def _data_cleanup_from_row(row: sqlite3.Row) -> dict[str, Any]:
     return {
         "cleanup_id": row["cleanup_id"],
@@ -6093,6 +6754,10 @@ def _data_cleanup_from_row(row: sqlite3.Row) -> dict[str, Any]:
         "status": row["status"],
         "residual_paths": json_loads(row["residual_paths_json"], []),
         "error": row["error"],
+        "disposition": _optional_row_value(row, "disposition"),
+        "trash_ids": (
+            json_loads(_optional_row_value(row, "trash_ids_json") or "[]", [])
+        ),
         "created_at": row["created_at"],
         "finished_at": row["finished_at"],
     }
@@ -6171,8 +6836,6 @@ def _rule_cleanup_blockers(references: dict[str, Any]) -> list[str]:
         blockers.append(f"仍有 {references['batch_sites']} 个批次站点指向")
     if references.get("workbench_defs"):
         blockers.append(f"仍有 {references['workbench_defs']} 个任务定义指向")
-    if references.get("activations"):
-        blockers.append(f"激活审计引用 {references['activations']} 条")
     if references.get("child_versions"):
         blockers.append(f"有 {references['child_versions']} 个新版本以它为父版本")
     return blockers
@@ -6192,6 +6855,8 @@ def _rule_cleanup_from_row(row: sqlite3.Row) -> dict[str, Any]:
         "reason": row["reason"],
         "file_removed": bool(row["file_removed"]),
         "residual_path": row["residual_path"],
+        "disposition": _optional_row_value(row, "disposition"),
+        "trash_id": _optional_row_value(row, "trash_id"),
         "created_at": row["created_at"],
     }
 

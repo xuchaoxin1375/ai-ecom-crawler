@@ -312,6 +312,76 @@ class RuleLifecycleApiTests(unittest.TestCase):
         self.assertEqual(repeated.status_code, 200, repeated.text)
         self.assertEqual(repeated.json()["cleanup_id"], result["cleanup_id"])
 
+    def test_superseded_version_with_activation_audit_can_use_trash(self) -> None:
+        path, digest = self.add_version("2026.11.21-9", status="superseded")
+        now = utc_now()
+        with self.store._connect() as connection:
+            connection.execute(
+                "INSERT INTO rule_activations ("
+                "activation_id, request_id, site_key, rule_id, action, "
+                "from_version, from_sha256, to_version, to_sha256, reason, "
+                "actor, created_at"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "act-test-9",
+                    "activate-9",
+                    "familidoo.fr",
+                    self.rule_id,
+                    "activate",
+                    BASE_VERSION,
+                    hashlib.sha256(self.rule_path.read_bytes()).hexdigest(),
+                    "2026.11.21-9",
+                    digest,
+                    "test audit",
+                    "local-user",
+                    now,
+                ),
+            )
+            connection.commit()
+
+        preview = self.client.get(
+            f"/api/rules/{self.rule_id}/versions/2026.11.21-9/cleanup-preview"
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertTrue(body["can_purge"])
+        self.assertTrue(body["can_trash"])
+        self.assertGreaterEqual(body["references"]["activations"], 1)
+        self.assertIn("激活审计", " ".join(body["warnings"]))
+
+        trashed = self.client.post(
+            f"/api/rules/{self.rule_id}/versions/2026.11.21-9/cleanup",
+            json={
+                "request_id": "rule-trash-9",
+                "disposition": "trash",
+                "accept_trash": True,
+            },
+        )
+        self.assertEqual(trashed.status_code, 200, trashed.text)
+        result = trashed.json()
+        self.assertTrue(result["moved_to_trash"])
+        self.assertFalse(result["purged"])
+        self.assertIsNotNone(result["trash_id"])
+        self.assertFalse(path.exists())
+        self.assertIsNone(
+            self.store.get_rule_version(self.rule_id, "2026.11.21-9")
+        )
+
+        listing = self.client.get("/api/trash")
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertTrue(
+            any(
+                item["trash_id"] == result["trash_id"]
+                for item in listing.json()["items"]
+            )
+        )
+        restored = self.client.post(f"/api/trash/{result['trash_id']}/restore")
+        self.assertEqual(restored.status_code, 200, restored.text)
+        self.assertTrue(path.exists())
+        version = self.store.get_rule_version(self.rule_id, "2026.11.21-9")
+        self.assertIsNotNone(version)
+        self.assertEqual(version.sha256, digest)
+
     def test_cleanup_blocks_task_definition_and_active_build(self) -> None:
         self.add_version("2026.11.21-4", status="rejected")
         self.store.create_task(

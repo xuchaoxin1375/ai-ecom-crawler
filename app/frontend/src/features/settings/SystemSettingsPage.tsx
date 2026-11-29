@@ -1,10 +1,20 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useLocation } from "react-router-dom";
-import { Check, Copy, KeyRound, LogOut, RefreshCw, ShieldCheck, X } from "lucide-react";
+import { useLocation, Link } from "react-router-dom";
+import {
+  Check,
+  Copy,
+  KeyRound,
+  LogOut,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   getSystemInfo,
+  getTrashSummary,
   logout as logoutSession,
   rotateSystemToken,
   setSystemAccess,
@@ -540,6 +550,11 @@ export function SystemSettingsPage() {
     queryKey: ["system"],
     queryFn: ({ signal }) => getSystemInfo(signal),
     refetchInterval: autoRefreshPaused ? false : AUTO_REFRESH_MS,
+    refetchOnWindowFocus: false,
+  });
+  const trashQuery = useQuery({
+    queryKey: ["trash-summary"],
+    queryFn: ({ signal }) => getTrashSummary(signal),
     refetchOnWindowFocus: false,
   });
 
@@ -1230,6 +1245,37 @@ export function SystemSettingsPage() {
               copyLabel="规则目录路径"
             />
           </dl>
+          <div className="border-t border-line px-4 py-3 sm:px-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="flex items-center gap-1.5 text-sm text-ink-3">
+                  <Trash2 size={14} aria-hidden="true" />
+                  回收站
+                </p>
+                {trashQuery.isPending ? (
+                  <p className="mt-1 text-xs text-ink-3">正在读取回收站…</p>
+                ) : trashQuery.isError ? (
+                  <p className="mt-1 text-xs text-danger">回收站状态读取失败。</p>
+                ) : trashQuery.data ? (
+                  <p className="mt-1 text-xs leading-5 text-ink-2">
+                    {formatNumber(trashQuery.data.items)} 项 ·{" "}
+                    {formatBytes(trashQuery.data.bytes)}
+                    {trashQuery.data.next_expires_at
+                      ? ` · 最近 ${formatTime(trashQuery.data.next_expires_at)} 到期`
+                      : ""}
+                  </p>
+                ) : null}
+              </div>
+              <Button asChild size="sm" variant="secondary">
+                <Link to="/settings/trash">打开回收站</Link>
+              </Button>
+            </div>
+            {trashQuery.data?.quota_exceeded ? (
+              <p className="mt-2 rounded-control bg-warning-soft px-2 py-1.5 text-[11px] leading-5 text-warning">
+                回收站占用已超过容量提示阈值；可在回收站清理旧条目。
+              </p>
+            ) : null}
+          </div>
         </section>
 
         <section className="rounded-panel border border-line bg-surface">

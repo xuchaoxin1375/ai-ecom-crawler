@@ -753,8 +753,14 @@ export interface WorkbenchCleanupLevelOption {
   available: boolean;
   frees_bytes: number;
   frees_files: number;
+  process_bytes?: number;
+  process_files?: number;
+  trash_bytes?: number;
+  trash_files?: number;
   blockers: string[];
   requires: string[];
+  requires_trash?: string[];
+  requires_purge?: string[];
 }
 
 export interface WorkbenchCleanupActiveBuild {
@@ -844,12 +850,14 @@ export interface WorkbenchGroupCleanupPreview extends WorkbenchDefinitionCleanup
 
 export interface WorkbenchCleanupActionRequest {
   level: WorkbenchCleanupLevel;
+  disposition?: "trash" | "purge";
   purge_feedback?: boolean;
   detach_batch?: boolean;
   accept_delivery_impact?: boolean;
   accept_no_continue?: boolean;
   accept_feedback_impact?: boolean;
   accept_unrecoverable?: boolean;
+  accept_trash?: boolean;
   confirm_name?: string;
   request_id?: string;
 }
@@ -866,6 +874,8 @@ export interface WorkbenchCleanupAudit {
   files: number;
   status: "RUNNING" | "DONE" | "PARTIAL" | "FAILED";
   residual_paths: string[];
+  disposition?: "trash" | "purge" | "restore" | null;
+  trash_ids?: string[];
   error: string | null;
   created_at: string;
   finished_at: string | null;
@@ -876,6 +886,7 @@ export interface WorkbenchCleanupResult {
   deleted?: boolean;
   purged?: boolean | unknown[];
   duplicate?: boolean;
+  disposition?: "trash" | "purge";
   level?: WorkbenchCleanupLevel;
   node_id?: string;
   node_ids?: string[];
@@ -885,9 +896,65 @@ export interface WorkbenchCleanupResult {
   feedback_count?: number;
   batch_links?: WorkbenchCleanupBatchLink[];
   deleted_directories?: number;
+  trash_id?: string;
+  trash_ids?: string[];
+  trash_bytes?: number;
+  residual_paths?: string[];
   bytes: number;
   files: number;
   cleanup?: WorkbenchCleanupAudit | null;
+}
+
+export type TrashKind = "run" | "task" | "task_config" | "rule_version";
+export type TrashStatus = "READY" | "FAILED" | "RESTORED" | "PURGED";
+
+export interface TrashItem {
+  trash_id: string;
+  kind: TrashKind;
+  label: string;
+  status: TrashStatus;
+  bytes: number;
+  process_bytes: number;
+  created_at: string;
+  expires_at: string;
+  restored_at: string | null;
+  purged_at: string | null;
+  error: string | null;
+  summary: {
+    node_id?: string | null;
+    task_id?: string | null;
+    runs?: number;
+    purge_runs?: boolean;
+    rule_id?: string | null;
+    rule_version?: string | null;
+    sha256?: string | null;
+  };
+}
+
+export interface TrashSettings {
+  retention_days: number;
+  quota_bytes: number;
+}
+
+export interface TrashSummary {
+  items: number;
+  bytes: number;
+  failed_items: number;
+  failed_bytes: number;
+  next_expires_at: string | null;
+  settings: TrashSettings;
+  quota_exceeded: boolean;
+  by_status?: Record<string, { items: number; bytes: number; process_bytes: number }>;
+}
+
+export interface TrashListResponse {
+  items: TrashItem[];
+  bytes: number;
+  failed_items: number;
+  failed_bytes: number;
+  next_expires_at: string | null;
+  settings: TrashSettings;
+  quota_exceeded: boolean;
 }
 
 export interface WorkbenchCloneRule {
@@ -1540,10 +1607,12 @@ export interface RuleVersionCleanupPreview {
   blockers: string[];
   warnings: string[];
   can_purge: boolean;
+  can_trash?: boolean;
 }
 
 export interface RuleCleanupResult {
   purged: boolean;
+  moved_to_trash?: boolean;
   cleanup_id: string;
   rule_id: string;
   rule_version: string;
@@ -1552,6 +1621,8 @@ export interface RuleCleanupResult {
   bytes: number;
   file_removed: boolean;
   residual_path: string | null;
+  disposition?: "trash" | "purge" | null;
+  trash_id?: string | null;
   references: RuleCleanupReferences;
 }
 
@@ -2853,6 +2924,55 @@ export function cleanupTask(
   );
 }
 
+export function getTrash(
+  options: { kind?: TrashKind; status?: TrashStatus } = {},
+  signal?: AbortSignal,
+): Promise<TrashListResponse> {
+  const params = new URLSearchParams();
+  if (options.kind) params.set("kind", options.kind);
+  if (options.status) params.set("status", options.status);
+  const suffix = params.toString() ? `?${params.toString()}` : "";
+  return getJson<TrashListResponse>(`/api/trash${suffix}`, signal);
+}
+
+export function getTrashSummary(signal?: AbortSignal): Promise<TrashSummary> {
+  return getJson<TrashSummary>("/api/trash/summary", signal);
+}
+
+export function saveTrashSettings(body: TrashSettings): Promise<TrashSummary> {
+  return sendJson<TrashSummary>("/api/trash/settings", "PUT", body);
+}
+
+export function restoreTrashItem(
+  trashId: string,
+): Promise<{ restored: boolean; item: TrashItem | null; warnings: string[] }> {
+  return sendJson<{ restored: boolean; item: TrashItem | null; warnings: string[] }>(
+    `/api/trash/${encodeURIComponent(trashId)}/restore`,
+    "POST",
+    {},
+  );
+}
+
+export function purgeTrashItem(
+  trashId: string,
+): Promise<{ purged: boolean; item: TrashItem | null }> {
+  return sendJson<{ purged: boolean; item: TrashItem | null }>(
+    `/api/trash/${encodeURIComponent(trashId)}/purge`,
+    "POST",
+    {},
+  );
+}
+
+export function emptyTrash(
+  confirm: string,
+): Promise<{ purged: number; bytes: number; errors: string[] }> {
+  return sendJson<{ purged: number; bytes: number; errors: string[] }>(
+    "/api/trash/empty",
+    "POST",
+    { confirm },
+  );
+}
+
 export interface TaskEventItem extends Record<string, unknown> {
   seq: number;
 }
@@ -3159,12 +3279,17 @@ export function getRuleVersionCleanup(
 export function purgeRuleVersion(
   ruleId: string,
   ruleVersion: string,
-  body: { request_id: string; reason?: string | null },
+  body: {
+    request_id: string;
+    reason?: string | null;
+    disposition?: "trash" | "purge";
+    accept_trash?: boolean;
+  },
 ): Promise<RuleCleanupResult> {
   return sendJson<RuleCleanupResult>(
     `/api/rules/${encodeURIComponent(ruleId)}/versions/${encodeURIComponent(
       ruleVersion,
-    )}/purge`,
+    )}/cleanup`,
     "POST",
     body,
   );

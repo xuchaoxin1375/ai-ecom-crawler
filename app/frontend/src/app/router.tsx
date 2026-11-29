@@ -132,6 +132,14 @@ export const router = createHashRouter([
           ),
         ),
       },
+      {
+        path: "settings/trash",
+        element: lazyPage(() =>
+          import("../features/settings/TrashPage").then(({ TrashPage }) => ({
+            default: TrashPage,
+          })),
+        ),
+      },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

@@ -10,6 +10,7 @@ import {
 } from "../../lib/api";
 import { formatBytes, formatNumber } from "../../lib/format";
 import { Button } from "../../components/ui/Button";
+import { Checkbox } from "../../components/ui/Input";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 
 interface RuleVersionCleanupDialogProps {
@@ -53,6 +54,8 @@ export function RuleVersionCleanupDialog({
 }: RuleVersionCleanupDialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [disposition, setDisposition] = useState<"trash" | "purge">("trash");
+  const [accepted, setAccepted] = useState(false);
   const previewQuery = useQuery<RuleVersionCleanupPreview>({
     queryKey: ["rule-cleanup-preview", ruleId, ruleVersion],
     queryFn: ({ signal }) => getRuleVersionCleanup(ruleId, ruleVersion, signal),
@@ -60,15 +63,35 @@ export function RuleVersionCleanupDialog({
     retry: false,
   });
   const preview = previewQuery.data ?? null;
+  const canProceed =
+    Boolean(preview) &&
+    (disposition === "trash"
+      ? Boolean(preview?.can_trash ?? preview?.can_purge)
+      : Boolean(preview?.can_purge)) &&
+    (disposition === "purge" || accepted);
+
+  function handleOpenChange(next: boolean) {
+    if (!next) {
+      setDisposition("trash");
+      setAccepted(false);
+      setError("");
+    }
+    onOpenChange(next);
+  }
 
   async function confirm() {
-    if (!preview || !preview.can_purge) return;
+    if (!preview || !canProceed) return;
     setBusy(true);
     setError("");
     try {
       const result = await purgeRuleVersion(ruleId, ruleVersion, {
         request_id: requestId("rule-cleanup"),
-        reason: "从构建详情清理未引用规则版本",
+        reason:
+          disposition === "trash"
+            ? "从规则版本列表移入回收站"
+            : "从规则版本列表彻底删除",
+        disposition,
+        accept_trash: disposition === "trash" ? accepted : undefined,
       });
       onCompleted(result);
       onOpenChange(false);
@@ -80,7 +103,7 @@ export function RuleVersionCleanupDialog({
   }
 
   return (
-    <Dialog.Root open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+    <Dialog.Root open={open} onOpenChange={(next) => !busy && handleOpenChange(next)}>
       <Dialog.Portal>
         <Dialog.Overlay className="animate-overlay-in fixed inset-0 z-50 bg-ink/35" />
         <Dialog.Content
@@ -101,11 +124,10 @@ export function RuleVersionCleanupDialog({
               </span>
               <div>
                 <Dialog.Title className="text-[20px] leading-7 font-semibold tracking-[-0.01em] text-ink">
-                  清理规则版本
+                  删除规则版本
                 </Dialog.Title>
                 <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
-                  只允许清理未被任务、反馈、站点指针或活跃构建引用的 candidate／rejected
-                  版本。
+                  只允许删除未被任务、任务定义、反馈、站点指针或活跃构建引用的旧版本；当前生效版本需先替换或停用。
                 </Dialog.Description>
               </div>
             </div>
@@ -121,7 +143,7 @@ export function RuleVersionCleanupDialog({
             </Dialog.Close>
           </header>
 
-          <div className="space-y-4 px-4 py-5 sm:px-6">
+          <div className="space-y-4 px-4 pb-24 pt-5 sm:px-6">
             <div className="rounded-control border border-line bg-surface-muted px-3 py-2 text-xs leading-5 text-ink-2">
               <p className="font-medium text-ink">
                 {ruleId}@{ruleVersion}
@@ -189,6 +211,74 @@ export function RuleVersionCleanupDialog({
                     {warning}
                   </p>
                 ))}
+
+                <div className="rounded-control border border-line bg-surface-muted px-3 py-2.5">
+                  <p className="mb-2 text-[11px] font-medium text-ink">处理方式</p>
+                  <div
+                    role="radiogroup"
+                    aria-label="规则版本处理方式"
+                    className="grid gap-2"
+                  >
+                    <label className="flex cursor-pointer items-start gap-2 text-xs leading-5 text-ink-2">
+                      <input
+                        type="radio"
+                        className="mt-0.5 h-3.5 w-3.5 accent-accent"
+                        name="rule-cleanup-disposition"
+                        value="trash"
+                        aria-label="移入回收站"
+                        checked={disposition === "trash"}
+                        disabled={busy || !preview.can_trash}
+                        onChange={() => {
+                          setDisposition("trash");
+                          setAccepted(false);
+                        }}
+                      />
+                      <span>
+                        <span className="font-medium text-ink">移入回收站</span>
+                        <span className="mt-0.5 block text-[11px] text-ink-3">
+                          文件移动 {formatBytes(preview.bytes)}，可在系统设置还原。
+                        </span>
+                      </span>
+                    </label>
+                    <label className="flex cursor-pointer items-start gap-2 text-xs leading-5 text-ink-2">
+                      <input
+                        type="radio"
+                        className="mt-0.5 h-3.5 w-3.5 accent-accent"
+                        name="rule-cleanup-disposition"
+                        value="purge"
+                        aria-label="彻底删除"
+                        checked={disposition === "purge"}
+                        disabled={busy || !preview.can_purge}
+                        onChange={() => {
+                          setDisposition("purge");
+                          setAccepted(false);
+                        }}
+                      />
+                      <span>
+                        <span className="font-medium text-ink">彻底删除</span>
+                        <span className="mt-0.5 block text-[11px] text-ink-3">
+                          立即删除规则文件和账本记录，不可还原。
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+                  {disposition === "trash" ? (
+                    <label
+                      htmlFor="rule-cleanup-accept-trash"
+                      className="mt-2 flex items-start gap-2 text-xs text-ink-2"
+                    >
+                      <Checkbox
+                        id="rule-cleanup-accept-trash"
+                        className="mt-0.5"
+                        aria-label="我已知晓这个规则版本会移入回收站"
+                        checked={accepted}
+                        disabled={busy}
+                        onChange={(event) => setAccepted(event.target.checked)}
+                      />
+                      <span>我已知晓这个规则版本会移入回收站</span>
+                    </label>
+                  ) : null}
+                </div>
                 {error ? (
                   <ErrorNotice title="清理失败" message={error} compact />
                 ) : null}
@@ -200,7 +290,7 @@ export function RuleVersionCleanupDialog({
             <Button
               id="rule-cleanup-cancel"
               type="button"
-              onClick={() => onOpenChange(false)}
+              onClick={() => handleOpenChange(false)}
               disabled={busy}
             >
               取消
@@ -209,9 +299,9 @@ export function RuleVersionCleanupDialog({
               type="button"
               variant="danger"
               onClick={() => void confirm()}
-              disabled={busy || !preview?.can_purge}
+              disabled={busy || !canProceed}
             >
-              {busy ? "清理中…" : "清理版本"}
+              {busy ? "处理中…" : disposition === "trash" ? "移入回收站" : "彻底删除"}
             </Button>
           </footer>
         </Dialog.Content>

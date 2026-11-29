@@ -20,6 +20,10 @@ function level(
     available: true,
     frees_bytes: 512,
     frees_files: 1,
+    process_bytes: 512,
+    process_files: 1,
+    trash_bytes: 0,
+    trash_files: 0,
     blockers: [],
     requires: [],
     ...overrides,
@@ -75,13 +79,25 @@ function nodePreview(
         level: "remove_task",
         frees_bytes: 0,
         frees_files: 0,
+        process_bytes: 0,
+        process_files: 0,
+        trash_bytes: 0,
+        trash_files: 0,
         requires: ["confirm_name"],
+        requires_trash: ["accept_trash"],
+        requires_purge: ["confirm_name"],
       }),
       level({
         level: "delete_task",
         frees_bytes: 1024,
         frees_files: 2,
+        process_bytes: 512,
+        process_files: 1,
+        trash_bytes: 512,
+        trash_files: 1,
         requires: ["accept_unrecoverable", "confirm_name"],
+        requires_trash: ["accept_trash"],
+        requires_purge: ["accept_unrecoverable", "confirm_name"],
       }),
     ],
     ...overrides,
@@ -149,7 +165,18 @@ function runPreview(
     levels: [
       level({ level: "details" }),
       level({ level: "results", requires: ["accept_unrecoverable"] }),
-      level({ level: "delete_run", requires: ["accept_unrecoverable"] }),
+      level({
+        level: "delete_run",
+        frees_bytes: 1024,
+        frees_files: 2,
+        process_bytes: 512,
+        process_files: 1,
+        trash_bytes: 512,
+        trash_files: 1,
+        requires: ["accept_unrecoverable"],
+        requires_trash: ["accept_trash"],
+        requires_purge: ["accept_unrecoverable"],
+      }),
     ],
     ...overrides,
   };
@@ -233,7 +260,19 @@ it("requires feedback, batch and unrecoverable confirmation before deleting a ru
             }),
             level({
               level: "delete_run",
+              frees_bytes: 1024,
+              frees_files: 2,
+              process_bytes: 512,
+              process_files: 1,
+              trash_bytes: 512,
+              trash_files: 1,
               requires: ["purge_feedback", "detach_batch", "accept_unrecoverable"],
+              requires_trash: ["detach_batch", "accept_trash"],
+              requires_purge: [
+                "purge_feedback",
+                "detach_batch",
+                "accept_unrecoverable",
+              ],
             }),
           ],
         }),
@@ -265,7 +304,8 @@ it("requires feedback, batch and unrecoverable confirmation before deleting a ru
   );
 
   fireEvent.click(await screen.findByRole("radio", { name: /删除运行记录/ }));
-  const confirm = screen.getByRole("button", { name: "删除运行记录" });
+  fireEvent.click(screen.getByRole("radio", { name: "彻底删除" }));
+  const confirm = screen.getByRole("button", { name: "彻底删除" });
   expect(confirm).toBeDisabled();
   fireEvent.click(screen.getByRole("checkbox", { name: "我已知晓不可恢复" }));
   fireEvent.click(screen.getByRole("checkbox", { name: /同时删除 1 条验收反馈/ }));
@@ -281,6 +321,7 @@ it("requires feedback, batch and unrecoverable confirmation before deleting a ru
   const body = JSON.parse(String(post?.[1]?.body));
   expect(body).toMatchObject({
     level: "delete_run",
+    disposition: "purge",
     purge_feedback: true,
     detach_batch: true,
     accept_unrecoverable: true,
@@ -323,7 +364,8 @@ it("requires the task name before deleting a task", async () => {
   );
 
   fireEvent.click(await screen.findByRole("radio", { name: /删除任务及全部数据/ }));
-  const confirm = screen.getByRole("button", { name: "删除任务和全部数据" });
+  fireEvent.click(screen.getByRole("radio", { name: "彻底删除" }));
+  const confirm = screen.getByRole("button", { name: "彻底删除" });
   expect(confirm).toBeDisabled();
   fireEvent.click(screen.getByRole("checkbox", { name: "我已知晓不可恢复" }));
   const nameInput = screen.getByLabelText(/输入任务名称/);
@@ -340,8 +382,71 @@ it("requires the task name before deleting a task", async () => {
   );
   expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
     level: "delete_task",
+    disposition: "purge",
     confirm_name: "fixture.example",
     accept_unrecoverable: true,
+  });
+});
+
+it("moves a run to trash by default", async () => {
+  const onCompleted = vi.fn();
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if (path === "/api/tasks/web-1/cleanup-preview") {
+      return Response.json(runPreview());
+    }
+    if (path === "/api/tasks/web-1/cleanup" && init?.method === "POST") {
+      return Response.json({
+        deleted: true,
+        disposition: "trash",
+        trash_id: "tr-1",
+        trash_bytes: 512,
+        level: "delete_run",
+        task_id: "web-1",
+        bytes: 512,
+        files: 1,
+        cleanup: { status: "DONE" },
+      });
+    }
+    throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  renderPage(
+    "*",
+    "/",
+    <WorkbenchCleanupDialog
+      open
+      target={{ kind: "run", taskId: "web-1", name: "fixture.example" }}
+      onOpenChange={() => undefined}
+      onCompleted={onCompleted}
+    />,
+  );
+
+  fireEvent.click(await screen.findByRole("radio", { name: /删除运行记录/ }));
+  const confirm = screen.getByRole("button", { name: "移入回收站" });
+  expect(confirm).toBeDisabled();
+  fireEvent.click(
+    screen.getByRole("checkbox", { name: "我已知晓这些记录会移入回收站" }),
+  );
+  expect(confirm).toBeEnabled();
+  fireEvent.click(confirm);
+
+  await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
+  const post = fetchMock.mock.calls.find(
+    ([url, init]) =>
+      String(url) === "/api/tasks/web-1/cleanup" && init?.method === "POST",
+  );
+  expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+    level: "delete_run",
+    disposition: "trash",
+    accept_trash: true,
+  });
+  expect(onCompleted.mock.calls[0][1]).toMatchObject({
+    level: "delete_run",
+    deleted: true,
+    trash: true,
+    trashBytes: 512,
   });
 });
 
@@ -381,7 +486,8 @@ it("deletes a directory subtree after confirming the directory name", async () =
   expect(await screen.findByText(/目录下 2 个任务/)).toBeVisible();
   expect(screen.getByText(/嵌套目录中的全部任务/)).toBeVisible();
   fireEvent.click(screen.getByRole("radio", { name: /删除任务及全部数据/ }));
-  const confirm = screen.getByRole("button", { name: "删除任务和全部数据" });
+  fireEvent.click(screen.getByRole("radio", { name: "彻底删除" }));
+  const confirm = screen.getByRole("button", { name: "彻底删除" });
   expect(confirm).toBeDisabled();
   fireEvent.click(screen.getByRole("checkbox", { name: "我已知晓不可恢复" }));
   const nameInput = screen.getByLabelText(/输入目录名称/);
@@ -396,6 +502,7 @@ it("deletes a directory subtree after confirming the directory name", async () =
   );
   expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
     level: "delete_task",
+    disposition: "purge",
     confirm_name: "法国",
     accept_unrecoverable: true,
   });

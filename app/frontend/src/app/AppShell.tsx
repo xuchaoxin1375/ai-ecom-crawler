@@ -286,6 +286,7 @@ export function AppShell() {
   const isTaskDetail = /^\/tasks\/[^/]+/.test(location.pathname);
   const isBuildDetail = /^\/builds\/[^/]+/.test(location.pathname);
   const isModelSettings = location.pathname.startsWith("/models");
+  const isTrash = location.pathname.startsWith("/settings/trash");
   const isSystemSettings = location.pathname.startsWith("/settings");
   const isWorkbench = location.pathname.startsWith("/workbench");
   const showBreadcrumb = isTaskDetail || isBuildDetail;
@@ -317,21 +318,24 @@ export function AppShell() {
         ? "构建详情"
         : isModelSettings
           ? "模型配置"
-          : isSystemSettings
-            ? "系统设置"
-            : location.pathname.startsWith("/workbench")
-              ? "任务工作台"
-              : location.pathname.startsWith("/tasks")
-                ? "运行记录"
-                : location.pathname.startsWith("/builds")
-                  ? "构建记录"
-                  : "任务工作台";
+          : isTrash
+            ? "回收站"
+            : isSystemSettings
+              ? "系统设置"
+              : location.pathname.startsWith("/workbench")
+                ? "任务工作台"
+                : location.pathname.startsWith("/tasks")
+                  ? "运行记录"
+                  : location.pathname.startsWith("/builds")
+                    ? "构建记录"
+                    : "任务工作台";
     document.title = `${title} · 电商采集`;
   }, [
     isBuildDetail,
     isModelSettings,
     isSystemSettings,
     isTaskDetail,
+    isTrash,
     location.pathname,
   ]);
 

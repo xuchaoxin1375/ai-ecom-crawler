@@ -30,6 +30,7 @@ from ecom_crawler.runtime.worker import Worker
 from ecom_crawler.web.app import (
     _cached_task_result,
     _load_result,
+    _reconcile_trash,
     _workbench_run_can_continue,
     create_app,
 )
@@ -2046,6 +2047,319 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertIsNotNone(task.details_cleared_at)
         detail = self.client.get(f"/api/tasks/{task_id}").json()
         self.assertFalse(detail["can_continue"])
+
+    def test_cleanup_run_trash_restore_keeps_results_and_feedback(self) -> None:
+        _, node_id = self.create_task_node()
+        task_id = self.start_finished_run(node_id)
+        created = self.client.post(
+            f"/api/tasks/{task_id}/feedback",
+            json={
+                "request_id": "req-trash-feedback",
+                "category": "DESCRIPTION",
+                "samples": ["https://fixture.example/product/1"],
+                "expectation": "描述应包含规格块",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        feedback_id = created.json()["feedback"]["feedback_id"]
+        run_dir = self.out_root / task_id
+        self.assertTrue((run_dir / "events.ndjson").exists())
+        self.assertTrue((run_dir / "products.csv").exists())
+
+        trashed = self.client.post(
+            f"/api/tasks/{task_id}/cleanup",
+            json={
+                "level": "delete_run",
+                "disposition": "trash",
+                "accept_trash": True,
+                "request_id": "trash-run-1",
+            },
+        )
+        self.assertEqual(trashed.status_code, 200, trashed.text)
+        body = trashed.json()
+        self.assertEqual(body["disposition"], "trash")
+        self.assertGreater(body["bytes"], 0)
+        self.assertGreater(body["trash_bytes"], 0)
+        audit = self.store.get_data_cleanup_by_request("trash-run-1")
+        self.assertEqual(audit["trash_ids"], [body["trash_id"]])
+        self.assertFalse(run_dir.exists())
+        trash_dir = self.out_root / "_trash" / body["trash_id"] / task_id
+        self.assertTrue((trash_dir / "products.csv").exists())
+        self.assertTrue((trash_dir / "task-result.json").exists())
+        self.assertFalse((trash_dir / "events.ndjson").exists())
+        self.assertEqual(self.client.get(f"/api/tasks/{task_id}").status_code, 404)
+        self.assertEqual(
+            self.client.get(f"/api/feedback/{feedback_id}").status_code, 404
+        )
+
+        listing = self.client.get("/api/trash")
+        self.assertEqual(listing.status_code, 200, listing.text)
+        items = listing.json()["items"]
+        self.assertTrue(any(item["trash_id"] == body["trash_id"] for item in items))
+
+        restored = self.client.post(f"/api/trash/{body['trash_id']}/restore")
+        self.assertEqual(restored.status_code, 200, restored.text)
+        detail = self.client.get(f"/api/tasks/{task_id}")
+        self.assertEqual(detail.status_code, 200, detail.text)
+        self.assertIsNotNone(self.store.get_task(task_id).details_cleared_at)
+        self.assertEqual(
+            self.client.get(f"/api/feedback/{feedback_id}").status_code, 200
+        )
+        self.assertTrue((run_dir / "products.csv").exists())
+        self.assertFalse((run_dir / "events.ndjson").exists())
+        self.assertFalse(trash_dir.exists())
+
+    def test_cleanup_task_trash_restore_restores_node_runs_and_feedback(self) -> None:
+        _, node_id = self.create_task_node()
+        task_id = self.start_finished_run(node_id)
+        created = self.client.post(
+            f"/api/tasks/{task_id}/feedback",
+            json={
+                "request_id": "req-trash-task-feedback",
+                "category": "DESCRIPTION",
+                "samples": ["https://fixture.example/product/1"],
+                "expectation": "描述应包含规格块",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        feedback_id = created.json()["feedback"]["feedback_id"]
+
+        trashed = self.client.post(
+            f"/api/workbench/nodes/{node_id}/cleanup",
+            json={
+                "level": "delete_task",
+                "disposition": "trash",
+                "accept_trash": True,
+                "request_id": "trash-task-1",
+            },
+        )
+        self.assertEqual(trashed.status_code, 200, trashed.text)
+        body = trashed.json()
+        self.assertEqual(body["disposition"], "trash")
+        self.assertEqual(len(body["trash_ids"]), 1)
+        self.assertEqual(self.client.get(f"/api/tasks/{task_id}").status_code, 404)
+        self.assertNotIn(
+            node_id,
+            [node["node_id"] for node in self.client.get("/api/workbench/tree").json()["nodes"]],
+        )
+
+        restored = self.client.post(f"/api/trash/{body['trash_ids'][0]}/restore")
+        self.assertEqual(restored.status_code, 200, restored.text)
+        self.assertEqual(self.client.get(f"/api/tasks/{task_id}").status_code, 200)
+        self.assertEqual(
+            self.client.get(f"/api/feedback/{feedback_id}").status_code, 200
+        )
+        tree = self.client.get("/api/workbench/tree").json()["nodes"]
+        self.assertIn(node_id, [node["node_id"] for node in tree])
+        self.assertTrue((self.out_root / task_id / "products.csv").exists())
+
+    def test_cleanup_remove_task_trash_restore_keeps_runs(self) -> None:
+        _, node_id = self.create_task_node()
+        task_id = self.start_finished_run(node_id)
+
+        trashed = self.client.post(
+            f"/api/workbench/nodes/{node_id}/cleanup",
+            json={
+                "level": "remove_task",
+                "disposition": "trash",
+                "accept_trash": True,
+                "request_id": "trash-task-config-1",
+            },
+        )
+        self.assertEqual(trashed.status_code, 200, trashed.text)
+        body = trashed.json()
+        self.assertEqual(body["trash_bytes"], 0)
+        self.assertEqual(self.client.get(f"/api/tasks/{task_id}").status_code, 200)
+
+        restored = self.client.post(f"/api/trash/{body['trash_ids'][0]}/restore")
+        self.assertEqual(restored.status_code, 200, restored.text)
+        tree = self.client.get("/api/workbench/tree").json()["nodes"]
+        self.assertIn(node_id, [node["node_id"] for node in tree])
+        self.assertEqual(self.client.get(f"/api/tasks/{task_id}").status_code, 200)
+
+    def test_trash_purge_settings_and_expiry(self) -> None:
+        _, node_id = self.create_task_node()
+        task_id = self.start_finished_run(node_id)
+        trashed = self.client.post(
+            f"/api/tasks/{task_id}/cleanup",
+            json={
+                "level": "delete_run",
+                "disposition": "trash",
+                "accept_trash": True,
+                "request_id": "trash-expiry-1",
+            },
+        )
+        self.assertEqual(trashed.status_code, 200, trashed.text)
+        trash_id = trashed.json()["trash_id"]
+
+        summary = self.client.get("/api/trash/summary")
+        self.assertEqual(summary.status_code, 200, summary.text)
+        self.assertGreaterEqual(summary.json()["items"], 1)
+        saved = self.client.put(
+            "/api/trash/settings",
+            json={"retention_days": 1, "quota_bytes": 1},
+        )
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertTrue(saved.json()["quota_exceeded"])
+        self.assertEqual(saved.json()["settings"]["retention_days"], 1)
+
+        with self.store._connect() as connection:
+            connection.execute(
+                "UPDATE trash_items SET expires_at = '2000-01-01T00:00:00+00:00' "
+                "WHERE trash_id = ?",
+                (trash_id,),
+            )
+            connection.commit()
+        listing = self.client.get("/api/trash")
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertFalse(
+            any(item["trash_id"] == trash_id for item in listing.json()["items"])
+        )
+        self.assertFalse((self.out_root / "_trash" / trash_id).exists())
+
+    def test_cleanup_trash_requires_accept_trash(self) -> None:
+        _, node_id = self.create_task_node()
+        task_id = self.start_finished_run(node_id)
+        blocked = self.client.post(
+            f"/api/tasks/{task_id}/cleanup",
+            json={
+                "level": "delete_run",
+                "disposition": "trash",
+                "request_id": "trash-confirm-1",
+            },
+        )
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(
+            blocked.json()["error"]["code"], "CLEANUP_CONFIRMATION_REQUIRED"
+        )
+        self.assertIn(
+            "accept_trash", blocked.json()["error"]["details"]["requires"]
+        )
+
+    def test_cleanup_trash_is_idempotent_by_request_id(self) -> None:
+        _, node_id = self.create_task_node()
+        task_id = self.start_finished_run(node_id)
+        payload = {
+            "level": "delete_run",
+            "disposition": "trash",
+            "accept_trash": True,
+            "request_id": "trash-idempotent-1",
+        }
+        first = self.client.post(f"/api/tasks/{task_id}/cleanup", json=payload)
+        self.assertEqual(first.status_code, 200, first.text)
+        second = self.client.post(f"/api/tasks/{task_id}/cleanup", json=payload)
+        self.assertEqual(second.status_code, 200, second.text)
+        self.assertTrue(second.json()["duplicate"])
+        with self.store._connect() as connection:
+            count = connection.execute(
+                "SELECT COUNT(*) FROM trash_items WHERE request_id = ?",
+                ("trash-idempotent-1:" + task_id,),
+            ).fetchone()[0]
+        self.assertEqual(count, 1)
+
+    def test_cleanup_group_trash_restores_all_task_nodes(self) -> None:
+        group_id, node_ids = self.create_group_tree()
+        task_ids = [self.start_finished_run(node_id) for node_id in node_ids]
+        trashed = self.client.post(
+            f"/api/workbench/nodes/{group_id}/cleanup",
+            json={
+                "level": "delete_task",
+                "disposition": "trash",
+                "accept_trash": True,
+                "request_id": "trash-group-1",
+            },
+        )
+        self.assertEqual(trashed.status_code, 200, trashed.text)
+        body = trashed.json()
+        self.assertEqual(len(body["trash_ids"]), 2)
+        tree = self.client.get("/api/workbench/tree").json()["nodes"]
+        self.assertIn(group_id, [node["node_id"] for node in tree])
+        self.assertFalse(
+            any(node_id in [node["node_id"] for node in tree] for node_id in node_ids)
+        )
+        for task_id in task_ids:
+            self.assertEqual(self.client.get(f"/api/tasks/{task_id}").status_code, 404)
+
+        for trash_id in body["trash_ids"]:
+            restored = self.client.post(f"/api/trash/{trash_id}/restore")
+            self.assertEqual(restored.status_code, 200, restored.text)
+        for node_id in node_ids:
+            self.assertIn(
+                node_id,
+                [node["node_id"] for node in self.client.get("/api/workbench/tree").json()["nodes"]],
+            )
+        for task_id in task_ids:
+            self.assertEqual(self.client.get(f"/api/tasks/{task_id}").status_code, 200)
+
+    def test_cleanup_trash_restore_conflict_reports_name(self) -> None:
+        _, node_id = self.create_task_node()
+        self.start_finished_run(node_id)
+        group_id = self.client.get("/api/workbench/tree").json()["nodes"][0]["node_id"]
+        trashed = self.client.post(
+            f"/api/workbench/nodes/{node_id}/cleanup",
+            json={
+                "level": "remove_task",
+                "disposition": "trash",
+                "accept_trash": True,
+                "request_id": "trash-conflict-1",
+            },
+        )
+        self.assertEqual(trashed.status_code, 200, trashed.text)
+        trash_id = trashed.json()["trash_ids"][0]
+        duplicate = self.client.post(
+            "/api/workbench/tasks",
+            json={
+                "name": "fixture.example",
+                "input_url": "https://fixture.example/",
+                "parent_id": group_id,
+                "rule_id": "fixture-local",
+                "rule_version": "2026.11.21-1",
+                "task_type": "product",
+                "collection_mode": "formal",
+                "country": "GB",
+                "language": "en-GB",
+                "market": "GB",
+                "category": "toy",
+                "limits": {
+                    "max_urls": 10,
+                    "max_products": 3,
+                    "max_seconds": 60,
+                    "max_attempts": 1,
+                },
+            },
+        )
+        self.assertEqual(duplicate.status_code, 201, duplicate.text)
+        restored = self.client.post(f"/api/trash/{trash_id}/restore")
+        self.assertEqual(restored.status_code, 409, restored.text)
+        self.assertIn("同一目录下已有", restored.text)
+
+    def test_trash_preparing_and_orphan_dirs_are_reconciled(self) -> None:
+        _, node_id = self.create_task_node()
+        task_id = self.start_finished_run(node_id)
+        item = self.store.create_trash_item(
+            request_id="preparing-run-1",
+            kind="run",
+            label="preparing",
+            payload=self.store.build_run_trash_payload(task_id),
+            files_path=None,
+            bytes_count=0,
+            process_bytes=0,
+            expires_at="2030-01-01T00:00:00+00:00",
+        )
+        orphan = self.out_root / "_trash" / "orphan-test" / "cache.bin"
+        orphan.parent.mkdir(parents=True)
+        orphan.write_bytes(b"x")
+
+        _reconcile_trash(self.store, self.out_root, self.rules_dir)
+
+        current = self.store.get_trash_item(item["trash_id"])
+        self.assertIsNotNone(current)
+        self.assertEqual(current["status"], "PURGED")
+        self.assertIsNotNone(self.store.get_task(task_id))
+        self.assertFalse(orphan.parent.exists())
+        self.assertTrue(
+            (self.out_root / "_trash" / "_orphan" / "orphan-test").is_dir()
+        )
 
     def test_event_history_pages_and_totals(self) -> None:
         task_id = self.create_generic_task("req-log-pages")

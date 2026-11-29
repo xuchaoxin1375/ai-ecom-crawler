@@ -81,6 +81,7 @@ function cleanupPreview(
     blockers: [],
     warnings: ["1 个已结束构建保留版本号和哈希；构建详情会显示规则版本已清理"],
     can_purge: true,
+    can_trash: true,
     ...overrides,
   };
 }
@@ -88,6 +89,9 @@ function cleanupPreview(
 function cleanupResult(): RuleCleanupResult {
   return {
     purged: true,
+    moved_to_trash: false,
+    disposition: "purge",
+    trash_id: null,
     cleanup_id: "rc-1",
     rule_id: RULE_ID,
     rule_version: "2026.11.24-2",
@@ -210,7 +214,7 @@ it("cleans up an unreferenced rejected version", async () => {
       return Response.json(cleanupPreview());
     }
     if (
-      path === `/api/rules/${RULE_ID}/versions/2026.11.24-2/purge` &&
+      path === `/api/rules/${RULE_ID}/versions/2026.11.24-2/cleanup` &&
       init?.method === "POST"
     ) {
       return Response.json(cleanupResult());
@@ -232,16 +236,18 @@ it("cleans up an unreferenced rejected version", async () => {
 
   fireEvent.click(await screen.findByRole("button", { name: "清理版本…" }));
   await screen.findByText(/已结束构建保留版本号和哈希/);
-  fireEvent.click(screen.getByRole("button", { name: "清理版本" }));
+  fireEvent.click(screen.getByRole("radio", { name: "彻底删除" }));
+  fireEvent.click(screen.getByRole("button", { name: "彻底删除" }));
 
-  await screen.findByText("规则版本已清理；构建记录保留版本号和哈希。");
+  await screen.findByText("规则版本已彻底删除；构建记录保留版本号和哈希。");
   await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
     ([url, init]) =>
-      String(url) === `/api/rules/${RULE_ID}/versions/2026.11.24-2/purge` &&
+      String(url) === `/api/rules/${RULE_ID}/versions/2026.11.24-2/cleanup` &&
       init?.method === "POST",
   );
   expect(JSON.parse(String(post?.[1]?.body)).request_id).toBeTruthy();
+  expect(JSON.parse(String(post?.[1]?.body)).disposition).toBe("purge");
 });
 
 it("blocks cleanup when the version is still referenced", async () => {
@@ -257,6 +263,7 @@ it("blocks cleanup when the version is still referenced", async () => {
       return Response.json(
         cleanupPreview({
           can_purge: false,
+          can_trash: false,
           blockers: ["仍有 2 个任务引用"],
         }),
       );
@@ -277,5 +284,5 @@ it("blocks cleanup when the version is still referenced", async () => {
 
   fireEvent.click(await screen.findByRole("button", { name: "清理版本…" }));
   expect(await screen.findByText("仍有 2 个任务引用")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "清理版本" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "移入回收站" })).toBeDisabled();
 });

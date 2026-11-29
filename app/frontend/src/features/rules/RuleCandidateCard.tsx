@@ -199,12 +199,15 @@ export function RuleCandidateCard({
   function handleCleanupCompleted(result: RuleCleanupResult) {
     setCleaned(true);
     setNotice(
-      result.file_removed
-        ? "规则版本已清理；构建记录保留版本号和哈希。"
-        : `规则账本已清理，但文件残留：${result.residual_path ?? result.path}`,
+      result.moved_to_trash
+        ? "规则版本已移入回收站；构建记录保留版本号和哈希。"
+        : result.file_removed
+          ? "规则版本已彻底删除；构建记录保留版本号和哈希。"
+          : `规则账本已清理，但文件残留：${result.residual_path ?? result.path}`,
     );
     void siteRuleQuery.refetch();
     void queryClient.invalidateQueries({ queryKey: ["builds"] });
+    void queryClient.invalidateQueries({ queryKey: ["trash"] });
     onChanged?.();
   }
 

@@ -9,6 +9,7 @@ import {
   getWorkbenchNodeCleanup,
   type WorkbenchCleanupActionRequest,
   type WorkbenchCleanupLevel,
+  type WorkbenchCleanupLevelOption,
   type WorkbenchDefinitionCleanupPreview,
   type WorkbenchGroupCleanupPreview,
   type WorkbenchRunCleanupPreview,
@@ -26,8 +27,11 @@ export type WorkbenchCleanupTarget =
 
 export interface WorkbenchCleanupOutcome {
   level: WorkbenchCleanupLevel;
+  disposition?: "trash" | "purge";
   deleted: boolean;
+  trash: boolean;
   bytes: number;
+  trashBytes: number;
   files: number;
   nodeIds?: string[];
   taskIds?: string[];
@@ -40,35 +44,49 @@ interface WorkbenchCleanupDialogProps {
   onCompleted: (message: string, outcome: WorkbenchCleanupOutcome) => void;
 }
 
+type CleanupDisposition = "trash" | "purge";
+
 const LEVEL_META: Record<
   WorkbenchCleanupLevel,
-  { title: string; hint: string; cta: string }
+  { title: string; hint: string; cta: string; group: "clean" | "delete" }
 > = {
   details: {
     title: "清理过程数据",
-    hint: "保留任务、采集结果和运行摘要；删除日志、工作项、请求记录和临时文件。",
+    hint: "保留任务、采集结果和运行摘要；删除日志、工作项、请求记录和浏览器缓存。",
     cta: "清理过程数据",
+    group: "clean",
   },
   results: {
     title: "清理采集结果",
     hint: "保留任务、运行记录和运行摘要；删除商品 CSV、明细、导出文件和过程数据。",
     cta: "清理采集结果",
+    group: "clean",
   },
   remove_task: {
-    title: "删除任务，保留运行记录",
-    hint: "任务从目录树删除；历史运行、采集结果和验收反馈保留。",
-    cta: "删除任务",
+    title: "移出任务树（保留运行）",
+    hint: "任务从目录树移除；历史运行、采集结果和验收反馈保留。",
+    cta: "移出任务树",
+    group: "delete",
   },
   delete_task: {
     title: "删除任务及全部数据",
-    hint: "删除任务、全部运行、采集结果和过程数据；不可恢复。",
+    hint: "任务、全部运行、采集结果和过程数据一起移除；默认进入回收站。",
     cta: "删除任务和全部数据",
+    group: "delete",
   },
   delete_run: {
     title: "删除运行记录",
-    hint: "删除这次运行、采集结果和过程数据；不可恢复。",
+    hint: "这次运行的记录、结果和过程数据一起移除；默认进入回收站。",
     cta: "删除运行记录",
+    group: "delete",
   },
+};
+
+const CATEGORY_LABELS: Record<string, string> = {
+  process: "过程数据（日志、请求、浏览器缓存）",
+  results: "采集结果（CSV、明细、导出）",
+  summary: "运行摘要",
+  other: "其他文件",
 };
 
 const REQUIREMENT_LABELS: Record<string, string> = {
@@ -78,6 +96,7 @@ const REQUIREMENT_LABELS: Record<string, string> = {
   detach_batch: "同时解除分组关联",
   purge_feedback: "同时删除关联验收反馈",
   accept_unrecoverable: "我已知晓不可恢复",
+  accept_trash: "我已知晓这些记录会移入回收站",
 };
 
 function targetKey(target: WorkbenchCleanupTarget | null): string {
@@ -122,10 +141,6 @@ function isGroupPreview(
   return Boolean(preview && "node_ids" in preview && "task_count" in preview);
 }
 
-function levelTitle(level: WorkbenchCleanupLevel): string {
-  return LEVEL_META[level].title;
-}
-
 export function WorkbenchCleanupDialog({
   open,
   target,
@@ -133,6 +148,7 @@ export function WorkbenchCleanupDialog({
   onCompleted,
 }: WorkbenchCleanupDialogProps) {
   const [level, setLevel] = useState<WorkbenchCleanupLevel | null>(null);
+  const [disposition, setDisposition] = useState<CleanupDisposition>("trash");
   const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
   const [confirmName, setConfirmName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -141,6 +157,15 @@ export function WorkbenchCleanupDialog({
 
   function chooseLevel(next: WorkbenchCleanupLevel) {
     setLevel(next);
+    setConfirmed({});
+    setConfirmName("");
+    if (LEVEL_META[next].group === "delete") {
+      setDisposition("trash");
+    }
+  }
+
+  function chooseDisposition(next: CleanupDisposition) {
+    setDisposition(next);
     setConfirmed({});
     setConfirmName("");
   }
@@ -171,13 +196,22 @@ export function WorkbenchCleanupDialog({
       ? level
       : (levels.find((item) => item.available)?.level ?? null);
   const selected = levels.find((item) => item.level === effectiveLevel) ?? null;
+  const selectedGroup = selected ? LEVEL_META[selected.level].group : "clean";
+  const isDeleteLevel = selectedGroup === "delete";
   const blockers = selected?.blockers ?? preview?.blockers ?? [];
-  const requires = selected?.requires ?? [];
+  const requires = isDeleteLevel
+    ? ((disposition === "trash"
+        ? selected?.requires_trash
+        : selected?.requires_purge) ??
+      selected?.requires ??
+      [])
+    : (selected?.requires ?? []);
   const confirmTarget =
     taskPreview?.name ??
     (target?.kind === "run" ? target.taskId : (target?.name ?? ""));
+  const requiresConfirmName = requires.includes("confirm_name");
   const confirmNameMatches =
-    !requires.includes("confirm_name") ||
+    !requiresConfirmName ||
     (confirmName.trim() !== "" && confirmName.trim() === String(confirmTarget).trim());
   const requirementsMet = requires.every((requirement) => {
     if (requirement === "confirm_name") return confirmNameMatches;
@@ -185,6 +219,77 @@ export function WorkbenchCleanupDialog({
   });
   const canConfirm =
     Boolean(selected?.available) && !busy && blockers.length === 0 && requirementsMet;
+  const categoryLabels = Object.entries(preview?.bytes_by_category ?? {}).filter(
+    ([key, value]) => key in CATEGORY_LABELS && Number(value) > 0,
+  );
+  const cleanLevels = levels.filter((item) => LEVEL_META[item.level].group === "clean");
+  const deleteLevels = levels.filter(
+    (item) => LEVEL_META[item.level].group === "delete",
+  );
+
+  function renderLevelOption(option: WorkbenchCleanupLevelOption) {
+    const meta = LEVEL_META[option.level];
+    const deleteLevel = meta.group === "delete";
+    const trashSelected = deleteLevel && disposition === "trash";
+    const sizeLabel = !deleteLevel
+      ? option.frees_bytes > 0
+        ? `约释放 ${formatBytes(option.frees_bytes)}`
+        : "不释放空间"
+      : trashSelected
+        ? option.process_bytes
+          ? `立即释放 ${formatBytes(option.process_bytes)}`
+          : "不释放空间"
+        : option.frees_bytes > 0
+          ? `彻底删除 ${formatBytes(option.frees_bytes)}`
+          : "不释放空间";
+    return (
+      <label
+        key={option.level}
+        className={cn(
+          "flex cursor-pointer gap-3 rounded-control border px-3 py-3 transition-colors",
+          option.available
+            ? "border-line hover:border-line-strong hover:bg-surface-muted"
+            : "cursor-not-allowed border-line bg-surface-muted opacity-60",
+          effectiveLevel === option.level && option.available
+            ? "border-accent bg-accent-soft/40 ring-1 ring-accent/20"
+            : "",
+        )}
+      >
+        <input
+          type="radio"
+          className="mt-1 h-4 w-4 accent-accent"
+          name="workbench-cleanup-level"
+          value={option.level}
+          checked={effectiveLevel === option.level}
+          disabled={!option.available || busy}
+          onChange={() => chooseLevel(option.level)}
+        />
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-medium text-ink">{meta.title}</span>
+            <span className="text-[11px] text-ink-3">{sizeLabel}</span>
+          </span>
+          <span className="mt-1 block text-xs leading-5 text-ink-2">{meta.hint}</span>
+          {deleteLevel ? (
+            <span className="mt-1 block text-[11px] leading-5 text-ink-3">
+              {trashSelected
+                ? option.level === "remove_task"
+                  ? "只移入任务配置；运行、结果和反馈保留。"
+                  : `结果和摘要 ${
+                      option.trash_bytes ? formatBytes(option.trash_bytes) : "已清理"
+                    } 进入回收站，可在系统设置还原。`
+                : "不进入回收站，立即释放全部占用，不可还原。"}
+            </span>
+          ) : null}
+          {!option.available && option.blockers.length ? (
+            <span className="mt-1 block text-[11px] leading-5 text-danger">
+              {option.blockers[0]}
+            </span>
+          ) : null}
+        </span>
+      </label>
+    );
+  }
 
   async function confirm() {
     if (!target || !preview || !selected) return;
@@ -193,14 +298,17 @@ export function WorkbenchCleanupDialog({
     const body: WorkbenchCleanupActionRequest = {
       level: selected.level,
       request_id: requestId || makeRequestId(target),
+      ...(isDeleteLevel ? { disposition } : {}),
     };
-    for (const requirement of selected.requires) {
+    for (const requirement of requires) {
       if (requirement === "confirm_name") {
         body.confirm_name = confirmName.trim();
       } else if (requirement === "purge_feedback") {
         body.purge_feedback = true;
       } else if (requirement === "detach_batch") {
         body.detach_batch = true;
+      } else if (requirement === "accept_trash") {
+        body.accept_trash = true;
       } else {
         (body as unknown as Record<string, unknown>)[requirement] = true;
       }
@@ -210,13 +318,12 @@ export function WorkbenchCleanupDialog({
         target.kind === "run"
           ? await cleanupTask(target.taskId, body)
           : await cleanupWorkbenchNode(target.nodeId, body);
-      const deleted =
-        selected.level === "delete_run" ||
-        selected.level === "remove_task" ||
-        selected.level === "delete_task";
+      const deleted = isDeleteLevel;
+      const trash = isDeleteLevel && disposition === "trash";
       const name =
         taskPreview?.name ?? (target.kind === "run" ? target.taskId : target.name);
       const groupTaskCount = groupPreview?.task_count ?? taskPreview?.runs.length ?? 0;
+      const trashBytes = result.trash_bytes ?? selected.trash_bytes ?? 0;
       const message =
         selected.level === "details"
           ? target.kind === "group"
@@ -226,19 +333,24 @@ export function WorkbenchCleanupDialog({
             ? target.kind === "group"
               ? `已清理目录「${name}」下 ${groupTaskCount} 个任务的采集结果，释放 ${formatBytes(result.bytes)}；运行记录和运行摘要保留。`
               : `已清理「${name}」的采集结果，释放 ${formatBytes(result.bytes)}；运行记录和运行摘要保留。`
-            : selected.level === "remove_task"
-              ? target.kind === "group"
-                ? `已删除目录「${name}」下的 ${groupTaskCount} 个任务；运行记录和结果保留在最近运行。`
-                : `已删除任务「${name}」；运行记录和结果保留在最近运行。`
-              : selected.level === "delete_task"
-                ? target.kind === "group"
-                  ? `已删除目录「${name}」下的 ${groupTaskCount} 个任务及其全部运行。`
-                  : `已删除任务「${name}」及其全部运行。`
-                : `已删除运行记录 ${target.kind === "run" ? target.taskId : name}。`;
+            : trash
+              ? selected.level === "remove_task"
+                ? `已把任务「${name}」移出任务树并移入回收站；运行记录和结果保留。`
+                : target.kind === "group"
+                  ? `已把目录「${name}」下的 ${groupTaskCount} 个任务移入回收站；立即释放 ${formatBytes(result.bytes)}，结果和摘要 ${formatBytes(trashBytes)} 保留在回收站。`
+                  : `已把「${name}」移入回收站；立即释放 ${formatBytes(result.bytes)}，结果和摘要 ${formatBytes(trashBytes)} 保留在回收站。`
+              : selected.level === "remove_task"
+                ? `已彻底删除任务「${name}」的配置和节点；运行记录保留。`
+                : target.kind === "group"
+                  ? `已彻底删除目录「${name}」下的 ${groupTaskCount} 个任务及其全部数据。`
+                  : `已彻底删除「${name}」及其全部数据。`;
       onCompleted(result.duplicate ? `${message} 这次请求已经完成过。` : message, {
         level: selected.level,
+        disposition: isDeleteLevel ? disposition : undefined,
         deleted,
+        trash,
         bytes: result.bytes,
+        trashBytes,
         files: result.files,
         nodeIds: result.node_ids,
         taskIds: result.task_ids,
@@ -259,8 +371,17 @@ export function WorkbenchCleanupDialog({
         : `清理数据 · ${target?.name ?? ""}`;
   const description =
     target?.kind === "group"
-      ? "清理范围包含目录和嵌套目录下的全部任务；目录本身保留。选择保留层级后，不可恢复的操作需要显式确认。"
-      : "选择保留层级；清理会删除部分数据，删除会移除对象记录。不可恢复的操作需要显式确认。";
+      ? "清理范围包含目录和嵌套目录下的全部任务；目录本身保留。清理数据立即生效，删除记录默认移入回收站。"
+      : "清理数据会立即删除文件；删除记录默认移入回收站，也可以彻底删除。";
+  const ctaLabel = selected
+    ? LEVEL_META[selected.level].group === "clean"
+      ? LEVEL_META[selected.level].cta
+      : disposition === "trash"
+        ? selected.level === "remove_task"
+          ? "移出任务树并移入回收站"
+          : "移入回收站"
+        : "彻底删除"
+    : "确认清理";
 
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
@@ -307,7 +428,7 @@ export function WorkbenchCleanupDialog({
             </Dialog.Close>
           </header>
 
-          <div className="space-y-4 px-4 py-5 sm:px-6">
+          <div className="space-y-4 px-4 pb-24 pt-5 sm:px-6">
             <div className="rounded-control border border-line bg-surface-muted px-3 py-3 text-xs leading-5 text-ink-2">
               <p className="font-medium text-ink">
                 {taskPreview?.name ?? target?.name ?? ""}
@@ -320,11 +441,24 @@ export function WorkbenchCleanupDialog({
                     )} 个未结束`}
               </p>
               {preview ? (
-                <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-                  <span>总占用 {formatBytes(preview.bytes)}</span>
-                  <span>{formatNumber(preview.files)} 个文件</span>
-                  <span>关联验收反馈 {formatNumber(preview.feedback_count ?? 0)}</span>
-                </div>
+                <>
+                  <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                    <span>总占用 {formatBytes(preview.bytes)}</span>
+                    <span>{formatNumber(preview.files)} 个文件</span>
+                    <span>
+                      关联验收反馈 {formatNumber(preview.feedback_count ?? 0)}
+                    </span>
+                  </div>
+                  {categoryLabels.length ? (
+                    <ul className="mt-2 space-y-0.5">
+                      {categoryLabels.map(([key, value]) => (
+                        <li key={key}>
+                          {CATEGORY_LABELS[key]} {formatBytes(Number(value))}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </>
               ) : null}
               {target?.kind === "group" ? (
                 <p className="mt-1">清理范围包含嵌套目录中的全部任务；目录本身保留。</p>
@@ -353,52 +487,83 @@ export function WorkbenchCleanupDialog({
               <>
                 {levels.length ? (
                   <div>
-                    <p className="mb-2 text-xs font-medium text-ink">清理方式</p>
-                    <div role="radiogroup" aria-label="清理方式" className="grid gap-2">
-                      {levels.map((option) => (
-                        <label
-                          key={option.level}
-                          className={cn(
-                            "flex cursor-pointer gap-3 rounded-control border px-3 py-3 transition-colors",
-                            option.available
-                              ? "border-line hover:border-line-strong hover:bg-surface-muted"
-                              : "cursor-not-allowed border-line bg-surface-muted opacity-60",
-                            effectiveLevel === option.level && option.available
-                              ? "border-accent bg-accent-soft/40 ring-1 ring-accent/20"
-                              : "",
-                          )}
-                        >
-                          <input
-                            type="radio"
-                            className="mt-1 h-4 w-4 accent-accent"
-                            name="workbench-cleanup-level"
-                            value={option.level}
-                            checked={effectiveLevel === option.level}
-                            disabled={!option.available || busy}
-                            onChange={() => chooseLevel(option.level)}
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="text-sm font-medium text-ink">
-                                {levelTitle(option.level)}
-                              </span>
-                              <span className="text-[11px] text-ink-3">
-                                {option.frees_bytes > 0
-                                  ? `约释放 ${formatBytes(option.frees_bytes)}`
-                                  : "不释放空间"}
-                              </span>
-                            </span>
-                            <span className="mt-1 block text-xs leading-5 text-ink-2">
-                              {LEVEL_META[option.level].hint}
-                            </span>
-                            {!option.available && option.blockers.length ? (
-                              <span className="mt-1 block text-[11px] leading-5 text-danger">
-                                {option.blockers[0]}
-                              </span>
-                            ) : null}
-                          </span>
-                        </label>
-                      ))}
+                    <div role="radiogroup" aria-label="清理方式" className="grid gap-4">
+                      {cleanLevels.length ? (
+                        <div className="space-y-2">
+                          <p className="text-xs font-medium text-ink">
+                            清理数据（保留记录）
+                          </p>
+                          <div className="grid gap-2">
+                            {cleanLevels.map(renderLevelOption)}
+                          </div>
+                        </div>
+                      ) : null}
+                      {deleteLevels.length ? (
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <p className="text-xs font-medium text-ink">删除记录</p>
+                            <p className="text-[11px] text-ink-3">
+                              删除记录默认移入回收站
+                            </p>
+                          </div>
+                          <div className="grid gap-2">
+                            {deleteLevels.map(renderLevelOption)}
+                          </div>
+                          {isDeleteLevel ? (
+                            <div className="rounded-control border border-line bg-surface-muted px-3 py-2.5">
+                              <p className="mb-2 text-[11px] font-medium text-ink">
+                                处理方式
+                              </p>
+                              <div
+                                role="radiogroup"
+                                aria-label="处理方式"
+                                className="grid gap-2"
+                              >
+                                <label className="flex cursor-pointer items-start gap-2 text-xs leading-5 text-ink-2">
+                                  <input
+                                    type="radio"
+                                    className="mt-0.5 h-3.5 w-3.5 accent-accent"
+                                    name="workbench-cleanup-disposition"
+                                    value="trash"
+                                    aria-label="移入回收站"
+                                    checked={disposition === "trash"}
+                                    disabled={busy}
+                                    onChange={() => chooseDisposition("trash")}
+                                  />
+                                  <span>
+                                    <span className="font-medium text-ink">
+                                      移入回收站
+                                    </span>
+                                    <span className="mt-0.5 block text-[11px] text-ink-3">
+                                      立即释放过程数据，结果和摘要保留，可在系统设置还原。
+                                    </span>
+                                  </span>
+                                </label>
+                                <label className="flex cursor-pointer items-start gap-2 text-xs leading-5 text-ink-2">
+                                  <input
+                                    type="radio"
+                                    className="mt-0.5 h-3.5 w-3.5 accent-accent"
+                                    name="workbench-cleanup-disposition"
+                                    value="purge"
+                                    aria-label="彻底删除"
+                                    checked={disposition === "purge"}
+                                    disabled={busy}
+                                    onChange={() => chooseDisposition("purge")}
+                                  />
+                                  <span>
+                                    <span className="font-medium text-ink">
+                                      彻底删除
+                                    </span>
+                                    <span className="mt-0.5 block text-[11px] text-ink-3">
+                                      立即释放全部占用，不进入回收站，不可还原。
+                                    </span>
+                                  </span>
+                                </label>
+                              </div>
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 ) : (
@@ -527,15 +692,15 @@ export function WorkbenchCleanupDialog({
             </Button>
             <Button
               type="button"
-              variant={selected?.level === "details" ? "secondary" : "danger"}
+              variant={
+                selected && LEVEL_META[selected.level].group === "clean"
+                  ? "secondary"
+                  : "danger"
+              }
               onClick={() => void confirm()}
               disabled={!canConfirm}
             >
-              {busy
-                ? "处理中…"
-                : selected
-                  ? LEVEL_META[selected.level].cta
-                  : "确认清理"}
+              {busy ? "处理中…" : ctaLabel}
             </Button>
           </footer>
         </Dialog.Content>

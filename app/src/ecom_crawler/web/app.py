@@ -24,7 +24,7 @@ from collections import Counter
 from collections.abc import Iterable
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -167,8 +167,20 @@ from ..runtime.store import (
     TaskNotFoundError,
     TaskStore,
     TaskTransitionError,
+    TrashConflictError,
+    TrashError,
 )
 from ..runtime.system_metrics import SystemMetricsSampler
+from ..runtime.trash import (
+    find_orphan_trash_dirs,
+    move_rule_file_to_trash,
+    move_run_dirs_to_trash,
+    purge_rule_trash,
+    purge_trash_files,
+    restore_rule_file,
+    restore_run_dirs_from_trash,
+    trash_relative,
+)
 from ..runtime.worker import Worker
 from .access import (
     LOOPBACK_HOSTS,
@@ -345,11 +357,13 @@ class WorkbenchCleanupRequest(BaseModel):
         "delete_task",
         "delete_run",
     ] | None = None
+    disposition: Literal["trash", "purge"] | None = None
     detach_batch: bool = False
     accept_delivery_impact: bool = False
     accept_no_continue: bool = False
     accept_feedback_impact: bool = False
     accept_unrecoverable: bool = False
+    accept_trash: bool = False
     confirm_name: str | None = Field(default=None, max_length=120)
     request_id: str | None = Field(default=None, max_length=120)
 
@@ -594,6 +608,17 @@ class RuleCleanupRequest(BaseModel):
     request_id: str = Field(min_length=1, max_length=200)
     reason: str | None = Field(default=None, max_length=2000)
     actor: str | None = Field(default=None, max_length=120)
+    disposition: Literal["trash", "purge"] = "purge"
+    accept_trash: bool = False
+
+
+class TrashSettingsRequest(BaseModel):
+    retention_days: int = Field(ge=1, le=90)
+    quota_bytes: int = Field(ge=0)
+
+
+class TrashEmptyRequest(BaseModel):
+    confirm: str = Field(min_length=1, max_length=40)
 
 
 class RuleCleanupReferences(BaseModel):
@@ -621,10 +646,12 @@ class RuleVersionCleanupPreview(BaseModel):
     blockers: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     can_purge: bool
+    can_trash: bool = False
 
 
 class RuleCleanupResult(BaseModel):
     purged: bool
+    moved_to_trash: bool = False
     cleanup_id: str
     rule_id: str
     rule_version: str
@@ -633,6 +660,8 @@ class RuleCleanupResult(BaseModel):
     bytes: int
     file_removed: bool
     residual_path: str | None = None
+    disposition: str | None = None
+    trash_id: str | None = None
     references: RuleCleanupReferences
 
 
@@ -817,6 +846,74 @@ DEFAULT_COLLECTION_SLOTS = 1
 
 
 BUILD_SLOTS_SETTING = "max_concurrent_builds"
+
+TRASH_RETENTION_SETTING = "trash_retention_days"
+TRASH_QUOTA_SETTING = "trash_quota_bytes"
+DEFAULT_TRASH_RETENTION_DAYS = 7
+DEFAULT_TRASH_QUOTA_BYTES = 20 * 1024**3
+
+
+def _trash_settings(store: TaskStore) -> dict[str, int]:
+    retention = DEFAULT_TRASH_RETENTION_DAYS
+    quota = DEFAULT_TRASH_QUOTA_BYTES
+    raw_retention = store.get_setting(TRASH_RETENTION_SETTING)
+    if raw_retention is not None:
+        try:
+            retention = max(1, min(90, int(raw_retention)))
+        except ValueError:
+            logger.warning("Invalid saved trash retention, using default")
+    raw_quota = store.get_setting(TRASH_QUOTA_SETTING)
+    if raw_quota is not None:
+        try:
+            quota = max(0, int(raw_quota))
+        except ValueError:
+            logger.warning("Invalid saved trash quota, using default")
+    return {"retention_days": retention, "quota_bytes": quota}
+
+
+def _trash_expires_at(retention_days: int) -> str:
+    return (datetime.now(UTC) + timedelta(days=max(1, retention_days))).isoformat(
+        timespec="seconds"
+    )
+
+
+def _trash_public(item: dict[str, Any]) -> dict[str, Any]:
+    payload = item.get("payload") or {}
+    summary: dict[str, Any] = {}
+    if item["kind"] == "task":
+        summary = {
+            "node_id": (payload.get("node") or {}).get("node_id"),
+            "runs": len(payload.get("tasks") or []),
+            "purge_runs": bool(payload.get("purge_runs")),
+        }
+    elif item["kind"] == "run":
+        summary = {"task_id": (payload.get("task") or {}).get("task_id")}
+    elif item["kind"] == "task_config":
+        summary = {
+            "node_id": (payload.get("node") or {}).get("node_id"),
+            "runs": len(payload.get("run_links") or []),
+        }
+    elif item["kind"] == "rule_version":
+        version = payload.get("version") or {}
+        summary = {
+            "rule_id": version.get("rule_id"),
+            "rule_version": version.get("rule_version"),
+            "sha256": version.get("sha256"),
+        }
+    return {
+        "trash_id": item["trash_id"],
+        "kind": item["kind"],
+        "label": item["label"],
+        "status": item["status"],
+        "bytes": item["bytes"],
+        "process_bytes": item["process_bytes"],
+        "created_at": item["created_at"],
+        "expires_at": item["expires_at"],
+        "restored_at": item["restored_at"],
+        "purged_at": item["purged_at"],
+        "error": item["error"],
+        "summary": summary,
+    }
 
 
 def _saved_slots(store: TaskStore, setting: str) -> int | None:
@@ -1106,6 +1203,160 @@ def _sqlite_bytes(db_path: Path) -> int:
     return total
 
 
+def _reconcile_trash(
+    store: TaskStore, out_root: Path, rules_dir: Path | None
+) -> None:
+    for item in store.list_trash_items(statuses=["PREPARING"], limit=100):
+        try:
+            payload = item.get("payload") or {}
+            kind = item["kind"]
+            task_ids: list[str] = []
+            exists = False
+            if kind == "run":
+                task_id = str((payload.get("task") or {}).get("task_id") or "")
+                task_ids = [task_id] if task_id else []
+                exists = bool(task_id) and store.get_task(task_id) is not None
+            elif kind in {"task", "task_config"}:
+                node_id = str((payload.get("node") or {}).get("node_id") or "")
+                exists = bool(node_id) and store.get_workbench_node(node_id) is not None
+                task_ids = [
+                    str(task.get("task_id"))
+                    for task in payload.get("tasks") or []
+                    if task.get("task_id")
+                ]
+            elif kind == "rule_version":
+                version = payload.get("version") or {}
+                exists = (
+                    store.get_rule_version(
+                        str(version.get("rule_id") or ""),
+                        str(version.get("rule_version") or ""),
+                    )
+                    is not None
+                )
+            if exists:
+                if kind in {"run", "task", "task_config"} and task_ids:
+                    result = restore_run_dirs_from_trash(
+                        out_root, item["trash_id"], task_ids
+                    )
+                    if result["conflicts"]:
+                        raise TrashError("恢复目标已存在")
+                elif kind == "rule_version" and rules_dir is not None:
+                    version = payload.get("version") or {}
+                    result = restore_rule_file(
+                        rules_dir, item["trash_id"], str(version.get("path") or "")
+                    )
+                    if result.get("conflict"):
+                        raise TrashError("规则文件目标已存在")
+                store.mark_trash_purged(item["trash_id"])
+            else:
+                store.update_trash_item(item["trash_id"], status="READY")
+        except Exception:
+            logger.exception("failed to reconcile trash item %s", item["trash_id"])
+            store.mark_trash_failed(item["trash_id"], "启动恢复失败")
+    known = {
+        item["trash_id"]
+        for item in store.list_trash_items(statuses=None, limit=5000)
+    }
+    for root in (out_root, rules_dir):
+        if root is None:
+            continue
+        for name in find_orphan_trash_dirs(Path(root), known):
+            source = Path(root) / "_trash" / name
+            destination = Path(root) / "_trash" / "_orphan" / name
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.replace(source, destination)
+            except OSError:
+                logger.exception("failed to quarantine orphan trash dir %s", source)
+
+
+def _purge_trash_item(
+    store: TaskStore,
+    out_root: Path,
+    rules_dir: Path | None,
+    item: dict[str, Any],
+    *,
+    actor: str = "local-user",
+) -> dict[str, Any]:
+    if item["status"] not in {"READY", "FAILED"}:
+        raise TrashError(f"回收站条目状态为 {item['status']}，不能彻底删除")
+    if item["kind"] == "rule_version" and rules_dir is None:
+        raise TrashError("规则目录未配置，不能清除规则版本")
+    file_result = (
+        purge_rule_trash(rules_dir, item["trash_id"])
+        if item["kind"] == "rule_version"
+        else purge_trash_files(out_root, item["trash_id"])
+    )
+    request_id = f"trash-purge-{uuid.uuid4().hex[:12]}"
+    store.start_data_cleanup(
+        request_id=request_id,
+        target_type="trash",
+        target_id=item["trash_id"],
+        level="purge",
+        task_ids=list((item.get("payload") or {}).get("task_ids") or []),
+        feedback_ids=[],
+        summary={"kind": item["kind"], "label": item["label"], "actor": actor},
+        disposition="purge",
+        trash_ids=[item["trash_id"]],
+    )
+    if file_result["residual_paths"]:
+        store.finish_data_cleanup(
+            request_id,
+            status="PARTIAL",
+            bytes=file_result["bytes"],
+            files=file_result["files"],
+            residual_paths=file_result["residual_paths"],
+            error="; ".join(file_result["errors"]) or "partial purge",
+        )
+        store.mark_trash_failed(
+            item["trash_id"],
+            "; ".join(file_result["errors"]) or "文件未能全部删除",
+        )
+        raise TrashError("回收站文件未能全部删除")
+    purged = store.mark_trash_purged(item["trash_id"])
+    store.finish_data_cleanup(
+        request_id,
+        status="DONE",
+        bytes=file_result["bytes"],
+        files=file_result["files"],
+    )
+    return purged
+
+
+def _purge_expired_trash(
+    store: TaskStore,
+    out_root: Path,
+    rules_dir: Path | None,
+    *,
+    limit: int = 3,
+) -> list[dict[str, Any]]:
+    purged: list[dict[str, Any]] = []
+    for item in store.list_expired_trash(limit=limit):
+        try:
+            purged.append(
+                _purge_trash_item(
+                    store, out_root, rules_dir, item, actor="trash-retention"
+                )
+            )
+        except Exception:
+            logger.exception("failed to purge expired trash item %s", item["trash_id"])
+    return purged
+
+
+def _trash_janitor(
+    store: TaskStore,
+    out_root: Path,
+    rules_dir: Path | None,
+    stop: threading.Event,
+) -> None:
+    while not stop.is_set():
+        try:
+            _purge_expired_trash(store, out_root, rules_dir, limit=3)
+        except Exception:
+            logger.exception("trash janitor failed")
+        stop.wait(3600)
+
+
 def _with_cleanup_stats(out_root: Path, preview: dict[str, Any]) -> dict[str, Any]:
     byte_categories: dict[str, int] = {}
     file_categories: dict[str, int] = {}
@@ -1158,6 +1409,7 @@ def _cleanup_level_requires(
     level: str,
     *,
     target_type: str,
+    disposition: str = "purge",
 ) -> list[str]:
     can_continue = bool(preview.get("can_continue"))
     batch_links = preview.get("batch_links") or []
@@ -1172,12 +1424,20 @@ def _cleanup_level_requires(
             requires.append("accept_feedback_impact")
         requires.append("accept_unrecoverable")
     if level in {"delete_run", "delete_task"}:
-        if feedback_count:
-            requires.append("purge_feedback")
         if batch_links:
             requires.append("detach_batch")
-        requires.append("accept_unrecoverable")
-    if level in {"remove_task", "delete_task"}:
+        if disposition == "trash":
+            requires.append("accept_trash")
+        else:
+            if feedback_count:
+                requires.append("purge_feedback")
+            requires.append("accept_unrecoverable")
+    if level == "remove_task":
+        if disposition == "trash":
+            requires.append("accept_trash")
+        else:
+            requires.append("confirm_name")
+    if level == "delete_task" and disposition != "trash":
         requires.append("confirm_name")
     return requires
 
@@ -1198,12 +1458,38 @@ def _cleanup_levels(
     total_bytes = int(preview.get("bytes") or 0)
     total_files = int(preview.get("files") or 0)
 
+    def delete_level(level: str, *, frees: int, files: int) -> dict[str, Any]:
+        return {
+            "level": level,
+            "available": not delete_blockers,
+            "frees_bytes": frees,
+            "frees_files": files,
+            "process_bytes": process_bytes,
+            "process_files": process_files,
+            "trash_bytes": max(0, frees - process_bytes),
+            "trash_files": max(0, files - process_files),
+            "requires": _cleanup_level_requires(
+                preview, level, target_type=target_type, disposition="purge"
+            ),
+            "requires_trash": _cleanup_level_requires(
+                preview, level, target_type=target_type, disposition="trash"
+            ),
+            "requires_purge": _cleanup_level_requires(
+                preview, level, target_type=target_type, disposition="purge"
+            ),
+            "blockers": delete_blockers,
+        }
+
     levels = [
         {
             "level": "details",
             "available": process_bytes > 0 and not details_blockers,
             "frees_bytes": process_bytes,
             "frees_files": process_files,
+            "process_bytes": process_bytes,
+            "process_files": process_files,
+            "trash_bytes": 0,
+            "trash_files": 0,
             "blockers": details_blockers,
             "requires": _cleanup_level_requires(
                 preview, "details", target_type=target_type
@@ -1215,6 +1501,10 @@ def _cleanup_levels(
             and not result_blockers,
             "frees_bytes": process_bytes + result_bytes,
             "frees_files": process_files + result_files,
+            "process_bytes": process_bytes,
+            "process_files": process_files,
+            "trash_bytes": 0,
+            "trash_files": 0,
             "blockers": result_blockers,
             "requires": _cleanup_level_requires(
                 preview, "results", target_type=target_type
@@ -1223,16 +1513,7 @@ def _cleanup_levels(
     ]
     if target_type == "run":
         levels.append(
-            {
-                "level": "delete_run",
-                "available": not delete_blockers,
-                "frees_bytes": total_bytes,
-                "frees_files": total_files,
-                "blockers": delete_blockers,
-                "requires": _cleanup_level_requires(
-                    preview, "delete_run", target_type=target_type
-                ),
-            }
+            delete_level("delete_run", frees=total_bytes, files=total_files)
         )
     else:
         levels.extend(
@@ -1242,21 +1523,33 @@ def _cleanup_levels(
                     "available": not details_blockers,
                     "frees_bytes": 0,
                     "frees_files": 0,
+                    "process_bytes": 0,
+                    "process_files": 0,
+                    "trash_bytes": 0,
+                    "trash_files": 0,
+                    "requires": _cleanup_level_requires(
+                        preview,
+                        "remove_task",
+                        target_type=target_type,
+                        disposition="purge",
+                    ),
+                    "requires_trash": _cleanup_level_requires(
+                        preview,
+                        "remove_task",
+                        target_type=target_type,
+                        disposition="trash",
+                    ),
+                    "requires_purge": _cleanup_level_requires(
+                        preview,
+                        "remove_task",
+                        target_type=target_type,
+                        disposition="purge",
+                    ),
                     "blockers": details_blockers,
-                    "requires": _cleanup_level_requires(
-                        preview, "remove_task", target_type=target_type
-                    ),
                 },
-                {
-                    "level": "delete_task",
-                    "available": not delete_blockers,
-                    "frees_bytes": total_bytes,
-                    "frees_files": total_files,
-                    "blockers": delete_blockers,
-                    "requires": _cleanup_level_requires(
-                        preview, "delete_task", target_type=target_type
-                    ),
-                },
+                delete_level(
+                    "delete_task", frees=total_bytes, files=total_files
+                ),
             ]
         )
     return levels
@@ -1584,8 +1877,6 @@ def _rule_cleanup_blockers(references: dict[str, Any]) -> list[str]:
         blockers.append(f"仍有 {references['batch_sites']} 个批次站点指向")
     if references.get("workbench_defs"):
         blockers.append(f"仍有 {references['workbench_defs']} 个任务定义指向")
-    if references.get("activations"):
-        blockers.append(f"激活审计引用 {references['activations']} 条")
     if references.get("child_versions"):
         blockers.append(f"有 {references['child_versions']} 个新版本以它为父版本")
     return blockers
@@ -1605,9 +1896,10 @@ def _rule_cleanup_preview(
     )
     blockers: list[str] = []
     warnings: list[str] = []
-    if version.status not in {"candidate", "rejected"}:
+    if version.status not in {"candidate", "rejected", "superseded", "retired"}:
         blockers.append(
-            f"当前状态为 {version.status}，只允许清理 candidate/rejected 版本"
+            f"当前状态为 {version.status}，只允许清理 candidate、rejected、"
+            "superseded 或 retired 版本"
         )
     blockers.extend(_rule_cleanup_blockers(references))
     file_exists = False
@@ -1641,6 +1933,11 @@ def _rule_cleanup_preview(
             f"{references['builds']} 个已结束构建保留版本号和哈希；"
             "构建详情会显示规则版本已清理"
         )
+    if references.get("activations"):
+        warnings.append(
+            f"{references['activations']} 条激活审计保留版本号和哈希；"
+            "删除后审计仍可读，但不能解析规则文件"
+        )
     return {
         "rule_id": version.rule_id,
         "rule_version": version.rule_version,
@@ -1653,6 +1950,7 @@ def _rule_cleanup_preview(
         "blockers": blockers,
         "warnings": warnings,
         "can_purge": not blockers,
+        "can_trash": not blockers,
     }
 
 
@@ -1670,8 +1968,14 @@ def _resolve_rule_path(
 
 
 def _finish_rule_cleanup(
-    store: TaskStore, cleanup: dict[str, Any], rules_dir: Path | None
+    store: TaskStore,
+    cleanup: dict[str, Any],
+    rules_dir: Path | None,
+    *,
+    disposition: str = "purge",
 ) -> dict[str, Any]:
+    if disposition == "trash":
+        return _rule_cleanup_payload(cleanup)
     path = _resolve_rule_path(rules_dir, str(cleanup["path"]))
     residual_path = None
     file_removed = path is None
@@ -1703,7 +2007,8 @@ def _finish_rule_cleanup(
 
 def _rule_cleanup_payload(cleanup: dict[str, Any]) -> dict[str, Any]:
     return {
-        "purged": True,
+        "purged": cleanup.get("disposition") != "trash",
+        "moved_to_trash": cleanup.get("disposition") == "trash",
         "cleanup_id": cleanup["cleanup_id"],
         "rule_id": cleanup["rule_id"],
         "rule_version": cleanup["rule_version"],
@@ -1713,6 +2018,8 @@ def _rule_cleanup_payload(cleanup: dict[str, Any]) -> dict[str, Any]:
         "file_removed": cleanup["file_removed"],
         "residual_path": cleanup["residual_path"],
         "references": cleanup["references"],
+        "disposition": cleanup.get("disposition"),
+        "trash_id": cleanup.get("trash_id"),
     }
 
 
@@ -3504,8 +3811,12 @@ def create_app(
     async def lifespan(application: FastAPI) -> Any:
         if build_manager is not None and not read_only:
             build_manager.reconcile()
+        if not read_only:
+            _reconcile_trash(store, root, rules)
         stop = threading.Event() if manage_worker else None
         thread: threading.Thread | None = None
+        trash_stop: threading.Event | None = None
+        trash_thread: threading.Thread | None = None
         if stop is not None:
             worker = Worker(
                 store,
@@ -3524,6 +3835,15 @@ def create_app(
                 daemon=True,
             )
             thread.start()
+        if manage_worker and not read_only:
+            trash_stop = threading.Event()
+            trash_thread = threading.Thread(
+                target=_trash_janitor,
+                args=(store, root, rules, trash_stop),
+                name="trash-janitor",
+                daemon=True,
+            )
+            trash_thread.start()
         try:
             yield
         finally:
@@ -3531,10 +3851,16 @@ def create_app(
                 build_manager.shutdown()
             if stop is not None:
                 stop.set()
+            if trash_stop is not None:
+                trash_stop.set()
             if thread is not None:
                 thread.join(timeout=10)
                 if thread.is_alive():
                     logger.warning("managed worker did not stop within 10s")
+            if trash_thread is not None:
+                trash_thread.join(timeout=5)
+                if trash_thread.is_alive():
+                    logger.warning("trash janitor did not stop within 5s")
 
     app = FastAPI(
         title="ecom-crawler",
@@ -5043,6 +5369,188 @@ def create_app(
         response.headers["Cache-Control"] = "no-store"
         return {"ok": True}
 
+    @app.get("/api/trash/summary")
+    def trash_summary() -> dict[str, Any]:
+        settings = _trash_settings(store)
+        summary = store.trash_summary()
+        return {
+            **summary,
+            "settings": settings,
+            "quota_exceeded": (
+                settings["quota_bytes"] > 0
+                and int(summary["bytes"]) > settings["quota_bytes"]
+            ),
+        }
+
+    @app.get("/api/trash")
+    def list_trash(
+        kind: str | None = None,
+        status: Literal["READY", "FAILED", "RESTORED", "PURGED"] | None = None,
+    ) -> dict[str, Any]:
+        try:
+            _purge_expired_trash(store, root, rules, limit=2)
+        except Exception:
+            logger.exception("failed to purge expired trash before listing")
+        statuses = [status] if status else ["READY", "FAILED"]
+        items = [
+            _trash_public(item)
+            for item in store.list_trash_items(
+                kinds=[kind] if kind else None,
+                statuses=statuses,
+                limit=200,
+            )
+        ]
+        summary = store.trash_summary()
+        settings = _trash_settings(store)
+        return {
+            **summary,
+            "items": items,
+            "settings": settings,
+            "quota_exceeded": (
+                settings["quota_bytes"] > 0
+                and int(summary["bytes"]) > settings["quota_bytes"]
+            ),
+        }
+
+    @app.put("/api/trash/settings")
+    def save_trash_settings(payload: TrashSettingsRequest) -> dict[str, Any]:
+        store.set_setting(TRASH_RETENTION_SETTING, str(payload.retention_days))
+        store.set_setting(TRASH_QUOTA_SETTING, str(payload.quota_bytes))
+        summary = store.trash_summary()
+        return {
+            **summary,
+            "settings": _trash_settings(store),
+            "quota_exceeded": (
+                payload.quota_bytes > 0
+                and int(summary["bytes"]) > payload.quota_bytes
+            ),
+        }
+
+    @app.post("/api/trash/{trash_id}/restore")
+    def restore_trash(trash_id: str) -> dict[str, Any]:
+        item = store.get_trash_item(trash_id)
+        if item is None:
+            raise _error("NOT_FOUND", f"unknown trash item: {trash_id}", 404)
+        if item["status"] != "READY":
+            raise _error(
+                "TRASH_NOT_READY",
+                f"回收站条目状态为 {item['status']}，不能还原",
+                409,
+            )
+        payload = item["payload"] or {}
+        kind = item["kind"]
+        task_ids: list[str] = []
+        warnings: list[str] = []
+        files_moved = False
+        if kind == "run":
+            task_id = str((payload.get("task") or {}).get("task_id") or "")
+            task_ids = [task_id] if task_id else []
+        elif kind == "task":
+            task_ids = [
+                str(task.get("task_id"))
+                for task in payload.get("tasks") or []
+                if task.get("task_id")
+            ]
+        if kind in {"run", "task"} and task_ids:
+            result = restore_run_dirs_from_trash(root, trash_id, task_ids)
+            if result["conflicts"]:
+                raise _error(
+                    "TRASH_CONFLICT",
+                    "目标运行目录已存在：" + "、".join(result["conflicts"]),
+                    409,
+                )
+            warnings.extend(
+                f"运行 {task_id} 的结果文件已缺失，只还原账本记录"
+                for task_id in result["missing"]
+            )
+            files_moved = bool(result["restored"])
+        elif kind == "rule_version":
+            if rules is None:
+                raise _error("TRASH_UNAVAILABLE", "规则目录未配置，不能还原规则版本", 409)
+            version = payload.get("version") or {}
+            result = restore_rule_file(
+                rules, trash_id, str(version.get("path") or "")
+            )
+            if result.get("missing"):
+                raise _error("TRASH_FILE_MISSING", "规则文件已缺失，不能还原", 409)
+            if result.get("conflict"):
+                raise _error("TRASH_CONFLICT", "规则文件目标已存在", 409)
+            files_moved = bool(result.get("restored"))
+        request_id = f"trash-restore-{uuid.uuid4().hex[:12]}"
+        store.start_data_cleanup(
+            request_id=request_id,
+            target_type="trash",
+            target_id=trash_id,
+            level="restore",
+            task_ids=task_ids,
+            feedback_ids=[],
+            summary={"kind": kind, "label": item["label"]},
+            disposition="restore",
+            trash_ids=[trash_id],
+        )
+        try:
+            restored = store.restore_trash_item(trash_id)
+        except (TrashConflictError, TrashError) as exc:
+            if files_moved and kind in {"run", "task"}:
+                try:
+                    move_run_dirs_to_trash(root, task_ids, trash_id)
+                except OSError:
+                    logger.exception("failed to move files back after restore error")
+            elif files_moved and kind == "rule_version" and rules is not None:
+                try:
+                    move_rule_file_to_trash(
+                        rules, str((payload.get("version") or {}).get("path")), trash_id
+                    )
+                except (OSError, ValueError):
+                    logger.exception("failed to move rule file back after restore error")
+            store.finish_data_cleanup(
+                request_id, status="FAILED", error=str(exc)
+            )
+            raise _error("TRASH_CONFLICT", str(exc), 409) from exc
+        store.finish_data_cleanup(request_id, status="DONE")
+        current = store.get_trash_item(trash_id)
+        return {
+            "restored": True,
+            "item": _trash_public(current) if current else None,
+            "warnings": warnings + list(restored.get("warnings") or []),
+        }
+
+    @app.post("/api/trash/{trash_id}/purge")
+    def purge_trash(trash_id: str) -> dict[str, Any]:
+        item = store.get_trash_item(trash_id)
+        if item is None:
+            raise _error("NOT_FOUND", f"unknown trash item: {trash_id}", 404)
+        try:
+            purged = _purge_trash_item(store, root, rules, item)
+        except TrashError as exc:
+            raise _error("TRASH_PURGE_FAILED", str(exc), 409,
+                         {"trash_id": trash_id}) from exc
+        return {"purged": True, "item": _trash_public(purged)}
+
+    @app.post("/api/trash/empty")
+    def empty_trash(payload: TrashEmptyRequest) -> dict[str, Any]:
+        if payload.confirm.strip() != "清空回收站":
+            raise _error(
+                "TRASH_CONFIRM_REQUIRED",
+                "请输入“清空回收站”以确认",
+                400,
+            )
+        items = store.list_trash_items(
+            statuses=["READY", "FAILED"], limit=500
+        )
+        purged: list[dict[str, Any]] = []
+        errors: list[str] = []
+        for item in items:
+            try:
+                purged.append(_purge_trash_item(store, root, rules, item))
+            except (TrashError, OSError, KeyError) as exc:
+                errors.append(f"{item['trash_id']}: {exc}")
+        return {
+            "purged": len(purged),
+            "bytes": sum(int(item["bytes"]) for item in purged),
+            "errors": errors,
+        }
+
     @app.get("/api/system")
     def system_status() -> dict[str, Any]:
         return _system_payload()
@@ -6533,6 +7041,10 @@ def create_app(
             raise _error("RULE_NOT_FOUND", str(exc), 404) from exc
 
     @app.post(
+        "/api/rules/{rule_id}/versions/{rule_version}/cleanup",
+        response_model=RuleCleanupResult,
+    )
+    @app.post(
         "/api/rules/{rule_id}/versions/{rule_version}/purge",
         response_model=RuleCleanupResult,
     )
@@ -6541,6 +7053,7 @@ def create_app(
         rule_version: str,
         payload: RuleCleanupRequest,
     ) -> RuleCleanupResult:
+        disposition = payload.disposition
         existing = store.get_rule_cleanup_by_request(payload.request_id)
         if existing is not None:
             if (
@@ -6553,7 +7066,12 @@ def create_app(
                     409,
                 )
             return RuleCleanupResult.model_validate(
-                _finish_rule_cleanup(store, existing, rules)
+                _finish_rule_cleanup(
+                    store,
+                    existing,
+                    rules,
+                    disposition=existing.get("disposition") or "purge",
+                )
             )
         try:
             preview = _rule_cleanup_preview(store, rules, rule_id, rule_version)
@@ -6566,9 +7084,49 @@ def create_app(
                 409,
                 {"blockers": preview["blockers"]},
             )
+        if disposition == "trash" and not payload.accept_trash:
+            raise _error(
+                "RULE_CLEANUP_CONFIRMATION_REQUIRED",
+                "规则版本会移入回收站，请先确认",
+                409,
+                {"requires": ["accept_trash"]},
+            )
         version = store.get_rule_version(rule_id, rule_version)
         if version is None:
             raise _error("RULE_NOT_FOUND", "rule version disappeared", 404)
+        trash_id: str | None = None
+        if disposition == "trash":
+            settings = _trash_settings(store)
+            item = store.create_trash_item(
+                request_id=payload.request_id,
+                kind="rule_version",
+                label=f"{rule_id}@{rule_version}",
+                payload=store.build_rule_trash_payload(rule_id, rule_version),
+                files_path=None,
+                bytes_count=0,
+                process_bytes=0,
+                expires_at=_trash_expires_at(settings["retention_days"]),
+            )
+            trash_id = item["trash_id"]
+            moved = {"moved": False, "bytes": 0}
+            if rules is not None:
+                try:
+                    moved = move_rule_file_to_trash(
+                        rules, version.path, trash_id
+                    )
+                except (OSError, ValueError) as exc:
+                    store.mark_trash_purged(trash_id)
+                    raise _error(
+                        "RULE_CLEANUP_FILES",
+                        f"规则文件无法移入回收站：{exc}",
+                        409,
+                    ) from exc
+            store.update_trash_item(
+                trash_id,
+                status="READY",
+                files_path=trash_relative(trash_id),
+                bytes_count=int(moved.get("bytes") or 0),
+            )
         try:
             cleanup = store.purge_rule_version(
                 rule_id,
@@ -6580,11 +7138,24 @@ def create_app(
                 references=preview["references"],
                 actor=payload.actor or "local-user",
                 reason=payload.reason,
+                disposition=disposition,
+                trash_id=trash_id,
             )
         except RuleVersionError as exc:
+            if trash_id is not None:
+                try:
+                    if rules is not None and version.path:
+                        move_rule_file_to_trash(
+                            rules, version.path, trash_id
+                        )
+                except (OSError, ValueError):
+                    logger.exception("failed to move rule file back")
+                store.mark_trash_purged(trash_id)
             raise rule_error(exc) from exc
         return RuleCleanupResult.model_validate(
-            _finish_rule_cleanup(store, cleanup, rules)
+            _finish_rule_cleanup(
+                store, cleanup, rules, disposition=disposition
+            )
         )
 
     @app.get("/api/sites/{site_key}/rule", response_model=SiteRuleResponse)
@@ -8772,6 +9343,7 @@ def create_app(
         request: WorkbenchCleanupRequest,
         *,
         level: str,
+        disposition: str = "purge",
     ) -> dict[str, Any]:
         entry = _cleanup_level_entry(preview, level)
         if entry is None:
@@ -8790,11 +9362,23 @@ def create_app(
                     "blockers": entry.get("blockers") or [],
                 },
             )
+        requires = list(entry.get("requires") or [])
+        if level in {"delete_run", "delete_task", "remove_task"}:
+            requires = list(
+                entry.get(
+                    "requires_trash" if disposition == "trash" else "requires_purge",
+                    requires,
+                )
+                or []
+            )
         missing: list[str] = []
         target_name = str(preview.get("name") or "").strip()
-        for requirement in entry.get("requires") or []:
+        for requirement in requires:
             if requirement == "confirm_name":
                 if not target_name or (request.confirm_name or "").strip() != target_name:
+                    missing.append(requirement)
+            elif requirement == "accept_trash":
+                if not bool(request.accept_trash):
                     missing.append(requirement)
             elif not bool(getattr(request, requirement, False)):
                 missing.append(requirement)
@@ -8805,6 +9389,7 @@ def create_app(
                 409,
                 {
                     "level": level,
+                    "disposition": disposition,
                     "requires": missing,
                     "target_name": target_name or None,
                 },
@@ -8889,6 +9474,7 @@ def create_app(
         status: str,
         file_result: dict[str, Any] | None = None,
         error: str | None = None,
+        trash_ids: list[str] | None = None,
     ) -> dict[str, Any] | None:
         try:
             return store.finish_data_cleanup(
@@ -8898,6 +9484,7 @@ def create_app(
                 files=int((file_result or {}).get("files") or 0),
                 residual_paths=list((file_result or {}).get("residual_paths") or []),
                 error=error,
+                trash_ids=trash_ids,
             )
         except Exception:
             logger.exception("failed to finish cleanup audit %s", request_id)
@@ -8909,6 +9496,7 @@ def create_app(
         target_type: str,
         target_id: str,
         level: str,
+        disposition: str | None = None,
     ) -> dict[str, Any] | None:
         request_id = (request.request_id or "").strip()
         if not request_id:
@@ -8920,6 +9508,7 @@ def create_app(
             existing.get("target_type") != target_type
             or existing.get("target_id") != target_id
             or existing.get("level") != level
+            or (disposition is not None and existing.get("disposition") != disposition)
         ):
             raise _error(
                 "CLEANUP_REQUEST_REUSED",
@@ -8942,6 +9531,160 @@ def create_app(
             409,
             {"cleanup": existing},
         )
+
+    def _trash_run_record(
+        task_id: str,
+        preview: dict[str, Any],
+        request_id: str,
+        *,
+        detach_batch: bool,
+    ) -> dict[str, Any]:
+        settings = _trash_settings(store)
+        process_bytes = int(
+            (preview.get("bytes_by_category") or {}).get("process") or 0
+        )
+        payload = store.build_run_trash_payload(
+            task_id, details_cleared=process_bytes > 0
+        )
+        label = str(preview.get("name") or task_id)
+        item = store.create_trash_item(
+            request_id=f"{request_id}:{task_id}",
+            kind="run",
+            label=label,
+            payload=payload,
+            files_path=None,
+            bytes_count=0,
+            process_bytes=0,
+            expires_at=_trash_expires_at(settings["retention_days"]),
+        )
+        trash_id = item["trash_id"]
+        files = move_run_dirs_to_trash(root, [task_id], trash_id)
+        if files["errors"] and not files["moved"]:
+            store.mark_trash_purged(trash_id)
+            raise TrashError(
+                "运行文件无法移入回收站：" + "; ".join(files["errors"])
+            )
+        if files["process_bytes"] and not payload["task"].get("details_cleared_at"):
+            payload["task"]["details_cleared_at"] = utc_now()
+            store.update_trash_item(trash_id, payload=payload)
+        store.update_trash_item(
+            trash_id,
+            status="READY",
+            files_path=trash_relative(trash_id),
+            bytes_count=files["bytes"],
+            process_bytes=files["process_bytes"],
+        )
+        try:
+            result = store.purge_run(
+                task_id,
+                purge_feedback=True,
+                detach_batch=detach_batch,
+            )
+        except Exception:
+            restore_run_dirs_from_trash(root, trash_id, files["moved"])
+            store.mark_trash_purged(trash_id)
+            raise
+        return {
+            "trash_id": trash_id,
+            "label": label,
+            "files": files,
+            "ledger": result,
+        }
+
+    def _prepare_task_trash_records(
+        node_ids: list[str],
+        request_id: str,
+        *,
+        purge_runs: bool,
+    ) -> list[dict[str, Any]]:
+        settings = _trash_settings(store)
+        records: list[dict[str, Any]] = []
+        try:
+            for node_id in node_ids:
+                payload = store.build_task_trash_payload(
+                    node_id, purge_runs=purge_runs
+                )
+                node = payload.get("node") or {}
+                label = str(node.get("name") or node_id)
+                kind = "task" if purge_runs else "task_config"
+                item = store.create_trash_item(
+                    request_id=f"{request_id}:{node_id}",
+                    kind=kind,
+                    label=label,
+                    payload=payload,
+                    files_path=None,
+                    bytes_count=0,
+                    process_bytes=0,
+                    expires_at=_trash_expires_at(settings["retention_days"]),
+                )
+                record = {
+                    "node_id": node_id,
+                    "trash_id": item["trash_id"],
+                    "label": label,
+                    "files": {
+                        "moved": [],
+                        "bytes": 0,
+                        "files": 0,
+                        "process_bytes": 0,
+                        "process_files": 0,
+                        "residual_paths": [],
+                        "errors": [],
+                    },
+                }
+                if purge_runs:
+                    task_ids = [
+                        str(link["task_id"])
+                        for link in payload.get("run_links") or []
+                    ]
+                    files = move_run_dirs_to_trash(
+                        root, task_ids, item["trash_id"]
+                    )
+                    record["files"] = files
+                    if files["errors"] and not files["moved"]:
+                        raise TrashError(
+                            f"任务「{label}」的运行文件无法移入回收站："
+                            + "; ".join(files["errors"])
+                        )
+                    if files["process_bytes"]:
+                        for task in payload.get("tasks") or []:
+                            if not task.get("details_cleared_at"):
+                                task["details_cleared_at"] = utc_now()
+                        store.update_trash_item(item["trash_id"], payload=payload)
+                store.update_trash_item(
+                    item["trash_id"],
+                    status="READY",
+                    files_path=(
+                        trash_relative(item["trash_id"]) if purge_runs else None
+                    ),
+                    bytes_count=int(record["files"]["bytes"]),
+                    process_bytes=int(record["files"]["process_bytes"]),
+                )
+                records.append(record)
+        except Exception:
+            _rollback_task_trash_records(records)
+            raise
+        return records
+
+    def _rollback_task_trash_records(records: list[dict[str, Any]]) -> None:
+        for record in records:
+            files = record.get("files") or {}
+            if files.get("moved"):
+                try:
+                    restore_run_dirs_from_trash(
+                        root, record["trash_id"], files["moved"]
+                    )
+                except OSError:
+                    logger.exception(
+                        "failed to restore run files for trash %s",
+                        record["trash_id"],
+                    )
+            try:
+                store.mark_trash_purged(record["trash_id"])
+            except Exception:
+                logger.exception(
+                    "failed to clear trash item %s after rollback",
+                    record["trash_id"],
+                )
 
     def _workbench_cleanup_target(
         node_id: str,
@@ -8980,17 +9723,31 @@ def create_app(
                 "任务或目录清理需要选择 details、results、remove_task 或 delete_task",
                 400,
             )
+        if level in {"details", "results"} and request.disposition is not None:
+            raise _error(
+                "INVALID_CLEANUP_DISPOSITION",
+                "清理过程数据和采集结果不支持回收站",
+                400,
+            )
         node = store.get_workbench_node(node_id)
         if node is None:
             raise _error(
                 "NOT_FOUND", f"unknown workbench node: {node_id}", 404
             )
         target_type = "group" if node.node_type == "group" else "task"
+        disposition = (
+            request.disposition
+            if level in {"remove_task", "delete_task"}
+            else None
+        )
+        if level in {"remove_task", "delete_task"} and disposition is None:
+            disposition = "purge"
         duplicate = _cleanup_duplicate(
             request,
             target_type=target_type,
             target_id=node_id,
             level=level,
+            disposition=disposition,
         )
         if duplicate is not None:
             return duplicate
@@ -8999,7 +9756,9 @@ def create_app(
         preview = _enrich_cleanup_preview(
             store, root, preview, target_type=target_type
         )
-        _cleanup_validate(preview, request, level=level)
+        _cleanup_validate(
+            preview, request, level=level, disposition=disposition or "purge"
+        )
         request_id = _cleanup_request_id(request)
         audit = store.start_data_cleanup(
             request_id=request_id,
@@ -9009,6 +9768,7 @@ def create_app(
             task_ids=list(preview.get("task_ids") or []),
             feedback_ids=list(preview.get("feedback_ids") or []),
             summary=_cleanup_summary(preview, target_type=target_type),
+            disposition=disposition,
         )
         if audit["status"] != "RUNNING":
             if audit["status"] == "DONE":
@@ -9034,6 +9794,7 @@ def create_app(
             "errors": [],
             "status": "DONE",
         }
+        trash_records: list[dict[str, Any]] = []
         try:
             if level in {"details", "results"}:
                 file_result = _cleanup_files(
@@ -9068,53 +9829,108 @@ def create_app(
                     "files": file_result["files"],
                     "cleanup": audit,
                 }
-            if level == "delete_task":
-                file_result = _cleanup_files(
-                    list(preview.get("task_ids") or []), level
+            purge_runs = level == "delete_task"
+            if disposition == "trash":
+                node_ids = (
+                    list(preview.get("node_ids") or [])
+                    if target_type == "group"
+                    else [node_id]
                 )
-                if file_result["residual_paths"]:
-                    _finish_cleanup(
-                        request_id,
-                        status="PARTIAL",
-                        file_result=file_result,
-                        error="; ".join(file_result["errors"]) or "partial cleanup",
-                    )
-                    raise _error(
-                        "CLEANUP_FILES",
-                        "部分结果文件未能删除",
-                        409,
-                        {
-                            "residual_paths": file_result["residual_paths"],
-                            "cleanup": store.get_data_cleanup_by_request(request_id),
-                        },
-                    )
-            if target_type == "group":
-                result = store.delete_workbench_group_task_definitions(
-                    node_id,
-                    purge_runs=level == "delete_task",
-                    purge_feedback=request.purge_feedback,
-                    detach_batch=request.detach_batch,
+                trash_records = _prepare_task_trash_records(
+                    node_ids, request_id, purge_runs=purge_runs
                 )
             else:
-                result = store.delete_workbench_task_definition(
-                    node_id,
-                    purge_runs=level == "delete_task",
-                    purge_feedback=request.purge_feedback,
-                    detach_batch=request.detach_batch,
+                if purge_runs:
+                    file_result = _cleanup_files(
+                        list(preview.get("task_ids") or []), level
+                    )
+                    if file_result["residual_paths"]:
+                        _finish_cleanup(
+                            request_id,
+                            status="PARTIAL",
+                            file_result=file_result,
+                            error="; ".join(file_result["errors"])
+                            or "partial cleanup",
+                        )
+                        raise _error(
+                            "CLEANUP_FILES",
+                            "部分结果文件未能删除",
+                            409,
+                            {
+                                "residual_paths": file_result["residual_paths"],
+                                "cleanup": store.get_data_cleanup_by_request(
+                                    request_id
+                                ),
+                            },
+                        )
+            try:
+                if target_type == "group":
+                    result = store.delete_workbench_group_task_definitions(
+                        node_id,
+                        purge_runs=purge_runs,
+                        purge_feedback=(
+                            True if disposition == "trash" and purge_runs
+                            else request.purge_feedback
+                        ),
+                        detach_batch=request.detach_batch,
+                    )
+                else:
+                    result = store.delete_workbench_task_definition(
+                        node_id,
+                        purge_runs=purge_runs,
+                        purge_feedback=(
+                            True if disposition == "trash" and purge_runs
+                            else request.purge_feedback
+                        ),
+                        detach_batch=request.detach_batch,
+                    )
+            except Exception:
+                if trash_records:
+                    _rollback_task_trash_records(trash_records)
+                raise
+            trash_ids: list[str] = []
+            trash_bytes = 0
+            if disposition == "trash":
+                for record in trash_records:
+                    files = record["files"]
+                    trash_ids.append(record["trash_id"])
+                    trash_bytes += int(files["bytes"])
+                    file_result["bytes"] += int(files["process_bytes"])
+                    file_result["files"] += int(files["process_files"])
+                    file_result["residual_paths"].extend(files["residual_paths"])
+                    file_result["errors"].extend(files["errors"])
+                file_result["status"] = (
+                    "PARTIAL" if file_result["residual_paths"] else "DONE"
                 )
             audit = _finish_cleanup(
-                request_id, status="DONE", file_result=file_result
+                request_id,
+                status=file_result["status"],
+                file_result=file_result,
+                error="; ".join(file_result["errors"]) or None,
+                trash_ids=trash_ids if disposition == "trash" else None,
             )
             return {
                 "deleted": True,
+                "disposition": disposition or "purge",
                 "level": level,
+                "trash_ids": trash_ids,
+                "trash_bytes": trash_bytes,
                 **result,
                 "bytes": file_result["bytes"],
                 "files": file_result["files"],
+                "residual_paths": file_result["residual_paths"],
                 "cleanup": audit,
             }
         except HTTPException:
             raise
+        except TrashError as exc:
+            _finish_cleanup(
+                request_id,
+                status="FAILED",
+                file_result=file_result,
+                error=str(exc),
+            )
+            raise _error("CLEANUP_TRASH", str(exc), 409) from exc
         except CleanupError as exc:
             _finish_cleanup(
                 request_id,
@@ -9227,8 +10043,21 @@ def create_app(
                 "运行清理需要选择 details、results 或 delete_run",
                 400,
             )
+        if level in {"details", "results"} and request.disposition is not None:
+            raise _error(
+                "INVALID_CLEANUP_DISPOSITION",
+                "清理过程数据和采集结果不支持回收站",
+                400,
+            )
+        disposition = request.disposition if level == "delete_run" else None
+        if level == "delete_run" and disposition is None:
+            disposition = "purge"
         duplicate = _cleanup_duplicate(
-            request, target_type="run", target_id=task_id, level=level
+            request,
+            target_type="run",
+            target_id=task_id,
+            level=level,
+            disposition=disposition,
         )
         if duplicate is not None:
             return duplicate
@@ -9239,7 +10068,9 @@ def create_app(
             raise _error("NOT_FOUND", str(exc), 404) from exc
         preview = _with_cleanup_stats(root, preview)
         preview = _enrich_cleanup_preview(store, root, preview, target_type="run")
-        _cleanup_validate(preview, request, level=level)
+        _cleanup_validate(
+            preview, request, level=level, disposition=disposition or "purge"
+        )
         request_id = _cleanup_request_id(request)
         audit = store.start_data_cleanup(
             request_id=request_id,
@@ -9249,6 +10080,7 @@ def create_app(
             task_ids=[task_id],
             feedback_ids=list(preview.get("feedback_ids") or []),
             summary=_cleanup_summary(preview, target_type="run"),
+            disposition=disposition,
         )
         if audit["status"] != "RUNNING":
             if audit["status"] == "DONE":
@@ -9275,6 +10107,71 @@ def create_app(
             "status": "DONE",
         }
         try:
+            if level in {"details", "results"}:
+                file_result = _cleanup_files([task_id], level)
+                if file_result["residual_paths"]:
+                    _finish_cleanup(
+                        request_id,
+                        status="PARTIAL",
+                        file_result=file_result,
+                        error="; ".join(file_result["errors"])
+                        or "partial cleanup",
+                    )
+                    raise _error(
+                        "CLEANUP_FILES",
+                        "部分结果文件未能删除",
+                        409,
+                        {
+                            "residual_paths": file_result["residual_paths"],
+                            "cleanup": store.get_data_cleanup_by_request(request_id),
+                        },
+                    )
+                store.mark_task_cleanup([task_id], level=level)
+                audit = _finish_cleanup(
+                    request_id, status="DONE", file_result=file_result
+                )
+                return {
+                    "cleaned": True,
+                    "level": level,
+                    "bytes": file_result["bytes"],
+                    "files": file_result["files"],
+                    "cleanup": audit,
+                }
+            if disposition == "trash":
+                record = _trash_run_record(
+                    task_id,
+                    preview,
+                    request_id,
+                    detach_batch=request.detach_batch,
+                )
+                files = record["files"]
+                file_result = {
+                    "bytes": files["process_bytes"],
+                    "files": files["process_files"],
+                    "residual_paths": list(files["residual_paths"]),
+                    "errors": list(files["errors"]),
+                    "status": "PARTIAL" if files["residual_paths"] else "DONE",
+                }
+                audit = _finish_cleanup(
+                    request_id,
+                    status=file_result["status"],
+                    file_result=file_result,
+                    error="; ".join(file_result["errors"]) or None,
+                    trash_ids=[record["trash_id"]],
+                )
+                return {
+                    "purged": True,
+                    "deleted": True,
+                    "disposition": "trash",
+                    "trash_id": record["trash_id"],
+                    "trash_bytes": files["bytes"],
+                    "level": level,
+                    **record["ledger"],
+                    "bytes": file_result["bytes"],
+                    "files": file_result["files"],
+                    "residual_paths": file_result["residual_paths"],
+                    "cleanup": audit,
+                }
             file_result = _cleanup_files([task_id], level)
             if file_result["residual_paths"]:
                 _finish_cleanup(
@@ -9292,18 +10189,6 @@ def create_app(
                         "cleanup": store.get_data_cleanup_by_request(request_id),
                     },
                 )
-            if level in {"details", "results"}:
-                store.mark_task_cleanup([task_id], level=level)
-                audit = _finish_cleanup(
-                    request_id, status="DONE", file_result=file_result
-                )
-                return {
-                    "cleaned": True,
-                    "level": level,
-                    "bytes": file_result["bytes"],
-                    "files": file_result["files"],
-                    "cleanup": audit,
-                }
             result = store.purge_run(
                 task_id,
                 purge_feedback=request.purge_feedback,
@@ -9314,6 +10199,8 @@ def create_app(
             )
             return {
                 "purged": True,
+                "deleted": True,
+                "disposition": "purge",
                 "level": level,
                 **result,
                 "bytes": file_result["bytes"],
@@ -9322,6 +10209,14 @@ def create_app(
             }
         except HTTPException:
             raise
+        except TrashError as exc:
+            _finish_cleanup(
+                request_id,
+                status="FAILED",
+                file_result=file_result,
+                error=str(exc),
+            )
+            raise _error("CLEANUP_TRASH", str(exc), 409) from exc
         except CleanupError as exc:
             _finish_cleanup(
                 request_id,

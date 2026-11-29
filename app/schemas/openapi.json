@@ -2178,6 +2178,11 @@
       },
       "RuleCleanupRequest": {
         "properties": {
+          "accept_trash": {
+            "default": false,
+            "title": "Accept Trash",
+            "type": "boolean"
+          },
           "actor": {
             "anyOf": [
               {
@@ -2189,6 +2194,15 @@
               }
             ],
             "title": "Actor"
+          },
+          "disposition": {
+            "default": "purge",
+            "enum": [
+              "trash",
+              "purge"
+            ],
+            "title": "Disposition",
+            "type": "string"
           },
           "reason": {
             "anyOf": [
@@ -2225,8 +2239,24 @@
             "title": "Cleanup Id",
             "type": "string"
           },
+          "disposition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disposition"
+          },
           "file_removed": {
             "title": "File Removed",
+            "type": "boolean"
+          },
+          "moved_to_trash": {
+            "default": false,
+            "title": "Moved To Trash",
             "type": "boolean"
           },
           "path": {
@@ -2262,6 +2292,17 @@
           "sha256": {
             "title": "Sha256",
             "type": "string"
+          },
+          "trash_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trash Id"
           }
         },
         "required": [
@@ -2541,6 +2582,11 @@
           },
           "can_purge": {
             "title": "Can Purge",
+            "type": "boolean"
+          },
+          "can_trash": {
+            "default": false,
+            "title": "Can Trash",
             "type": "boolean"
           },
           "file_exists": {
@@ -3094,6 +3140,42 @@
         "title": "SystemTokenRequest",
         "type": "object"
       },
+      "TrashEmptyRequest": {
+        "properties": {
+          "confirm": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Confirm",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm"
+        ],
+        "title": "TrashEmptyRequest",
+        "type": "object"
+      },
+      "TrashSettingsRequest": {
+        "properties": {
+          "quota_bytes": {
+            "minimum": 0.0,
+            "title": "Quota Bytes",
+            "type": "integer"
+          },
+          "retention_days": {
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Retention Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "retention_days",
+          "quota_bytes"
+        ],
+        "title": "TrashSettingsRequest",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -3178,6 +3260,11 @@
             "title": "Accept No Continue",
             "type": "boolean"
           },
+          "accept_trash": {
+            "default": false,
+            "title": "Accept Trash",
+            "type": "boolean"
+          },
           "accept_unrecoverable": {
             "default": false,
             "title": "Accept Unrecoverable",
@@ -3199,6 +3286,21 @@
             "default": false,
             "title": "Detach Batch",
             "type": "boolean"
+          },
+          "disposition": {
+            "anyOf": [
+              {
+                "enum": [
+                  "trash",
+                  "purge"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disposition"
           },
           "level": {
             "anyOf": [
@@ -6681,6 +6783,64 @@
         "summary": "Get Rule Version"
       }
     },
+    "/api/rules/{rule_id}/versions/{rule_version}/cleanup": {
+      "post": {
+        "operationId": "purge_rule_version_api_rules__rule_id__versions__rule_version__cleanup_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "rule_version",
+            "required": true,
+            "schema": {
+              "title": "Rule Version",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleCleanupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleCleanupResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Purge Rule Version"
+      }
+    },
     "/api/rules/{rule_id}/versions/{rule_version}/cleanup-preview": {
       "get": {
         "operationId": "get_rule_cleanup_preview_api_rules__rule_id__versions__rule_version__cleanup_preview_get",
@@ -8886,6 +9046,258 @@
           }
         },
         "summary": "Start Task"
+      }
+    },
+    "/api/trash": {
+      "get": {
+        "operationId": "list_trash_api_trash_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "READY",
+                    "FAILED",
+                    "RESTORED",
+                    "PURGED"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Trash Api Trash Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Trash"
+      }
+    },
+    "/api/trash/empty": {
+      "post": {
+        "operationId": "empty_trash_api_trash_empty_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrashEmptyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Empty Trash Api Trash Empty Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Empty Trash"
+      }
+    },
+    "/api/trash/settings": {
+      "put": {
+        "operationId": "save_trash_settings_api_trash_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrashSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Save Trash Settings Api Trash Settings Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Trash Settings"
+      }
+    },
+    "/api/trash/summary": {
+      "get": {
+        "operationId": "trash_summary_api_trash_summary_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Trash Summary Api Trash Summary Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Trash Summary"
+      }
+    },
+    "/api/trash/{trash_id}/purge": {
+      "post": {
+        "operationId": "purge_trash_api_trash__trash_id__purge_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trash_id",
+            "required": true,
+            "schema": {
+              "title": "Trash Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Purge Trash Api Trash  Trash Id  Purge Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Purge Trash"
+      }
+    },
+    "/api/trash/{trash_id}/restore": {
+      "post": {
+        "operationId": "restore_trash_api_trash__trash_id__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "trash_id",
+            "required": true,
+            "schema": {
+              "title": "Trash Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Restore Trash Api Trash  Trash Id  Restore Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Trash"
       }
     },
     "/api/workbench/defaults/attach-unassigned": {

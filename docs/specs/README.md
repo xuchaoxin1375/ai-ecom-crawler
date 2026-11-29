@@ -35,6 +35,8 @@ updated: 2026-11-29
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [SPEC-65E](SPEC-65E.md) | 结果有效性与默认导出白名单 | implemented | OpenCode | [55](../55-数据清理与规则变更设计.md) | 按 spec 任务表 | 待用户验收；T-01～T-04 已实现 | `workbench/spec-65e-result-validity-20261129/` |
+| [SPEC-68A](SPEC-68A.md) | 删除面板与回收站 | implemented | OpenCode | [68](../68-批量清理与回收站设计.md) | 按 spec 任务表 | 待用户验收；8765 待并行改动收口后复核 | `workbench/spec-68a-trash-20261130/` |
+| [SPEC-68B](SPEC-68B.md) | 批量清理与任务树选择 | draft | OpenCode | [68](../68-批量清理与回收站设计.md) | 按 spec 任务表 | 等 68A 完成后细化 | 待实现 |
 
 `SPEC-65C` 和 `SPEC-65D` 已验收，见下方已完成规格。
 
