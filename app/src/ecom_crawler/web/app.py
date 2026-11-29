@@ -2452,6 +2452,260 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
     return {"nodes": items}
 
 
+def _workbench_task_run_payload(
+    store: TaskStore,
+    root: Path,
+    task: Task,
+    *,
+    site_rules: dict[str, SiteRule],
+    delivery_task_id: str | None,
+) -> dict[str, Any]:
+    summary = _summary(
+        store,
+        task,
+        root,
+        site_rules=site_rules,
+        feedback_summaries={},
+    )
+    if _is_sample_task(task):
+        run_kind = "sample"
+    elif task.input.get("feedback_id"):
+        run_kind = "rerun"
+    else:
+        run_kind = "production"
+    return {
+        "task_id": task.task_id,
+        "run_kind": run_kind,
+        "state": task.state,
+        "outcome": task.outcome,
+        "stop_reason": task.stop_reason,
+        "stop_detail": summary.get("stop_detail"),
+        "counts": summary.get("counts") or {},
+        "rule_id": task.plan_id,
+        "rule_version": task.plan_version,
+        "collection_mode": task.input.get("collection_mode"),
+        "result_validity": summary.get("result_validity"),
+        "result_validity_reason": summary.get("result_validity_reason"),
+        "started_at": task.started_at,
+        "finished_at": task.finished_at,
+        "created_at": task.created_at,
+        "updated_at": task.updated_at,
+        "can_continue": summary.get("can_continue"),
+        "is_delivery": task.task_id == delivery_task_id,
+        "sample_url": task.input.get("sample_url"),
+        "sample_baseline_task_id": task.input.get("sample_baseline_task_id"),
+        "feedback_id": task.input.get("feedback_id"),
+    }
+
+
+def _workbench_task_detail_payload(
+    store: TaskStore,
+    root: Path,
+    node_id: str,
+    *,
+    limit: int = 50,
+) -> dict[str, Any]:
+    node = store.get_workbench_node(node_id)
+    definition = store.get_workbench_task_def(node_id)
+    if node is None or node.node_type != "task" or definition is None:
+        raise KeyError(f"unknown workbench task: {node_id}")
+    nodes = store.list_workbench_nodes()
+    nodes_by_id = {item.node_id: item for item in nodes}
+    site_rule_list = store.list_site_rules()
+    site_rules = {item.site_key: item for item in site_rule_list}
+    site_rule = _workbench_site_rule_for_definition(site_rule_list, definition)
+    site = (
+        store.get_batch_site(definition.batch_id, definition.site_key)
+        if definition.batch_id
+        else None
+    )
+    batch = store.get_batch(definition.batch_id) if definition.batch_id else None
+    build: BuildRecord | None = None
+    if definition.batch_id:
+        builds = store.list_builds(
+            batch_id=definition.batch_id,
+            site_key=definition.site_key,
+            limit=1,
+        )
+        if builds:
+            build = builds[0]
+    tasks: list[Task] = []
+    for run in store.list_workbench_task_runs():
+        if run.node_id != node_id:
+            continue
+        task = store.get_task(run.task_id)
+        if task is not None:
+            tasks.append(task)
+    tasks.sort(
+        key=lambda item: (item.started_at or item.created_at, item.task_id),
+        reverse=True,
+    )
+    task_by_id = {task.task_id: task for task in tasks}
+    delivery_task: Task | None = None
+    export_source: str | None = None
+    if (
+        site is not None
+        and site.delivery_task_id
+        and site.delivery_task_id in task_by_id
+    ):
+        candidate = task_by_id[site.delivery_task_id]
+        if not _is_sample_task(candidate):
+            delivery_task = candidate
+            export_source = "batch_delivery"
+    if delivery_task is None:
+        delivery_task = next(
+            (
+                task
+                for task in tasks
+                if not _is_sample_task(task)
+                and task.state in {"FINISHED", "CANCELLED"}
+            ),
+            None,
+        )
+        if delivery_task is not None:
+            export_source = "latest_production"
+    delivery_task_id = delivery_task.task_id if delivery_task is not None else None
+    production = [task for task in tasks if not _is_sample_task(task)]
+    samples = [task for task in tasks if _is_sample_task(task)]
+    latest_production = production[0] if production else None
+    latest_sample = samples[0] if samples else None
+
+    active_version = site_rule.rule_version if site_rule is not None else None
+    version = (
+        store.get_rule_version(definition.rule_id, definition.rule_version)
+        if definition.rule_id and definition.rule_version
+        else None
+    )
+    needs_update = bool(
+        active_version
+        and definition.rule_version
+        and definition.rule_version != active_version
+    )
+    result_stale = bool(
+        active_version
+        and latest_production is not None
+        and latest_production.plan_version != active_version
+    )
+
+    blocked_reason: str | None = None
+    needs_onboarding = False
+    if not definition.rule_id or not definition.rule_path:
+        if (
+            definition.batch_id
+            and site is not None
+            and site.readiness not in {"invalid", "duplicate"}
+        ):
+            if build is not None and build.state in ACTIVE_BUILD_STATES:
+                blocked_reason = f"接入构建进行中：{build.build_id}"
+            elif (
+                build is not None
+                and build.state == "FINISHED"
+                and build.outcome == "succeeded"
+            ):
+                blocked_reason = "已有候选规则，请先在任务工作台激活。"
+            else:
+                needs_onboarding = True
+        else:
+            blocked_reason = (
+                "任务尚未绑定规则，且没有可用的批次来源；"
+                "请先在任务工作台完成接入。"
+            )
+    elif version is not None and version.status in {"rejected", "retired"}:
+        blocked_reason = (
+            f"任务规则状态为 {version.status}；请先更新任务版本。"
+        )
+    elif (
+        site_rule is not None
+        and site_rule.retired_at
+        and site_rule.rule_id == definition.rule_id
+        and site_rule.rule_version == definition.rule_version
+    ):
+        blocked_reason = (
+            f"任务规则已停用：{definition.rule_id}@{definition.rule_version}。"
+        )
+    else:
+        active_run = next(
+            (task for task in tasks if task.state not in TERMINAL_TASK_STATES),
+            None,
+        )
+        if active_run is not None:
+            blocked_reason = f"任务已有运行在运行中：{active_run.task_id}"
+
+    def run_payload(task: Task | None) -> dict[str, Any] | None:
+        if task is None:
+            return None
+        return _workbench_task_run_payload(
+            store,
+            root,
+            task,
+            site_rules=site_rules,
+            delivery_task_id=delivery_task_id,
+        )
+
+    return {
+        "node": {
+            "node_id": node.node_id,
+            "name": node.name,
+            "parent_id": node.parent_id,
+            "path": _workbench_path(node, nodes_by_id),
+            "created_at": node.created_at,
+            "updated_at": node.updated_at,
+        },
+        "definition": _workbench_definition_payload(definition),
+        "batch": (
+            {"batch_id": batch.batch_id, "name": batch.name}
+            if batch is not None
+            else None
+        ),
+        "site": (
+            {
+                "site_key": site.site_key,
+                "domain": site.domain,
+                "readiness": site.readiness,
+                "note": site.note,
+                "task_id": site.task_id,
+                "delivery_task_id": site.delivery_task_id,
+            }
+            if site is not None
+            else None
+        ),
+        "build": (
+            {
+                "build_id": build.build_id,
+                "state": build.state,
+                "outcome": build.outcome,
+            }
+            if build is not None
+            else None
+        ),
+        "rule": {
+            "active_version": active_version,
+            "task_version": definition.rule_version or None,
+            "task_status": version.status if version is not None else None,
+            "needs_update": needs_update,
+            "result_stale": result_stale,
+        },
+        "actions": {
+            "can_start": blocked_reason is None,
+            "needs_onboarding": needs_onboarding,
+            "blocked_reason": blocked_reason,
+            "can_edit": True,
+            "export_run_id": delivery_task_id,
+            "export_source": export_source,
+        },
+        "runs": [
+            payload
+            for task in tasks[:limit]
+            if (payload := run_payload(task)) is not None
+        ],
+        "run_total": len(tasks),
+        "production_run_total": len(production),
+        "sample_run_total": len(samples),
+        "latest_production_run": run_payload(latest_production),
+        "latest_sample_run": run_payload(latest_sample),
+    }
+
+
 def _workbench_recent_payload(
     store: TaskStore,
     root: Path,
@@ -7123,6 +7377,18 @@ def create_app(
             },
             "definition": _workbench_definition_payload(definition),
         }
+
+    @app.get("/api/workbench/tasks/{node_id}")
+    def get_workbench_task_detail(
+        node_id: str,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ) -> dict[str, Any]:
+        try:
+            return _workbench_task_detail_payload(
+                store, root, node_id, limit=limit
+            )
+        except KeyError as exc:
+            raise _error("NOT_FOUND", str(exc), 404) from exc
 
     @app.get("/api/workbench/tasks/{node_id}/clone-preview")
     def get_workbench_task_clone_preview(node_id: str) -> dict[str, Any]:

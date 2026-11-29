@@ -300,6 +300,149 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(page.status_code, 200, page.text)
         self.assertEqual(page.json()["total"], 1)
 
+    def test_task_detail_exposes_definition_runs_and_sample(self) -> None:
+        origin = "http://fixture.example"
+        (self.rules_dir / "fixture.yaml").write_text(
+            RULE_TEMPLATE.replace("__BASE__", origin), encoding="utf-8"
+        )
+        self.seed_active_rule("fixture.example")
+        _, node_id = self.create_task_node(input_url=f"{origin}/")
+
+        production = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start"
+        )
+        self.assertEqual(production.status_code, 202, production.text)
+        production_id = production.json()["task"]["task_id"]
+        self.store.update_task(
+            production_id, state="FINISHED", outcome="COMPLETED"
+        )
+
+        sample = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"sample_url": f"{origin}/p1.html"},
+        )
+        self.assertEqual(sample.status_code, 202, sample.text)
+        sample_id = sample.json()["task"]["task_id"]
+        self.store.update_task(sample_id, state="FINISHED", outcome="PARTIAL")
+
+        response = self.client.get(f"/api/workbench/tasks/{node_id}")
+        self.assertEqual(response.status_code, 200, response.text)
+        detail = response.json()
+        self.assertEqual(detail["node"]["node_id"], node_id)
+        self.assertEqual(detail["node"]["path"], "独立任务")
+        self.assertEqual(detail["definition"]["rule_version"], "2026.11.21-1")
+        self.assertEqual(detail["definition"]["limits"]["max_urls"], 10)
+        self.assertEqual(
+            (detail["rule"]["task_version"], detail["rule"]["active_version"]),
+            ("2026.11.21-1", "2026.11.21-1"),
+        )
+        self.assertFalse(detail["rule"]["needs_update"])
+        self.assertFalse(detail["rule"]["result_stale"])
+        self.assertEqual(detail["run_total"], 2)
+        self.assertEqual(detail["production_run_total"], 1)
+        self.assertEqual(detail["sample_run_total"], 1)
+        self.assertEqual(
+            detail["latest_production_run"]["task_id"], production_id
+        )
+        self.assertEqual(detail["latest_sample_run"]["task_id"], sample_id)
+        kinds = {run["task_id"]: run["run_kind"] for run in detail["runs"]}
+        self.assertEqual(kinds[production_id], "production")
+        self.assertEqual(kinds[sample_id], "sample")
+        self.assertEqual(
+            detail["actions"]["export_run_id"], production_id
+        )
+        self.assertEqual(
+            detail["actions"]["export_source"], "latest_production"
+        )
+        self.assertTrue(detail["actions"]["can_start"])
+        self.assertIsNone(detail["actions"]["blocked_reason"])
+        production_run = next(
+            run for run in detail["runs"] if run["task_id"] == production_id
+        )
+        self.assertTrue(production_run["is_delivery"])
+        self.assertEqual(production_run["result_validity"], "CURRENT")
+
+    def test_task_detail_marks_batch_delivery_run(self) -> None:
+        batch_id = self.create_batch("task detail delivery")
+        node_id = self.create_batch_task_node(batch_id)
+        self.seed_active_rule("fixture.example")
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        run_id = started.json()["task"]["task_id"]
+        self.store.update_task(run_id, state="FINISHED", outcome="COMPLETED")
+        with self.store._connect() as connection:
+            connection.execute(
+                "UPDATE batch_sites SET delivery_task_id = ? "
+                "WHERE batch_id = ? AND site_key = ?",
+                (run_id, batch_id, "fixture.example"),
+            )
+
+        detail = self.client.get(f"/api/workbench/tasks/{node_id}").json()
+        self.assertEqual(detail["batch"]["batch_id"], batch_id)
+        self.assertEqual(detail["site"]["site_key"], "fixture.example")
+        self.assertEqual(detail["actions"]["export_run_id"], run_id)
+        self.assertEqual(detail["actions"]["export_source"], "batch_delivery")
+        self.assertTrue(detail["latest_production_run"]["is_delivery"])
+
+    def test_task_detail_blocks_start_while_run_is_active(self) -> None:
+        _, node_id = self.create_task_node()
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        run_id = started.json()["task"]["task_id"]
+
+        detail = self.client.get(f"/api/workbench/tasks/{node_id}").json()
+        self.assertFalse(detail["actions"]["can_start"])
+        self.assertIn(run_id, detail["actions"]["blocked_reason"])
+        self.assertEqual(detail["latest_production_run"]["task_id"], run_id)
+
+        self.store.update_task(run_id, state="FINISHED", outcome="COMPLETED")
+        detail = self.client.get(f"/api/workbench/tasks/{node_id}").json()
+        self.assertTrue(detail["actions"]["can_start"])
+        self.assertIsNone(detail["actions"]["blocked_reason"])
+
+    def test_task_detail_keeps_pending_task_readable(self) -> None:
+        group_id = self.create_group("待接入详情")
+        created = self.client.post(
+            "/api/batches",
+            json={
+                "name": "pending detail batch",
+                "market": "GB",
+                "sites": ["https://unknown-detail.example/"],
+                "workbench_parent_id": group_id,
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        batch_id = created.json()["batch"]["batch_id"]
+        imported = self.client.post(
+            "/api/workbench/import-batch", json={"batch_id": batch_id}
+        )
+        self.assertEqual(imported.status_code, 200, imported.text)
+        definition = next(
+            item
+            for item in self.store.list_workbench_task_defs()
+            if item.batch_id == batch_id
+        )
+
+        response = self.client.get(
+            f"/api/workbench/tasks/{definition.node_id}"
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        detail = response.json()
+        self.assertEqual(detail["definition"]["rule_id"], "")
+        self.assertEqual(detail["runs"], [])
+        self.assertEqual(detail["run_total"], 0)
+        self.assertTrue(detail["actions"]["can_start"])
+        self.assertTrue(detail["actions"]["needs_onboarding"])
+        self.assertIsNone(detail["actions"]["blocked_reason"])
+
+    def test_task_detail_rejects_group_and_unknown_nodes(self) -> None:
+        group_id, _ = self.create_task_node()
+        group = self.client.get(f"/api/workbench/tasks/{group_id}")
+        self.assertEqual(group.status_code, 404, group.text)
+        self.assertEqual(group.json()["error"]["code"], "NOT_FOUND")
+        missing = self.client.get("/api/workbench/tasks/n-missing")
+        self.assertEqual(missing.status_code, 404, missing.text)
+
     def test_start_rejects_sample_url_outside_site(self) -> None:
         _, node_id = self.create_task_node(input_url="https://fixture.example/")
         started = self.client.post(

@@ -616,6 +616,75 @@ export interface WorkbenchTreePayload {
   nodes: WorkbenchNode[];
 }
 
+export type WorkbenchRunKind = "production" | "sample" | "rerun";
+
+export interface WorkbenchTaskRun {
+  task_id: string;
+  run_kind: WorkbenchRunKind;
+  state: string;
+  outcome: string | null;
+  stop_reason: string | null;
+  stop_detail: string | null;
+  counts: Record<string, number | undefined>;
+  rule_id: string;
+  rule_version: string;
+  collection_mode: string | null;
+  result_validity: string | null;
+  result_validity_reason: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+  updated_at: string;
+  can_continue: boolean;
+  is_delivery: boolean;
+  sample_url: string | null;
+  sample_baseline_task_id: string | null;
+  feedback_id: string | null;
+}
+
+export interface WorkbenchTaskDetail {
+  node: {
+    node_id: string;
+    name: string;
+    parent_id: string | null;
+    path: string | null;
+    created_at: string;
+    updated_at: string;
+  };
+  definition: WorkbenchDefinition;
+  batch: { batch_id: string; name: string } | null;
+  site: {
+    site_key: string;
+    domain: string;
+    readiness: string;
+    note: string | null;
+    task_id: string | null;
+    delivery_task_id: string | null;
+  } | null;
+  build: WorkbenchNodeBuild | null;
+  rule: {
+    active_version: string | null;
+    task_version: string | null;
+    task_status: string | null;
+    needs_update: boolean;
+    result_stale: boolean;
+  };
+  actions: {
+    can_start: boolean;
+    needs_onboarding: boolean;
+    blocked_reason: string | null;
+    can_edit: boolean;
+    export_run_id: string | null;
+    export_source: "batch_delivery" | "latest_production" | null;
+  };
+  runs: WorkbenchTaskRun[];
+  run_total: number;
+  production_run_total: number;
+  sample_run_total: number;
+  latest_production_run: WorkbenchTaskRun | null;
+  latest_sample_run: WorkbenchTaskRun | null;
+}
+
 export interface WorkbenchRecentItem extends TaskSummary {
   node_id: string | null;
   path: string | null;
@@ -2434,6 +2503,18 @@ export function restoreTask(taskId: string): Promise<TaskSummary> {
 
 export function getWorkbenchTree(signal?: AbortSignal): Promise<WorkbenchTreePayload> {
   return getJson<WorkbenchTreePayload>("/api/workbench/tree", signal);
+}
+
+export function getWorkbenchTaskDetail(
+  nodeId: string,
+  signal?: AbortSignal,
+  limit = 50,
+): Promise<WorkbenchTaskDetail> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  return getJson<WorkbenchTaskDetail>(
+    `/api/workbench/tasks/${encodeURIComponent(nodeId)}?${query.toString()}`,
+    signal,
+  );
 }
 
 export function getRules(signal?: AbortSignal): Promise<RuleCatalog> {

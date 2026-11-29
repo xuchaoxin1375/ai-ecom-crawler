@@ -1306,22 +1306,30 @@ it("opens task details by double-clicking a started tree task", async () => {
     ),
   };
   stubFetch(false, recent, treeWithRun);
-  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+  renderPage(
+    "/workbench",
+    { pathname: "/workbench" },
+    <WorkbenchPage />,
+    <Route path="/workbench/tasks/:nodeId" element={<div>任务详情页</div>} />,
+  );
 
   const treePanel = await screen.findByLabelText("任务目录");
   fireEvent.doubleClick(await within(treePanel).findByText("fixture.example"));
-  await waitFor(() =>
-    expect(screen.queryByLabelText("任务目录")).not.toBeInTheDocument(),
-  );
+  expect(await screen.findByText("任务详情页")).toBeInTheDocument();
 });
 
-it("explains that an unstarted tree task has no detail page", async () => {
+it("opens task details for an unstarted tree task", async () => {
   stubFetch();
-  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+  renderPage(
+    "/workbench",
+    { pathname: "/workbench" },
+    <WorkbenchPage />,
+    <Route path="/workbench/tasks/:nodeId" element={<div>任务详情页</div>} />,
+  );
 
   const treePanel = await screen.findByLabelText("任务目录");
   fireEvent.doubleClick(await within(treePanel).findByText("fixture.example"));
-  expect(await screen.findByText(/尚未开始采集，暂无运行详情/)).toBeInTheDocument();
+  expect(await screen.findByText("任务详情页")).toBeInTheDocument();
 });
 
 it("attaches an unlinked run to the task tree", async () => {

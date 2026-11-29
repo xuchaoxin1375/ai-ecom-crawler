@@ -61,6 +61,16 @@ export const router = createHashRouter([
           })),
         ),
       },
+      {
+        path: "workbench/tasks/:nodeId",
+        element: lazyPage(() =>
+          import("../features/workbench/WorkbenchTaskDetailPage").then(
+            ({ WorkbenchTaskDetailPage }) => ({
+              default: WorkbenchTaskDetailPage,
+            }),
+          ),
+        ),
+      },
       { path: "batches", element: <Navigate to="/workbench" replace /> },
       {
         path: "batches/:batchId",

@@ -714,17 +714,7 @@ export function WorkbenchPage() {
       toggleGroupCollapsed(node.node_id);
       return;
     }
-    const taskId = node.current_run?.task_id;
-    if (!taskId) {
-      showToast(
-        "info",
-        node.definition && !node.definition.rule_id
-          ? `「${node.name}」尚未接入采集规则；请点击节点右侧的接入按钮，或右键选择「接入并生成规则」。`
-          : `「${node.name}」尚未开始采集，暂无运行详情；请先开始采集，或右键编辑任务。`,
-      );
-      return;
-    }
-    navigate(`/tasks/${encodeURIComponent(taskId)}`);
+    navigate(`/workbench/tasks/${encodeURIComponent(node.node_id)}`);
   }
 
   function recentRowBusy(item: WorkbenchRecentItem): boolean {
@@ -2679,7 +2669,7 @@ export function WorkbenchPage() {
             onClick={() => selectNode(node)}
             onDoubleClick={() => openNodeDetail(node)}
             title={`${paths.get(node.node_id) ?? node.name} · ${
-              isGroup ? "双击展开或收起" : "双击打开运行详情"
+              isGroup ? "双击展开或收起" : "双击打开任务详情"
             }`}
           >
             {isGroup ? (
@@ -4022,6 +4012,16 @@ export function WorkbenchPage() {
                               <ShieldCheck size={14} aria-hidden="true" />
                               规则与修复
                             </Button>
+                            <Button asChild size="sm" variant="secondary">
+                              <Link
+                                to={`/workbench/tasks/${encodeURIComponent(
+                                  selectedNode.node_id,
+                                )}`}
+                              >
+                                <ExternalLink size={14} aria-hidden="true" />
+                                任务详情
+                              </Link>
+                            </Button>
                           </>
                         ) : null}
                         {selectedTaskUrl ? (
@@ -4346,7 +4346,17 @@ export function WorkbenchPage() {
                         onSelect: () => void controlTask(run, "cancel"),
                       });
                     }
-                    const second: WorkbenchMenuItem[] = [];
+                    const second: WorkbenchMenuItem[] = [
+                      {
+                        key: "task-detail",
+                        label: "打开任务详情",
+                        icon: <ExternalLink size={14} />,
+                        onSelect: () =>
+                          navigate(
+                            `/workbench/tasks/${encodeURIComponent(node.node_id)}`,
+                          ),
+                      },
+                    ];
                     if (run) {
                       second.push(
                         {
