@@ -14,15 +14,59 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 MAX_LIMIT = 200
+MAX_FILTERS = 12
+MAX_FILTER_BYTES = 4000
 LEVELS = frozenset({"all", "errors", "retry", "429"})
+FILTER_MATCHES = frozenset({"all", "any"})
 TRUNCATION_REASONS = frozenset({"records", "bytes"})
+
+STRING_OPERATORS = frozenset(
+    {
+        "eq",
+        "neq",
+        "contains",
+        "not_contains",
+        "starts_with",
+        "ends_with",
+        "exists",
+        "not_exists",
+    }
+)
+NUMBER_OPERATORS = frozenset({"eq", "neq", "gt", "gte", "lt", "lte"})
+STATUS_OPERATORS = NUMBER_OPERATORS | {"is_error"}
+FILTER_OPERATORS: dict[str, frozenset[str]] = {
+    "url": STRING_OPERATORS,
+    "status": frozenset(STATUS_OPERATORS),
+    "engine": frozenset({"eq", "neq"}),
+    "item_type": frozenset({"eq", "neq", "exists", "not_exists"}),
+    "attempt": NUMBER_OPERATORS,
+    "duration_ms": NUMBER_OPERATORS,
+    "bytes": NUMBER_OPERATORS,
+    "error": STRING_OPERATORS,
+}
+NUMERIC_FIELDS = frozenset({"status", "attempt", "duration_ms", "bytes"})
+NO_VALUE_OPERATORS = frozenset({"exists", "not_exists", "is_error"})
+
+
+class RequestFilterError(ValueError):
+    """Raised when a structured request-log filter is invalid."""
+
+
+@dataclass(frozen=True)
+class RequestFilter:
+    field: str
+    operator: str
+    value: str | float | None = None
+
 
 
 def _parse_ts(value: Any) -> datetime | None:
@@ -60,6 +104,65 @@ def _as_float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def parse_request_filters(raw: str | None) -> list[RequestFilter]:
+    """Parse and validate the JSON filter array from the request-log API."""
+
+    if raw is None or not raw.strip():
+        return []
+    if len(raw.encode("utf-8")) > MAX_FILTER_BYTES:
+        raise RequestFilterError(f"filter must be at most {MAX_FILTER_BYTES} bytes")
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise RequestFilterError("filter must be valid JSON") from exc
+    if not isinstance(payload, list):
+        raise RequestFilterError("filter must be a JSON array")
+    if len(payload) > MAX_FILTERS:
+        raise RequestFilterError(f"filter supports at most {MAX_FILTERS} conditions")
+
+    filters: list[RequestFilter] = []
+    for index, item in enumerate(payload):
+        if not isinstance(item, dict):
+            raise RequestFilterError(f"filter[{index}] must be an object")
+        field = item.get("field")
+        operator = item.get("operator")
+        if not isinstance(field, str) or field not in FILTER_OPERATORS:
+            raise RequestFilterError(f"filter[{index}] has an unknown field")
+        if (
+            not isinstance(operator, str)
+            or operator not in FILTER_OPERATORS[field]
+        ):
+            raise RequestFilterError(
+                f"filter[{index}] operator is not supported for {field}"
+            )
+        raw_value = item.get("value")
+        if operator in NO_VALUE_OPERATORS:
+            if raw_value not in (None, ""):
+                raise RequestFilterError(
+                    f"filter[{index}] operator {operator} does not take a value"
+                )
+            value: str | float | None = None
+        elif field in NUMERIC_FIELDS:
+            if isinstance(raw_value, bool) or raw_value in (None, ""):
+                raise RequestFilterError(f"filter[{index}] requires a numeric value")
+            try:
+                number = float(raw_value)
+            except (TypeError, ValueError) as exc:
+                raise RequestFilterError(
+                    f"filter[{index}] requires a numeric value"
+                ) from exc
+            if not math.isfinite(number):
+                raise RequestFilterError(f"filter[{index}] requires a finite number")
+            value = number
+        else:
+            if not isinstance(raw_value, str) or not raw_value.strip():
+                raise RequestFilterError(f"filter[{index}] requires a text value")
+            value = raw_value.strip()
+        filters.append(RequestFilter(field=field, operator=operator, value=value))
+    return filters
+
 
 
 def _normalize(payload: dict[str, Any], seq: int) -> dict[str, Any] | None:
@@ -116,10 +219,65 @@ def _iter_records(path: Path, stats: dict[str, Any]) -> Iterator[dict[str, Any]]
                 continue
             seq += 1
             stats["valid_records"] += 1
+            status = record["status"]
+            if status == 0 or status >= 400:
+                stats["quick_counts"]["errors"] += 1
+            if record["attempt"] > 1:
+                stats["quick_counts"]["retry"] += 1
+            if status == 429:
+                stats["quick_counts"]["rate_limited"] += 1
             yield record
 
 
-def _matches(record: dict[str, Any], level: str, needle: str) -> bool:
+def _filter_matches(record: dict[str, Any], condition: RequestFilter) -> bool:
+    field = condition.field
+    operator = condition.operator
+    raw = record.get(field)
+    if operator == "is_error":
+        return record["status"] == 0 or record["status"] >= 400
+    if operator in {"exists", "not_exists"}:
+        present = raw is not None and str(raw).strip() != ""
+        return present if operator == "exists" else not present
+    if field in NUMERIC_FIELDS:
+        try:
+            left = float(raw or 0)
+            right = float(condition.value)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return False
+        if operator == "eq":
+            return left == right
+        if operator == "neq":
+            return left != right
+        if operator == "gt":
+            return left > right
+        if operator == "gte":
+            return left >= right
+        if operator == "lt":
+            return left < right
+        return left <= right
+
+    left_text = "" if raw is None else str(raw).casefold()
+    right_text = str(condition.value or "").casefold()
+    if operator == "eq":
+        return left_text == right_text
+    if operator == "neq":
+        return left_text != right_text
+    if operator == "contains":
+        return right_text in left_text
+    if operator == "not_contains":
+        return right_text not in left_text
+    if operator == "starts_with":
+        return left_text.startswith(right_text)
+    return left_text.endswith(right_text)
+
+
+def _matches(
+    record: dict[str, Any],
+    level: str,
+    needle: str,
+    filters: Sequence[RequestFilter],
+    match: str,
+) -> bool:
     status = record["status"]
     if level == "errors" and not (status == 0 or status >= 400):
         return False
@@ -131,6 +289,13 @@ def _matches(record: dict[str, Any], level: str, needle: str) -> bool:
         haystacks = (record["url"].lower(), (record["error"] or "").lower())
         if not any(needle in value for value in haystacks):
             return False
+    if filters:
+        checks = [_filter_matches(record, condition) for condition in filters]
+        if match == "any":
+            if not any(checks):
+                return False
+        elif not all(checks):
+            return False
     return True
 
 
@@ -141,6 +306,8 @@ def read_request_page(
     offset: int = 0,
     level: str = "all",
     query: str | None = None,
+    filters: Sequence[RequestFilter] = (),
+    match: str = "all",
 ) -> dict[str, Any]:
     """Return one newest-first page of request records.
 
@@ -156,6 +323,8 @@ def read_request_page(
         raise ValueError("offset must be zero or greater")
     if level not in LEVELS:
         raise ValueError(f"unknown request level: {level}")
+    if match not in FILTER_MATCHES:
+        raise ValueError(f"unknown filter match: {match}")
 
     path = Path(path)
     needle = (query or "").strip().lower()
@@ -164,12 +333,13 @@ def read_request_page(
         "truncated": False,
         "truncated_reason": None,
         "valid_records": 0,
+        "quick_counts": {"errors": 0, "retry": 0, "rate_limited": 0},
     }
     exists = path.is_file()
     total = 0
     tail: deque[dict[str, Any]] | None = deque(maxlen=limit) if offset == 0 else None
     for record in _iter_records(path, stats):
-        if not _matches(record, level, needle):
+        if not _matches(record, level, needle, filters, match):
             continue
         total += 1
         if tail is not None:
@@ -199,9 +369,10 @@ def read_request_page(
                 "truncated": False,
                 "truncated_reason": None,
                 "valid_records": 0,
+                "quick_counts": {"errors": 0, "retry": 0, "rate_limited": 0},
             }
             for record in _iter_records(path, second_stats):
-                if not _matches(record, level, needle):
+                if not _matches(record, level, needle, filters, match):
                     continue
                 match_index += 1
                 if match_index >= end:
@@ -217,6 +388,7 @@ def read_request_page(
         "truncated": bool(stats["truncated"]),
         "truncated_reason": stats["truncated_reason"],
         "skipped_lines": int(stats["skipped_lines"]),
+        "quick_counts": stats["quick_counts"] if available else None,
         "total": total,
         "offset": offset,
         "limit": limit,
@@ -231,6 +403,8 @@ def request_log_fingerprint(
     offset: int,
     level: str,
     query: str | None,
+    filters: str | None = None,
+    match: str = "all",
     state: str,
     updated_at: str | None,
 ) -> str:
@@ -251,6 +425,8 @@ def request_log_fingerprint(
         "offset": offset,
         "level": level,
         "query": query or "",
+        "filters": filters or "",
+        "match": match,
         "state": state,
         "updated_at": updated_at,
     }

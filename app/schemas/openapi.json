@@ -8299,6 +8299,34 @@
               ],
               "title": "Q"
             }
+          },
+          {
+            "in": "query",
+            "name": "filter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 4000,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Filter"
+            }
+          },
+          {
+            "in": "query",
+            "name": "match",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "pattern": "^(all|any)$",
+              "title": "Match",
+              "type": "string"
+            }
           }
         ],
         "responses": {

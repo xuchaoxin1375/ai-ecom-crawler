@@ -125,6 +125,9 @@ from ..runtime.models import (
     utc_now,
 )
 from ..runtime.request_log import (
+    MAX_FILTER_BYTES,
+    RequestFilterError,
+    parse_request_filters,
     read_request_page,
     request_log_etag,
     request_log_fingerprint,
@@ -4864,8 +4867,14 @@ def create_app(
         offset: Annotated[int, Query(ge=0)] = 0,
         level: Annotated[str, Query(pattern="^(all|errors|retry|429)$")] = "all",
         q: Annotated[str | None, Query(max_length=2048)] = None,
+        filter: Annotated[str | None, Query(max_length=MAX_FILTER_BYTES)] = None,
+        match: Annotated[str, Query(pattern="^(all|any)$")] = "all",
     ) -> Response:
         task = require_task(task_id)
+        try:
+            filters = parse_request_filters(filter)
+        except RequestFilterError as exc:
+            raise _error("INVALID_FILTER", str(exc), 400) from exc
         task_dir = root / task.task_id
         path = task_dir / "requests.ndjson"
         page = read_request_page(
@@ -4874,6 +4883,8 @@ def create_app(
             offset=offset,
             level=level,
             query=q,
+            filters=filters,
+            match=match,
         )
         if (
             page["reason"] == "legacy"
@@ -4887,6 +4898,8 @@ def create_app(
             offset=offset,
             level=level,
             query=q,
+            filters=filter,
+            match=match,
             state=task.state,
             updated_at=task.updated_at,
         )

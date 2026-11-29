@@ -241,6 +241,7 @@ const requestsFixture: TaskRequestPage = {
   truncated: false,
   truncated_reason: null,
   skipped_lines: 0,
+  quick_counts: { errors: 1, retry: 1, rate_limited: 1 },
   total: 2,
   offset: 0,
   limit: 50,

@@ -1101,6 +1101,37 @@ export interface TaskItemPage {
 
 export type TaskRequestLevel = "all" | "errors" | "retry" | "429";
 
+export type TaskRequestFilterField =
+  | "url"
+  | "status"
+  | "engine"
+  | "item_type"
+  | "attempt"
+  | "duration_ms"
+  | "bytes"
+  | "error";
+
+export type TaskRequestFilterOperator =
+  | "eq"
+  | "neq"
+  | "contains"
+  | "not_contains"
+  | "starts_with"
+  | "ends_with"
+  | "gt"
+  | "gte"
+  | "lt"
+  | "lte"
+  | "exists"
+  | "not_exists"
+  | "is_error";
+
+export interface TaskRequestFilter {
+  field: TaskRequestFilterField;
+  operator: TaskRequestFilterOperator;
+  value?: string | number | null;
+}
+
 export interface TaskRequestRecord {
   seq: number;
   ts: string;
@@ -1124,6 +1155,11 @@ export interface TaskRequestPage {
   truncated: boolean;
   truncated_reason: "records" | "bytes" | null;
   skipped_lines: number;
+  quick_counts: {
+    errors: number;
+    retry: number;
+    rate_limited: number;
+  } | null;
   total: number;
   offset: number;
   limit: number;
@@ -2205,16 +2241,21 @@ export function getTaskRequests(
     offset?: number;
     level?: TaskRequestLevel;
     q?: string;
+    filters?: TaskRequestFilter[];
+    match?: "all" | "any";
   } = {},
   signal?: AbortSignal,
 ): Promise<TaskRequestPage> {
   const level = params.level && params.level !== "all" ? params.level : undefined;
+  const filters = params.filters?.length ? JSON.stringify(params.filters) : undefined;
   return getJson<TaskRequestPage>(
     `/api/tasks/${encodeURIComponent(taskId)}/requests${query({
       limit: params.limit ?? 50,
       offset: params.offset ?? 0,
       level,
       q: params.q?.trim() || undefined,
+      filter: filters,
+      match: filters ? (params.match ?? "all") : undefined,
     })}`,
     signal,
   );

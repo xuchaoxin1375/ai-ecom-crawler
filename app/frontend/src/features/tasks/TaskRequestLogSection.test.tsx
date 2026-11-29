@@ -1,6 +1,10 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import type { TaskRequestPage, TaskRequestRecord } from "../../lib/api";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  TaskRequestFilter,
+  TaskRequestPage,
+  TaskRequestRecord,
+} from "../../lib/api";
 import { renderPage } from "../../test/renderPage";
 import { TaskRequestLogSection } from "./TaskRequestLogSection";
 
@@ -34,6 +38,7 @@ function page(overrides: Partial<TaskRequestPage> = {}): TaskRequestPage {
     truncated: false,
     truncated_reason: null,
     skipped_lines: 0,
+    quick_counts: { errors: 3, retry: 1, rate_limited: 1 },
     total: 120,
     offset: 0,
     limit: 50,
@@ -58,7 +63,23 @@ function stubFetch(handler: (url: string) => Response | Promise<Response>) {
   return calls;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+function lastParams(calls: string[]): URLSearchParams {
+  return new URL(calls.at(-1) ?? "", "http://localhost").searchParams;
+}
+
+function lastFilters(calls: string[]): TaskRequestFilter[] {
+  const raw = lastParams(calls).get("filter");
+  return raw ? (JSON.parse(raw) as TaskRequestFilter[]) : [];
+}
+
+beforeEach(() => {
+  localStorage.removeItem("ecom.task-requests.refresh-seconds.v1");
+});
+
+afterEach(() => {
+  localStorage.removeItem("ecom.task-requests.refresh-seconds.v1");
+  vi.unstubAllGlobals();
+});
 
 describe("TaskRequestLogSection", () => {
   it("renders newest-first requests and pages through results", async () => {
@@ -72,7 +93,7 @@ describe("TaskRequestLogSection", () => {
     renderPage("*", "/", <TaskRequestLogSection taskId="web-1" taskState="FINISHED" />);
 
     const table = await screen.findByRole("table", { name: "请求日志" });
-    expect(await screen.findByText("共 120 条")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "错误(3)" })).toBeVisible();
     expect(
       within(table).getByRole("link", { name: "https://shop.test/item/119" }),
     ).toHaveAttribute("href", "https://shop.test/item/119");
@@ -86,23 +107,42 @@ describe("TaskRequestLogSection", () => {
     expect(calls.some((url) => url.includes("offset=50"))).toBe(true);
   });
 
-  it("applies level filters and keyword search", async () => {
+  it("adds quick conditions as chips and keeps keyword search", async () => {
     const calls = stubFetch(() =>
       Response.json(page({ total: 2, items: [record(1)] })),
     );
 
     renderPage("*", "/", <TaskRequestLogSection taskId="web-1" taskState="FINISHED" />);
     await screen.findByRole("table", { name: "请求日志" });
+    expect(await screen.findByRole("button", { name: "错误(3)" })).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: "错误" }));
+    fireEvent.click(screen.getByRole("button", { name: "错误(3)" }));
     await waitFor(() =>
-      expect(calls.some((url) => url.includes("level=errors"))).toBe(true),
+      expect(lastFilters(calls)).toContainEqual({
+        field: "status",
+        operator: "is_error",
+      }),
     );
+    expect(screen.getByRole("button", { name: "错误(3)" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "移除筛选：状态 是错误" })).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: "429" }));
-    await waitFor(() =>
-      expect(calls.some((url) => url.includes("level=429"))).toBe(true),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "429(1)" }));
+    await waitFor(() => expect(lastFilters(calls)).toHaveLength(2));
+    expect(lastParams(calls).get("match")).toBe("all");
+    expect(
+      screen.getByRole("button", { name: "移除筛选：状态 等于 429" }),
+    ).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "移除筛选：状态 是错误" }));
+    await waitFor(() => expect(lastFilters(calls)).toHaveLength(1));
+    expect(lastFilters(calls)[0]).toEqual({
+      field: "status",
+      operator: "eq",
+      value: 429,
+    });
 
     fireEvent.change(screen.getByRole("searchbox", { name: "搜索请求日志" }), {
       target: { value: "timeout" },
@@ -114,7 +154,65 @@ describe("TaskRequestLogSection", () => {
     await waitFor(() =>
       expect(calls.some((url) => url.includes("q=timeout"))).toBe(true),
     );
-    expect(calls.at(-1)).toContain("offset=0");
+    expect(lastParams(calls).get("offset")).toBe("0");
+  });
+
+  it("builds conditions and switches between all and any", async () => {
+    const calls = stubFetch(() =>
+      Response.json(page({ total: 2, items: [record(1)] })),
+    );
+
+    renderPage("*", "/", <TaskRequestLogSection taskId="web-1" taskState="FINISHED" />);
+    await screen.findByRole("table", { name: "请求日志" });
+    expect(await screen.findByRole("button", { name: "错误(3)" })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "添加筛选" }));
+    fireEvent.change(screen.getByLabelText("筛选操作符"), {
+      target: { value: "gte" },
+    });
+    fireEvent.change(screen.getByLabelText("筛选值"), {
+      target: { value: "400" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "添加条件" }));
+
+    expect(await screen.findByText("状态 大于等于 400")).toBeVisible();
+    await waitFor(() =>
+      expect(lastFilters(calls)).toContainEqual({
+        field: "status",
+        operator: "gte",
+        value: 400,
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "重试(1)" }));
+    await waitFor(() => expect(lastFilters(calls)).toHaveLength(2));
+
+    fireEvent.click(screen.getByRole("button", { name: "或" }));
+    await waitFor(() => expect(lastParams(calls).get("match")).toBe("any"));
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "移除筛选：状态 大于等于 400" }),
+    );
+    await waitFor(() => expect(lastFilters(calls)).toHaveLength(1));
+  });
+
+  it("adjusts the automatic refresh rate while the run is active", async () => {
+    stubFetch(() => Response.json(page()));
+
+    renderPage("*", "/", <TaskRequestLogSection taskId="web-1" taskState="RUNNING" />);
+    await screen.findByRole("table", { name: "请求日志" });
+    expect(await screen.findByRole("button", { name: "错误(3)" })).toBeVisible();
+
+    const select = screen.getByLabelText("自动刷新频率");
+    expect(select).toHaveValue("5");
+    fireEvent.change(select, { target: { value: "10" } });
+    expect(select).toHaveValue("10");
+    expect(localStorage.getItem("ecom.task-requests.refresh-seconds.v1")).toBe("10");
+    expect(screen.getByText(/运行中每 10 秒刷新/)).toBeVisible();
+
+    fireEvent.change(select, { target: { value: "0" } });
+    expect(select).toHaveValue("0");
+    expect(screen.getByText(/自动刷新已关闭/)).toBeVisible();
   });
 
   it("explains a legacy run without request records", async () => {
@@ -157,18 +255,24 @@ describe("TaskRequestLogSection", () => {
     expect(screen.getByText(/有 2 行记录无法解析/)).toBeVisible();
   });
 
-  it("clears filters from an empty filtered result", async () => {
-    const calls = stubFetch(() => Response.json(page({ total: 0, items: [] })));
+  it("clears conditions from an empty filtered result", async () => {
+    const calls = stubFetch((url) => {
+      const hasFilter = new URL(url, "http://localhost").searchParams.has("filter");
+      return Response.json(hasFilter ? page({ total: 0, items: [] }) : page());
+    });
 
     renderPage("*", "/", <TaskRequestLogSection taskId="web-1" taskState="FINISHED" />);
+    await screen.findByRole("table", { name: "请求日志" });
+    expect(await screen.findByRole("button", { name: "错误(3)" })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "错误(3)" }));
     expect(await screen.findByText("当前筛选没有匹配的请求")).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+    fireEvent.click(screen.getByRole("button", { name: "清除全部条件" }));
 
     await waitFor(() => {
-      const last = calls.at(-1) ?? "";
-      expect(last).not.toContain("level=errors");
-      expect(last).not.toContain("q=");
+      expect(lastParams(calls).get("filter")).toBeNull();
+      expect(lastParams(calls).get("match")).toBeNull();
     });
   });
 

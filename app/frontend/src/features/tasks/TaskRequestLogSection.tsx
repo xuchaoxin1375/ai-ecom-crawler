@@ -1,9 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, RefreshCw, X } from "lucide-react";
 import {
   getTaskRequests,
-  type TaskRequestLevel,
+  type TaskRequestFilter,
+  type TaskRequestFilterField,
+  type TaskRequestFilterOperator,
   type TaskRequestRecord,
 } from "../../lib/api";
 import { formatBytes, formatNumber, formatTime, type Tone } from "../../lib/format";
@@ -14,20 +16,165 @@ import { Button } from "../../components/ui/Button";
 import { DataTable, type DataTableColumn } from "../../components/ui/DataTable";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
+import { Input, Select } from "../../components/ui/Input";
 import { SearchInput } from "../../components/ui/SearchInput";
 
 const PAGE_SIZE = 50;
+const REFRESH_OPTIONS = [0, 5, 10, 30, 60] as const;
+const REFRESH_STORAGE_KEY = "ecom.task-requests.refresh-seconds.v1";
+type RefreshSeconds = (typeof REFRESH_OPTIONS)[number];
 
-const LEVELS: { value: TaskRequestLevel; label: string }[] = [
-  { value: "all", label: "全部" },
-  { value: "errors", label: "错误" },
-  { value: "retry", label: "重试" },
-  { value: "429", label: "429" },
+function readRefreshSeconds(): RefreshSeconds {
+  try {
+    const raw = localStorage.getItem(REFRESH_STORAGE_KEY);
+    if (!raw) return 5;
+    const value = Number(raw);
+    return REFRESH_OPTIONS.includes(value as RefreshSeconds)
+      ? (value as RefreshSeconds)
+      : 5;
+  } catch {
+    return 5;
+  }
+}
+
+interface FieldConfig {
+  label: string;
+  kind: "text" | "number" | "enum";
+  operators: TaskRequestFilterOperator[];
+  options?: { value: string; label: string }[];
+  placeholder?: string;
+}
+
+const FIELD_CONFIG: Record<TaskRequestFilterField, FieldConfig> = {
+  status: {
+    label: "状态",
+    kind: "number",
+    operators: ["eq", "neq", "gt", "gte", "lt", "lte", "is_error"],
+    placeholder: "例如 429",
+  },
+  url: {
+    label: "URL",
+    kind: "text",
+    operators: ["contains", "not_contains", "eq", "neq", "starts_with", "ends_with"],
+    placeholder: "例如 /produit",
+  },
+  engine: {
+    label: "引擎",
+    kind: "enum",
+    operators: ["eq", "neq"],
+    options: [
+      { value: "static", label: "static" },
+      { value: "browser", label: "browser" },
+      { value: "stealth", label: "stealth" },
+    ],
+  },
+  item_type: {
+    label: "类型",
+    kind: "enum",
+    operators: ["eq", "neq"],
+    options: [
+      { value: "product", label: "商品" },
+      { value: "navigation", label: "导航" },
+    ],
+  },
+  attempt: {
+    label: "尝试次数",
+    kind: "number",
+    operators: ["eq", "neq", "gt", "gte", "lt", "lte"],
+    placeholder: "例如 2",
+  },
+  duration_ms: {
+    label: "耗时",
+    kind: "number",
+    operators: ["gt", "gte", "lt", "lte", "eq", "neq"],
+    placeholder: "毫秒，例如 1000",
+  },
+  bytes: {
+    label: "大小",
+    kind: "number",
+    operators: ["gt", "gte", "lt", "lte", "eq", "neq"],
+    placeholder: "字节，例如 1024",
+  },
+  error: {
+    label: "错误摘要",
+    kind: "text",
+    operators: ["contains", "not_contains", "eq", "neq", "exists", "not_exists"],
+    placeholder: "例如 timeout",
+  },
+};
+
+const OPERATOR_LABELS: Record<TaskRequestFilterOperator, string> = {
+  eq: "等于",
+  neq: "不等于",
+  contains: "包含",
+  not_contains: "不包含",
+  starts_with: "开头是",
+  ends_with: "结尾是",
+  gt: "大于",
+  gte: "大于等于",
+  lt: "小于",
+  lte: "小于等于",
+  exists: "有值",
+  not_exists: "无值",
+  is_error: "是错误",
+};
+
+const NO_VALUE_OPERATORS = new Set<TaskRequestFilterOperator>([
+  "exists",
+  "not_exists",
+  "is_error",
+]);
+
+const QUICK_FILTERS: {
+  key: string;
+  label: string;
+  countKey: "errors" | "retry" | "rate_limited";
+  filter: TaskRequestFilter;
+}[] = [
+  {
+    key: "errors",
+    label: "错误",
+    countKey: "errors",
+    filter: { field: "status", operator: "is_error" },
+  },
+  {
+    key: "retry",
+    label: "重试",
+    countKey: "retry",
+    filter: { field: "attempt", operator: "gt", value: 1 },
+  },
+  {
+    key: "429",
+    label: "429",
+    countKey: "rate_limited",
+    filter: { field: "status", operator: "eq", value: 429 },
+  },
 ];
+
+interface ActiveFilter extends TaskRequestFilter {
+  id: string;
+}
 
 interface TaskRequestLogSectionProps {
   taskId: string;
   taskState: string;
+}
+
+function filterSignature(filter: TaskRequestFilter): string {
+  return JSON.stringify([filter.field, filter.operator, filter.value ?? null]);
+}
+
+function filterLabel(filter: TaskRequestFilter): string {
+  const field = FIELD_CONFIG[filter.field]?.label ?? filter.field;
+  const operator = OPERATOR_LABELS[filter.operator] ?? filter.operator;
+  if (NO_VALUE_OPERATORS.has(filter.operator)) return `${field} ${operator}`;
+  if (filter.field === "duration_ms") {
+    return `${field} ${operator} ${formatNumber(Number(filter.value))} ms`;
+  }
+  if (filter.field === "bytes") {
+    return `${field} ${operator} ${formatBytes(Number(filter.value))}`;
+  }
+  return `${field} ${operator} ${String(filter.value ?? "")}`;
 }
 
 function statusTone(status: number): Tone {
@@ -73,28 +220,54 @@ export function TaskRequestLogSection({
   taskId,
   taskState,
 }: TaskRequestLogSectionProps) {
-  const [level, setLevel] = useState<TaskRequestLevel>("all");
+  const [filters, setFilters] = useState<ActiveFilter[]>([]);
+  const [match, setMatch] = useState<"all" | "any">("all");
   const [searchDraft, setSearchDraft] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
+  const [refreshSeconds, setRefreshSeconds] =
+    useState<RefreshSeconds>(readRefreshSeconds);
+  const [builderOpen, setBuilderOpen] = useState(false);
+  const [draftField, setDraftField] = useState<TaskRequestFilterField>("status");
+  const [draftOperator, setDraftOperator] = useState<TaskRequestFilterOperator>("eq");
+  const [draftValue, setDraftValue] = useState("");
+  const [draftError, setDraftError] = useState("");
+  const filterId = useRef(0);
 
   const polling = ["RUNNING", "PAUSING", "CANCELLING"].includes(taskState);
+  const filterPayload: TaskRequestFilter[] = filters.map(
+    ({ field, operator, value }) => ({
+      field,
+      operator,
+      ...(value === undefined ? {} : { value }),
+    }),
+  );
+  const filterKey = JSON.stringify(filterPayload);
   const requestsQuery = useQuery({
-    queryKey: ["task-requests", taskId, level, query, page, polling ? "live" : "final"],
+    queryKey: [
+      "task-requests",
+      taskId,
+      filterKey,
+      match,
+      query,
+      page,
+      polling ? "live" : "final",
+    ],
     queryFn: ({ signal }) =>
       getTaskRequests(
         taskId,
         {
           limit: PAGE_SIZE,
           offset: page * PAGE_SIZE,
-          level,
+          filters: filterPayload,
+          match,
           q: query || undefined,
         },
         signal,
       ),
     enabled: Boolean(taskId),
     placeholderData: keepPreviousData,
-    refetchInterval: polling ? 5_000 : false,
+    refetchInterval: polling && refreshSeconds > 0 ? refreshSeconds * 1_000 : false,
     refetchIntervalInBackground: false,
     staleTime: 0,
   });
@@ -106,10 +279,23 @@ export function TaskRequestLogSection({
   const { refreshing, runRefresh } = useManualRefresh();
   const showUpdating = useDelayedFlag(requestsQuery.isFetching);
   const currentPage = Math.min(page, pageCount - 1);
+  const hasFilters = filters.length > 0;
+  const hasQuery = Boolean(query);
+  const draftConfig = FIELD_CONFIG[draftField];
+  const draftNeedsValue = !NO_VALUE_OPERATORS.has(draftOperator);
+
+  function nextFilterId(): string {
+    filterId.current += 1;
+    return `request-filter-${filterId.current}`;
+  }
+
+  function changeFilters(update: (current: ActiveFilter[]) => ActiveFilter[]) {
+    setFilters(update);
+    setPage(0);
+  }
 
   function applySearch() {
-    const next = searchDraft.trim();
-    setQuery(next);
+    setQuery(searchDraft.trim());
     setPage(0);
   }
 
@@ -119,11 +305,80 @@ export function TaskRequestLogSection({
     setPage(0);
   }
 
-  function resetFilters() {
-    setLevel("all");
+  function resetAll() {
+    setFilters([]);
+    setMatch("all");
     setSearchDraft("");
     setQuery("");
     setPage(0);
+    setBuilderOpen(false);
+    setDraftError("");
+  }
+
+  function toggleQuick(filter: TaskRequestFilter) {
+    const signature = filterSignature(filter);
+    const active = filters.some((item) => filterSignature(item) === signature);
+    changeFilters((current) =>
+      active
+        ? current.filter((item) => filterSignature(item) !== signature)
+        : [...current, { ...filter, id: nextFilterId() }],
+    );
+  }
+
+  function removeFilter(id: string) {
+    changeFilters((current) => current.filter((item) => item.id !== id));
+  }
+
+  function openBuilder() {
+    setBuilderOpen(true);
+    setDraftError("");
+    setDraftValue("");
+  }
+
+  function changeField(next: TaskRequestFilterField) {
+    setDraftField(next);
+    setDraftOperator(FIELD_CONFIG[next].operators[0]);
+    setDraftValue("");
+    setDraftError("");
+  }
+
+  function changeOperator(next: TaskRequestFilterOperator) {
+    setDraftOperator(next);
+    if (NO_VALUE_OPERATORS.has(next)) setDraftValue("");
+    setDraftError("");
+  }
+
+  function addDraftFilter() {
+    let value: string | number | undefined;
+    if (draftNeedsValue) {
+      if (draftConfig.kind === "number") {
+        const number = Number(draftValue);
+        if (draftValue.trim() === "" || !Number.isFinite(number)) {
+          setDraftError("请输入有效数字。");
+          return;
+        }
+        value = number;
+      } else {
+        const text = draftValue.trim();
+        if (!text) {
+          setDraftError("请输入筛选值。");
+          return;
+        }
+        value = text;
+      }
+    }
+    const next: TaskRequestFilter = {
+      field: draftField,
+      operator: draftOperator,
+      ...(value === undefined ? {} : { value }),
+    };
+    if (filters.some((item) => filterSignature(item) === filterSignature(next))) {
+      setDraftError("该筛选条件已存在。");
+      return;
+    }
+    changeFilters((current) => [...current, { ...next, id: nextFilterId() }]);
+    setBuilderOpen(false);
+    setDraftError("");
   }
 
   const columns: DataTableColumn<TaskRequestRecord>[] = [
@@ -211,11 +466,17 @@ export function TaskRequestLogSection({
 
   const unavailable = data && !data.available;
   const filteredEmpty = Boolean(data?.available && data.total === 0);
+  const filterSummary = hasFilters ? ` · ${filters.length} 个条件` : "";
+  const refreshSummary = polling
+    ? refreshSeconds > 0
+      ? `，运行中每 ${refreshSeconds} 秒刷新`
+      : "，自动刷新已关闭"
+    : "";
   const summary = data
     ? data.available
-      ? `${level === "all" && !query ? "共" : "匹配"} ${formatNumber(total)} 条${
-          polling ? "，运行中每 5 秒刷新" : ""
-        }${showUpdating ? " · 更新中…" : ""}`
+      ? `${hasFilters || hasQuery ? "匹配" : "共"} ${formatNumber(total)} 条${filterSummary}${refreshSummary}${
+          showUpdating ? " · 更新中…" : ""
+        }`
       : data.reason === "not_started"
         ? "运行尚未开始"
         : "无请求记录"
@@ -231,7 +492,32 @@ export function TaskRequestLogSection({
               {summary}
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            <label className="flex items-center gap-1 text-[11px] text-ink-3">
+              <span className="hidden sm:inline">自动刷新</span>
+              <Select
+                className="h-8 w-[88px] px-2 text-[11px]"
+                value={String(refreshSeconds)}
+                onChange={(event) => {
+                  const next = Number(event.target.value) as RefreshSeconds;
+                  setRefreshSeconds(next);
+                  try {
+                    localStorage.setItem(REFRESH_STORAGE_KEY, String(next));
+                  } catch {
+                    // The session state still changes when storage is unavailable.
+                  }
+                }}
+                disabled={!polling}
+                aria-label="自动刷新频率"
+                title={polling ? "运行中自动刷新频率" : "任务已结束，停止自动刷新"}
+              >
+                {REFRESH_OPTIONS.map((seconds) => (
+                  <option key={seconds} value={seconds}>
+                    {seconds === 0 ? "关闭" : `${seconds} 秒`}
+                  </option>
+                ))}
+              </Select>
+            </label>
             <Button
               size="sm"
               onClick={() => void runRefresh(() => requestsQuery.refetch())}
@@ -248,49 +534,231 @@ export function TaskRequestLogSection({
         </div>
 
         {!unavailable ? (
-          <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
-            <div
-              className="flex flex-wrap items-center gap-1.5"
-              role="group"
-              aria-label="请求筛选"
-            >
-              {LEVELS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={level === option.value}
-                  className={cn(
-                    "inline-flex h-7 items-center rounded-full border px-2.5 text-[11px] font-medium",
-                    level === option.value
-                      ? "border-accent/30 bg-accent-soft text-accent"
-                      : "border-line bg-surface text-ink-2 hover:bg-surface-muted",
-                  )}
-                  onClick={() => {
-                    setLevel(option.value);
-                    setPage(0);
-                  }}
-                >
-                  {option.label}
-                </button>
-              ))}
+          <>
+            <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+              <SearchInput
+                className="w-full lg:w-72"
+                value={searchDraft}
+                onChange={(event) => setSearchDraft(event.target.value)}
+                onClear={clearSearch}
+                onBlur={applySearch}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    applySearch();
+                  }
+                }}
+                placeholder="搜索 URL 或错误摘要"
+                aria-label="搜索请求日志"
+                clearLabel="清空请求搜索"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" onClick={openBuilder}>
+                  <Plus size={13} aria-hidden="true" />
+                  添加筛选
+                </Button>
+                {hasFilters || hasQuery || searchDraft ? (
+                  <Button size="sm" variant="ghost" onClick={resetAll}>
+                    清除全部
+                  </Button>
+                ) : null}
+              </div>
             </div>
-            <SearchInput
-              className="w-full lg:w-72"
-              value={searchDraft}
-              onChange={(event) => setSearchDraft(event.target.value)}
-              onClear={clearSearch}
-              onBlur={applySearch}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  applySearch();
-                }
-              }}
-              placeholder="搜索 URL 或错误摘要"
-              aria-label="搜索请求日志"
-              clearLabel="清空请求搜索"
-            />
-          </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-medium text-ink-3">常用</span>
+              {QUICK_FILTERS.map((item) => {
+                const active = filters.some(
+                  (filter) => filterSignature(filter) === filterSignature(item.filter),
+                );
+                const count = data?.quick_counts?.[item.countKey];
+                const label =
+                  count == null ? item.label : `${item.label}(${formatNumber(count)})`;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    aria-pressed={active}
+                    title={
+                      count == null
+                        ? item.label
+                        : `本次运行共 ${formatNumber(count)} 条${item.label}`
+                    }
+                    className={cn(
+                      "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium",
+                      active
+                        ? "border-accent/30 bg-accent-soft text-accent"
+                        : "border-line bg-surface text-ink-2 hover:bg-surface-muted",
+                    )}
+                    onClick={() => toggleQuick(item.filter)}
+                  >
+                    {active ? null : <Plus size={11} aria-hidden="true" />}
+                    {label}
+                  </button>
+                );
+              })}
+              {filters.length >= 2 ? (
+                <div
+                  className="ml-1 flex items-center gap-1"
+                  role="group"
+                  aria-label="条件组合方式"
+                >
+                  <span className="text-[11px] text-ink-3">满足</span>
+                  {(["all", "any"] as const).map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={match === value}
+                      title={value === "all" ? "满足全部条件" : "满足任一条件"}
+                      className={cn(
+                        "inline-flex h-7 min-w-8 items-center justify-center rounded-full border px-2 text-[11px] font-medium",
+                        match === value
+                          ? "border-accent/30 bg-accent-soft text-accent"
+                          : "border-line bg-surface text-ink-2 hover:bg-surface-muted",
+                      )}
+                      onClick={() => {
+                        setMatch(value);
+                        setPage(0);
+                      }}
+                    >
+                      {value === "all" ? "且" : "或"}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            {hasFilters ? (
+              <ul className="flex flex-wrap gap-1.5" aria-label="已启用的筛选条件">
+                {filters.map((filter) => {
+                  const label = filterLabel(filter);
+                  return (
+                    <li
+                      key={filter.id}
+                      className="inline-flex max-w-full items-center gap-1 rounded-full border border-line bg-surface-muted px-2.5 py-1 text-[11px] text-ink-2"
+                    >
+                      <span className="min-w-0 truncate" title={label}>
+                        {label}
+                      </span>
+                      <button
+                        type="button"
+                        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-ink-3 hover:bg-surface hover:text-ink"
+                        aria-label={`移除筛选：${label}`}
+                        onClick={() => removeFilter(filter.id)}
+                      >
+                        <X size={11} aria-hidden="true" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="text-[11px] leading-5 text-ink-3">
+                尚未添加筛选条件；可按状态、引擎、URL、耗时等组合筛选。
+              </p>
+            )}
+
+            {builderOpen ? (
+              <div className="rounded-panel border border-line bg-surface-muted px-3 py-3">
+                <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)_auto] sm:items-end">
+                  <label className="flex min-w-0 flex-col gap-1 text-[11px] font-medium text-ink-3">
+                    字段
+                    <Select
+                      value={draftField}
+                      onChange={(event) =>
+                        changeField(event.target.value as TaskRequestFilterField)
+                      }
+                      aria-label="筛选字段"
+                    >
+                      {(Object.keys(FIELD_CONFIG) as TaskRequestFilterField[]).map(
+                        (field) => (
+                          <option key={field} value={field}>
+                            {FIELD_CONFIG[field].label}
+                          </option>
+                        ),
+                      )}
+                    </Select>
+                  </label>
+                  <label className="flex min-w-0 flex-col gap-1 text-[11px] font-medium text-ink-3">
+                    操作符
+                    <Select
+                      value={draftOperator}
+                      onChange={(event) =>
+                        changeOperator(event.target.value as TaskRequestFilterOperator)
+                      }
+                      aria-label="筛选操作符"
+                    >
+                      {draftConfig.operators.map((operator) => (
+                        <option key={operator} value={operator}>
+                          {OPERATOR_LABELS[operator]}
+                        </option>
+                      ))}
+                    </Select>
+                  </label>
+                  {draftNeedsValue ? (
+                    <label className="flex min-w-0 flex-col gap-1 text-[11px] font-medium text-ink-3">
+                      值
+                      {draftConfig.kind === "enum" ? (
+                        <Select
+                          value={draftValue}
+                          onChange={(event) => setDraftValue(event.target.value)}
+                          aria-label="筛选值"
+                        >
+                          <option value="">选择值</option>
+                          {draftConfig.options?.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </Select>
+                      ) : (
+                        <Input
+                          type={draftConfig.kind === "number" ? "number" : "text"}
+                          inputMode={
+                            draftConfig.kind === "number" ? "numeric" : undefined
+                          }
+                          min={draftConfig.kind === "number" ? 0 : undefined}
+                          step={
+                            draftConfig.kind === "number"
+                              ? draftField === "duration_ms"
+                                ? "any"
+                                : "1"
+                              : undefined
+                          }
+                          value={draftValue}
+                          onChange={(event) => setDraftValue(event.target.value)}
+                          placeholder={draftConfig.placeholder}
+                          aria-label="筛选值"
+                        />
+                      )}
+                    </label>
+                  ) : (
+                    <div className="hidden sm:block" aria-hidden="true" />
+                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button size="sm" onClick={addDraftFilter}>
+                      添加条件
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setBuilderOpen(false);
+                        setDraftError("");
+                      }}
+                    >
+                      取消
+                    </Button>
+                  </div>
+                </div>
+                {draftError ? (
+                  <p className="mt-2 text-xs text-danger" role="alert">
+                    {draftError}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+          </>
         ) : null}
       </div>
 
@@ -354,8 +822,8 @@ export function TaskRequestLogSection({
           title="当前筛选没有匹配的请求"
           description="换一个筛选条件或清空搜索，查看本次运行的全部请求。"
           action={
-            <Button size="sm" onClick={resetFilters}>
-              清除筛选
+            <Button size="sm" onClick={resetAll}>
+              清除全部条件
             </Button>
           }
         />

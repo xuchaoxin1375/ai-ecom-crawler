@@ -113,6 +113,10 @@ class TaskRequestsApiTests(unittest.TestCase):
         self.assertTrue(payload["available"])
         self.assertIsNone(payload["reason"])
         self.assertEqual(payload["total"], 4)
+        self.assertEqual(
+            payload["quick_counts"],
+            {"errors": 3, "retry": 1, "rate_limited": 1},
+        )
         self.assertEqual(payload["limit"], 50)
         self.assertEqual(payload["offset"], 0)
         self.assertEqual(
@@ -226,6 +230,104 @@ class TaskRequestsApiTests(unittest.TestCase):
             params={"level": "warnings"},
         )
         self.assertEqual(unknown_level.status_code, 422)
+
+    def test_structured_filters_and_invalid_filter(self) -> None:
+        errors = self.client.get(
+            "/api/tasks/task-1/requests",
+            params={
+                "filter": json.dumps(
+                    [{"field": "status", "operator": "is_error"}]
+                )
+            },
+        )
+        self.assertEqual(errors.status_code, 200)
+        self.assertEqual(errors.json()["total"], 3)
+
+        any_match = self.client.get(
+            "/api/tasks/task-1/requests",
+            params={
+                "filter": json.dumps(
+                    [
+                        {"field": "status", "operator": "eq", "value": 500},
+                        {"field": "engine", "operator": "eq", "value": "browser"},
+                    ]
+                ),
+                "match": "any",
+            },
+        )
+        self.assertEqual(any_match.status_code, 200)
+        self.assertEqual(any_match.json()["total"], 2)
+
+        text = self.client.get(
+            "/api/tasks/task-1/requests",
+            params={
+                "filter": json.dumps(
+                    [{"field": "url", "operator": "contains", "value": "ITEM/1"}]
+                )
+            },
+        )
+        self.assertEqual(text.status_code, 200)
+        self.assertEqual(text.json()["total"], 2)
+
+        has_error = self.client.get(
+            "/api/tasks/task-1/requests",
+            params={
+                "filter": json.dumps(
+                    [{"field": "error", "operator": "exists"}]
+                )
+            },
+        )
+        self.assertEqual(has_error.status_code, 200)
+        self.assertEqual(has_error.json()["total"], 3)
+
+        legacy_level = self.client.get(
+            "/api/tasks/task-1/requests",
+            params={"level": "errors"},
+        )
+        self.assertEqual(legacy_level.status_code, 200)
+        self.assertEqual(legacy_level.json()["total"], 3)
+
+        invalid = [
+            "[",
+            "{}",
+            json.dumps([{"field": "missing", "operator": "eq", "value": "x"}]),
+            json.dumps([{"field": "status", "operator": "contains", "value": "x"}]),
+            json.dumps([{"field": "status", "operator": "gte"}]),
+            json.dumps(
+                [{"field": "status", "operator": "is_error"}] * 13
+            ),
+        ]
+        for raw in invalid:
+            with self.subTest(raw=raw[:60]):
+                response = self.client.get(
+                    "/api/tasks/task-1/requests",
+                    params={"filter": raw},
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["error"]["code"], "INVALID_FILTER")
+
+    def test_filter_changes_etag(self) -> None:
+        default = self.client.get("/api/tasks/task-1/requests")
+        filtered = self.client.get(
+            "/api/tasks/task-1/requests",
+            params={
+                "filter": json.dumps(
+                    [{"field": "status", "operator": "is_error"}]
+                )
+            },
+        )
+        self.assertNotEqual(default.headers["ETag"], filtered.headers["ETag"])
+
+        cached = self.client.get(
+            "/api/tasks/task-1/requests",
+            params={
+                "filter": json.dumps(
+                    [{"field": "status", "operator": "is_error"}]
+                )
+            },
+            headers={"If-None-Match": filtered.headers["ETag"]},
+        )
+        self.assertEqual(cached.status_code, 304)
 
     def test_unknown_task_is_404(self) -> None:
         response = self.client.get("/api/tasks/missing/requests")

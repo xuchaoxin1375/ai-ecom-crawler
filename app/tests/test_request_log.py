@@ -6,6 +6,9 @@ import unittest
 from pathlib import Path
 
 from ecom_crawler.runtime.request_log import (
+    RequestFilter,
+    RequestFilterError,
+    parse_request_filters,
     read_request_page,
     request_log_etag,
     request_log_fingerprint,
@@ -64,6 +67,10 @@ class RequestLogTests(unittest.TestCase):
         self.assertEqual([item["seq"] for item in page["items"]], [4, 3])
         self.assertEqual(page["items"][0]["ts"], "2026-11-29T08:00:04.123Z")
         self.assertFalse(page["truncated"])
+        self.assertEqual(
+            page["quick_counts"],
+            {"errors": 0, "retry": 0, "rate_limited": 0},
+        )
 
     def test_deeper_pages_collect_the_target_range(self) -> None:
         write_jsonl(self.path, [request_row(second) for second in range(5)])
@@ -112,6 +119,7 @@ class RequestLogTests(unittest.TestCase):
         self.assertEqual(legacy["reason"], "legacy")
         self.assertEqual(legacy["total"], 0)
         self.assertEqual(legacy["items"], [])
+        self.assertIsNone(legacy["quick_counts"])
 
         self.path.write_text("", encoding="utf-8")
         empty = read_request_page(self.path)
@@ -181,6 +189,155 @@ class RequestLogTests(unittest.TestCase):
         self.assertIsNone(item["error"])
         self.assertEqual(item["retry_after"], 2.5)
 
+    def test_parse_request_filters_valid(self) -> None:
+        filters = parse_request_filters(
+            json.dumps(
+                [
+                    {"field": "status", "operator": "is_error"},
+                    {"field": "duration_ms", "operator": "gte", "value": 1000},
+                    {"field": "error", "operator": "exists"},
+                ]
+            )
+        )
+
+        self.assertEqual([item.field for item in filters], ["status", "duration_ms", "error"])
+        self.assertEqual(filters[0].value, None)
+        self.assertEqual(filters[1].value, 1000.0)
+        self.assertEqual(filters[2].operator, "exists")
+
+    def test_parse_request_filters_rejects_invalid_input(self) -> None:
+        invalid = [
+            "{",
+            "{}",
+            '[{"field":"missing","operator":"eq","value":"x"}]',
+            '[{"field":"status","operator":"contains","value":"x"}]',
+            '[{"field":"status","operator":"gte"}]',
+            '[{"field":"status","operator":"gte","value":"abc"}]',
+            '[{"field":"url","operator":"contains"}]',
+            '[{"field":"status","operator":"is_error","value":"x"}]',
+            json.dumps(
+                [{"field": "status", "operator": "is_error"}] * 13
+            ),
+        ]
+        for raw in invalid:
+            with self.subTest(raw=raw[:60]), self.assertRaises(RequestFilterError):
+                parse_request_filters(raw)
+
+    def test_structured_filters_and_match_modes(self) -> None:
+        write_jsonl(
+            self.path,
+            [
+                request_row(0, status=200, url="https://shop.test/item/0", duration_ms=100),
+                request_row(
+                    1,
+                    status=429,
+                    engine="browser",
+                    url="https://shop.test/api/1",
+                    duration_ms=500,
+                    error="rate limited",
+                ),
+                request_row(
+                    2,
+                    status=500,
+                    engine="stealth",
+                    url="https://shop.test/api/2",
+                    duration_ms=1200,
+                    error="server exploded",
+                ),
+                request_row(
+                    3,
+                    status=0,
+                    url="https://shop.test/item/3",
+                    duration_ms=900,
+                    error="timeout",
+                ),
+                request_row(
+                    4,
+                    status=404,
+                    engine="browser",
+                    url="https://shop.test/api/4",
+                    duration_ms=50,
+                ),
+            ],
+        )
+
+        errors = read_request_page(
+            self.path,
+            filters=[RequestFilter("status", "is_error")],
+            limit=10,
+        )
+        high = read_request_page(
+            self.path,
+            filters=[RequestFilter("status", "gte", 500)],
+            limit=10,
+        )
+        api = read_request_page(
+            self.path,
+            filters=[RequestFilter("url", "contains", "/API/")],
+            limit=10,
+        )
+        any_match = read_request_page(
+            self.path,
+            filters=[
+                RequestFilter("status", "eq", 429),
+                RequestFilter("engine", "eq", "stealth"),
+            ],
+            match="any",
+            limit=10,
+        )
+        all_match = read_request_page(
+            self.path,
+            filters=[
+                RequestFilter("status", "gte", 400),
+                RequestFilter("engine", "eq", "browser"),
+            ],
+            match="all",
+            limit=10,
+        )
+        with_error = read_request_page(
+            self.path,
+            filters=[RequestFilter("error", "exists")],
+            limit=10,
+        )
+        without_error = read_request_page(
+            self.path,
+            filters=[RequestFilter("error", "not_exists")],
+            limit=10,
+        )
+        starts = read_request_page(
+            self.path,
+            filters=[RequestFilter("url", "starts_with", "https://shop.test/api")],
+            limit=10,
+        )
+        ends = read_request_page(
+            self.path,
+            filters=[RequestFilter("url", "ends_with", "/4")],
+            limit=10,
+        )
+
+        self.assertEqual(errors["total"], 4)
+        self.assertEqual(
+            errors["quick_counts"],
+            {"errors": 4, "retry": 0, "rate_limited": 1},
+        )
+        self.assertEqual(high["total"], 1)
+        self.assertEqual(api["total"], 3)
+        self.assertEqual(any_match["total"], 2)
+        self.assertEqual(all_match["total"], 2)
+        self.assertEqual(with_error["total"], 3)
+        self.assertEqual(without_error["total"], 2)
+        self.assertEqual(starts["total"], 3)
+        self.assertEqual(ends["total"], 1)
+
+        page = read_request_page(
+            self.path,
+            filters=[RequestFilter("status", "gte", 400)],
+            limit=1,
+            offset=1,
+        )
+        self.assertEqual(page["total"], 3)
+        self.assertEqual([item["seq"] for item in page["items"]], [2])
+
     def test_invalid_parameters_raise(self) -> None:
         with self.assertRaises(ValueError):
             read_request_page(self.path, limit=0)
@@ -190,6 +347,8 @@ class RequestLogTests(unittest.TestCase):
             read_request_page(self.path, offset=-1)
         with self.assertRaises(ValueError):
             read_request_page(self.path, level="warnings")
+        with self.assertRaises(ValueError):
+            read_request_page(self.path, match="none")
 
     def test_fingerprint_tracks_file_query_and_state(self) -> None:
         write_jsonl(self.path, [request_row(0)])
@@ -231,8 +390,10 @@ class RequestLogTests(unittest.TestCase):
             self.path,
             limit=50,
             offset=0,
-            level="errors",
-            query="timeout",
+            level="all",
+            query=None,
+            filters='[{"field":"status","operator":"is_error"}]',
+            match="all",
             state="FINISHED",
             updated_at="2026-11-29T08:01:00Z",
         )
