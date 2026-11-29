@@ -293,7 +293,10 @@ def csv_safe(value: str) -> str:
 
 
 def strip_price_delta(value: str) -> str:
-    return PRICE_DELTA_RE.sub("", value).strip()
+    cleaned, removed = PRICE_DELTA_RE.subn("", value)
+    if removed:
+        cleaned = re.sub(r"[\s:：\-–—]+$", "", cleaned)
+    return cleaned.strip()
 
 
 def is_placeholder_option_text(

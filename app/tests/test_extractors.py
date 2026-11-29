@@ -175,6 +175,42 @@ class OptionGroupPlaceholderTests(unittest.TestCase):
         self.assertNotIn("Select a finish", product.values["options"])
         self.assertIn("Walnut", product.values["options"])
 
+    def test_addition_container_is_a_separate_option_source(self) -> None:
+        html = """
+        <html><body>
+          <div id="options">
+            <div class="option">
+              <label>Size</label>
+              <select name="size">
+                <option value="">Small</option>
+                <option value="M">Medium</option>
+              </select>
+            </div>
+          </div>
+          <div id="additions">
+            <div class="addition">
+              <label>Frame</label>
+              <select name="additionv[1954]">
+                <option value="">Select:</option>
+                <option value="56504">Metal: White</option>
+                <option value="56518">Metal: Glossy Black:&nbsp; + &pound;35.00</option>
+              </select>
+            </div>
+          </div>
+        </body></html>
+        """
+        plan = self._plan()
+        plan["extract"]["fields"]["options"]["fallbacks"][0]["group_selector"] = (
+            "#options .option, #additions .addition"
+        )
+        product = extract_product(
+            HtmlPage(html, "https://example.test/products/table"), plan
+        )
+        self.assertEqual(
+            product.values["options"],
+            "Size#Small|Medium~Frame#Metal: White|Metal: Glossy Black",
+        )
+
 
 class JsonLdProductSelectionTests(unittest.TestCase):
     @staticmethod

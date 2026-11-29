@@ -3332,12 +3332,21 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   `canonical`, `constant`. There is no `url` or `meta` fallback type.
   `source_url` may use `canonical`; when it is absent, the runtime uses the
   page URL.
-- For `options`, use `option_groups` with `json_ld: true` when the page has a
-  `ProductGroup` with `hasVariant` and the static `#options` omits dependent
-  groups. DOM labels and order define the groups; each variant's
-  `additionalProperty` and `size` fill the values; static options are kept and
-  merged. Requires `schema_version: "1.5"`. It reads JSON-LD only and does not
-  trigger AJAX or a browser.
+- For `options`, first inventory every attribute-like control in the buy box,
+  not just `#options`: native selects, radios, swatches, and separate
+  `#additions`/paid-upgrade containers. Use the visible label and container
+  selector for each group; include size, material, colour, finish, frame, and
+  other configuration choices; exclude accessories, services, gift wrap, and
+  warranties. A price delta does not decide inclusion; strip it from the value.
+  `group_selector` may be a comma-separated selector list when a page splits
+  groups across containers.
+- Use `option_groups` with `json_ld: true` when the page has a `ProductGroup`
+  with `hasVariant` and the static DOM omits dependent variant groups. DOM
+  labels and order define the groups; each variant's `additionalProperty` and
+  `size` fill the values; static options are kept and merged. Requires
+  `schema_version: "1.5"`. JSON-LD may omit paid additions and `#additions`
+  groups, so it is not proof that the option set is complete. It reads JSON-LD
+  only and does not trigger AJAX or a browser.
 - Product descriptions are often split across a narrative block and a
   specification list/table. Do not accept a short microdata summary as the
   complete description when the page also shows specs. Use a `compose` fallback
@@ -3352,13 +3361,14 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   block is valid when that is all the static page provides. Optional fields
   (`category`, `brand`, `options`) may be omitted when the page has no reliable
   static source; do not invent a fallback type or a value for them.
-  For `options`, keep only purchasable values. `Select`, `Select First:`,
-  `Please select`, `Choose...`, `value=NULL_`, and disabled or hidden options
-  are UI prompts, not product specs. `normalize.options.exclude_placeholders`
-  defaults to true and drops groups that contain only prompts; use
-  `placeholder_values`/`placeholder_texts` only for site-specific wording.
-  Add an `options` check to the sample review when the page shows variant
-  selects.
+  For `options`, keep only purchasable configuration values. `Select`,
+  `Select First:`, `Please select`, `Choose...`, `value=NULL_`, and disabled or
+  hidden options are UI prompts, not product specs.
+  `normalize.options.exclude_placeholders` defaults to true and drops groups
+  that contain only prompts; use `placeholder_values`/`placeholder_texts` only
+  for site-specific wording. Add an `options` check to the sample review for
+  every visible group, including `#additions` and paid upgrades; compare group
+  names and value counts with the page inventory.
 - Site-specific text cleanup belongs in `transforms` (schema 1.4), not in a
   new selector, a global normalizer change, or arbitrary code. Supported ops:
   `trim`, `collapse_whitespace`, `regex_replace`, `replace_literals`,
@@ -3377,8 +3387,10 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   "smaller_public_pair"`, `positive_only: true`.
 - `normalize.options`: `exclude_quantity: true`, `strip_price_delta: true`;
   `exclude_placeholders` defaults to true and removes prompt-only select
-  values. Add `placeholder_values`/`placeholder_texts` only for wording the
-  shared detector does not cover.
+  values. The shared normalizer also removes a trailing separator left by a
+  price delta (`Metal: Glossy Black: + £35.00` -> `Metal: Glossy Black`); do not
+  add a per-site transform for `options`. Add `placeholder_values`/
+  `placeholder_texts` only for wording the shared detector does not cover.
 - `validate.required_fields`: the five core fields above; assertions for
   positive price and 3-letter currency.
 - `output`: `url_list.enabled: true`, `product_csv.enabled: true`,

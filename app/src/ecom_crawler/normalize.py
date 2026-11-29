@@ -685,7 +685,10 @@ def apply_sales_unit(description_html: str, sales_unit: Any) -> str:
 
 
 def strip_price_delta(value: str) -> str:
-    return PRICE_DELTA_RE.sub("", value).strip()
+    cleaned, removed = PRICE_DELTA_RE.subn("", value)
+    if removed:
+        cleaned = re.sub(r"[\s:：\-–—]+$", "", cleaned)
+    return cleaned.strip()
 
 
 def _clean_option_name(value: Any) -> str | None:

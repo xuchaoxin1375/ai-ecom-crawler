@@ -222,6 +222,23 @@ class OptionAndCategoryTests(unittest.TestCase):
         )
         self.assertEqual(serialize_options(groups), "Size#S|M|L~Color#Red|Blue")
 
+    def test_option_price_delta_does_not_leave_a_trailing_separator(self) -> None:
+        groups = normalize_options(
+            [
+                {
+                    "name": "Frame",
+                    "values": [
+                        "Metal: Glossy Black:\u00a0 + £35.00",
+                        "Metal: White",
+                    ],
+                }
+            ]
+        )
+        self.assertEqual(
+            serialize_options(groups),
+            "Frame#Metal: Glossy Black|Metal: White",
+        )
+
     def test_option_serialization_escapes_reserved_characters(self) -> None:
         groups = normalize_options(
             [{"name": "Size#1", "values": ["S|M", "Red~Blue", "back\\slash"]}]
