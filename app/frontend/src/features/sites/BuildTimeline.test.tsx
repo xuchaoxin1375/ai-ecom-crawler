@@ -87,7 +87,7 @@ describe("BuildTimeline", () => {
       />,
     );
 
-    expect(screen.getByText("活动时间线")).toBeInTheDocument();
+    expect(screen.getByText("Agent 活动时间线")).toBeInTheDocument();
     expect(screen.getByText("先检查站点结构和分页。")).toBeInTheDocument();
     expect(screen.getByText(/^抓取 /)).toBeInTheDocument();
     expect(screen.getByText(/https:\/\/site\.fr\//)).toBeInTheDocument();

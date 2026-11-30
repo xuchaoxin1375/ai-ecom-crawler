@@ -317,7 +317,7 @@ export function TaskDetailPage() {
     queryKey: ["builds", "site", task?.site_key],
     queryFn: ({ signal }) =>
       getBuilds({ siteKey: task?.site_key ?? "", limit: 20 }, signal),
-    enabled: Boolean(task?.site_key) && canStopRewrite,
+    enabled: Boolean(task?.site_key),
     staleTime: 10_000,
   });
   const siteBuilds = buildsQuery.data?.builds ?? [];
@@ -331,6 +331,19 @@ export function TaskDetailPage() {
     ) ??
     finishedSiteBuilds[0] ??
     null;
+  const relatedBuild =
+    finishedSiteBuilds.find(
+      (build) =>
+        Boolean(task?.rule?.rule_version) &&
+        build.rule?.rule_version === task?.rule?.rule_version,
+    ) ??
+    finishedSiteBuilds[0] ??
+    null;
+  const relatedBuildMatchesRule = Boolean(
+    relatedBuild &&
+    task?.rule?.rule_version &&
+    relatedBuild.rule?.rule_version === task.rule.rule_version,
+  );
   const stopRewriteBlockedReason = !task?.site_key
     ? "缺少站点"
     : buildsQuery.isPending
@@ -960,6 +973,9 @@ export function TaskDetailPage() {
 
         <div className="mt-3 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between lg:gap-8">
           <div className="min-w-0 flex-1">
+            <p className="mb-1 text-xs font-medium tracking-[0.04em] text-ink-3">
+              运行详情
+            </p>
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-[24px] leading-8 font-semibold tracking-[-0.02em] break-words text-ink sm:text-[28px] sm:leading-9">
                 {task.site_key || task.plan_id}
@@ -1143,6 +1159,41 @@ export function TaskDetailPage() {
           </div>
         </div>
       </header>
+
+      {task.site_key ? (
+        <section
+          aria-label="构建 Agent 活动"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-line bg-surface-muted px-4 py-3"
+        >
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-ink">构建 Agent 活动</p>
+            <p className="mt-0.5 text-[11px] leading-5 text-ink-3">
+              本次采集运行不调用模型；规则由构建 Agent 生成。
+              {relatedBuild ? (
+                <>
+                  {relatedBuildMatchesRule
+                    ? "该运行使用的规则来自构建 "
+                    : "未找到与该运行规则版本完全匹配的构建，显示站点最近构建 "}
+                  <code className="font-mono">{relatedBuild.build_id}</code>。
+                </>
+              ) : buildsQuery.isPending ? (
+                "正在读取关联构建…"
+              ) : (
+                "未找到关联构建记录，可在构建记录中查看站点构建历史。"
+              )}
+            </p>
+          </div>
+          {relatedBuild ? (
+            <Button asChild size="sm" variant="secondary" className="shrink-0">
+              <Link
+                to={`/builds/${encodeURIComponent(relatedBuild.build_id)}?view=logs`}
+              >
+                查看 Agent 活动时间线
+              </Link>
+            </Button>
+          ) : null}
+        </section>
+      ) : null}
 
       {stale && activeVersion ? (
         <div

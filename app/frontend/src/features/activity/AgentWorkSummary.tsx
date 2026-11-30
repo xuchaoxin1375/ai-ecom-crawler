@@ -81,11 +81,11 @@ export function AgentWorkSummary({
     <>
       {buildQuery.isPending || messagesQuery.isPending ? (
         <p className="px-4 py-4 text-xs text-ink-3" role="status">
-          正在读取模型工作记录…
+          正在读取 Agent 活动摘要…
         </p>
       ) : buildQuery.isError || messagesQuery.isError ? (
         <p className="px-4 py-4 text-xs leading-5 text-ink-3">
-          模型工作记录暂时不可读；可在构建详情查看完整 Trace。
+          Agent 活动摘要暂时不可读；可在构建详情查看完整 Agent 活动。
         </p>
       ) : (
         <div className={embedded ? "space-y-4 py-3" : "space-y-4 px-4 py-4"}>
@@ -203,7 +203,7 @@ export function AgentWorkSummary({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <Brain size={15} className="text-ink-3" aria-hidden="true" />
-            <h2 className="text-sm font-semibold text-ink">模型工作记录</h2>
+            <h2 className="text-sm font-semibold text-ink">Agent 活动摘要</h2>
             {build ? (
               <Badge tone={buildTone(build.state, build.outcome)} dot={false}>
                 {buildStateLabel(build.state)}
@@ -217,14 +217,14 @@ export function AgentWorkSummary({
             ) : null}
           </div>
           <p className="mt-1 text-[11px] leading-5 text-ink-3">
-            最近一次接入或修复构建的思考、工具调用和结论；完整记录在构建详情。
+            最近一次接入或修复构建的构建 Agent 活动；完整记录在构建详情。
           </p>
         </div>
         <Link
           className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-accent hover:underline"
           to={`/builds/${encodeURIComponent(buildId)}`}
         >
-          打开构建详情与完整 Trace
+          打开构建详情与完整 Agent 活动
           <ArrowUpRight size={13} aria-hidden="true" />
         </Link>
       </header>

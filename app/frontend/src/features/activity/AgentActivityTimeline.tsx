@@ -25,7 +25,7 @@ export function AgentActivityTimeline({
   streamError = "",
   ended = false,
   autoFollow = true,
-  heading = "活动时间线",
+  heading = "Agent 活动时间线",
 }: AgentActivityTimelineProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [follow, setFollow] = useState(autoFollow);
@@ -118,7 +118,7 @@ export function AgentActivityTimeline({
         ref={scrollRef}
         className="max-h-[560px] min-h-[180px] overflow-y-auto px-4 py-3 sm:px-5 sm:py-4"
         role="log"
-        aria-label="活动时间线"
+        aria-label="Agent 活动时间线"
         onScroll={handleScroll}
       >
         <div className="mx-auto w-full max-w-[900px]">

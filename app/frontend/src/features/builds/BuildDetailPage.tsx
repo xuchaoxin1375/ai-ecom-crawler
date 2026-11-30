@@ -110,10 +110,10 @@ const BUILD_VIEWS = ["status", "evidence", "repairs", "logs"] as const;
 type BuildView = (typeof BUILD_VIEWS)[number];
 
 const BUILD_VIEW_LABELS: Record<BuildView, string> = {
-  status: "运行状态",
+  status: "构建状态",
   evidence: "验证证据",
   repairs: "修复轮次",
-  logs: "活动时间线",
+  logs: "Agent 活动",
 };
 
 function parseBuildView(value: string | null): BuildView {
@@ -1136,9 +1136,9 @@ export function BuildDetailPage() {
   const eventsPanel = (
     <section className="rounded-panel border border-line bg-surface">
       <div className="border-b border-line px-4 py-4 sm:px-5">
-        <h2 className="text-[17px] leading-6 font-semibold text-ink">当前阶段</h2>
+        <h2 className="text-[17px] leading-6 font-semibold text-ink">构建阶段</h2>
         <p className="mt-0.5 text-xs leading-5 text-ink-3">
-          最近事件；完整模型输出和工具调用在「活动时间线」。
+          最近构建事件；完整构建 Agent 活动在「Agent 活动」。
         </p>
       </div>
       <div className="px-4 py-3 sm:px-5">
@@ -1159,7 +1159,7 @@ export function BuildDetailPage() {
         ) : (
           <p className="text-xs leading-5 text-ink-3">
             {queued
-              ? "排队中的构建尚未创建会话；开始后会在这里显示当前阶段。"
+              ? "排队中的构建尚未创建会话；开始后会在这里显示构建阶段。"
               : "还没有可显示的事件。"}
           </p>
         )}
@@ -1308,7 +1308,7 @@ export function BuildDetailPage() {
           <div>
             <h2 className="text-[17px] leading-6 font-semibold text-ink">构建 Trace</h2>
             <p className="mt-1 text-xs leading-5 text-ink-3">
-              完整过程可下载；活动时间线有界滚动。trace
+              完整过程可下载；Agent 活动时间线有界滚动。trace
               可能包含页面或提示内容，按证据文件管理。
             </p>
           </div>

@@ -795,7 +795,7 @@ export function WorkbenchRuleDrawer({
               <section className="mt-4 rounded-panel border border-line p-4">
                 <div className="flex items-center gap-2">
                   <ShieldCheck size={15} className="text-ink-3" aria-hidden="true" />
-                  <h2 className="text-sm font-semibold text-ink">模型工作记录</h2>
+                  <h2 className="text-sm font-semibold text-ink">Agent 活动摘要</h2>
                 </div>
                 <AgentWorkSummary buildId={buildId} embedded />
               </section>

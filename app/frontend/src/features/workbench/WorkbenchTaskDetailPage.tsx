@@ -307,14 +307,16 @@ export function WorkbenchTaskDetailPage() {
       </Link>
 
       <PageHeader
-        eyebrow={detail.node.path || "任务详情"}
+        eyebrow="任务详情"
         title={detail.node.name}
         description={
           definition
-            ? `${definition.domain} · ${taskTypeLabel(definition.task_type)} · ${
+            ? `${
+                detail.node.path ? `${detail.node.path} · ` : `${definition.domain} · `
+              }${taskTypeLabel(definition.task_type)} · ${
                 definition.collection_mode === "sample" ? "试采" : "正式"
               }`
-            : undefined
+            : detail.node.path || undefined
         }
         actions={
           <>

@@ -112,7 +112,7 @@ it("shows reasoning, tool calls and the final assistant message", async () => {
     <BuildWorkSummary buildId="build-1" />,
   );
 
-  expect(await screen.findByText("模型工作记录")).toBeVisible();
+  expect(await screen.findByText("Agent 活动摘要")).toBeVisible();
   expect(
     await screen.findByText(
       "先检查首页和商品页，再选择 stealth 引擎。",
@@ -125,7 +125,7 @@ it("shows reasoning, tool calls and the final assistant message", async () => {
   expect(screen.getByText("1.2 s")).toBeVisible();
   expect(screen.getByText("规则已生成并通过样本验证。")).toBeVisible();
   expect(
-    screen.getByRole("link", { name: /打开构建详情与完整 Trace/ }),
+    screen.getByRole("link", { name: /打开构建详情与完整 Agent 活动/ }),
   ).toHaveAttribute("href", "/builds/build-1");
 });
 

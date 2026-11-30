@@ -284,12 +284,13 @@ export function AppShell() {
   const [suppressed, setSuppressed] = useState(false);
   const [mobileOpenPath, setMobileOpenPath] = useState<string | null>(null);
   const isTaskDetail = /^\/tasks\/[^/]+/.test(location.pathname);
+  const isWorkbenchTaskDetail = /^\/workbench\/tasks\/[^/]+/.test(location.pathname);
   const isBuildDetail = /^\/builds\/[^/]+/.test(location.pathname);
   const isModelSettings = location.pathname.startsWith("/models");
   const isTrash = location.pathname.startsWith("/settings/trash");
   const isSystemSettings = location.pathname.startsWith("/settings");
   const isWorkbench = location.pathname.startsWith("/workbench");
-  const showBreadcrumb = isTaskDetail || isBuildDetail;
+  const showBreadcrumb = isTaskDetail || isWorkbenchTaskDetail || isBuildDetail;
 
   const visualOpen = pinned || (!suppressed && (hovered || focused));
   const peeking = !pinned && visualOpen;
@@ -314,21 +315,23 @@ export function AppShell() {
   useEffect(() => {
     const title = isTaskDetail
       ? "运行详情"
-      : isBuildDetail
-        ? "构建详情"
-        : isModelSettings
-          ? "模型配置"
-          : isTrash
-            ? "回收站"
-            : isSystemSettings
-              ? "系统设置"
-              : location.pathname.startsWith("/workbench")
-                ? "任务工作台"
-                : location.pathname.startsWith("/tasks")
-                  ? "运行记录"
-                  : location.pathname.startsWith("/builds")
-                    ? "构建记录"
-                    : "任务工作台";
+      : isWorkbenchTaskDetail
+        ? "任务详情"
+        : isBuildDetail
+          ? "构建详情"
+          : isModelSettings
+            ? "模型配置"
+            : isTrash
+              ? "回收站"
+              : isSystemSettings
+                ? "系统设置"
+                : location.pathname.startsWith("/workbench")
+                  ? "任务工作台"
+                  : location.pathname.startsWith("/tasks")
+                    ? "运行记录"
+                    : location.pathname.startsWith("/builds")
+                      ? "构建记录"
+                      : "任务工作台";
     document.title = `${title} · 电商采集`;
   }, [
     isBuildDetail,
@@ -336,6 +339,7 @@ export function AppShell() {
     isSystemSettings,
     isTaskDetail,
     isTrash,
+    isWorkbenchTaskDetail,
     location.pathname,
   ]);
 
@@ -539,7 +543,17 @@ export function AppShell() {
             className="hidden min-w-0 items-center gap-2 px-4 text-xs text-ink-3 md:flex lg:px-8"
             aria-label="面包屑"
           >
-            {isTaskDetail ? (
+            {isWorkbenchTaskDetail ? (
+              <>
+                <a className="hover:text-ink" href="#/workbench">
+                  任务工作台
+                </a>
+                <span className="text-line-strong" aria-hidden="true">
+                  /
+                </span>
+                <span className="font-medium text-ink">任务详情</span>
+              </>
+            ) : isTaskDetail ? (
               <>
                 <a className="hover:text-ink" href="#/tasks">
                   运行记录

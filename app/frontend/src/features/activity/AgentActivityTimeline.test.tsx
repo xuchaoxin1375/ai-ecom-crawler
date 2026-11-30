@@ -111,7 +111,7 @@ describe("AgentActivityTimeline", () => {
   it("renders reasoning, grouped tools, text and the final status", () => {
     renderTimeline();
 
-    expect(screen.getByText("活动时间线")).toBeInTheDocument();
+    expect(screen.getByText("Agent 活动时间线")).toBeInTheDocument();
     expect(screen.getByText("思考")).toBeInTheDocument();
     expect(screen.getByText("工具活动")).toBeInTheDocument();
     expect(screen.getByText("正在生成候选规则。")).toBeInTheDocument();

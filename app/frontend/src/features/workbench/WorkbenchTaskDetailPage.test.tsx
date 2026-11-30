@@ -175,7 +175,7 @@ it("renders task configuration, production history and samples", async () => {
   );
 
   expect(await screen.findByRole("heading", { name: "fixture.example" })).toBeVisible();
-  expect(screen.getByText("英国 / fixture.example")).toBeVisible();
+  expect(screen.getByText(/英国 \/ fixture\.example/)).toBeVisible();
   expect(screen.getByText("任务版本 2026.11.21-1")).toBeVisible();
   expect(screen.getByText("站点生效 2026.11.22-2")).toBeVisible();
   expect(screen.getByText("有更新版本")).toBeVisible();
@@ -236,7 +236,7 @@ it("shows the latest build's model work summary", async () => {
     <WorkbenchTaskDetailPage />,
   );
 
-  expect(await screen.findByText("模型工作记录")).toBeVisible();
+  expect(await screen.findByText("Agent 活动摘要")).toBeVisible();
   expect(
     await screen.findByText(
       "先检查首页和商品页，再选择 stealth 引擎。",

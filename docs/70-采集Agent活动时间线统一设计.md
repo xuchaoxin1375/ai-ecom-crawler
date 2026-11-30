@@ -15,7 +15,7 @@ updated: 2026-11-30
 - 构建详情、任务详情、规则与修复抽屉、构建列表/状态行。
 - 统一事件投影、行语法、术语、密度和入口。
 
-**不包含**：运行 worker 时间线、任务事件账本、请求日志、运行分析图表、独立聊天页、输入框、模型选择、左侧会话列表、新的后端 API。运行详情、请求日志和运行分析保持现有表格/日志形态，不套用本设计。
+**不包含**：运行 worker 时间线、任务事件账本、请求日志、运行分析图表、独立聊天页、输入框、模型选择、左侧会话列表、新的后端 API。运行详情保留现有表格/日志并增加构建 Agent 活动入口，不套用本时间线；请求日志和运行分析形态不变。
 
 旧 `BuildTimeline`、`BuildWorkSummary` 和规则抽屉内联摘要只作为现状与回退基线，不作为必须保留的架构。目标是把它们收敛为一套事件投影和一套行组件；旧实现可以在迁移完成后删除或替换。
 
@@ -101,14 +101,14 @@ assistant-ui 的强项是“聊天线程 + runtime”：消息、附件、工具
 
 OpenCode `session-ui` 的 `package.json` 显示 `"private": true`，依赖 `solid-js`、`@kobalte/core` 等，不是可安装的 React 包；它的 `timeline-next` 是很好的视觉和交互参考，但不能直接放进当前 React 应用。
 
-DSH 的轨迹视图是 Cordis 客户端插件，组件依赖 DSH 的 session/store/slots；它适合作为完整执行轨迹的产品参考，但不适合本次只读 LLM 活动时间线，也不应为了它引入 Cordis。
+DSH 的轨迹视图是 Cordis 客户端插件，组件依赖 DSH 的 session/store/slots；它适合作为完整执行轨迹的产品参考，但不适合本次只读 LLM Agent 活动时间线，也不应为了它引入 Cordis。
 
 ## 现状与问题（迁移前）
 
 | 页面/区域 | 当前实现 | 数据 | 问题 |
 | --- | --- | --- | --- |
-| 构建详情「活动时间线」 | `BuildTimeline`（迁移前） | `/api/builds/{id}/messages` + SSE | 自研行/组/折叠；和任务详情、规则抽屉是两套渲染 |
-| 任务详情「模型工作记录」 | `BuildWorkSummary` | `/api/builds/{id}` + `/messages`，构建中 5 秒轮询 | 最近 3 段思考 + 8 次工具 + 结论；与构建详情重复 |
+| 构建详情「Agent 活动时间线」 | `BuildTimeline`（迁移前） | `/api/builds/{id}/messages` + SSE | 自研行/组/折叠；和任务详情、规则抽屉是两套渲染 |
+| 任务详情「Agent 活动摘要」 | `BuildWorkSummary` | `/api/builds/{id}` + `/messages`，构建中 5 秒轮询 | 最近 3 段思考 + 8 次工具 + 结论；与构建详情重复 |
 | 规则与修复抽屉「模型修复摘要」 | 内联摘要 | `/messages` | 最近 2 段思考 + 420 字结论，截断规则独立；标题不统一 |
 | 构建详情「运行状态」 | 最近事件 | `BuildStatus.events` | 与时间线重复表达，没有统一状态行 |
 | 构建列表/最近构建 | 状态 + 最近事件 | 构建列表 API | 状态词和颜色与详情页未统一 |
@@ -131,7 +131,7 @@ flowchart LR
   M --> C["AgentWorkSummary<br/>compact"]
   F --> T["shadcn Trace<br/>TraceLine / TraceCollapsible"]
   C --> T
-  N["构建列表 / 当前阶段<br/>现有状态徽标，不改"]
+  N["构建列表 / 构建状态<br/>现有状态徽标，不改"]
 ```
 
 数据仍来自现有接口，首期不新增 API：
@@ -204,7 +204,7 @@ interface AgentActivity {
 | 适配器 | 输入 | 输出 | 说明 |
 | --- | --- | --- | --- |
 | `buildTimelineToActivity` | `BuildMessages.timeline` | `AgentActivity[]` | text/reasoning/tool；连续 tool 生成 `groupId` |
-| `buildStatusToActivity` | `BuildStatus` | `AgentActivity[]` | 当前阶段、最近里程碑、审批/依赖、结果；只用于 status，不铺满 full |
+| `buildStatusToActivity` | `BuildStatus` | `AgentActivity[]` | 构建阶段、最近里程碑、审批/依赖、结果；只用于 status，不铺满 full |
 | `groupActivities` | `AgentActivity[]` | `AgentActivityGroup[]` | 连续工具合并；组头数量/状态/总耗时 |
 | `compactActivities` | `AgentActivity[]` | `AgentActivity[]` | 最新思考 + 最近 8 次工具 + 最后结论；供 compact |
 
@@ -303,29 +303,31 @@ export function AgentActivityTimeline(props: AgentActivityTimelineProps) {
 
 | 变体 | 用在哪 | 数据 | 行为 |
 | --- | --- | --- | --- |
-| `full` | 构建详情「活动时间线」 | 构建消息 + SSE | 全部行、工具组、自动跟随、展开入参/输出、trace 下载；最多 200 条 |
+| `full` | 构建详情「Agent 活动时间线」 | 构建消息 + SSE | 全部行、工具组、自动跟随、展开入参/输出、trace 下载；最多 200 条 |
 | `compact` | 任务详情、规则与修复抽屉 | 最近构建消息 | 最新 1 段思考 + 更早折叠 + 最近 8 次工具 + 结论；不抢页面滚动；链接 full |
-| `status` | 构建详情「当前阶段」、构建列表、最近构建 | 现有构建状态/事件 | 保持现有状态词、颜色和验证摘要；不展示模型活动，本轮不改 |
+| `status` | 构建详情「构建阶段」、构建列表、最近构建 | 现有构建状态/事件 | 保持现有状态词、颜色和验证摘要；不展示模型活动，本轮不改 |
 | `audit` | 请求日志 | 请求记录 | 保持表格，不套时间线；本设计不改 |
 
 ## 页面映射与术语
 
 | 页面/入口 | 组件 | 变体 | 入口/出口 |
 | --- | --- | --- | --- |
-| 构建详情「活动时间线」 | `AgentActivityTimeline` | full | 下载 trace；审批/验证区保持现状 |
-| 构建详情「当前阶段」 | 现有事件面板 | 不改 | 进入活动时间线 |
-| 任务详情「模型工作记录」 | `AgentWorkSummary` | compact | 打开构建详情与完整 Trace |
-| 规则与修复抽屉「模型工作记录」 | `AgentWorkSummary` | compact | 打开构建详情；规则版本/验证/样本操作不变 |
+| 构建详情「Agent 活动」页签 | `AgentActivityTimeline` | full | 面板标题「Agent 活动时间线」；下载 trace；审批/验证区保持现状 |
+| 构建详情「构建阶段」 | 现有事件面板 | 不改 | 进入 Agent 活动时间线 |
+| 任务详情「Agent 活动摘要」 | `AgentWorkSummary` | compact | 打开构建详情与完整 Agent 活动 |
+| 规则与修复抽屉「Agent 活动摘要」 | `AgentWorkSummary` | compact | 打开构建详情；规则版本/验证/样本操作不变 |
 | 构建列表/最近构建 | 现有状态/结果徽标 | 不改 | 打开构建详情 |
-| 运行详情 | 不改 | — | 继续使用运行日志、请求日志、运行分析；不生成模型活动 |
+| 运行详情 | 现有运行页 + 构建入口 | — | 说明本次运行不调用模型，链接到对应构建的 Agent 活动时间线；运行日志、请求日志、运行分析不变 |
 | 请求日志 | 不改 | audit | 继续表格、筛选、搜索、分页 |
 
 统一术语：
 
-- 容器：**活动时间线**（full）、**模型工作记录**（compact）、**当前阶段**（status）、**请求日志**（audit）。
+- 容器：**Agent 活动时间线**（full）、**Agent 活动摘要**（compact）、**构建状态/构建阶段**（status）、**请求日志**（audit）。
+- 页面：**任务详情**是长期任务对象；**运行详情**是一次采集运行；**构建详情**是构建 Agent 会话。运行详情不生成模型或 worker 时间线，只提供构建入口。
 - 事件：**思考**、**工具调用**、**模型结论**、**指令**、**阶段**、**审批**、**结果**、**错误**。
-- 不用“修复摘要”指代所有构建摘要；修复构建也使用“模型工作记录”，构建类型由 badge 表达。
+- 不用“修复摘要”指代所有构建摘要；修复构建也使用“Agent 活动摘要”，构建类型由 badge 表达。
 - 状态：**运行中、成功、失败、已取消、已跳过、等待中**；不再混用“完成/已完成/结束”指同一状态。
+- 不再使用“模型工作记录”“模型修复摘要”作为界面标题；历史文档中的这些词只作旧称。
 
 ## 交互、可访问性与性能
 
@@ -343,8 +345,8 @@ export function AgentActivityTimeline(props: AgentActivityTimelineProps) {
 ## 实施切片
 
 - **Spike（已完成）**：复制 `trace.tsx` + `collapsible.tsx`，用真实构建 `build-3b21226d9d5d` 的 134 条记录做只读对照；1280/390/320、键盘、axe、依赖和 bundle 已记录。
-- **Full 构建详情（已完成）**：新增 `AgentActivityRows` 和 `AgentActivityTimeline`；`BuildTimeline` 改为兼容包装，保留现有 props、SSE、自动跟随和 trace 下载；构建详情标签改为「活动时间线」，页内工具栏保留「构建 Trace」下载。
-- **Compact（已完成）**：新增 `AgentWorkSummary`，任务详情和规则抽屉共用；`BuildWorkSummary` 改为兼容包装；规则抽屉删除内联摘要，标题改为「模型工作记录」。
+- **Full 构建详情（已完成）**：新增 `AgentActivityRows` 和 `AgentActivityTimeline`；`BuildTimeline` 改为兼容包装，保留现有 props、SSE、自动跟随和 trace 下载；构建详情页签改为「Agent 活动」，面板标题「Agent 活动时间线」，页内工具栏保留「构建 Trace」下载。
+- **Compact（已完成）**：新增 `AgentWorkSummary`，任务详情和规则抽屉共用；`BuildWorkSummary` 改为兼容包装；规则抽屉删除内联摘要，标题改为「Agent 活动摘要」。
 - **Status/列表（未纳入本轮）**：构建列表继续使用现有状态/结果徽标和验证摘要，不展示模型活动；本轮只统一模型活动入口，避免把构建状态误当成 Agent 活动。
 - **收口（已完成）**：保留 `BuildTimeline`/`BuildWorkSummary` 兼容名；删除 spike 开发路由；补 `THIRD_PARTY_NOTICES`；更新 `docs/41`、`docs/46`、`docs/61`、`docs/15`；1280/390 走查和文档导出。
 
@@ -370,27 +372,30 @@ export function AgentActivityTimeline(props: AgentActivityTimelineProps) {
 
 > 状态：2026-11-30 项目方已验收；兼容包装保留，后续按导入面清理。
 
-- **构建详情 full**：`BuildDetailPage` 的「活动时间线」标签使用 `AgentActivityTimeline`；`BuildTimeline` 保留为兼容包装。页内工具栏改为「构建 Trace」，保留两个 trace 下载入口。
-- **任务详情 compact**：`WorkbenchTaskDetailPage` 使用 `AgentWorkSummary`；保留「模型工作记录」标题、构建/模型/思考/更新元信息、最近 8 次工具和模型结论。
-- **规则抽屉 compact**：`WorkbenchRuleDrawer` 删除内联「模型修复摘要」，改为嵌入 `AgentWorkSummary`，标题统一为「模型工作记录」。
+- **构建详情 full**：`BuildDetailPage` 的「Agent 活动」页签使用 `AgentActivityTimeline`，面板标题为「Agent 活动时间线」；`BuildTimeline` 保留为兼容包装。页内工具栏为「构建 Trace」，保留两个 trace 下载入口。
+- **任务详情 compact**：`WorkbenchTaskDetailPage` 使用 `AgentWorkSummary`；保留「Agent 活动摘要」标题、构建/模型/思考/更新元信息、最近 8 次工具和模型结论。
+- **规则抽屉 compact**：`WorkbenchRuleDrawer` 删除内联「模型修复摘要」，改为嵌入 `AgentWorkSummary`，标题统一为「Agent 活动摘要」。
 - **共享层**：`AgentActivityRows` 提供思考、工具、工具组、文本和状态行；full 支持工具组展开和失败默认展开，compact 只显示动词/目标/状态/耗时，最新思考最多 600 字。
-- **状态/列表**：构建列表继续使用现有状态/结果徽标和验证摘要；本轮不把构建状态伪装成模型活动。运行详情、请求日志和运行分析保持不变。
+- **入口标识**：任务详情页标题/面包屑为「任务详情」，运行详情为「运行详情」，构建详情为「构建详情」；任务详情描述显示目录路径，避免三个页面都用站点名后难以区分。
+- **状态/列表**：构建列表继续使用现有状态/结果徽标和验证摘要；本轮不把构建状态伪装成模型活动。
+- **运行详情**：新增「构建 Agent 活动」说明卡，明确本次采集运行不调用模型，并链接到该运行规则版本对应的构建（找不到完全匹配时回退站点最近构建）；运行日志、请求日志和运行分析不变。
 - **兼容名**：`BuildTimeline`、`BuildWorkSummary` 仍导出，内部指向新组件；后续可删除或改为直接导入。
 
 验证：
 
 | 检查 | 结果 |
 | --- | --- |
-| 构建详情 1280 | 通过；活动时间线、构建 Trace、自动跟随和 trace 下载正常 |
+| 构建详情 1280 | 通过；Agent 活动时间线、构建 Trace、自动跟随和 trace 下载正常 |
 | 构建详情 390 | 通过；页面无横向溢出，内部时间线有界滚动 |
 | 任务详情 1280 | 通过；compact 思考/工具/结论和构建深链正常 |
 | 任务详情 390 | 通过；无横向溢出，compact 行可读 |
+| 运行详情 | 通过；说明本次采集运行不调用模型，并链接到对应构建的 Agent 活动时间线 |
 | 规则抽屉 390 | 通过；无横向溢出，规则版本/验证/样本操作不受影响 |
 | 浏览器控制台 | 构建详情无错误 |
 | 前端检查 | 352 项测试、lint、typecheck、format:check、build |
 | bundle | `AgentActivityRows` 共享块 180.95 kB／54.67 kB gzip（含 Markdown）；`AgentWorkSummary` 7.40 kB／2.89 kB gzip；构建详情页块 55.66 kB／16.40 kB gzip |
 
-证据在仓库外 `workbench/activity-trace-spike-20261130/`（`production-build-1280.png`、`production-build-390.png`、`production-task-1280.png`、`production-task-390.png`、`production-rule-390.png`）。
+证据在仓库外 `workbench/activity-trace-spike-20261130/`（`production-build-1280.png`、`production-build-390.png`、`production-task-1280.png`、`production-task-390.png`、`production-run-1280.png`、`production-rule-390.png`）。
 
 ## 验收矩阵
 
@@ -401,8 +406,9 @@ export function AgentActivityTimeline(props: AgentActivityTimelineProps) {
 | 构建结束/失败 | compact 显示结论或失败原因；full 失败工具默认展开；状态行一致 |
 | 思考未开启 | 两个页面同一说明，不出现空白区或伪造思考 |
 | 工具输出很长 | compact 只显示摘要；full 在行内滚动/展开，页面不横向溢出 |
-| 规则抽屉 | 显示 compact 模型工作记录；规则版本、验证、样本操作不受影响 |
-| 构建列表/当前阶段 | 保持现有状态/结果徽标和验证摘要，不显示模型活动；不因本轮迁移改变 |
+| 规则抽屉 | 显示 compact Agent 活动摘要；规则版本、验证、样本操作不受影响 |
+| 运行详情 | 显示「构建 Agent 活动」说明和对应构建链接；不生成 worker 或模型时间线 |
+| 构建列表/构建状态 | 保持现有状态/结果徽标和验证摘要，不显示模型活动；不因本轮迁移改变 |
 | 1280/768/390/320 | 工具元数据换行；回到最新可键盘到达；无页面级横向溢出 |
 | 键盘/读屏 | 活动组、思考、工具详情、回到最新可 Tab；状态有文本；新内容不抢焦点 |
 | live → finished | 行 ID、折叠状态和滚动位置保持；不跳变 |
@@ -424,7 +430,7 @@ export function AgentActivityTimeline(props: AgentActivityTimelineProps) {
 | 编号 | 问题 | 推荐 | 替代与代价 |
 | --- | --- | --- | --- |
 | D1 | 是否采用 shadcn `Trace` 作为行原语 | 已采用；spike 通过后进入正式迁移 | 继续自研：可控但维护成本高；assistant-ui：运行时更重 |
-| D2 | 构建详情标签是否从「日志与 Trace」改为「活动时间线」 | 已改为「活动时间线」，保留 trace 下载 | 保留旧名：改动小，但术语仍混用 |
+| D2 | 构建详情标签是否从「日志与 Trace」改为「Agent 活动」 | 页签改为「Agent 活动」，面板标题「Agent 活动时间线」，保留 trace 下载 | 保留旧名：改动小，但术语仍混用 |
 | D3 | compact 的思考展示 | 已实施：最新 1 段展开（最多 600 字）+ 更早最多 2 段折叠 + 最近 8 次工具 + 结论（共 3 段思考） | 全部折叠：首屏短但看不到当前思考；全部展开：页面过长 |
 | D4 | 是否首期给 trace tools 补 `call_id` | 未补；用稳定 index+timestamp；出现跳变再补 | 首期补：ID 更稳，但增加后端改动和测试面 |
 | D5 | 迁移完成后是否删除旧组件 | 已删除抽屉内联摘要；`BuildTimeline`/`BuildWorkSummary` 保留兼容包装，待导入迁移后删除 | 直接删兼容名：导入面更小，但本轮需要改更多文件和测试 |
