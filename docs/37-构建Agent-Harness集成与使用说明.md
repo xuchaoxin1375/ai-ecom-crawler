@@ -58,7 +58,9 @@ updated: 2026-11-27
 
 `build-task.json` 的 `skills` 字段记录 `roots` 和每个 `SKILL.md` 的 `id`／`sha256`，便于复盘“这次构建看到了哪些技能”。技能通过 OpenCode 的 skill 工具加载；技能内的 `references/`、`scripts/` 可以读取，但 skills 根不可写。
 
-当前常用的技能包括 `product-crawl-workflow`、`resilient-browser-fetch`、`browser-automation`、`network-access`、`htmlmini`、`scrapling-official` 等。它们和宿主安装的版本共用；换机器或改技能目录会改变构建可用上下文，需要把 manifest 当作构建输入的一部分。
+当前常用的技能包括 `product-crawl-workflow`、`resilient-browser-fetch`、`browser-automation`、`network-access`、`htmlmini`、`scrapling-official`、`resource-inventory` 等。它们和宿主安装的版本共用；换机器或改技能目录会改变构建可用上下文，需要把 manifest 当作构建输入的一部分。
+
+`resource-inventory` 用于按需盘点本机运行时、Python 引擎、浏览器和代理；代理登记文件是单个只读例外，路径写在 `build-task.json` 的 `resources.proxy_registry`，Agent 也可按技能说明传 `--registry`。环境结论只写入 `build-notes.md`，不进入规则包。
 
 `product-crawl-workflow` 中“先查项目已有站点结论与探针记录”的步骤不进入构建默认流程：构建只使用本次 `input/`、`out/`、`work/` 和声明的样例 URL。若要让构建复用历史站点结论，应把筛选后的证据复制到 `input/docs/` 或写进 brief，而不是放开整个仓库。
 
@@ -75,7 +77,7 @@ updated: 2026-11-27
 
 ### 符号链接
 
-当前不需要符号链接：OpenCode 已经发现全局 skills，session permissions 只额外放开了 skills 根的只读访问。需要把构建限制在“工作区内路径”时，可考虑：
+当前不需要符号链接：OpenCode 已经发现全局 skills，session permissions 只额外放开了 skills 根和代理登记文件的只读访问。需要把构建限制在“工作区内路径”时，可考虑：
 
 - Windows 目录联接：`mklink /J <workspace>\work\.opencode\skills <host-skills-root>`；目录联接通常不要求管理员权限。
 - 符号链接：需要开发者模式或相应权限；跨盘、权限和清理行为要单独验证。
@@ -98,6 +100,17 @@ OpenCode 的项目技能优先级高于全局技能。使用联接／符号链�
 
 登录、付费和个人数据提交不在默认自动化范围；挑战页、验证码、浏览器指纹和会话风控按 [ADR 0022](adr/0022-挑战页处理边界.md) 和[合规检查清单](17-合规检查清单.md)处理，具体边界由项目方逐站确认。项目合规检查清单仍是独立文档。
 
+### 出口选择
+
+构建输入仍带一个记录出口，但它只是起点。Agent 可以只读代理登记、运行 `resource-inventory` 探测，并在第一次目标请求前把选择写入 `out/plan/egress.json`：
+
+- `mode=proxy` 带 `proxy`、可选的 `name`／`reason`／`evidence`；`mode=direct` 显式直连。
+- 宿主在会话结束后读取选择，只接受登记文件中的 URL 或回环代理；未登记的远端代理拒绝并保留记录出口。
+- 最终出口更新到构建记录；主机验证、样本存档、自动采集和站点保存沿用同一值。选择理由和错误写入 `validation.egress` 与 trace。
+- 探测最多 3 个候选、5 秒；修复轮可以重写选择，宿主在下一次验证前重新读取。运行期自动轮换仍后置。
+
+完整流程和失败回退见[构建期本机资源直读与出口选择设计](69-构建期资源直读与出口选择设计.md)。
+
 ## 权限与会话控制
 
 `default_permissions()` 生成 session 级规则，`OpenCodeHttpAdapter` 在创建 session 时传入。核心规则：
@@ -111,7 +124,7 @@ OpenCode 的项目技能优先级高于全局技能。使用联接／符号链�
 | `edit`／`write` | `work/`、`out/` 可写；`input/`、`logs/`、`control/`、skills 根拒绝 |
 | `shell` | 允许；`git push`、`sudo` 拒绝 |
 | `webfetch`／`websearch` | 允许 |
-| `external_directory` | 只放开 `input/`、`out/` 和各 skills 根；其他宿主路径拒绝 |
+| `external_directory` | 只放开 `input/`、`out/`、各 skills 根和代理登记文件；其他宿主路径拒绝；skills 根和登记文件写入拒绝 |
 
 `pause-gate` 插件在权限 hook 中把动作提升为 `ask` 并扣住请求；恢复时回复 `once`。它不暂停模型推理，已启动的工具可能跑完。取消走 `interrupt`，拒绝 pending 权限并回收 session／server；迟到事件按构建 ID 拒收。
 

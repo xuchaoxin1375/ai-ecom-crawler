@@ -17,6 +17,7 @@ from __future__ import annotations
 import copy
 import csv
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -225,6 +226,7 @@ def default_permissions(
     workspace: str | Path | None = None,
     *,
     skill_roots: list[str] | None = None,
+    proxy_registry: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     """Build-session permissions.
 
@@ -331,6 +333,22 @@ def default_permissions(
                 },
                 {"action": "edit", "resource": resolved, "effect": "deny"},
                 {"action": "edit", "resource": f"{resolved}/*", "effect": "deny"},
+            ]
+        )
+    if proxy_registry is not None:
+        # The registry is a deliberate, single-file exception: the build agent
+        # may read local exits but must not edit the operator's registry or
+        # browse the rest of the user's home directory.
+        registry = Path(proxy_registry).expanduser().resolve().as_posix()
+        rules.extend(
+            [
+                {
+                    "action": "external_directory",
+                    "resource": registry,
+                    "effect": "allow",
+                },
+                {"action": "read", "resource": registry, "effect": "allow"},
+                {"action": "edit", "resource": registry, "effect": "deny"},
             ]
         )
     return rules
@@ -611,6 +629,157 @@ def _mask_proxy(value: str | None) -> str | None:
         port = f":{parsed.port}" if parsed.port else ""
         return f"{parsed.scheme}://***@{host}{port}"
     return value
+
+
+def _bounded_text(value: Any, limit: int) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text[:limit] if text else None
+
+
+def _proxy_key(value: str) -> str:
+    """Normalize a proxy URL for registry membership checks."""
+
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        return value.strip().lower()
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if port is None:
+        port = {"http": 80, "https": 443, "socks5": 1080}.get(scheme)
+    return f"{scheme}://{host}:{port}" if port else f"{scheme}://{host}"
+
+
+def _proxy_is_loopback(value: str) -> bool:
+    try:
+        host = (urlsplit(value).hostname or "").strip().lower()
+    except ValueError:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _proxy_registry_urls(path: Path) -> tuple[set[str], str | None]:
+    """Read registered proxy URLs without exposing the file to the caller."""
+
+    if not path.is_file():
+        return set(), f"proxy registry not found: {path}"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return set(), f"proxy registry unreadable: {type(exc).__name__}"
+    if not isinstance(payload, dict):
+        return set(), "proxy registry must be a JSON object"
+    urls: set[str] = set()
+    proxies = payload.get("proxies")
+    if isinstance(proxies, list):
+        for item in proxies:
+            if isinstance(item, dict):
+                url = str(item.get("url") or "").strip()
+                if url:
+                    urls.add(_proxy_key(url))
+    instances = payload.get("instances")
+    if isinstance(instances, list):
+        for item in instances:
+            if isinstance(item, dict):
+                mixed = str(item.get("mixed") or "").strip()
+                if mixed:
+                    urls.add(_proxy_key(mixed))
+    return urls, None
+
+
+def _agent_egress_choice(
+    workspace_root: Path,
+    recorded_proxy: str | None,
+    registry: Path,
+) -> tuple[str | None, dict[str, Any]]:
+    """Resolve the agent's optional egress choice.
+
+    The recorded proxy stays authoritative unless the agent wrote a valid
+    choice.  Invalid or untrusted choices are reported through the returned
+    metadata and never silently replace the recorded value.
+    """
+
+    path = Path(workspace_root) / "out" / "plan" / "egress.json"
+    info: dict[str, Any] = {
+        "source": "recorded",
+        "mode": "proxy" if recorded_proxy else "direct",
+        "recorded_proxy": _mask_proxy(recorded_proxy),
+        "error": None,
+    }
+    if not path.is_file():
+        return recorded_proxy, info
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        info["error"] = f"invalid egress file: {type(exc).__name__}"
+        return recorded_proxy, info
+    if not isinstance(payload, dict):
+        info["error"] = "egress file must be a JSON object"
+        return recorded_proxy, info
+
+    mode = str(payload.get("mode") or "").strip().lower()
+    raw_proxy = payload.get("proxy")
+    proxy = str(raw_proxy).strip() if raw_proxy is not None else ""
+    if not mode:
+        mode = "proxy" if proxy else "direct"
+    if mode not in {"proxy", "direct"}:
+        info["error"] = f"unsupported egress mode: {mode}"
+        return recorded_proxy, info
+
+    info.update(
+        {
+            "source": "agent",
+            "mode": mode,
+            "name": _bounded_text(payload.get("name"), 120),
+            "reason": _bounded_text(payload.get("reason"), 500),
+            "probed_at": _bounded_text(payload.get("probed_at"), 80),
+        }
+    )
+    evidence = payload.get("evidence")
+    if isinstance(evidence, dict):
+        try:
+            encoded = json.dumps(evidence, ensure_ascii=False)
+        except (TypeError, ValueError):
+            encoded = ""
+        info["evidence"] = (
+            evidence if len(encoded) <= 2000 else {"truncated": True}
+        )
+
+    if mode == "direct":
+        return None, info
+    if not proxy:
+        info["source"] = "recorded"
+        info["mode"] = "proxy" if recorded_proxy else "direct"
+        info["error"] = "proxy mode requires a proxy URL"
+        return recorded_proxy, info
+    try:
+        _validate_proxy(proxy)
+    except BuildError as exc:
+        info["source"] = "recorded"
+        info["mode"] = "proxy" if recorded_proxy else "direct"
+        info["error"] = str(exc)
+        return recorded_proxy, info
+
+    urls, registry_error = _proxy_registry_urls(registry)
+    if not (_proxy_is_loopback(proxy) or _proxy_key(proxy) in urls):
+        info["source"] = "recorded"
+        info["mode"] = "proxy" if recorded_proxy else "direct"
+        info["error"] = (
+            "proxy is not in the local registry and is not loopback"
+            + (f" ({registry_error})" if registry_error else "")
+        )
+        return recorded_proxy, info
+
+    info["proxy"] = _mask_proxy(proxy)
+    return proxy, info
 
 
 def _workspace_events(workspace: BuildWorkspace) -> list[HarnessEvent]:
@@ -1154,6 +1323,7 @@ class BuildManager:
         max_products: int | None = None,
         event_timeout: float | None = None,
         default_proxy: str | None = None,
+        proxy_registry: str | Path | None = None,
         capture_reasoning: bool | None = None,
         persist_reasoning: bool | None = None,
         robots_probe: Callable[[str, str | None], tuple[str, list[str]]] | None = None,
@@ -1224,6 +1394,12 @@ class BuildManager:
             or os.environ.get("ECOM_FETCH_PROXY")
             or None
         )
+        configured_registry = (
+            proxy_registry
+            or os.environ.get("ECOM_PROXY_RESOURCES")
+            or Path.home() / ".config" / "proxy-resources.json"
+        )
+        self.proxy_registry = Path(configured_registry).expanduser().resolve()
         dev_trace = _env_flag("ECOM_BUILD_DEV_TRACE")
         self.reasoning_capture_enabled = (
             capture_reasoning
@@ -2128,6 +2304,7 @@ class BuildManager:
         permissions = default_permissions(
             workspace_path,
             skill_roots=[str(root) for root in skill_roots],
+            proxy_registry=self.proxy_registry,
         )
         permissions.extend(self.extra_permissions)
         return BuildTask(
@@ -2164,6 +2341,17 @@ class BuildManager:
                 **({"proxy": record.proxy} if record.proxy else {}),
                 "permissions": permissions,
                 "skills": skill_manifest,
+                "resources": {
+                    "proxy_registry": self.proxy_registry.as_posix(),
+                    "proxy_registry_exists": self.proxy_registry.is_file(),
+                    "egress_file": (
+                        workspace_path / "out" / "plan" / "egress.json"
+                    ).as_posix(),
+                    "proxy_probe": {
+                        "max_candidates": 3,
+                        "max_seconds": 5,
+                    },
+                },
                 "robots_note": str(request.get("robots_note") or ""),
                 "robots_sitemaps": list(request.get("robots_sitemaps") or []),
                 **catalog,
@@ -2746,7 +2934,7 @@ class BuildManager:
             "\n".join(f"- {url}" for url in robots_sitemaps)
             or "- No Sitemap lines found."
         )
-        proxy = task.extra.get("proxy") or "direct"
+        resource_section = self._resource_section(task)
         return f"""# Rule repair brief: {site.site_key}
 
 You are repairing an **installed declarative rule**, not building a new site
@@ -2759,7 +2947,6 @@ from scratch. The previous rule is available at
 - Site key: `{site.site_key}`
 - Entry URL: `{task.site["entry_urls"][0]}`
 - Market / locale: `{batch.market or "unknown"}` / `{batch.language or "unknown"}`
-- Egress: `{proxy}`
 - Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
 - Previous rule: `{site.rule_id or "?"}@{site.rule_version or "?"}`
@@ -2770,6 +2957,8 @@ from scratch. The previous rule is available at
 ## Current task evidence
 
 {runtime_lines}
+
+{resource_section}
 
 ## Scope of this repair
 
@@ -2876,7 +3065,7 @@ Use these URLs only if relevant to the repair.
             "\n".join(f"- {url}" for url in robots_sitemaps)
             or "- No Sitemap lines found."
         )
-        proxy = task.extra.get("proxy") or "direct"
+        resource_section = self._resource_section(task)
         return f"""# Rule rebuild brief: {site.site_key}
 
 You are rewriting an installed declarative rule from scratch. The previous rule
@@ -2888,7 +3077,6 @@ prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
 - Site key: `{site.site_key}`
 - Entry URL: `{task.site["entry_urls"][0]}`
 - Market / locale: `{batch.market or "unknown"}` / `{batch.language or "unknown"}`
-- Egress: `{proxy}`
 - Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
 - Previous rule: `{site.rule_id or "?"}@{site.rule_version or "?"}`
@@ -2899,6 +3087,8 @@ prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
 ## Current task evidence
 
 {runtime_lines}
+
+{resource_section}
 
 ## Scope of this rebuild
 
@@ -2974,10 +3164,12 @@ Read first, in this order:
 
 ## Local files, network and tools
 
-- Read local files from `../input`, `../out`, `work/` and the host skills
-  directories. Do not read project site records, other repositories, user
-  directories, prior run output or credentials.
-- Write only inside the workspace. Do not install packages.
+- Read local files from `../input`, `../out`, `work/`, the host skills
+  directories and the proxy registry named in the brief. Do not read project
+  site records, other repositories, other user directories, prior run output or
+  credentials.
+- Write only inside the workspace. Do not install packages. Do not edit the
+  proxy registry.
 - Host skills are available read-only. Before planning discovery, load
   `product-crawl-workflow`; before any challenge probe, load
   `resilient-browser-fetch`. Use the brief's entry, scope, allowed evidence and
@@ -2985,6 +3177,20 @@ Read first, in this order:
   Read their references or scripts as needed, but do not write into the skills
   directories. Other installed skills (`browser-automation`, `network-access`,
   `htmlmini`, `scrapling-official`, ...) are available when relevant.
+- Use `resource-inventory` when you need local runtimes, browsers, Python
+  engines or proxy availability. Its proxy probes are discovery only: at most
+  3 candidates and 5 seconds total, counted against the brief's budget.
+- Before the first target request, choose one egress and write
+  `../out/plan/egress.json`:
+  `{"mode": "proxy", "proxy": "http://127.0.0.1:17211", "name": "...",
+  "reason": "...", "evidence": {...}}` or `{"mode": "direct", "reason": "..."}`.
+  Use that egress for all target requests and price/currency checks. The host
+  validates and collects through the same egress. Do not switch silently; if
+  you change it, rewrite the file and explain why.
+- Only a registry-listed proxy or a loopback proxy can be bound by the host.
+  Do not route build traffic through an arbitrary remote proxy. `browse` uses
+  the operator's browser and may not follow the build egress; use static
+  requests with the chosen egress for price and currency checks.
 - In `../out/evidence/build-notes.md`, state which skills you loaded and which
   discovery, field and challenge rules you applied.
 - The `browse` and `htmlmini` MCP tools are available. Other MCP servers are
@@ -3046,10 +3252,25 @@ Write only the files named in the brief. The rule must remain a declarative
 candidate; the host validates and installs it.
 """
 
+    def _resource_section(self, task: BuildTask) -> str:
+        resources = task.extra.get("resources")
+        resources = resources if isinstance(resources, dict) else {}
+        registry = str(resources.get("proxy_registry") or self.proxy_registry)
+        exists = "yes" if resources.get("proxy_registry_exists") else "no"
+        return f"""## Local resources and egress
+
+- Recorded egress: `{task.extra.get("proxy") or "direct"}`
+- Proxy registry: `{registry}` (read-only; exists: {exists})
+- You may run `resource-inventory` for local runtimes, browsers and proxy
+  availability. Choose one egress before the first target request and write
+  `../out/plan/egress.json`; the host validates and collects through the same
+  egress. Probe at most 3 candidates / 5 seconds. See `AGENTS.md` for the
+  protocol and allowed proxies.
+"""
+
     def _brief(self, batch: Batch, site: BatchSite, task: BuildTask) -> str:
         entry = task.site["entry_urls"][0]
         origin = task.site["allowed_origins"][0]
-        proxy = str(task.extra.get("proxy") or "").strip()
         catalog_scope = str(task.extra.get("catalog_scope") or "sample").strip().lower()
         catalog_products = int(
             task.extra.get("catalog_products") or task.limits.get("max_products") or 1
@@ -3188,6 +3409,7 @@ candidate; the host validates and installs it.
             or "- No Sitemap lines found."
         )
         product_source_currency = expected_currency or "<verified ISO currency>"
+        resource_section = self._resource_section(task)
         return f"""# Build brief: {site.site_key}
 
 Write a **declarative** candidate rule for this public e-commerce target.
@@ -3205,8 +3427,7 @@ by the host and can automatically queue collection for the batch.
   do not spend budget verifying it or reject a product only because it is out
   of stock. Price and currency must match; minor price differences between
   requests are acceptable.
-{catalog_lines}- Egress: `{proxy or "direct"}`
-- Model time budget: `{task.limits.get("max_seconds")}` seconds
+{catalog_lines}- Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
 Budget checkpoint: write a minimal valid rule by about 50% of the wall-clock
 budget and stop discovery by about 70%. Leave time for repair. The host runs
@@ -3219,6 +3440,7 @@ write the candidate and notes, collect one set of visual evidence, and return.
 The host runs the validation; do not run a second catalog or repeat checks
 that the recorded sample already answers.
 {discovery_instruction}
+{resource_section}
 ## Required output
 
 Write these files from the workspace (`work/` is your current directory):
@@ -3679,6 +3901,48 @@ correct the rule; a currency or market mismatch fails host validation.
                 continue
 
     # --------------------------------------------------------------- finalize
+    def _apply_agent_egress(
+        self,
+        build_id: str,
+        session: BuildSession,
+        record: BuildRecord,
+    ) -> dict[str, Any]:
+        """Bind the agent's egress choice before host validation.
+
+        The recorded proxy remains the fallback.  A valid choice updates the
+        build record so validation, archive, site save and later collection all
+        use one exit; an invalid choice is reported, not silently applied.
+        """
+
+        try:
+            chosen, info = _agent_egress_choice(
+                Path(session.workspace.root),
+                record.proxy,
+                self.proxy_registry,
+            )
+        except Exception as exc:  # noqa: BLE001 - optional agent artifact
+            logger.warning("agent egress resolution failed: %s", exc)
+            return {
+                "source": "recorded",
+                "mode": "proxy" if record.proxy else "direct",
+                "recorded_proxy": _mask_proxy(record.proxy),
+                "error": f"{type(exc).__name__}: {exc}",
+            }
+        if chosen != record.proxy:
+            try:
+                self.store.update_build(build_id, proxy=chosen)
+            except Exception as exc:  # noqa: BLE001 - preserve the recorded exit
+                logger.warning("agent egress update failed: %s", exc)
+                info["error"] = f"could not persist egress: {type(exc).__name__}: {exc}"
+                info["source"] = "recorded"
+                info["mode"] = "proxy" if record.proxy else "direct"
+                return info
+            record.proxy = chosen
+            info["updated"] = True
+        else:
+            info["updated"] = False
+        return info
+
     def _finalize(
         self, build_id: str, *, error: str | None = None, error_class: str | None = None
     ) -> str | None:
@@ -3743,6 +4007,7 @@ correct the rule; a currency or market mismatch fails host validation.
                         self._complete_validated_build(current, session)
                 return None
 
+            egress_info = self._apply_agent_egress(build_id, session, record)
             validation: dict[str, Any] | None = None
             archive_stats: dict[str, Any] | None = None
             visual_evidence = _visual_evidence_status(Path(session.workspace.root))
@@ -3867,6 +4132,7 @@ correct the rule; a currency or market mismatch fails host validation.
                     "failure_samples": task_result.get("failure_samples") or [],
                     "currencies": task_result.get("currencies") or {},
                     "content_audit": task_result.get("content_audit") or {},
+                    "egress": egress_info,
                     "archive": {
                         **(
                             {"prefetch": archive_stats}

@@ -24,6 +24,7 @@ from ecom_crawler.build_models import BuildModelPool, ModelPoolError
 from ecom_crawler.builds import (
     BuildError,
     BuildManager,
+    _agent_egress_choice,
     _duplicate_product_sample_error,
     _live_timeline,
     _merge_reasoning_timeline,
@@ -223,6 +224,8 @@ class FakeBuildAdapter:
         gate: threading.Event | None = None,
         hang: bool = False,
         persisted: dict[str, BuildSession] | None = None,
+        egress: dict[str, Any] | None = None,
+        egress_payloads: list[dict[str, Any] | None] | None = None,
     ) -> None:
         self.root = root
         self.write_rule = write_rule
@@ -231,6 +234,8 @@ class FakeBuildAdapter:
         self.gate = gate
         self.hang = hang
         self.persisted = dict(persisted or {})
+        self.egress = egress
+        self.egress_payloads = list(egress_payloads or [])
         self.queue: queue.Queue[HarnessEvent | None] = queue.Queue()
         self.queues: dict[str, queue.Queue[HarnessEvent | None]] = {}
         self.current_build: str | None = None
@@ -349,9 +354,17 @@ class FakeBuildAdapter:
                         return
             if self._stop.is_set() or session.state in {"FINISHED", "CANCELLED"}:
                 return
-            if self.write_rule:
-                plan = session.workspace.out_dir / "plan"
+            plan = session.workspace.out_dir / "plan"
+            egress = (
+                self.egress_payloads[
+                    min(index, len(self.egress_payloads) - 1)
+                ]
+                if self.egress_payloads
+                else self.egress
+            )
+            if self.write_rule or egress is not None:
                 plan.mkdir(parents=True, exist_ok=True)
+            if self.write_rule:
                 payload = (
                     self.rule_payloads[min(index, len(self.rule_payloads) - 1)]
                     if self.rule_payloads
@@ -359,6 +372,11 @@ class FakeBuildAdapter:
                 )
                 (plan / "rule.yaml").write_text(
                     yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
+                    encoding="utf-8",
+                )
+            if egress is not None:
+                (plan / "egress.json").write_text(
+                    json.dumps(egress, ensure_ascii=False, indent=2) + "\n",
                     encoding="utf-8",
                 )
             if self.finish:
@@ -519,6 +537,7 @@ class BuildWorkflowTests(unittest.TestCase):
         max_repair_rounds: int = 0,
         robots_probe: Any | None = None,
         skills_dir: Path | None = None,
+        proxy_registry: Path | None = None,
         activation_mode: str = "legacy",
         extra_permissions: list[dict[str, Any]] | None = None,
         dependency_policy: DependencyPolicy | None = None,
@@ -582,6 +601,9 @@ class BuildWorkflowTests(unittest.TestCase):
             skills_dir=skills_dir
             if skills_dir is not None
             else self.root / "skills",
+            proxy_registry=proxy_registry
+            if proxy_registry is not None
+            else self.root / "proxy-resources.json",
             extra_permissions=extra_permissions,
             dependency_policy=dependency_policy,
         )
@@ -590,6 +612,40 @@ class BuildWorkflowTests(unittest.TestCase):
         else:
             self.addCleanup(self._stop_manager, manager, adapter)
         return manager
+
+    def _validator_recording_proxy(self, seen: dict[str, Any]) -> Any:
+        def validator(
+            rule_path: Path,
+            work_dir: Path,
+            max_products: int,
+            max_seconds: int,
+            proxy: str | None = None,
+            **_: Any,
+        ) -> dict[str, Any]:
+            seen["proxy"] = proxy
+            samples = [
+                {
+                    "source_url": f"https://example.fr/p/{index}",
+                    "name": f"Example product {index}",
+                    "price_amount": f"{index}0.00",
+                    "price_currency": "EUR",
+                    "primary_image_url": f"https://example.fr/images/{index}.jpg",
+                    "description_html": (
+                        f"<p>Example product {index} description with enough "
+                        "detail for the host check.</p>"
+                    ),
+                }
+                for index in (1, 2)
+            ]
+            return {
+                "counts": {"valid_products": 2, "failed_products": 0},
+                "outcome": "COMPLETED",
+                "stop_reason": "NATURAL_END",
+                "currencies": {"EUR": 2},
+                "product_samples": samples,
+            }
+
+        return validator
 
     def _client(self, manager: BuildManager) -> TestClient:
         app = create_app(
@@ -890,7 +946,12 @@ class BuildWorkflowTests(unittest.TestCase):
     def test_build_permissions_share_skills_and_keep_workspace_boundaries(self) -> None:
         workspace = self.root / "out" / "build-permissions"
         skill_root = self.root / "host-skills"
-        rules = default_permissions(workspace, skill_roots=[str(skill_root)])
+        registry = self.root / "proxy-resources.json"
+        rules = default_permissions(
+            workspace,
+            skill_roots=[str(skill_root)],
+            proxy_registry=registry,
+        )
         entries = {
             (str(rule["action"]), str(rule["resource"]), str(rule["effect"]))
             for rule in rules
@@ -914,6 +975,10 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertIn(("external_directory", shared, "allow"), entries)
         self.assertIn(("external_directory", f"{shared}/*", "allow"), entries)
         self.assertIn(("edit", f"{shared}/*", "deny"), entries)
+        registry_path = registry.resolve().as_posix()
+        self.assertIn(("external_directory", registry_path, "allow"), entries)
+        self.assertIn(("read", registry_path, "allow"), entries)
+        self.assertIn(("edit", registry_path, "deny"), entries)
 
     def test_extra_permissions_are_appended_after_defaults(self) -> None:
         adapter = FakeBuildAdapter(self.root)
@@ -1051,6 +1116,313 @@ class BuildWorkflowTests(unittest.TestCase):
                 },
                 permissions,
             )
+
+    def test_build_task_exposes_proxy_registry(self) -> None:
+        registry = self.root / "proxy-resources.json"
+        registry.write_text(
+            json.dumps(
+                {
+                    "proxies": [
+                        {
+                            "name": "crawler-us",
+                            "type": "http",
+                            "url": "http://127.0.0.1:17211",
+                            "verified": "2026-11-23",
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        adapter = FakeBuildAdapter(self.root)
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            response = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            build_id = response.json()["build"]["build_id"]
+            result = self._wait_ready(client, build_id)
+            self.assertEqual(result["outcome"], "succeeded", result.get("error"))
+            workspace = Path(result["workspace"])
+            task_payload = json.loads(
+                (workspace / "input" / "build-task.json").read_text(encoding="utf-8")
+            )
+        resources = task_payload["resources"]
+        self.assertEqual(
+            resources["proxy_registry"],
+            registry.resolve().as_posix(),
+        )
+        self.assertTrue(resources["proxy_registry_exists"])
+        self.assertEqual(
+            Path(resources["egress_file"]),
+            Path(task_payload["workspace"]) / "out" / "plan" / "egress.json",
+        )
+        self.assertEqual(resources["proxy_probe"]["max_candidates"], 3)
+        permissions = task_payload["permissions"]
+        registry_path = registry.resolve().as_posix()
+        self.assertIn(
+            {
+                "action": "external_directory",
+                "resource": registry_path,
+                "effect": "allow",
+            },
+            permissions,
+        )
+        self.assertIn(
+            {"action": "edit", "resource": registry_path, "effect": "deny"},
+            permissions,
+        )
+
+    def test_agent_egress_choice_binds_validation_and_site(self) -> None:
+        registry = self.root / "proxy-resources.json"
+        registry.write_text(
+            json.dumps(
+                {
+                    "proxies": [
+                        {"name": "crawler-us", "url": "http://127.0.0.1:17211"},
+                        {"name": "crawler-fr", "url": "http://127.0.0.1:17216"},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        seen: dict[str, Any] = {}
+        adapter = FakeBuildAdapter(
+            self.root,
+            egress={
+                "mode": "proxy",
+                "proxy": "http://127.0.0.1:17211",
+                "name": "crawler-us",
+                "reason": "target prices are USD",
+            },
+        )
+        manager = self._manager(
+            adapter,
+            validator=self._validator_recording_proxy(seen),
+        )
+        with self._client(manager) as client:
+            response = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={"proxy": "http://127.0.0.1:17216"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            build_id = response.json()["build"]["build_id"]
+            result = self._wait_ready(client, build_id)
+        self.assertEqual(seen["proxy"], "http://127.0.0.1:17211")
+        self.assertEqual(result["proxy"], "http://127.0.0.1:17211")
+        egress = result["validation"]["egress"]
+        self.assertEqual(egress["source"], "agent")
+        self.assertEqual(egress["mode"], "proxy")
+        self.assertEqual(egress["name"], "crawler-us")
+        self.assertEqual(egress["recorded_proxy"], "http://127.0.0.1:17216")
+        self.assertTrue(egress["updated"])
+        site = self.store.get_batch_site("b-1", "example.fr")
+        self.assertIsNotNone(site)
+        self.assertEqual(site.proxy, "http://127.0.0.1:17211")
+
+    def test_agent_egress_direct_clears_recorded_proxy(self) -> None:
+        seen: dict[str, Any] = {}
+        adapter = FakeBuildAdapter(
+            self.root,
+            egress={"mode": "direct", "reason": "local market is direct"},
+        )
+        manager = self._manager(
+            adapter,
+            validator=self._validator_recording_proxy(seen),
+        )
+        with self._client(manager) as client:
+            response = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={"proxy": "http://127.0.0.1:17216"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            build_id = response.json()["build"]["build_id"]
+            result = self._wait_ready(client, build_id)
+        self.assertIsNone(seen["proxy"])
+        self.assertIsNone(result["proxy"])
+        self.assertEqual(result["validation"]["egress"]["source"], "agent")
+        self.assertEqual(result["validation"]["egress"]["mode"], "direct")
+        site = self.store.get_batch_site("b-1", "example.fr")
+        self.assertIsNotNone(site)
+        self.assertIsNone(site.proxy)
+
+    def test_agent_egress_unlisted_remote_keeps_recorded_proxy(self) -> None:
+        registry = self.root / "proxy-resources.json"
+        registry.write_text(
+            json.dumps(
+                {
+                    "proxies": [
+                        {"name": "crawler-fr", "url": "http://127.0.0.1:17216"}
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        seen: dict[str, Any] = {}
+        adapter = FakeBuildAdapter(
+            self.root,
+            egress={
+                "mode": "proxy",
+                "proxy": "http://198.51.100.10:8080",
+                "reason": "untrusted remote",
+            },
+        )
+        manager = self._manager(
+            adapter,
+            validator=self._validator_recording_proxy(seen),
+        )
+        with self._client(manager) as client:
+            response = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={"proxy": "http://127.0.0.1:17216"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            build_id = response.json()["build"]["build_id"]
+            result = self._wait_ready(client, build_id)
+        self.assertEqual(seen["proxy"], "http://127.0.0.1:17216")
+        self.assertEqual(result["proxy"], "http://127.0.0.1:17216")
+        egress = result["validation"]["egress"]
+        self.assertEqual(egress["source"], "recorded")
+        self.assertIn("not in the local registry", egress["error"])
+        site = self.store.get_batch_site("b-1", "example.fr")
+        self.assertIsNotNone(site)
+        self.assertEqual(site.proxy, "http://127.0.0.1:17216")
+
+    def test_agent_egress_choice_parsing(self) -> None:
+        registry = self.root / "proxy-resources.json"
+        registry.write_text(
+            json.dumps(
+                {
+                    "proxies": [
+                        {"name": "crawler-us", "url": "http://127.0.0.1:17211"},
+                        {"name": "remote-us", "url": "http://10.0.0.5:8080"},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        root = self.root / "egress-choice"
+        plan = root / "out" / "plan"
+        plan.mkdir(parents=True)
+        path = plan / "egress.json"
+
+        chosen, info = _agent_egress_choice(
+            root, "http://127.0.0.1:17216", registry
+        )
+        self.assertEqual(chosen, "http://127.0.0.1:17216")
+        self.assertEqual(info["source"], "recorded")
+
+        path.write_text(json.dumps({"mode": "direct"}), encoding="utf-8")
+        chosen, info = _agent_egress_choice(
+            root, "http://127.0.0.1:17216", registry
+        )
+        self.assertIsNone(chosen)
+        self.assertEqual(info["source"], "agent")
+        self.assertEqual(info["mode"], "direct")
+
+        path.write_text(
+            json.dumps(
+                {"mode": "proxy", "proxy": "http://127.0.0.1:19999"}
+            ),
+            encoding="utf-8",
+        )
+        chosen, info = _agent_egress_choice(
+            root, "http://127.0.0.1:17216", registry
+        )
+        self.assertEqual(chosen, "http://127.0.0.1:19999")
+        self.assertEqual(info["source"], "agent")
+
+        path.write_text(
+            json.dumps(
+                {"mode": "proxy", "proxy": "http://10.0.0.5:8080"}
+            ),
+            encoding="utf-8",
+        )
+        chosen, info = _agent_egress_choice(root, None, registry)
+        self.assertEqual(chosen, "http://10.0.0.5:8080")
+        self.assertEqual(info["source"], "agent")
+
+        path.write_text(
+            json.dumps(
+                {"mode": "proxy", "proxy": "http://user:pass@127.0.0.1:17211"}
+            ),
+            encoding="utf-8",
+        )
+        chosen, info = _agent_egress_choice(
+            root, "http://127.0.0.1:17216", registry
+        )
+        self.assertEqual(chosen, "http://127.0.0.1:17216")
+        self.assertEqual(info["source"], "recorded")
+        self.assertIn("credentials", info["error"])
+
+        path.write_text("{not-json", encoding="utf-8")
+        chosen, info = _agent_egress_choice(
+            root, "http://127.0.0.1:17216", registry
+        )
+        self.assertEqual(chosen, "http://127.0.0.1:17216")
+        self.assertIn("invalid egress file", info["error"])
+
+    def test_agent_egress_repair_round_uses_last_valid_choice(self) -> None:
+        registry = self.root / "proxy-resources.json"
+        registry.write_text(
+            json.dumps(
+                {
+                    "proxies": [
+                        {"name": "crawler-us", "url": "http://127.0.0.1:17211"},
+                        {"name": "crawler-fr", "url": "http://127.0.0.1:17216"},
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        seen: dict[str, Any] = {}
+        adapter = FakeBuildAdapter(
+            self.root,
+            rule_payloads=[invalid_selector_payload(), rule_payload()],
+            egress_payloads=[
+                {
+                    "mode": "proxy",
+                    "proxy": "http://127.0.0.1:17216",
+                    "name": "crawler-fr",
+                },
+                {
+                    "mode": "proxy",
+                    "proxy": "http://127.0.0.1:17211",
+                    "name": "crawler-us",
+                },
+            ],
+        )
+        manager = self._manager(
+            adapter,
+            validator=self._validator_recording_proxy(seen),
+            max_repair_rounds=1,
+        )
+        with self._client(manager) as client:
+            response = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={"repair_rounds": 1, "proxy": "http://127.0.0.1:17216"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            build_id = response.json()["build"]["build_id"]
+            result = self._wait_ready(client, build_id)
+        self.assertEqual(result["outcome"], "succeeded", result["error"])
+        self.assertEqual(len(adapter.continued), 1)
+        self.assertEqual(seen["proxy"], "http://127.0.0.1:17211")
+        self.assertEqual(result["proxy"], "http://127.0.0.1:17211")
+        egress = result["validation"]["egress"]
+        self.assertEqual(egress["name"], "crawler-us")
+        self.assertTrue(egress["updated"])
+        self.assertEqual(
+            result["validation"]["egress"]["recorded_proxy"],
+            "http://127.0.0.1:17216",
+        )
 
     def test_build_site_then_batch_start(self) -> None:
         adapter = FakeBuildAdapter(self.root)
@@ -1993,7 +2365,9 @@ class BuildWorkflowTests(unittest.TestCase):
             )
             self.assertIn("## Current task evidence", brief)
             self.assertIn("for operator activation", brief)
-            self.assertIn("Egress:", brief)
+            self.assertIn("Recorded egress:", brief)
+            self.assertIn("Proxy registry:", brief)
+            self.assertIn("out/plan/egress.json", brief)
             self.assertIn("Existing managed versions", brief)
             self.assertIn("2026.11.23-1", brief)
             self.assertIn("task-existing", brief)
