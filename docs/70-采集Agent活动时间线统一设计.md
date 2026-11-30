@@ -463,3 +463,7 @@ export function AgentActivityTimeline(props: AgentActivityTimelineProps) {
 - 未逐一审计 Cursor、Claude Code、Devin 等闭源产品的内部实现；它们只作为交互语法背景，不参与选型。
 - DSH 的结论沿用上一轮核对，本轮未重新跑其 WebUI；因此只列为参考，不作为依赖。
 - Ant Design X 的许可依据 npm 元数据；正式引入前仍需复核仓库许可文件。
+
+## 2026-11-30 任务详情摘要移除
+
+项目方确认任务详情中的 Agent 活动摘要为残次品，随后确认规则与修复抽屉的 compact 摘要也移除。任务详情和规则抽屉都不再请求构建消息，也不再显示思考、工具调用或助手结论；代码层删除 `AgentWorkSummary` 与兼容包装 `BuildWorkSummary`。构建详情「Agent 活动」页签保留完整时间线。本文前面关于“任务详情、规则抽屉 compact 摘要”的迁移记录和验收记录只说明当时状态，不再代表当前界面。

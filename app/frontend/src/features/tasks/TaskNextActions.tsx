@@ -195,7 +195,7 @@ export function TaskNextActions({ task, onRecordIssue }: TaskNextActionsProps) {
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {step.actions.includes("continue") ? (
-          <Button asChild size="sm" variant="primary">
+          <Button asChild size="sm" variant="secondary">
             <Link to={`/workbench?continue=${encodeURIComponent(task.task_id)}`}>
               <Play size={13} aria-hidden="true" />
               续采此运行
@@ -203,7 +203,7 @@ export function TaskNextActions({ task, onRecordIssue }: TaskNextActionsProps) {
           </Button>
         ) : null}
         {step.actions.includes("failed-items") ? (
-          <Button asChild size="sm" variant="primary">
+          <Button asChild size="sm" variant="secondary">
             <Link to="?items=failed">
               <ListChecks size={13} aria-hidden="true" />
               查看失败项
@@ -211,7 +211,7 @@ export function TaskNextActions({ task, onRecordIssue }: TaskNextActionsProps) {
           </Button>
         ) : null}
         {step.actions.includes("suggested") && suggestedUrl ? (
-          <Button asChild size="sm" variant="primary">
+          <Button asChild size="sm" variant="secondary">
             <PagePreviewLink href={suggestedUrl} taskId={task.task_id}>
               <ExternalLink size={13} aria-hidden="true" />
               打开建议入口

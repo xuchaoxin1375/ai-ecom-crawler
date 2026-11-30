@@ -1,7 +1,6 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
-  BuildMessages,
   BuildStatus,
   RuleValidation,
   RuleVersionListResponse,
@@ -207,33 +206,6 @@ function build(overrides: Partial<BuildStatus> = {}): BuildStatus {
   };
 }
 
-function messages(overrides: Partial<BuildMessages> = {}): BuildMessages {
-  return {
-    build_id: "build-1",
-    state: "FINISHED",
-    live: false,
-    messages: [],
-    reasoning: [],
-    reasoning_retained: true,
-    timeline: [
-      {
-        kind: "reasoning",
-        created_at: "2026-11-29T01:01:00Z",
-        text: "检查依赖属性组后，确认需要从 ProductGroup 变体补齐 Frame。",
-      },
-      {
-        kind: "text",
-        created_at: "2026-11-29T01:02:00Z",
-        role: "assistant",
-        text: "已把 options 提取改为 JSON-LD 聚合，并保留静态选项兜底。",
-      },
-    ],
-    timeline_truncated: false,
-    truncated: false,
-    ...overrides,
-  };
-}
-
 function json(body: unknown, status = 200): Promise<Response> {
   return Promise.resolve(
     new Response(JSON.stringify(body), {
@@ -246,7 +218,6 @@ function json(body: unknown, status = 200): Promise<Response> {
 function renderDrawer(
   site: SiteRuleResponse,
   buildStatus: BuildStatus,
-  buildMessages: BuildMessages = messages(),
   onChanged = vi.fn(),
   drawerNode: WorkbenchNode = node(),
 ) {
@@ -260,9 +231,6 @@ function renderDrawer(
     }
     if (value.includes(`/api/sites/${SITE_KEY}/rule`)) {
       return json(site);
-    }
-    if (value.includes("/builds/build-1/messages")) {
-      return json(buildMessages);
     }
     if (value.includes("/builds/build-1")) {
       return json({ build: buildStatus });
@@ -383,7 +351,8 @@ describe("WorkbenchRuleDrawer", () => {
 
     expect(await screen.findByText("任务版本落后")).toBeInTheDocument();
     expect((await screen.findAllByText("2026.11.29-1")).length).toBeGreaterThan(0);
-    expect(await screen.findByText(/检查依赖属性组/)).toBeInTheDocument();
+    expect(screen.queryByText("Agent 活动摘要")).not.toBeInTheDocument();
+    expect(screen.queryByText(/检查依赖属性组/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "激活并更新任务" }));
     fireEvent.click(screen.getByRole("button", { name: "确认" }));
@@ -421,7 +390,6 @@ describe("WorkbenchRuleDrawer", () => {
         candidates: [],
       }),
       build(),
-      messages(),
     );
 
     expect(await screen.findByText("任务版本落后")).toBeInTheDocument();
@@ -495,7 +463,6 @@ describe("WorkbenchRuleDrawer", () => {
         candidates: [],
       }),
       build(),
-      messages(),
       vi.fn(),
       oldRunNode,
     );
@@ -550,7 +517,6 @@ describe("WorkbenchRuleDrawer", () => {
         candidates: [],
       }),
       build(),
-      messages(),
       vi.fn(),
       restoredNode,
     );
@@ -560,15 +526,5 @@ describe("WorkbenchRuleDrawer", () => {
     expect(screen.getByLabelText("样本商品 URL")).toHaveValue(
       "https://example.com/p1.html",
     );
-  });
-
-  it("explains when reasoning was not captured", async () => {
-    renderDrawer(
-      siteRule({ candidates: [] }),
-      build({ reasoning_capture_enabled: false, reasoning_retained: false }),
-      messages({ timeline: [], messages: [] }),
-    );
-
-    expect(await screen.findByText(/未开启思考记录/)).toBeInTheDocument();
   });
 });

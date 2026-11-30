@@ -26,7 +26,6 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
-  ShieldCheck,
   Trash2,
   X,
 } from "lucide-react";
@@ -151,18 +150,52 @@ function DetailSkeleton() {
 const TASK_VIEWS = ["data", "quality", "analysis", "requests", "detail"] as const;
 type TaskView = (typeof TASK_VIEWS)[number];
 
+const TASK_GROUP_ORDER = ["result", "quality", "diagnosis"] as const;
+type TaskGroup = (typeof TASK_GROUP_ORDER)[number];
+
+const TASK_GROUP_LABELS: Record<TaskGroup, string> = {
+  result: "结果",
+  quality: "验收",
+  diagnosis: "诊断",
+};
+
+const DIAGNOSIS_VIEWS = ["analysis", "requests", "detail"] as const;
+type DiagnosisView = (typeof DIAGNOSIS_VIEWS)[number];
+
+const DIAGNOSIS_LABELS: Record<DiagnosisView, string> = {
+  analysis: "运行分析",
+  requests: "请求日志",
+  detail: "技术明细",
+};
+
 const TASK_VIEW_LABELS: Record<TaskView, string> = {
   data: "数据明细",
   quality: "质量与验收",
   analysis: "运行分析",
   requests: "请求日志",
-  detail: "运行明细",
+  detail: "技术明细",
 };
 
 function parseTaskView(value: string | null): TaskView {
   // '' and the retired ?view=results both open the data view.
   if (value === "results") return "data";
   return TASK_VIEWS.find((item) => item === value) ?? "data";
+}
+
+function taskGroupForView(view: TaskView): TaskGroup {
+  if (view === "data") return "result";
+  if (view === "quality") return "quality";
+  return "diagnosis";
+}
+
+function defaultViewForGroup(group: TaskGroup): TaskView {
+  if (group === "result") return "data";
+  if (group === "quality") return "quality";
+  return "analysis";
+}
+
+function isDiagnosisView(view: TaskView): view is DiagnosisView {
+  return view === "analysis" || view === "requests" || view === "detail";
 }
 
 async function copyText(value: string): Promise<void> {
@@ -220,6 +253,10 @@ export function TaskDetailPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeView = parseTaskView(searchParams.get("view"));
+  const activeGroup = taskGroupForView(activeView);
+  const diagnosisView: DiagnosisView = isDiagnosisView(activeView)
+    ? activeView
+    : "analysis";
   const failedOnly = searchParams.get("items") === "failed";
   const newFeedback = searchParams.get("feedback") === "new";
   const returnTo = readListReturn(location.state);
@@ -301,6 +338,7 @@ export function TaskDetailPage() {
 
   const task: TaskSummary | undefined = taskQuery.data;
   const active = taskIsActive(task);
+  const siteLabel = task?.workbench?.name || task?.site_key || task?.plan_id || "";
   const detailsCleared = Boolean(task?.cleanup?.details_cleared_at);
   const resultsCleared = Boolean(task?.cleanup?.results_cleared_at);
   const quality = task?.quality_exceptions ?? [];
@@ -381,6 +419,14 @@ export function TaskDetailPage() {
     setSearchParams(params, { replace: true, state: location.state });
   }
 
+  function setGroup(next: TaskGroup) {
+    if (next === "diagnosis" && isDiagnosisView(activeView)) {
+      setView(activeView);
+      return;
+    }
+    setView(defaultViewForGroup(next));
+  }
+
   function openFeedback() {
     const params = new URLSearchParams(searchParams);
     params.set("view", "quality");
@@ -391,22 +437,50 @@ export function TaskDetailPage() {
     });
   }
 
-  function handleViewKey(event: KeyboardEvent<HTMLButtonElement>, current: TaskView) {
+  function handleGroupKey(event: KeyboardEvent<HTMLButtonElement>, current: TaskGroup) {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     event.preventDefault();
-    const index = TASK_VIEWS.indexOf(current);
+    const index = TASK_GROUP_ORDER.indexOf(current);
     const next =
       event.key === "Home"
-        ? TASK_VIEWS[0]
+        ? TASK_GROUP_ORDER[0]
         : event.key === "End"
-          ? TASK_VIEWS[TASK_VIEWS.length - 1]
-          : TASK_VIEWS[
-              (index + (event.key === "ArrowRight" ? 1 : -1) + TASK_VIEWS.length) %
-                TASK_VIEWS.length
+          ? TASK_GROUP_ORDER[TASK_GROUP_ORDER.length - 1]
+          : TASK_GROUP_ORDER[
+              (index +
+                (event.key === "ArrowRight" ? 1 : -1) +
+                TASK_GROUP_ORDER.length) %
+                TASK_GROUP_ORDER.length
+            ];
+    const nextView =
+      next === "diagnosis" && isDiagnosisView(activeView)
+        ? activeView
+        : defaultViewForGroup(next);
+    setView(nextView);
+    window.requestAnimationFrame(() => {
+      document.getElementById(`task-tab-${next}`)?.focus();
+    });
+  }
+
+  function handleDiagnosisKey(
+    event: KeyboardEvent<HTMLButtonElement>,
+    current: DiagnosisView,
+  ) {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const index = DIAGNOSIS_VIEWS.indexOf(current);
+    const next =
+      event.key === "Home"
+        ? DIAGNOSIS_VIEWS[0]
+        : event.key === "End"
+          ? DIAGNOSIS_VIEWS[DIAGNOSIS_VIEWS.length - 1]
+          : DIAGNOSIS_VIEWS[
+              (index + (event.key === "ArrowRight" ? 1 : -1) + DIAGNOSIS_VIEWS.length) %
+                DIAGNOSIS_VIEWS.length
             ];
     setView(next);
     window.requestAnimationFrame(() => {
-      document.getElementById(`task-tab-${next}`)?.focus();
+      document.getElementById(`task-subtab-${next}`)?.focus();
     });
   }
 
@@ -764,6 +838,100 @@ export function TaskDetailPage() {
     detail: "",
   };
 
+  const noticeItems: Array<{
+    key: string;
+    tone: "warning" | "info";
+    content: ReactNode;
+  }> = [];
+  if (resultsCleared) {
+    noticeItems.push({
+      key: "results-cleared",
+      tone: "warning",
+      content: (
+        <>
+          采集结果已清理：商品
+          CSV、明细和导出文件已移除，只保留运行摘要；导出只包含摘要。
+        </>
+      ),
+    });
+  }
+  if (detailsCleared) {
+    noticeItems.push({
+      key: "details-cleared",
+      tone: "info",
+      content: (
+        <>
+          过程数据已清理：运行日志、工作项和请求记录不可用，这次运行也不能续采；采集结果和运行摘要仍保留。
+        </>
+      ),
+    });
+  }
+  if (stale && activeVersion) {
+    noticeItems.push({
+      key: "stale-rule",
+      tone: "warning",
+      content: (
+        <>
+          站点规则已更新到{" "}
+          <code className="font-mono text-xs">
+            {task.rule?.rule_id ?? task.plan_id}@{activeVersion}
+          </code>
+          ，当前结果仍基于{" "}
+          <code className="font-mono text-xs">
+            {task.plan_id}@{task.plan_version}
+          </code>
+          。需要复跑后再判断新规则是否改善。
+          {task.workbench?.node_id ? (
+            <div className="mt-2">
+              <Button asChild size="sm" variant="secondary">
+                <Link
+                  to={`/workbench?node=${encodeURIComponent(
+                    task.workbench.node_id,
+                  )}&rule=1`}
+                >
+                  查看规则版本
+                </Link>
+              </Button>
+            </div>
+          ) : null}
+        </>
+      ),
+    });
+  }
+  if (supersededDelivery && exportTaskId) {
+    noticeItems.push({
+      key: "superseded-delivery",
+      tone: "info",
+      content: (
+        <>
+          分组当前交付已切换到{" "}
+          <Link
+            className="font-medium text-accent underline"
+            to={`/tasks/${encodeURIComponent(exportTaskId)}`}
+          >
+            {exportTaskId}
+          </Link>
+          {site?.delivery_task ? (
+            <>
+              {" "}
+              ·{" "}
+              <code className="font-mono text-xs">
+                {site.delivery_task.plan_id}@{site.delivery_task.plan_version}
+              </code>
+              <span className="text-ink-3">
+                {" "}
+                · 结束 {formatTime(site.delivery_task.finished_at)}
+              </span>
+            </>
+          ) : null}
+          。此页保留旧运行和证据，不影响历史回查。
+        </>
+      ),
+    });
+  }
+  const primaryNotice = noticeItems[0] ?? null;
+  const secondaryNotices = noticeItems.slice(1);
+
   const stopRewriteSourceLabel = rewriteSourceBuild
     ? `${rewriteSourceBuild.build_id} · ${rewriteSourceBuild.rule?.rule_version ?? "版本未知"}`
     : "未选择";
@@ -827,9 +995,9 @@ export function TaskDetailPage() {
     <>
       <section className="rounded-panel border border-line bg-surface">
         <div className="border-b border-line px-4 py-4 sm:px-5">
-          <h2 className="text-[17px] leading-6 font-semibold text-ink">运行事实</h2>
+          <h2 className="text-[17px] leading-6 font-semibold text-ink">技术明细</h2>
           <p className="mt-0.5 text-xs leading-5 text-ink-3">
-            状态、规则和站点；低频技术信息不占结果首屏。
+            状态、规则、构建来源和站点；低频技术信息不占结果首屏。
           </p>
         </div>
         <dl className="grid grid-cols-1 gap-x-6 px-4 py-2 sm:grid-cols-2 sm:px-5">
@@ -854,6 +1022,25 @@ export function TaskDetailPage() {
               </span>
             ) : (
               "—"
+            )}
+          </Fact>
+          <Fact label="构建来源">
+            {relatedBuild ? (
+              <span>
+                <Link
+                  className="font-medium text-accent hover:underline"
+                  to={`/builds/${encodeURIComponent(relatedBuild.build_id)}?view=logs`}
+                >
+                  {relatedBuild.build_id}
+                </Link>
+                <span className="ml-1 text-ink-3">
+                  {relatedBuildMatchesRule ? "（与结果规则一致）" : "（站点最近构建）"}
+                </span>
+              </span>
+            ) : buildsQuery.isPending ? (
+              "读取中…"
+            ) : (
+              "未找到关联构建"
             )}
           </Fact>
           <Fact label="市场">{task.market || "—"}</Fact>
@@ -946,14 +1133,6 @@ export function TaskDetailPage() {
     <TaskRequestLogSection taskId={task.task_id} taskState={task.state} />
   );
 
-  const panels: Record<TaskView, ReactNode> = {
-    data: dataContent,
-    quality: qualityContent,
-    analysis: analysisContent,
-    requests: requestsContent,
-    detail: detailContent,
-  };
-
   return (
     <div className="space-y-6">
       <header className="rounded-panel border border-line bg-surface px-4 py-5 sm:px-6">
@@ -978,7 +1157,7 @@ export function TaskDetailPage() {
             </p>
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-[24px] leading-8 font-semibold tracking-[-0.02em] break-words text-ink sm:text-[28px] sm:leading-9">
-                {task.site_key || task.plan_id}
+                {siteLabel}
               </h1>
               <Badge tone={taskStateTone(task.state)} dot={false}>
                 {taskStateLabel(task.state)}
@@ -1041,10 +1220,8 @@ export function TaskDetailPage() {
             </div>
             <p className="mt-1 max-w-3xl text-sm leading-6 text-ink-2">
               {task.stop_detail_code ? null : `${stopReasonLabel(task.stop_reason)} · `}
-              规则{" "}
-              <code className="font-mono text-[11px]">
-                {task.plan_id}@{task.plan_version}
-              </code>
+              规则版本{" "}
+              <code className="font-mono text-[11px]">{task.plan_version}</code>
             </p>
             {stopDetailText || task.recovery_state || evidenceText ? (
               <p className="mt-1 text-xs text-ink-3">
@@ -1054,7 +1231,6 @@ export function TaskDetailPage() {
               </p>
             ) : null}
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-3">
-              <span>站点 {task.site_key}</span>
               <span>更新 {formatTime(task.updated_at)}</span>
               {active ? (
                 <span title={stream.error || undefined}>
@@ -1062,43 +1238,30 @@ export function TaskDetailPage() {
                 </span>
               ) : null}
             </div>
-          </div>
-
-          <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:shrink-0 lg:justify-end">
             {task.workbench?.node_id ? (
-              <Button asChild variant="secondary">
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                 <Link
+                  className="font-medium text-accent hover:underline"
                   to={`/workbench/tasks/${encodeURIComponent(task.workbench.node_id)}`}
                 >
                   任务详情
                 </Link>
-              </Button>
-            ) : null}
-            {task.workbench?.node_id ? (
-              <Button asChild variant="secondary">
+                <span className="text-line-strong" aria-hidden="true">
+                  ·
+                </span>
                 <Link
+                  className="font-medium text-accent hover:underline"
                   to={`/workbench?node=${encodeURIComponent(
                     task.workbench.node_id,
                   )}&rule=1`}
                 >
-                  <ShieldCheck size={14} aria-hidden="true" />
                   规则版本
                 </Link>
-              </Button>
+              </div>
             ) : null}
-            {task.can_continue ? (
-              <Button asChild variant="primary">
-                <Link to={`/workbench?continue=${encodeURIComponent(task.task_id)}`}>
-                  续采此运行
-                </Link>
-              </Button>
-            ) : task.outcome === "PARTIAL" &&
-              task.counts.failed_products &&
-              !failedOnly ? (
-              <Button asChild variant="primary">
-                <Link to="?items=failed">查看失败项</Link>
-              </Button>
-            ) : null}
+          </div>
+
+          <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto lg:shrink-0 lg:justify-end">
             {terminal && canStartNewRun && primary?.kind !== "new-run" ? (
               <Button onClick={openNewRun} disabled={Boolean(busy)}>
                 <RotateCcw size={14} aria-hidden="true" />
@@ -1169,118 +1332,44 @@ export function TaskDetailPage() {
         </div>
       </header>
 
-      {task.site_key ? (
-        <section
-          aria-label="构建 Agent 活动"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-line bg-surface-muted px-4 py-3"
+      {primaryNotice ? (
+        <div
+          className={cn(
+            "rounded-panel border px-4 py-3 text-sm leading-6",
+            primaryNotice.tone === "warning"
+              ? "border-warning/25 bg-warning-soft text-warning"
+              : "border-line bg-surface-muted text-ink-2",
+          )}
+          role="status"
         >
-          <div className="min-w-0">
-            <p className="text-xs font-semibold text-ink">构建 Agent 活动</p>
-            <p className="mt-0.5 text-[11px] leading-5 text-ink-3">
-              本次采集运行不调用模型；规则由构建 Agent 生成。
-              {relatedBuild ? (
-                <>
-                  {relatedBuildMatchesRule
-                    ? "该运行使用的规则来自构建 "
-                    : "未找到与该运行规则版本完全匹配的构建，显示站点最近构建 "}
-                  <code className="font-mono">{relatedBuild.build_id}</code>。
-                </>
-              ) : buildsQuery.isPending ? (
-                "正在读取关联构建…"
-              ) : (
-                "未找到关联构建记录，可在构建记录中查看站点构建历史。"
-              )}
-            </p>
-          </div>
-          {relatedBuild ? (
-            <Button asChild size="sm" variant="secondary" className="shrink-0">
-              <Link
-                to={`/builds/${encodeURIComponent(relatedBuild.build_id)}?view=logs`}
+          {primaryNotice.content}
+        </div>
+      ) : null}
+
+      {secondaryNotices.length ? (
+        <details className="rounded-panel border border-line bg-surface px-4 py-3 text-sm leading-6 text-ink-2">
+          <summary className="cursor-pointer text-xs font-medium text-ink-2">
+            其他提示（{secondaryNotices.length}）
+          </summary>
+          <div className="mt-2 space-y-2">
+            {secondaryNotices.map((item) => (
+              <div
+                key={item.key}
+                className={cn(
+                  "rounded-control border px-3 py-2",
+                  item.tone === "warning"
+                    ? "border-warning/20 bg-warning-soft text-warning"
+                    : "border-line bg-surface-muted text-ink-2",
+                )}
               >
-                查看 Agent 活动时间线
-              </Link>
-            </Button>
-          ) : null}
-        </section>
+                {item.content}
+              </div>
+            ))}
+          </div>
+        </details>
       ) : null}
 
-      {stale && activeVersion ? (
-        <div
-          className="rounded-panel border border-warning/25 bg-warning-soft px-4 py-3 text-sm leading-6 text-warning"
-          role="status"
-        >
-          站点规则已更新到{" "}
-          <code className="font-mono text-xs">
-            {task.rule?.rule_id ?? task.plan_id}@{activeVersion}
-          </code>
-          ，当前结果仍基于{" "}
-          <code className="font-mono text-xs">
-            {task.plan_id}@{task.plan_version}
-          </code>
-          。需要复跑后再判断新规则是否改善。
-          {task.workbench?.node_id ? (
-            <div className="mt-2">
-              <Button asChild size="sm" variant="secondary">
-                <Link
-                  to={`/workbench?node=${encodeURIComponent(
-                    task.workbench.node_id,
-                  )}&rule=1`}
-                >
-                  查看规则版本
-                </Link>
-              </Button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      {supersededDelivery && exportTaskId ? (
-        <div
-          className="rounded-panel border border-line bg-surface-muted px-4 py-3 text-sm leading-6 text-ink-2"
-          role="status"
-        >
-          分组当前交付已切换到{" "}
-          <Link
-            className="font-medium text-accent underline"
-            to={`/tasks/${encodeURIComponent(exportTaskId)}`}
-          >
-            {exportTaskId}
-          </Link>
-          {site?.delivery_task ? (
-            <>
-              {" "}
-              ·{" "}
-              <code className="font-mono text-xs">
-                {site.delivery_task.plan_id}@{site.delivery_task.plan_version}
-              </code>
-              <span className="text-ink-3">
-                {" "}
-                · 结束 {formatTime(site.delivery_task.finished_at)}
-              </span>
-            </>
-          ) : null}
-          。此页保留旧运行和证据，不影响历史回查。
-        </div>
-      ) : null}
-
-      {detailsCleared ? (
-        <div
-          className="rounded-panel border border-line bg-surface-muted px-4 py-3 text-sm leading-6 text-ink-2"
-          role="status"
-        >
-          过程数据已清理：运行日志、工作项和请求记录不可用，这次运行也不能续采；采集结果和运行摘要仍保留。
-        </div>
-      ) : null}
-
-      {resultsCleared ? (
-        <div
-          className="rounded-panel border border-warning/25 bg-warning-soft px-4 py-3 text-sm leading-6 text-warning"
-          role="status"
-        >
-          采集结果已清理：商品
-          CSV、明细和导出文件已移除，只保留运行摘要；导出只包含摘要。
-        </div>
-      ) : null}
+      {summary}
 
       <TaskNextActions task={task} onRecordIssue={openFeedback} />
 
@@ -1315,8 +1404,6 @@ export function TaskDetailPage() {
 
       {error ? <ErrorNotice title="操作失败" message={error} compact /> : null}
 
-      {summary}
-
       <div className="sm:hidden">
         <label className="sr-only" htmlFor="task-view-select">
           切换运行视图
@@ -1327,14 +1414,27 @@ export function TaskDetailPage() {
           value={activeView}
           onChange={(event) => setView(event.target.value as TaskView)}
         >
-          {TASK_VIEWS.map((view) => (
-            <option key={view} value={view}>
-              {TASK_VIEW_LABELS[view]}
-              {tabCounts[view] && tabCounts[view] !== "0"
-                ? `（${tabCounts[view]}）`
+          <optgroup label="结果">
+            <option value="data">
+              {TASK_VIEW_LABELS.data}
+              {tabCounts.data && tabCounts.data !== "0" ? `（${tabCounts.data}）` : ""}
+            </option>
+          </optgroup>
+          <optgroup label="验收">
+            <option value="quality">
+              {TASK_VIEW_LABELS.quality}
+              {tabCounts.quality && tabCounts.quality !== "0"
+                ? `（${tabCounts.quality}）`
                 : ""}
             </option>
-          ))}
+          </optgroup>
+          <optgroup label="诊断">
+            {DIAGNOSIS_VIEWS.map((view) => (
+              <option key={view} value={view}>
+                {DIAGNOSIS_LABELS[view]}
+              </option>
+            ))}
+          </optgroup>
         </select>
       </div>
 
@@ -1343,17 +1443,22 @@ export function TaskDetailPage() {
         role="tablist"
         aria-label="运行视图"
       >
-        {TASK_VIEWS.map((view) => {
-          const selected = activeView === view;
-          const count = tabCounts[view];
+        {TASK_GROUP_ORDER.map((group) => {
+          const selected = activeGroup === group;
+          const count =
+            group === "result"
+              ? tabCounts.data
+              : group === "quality"
+                ? tabCounts.quality
+                : "";
           return (
             <button
-              key={view}
-              id={`task-tab-${view}`}
+              key={group}
+              id={`task-tab-${group}`}
               type="button"
               role="tab"
               aria-selected={selected}
-              aria-controls={`task-panel-${view}`}
+              aria-controls={`task-panel-${group}`}
               tabIndex={selected ? 0 : -1}
               className={cn(
                 "flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-sm font-semibold transition-colors",
@@ -1361,10 +1466,10 @@ export function TaskDetailPage() {
                   ? "border-accent text-accent"
                   : "border-transparent text-ink-2 hover:text-ink",
               )}
-              onClick={() => setView(view)}
-              onKeyDown={(event) => handleViewKey(event, view)}
+              onClick={() => setGroup(group)}
+              onKeyDown={(event) => handleGroupKey(event, group)}
             >
-              {TASK_VIEW_LABELS[view]}
+              {TASK_GROUP_LABELS[group]}
               {count && count !== "0" ? (
                 <span className="rounded-full bg-surface-sunken px-1.5 text-[10px] leading-[18px] text-ink-3">
                   {count}
@@ -1375,19 +1480,61 @@ export function TaskDetailPage() {
         })}
       </div>
 
-      {TASK_VIEWS.map((view) => (
-        <section
-          key={view}
-          id={`task-panel-${view}`}
-          role="tabpanel"
-          aria-labelledby={`task-tab-${view}`}
-          hidden={activeView !== view}
-          tabIndex={0}
-          className="space-y-5"
-        >
-          {activeView === view ? panels[view] : null}
-        </section>
-      ))}
+      <section
+        id={`task-panel-${activeGroup}`}
+        role="tabpanel"
+        aria-labelledby={`task-tab-${activeGroup}`}
+        tabIndex={0}
+        className="space-y-5"
+      >
+        {activeGroup === "result" ? dataContent : null}
+        {activeGroup === "quality" ? qualityContent : null}
+        {activeGroup === "diagnosis" ? (
+          <>
+            <div
+              className="hidden gap-1 overflow-x-auto border-b border-line sm:flex"
+              role="tablist"
+              aria-label="诊断视图"
+            >
+              {DIAGNOSIS_VIEWS.map((view) => {
+                const selected = diagnosisView === view;
+                return (
+                  <button
+                    key={view}
+                    id={`task-subtab-${view}`}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    aria-controls={`task-subpanel-${view}`}
+                    tabIndex={selected ? 0 : -1}
+                    className={cn(
+                      "flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-semibold transition-colors",
+                      selected
+                        ? "border-accent text-accent"
+                        : "border-transparent text-ink-2 hover:text-ink",
+                    )}
+                    onClick={() => setView(view)}
+                    onKeyDown={(event) => handleDiagnosisKey(event, view)}
+                  >
+                    {DIAGNOSIS_LABELS[view]}
+                  </button>
+                );
+              })}
+            </div>
+            <section
+              id={`task-subpanel-${diagnosisView}`}
+              role="tabpanel"
+              aria-labelledby={`task-subtab-${diagnosisView}`}
+              tabIndex={0}
+              className="space-y-5"
+            >
+              {diagnosisView === "analysis" ? analysisContent : null}
+              {diagnosisView === "requests" ? requestsContent : null}
+              {diagnosisView === "detail" ? detailContent : null}
+            </section>
+          </>
+        ) : null}
+      </section>
 
       <ConfirmBatchActionDialog
         open={dialog === "new-run"}

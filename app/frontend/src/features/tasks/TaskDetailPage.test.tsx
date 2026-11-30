@@ -496,23 +496,29 @@ describe("task detail recovery", () => {
     }
   });
 
-  it("switches task views from the tab bar with data as the default", async () => {
+  it("switches task views from the tab bar with result as the default", async () => {
     const { unmount } = openTaskPage();
     try {
-      expect(await screen.findByRole("tab", { name: /数据明细/ })).toHaveAttribute(
+      expect(await screen.findByRole("tab", { name: /^结果/ })).toHaveAttribute(
         "aria-selected",
         "true",
       );
       expect(
         await screen.findByRole("heading", { name: "CSV 表格预览" }),
       ).toBeVisible();
-      expect(screen.queryByRole("tab", { name: "结果" })).not.toBeInTheDocument();
 
-      fireEvent.click(screen.getByRole("tab", { name: /质量与验收/ }));
+      fireEvent.click(screen.getByRole("tab", { name: /^验收/ }));
       expect(await screen.findByRole("heading", { name: "结果验收" })).toBeVisible();
 
-      fireEvent.click(screen.getByRole("tab", { name: /运行明细/ }));
-      expect(await screen.findByRole("heading", { name: "运行事实" })).toBeVisible();
+      fireEvent.click(screen.getByRole("tab", { name: /^诊断/ }));
+      expect(await screen.findByRole("tab", { name: "运行分析" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(await screen.findByRole("heading", { name: "产出与失败" })).toBeVisible();
+
+      fireEvent.click(screen.getByRole("tab", { name: "技术明细" }));
+      expect(await screen.findByRole("heading", { name: "技术明细" })).toBeVisible();
     } finally {
       unmount();
     }
@@ -521,7 +527,11 @@ describe("task detail recovery", () => {
   it("opens run analysis with request series and the accessible data table", async () => {
     const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?view=analysis");
     try {
-      expect(await screen.findByRole("tab", { name: /运行分析/ })).toHaveAttribute(
+      expect(await screen.findByRole("tab", { name: /^诊断/ })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(await screen.findByRole("tab", { name: "运行分析" })).toHaveAttribute(
         "aria-selected",
         "true",
       );
@@ -608,7 +618,7 @@ describe("task detail recovery", () => {
   it("maps the retired results view to data detail", async () => {
     const { unmount } = openTaskPage(task, "/tasks/web-1?view=results");
     try {
-      expect(await screen.findByRole("tab", { name: /数据明细/ })).toHaveAttribute(
+      expect(await screen.findByRole("tab", { name: /^结果/ })).toHaveAttribute(
         "aria-selected",
         "true",
       );
@@ -623,7 +633,7 @@ describe("task detail recovery", () => {
   it("opens the quality view from a deep link", async () => {
     const { unmount } = openTaskPage(task, "/tasks/web-1?view=quality");
     try {
-      expect(await screen.findByRole("tab", { name: /质量与验收/ })).toHaveAttribute(
+      expect(await screen.findByRole("tab", { name: /^验收/ })).toHaveAttribute(
         "aria-selected",
         "true",
       );
@@ -649,7 +659,7 @@ describe("task detail recovery", () => {
   it("shows URL results for discovery tasks in data detail without a product CSV", async () => {
     const { unmount } = openTaskPage(discoveryTask);
     try {
-      expect(await screen.findByRole("tab", { name: /数据明细/ })).toHaveAttribute(
+      expect(await screen.findByRole("tab", { name: /^结果/ })).toHaveAttribute(
         "aria-selected",
         "true",
       );
@@ -672,9 +682,10 @@ describe("task detail recovery", () => {
         await screen.findByRole("heading", { name: "CSV 表格预览" }),
       ).toBeVisible();
       expect(
-        screen.queryByRole("heading", { name: "运行明细" }),
+        screen.queryByRole("heading", { name: "技术明细" }),
       ).not.toBeInTheDocument();
-      expect(screen.getByRole("tab", { name: /请求日志/ })).toBeVisible();
+      fireEvent.click(screen.getByRole("tab", { name: /^诊断/ }));
+      expect(await screen.findByRole("tab", { name: "请求日志" })).toBeVisible();
     } finally {
       unmount();
     }
@@ -696,10 +707,14 @@ describe("task detail recovery", () => {
     }
   });
 
-  it("opens the request log from the tab bar", async () => {
+  it("opens the request log from the diagnosis sub-tabs", async () => {
     const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?view=requests");
     try {
-      expect(await screen.findByRole("tab", { name: /请求日志/ })).toHaveAttribute(
+      expect(await screen.findByRole("tab", { name: /^诊断/ })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(await screen.findByRole("tab", { name: "请求日志" })).toHaveAttribute(
         "aria-selected",
         "true",
       );
@@ -721,7 +736,7 @@ describe("task detail recovery", () => {
         await screen.findByRole("heading", { name: "CSV 表格预览" }),
       ).toBeVisible();
       expect(await screen.findByText("本次运行没有 CSV 数据。")).toBeVisible();
-      fireEvent.click(screen.getByRole("tab", { name: /质量与验收/ }));
+      fireEvent.click(screen.getByRole("tab", { name: /^验收/ }));
       expect(await screen.findByRole("heading", { name: "结果验收" })).toBeVisible();
     } finally {
       unmount();
@@ -781,7 +796,8 @@ describe("task detail recovery", () => {
         "href",
         "/tasks/web-new",
       );
-      expect(screen.getByText(/分组当前交付已切换/)).toBeVisible();
+      fireEvent.click(screen.getByText(/其他提示/));
+      expect(await screen.findByText(/分组当前交付已切换/)).toBeVisible();
       expect(screen.getAllByText("fixture-rule@2").length).toBeGreaterThan(0);
     } finally {
       unmount();
@@ -922,6 +938,71 @@ describe("task detail recovery", () => {
     }
   });
 
+  it("moves between primary and diagnosis tabs with arrow keys", async () => {
+    const { unmount } = openTaskPage();
+    try {
+      const result = await screen.findByRole("tab", { name: /^结果/ });
+      fireEvent.keyDown(result, { key: "ArrowRight" });
+      const quality = await screen.findByRole("tab", { name: /^验收/ });
+      expect(quality).toHaveAttribute("aria-selected", "true");
+
+      fireEvent.keyDown(quality, { key: "ArrowRight" });
+      expect(await screen.findByRole("tab", { name: /^诊断/ })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      const analysis = await screen.findByRole("tab", { name: "运行分析" });
+      expect(analysis).toHaveAttribute("aria-selected", "true");
+
+      fireEvent.keyDown(analysis, { key: "ArrowRight" });
+      expect(await screen.findByRole("tab", { name: "请求日志" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    } finally {
+      unmount();
+    }
+  });
+
+  it("keeps next-step actions out of the page header", async () => {
+    const partial: TaskSummary = {
+      ...finishedTask,
+      outcome: "PARTIAL",
+      stop_reason: "MAX_PRODUCTS",
+      counts: { valid_products: 14, failed_products: 6, excluded_products: 0 },
+    };
+    const { unmount } = openTaskPage(partial);
+    try {
+      expect(await screen.findByRole("link", { name: "查看失败项" })).toBeVisible();
+      expect(screen.getAllByRole("link", { name: "查看失败项" })).toHaveLength(1);
+      expect(
+        screen.queryByRole("link", { name: "续采此运行" }),
+      ).not.toBeInTheDocument();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("shows the build source in technical detail instead of a header strip", async () => {
+    const { unmount } = openTaskPage(
+      finishedTask,
+      "/tasks/web-1?view=detail",
+      null,
+      analysisFixture,
+      { builds: [finishedBuild] },
+    );
+    try {
+      expect(await screen.findByRole("heading", { name: "技术明细" })).toBeVisible();
+      expect(screen.queryByText("构建 Agent 活动")).not.toBeInTheDocument();
+      expect(await screen.findByRole("link", { name: "build-1" })).toHaveAttribute(
+        "href",
+        "/builds/build-1?view=logs",
+      );
+    } finally {
+      unmount();
+    }
+  });
+
   it("shows cleanup markers and the cleanup entry", async () => {
     const { unmount } = openTaskPage({
       ...finishedTask,
@@ -931,8 +1012,9 @@ describe("task detail recovery", () => {
       },
     });
     try {
+      expect(await screen.findByText(/采集结果已清理/)).toBeVisible();
+      fireEvent.click(screen.getByText(/其他提示/));
       expect(await screen.findByText(/过程数据已清理/)).toBeVisible();
-      expect(screen.getByText(/采集结果已清理/)).toBeVisible();
       expect(screen.getByRole("button", { name: "下载运行摘要" })).toBeVisible();
       fireEvent.pointerDown(screen.getByRole("button", { name: "更多运行操作" }), {
         button: 0,
