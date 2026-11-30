@@ -2433,6 +2433,10 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertIn("valid_products 9", brief)
             self.assertIn("2 description gaps", brief)
             self.assertIn("https://example.fr/p/1", brief)
+            self.assertIn("capture.screenshot", brief)
+            self.assertIn("capture.product_image", brief)
+            self.assertIn("capture.blocker", brief)
+            self.assertIn("../out/evidence/visual/", brief)
             self.assertTrue((workspace / "out" / "plan" / "rule.yaml").is_file())
 
     def test_rebuild_reuses_build_budget_and_is_idempotent(self) -> None:
@@ -2541,6 +2545,13 @@ class BuildWorkflowTests(unittest.TestCase):
             workspace = Path(adapter.sessions[rewrite_id].workspace.root)
             self.assertTrue((workspace / "input" / "existing-rule.yaml").is_file())
             self.assertTrue((workspace / "input" / "rebuild-brief.md").is_file())
+            rebuild_brief = (workspace / "input" / "rebuild-brief.md").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("capture.screenshot", rebuild_brief)
+            self.assertIn("capture.product_image", rebuild_brief)
+            self.assertIn("capture.blocker", rebuild_brief)
+            self.assertIn("../out/evidence/visual/", rebuild_brief)
             context = yaml.safe_load(
                 (workspace / "input" / "rebuild-context.json").read_text(
                     encoding="utf-8"

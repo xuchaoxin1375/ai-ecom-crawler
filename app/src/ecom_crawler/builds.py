@@ -3051,6 +3051,11 @@ from scratch. The previous rule is available at
   page URL or `<base href>`, so do not try to join them manually.
 - Bump `rule_version` to a new unique value that is not in the existing managed
   versions list; the host rejects a collision.
+- Before returning, collect one visual baseline for a representative product
+  page as described in `AGENTS.md`. Write
+  `../out/evidence/visual/baseline.json` and `compare.md`; set
+  `capture.screenshot` and `capture.product_image` to file names relative to
+  that folder. If capture is impossible, set `capture.blocker` and record why.
 - Write `../out/evidence/build-notes.md` with what changed and the sample URLs
   you checked.
 
@@ -3062,6 +3067,9 @@ from scratch. The previous rule is available at
 
 - `../out/plan/rule.yaml`
 - `../out/evidence/build-notes.md`
+- `../out/evidence/visual/` — one `baseline.json` and `compare.md`; see
+  `AGENTS.md` for the exact `capture.screenshot` / `capture.product_image`
+  fields and the `capture.blocker` fallback.
 
 ## Host discovery hints
 
@@ -3179,6 +3187,11 @@ prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
   not required for this slice because discovery and scope may change; record
   that reason in the rule evidence. The candidate still requires operator
   activation.
+- Before returning, collect one visual baseline for a representative product
+  page as described in `AGENTS.md`. Write
+  `../out/evidence/visual/baseline.json` and `compare.md`; set
+  `capture.screenshot` and `capture.product_image` to file names relative to
+  that folder. If capture is impossible, set `capture.blocker` and record why.
 - Write `../out/evidence/build-notes.md` with what changed and the sample URLs
   you checked.
 
@@ -3190,6 +3203,9 @@ prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
 
 - `../out/plan/rule.yaml`
 - `../out/evidence/build-notes.md`
+- `../out/evidence/visual/` — one `baseline.json` and `compare.md`; see
+  `AGENTS.md` for the exact `capture.screenshot` / `capture.product_image`
+  fields and the `capture.blocker` fallback.
 - `../out/plan/change-summary.json`
 
 ## Host discovery hints
