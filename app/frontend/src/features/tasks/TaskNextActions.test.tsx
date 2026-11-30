@@ -99,6 +99,24 @@ it("offers failed items before recording a partial result", () => {
   expect(screen.getByRole("button", { name: /记录结果问题/ })).toBeVisible();
 });
 
+it("stays out of the way when the result data was cleared", () => {
+  const cleared: TaskSummary = {
+    ...task,
+    outcome: "PARTIAL",
+    counts: { valid_products: 2, failed_products: 4 },
+    cleanup: {
+      details_cleared_at: "2026-11-30T10:00:00Z",
+      results_cleared_at: "2026-11-30T10:00:00Z",
+      cleared_components: {
+        "process.products": "2026-11-30T10:00:00Z",
+        "results.csv": "2026-11-30T10:00:00Z",
+      },
+    },
+  };
+
+  expect(taskNextStep(cleared)).toBeNull();
+});
+
 it("stays out of the way for a healthy completed run", () => {
   expect(taskNextStep(task)).toBeNull();
 

@@ -1,6 +1,6 @@
 # 生产应用（app/）
 
-本目录是 monorepo 中生产应用的承载位置。当前已落地 **D02 数据合同与导出 CLI**、**D04 v0 静态执行器**、**浏览器 adapter v0**、**hybrid adapter discovery**、**批次工作台阶段 1／任务控制台** 和 **构建期依赖请求桥**：规则包 → 发现／获取／提取 → SQLite 任务账本 → D02 导出。静态 worker 带跨进程任务租约和资源登记／回收；浏览器 worker 按任务启动 Patchright CDP，登记并回收浏览器进程和 profile；hybrid 规则把 C2 discovery 交给包内 adapter 子进程，商品页仍由声明式 `fetch`／`extract` 处理；批次对象把导入站点、规则匹配和成员任务组织成用户工作流；构建期 `request_dependency` 通过工作区文件桥请求基线／allowlist 依赖或一次性审批。完整跨进程 A20 和 adapter 浏览器资源配额仍未实现；跨重启构建会话恢复已接入并按需继续；2026-11-23 已用真实 `opencode serve` + `deepseek-v4.1-flash` 跑通工具调用、自然完成、站点级构建和 trace，并接入批次站点详情。
+**AI 建规则、平台管规则运行的生产应用**：构建期由 AI 分析站点、生成、验证和修复规则；运行期由确定性执行器按固定规则版本采集；本目录提供本地 Web 工作台、任务账本、执行器和导出 CLI。当前已落地 **D02 数据合同与导出 CLI**、**D04 v0 静态执行器**、**浏览器 adapter v0**、**hybrid adapter discovery**、**批次工作台阶段 1／任务控制台** 和 **构建期依赖请求桥**：规则包 → 发现／获取／提取 → SQLite 任务账本 → D02 导出。静态 worker 带跨进程任务租约和资源登记／回收；浏览器 worker 按任务启动 Patchright CDP，登记并回收浏览器进程和 profile；hybrid 规则把 C2 discovery 交给包内 adapter 子进程，商品页仍由声明式 `fetch`／`extract` 处理；批次对象把导入站点、规则匹配和成员任务组织成用户工作流；构建期 `request_dependency` 通过工作区文件桥请求基线／allowlist 依赖或一次性审批。完整跨进程 A20 和 adapter 浏览器资源配额仍未实现；跨重启构建会话恢复已接入并按需继续；2026-11-23 已用真实 `opencode serve` + `deepseek-v4.1-flash` 跑通工具调用、自然完成、站点级构建和 trace，并接入批次站点详情。
 
 > 2026-11-27 前端收口：批次列表、批次详情和站点详情页面已退役，批次只作为任务工作台的“新建批次／添加已有批次”动作，任务统一归入任务树目标目录；站点级构建启动／修复入口暂未迁入，构建记录仍可查看。以下涉及批次／站点详情页面的段落按后端能力和历史记录理解。
 
@@ -120,6 +120,12 @@ python -m uv run --project app ecom-crawler serve --db "$data\tasks.db" --out-ro
 ```
 
 打开 `http://127.0.0.1:8765/#/workbench`；任务入口是 `http://127.0.0.1:8765/#/tasks`，构建记录入口是 `http://127.0.0.1:8765/#/builds`。停止用 `Ctrl+C`；重启前先停旧实例并继续使用 8765。服务启动后才构建 `frontend/dist` 时，要重启服务才可用。
+
+前端外壳几何门禁（需 8765 已运行）：
+
+```powershell
+python scripts/check_frontend_shell.py --base-url http://127.0.0.1:8765
+```
 
 开发期频繁登录不便时，可以给 `serve` 加 `--dev-no-auth`：仅从 `127.0.0.1`／`localhost`／`::1` 发起、且 Host 头也是回环名称的请求跳过访问密钥；局域网设备仍然需要登录。它不删除密钥，去掉参数或关闭设置页开关即可恢复。`scripts/serve_dev.py start|restart --dev-no-auth` 会保存该参数，`--no-dev-no-auth` 清除。
 

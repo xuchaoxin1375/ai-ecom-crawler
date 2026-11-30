@@ -41,6 +41,7 @@ import {
 import { cn } from "../../lib/cn";
 import { useDelayedFlag } from "../../lib/liveRefresh";
 import { rememberListReturn, useListReturnRestore } from "../../lib/listReturn";
+import { taskResultsUnavailable } from "./taskResults";
 import { Badge } from "../../components/ui/Badge";
 import { BulkActionBar, type BulkAction } from "../../components/ui/BulkActionBar";
 import { Button } from "../../components/ui/Button";
@@ -516,7 +517,11 @@ export function TasksPage() {
     groups.push([
       {
         key: "export",
-        label: active ? "导出部分结果" : "导出 ZIP",
+        label: taskResultsUnavailable(task)
+          ? "下载运行摘要"
+          : active
+            ? "导出部分结果"
+            : "导出 ZIP",
         icon: <Download size={14} />,
         onSelect: () => download(task),
       },
@@ -705,6 +710,18 @@ export function TasksPage() {
           : (task.counts.valid_products ?? 0);
         const failed = task.counts.failed_products ?? 0;
         const excluded = task.counts.excluded_products ?? 0;
+        if (taskResultsUnavailable(task)) {
+          return (
+            <span
+              className="whitespace-nowrap text-sm text-ink-3"
+              title={`清理前：${label} ${formatNumber(primary)}，失败 ${formatNumber(
+                failed,
+              )}，排除 ${formatNumber(excluded)}`}
+            >
+              已清理
+            </span>
+          );
+        }
         return (
           <span
             className="whitespace-nowrap text-sm tabular"

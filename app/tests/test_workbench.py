@@ -1476,7 +1476,7 @@ class WorkbenchApiTests(unittest.TestCase):
         body = preview.json()
         levels = {item["level"]: item for item in body["levels"]}
         self.assertEqual(
-            set(levels), {"details", "results", "delete_run"}
+            set(levels), {"details", "results_only", "results", "delete_run"}
         )
         self.assertTrue(levels["details"]["available"])
         self.assertGreater(levels["details"]["frees_bytes"], 0)
@@ -1548,6 +1548,269 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertIsNotNone(audit)
         self.assertEqual(audit["status"], "DONE")
 
+    def test_cleanup_components_preview_and_data_components(self) -> None:
+        _, node_id = self.create_task_node()
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        task_id = started.json()["task"]["task_id"]
+        self.store.update_task(task_id, state="FINISHED", outcome="COMPLETED")
+        run_dir = self.write_cleanup_files(task_id)
+        cache = run_dir / "adapter-browser-profile" / "Cache"
+        cache.mkdir(parents=True)
+        (cache / "data_0").write_text("cache", encoding="utf-8")
+
+        preview = self.client.get(f"/api/workbench/nodes/{node_id}/cleanup-preview")
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        components = {item["id"]: item for item in body["components"]}
+        for component_id in (
+            "process.logs",
+            "process.products",
+            "process.requests",
+            "process.progress",
+            "process.cache",
+            "results.csv",
+            "results.records",
+            "results.export",
+            "results.diagnostics",
+            "summary.current",
+        ):
+            self.assertIn(component_id, components)
+            self.assertGreater(components[component_id]["bytes"], 0, component_id)
+        self.assertIn("rule_files", components)
+        self.assertIn("build_workspace", components)
+        self.assertGreater(components["process.cache"]["bytes"], 0)
+        self.assertEqual(components["process.cache"]["space_class"], "large")
+
+        cleaned = self.client.post(
+            f"/api/workbench/nodes/{node_id}/cleanup",
+            json={
+                "components": ["results.export", "results.diagnostics"],
+                "preset": "custom",
+                "accept_unrecoverable": True,
+                "request_id": "cleanup-components-export",
+            },
+        )
+        self.assertEqual(cleaned.status_code, 200, cleaned.text)
+        self.assertTrue(cleaned.json()["cleaned"])
+        self.assertFalse((run_dir / "export").exists())
+        self.assertFalse((run_dir / "diagnostics").exists())
+        for name in ("products.csv", "records.jsonl", "task-result.json", "events.ndjson"):
+            self.assertTrue((run_dir / name).exists(), name)
+        task = self.store.get_task(task_id)
+        self.assertIsNotNone(task)
+        self.assertIsNone(task.results_cleared_at)
+        self.assertIn("results.export", task.cleared_components)
+        audit = self.store.get_data_cleanup_by_request("cleanup-components-export")
+        self.assertIsNotNone(audit)
+        self.assertEqual(audit["level"], "custom")
+        self.assertIn("results.export", audit["components"])
+
+        cleaned = self.client.post(
+            f"/api/workbench/nodes/{node_id}/cleanup",
+            json={
+                "components": ["results.csv", "results.records"],
+                "preset": "custom",
+                "accept_unrecoverable": True,
+                "request_id": "cleanup-components-results",
+            },
+        )
+        self.assertEqual(cleaned.status_code, 200, cleaned.text)
+        self.assertFalse((run_dir / "products.csv").exists())
+        self.assertFalse((run_dir / "records.jsonl").exists())
+        self.assertTrue((run_dir / "products.jsonl").exists())
+        task = self.store.get_task(task_id)
+        self.assertIsNotNone(task)
+        self.assertIsNotNone(task.results_cleared_at)
+        self.assertIn("results.csv", task.cleared_components)
+
+    def test_cleanup_component_feedback_and_batch_links(self) -> None:
+        batch_id = self.create_batch("cleanup components links")
+        _, node_id = self.create_task_node()
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        task_id = started.json()["task"]["task_id"]
+        self.store.update_task(task_id, state="FINISHED", outcome="COMPLETED")
+        self.store.update_batch_site(batch_id, "fixture.example", task_id=task_id)
+        created = self.client.post(
+            f"/api/tasks/{task_id}/feedback",
+            json={
+                "request_id": "req-cleanup-components-links",
+                "category": "DESCRIPTION",
+                "samples": ["https://fixture.example/product/1"],
+                "expectation": "描述应包含规格块",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        feedback_id = created.json()["feedback"]["feedback_id"]
+
+        removed = self.client.post(
+            f"/api/workbench/nodes/{node_id}/cleanup",
+            json={
+                "components": ["feedback"],
+                "accept_unrecoverable": True,
+                "request_id": "cleanup-components-feedback",
+            },
+        )
+        self.assertEqual(removed.status_code, 200, removed.text)
+        self.assertEqual(
+            self.client.get(f"/api/feedback/{feedback_id}").status_code, 404
+        )
+        self.assertIsNotNone(self.store.get_task(task_id))
+
+        detached = self.client.post(
+            f"/api/workbench/nodes/{node_id}/cleanup",
+            json={
+                "components": ["batch_links"],
+                "accept_delivery_impact": True,
+                "request_id": "cleanup-components-links",
+            },
+        )
+        self.assertEqual(detached.status_code, 200, detached.text)
+        site = self.store.get_batch_site(batch_id, "fixture.example")
+        self.assertIsNotNone(site)
+        self.assertIsNone(site.task_id)
+        self.assertIsNone(site.delivery_task_id)
+
+    def test_cleanup_delete_runs_keeps_task_node(self) -> None:
+        _, node_id = self.create_task_node()
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        task_id = started.json()["task"]["task_id"]
+        self.store.update_task(task_id, state="FINISHED", outcome="COMPLETED")
+        run_dir = self.write_cleanup_files(task_id)
+
+        preview = self.client.get(f"/api/workbench/nodes/{node_id}/cleanup-preview")
+        self.assertEqual(preview.status_code, 200, preview.text)
+        levels = {item["level"]: item for item in preview.json()["levels"]}
+        self.assertIn("delete_runs", levels)
+        self.assertTrue(levels["delete_runs"]["available"])
+
+        deleted = self.client.post(
+            f"/api/workbench/nodes/{node_id}/cleanup",
+            json={
+                "level": "delete_runs",
+                "disposition": "purge",
+                "accept_unrecoverable": True,
+                "request_id": "cleanup-delete-runs-1",
+            },
+        )
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertTrue(deleted.json()["deleted"])
+        self.assertFalse(run_dir.exists())
+        self.assertIsNone(self.store.get_task(task_id))
+        self.assertIsNotNone(self.store.get_workbench_node(node_id))
+        audit = self.store.get_data_cleanup_by_request("cleanup-delete-runs-1")
+        self.assertIsNotNone(audit)
+        self.assertEqual(audit["level"], "delete_runs")
+
+    def test_cleanup_build_workspace_component(self) -> None:
+        _, node_id = self.create_task_node()
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        task_id = started.json()["task"]["task_id"]
+        self.store.update_task(task_id, state="FINISHED", outcome="COMPLETED")
+        definition = self.store.get_workbench_task_def(node_id)
+        self.assertIsNotNone(definition)
+        self.store.create_build(
+            BuildRecord(
+                build_id="build-cleanup-workspace",
+                batch_id="b-cleanup-workspace",
+                site_key=definition.site_key,
+                state="FINISHED",
+                outcome="succeeded",
+                rule_id=definition.rule_id,
+                rule_version=definition.rule_version,
+            )
+        )
+        workspace = self.out_root / "builds" / "build-cleanup-workspace"
+        workspace.mkdir(parents=True)
+        (workspace / "validation.db").write_text("db", encoding="utf-8")
+
+        preview = self.client.get(
+            f"/api/workbench/nodes/{node_id}/cleanup-preview"
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        components = {
+            item["id"]: item for item in preview.json()["components"]
+        }
+        self.assertTrue(components["build_workspace"]["available"])
+        self.assertGreater(components["build_workspace"]["bytes"], 0)
+
+        cleaned = self.client.post(
+            f"/api/workbench/nodes/{node_id}/cleanup",
+            json={
+                "components": ["build_workspace"],
+                "accept_build_loss": True,
+                "request_id": "cleanup-build-workspace-1",
+            },
+        )
+        self.assertEqual(cleaned.status_code, 200, cleaned.text)
+        self.assertTrue(cleaned.json()["cleaned"])
+        self.assertFalse(workspace.exists())
+        self.assertIsNotNone(self.store.get_build("build-cleanup-workspace"))
+
+    def test_cleanup_components_results_only_blocks_continue(self) -> None:
+        _, node_id = self.create_task_node()
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        task_id = started.json()["task"]["task_id"]
+        self.store.update_task(
+            task_id,
+            state="FINISHED",
+            outcome="PARTIAL",
+            stop_reason="BUDGET_EXHAUSTED",
+        )
+        self.store.add_item(
+            WorkItem(
+                task_id=task_id,
+                item_id="cleanup-components-pending",
+                item_type="product",
+                url="https://fixture.example/product/3",
+                normalized_url="https://fixture.example/product/3",
+                stage="product",
+                state="PENDING",
+            )
+        )
+        self.write_cleanup_files(task_id)
+
+        preview = self.client.get(f"/api/tasks/{task_id}/cleanup-preview")
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertTrue(preview.json()["can_continue"])
+        blocked = self.client.post(
+            f"/api/tasks/{task_id}/cleanup",
+            json={
+                "components": ["results.csv"],
+                "accept_unrecoverable": True,
+                "request_id": "cleanup-components-continue-1",
+            },
+        )
+        self.assertEqual(blocked.status_code, 409)
+        self.assertEqual(
+            blocked.json()["error"]["code"], "CLEANUP_CONFIRMATION_REQUIRED"
+        )
+        self.assertIn(
+            "accept_no_continue", blocked.json()["error"]["details"]["requires"]
+        )
+
+        cleaned = self.client.post(
+            f"/api/tasks/{task_id}/cleanup",
+            json={
+                "components": ["results.csv"],
+                "accept_unrecoverable": True,
+                "accept_no_continue": True,
+                "request_id": "cleanup-components-continue-1",
+            },
+        )
+        self.assertEqual(cleaned.status_code, 200, cleaned.text)
+        self.assertFalse((self.out_root / task_id / "products.csv").exists())
+        self.assertTrue((self.out_root / task_id / "products.jsonl").exists())
+        task = self.store.get_task(task_id)
+        self.assertIsNotNone(task)
+        self.assertIsNotNone(task.results_cleared_at)
+        preview = self.client.get(f"/api/tasks/{task_id}/cleanup-preview")
+        self.assertFalse(preview.json()["can_continue"])
+
     def test_cleanup_task_remove_task_keeps_runs(self) -> None:
         _, node_id = self.create_task_node()
         started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
@@ -1564,7 +1827,7 @@ class WorkbenchApiTests(unittest.TestCase):
         levels = {item["level"]: item for item in body["levels"]}
         self.assertEqual(
             set(levels),
-            {"details", "results", "remove_task", "delete_task"},
+            {"details", "results_only", "results", "delete_runs", "remove_task", "delete_task"},
         )
         self.assertIn("confirm_name", levels["remove_task"]["requires"])
 
@@ -1761,7 +2024,7 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertGreater(body["bytes"], 0)
         levels = {item["level"]: item for item in body["levels"]}
         self.assertEqual(
-            set(levels), {"details", "results", "remove_task", "delete_task"}
+            set(levels), {"details", "results_only", "results", "delete_runs", "remove_task", "delete_task"}
         )
         self.assertTrue(all(item["available"] for item in levels.values()))
 

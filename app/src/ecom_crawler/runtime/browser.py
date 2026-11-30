@@ -53,6 +53,27 @@ CHALLENGE_TITLE_MARKERS = (
     "checking your browser",
     "press & hold",
     "enable javascript and cookies to continue",
+    # Cloudflare localizes the interstitial title by browser or site language.
+    "nur einen moment",
+    "sicherheitsüberprüfung",
+    "un instant",
+    "vérification de sécurité",
+    "un momento",
+    "verificando",
+    "een moment",
+    "even geduld",
+    "beveiligingscontrole",
+    "um momento",
+    "verifica di sicurezza",
+    "请稍候",
+    "正在验证",
+    "安全检查",
+    "しばらくお待ちください",
+    "잠시만 기다려",
+    "подождите",
+    "проверка безопасности",
+    "chwileczkę",
+    "bir dakika",
 )
 SUPPORTED_WAIT_UNTIL = {"commit", "domcontentloaded", "load", "networkidle"}
 SUPPORTED_SELECTOR_STATES = {"attached", "detached", "hidden", "visible"}
@@ -362,7 +383,10 @@ class BrowserFetcher:
                 logger.debug("network idle wait timed out", exc_info=True)
         if options.wait_ms:
             page.wait_for_timeout(options.wait_ms)
-        if self.config.launch.challenge_wait_ms and is_challenge_title(page.title()):
+        challenge_initial = is_challenge_title(page.title()) or response_marks_challenge(
+            response, status
+        )
+        if self.config.launch.challenge_wait_ms and challenge_initial:
             self._wait_for_challenge(page)
         meta: dict[str, Any] = {"engine": "browser"}
         if advance:
@@ -371,7 +395,10 @@ class BrowserFetcher:
         if rendered_status:
             status = rendered_status
         body = page.content().encode("utf-8")
-        if is_challenge_title(page.title()):
+        title_after = page.title()
+        if is_challenge_title(title_after) or (
+            challenge_initial and not title_after.strip()
+        ):
             meta["challenge_suspected"] = True
         return FetchResult(status=status, url=final_url, body=body, meta=meta)
 
@@ -902,6 +929,31 @@ def _block_heavy_resources(route: Any) -> None:
 def is_challenge_title(title: str) -> bool:
     normalized = (title or "").strip().lower()
     return any(marker in normalized for marker in CHALLENGE_TITLE_MARKERS)
+
+
+def header_marks_challenge(headers: Any) -> bool:
+    """Return whether response headers explicitly say Cloudflare challenged us.
+
+    Cloudflare sets ``cf-mitigated: challenge`` on the interstitial response.
+    It is a stronger signal than the localized title, which may be unknown to
+    :func:`is_challenge_title`.  Only the explicit header is used here; a plain
+    Cloudflare 403 is not treated as a challenge.
+    """
+    try:
+        value = headers.get("cf-mitigated") or headers.get("CF-Mitigated") or ""
+    except AttributeError:
+        return False
+    return "challenge" in str(value).lower()
+
+
+def response_marks_challenge(response: Any, status: int) -> bool:
+    if status not in {403, 429, 503}:
+        return False
+    try:
+        headers = response.headers
+    except AttributeError:
+        return False
+    return header_marks_challenge(headers)
 
 
 def _remove_path(path: Path) -> bool:

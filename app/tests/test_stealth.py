@@ -159,6 +159,29 @@ class StealthFetcherTests(unittest.TestCase):
         self.assertTrue(result.meta["challenge_suspected"])
         self.assertEqual(result.meta["challenge_title"], "Just a moment...")
 
+    def test_localized_challenge_title_marks_the_result(self) -> None:
+        response = SimpleNamespace(
+            status=403,
+            url="https://example.test/",
+            body="<html><title>Nur einen Moment…</title></html>".encode(),
+            headers={"cf-mitigated": "challenge"},
+        )
+        fetcher, _, _ = self._fetcher(response)
+        result = fetcher.get("https://example.test/")
+        self.assertTrue(result.meta["challenge_suspected"])
+        self.assertEqual(result.meta["challenge_title"], "Nur einen Moment…")
+
+    def test_cf_mitigated_header_marks_the_result(self) -> None:
+        response = SimpleNamespace(
+            status=403,
+            url="https://example.test/",
+            body=b"<html><title>Untranslated interstitial</title></html>",
+            headers={"cf-mitigated": "challenge"},
+        )
+        fetcher, _, _ = self._fetcher(response)
+        result = fetcher.get("https://example.test/")
+        self.assertTrue(result.meta["challenge_suspected"])
+
     def test_challenge_wait_raises_request_ceiling(self) -> None:
         response = SimpleNamespace(status=200, url="", body=b"", headers={})
         fetcher, _, _ = self._fetcher(response)

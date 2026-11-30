@@ -97,6 +97,8 @@ const VALIDITY_LABEL: Record<string, string> = {
   STALE_RULE: "旧规则",
   PARTIAL: "部分结果",
   FAILED: "失败",
+  PURGED: "已清理",
+  CANCELLED: "已取消",
   PENDING: "未结束",
   UNKNOWN: "待确认",
 };

@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Self
 from urllib.parse import urlparse
 
-from .browser import is_challenge_title
+from .browser import header_marks_challenge, is_challenge_title
 from .fetcher import DomainLimiter, UnsupportedAdvanceError, retry_after_seconds
 from .models import FetchResult
 from .resources import register_path
@@ -189,7 +189,9 @@ class StealthFetcher:
                 retry_after=retry_after,
             )
             title = _response_title(body)
-            challenge = is_challenge_title(title)
+            challenge = is_challenge_title(title) or (
+                status in {403, 429, 503} and header_marks_challenge(headers)
+            )
             meta: dict[str, Any] = {
                 "content_type": content_type,
                 "challenge_suspected": challenge,

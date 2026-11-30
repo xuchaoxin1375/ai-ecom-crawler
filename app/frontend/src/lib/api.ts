@@ -779,7 +779,43 @@ export interface WorkbenchCleanupBatchLink {
 }
 
 export type WorkbenchCleanupLevel =
-  "details" | "results" | "remove_task" | "delete_task" | "delete_run";
+  | "details"
+  | "results"
+  | "results_only"
+  | "delete_runs"
+  | "remove_task"
+  | "delete_task"
+  | "delete_run";
+
+export interface WorkbenchCleanupComponent {
+  id: string;
+  label: string;
+  parent: string;
+  scope: "run" | "task" | "shared" | "build";
+  available: boolean;
+  bytes: number;
+  files: number;
+  cleared_at?: string | null;
+  space_class:
+    | "large"
+    | "medium"
+    | "small"
+    | "key"
+    | "deliverable"
+    | "keep"
+    | "none"
+    | "total"
+    | "unknown";
+  space_hint?: string;
+  blocks_continue?: boolean;
+  blockers: string[];
+  requires: string[];
+  requires_trash?: string[];
+  requires_purge?: string[];
+  forced_with?: string[];
+  deletes?: string[];
+  keeps?: string[];
+}
 
 export interface WorkbenchCleanupLevelOption {
   level: WorkbenchCleanupLevel;
@@ -806,6 +842,9 @@ export interface WorkbenchCleanupStats {
   files: number;
   bytes_by_category?: Record<string, number>;
   files_by_category?: Record<string, number>;
+  bytes_by_component?: Record<string, number>;
+  files_by_component?: Record<string, number>;
+  components?: WorkbenchCleanupComponent[];
   details_blockers?: string[];
   result_blockers?: string[];
   delete_blockers?: string[];
@@ -829,6 +868,7 @@ export interface WorkbenchRunCleanupPreview extends WorkbenchCleanupStats {
   finished_at: string | null;
   details_cleared_at: string | null;
   results_cleared_at: string | null;
+  cleared_components?: Record<string, string>;
   feedback_ids: string[];
   feedback_count: number;
   batch_links: WorkbenchCleanupBatchLink[];
@@ -852,6 +892,7 @@ export interface WorkbenchDefinitionCleanupRun {
   finished_at: string | null;
   details_cleared_at: string | null;
   results_cleared_at: string | null;
+  cleared_components?: Record<string, string>;
   feedback_count: number;
   can_continue?: boolean;
   current_delivery?: boolean;
@@ -901,7 +942,9 @@ export type WorkbenchBatchCleanupPreview = Omit<
 };
 
 export interface WorkbenchCleanupActionRequest {
-  level: WorkbenchCleanupLevel;
+  level?: WorkbenchCleanupLevel;
+  components?: string[];
+  preset?: string;
   disposition?: "trash" | "purge";
   task_ids?: string[];
   node_ids?: string[];
@@ -912,6 +955,9 @@ export interface WorkbenchCleanupActionRequest {
   accept_feedback_impact?: boolean;
   accept_unrecoverable?: boolean;
   accept_trash?: boolean;
+  accept_summary_loss?: boolean;
+  accept_rule_loss?: boolean;
+  accept_build_loss?: boolean;
   confirm_name?: string;
   confirm_phrase?: string;
   request_id?: string;
@@ -943,6 +989,7 @@ export interface WorkbenchCleanupResult {
   duplicate?: boolean;
   disposition?: "trash" | "purge";
   level?: WorkbenchCleanupLevel;
+  components?: string[];
   node_id?: string;
   node_ids?: string[];
   task_count?: number;

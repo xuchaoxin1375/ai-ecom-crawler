@@ -17,6 +17,29 @@ afterEach(() => {
 });
 
 describe("TaskCsvPreview", () => {
+  it("explains cleared results instead of an empty CSV", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          task_id: "web-1",
+          state: "FINISHED",
+          live: false,
+          columns: [],
+          rows: [],
+          total: 0,
+          source: null,
+        }),
+      ),
+    );
+
+    renderWithQuery(<TaskCsvPreview taskId="web-1" live={false} cleared />);
+
+    expect(
+      await screen.findByText("采集结果已清理，CSV 和明细文件已移除；运行摘要仍保留。"),
+    ).toBeVisible();
+  });
+
   it("uses the shared product preview dialog for the image column", async () => {
     vi.stubGlobal(
       "fetch",

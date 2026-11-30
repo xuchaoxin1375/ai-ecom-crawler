@@ -122,7 +122,15 @@ from ..runtime.batch import (
     target_entry_mode,
     target_key,
 )
-from ..runtime.cleanup import remove_task_files, scan_task_dir
+from ..runtime.cleanup import (
+    COMPONENT_ORDER,
+    COMPONENTS,
+    RUN_FILE_COMPONENTS,
+    level_components,
+    remove_task_components,
+    remove_task_files,
+    scan_task_components,
+)
 from ..runtime.identity import code_fingerprint, frontend_info, git_info
 from ..runtime.models import (
     TERMINAL_TASK_STATES,
@@ -358,10 +366,14 @@ class WorkbenchCleanupRequest(BaseModel):
     level: Literal[
         "details",
         "results",
+        "results_only",
+        "delete_runs",
         "remove_task",
         "delete_task",
         "delete_run",
     ] | None = None
+    components: list[str] | None = Field(default=None, max_length=80)
+    preset: str | None = Field(default=None, max_length=80)
     disposition: Literal["trash", "purge"] | None = None
     detach_batch: bool = False
     accept_delivery_impact: bool = False
@@ -369,6 +381,9 @@ class WorkbenchCleanupRequest(BaseModel):
     accept_feedback_impact: bool = False
     accept_unrecoverable: bool = False
     accept_trash: bool = False
+    accept_summary_loss: bool = False
+    accept_rule_loss: bool = False
+    accept_build_loss: bool = False
     confirm_name: str | None = Field(default=None, max_length=120)
     confirm_phrase: str | None = Field(default=None, max_length=40)
     task_ids: list[str] | None = Field(default=None, max_length=500)
@@ -1368,6 +1383,12 @@ def _trash_janitor(
 def _with_cleanup_stats(out_root: Path, preview: dict[str, Any]) -> dict[str, Any]:
     byte_categories: dict[str, int] = {}
     file_categories: dict[str, int] = {}
+    component_bytes: dict[str, int] = {
+        component: 0 for component in RUN_FILE_COMPONENTS
+    }
+    component_files: dict[str, int] = {
+        component: 0 for component in RUN_FILE_COMPONENTS
+    }
 
     def add_stats(stats: dict[str, Any], target: dict[str, Any] | None = None) -> None:
         if target is not None:
@@ -1377,11 +1398,30 @@ def _with_cleanup_stats(out_root: Path, preview: dict[str, Any]) -> dict[str, An
                 category: int(values["bytes"])
                 for category, values in stats["categories"].items()
             }
+            target["files_by_category"] = {
+                category: int(values["files"])
+                for category, values in stats["categories"].items()
+            }
+            target["bytes_by_component"] = {
+                component: int(values["bytes"])
+                for component, values in stats.get("components", {}).items()
+            }
+            target["files_by_component"] = {
+                component: int(values["files"])
+                for component, values in stats.get("components", {}).items()
+            }
         for category, values in stats["categories"].items():
             byte_categories[category] = byte_categories.get(category, 0) + int(
                 values["bytes"]
             )
             file_categories[category] = file_categories.get(category, 0) + int(
+                values["files"]
+            )
+        for component, values in stats.get("components", {}).items():
+            component_bytes[component] = component_bytes.get(component, 0) + int(
+                values["bytes"]
+            )
+            component_files[component] = component_files.get(component, 0) + int(
                 values["files"]
             )
 
@@ -1390,18 +1430,19 @@ def _with_cleanup_stats(out_root: Path, preview: dict[str, Any]) -> dict[str, An
     if "runs" in preview:
         for run in preview["runs"]:
             try:
-                stats = scan_task_dir(_task_output_dir(out_root, run["task_id"]))
+                stats = scan_task_components(_task_output_dir(out_root, run["task_id"]))
             except ValueError:
                 stats = {
                     "bytes": 0,
                     "files": 0,
                     "categories": {},
+                    "components": {},
                 }
             add_stats(stats, run)
             total_bytes += int(stats["bytes"])
             total_files += int(stats["files"])
     else:
-        stats = scan_task_dir(_task_output_dir(out_root, preview["task_id"]))
+        stats = scan_task_components(_task_output_dir(out_root, preview["task_id"]))
         add_stats(stats)
         total_bytes = int(stats["bytes"])
         total_files = int(stats["files"])
@@ -1409,6 +1450,8 @@ def _with_cleanup_stats(out_root: Path, preview: dict[str, Any]) -> dict[str, An
     preview["files"] = total_files
     preview["bytes_by_category"] = byte_categories
     preview["files_by_category"] = file_categories
+    preview["bytes_by_component"] = component_bytes
+    preview["files_by_component"] = component_files
     return preview
 
 
@@ -1423,15 +1466,15 @@ def _cleanup_level_requires(
     batch_links = preview.get("batch_links") or []
     feedback_count = int(preview.get("feedback_count") or 0)
     requires: list[str] = []
-    if can_continue and level in {"details", "results"}:
+    if can_continue and level in {"details", "results", "results_only"}:
         requires.append("accept_no_continue")
-    if level == "results":
+    if level in {"results", "results_only"}:
         if preview.get("current_delivery") or batch_links:
             requires.append("accept_delivery_impact")
         if feedback_count:
             requires.append("accept_feedback_impact")
         requires.append("accept_unrecoverable")
-    if level in {"delete_run", "delete_task"}:
+    if level in {"delete_run", "delete_task", "delete_runs"}:
         if batch_links:
             requires.append("detach_batch")
         if disposition == "trash":
@@ -1518,6 +1561,20 @@ def _cleanup_levels(
                 preview, "results", target_type=target_type
             ),
         },
+        {
+            "level": "results_only",
+            "available": result_bytes > 0 and not result_blockers,
+            "frees_bytes": result_bytes,
+            "frees_files": result_files,
+            "process_bytes": 0,
+            "process_files": 0,
+            "trash_bytes": 0,
+            "trash_files": 0,
+            "blockers": result_blockers,
+            "requires": _cleanup_level_requires(
+                preview, "results_only", target_type=target_type
+            ),
+        },
     ]
     if target_type == "run":
         levels.append(
@@ -1526,6 +1583,7 @@ def _cleanup_levels(
     else:
         levels.extend(
             [
+                delete_level("delete_runs", frees=total_bytes, files=total_files),
                 {
                     "level": "remove_task",
                     "available": not details_blockers,
@@ -1563,6 +1621,181 @@ def _cleanup_levels(
     return levels
 
 
+def _cleanup_audit_components(
+    preview: dict[str, Any], level: str
+) -> list[str]:
+    if level in {"details", "results", "results_only"}:
+        return list(level_components(level))
+    if level == "remove_task":
+        return ["task_config"]
+    components: list[str] = []
+    if level in {"delete_run", "delete_runs", "delete_task"}:
+        components.append("run_record")
+        components.extend(RUN_FILE_COMPONENTS)
+        if int(preview.get("feedback_count") or 0):
+            components.append("feedback")
+        if preview.get("batch_links"):
+            components.append("batch_links")
+    if level == "delete_task":
+        components.append("task_config")
+    return list(dict.fromkeys(components))
+
+
+def _cleanup_components(
+    preview: dict[str, Any], *, target_type: str
+) -> list[dict[str, Any]]:
+    """Build the component-level preview used by the cleanup dialog."""
+
+    bytes_by_component = preview.get("bytes_by_component") or {}
+    files_by_component = preview.get("files_by_component") or {}
+    cleared = preview.get("cleared_components") or {}
+    global_blockers = list(preview.get("blockers") or [])
+    details_blockers = list(preview.get("details_blockers") or global_blockers)
+    result_blockers = list(preview.get("result_blockers") or global_blockers)
+    delete_blockers = list(preview.get("delete_blockers") or global_blockers)
+    active_builds = list(preview.get("active_builds") or [])
+    feedback_count = int(preview.get("feedback_count") or 0)
+    batch_links = list(preview.get("batch_links") or [])
+    can_continue = bool(preview.get("can_continue"))
+    current_delivery = bool(preview.get("current_delivery"))
+    rule_cleanup = preview.get("rule_cleanup") or {}
+    build_workspaces = list(preview.get("build_workspaces") or [])
+
+    components: list[dict[str, Any]] = []
+    for component_id in COMPONENT_ORDER:
+        meta = COMPONENTS[component_id]
+        size = int(bytes_by_component.get(component_id) or 0)
+        files = int(files_by_component.get(component_id) or 0)
+        blockers: list[str] = []
+        requires: list[str] = []
+        requires_trash: list[str] = []
+        requires_purge: list[str] = []
+        available = False
+        forced_with: list[str] = []
+        scope = str(meta.get("scope") or "run")
+
+        if component_id.startswith("process."):
+            blockers = list(details_blockers)
+            available = size > 0 and not blockers
+            if can_continue and meta.get("blocks_continue"):
+                requires.append("accept_no_continue")
+        elif component_id.startswith("results."):
+            blockers = list(result_blockers)
+            available = size > 0 and not blockers
+            if can_continue and meta.get("blocks_continue"):
+                requires.append("accept_no_continue")
+            if current_delivery or batch_links:
+                requires.append("accept_delivery_impact")
+            if feedback_count:
+                requires.append("accept_feedback_impact")
+            requires.append("accept_unrecoverable")
+        elif component_id.startswith("summary."):
+            blockers = list(details_blockers)
+            available = size > 0 and not blockers
+            if component_id == "summary.current":
+                requires.append("accept_summary_loss")
+        elif component_id == "other":
+            blockers = list(details_blockers)
+            available = size > 0 and not blockers
+            requires.append("accept_unrecoverable")
+        elif component_id == "feedback":
+            blockers = list(global_blockers)
+            if active_builds:
+                blockers.append(
+                    "有进行中的构建引用关联验收反馈: "
+                    + ", ".join(str(item.get("build_id")) for item in active_builds)
+                )
+            available = feedback_count > 0 and not blockers
+            requires.append("accept_unrecoverable")
+        elif component_id == "batch_links":
+            blockers = list(global_blockers)
+            available = bool(batch_links) and not blockers
+            if current_delivery or batch_links:
+                requires.append("accept_delivery_impact")
+        elif component_id == "run_record":
+            blockers = list(delete_blockers)
+            available = not blockers
+            level = "delete_run" if target_type in {"run", "runs"} else "delete_task"
+            requires_trash = _cleanup_level_requires(
+                preview, level, target_type=target_type, disposition="trash"
+            )
+            requires_purge = _cleanup_level_requires(
+                preview, level, target_type=target_type, disposition="purge"
+            )
+            requires = list(requires_trash)
+            forced_with = list(RUN_FILE_COMPONENTS)
+        elif component_id == "task_config":
+            if target_type not in {"task", "group", "tasks"}:
+                blockers = ["仅任务或目录目标可用"]
+            else:
+                blockers = list(details_blockers)
+                available = not blockers
+                requires_trash = ["accept_trash"]
+                requires_purge = ["confirm_name"]
+                requires = list(requires_trash)
+        elif component_id == "rule_files":
+            if target_type not in {"task", "group"}:
+                blockers = ["仅任务或目录目标可用"]
+            elif not rule_cleanup:
+                blockers = ["规则文件清理只支持单任务目标"]
+            else:
+                blockers = list(rule_cleanup.get("blockers") or [])
+                available = bool(rule_cleanup.get("can_purge"))
+                size = int(rule_cleanup.get("bytes") or 0)
+                requires = ["accept_rule_loss"]
+        elif component_id == "build_workspace":
+            if target_type not in {"task", "group"}:
+                blockers = ["仅任务或目录目标可用"]
+            else:
+                active = [
+                    item for item in build_workspaces if item.get("active")
+                ]
+                finished = [
+                    item for item in build_workspaces if not item.get("active")
+                ]
+                if active:
+                    blockers = [
+                        "有进行中的构建，构建工作区暂不可清理: "
+                        + ", ".join(str(item["build_id"]) for item in active)
+                    ]
+                elif not finished:
+                    blockers = ["没有可清理的已结束构建工作区"]
+                else:
+                    size = sum(int(item.get("bytes") or 0) for item in finished)
+                    files = sum(int(item.get("files") or 0) for item in finished)
+                    available = target_type == "task"
+                    requires = ["accept_build_loss"]
+
+        if not blockers:
+            blockers = []
+        if not requires_trash:
+            requires_trash = list(requires)
+        if not requires_purge:
+            requires_purge = list(requires)
+        component = {
+            "id": component_id,
+            "label": meta.get("label") or component_id,
+            "parent": meta.get("parent") or "",
+            "scope": scope,
+            "available": available and not blockers,
+            "bytes": size,
+            "files": files,
+            "cleared_at": cleared.get(component_id),
+            "space_class": meta.get("space_class") or "unknown",
+            "space_hint": meta.get("space_hint") or "",
+            "blocks_continue": bool(meta.get("blocks_continue")),
+            "blockers": list(dict.fromkeys(blockers)),
+            "requires": list(dict.fromkeys(requires)),
+            "requires_trash": list(dict.fromkeys(requires_trash)),
+            "requires_purge": list(dict.fromkeys(requires_purge)),
+            "forced_with": forced_with,
+            "deletes": list(meta.get("deletes") or []),
+            "keeps": list(meta.get("keeps") or []),
+        }
+        components.append(component)
+    return components
+
+
 def _enrich_cleanup_preview(
     store: TaskStore,
     out_root: Path,
@@ -1586,6 +1819,7 @@ def _enrich_cleanup_preview(
         preview["cleanup"] = {
             "details_cleared_at": preview.get("details_cleared_at"),
             "results_cleared_at": preview.get("results_cleared_at"),
+            "cleared_components": preview.get("cleared_components") or {},
         }
     else:
         runs = preview.get("runs") or []
@@ -1608,6 +1842,9 @@ def _enrich_cleanup_preview(
             bool(run.get("current_delivery")) for run in runs
         )
     preview["levels"] = _cleanup_levels(preview, target_type=target_type)
+    preview["components"] = _cleanup_components(
+        preview, target_type=target_type
+    )
     return preview
 
 
@@ -1696,7 +1933,14 @@ def _batch_cleanup_preview(
                     }
                 )
 
-    level_order = ["details", "results", "remove_task", "delete_task", "delete_run"]
+    level_order = [
+        "details",
+        "results_only",
+        "results",
+        "remove_task",
+        "delete_task",
+        "delete_run",
+    ]
     levels_by: dict[str, dict[str, Any]] = {}
     for label, preview in entries:
         for option in preview.get("levels") or []:
@@ -1750,11 +1994,43 @@ def _batch_cleanup_preview(
 
     categories_bytes: dict[str, int] = {}
     categories_files: dict[str, int] = {}
-    for _, preview in entries:
+    components_by: dict[str, dict[str, Any]] = {}
+    for label, preview in entries:
         for key, value in (preview.get("bytes_by_category") or {}).items():
             categories_bytes[key] = categories_bytes.get(key, 0) + int(value)
         for key, value in (preview.get("files_by_category") or {}).items():
             categories_files[key] = categories_files.get(key, 0) + int(value)
+        for component in preview.get("components") or []:
+            component_id = str(component.get("id"))
+            entry = components_by.setdefault(
+                component_id,
+                {
+                    **component,
+                    "available": True,
+                    "bytes": 0,
+                    "files": 0,
+                    "blockers": [],
+                    "requires": [],
+                    "requires_trash": [],
+                    "requires_purge": [],
+                    "cleared_at": None,
+                },
+            )
+            entry["available"] = entry["available"] and bool(
+                component.get("available")
+            )
+            entry["bytes"] += int(component.get("bytes") or 0)
+            entry["files"] += int(component.get("files") or 0)
+            if component.get("cleared_at") and not entry.get("cleared_at"):
+                entry["cleared_at"] = component.get("cleared_at")
+            for blocker in component.get("blockers") or []:
+                entry["blockers"].append(f"{label}：{blocker}")
+            for field in ("requires", "requires_trash", "requires_purge"):
+                for requirement in component.get(field) or []:
+                    if requirement not in entry[field]:
+                        entry[field].append(requirement)
+    for entry in components_by.values():
+        entry["blockers"] = list(dict.fromkeys(entry["blockers"]))
     feedback_ids: list[str] = []
     batch_links: list[dict[str, Any]] = []
     seen_links: set[tuple[str, str, str]] = set()
@@ -1795,6 +2071,7 @@ def _batch_cleanup_preview(
         "files_by_category": categories_files,
         "blockers": list(dict.fromkeys(blockers)),
         "levels": levels,
+        "components": list(components_by.values()),
         "targets": [
             {"label": label, "blockers": preview.get("blockers") or []}
             for label, preview in entries
@@ -2454,6 +2731,7 @@ def _summary(
         "cleanup": {
             "details_cleared_at": task.details_cleared_at,
             "results_cleared_at": task.results_cleared_at,
+            "cleared_components": task.cleared_components,
         },
         "archived_at": task.archived_at,
         "created_at": task.created_at,
@@ -2695,12 +2973,19 @@ def _task_recovery_payload(task: Task, result: dict[str, Any]) -> dict[str, Any]
 def _workbench_run_can_continue(
     store: TaskStore, task: Task, result: dict[str, Any]
 ) -> dict[str, Any]:
+    blocking_components = [
+        component
+        for component in ("process.products", "process.progress")
+        if component in task.cleared_components
+    ]
     eligible = (
         task.state == "FINISHED"
         and task.stop_reason == "BUDGET_EXHAUSTED"
         and task.archived_at is None
         and not task.input.get("cloned_from")
         and task.details_cleared_at is None
+        and task.results_cleared_at is None
+        and not blocking_components
     )
     stop_detail = str(result.get("stop_detail") or "")
     discovery_limit = str(task.counters.get("discovery_limit") or "")
@@ -2713,6 +2998,10 @@ def _workbench_run_can_continue(
         # queries just to prove that a completed or active run cannot continue.
         if task.details_cleared_at is not None:
             hint = "过程数据已清理，不能续采；如需继续采集，请再次采集。"
+        elif task.results_cleared_at is not None:
+            hint = "采集结果已清理，不能续采；如需继续采集，请再次采集。"
+        elif blocking_components:
+            hint = "商品流或进度数据已清理，不能续采；如需继续采集，请再次采集。"
         elif cloned_snapshot:
             hint = "这是克隆的数据快照，不能续采；请从克隆任务定义启动新运行。"
         else:
@@ -9902,7 +10191,7 @@ def create_app(
     def _cleanup_files(
         task_ids: list[str], level: str
     ) -> dict[str, Any]:
-        file_level = "full" if level in {"delete_run", "delete_task"} else level
+        file_level = "full" if level in {"delete_run", "delete_task", "delete_runs"} else level
         total_bytes = 0
         total_files = 0
         residual_paths: list[str] = []
@@ -9931,6 +10220,164 @@ def create_app(
             "errors": errors,
             "status": "PARTIAL" if residual_paths else "DONE",
         }
+
+    def _cleanup_component_files(
+        task_ids: list[str], components: list[str]
+    ) -> dict[str, Any]:
+        file_components = [
+            component for component in components if component in RUN_FILE_COMPONENTS
+        ]
+        total_bytes = 0
+        total_files = 0
+        residual_paths: list[str] = []
+        errors: list[str] = []
+        if not file_components:
+            return {
+                "bytes": 0,
+                "files": 0,
+                "residual_paths": [],
+                "errors": [],
+                "status": "DONE",
+            }
+        for task_id in task_ids:
+            try:
+                path = _task_output_dir(root, task_id)
+            except ValueError as exc:
+                residual_paths.append(task_id)
+                errors.append(f"{task_id}: {exc}")
+                continue
+            result = remove_task_components(path, file_components)
+            total_bytes += int(result["bytes"])
+            total_files += int(result["files"])
+            residual_paths.extend(
+                f"{task_id}/{item}" if item != "." else task_id
+                for item in result["residual_paths"]
+            )
+            errors.extend(f"{task_id}: {item}" for item in result["errors"])
+        return {
+            "bytes": total_bytes,
+            "files": total_files,
+            "residual_paths": residual_paths,
+            "errors": errors,
+            "status": "PARTIAL" if residual_paths else "DONE",
+        }
+
+    def _cleanup_component_plan(
+        preview: dict[str, Any],
+        request: WorkbenchCleanupRequest,
+        *,
+        target_type: str,
+        disposition: str,
+    ) -> dict[str, Any]:
+        if request.level is not None:
+            raise _error(
+                "INVALID_CLEANUP_REQUEST",
+                "components 与 level 只能二选一",
+                400,
+            )
+        components = list(
+            dict.fromkeys(str(item) for item in (request.components or []))
+        )
+        if not components:
+            raise _error(
+                "INVALID_CLEANUP_COMPONENTS",
+                "至少选择一个清理组件",
+                400,
+            )
+        invalid = [item for item in components if item not in COMPONENTS]
+        if invalid:
+            raise _error(
+                "INVALID_CLEANUP_COMPONENTS",
+                "包含不支持的清理组件",
+                400,
+                {"components": invalid},
+            )
+        if "run_record" in components:
+            for component in RUN_FILE_COMPONENTS:
+                if component not in components:
+                    components.append(component)
+            if int(preview.get("feedback_count") or 0) and "feedback" not in components:
+                components.append("feedback")
+            if preview.get("batch_links") and "batch_links" not in components:
+                components.append("batch_links")
+
+        entries = {
+            str(component.get("id")): component
+            for component in preview.get("components") or []
+        }
+        forced = set(RUN_FILE_COMPONENTS) if "run_record" in components else set()
+        blockers: list[str] = []
+        for component_id in components:
+            entry = entries.get(component_id)
+            if entry is None:
+                raise _error(
+                    "INVALID_CLEANUP_COMPONENTS",
+                    "组件不适用于当前目标",
+                    400,
+                    {"component": component_id},
+                )
+            if not entry.get("available") and not (
+                component_id in forced and int(entry.get("bytes") or 0) == 0
+            ):
+                blockers.extend(
+                    entry.get("blockers") or [f"{component_id} 当前不可用"]
+                )
+        if blockers:
+            raise _error(
+                "CLEANUP_BLOCKED",
+                "当前清理项不可用",
+                409,
+                {"components": components, "blockers": list(dict.fromkeys(blockers))},
+            )
+
+        requirement_components = components
+        if "run_record" in components:
+            requirement_components = [
+                component
+                for component in components
+                if component
+                in {"run_record", "task_config", "feedback", "batch_links"}
+            ]
+        requires: set[str] = set()
+        for component_id in requirement_components:
+            entry = entries.get(component_id) or {}
+            if component_id in {"run_record", "task_config"}:
+                key = "requires_trash" if disposition == "trash" else "requires_purge"
+                values = entry.get(key) or entry.get("requires") or []
+            else:
+                values = entry.get("requires") or []
+            requires.update(values)
+        if target_type in {"runs", "tasks"} and "confirm_name" in requires:
+            requires.remove("confirm_name")
+            requires.add("confirm_phrase")
+
+        missing: list[str] = []
+        target_name = str(preview.get("name") or "").strip()
+        for requirement in sorted(requires):
+            if requirement == "confirm_name":
+                if not target_name or (request.confirm_name or "").strip() != target_name:
+                    missing.append(requirement)
+            elif requirement == "confirm_phrase":
+                if (request.confirm_phrase or "").strip() != "彻底删除":
+                    missing.append(requirement)
+            elif requirement == "accept_trash":
+                if not bool(request.accept_trash):
+                    missing.append(requirement)
+            elif not bool(getattr(request, requirement, False)):
+                missing.append(requirement)
+        if missing:
+            raise _error(
+                "CLEANUP_CONFIRMATION_REQUIRED",
+                "清理影响尚未确认",
+                409,
+                {
+                    "components": components,
+                    "disposition": disposition,
+                    "requires": missing,
+                    "target_name": target_name or None,
+                },
+            )
+        return {"components": components, "requires": sorted(requires)}
 
     def _cleanup_summary(
         preview: dict[str, Any], *, target_type: str
@@ -10000,6 +10447,7 @@ def create_app(
         target_id: str,
         level: str,
         disposition: str | None = None,
+        components: list[str] | None = None,
     ) -> dict[str, Any] | None:
         request_id = (request.request_id or "").strip()
         if not request_id:
@@ -10011,6 +10459,11 @@ def create_app(
             existing.get("target_type") != target_type
             or existing.get("target_id") != target_id
             or existing.get("level") != level
+            or (
+                components is not None
+                and sorted(existing.get("components") or [])
+                != sorted(components)
+            )
             or (disposition is not None and existing.get("disposition") != disposition)
         ):
             raise _error(
@@ -10204,7 +10657,7 @@ def create_app(
         residual_paths: list[str] = []
         errors: list[str] = []
         for task_id in preview.get("task_ids") or []:
-            if level in {"details", "results"}:
+            if level in {"details", "results", "results_only"}:
                 file_result = _cleanup_files([task_id], level)
                 bytes_total += int(file_result["bytes"])
                 files_total += int(file_result["files"])
@@ -10321,7 +10774,7 @@ def create_app(
                     {"node_id": node_id, "status": "FAILED", "error": str(exc)}
                 )
                 continue
-            if level in {"details", "results"}:
+            if level in {"details", "results", "results_only"}:
                 file_result = _cleanup_files(
                     list(node_preview.get("task_ids") or []), level
                 )
@@ -10454,22 +10907,143 @@ def create_app(
         except TaskNotFoundError as exc:
             raise _error("NOT_FOUND", str(exc), 404) from exc
 
+    def _cleanup_batch_components(
+        request: WorkbenchCleanupRequest,
+        *,
+        task_ids: list[str] | None = None,
+        node_ids: list[str] | None = None,
+    ) -> dict[str, Any]:
+        if request.disposition is not None:
+            raise _error(
+                "INVALID_CLEANUP_DISPOSITION",
+                "数据组件清理不支持回收站",
+                400,
+            )
+        preview = _batch_cleanup_preview(
+            store, root, task_ids=task_ids, node_ids=node_ids
+        )
+        target_type = str(preview.get("target_type") or "runs")
+        plan = _cleanup_component_plan(
+            preview, request, target_type=target_type, disposition="purge"
+        )
+        components = list(plan["components"])
+        if any(
+            component
+            in {"run_record", "task_config", "rule_files", "build_workspace"}
+            for component in components
+        ):
+            raise _error(
+                "INVALID_CLEANUP_COMPONENTS",
+                "记录删除和规则/构建请使用对应方式",
+                400,
+            )
+        resolved_task_ids = [
+            str(item) for item in preview.get("task_ids") or [] if item
+        ]
+        request_id = _cleanup_request_id(request)
+        existing = store.get_data_cleanup_by_request(request_id)
+        if existing is not None:
+            if (
+                existing.get("target_type") != target_type
+                or existing.get("level") != "custom"
+                or sorted(existing.get("components") or []) != sorted(components)
+                or sorted(existing.get("task_ids") or [])
+                != sorted(set(resolved_task_ids))
+            ):
+                raise _error(
+                    "CLEANUP_REQUEST_REUSED",
+                    "这个清理请求编号已被其他批量目标或方式使用",
+                    409,
+                )
+            if existing["status"] == "DONE":
+                return {"duplicate": True, "cleanup": existing}
+            raise _error(
+                "CLEANUP_IN_PROGRESS"
+                if existing["status"] == "RUNNING"
+                else "CLEANUP_REQUEST_REUSED",
+                "这次批量清理请求仍在执行或已部分完成，请使用新的请求编号",
+                409,
+            )
+        audit = store.start_data_cleanup(
+            request_id=request_id,
+            target_type=target_type,
+            target_id="batch",
+            level="custom",
+            components=components,
+            preset=request.preset,
+            task_ids=resolved_task_ids,
+            feedback_ids=list(preview.get("feedback_ids") or []),
+            summary={
+                "targets": preview.get("targets") or [],
+                "node_ids": list(preview.get("node_ids") or []),
+            },
+            disposition=None,
+        )
+        if audit["status"] != "RUNNING":
+            if audit["status"] == "DONE":
+                return {"duplicate": True, "cleanup": audit}
+            raise _error(
+                "CLEANUP_REQUEST_REUSED",
+                "这次清理请求已失败或部分完成，请使用新的请求编号重试",
+                409,
+                {"cleanup": audit},
+            )
+        file_result = _cleanup_component_files(resolved_task_ids, components)
+        if file_result["residual_paths"]:
+            _finish_cleanup(
+                request_id,
+                status="PARTIAL",
+                file_result=file_result,
+                error="; ".join(file_result["errors"]) or "partial cleanup",
+            )
+            raise _error(
+                "CLEANUP_FILES",
+                "部分文件未能删除",
+                409,
+                {
+                    "residual_paths": file_result["residual_paths"],
+                    "cleanup": store.get_data_cleanup_by_request(request_id),
+                },
+            )
+        store.mark_task_components(resolved_task_ids, components=components)
+        audit = _finish_cleanup(
+            request_id, status="DONE", file_result=file_result
+        )
+        return {
+            "cleaned": True,
+            "level": "custom",
+            "components": components,
+            "task_ids": resolved_task_ids,
+            "bytes": file_result["bytes"],
+            "files": file_result["files"],
+            "cleanup": audit,
+        }
+
     @app.post("/api/tasks/batch/cleanup")
     def batch_task_cleanup(
         payload: WorkbenchCleanupRequest,
     ) -> dict[str, Any]:
         request = payload
+        if request.components is not None:
+            component_task_ids = [
+                str(item) for item in request.task_ids or [] if item
+            ]
+            if not component_task_ids:
+                raise _error("INVALID_CLEANUP_TARGET", "task_ids 不能为空", 400)
+            return _cleanup_batch_components(
+                request, task_ids=component_task_ids
+            )
         level = request.level
-        if level not in {"details", "results", "delete_run"}:
+        if level not in {"details", "results", "results_only", "delete_run"}:
             raise _error(
                 "INVALID_CLEANUP_LEVEL",
-                "运行批量清理需要选择 details、results 或 delete_run",
+                "运行批量清理需要选择 details、results、results_only 或 delete_run",
                 400,
             )
         disposition = request.disposition if level == "delete_run" else None
         if level == "delete_run" and disposition is None:
             disposition = "trash"
-        if level in {"details", "results"} and request.disposition is not None:
+        if level in {"details", "results", "results_only"} and request.disposition is not None:
             raise _error(
                 "INVALID_CLEANUP_DISPOSITION",
                 "清理过程数据和采集结果不支持回收站",
@@ -10511,6 +11085,8 @@ def create_app(
             target_type="runs",
             target_id="batch",
             level=level,
+            components=_cleanup_audit_components(preview, level),
+            preset=request.preset,
             task_ids=task_ids,
             feedback_ids=list(preview.get("feedback_ids") or []),
             summary={
@@ -10563,17 +11139,26 @@ def create_app(
         payload: WorkbenchCleanupRequest,
     ) -> dict[str, Any]:
         request = payload
+        if request.components is not None:
+            component_node_ids = [
+                str(item) for item in request.node_ids or [] if item
+            ]
+            if not component_node_ids:
+                raise _error("INVALID_CLEANUP_TARGET", "node_ids 不能为空", 400)
+            return _cleanup_batch_components(
+                request, node_ids=component_node_ids
+            )
         level = request.level
-        if level not in {"details", "results", "remove_task", "delete_task"}:
+        if level not in {"details", "results", "results_only", "remove_task", "delete_task"}:
             raise _error(
                 "INVALID_CLEANUP_LEVEL",
-                "任务批量清理需要选择 details、results、remove_task 或 delete_task",
+                "任务批量清理需要选择 details、results、results_only、remove_task 或 delete_task",
                 400,
             )
         disposition = request.disposition if level in {"remove_task", "delete_task"} else None
         if level in {"remove_task", "delete_task"} and disposition is None:
             disposition = "trash"
-        if level in {"details", "results"} and request.disposition is not None:
+        if level in {"details", "results", "results_only"} and request.disposition is not None:
             raise _error(
                 "INVALID_CLEANUP_DISPOSITION",
                 "清理过程数据和采集结果不支持回收站",
@@ -10618,6 +11203,8 @@ def create_app(
             target_type="tasks",
             target_id="batch",
             level=level,
+            components=_cleanup_audit_components(preview, level),
+            preset=request.preset,
             task_ids=list(preview.get("task_ids") or []),
             feedback_ids=list(preview.get("feedback_ids") or []),
             summary={
@@ -10656,23 +11243,296 @@ def create_app(
     def get_workbench_node_cleanup_preview(node_id: str) -> dict[str, Any]:
         preview, target_type = _workbench_cleanup_target(node_id)
         preview = _with_cleanup_stats(root, preview)
+        preview = _attach_task_rule_build_preview(
+            preview, target_type=target_type, node_id=node_id
+        )
         return _enrich_cleanup_preview(
             store, root, preview, target_type=target_type
         )
+
+    def _attach_task_rule_build_preview(
+        preview: dict[str, Any], *, target_type: str, node_id: str
+    ) -> dict[str, Any]:
+        if target_type != "task":
+            return preview
+        definition = store.get_workbench_task_def(node_id)
+        if definition is None:
+            return preview
+        try:
+            preview["rule_cleanup"] = _rule_cleanup_preview(
+                store, rules, definition.rule_id, definition.rule_version
+            )
+        except KeyError:
+            preview["rule_cleanup"] = None
+        workspaces: list[dict[str, Any]] = []
+        for build in store.list_builds(site_key=definition.site_key, limit=None):
+            path = root / "builds" / build.build_id
+            total_bytes = 0
+            total_files = 0
+            if path.is_dir():
+                for directory, _, filenames in os.walk(path):
+                    for filename in filenames:
+                        try:
+                            total_bytes += (Path(directory) / filename).stat().st_size
+                            total_files += 1
+                        except OSError:
+                            continue
+            workspaces.append(
+                {
+                    "build_id": build.build_id,
+                    "state": build.state,
+                    "bytes": total_bytes,
+                    "files": total_files,
+                    "active": build.state in ACTIVE_BUILD_STATES,
+                }
+            )
+        preview["build_workspaces"] = workspaces
+        return preview
+
+    def _cleanup_task_rule_files(
+        node_id: str, request: WorkbenchCleanupRequest
+    ) -> dict[str, Any]:
+        definition = store.get_workbench_task_def(node_id)
+        if definition is None:
+            raise _error(
+                "CLEANUP_TARGET_UNSUPPORTED",
+                "规则文件清理只支持单任务目标",
+                400,
+            )
+        rule_request = RuleCleanupRequest(
+            request_id=request.request_id or f"rule-cleanup-{node_id}",
+            disposition="purge",
+        )
+        result = purge_rule_version(
+            definition.rule_id, definition.rule_version, rule_request
+        )
+        payload = result.model_dump() if hasattr(result, "model_dump") else dict(result)
+        return {
+            "cleaned": True,
+            "level": "custom",
+            "components": ["rule_files"],
+            "bytes": int(payload.get("bytes") or 0),
+            "files": 1 if payload.get("file_removed") else 0,
+            "cleanup": payload,
+        }
+
+    def _cleanup_task_build_workspaces(
+        node_id: str, request: WorkbenchCleanupRequest, preview: dict[str, Any]
+    ) -> dict[str, Any]:
+        workspaces = list(preview.get("build_workspaces") or [])
+        active = [item for item in workspaces if item.get("active")]
+        finished = [item for item in workspaces if not item.get("active")]
+        if active:
+            raise _error(
+                "CLEANUP_BLOCKED",
+                "有进行中的构建，构建工作区暂不可清理",
+                409,
+                {"builds": [item["build_id"] for item in active]},
+            )
+        if not finished:
+            raise _error(
+                "CLEANUP_BLOCKED",
+                "没有可清理的已结束构建工作区",
+                409,
+            )
+        duplicate = _cleanup_duplicate(
+            request,
+            target_type="task",
+            target_id=node_id,
+            level="build_workspace",
+            disposition=None,
+            components=["build_workspace"],
+        )
+        if duplicate is not None:
+            return duplicate
+        request_id = _cleanup_request_id(request)
+        audit = store.start_data_cleanup(
+            request_id=request_id,
+            target_type="task",
+            target_id=node_id,
+            level="build_workspace",
+            components=["build_workspace"],
+            preset=request.preset,
+            task_ids=[],
+            feedback_ids=[],
+            summary={"builds": [item["build_id"] for item in finished]},
+            disposition=None,
+        )
+        if audit["status"] != "RUNNING":
+            if audit["status"] == "DONE":
+                return {"duplicate": True, "cleanup": audit}
+            raise _error(
+                "CLEANUP_REQUEST_REUSED",
+                "这次清理请求已失败或部分完成，请使用新的请求编号重试",
+                409,
+                {"cleanup": audit},
+            )
+        total_bytes = 0
+        total_files = 0
+        residual_paths: list[str] = []
+        for item in finished:
+            path = root / "builds" / str(item["build_id"])
+            if not path.is_dir():
+                continue
+            for directory, _, filenames in os.walk(path):
+                for filename in filenames:
+                    try:
+                        total_bytes += (Path(directory) / filename).stat().st_size
+                        total_files += 1
+                    except OSError:
+                        continue
+            try:
+                shutil.rmtree(path)
+            except OSError as exc:
+                residual_paths.append(f"{item['build_id']}: {exc}")
+        file_result = {
+            "bytes": total_bytes,
+            "files": total_files,
+            "residual_paths": residual_paths,
+            "errors": residual_paths,
+            "status": "PARTIAL" if residual_paths else "DONE",
+        }
+        audit = _finish_cleanup(
+            request_id,
+            status=file_result["status"],
+            file_result=file_result,
+            error="; ".join(residual_paths) or None,
+        )
+        return {
+            "cleaned": True,
+            "level": "custom",
+            "components": ["build_workspace"],
+            "bytes": total_bytes,
+            "files": total_files,
+            "residual_paths": residual_paths,
+            "cleanup": audit,
+        }
+
+    def _cleanup_node_components(
+        node_id: str, request: WorkbenchCleanupRequest
+    ) -> dict[str, Any]:
+        if request.disposition is not None:
+            raise _error(
+                "INVALID_CLEANUP_DISPOSITION",
+                "数据组件清理不支持回收站",
+                400,
+            )
+        preview, target_type = _workbench_cleanup_target(node_id)
+        preview = _with_cleanup_stats(root, preview)
+        preview = _attach_task_rule_build_preview(
+            preview, target_type=target_type, node_id=node_id
+        )
+        preview = _enrich_cleanup_preview(
+            store, root, preview, target_type=target_type
+        )
+        plan = _cleanup_component_plan(
+            preview, request, target_type=target_type, disposition="purge"
+        )
+        components = list(plan["components"])
+        if "rule_files" in components or "build_workspace" in components:
+            if len(components) == 1:
+                if components[0] == "rule_files":
+                    return _cleanup_task_rule_files(node_id, request)
+                return _cleanup_task_build_workspaces(node_id, request, preview)
+            raise _error(
+                "INVALID_CLEANUP_COMPONENTS",
+                "规则文件和构建工作区请单独清理",
+                400,
+            )
+        if any(
+            component in {"run_record", "task_config"}
+            for component in components
+        ):
+            raise _error(
+                "INVALID_CLEANUP_COMPONENTS",
+                "记录删除请使用对应方式",
+                400,
+            )
+        duplicate = _cleanup_duplicate(
+            request,
+            target_type=target_type,
+            target_id=node_id,
+            level="custom",
+            disposition=None,
+            components=components,
+        )
+        if duplicate is not None:
+            return duplicate
+        request_id = _cleanup_request_id(request)
+        audit = store.start_data_cleanup(
+            request_id=request_id,
+            target_type=target_type,
+            target_id=node_id,
+            level="custom",
+            components=components,
+            preset=request.preset,
+            task_ids=list(preview.get("task_ids") or []),
+            feedback_ids=list(preview.get("feedback_ids") or []),
+            summary=_cleanup_summary(preview, target_type=target_type),
+            disposition=None,
+        )
+        if audit["status"] != "RUNNING":
+            if audit["status"] == "DONE":
+                return {"duplicate": True, "cleanup": audit}
+            raise _error(
+                "CLEANUP_REQUEST_REUSED",
+                "这次清理请求已失败或部分完成，请使用新的请求编号重试",
+                409,
+                {"cleanup": audit},
+            )
+        task_ids = list(preview.get("task_ids") or [])
+        file_result = _cleanup_component_files(task_ids, components)
+        if file_result["residual_paths"]:
+            _finish_cleanup(
+                request_id,
+                status="PARTIAL",
+                file_result=file_result,
+                error="; ".join(file_result["errors"]) or "partial cleanup",
+            )
+            raise _error(
+                "CLEANUP_FILES",
+                "部分文件未能删除",
+                409,
+                {
+                    "residual_paths": file_result["residual_paths"],
+                    "cleanup": store.get_data_cleanup_by_request(request_id),
+                },
+            )
+        store.mark_task_components(task_ids, components=components)
+        audit = _finish_cleanup(
+            request_id, status="DONE", file_result=file_result
+        )
+        return {
+            "cleaned": True,
+            "level": "custom",
+            "components": components,
+            "bytes": file_result["bytes"],
+            "files": file_result["files"],
+            "cleanup": audit,
+        }
 
     @app.post("/api/workbench/nodes/{node_id}/cleanup")
     def cleanup_workbench_node(
         node_id: str, payload: WorkbenchCleanupRequest | None = None
     ) -> dict[str, Any]:
         request = payload or WorkbenchCleanupRequest()
+        if request.components is not None:
+            return _cleanup_node_components(node_id, request)
         level = request.level
-        if level not in {"details", "results", "remove_task", "delete_task"}:
+        if level not in {
+            "details",
+            "results",
+            "results_only",
+            "delete_runs",
+            "remove_task",
+            "delete_task",
+        }:
             raise _error(
                 "INVALID_CLEANUP_LEVEL",
-                "任务或目录清理需要选择 details、results、remove_task 或 delete_task",
+                "任务或目录清理需要选择 details、results、results_only、delete_runs、remove_task 或 delete_task",
                 400,
             )
-        if level in {"details", "results"} and request.disposition is not None:
+        if level in {"details", "results", "results_only"} and request.disposition is not None:
             raise _error(
                 "INVALID_CLEANUP_DISPOSITION",
                 "清理过程数据和采集结果不支持回收站",
@@ -10686,10 +11546,10 @@ def create_app(
         target_type = "group" if node.node_type == "group" else "task"
         disposition = (
             request.disposition
-            if level in {"remove_task", "delete_task"}
+            if level in {"remove_task", "delete_task", "delete_runs"}
             else None
         )
-        if level in {"remove_task", "delete_task"} and disposition is None:
+        if level in {"remove_task", "delete_task", "delete_runs"} and disposition is None:
             disposition = "purge"
         duplicate = _cleanup_duplicate(
             request,
@@ -10714,6 +11574,8 @@ def create_app(
             target_type=target_type,
             target_id=node_id,
             level=level,
+            components=_cleanup_audit_components(preview, level),
+            preset=request.preset,
             task_ids=list(preview.get("task_ids") or []),
             feedback_ids=list(preview.get("feedback_ids") or []),
             summary=_cleanup_summary(preview, target_type=target_type),
@@ -10745,7 +11607,7 @@ def create_app(
         }
         trash_records: list[dict[str, Any]] = []
         try:
-            if level in {"details", "results"}:
+            if level in {"details", "results", "results_only"}:
                 file_result = _cleanup_files(
                     list(preview.get("task_ids") or []), level
                 )
@@ -10776,6 +11638,108 @@ def create_app(
                     "level": level,
                     "bytes": file_result["bytes"],
                     "files": file_result["files"],
+                    "cleanup": audit,
+                }
+            if level == "delete_runs":
+                task_ids = list(preview.get("task_ids") or [])
+                trash_ids: list[str] = []
+                trash_bytes = 0
+                results: list[dict[str, Any]] = []
+                for task_id in task_ids:
+                    if disposition == "trash":
+                        run_preview = _with_cleanup_stats(
+                            root, store.cleanup_run_preview(task_id)
+                        )
+                        run_preview = _enrich_cleanup_preview(
+                            store, root, run_preview, target_type="run"
+                        )
+                        record = _trash_run_record(
+                            task_id,
+                            run_preview,
+                            f"{request_id}:{task_id}",
+                            detach_batch=request.detach_batch,
+                        )
+                        files = record["files"]
+                        trash_ids.append(record["trash_id"])
+                        trash_bytes += int(files["bytes"])
+                        file_result["bytes"] += int(files["process_bytes"])
+                        file_result["files"] += int(files["process_files"])
+                        file_result["residual_paths"].extend(files["residual_paths"])
+                        file_result["errors"].extend(files["errors"])
+                        results.append(
+                            {
+                                "task_id": task_id,
+                                "status": (
+                                    "PARTIAL"
+                                    if files["residual_paths"]
+                                    else "DONE"
+                                ),
+                                "trash_id": record["trash_id"],
+                            }
+                        )
+                        continue
+                    run_files = _cleanup_files([task_id], "delete_run")
+                    file_result["bytes"] += int(run_files["bytes"])
+                    file_result["files"] += int(run_files["files"])
+                    file_result["residual_paths"].extend(run_files["residual_paths"])
+                    file_result["errors"].extend(run_files["errors"])
+                    if run_files["residual_paths"]:
+                        results.append(
+                            {
+                                "task_id": task_id,
+                                "status": "PARTIAL",
+                                "residual_paths": run_files["residual_paths"],
+                            }
+                        )
+                        continue
+                    try:
+                        store.purge_run(
+                            task_id,
+                            purge_feedback=request.purge_feedback,
+                            detach_batch=request.detach_batch,
+                        )
+                    except (
+                        CleanupError,
+                        TrashError,
+                        TaskNotFoundError,
+                        KeyError,
+                        ValueError,
+                        OSError,
+                    ) as exc:
+                        file_result["errors"].append(f"{task_id}: {exc}")
+                        results.append(
+                            {
+                                "task_id": task_id,
+                                "status": "FAILED",
+                                "error": str(exc),
+                            }
+                        )
+                        continue
+                    results.append({"task_id": task_id, "status": "DONE"})
+                file_result["status"] = (
+                    "PARTIAL"
+                    if file_result["residual_paths"]
+                    or any(item["status"] != "DONE" for item in results)
+                    else "DONE"
+                )
+                audit = _finish_cleanup(
+                    request_id,
+                    status=file_result["status"],
+                    file_result=file_result,
+                    error="; ".join(file_result["errors"]) or None,
+                    trash_ids=trash_ids if disposition == "trash" else None,
+                )
+                return {
+                    "deleted": True,
+                    "disposition": disposition,
+                    "level": level,
+                    "task_ids": task_ids,
+                    "trash_ids": trash_ids,
+                    "trash_bytes": trash_bytes,
+                    "results": results,
+                    "bytes": file_result["bytes"],
+                    "files": file_result["files"],
+                    "residual_paths": file_result["residual_paths"],
                     "cleanup": audit,
                 }
             purge_runs = level == "delete_task"
@@ -10980,19 +11944,112 @@ def create_app(
         preview = _with_cleanup_stats(root, preview)
         return _enrich_cleanup_preview(store, root, preview, target_type="run")
 
+    def _cleanup_run_components(
+        task_id: str, request: WorkbenchCleanupRequest
+    ) -> dict[str, Any]:
+        if request.disposition is not None:
+            raise _error(
+                "INVALID_CLEANUP_DISPOSITION",
+                "数据组件清理不支持回收站",
+                400,
+            )
+        require_task(task_id)
+        preview = store.cleanup_run_preview(task_id)
+        preview = _with_cleanup_stats(root, preview)
+        preview = _enrich_cleanup_preview(
+            store, root, preview, target_type="run"
+        )
+        plan = _cleanup_component_plan(
+            preview, request, target_type="run", disposition="purge"
+        )
+        components = list(plan["components"])
+        if any(
+            component
+            in {"run_record", "task_config", "rule_files", "build_workspace"}
+            for component in components
+        ):
+            raise _error(
+                "INVALID_CLEANUP_COMPONENTS",
+                "记录删除和规则/构建请使用对应方式",
+                400,
+            )
+        duplicate = _cleanup_duplicate(
+            request,
+            target_type="run",
+            target_id=task_id,
+            level="custom",
+            disposition=None,
+            components=components,
+        )
+        if duplicate is not None:
+            return duplicate
+        request_id = _cleanup_request_id(request)
+        audit = store.start_data_cleanup(
+            request_id=request_id,
+            target_type="run",
+            target_id=task_id,
+            level="custom",
+            components=components,
+            preset=request.preset,
+            task_ids=[task_id],
+            feedback_ids=list(preview.get("feedback_ids") or []),
+            summary=_cleanup_summary(preview, target_type="run"),
+            disposition=None,
+        )
+        if audit["status"] != "RUNNING":
+            if audit["status"] == "DONE":
+                return {"duplicate": True, "cleanup": audit}
+            raise _error(
+                "CLEANUP_REQUEST_REUSED",
+                "这次清理请求已失败或部分完成，请使用新的请求编号重试",
+                409,
+                {"cleanup": audit},
+            )
+        file_result = _cleanup_component_files([task_id], components)
+        if file_result["residual_paths"]:
+            _finish_cleanup(
+                request_id,
+                status="PARTIAL",
+                file_result=file_result,
+                error="; ".join(file_result["errors"]) or "partial cleanup",
+            )
+            raise _error(
+                "CLEANUP_FILES",
+                "部分文件未能删除",
+                409,
+                {
+                    "residual_paths": file_result["residual_paths"],
+                    "cleanup": store.get_data_cleanup_by_request(request_id),
+                },
+            )
+        store.mark_task_components([task_id], components=components)
+        audit = _finish_cleanup(
+            request_id, status="DONE", file_result=file_result
+        )
+        return {
+            "cleaned": True,
+            "level": "custom",
+            "components": components,
+            "bytes": file_result["bytes"],
+            "files": file_result["files"],
+            "cleanup": audit,
+        }
+
     @app.post("/api/tasks/{task_id}/cleanup")
     def cleanup_task_run(
         task_id: str, payload: WorkbenchCleanupRequest | None = None
     ) -> dict[str, Any]:
         request = payload or WorkbenchCleanupRequest()
+        if request.components is not None:
+            return _cleanup_run_components(task_id, request)
         level = request.level
-        if level not in {"details", "results", "delete_run"}:
+        if level not in {"details", "results", "results_only", "delete_run"}:
             raise _error(
                 "INVALID_CLEANUP_LEVEL",
-                "运行清理需要选择 details、results 或 delete_run",
+                "运行清理需要选择 details、results、results_only 或 delete_run",
                 400,
             )
-        if level in {"details", "results"} and request.disposition is not None:
+        if level in {"details", "results", "results_only"} and request.disposition is not None:
             raise _error(
                 "INVALID_CLEANUP_DISPOSITION",
                 "清理过程数据和采集结果不支持回收站",
@@ -11026,6 +12083,8 @@ def create_app(
             target_type="run",
             target_id=task_id,
             level=level,
+            components=_cleanup_audit_components(preview, level),
+            preset=request.preset,
             task_ids=[task_id],
             feedback_ids=list(preview.get("feedback_ids") or []),
             summary=_cleanup_summary(preview, target_type="run"),
@@ -11056,7 +12115,7 @@ def create_app(
             "status": "DONE",
         }
         try:
-            if level in {"details", "results"}:
+            if level in {"details", "results", "results_only"}:
                 file_result = _cleanup_files([task_id], level)
                 if file_result["residual_paths"]:
                     _finish_cleanup(

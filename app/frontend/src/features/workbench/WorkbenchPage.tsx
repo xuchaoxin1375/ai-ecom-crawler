@@ -94,6 +94,7 @@ import {
   taskStatusTone,
 } from "../../lib/format";
 import { cn } from "../../lib/cn";
+import { taskResultsUnavailable } from "../tasks/taskResults";
 import {
   useDelayedFlag,
   useManualRefresh,
@@ -593,11 +594,14 @@ export function WorkbenchPage() {
     removed: 0,
   };
   const unassignedTotal = recentQuery.data?.unassigned_total ?? 0;
-  const validCount = recentItems.reduce(
+  const availableRecentItems = recentItems.filter(
+    (item) => !taskResultsUnavailable(item),
+  );
+  const validCount = availableRecentItems.reduce(
     (sum, item) => sum + Number(item.counts?.valid_products || 0),
     0,
   );
-  const failedCount = recentItems.reduce(
+  const failedCount = availableRecentItems.reduce(
     (sum, item) => sum + Number(item.counts?.failed_products || 0),
     0,
   );
@@ -2601,11 +2605,25 @@ export function WorkbenchPage() {
     hideable: true,
     sortable: true,
     sortValue: (item) => Number(item.counts?.valid_products || 0),
-    cell: (item) => (
-      <span className="text-sm font-medium tabular text-ink">
-        {formatNumber(Number(item.counts?.valid_products || 0))}
-      </span>
-    ),
+    cell: (item) => {
+      const valid = Number(item.counts?.valid_products || 0);
+      const failed = Number(item.counts?.failed_products || 0);
+      if (taskResultsUnavailable(item)) {
+        return (
+          <span
+            className="text-sm text-ink-3"
+            title={`清理前：有效 ${formatNumber(valid)}，失败 ${formatNumber(failed)}`}
+          >
+            已清理
+          </span>
+        );
+      }
+      return (
+        <span className="text-sm font-medium tabular text-ink">
+          {formatNumber(valid)}
+        </span>
+      );
+    },
   };
   const fieldFailedColumn: DataTableColumn<WorkbenchRecentItem> = {
     key: "failed",
@@ -2619,6 +2637,9 @@ export function WorkbenchPage() {
     sortable: true,
     sortValue: (item) => Number(item.counts?.failed_products || 0),
     cell: (item) => {
+      if (taskResultsUnavailable(item)) {
+        return <span className="text-sm text-ink-3">—</span>;
+      }
       const failed = Number(item.counts?.failed_products || 0);
       return (
         <span
@@ -3536,6 +3557,15 @@ export function WorkbenchPage() {
                     <Download size={12} aria-hidden="true" />
                     <span className="hidden lg:inline">导出本次运行</span>
                   </Button>
+                  <Link
+                    to="/settings/trash"
+                    className="inline-flex h-7 items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-[11px] font-medium text-ink transition-colors hover:bg-surface-muted"
+                    aria-label="打开回收站"
+                    title="打开回收站，还原删除的运行、任务或规则版本"
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
+                    <span className="hidden lg:inline">回收站</span>
+                  </Link>
                 </div>
               </div>
 

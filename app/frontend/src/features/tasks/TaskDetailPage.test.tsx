@@ -1048,6 +1048,10 @@ describe("task detail recovery", () => {
     };
     const { unmount } = openTaskPage(partial);
     try {
+      expect(await screen.findByRole("tab", { name: /^结果\s*14$/ })).toBeVisible();
+      expect(
+        screen.queryByRole("tab", { name: /^结果\s*20$/ }),
+      ).not.toBeInTheDocument();
       expect(await screen.findByRole("link", { name: "查看失败项" })).toBeVisible();
       expect(screen.getAllByRole("link", { name: "查看失败项" })).toHaveLength(1);
       expect(
@@ -1084,10 +1088,23 @@ describe("task detail recovery", () => {
       cleanup: {
         details_cleared_at: "2026-11-29T10:00:00Z",
         results_cleared_at: "2026-11-29T10:00:00Z",
+        cleared_components: {
+          "process.products": "2026-11-29T10:00:00Z",
+          "results.csv": "2026-11-29T10:00:00Z",
+        },
       },
     });
     try {
-      expect(await screen.findByText(/采集结果已清理/)).toBeVisible();
+      expect(await screen.findByText(/上方统计为清理前结果/)).toBeVisible();
+      expect(screen.getByText("（历史）")).toBeVisible();
+      const resultTab = screen.getByRole("tab", { name: /^结果/ });
+      expect(resultTab).toHaveTextContent("已清理");
+      expect(resultTab).not.toHaveTextContent("20");
+      expect(
+        await screen.findByText(
+          "采集结果已清理，CSV 和明细文件已移除；运行摘要仍保留。",
+        ),
+      ).toBeVisible();
       fireEvent.click(screen.getByText(/其他提示/));
       expect(await screen.findByText(/过程数据已清理/)).toBeVisible();
       expect(screen.getByRole("button", { name: "下载运行摘要" })).toBeVisible();

@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
   WorkbenchBatchCleanupPreview,
+  WorkbenchCleanupComponent,
   WorkbenchCleanupLevelOption,
   WorkbenchDefinitionCleanupPreview,
   WorkbenchGroupCleanupPreview,
@@ -29,6 +30,176 @@ function level(
     requires: [],
     ...overrides,
   };
+}
+
+function component(
+  overrides: Partial<WorkbenchCleanupComponent> & {
+    id: string;
+    label: string;
+    parent: string;
+  },
+): WorkbenchCleanupComponent {
+  return {
+    scope: "run",
+    available: true,
+    bytes: 0,
+    files: 0,
+    space_class: "small",
+    space_hint: "",
+    blocks_continue: false,
+    blockers: [],
+    requires: [],
+    requires_trash: [],
+    requires_purge: [],
+    forced_with: [],
+    deletes: [],
+    keeps: [],
+    ...overrides,
+  };
+}
+
+function componentsFor(
+  options: {
+    taskBlocked?: boolean;
+    runPurge?: string[];
+    taskPurge?: string[];
+    feedback?: number;
+    links?: boolean;
+  } = {},
+): WorkbenchCleanupComponent[] {
+  const taskBlocked = options.taskBlocked ?? false;
+  return [
+    component({
+      id: "process.logs",
+      label: "日志与事件",
+      parent: "process",
+      bytes: 512,
+      files: 1,
+    }),
+    component({
+      id: "process.products",
+      label: "商品流与工作项",
+      parent: "process",
+      available: false,
+    }),
+    component({
+      id: "process.requests",
+      label: "请求记录",
+      parent: "process",
+      available: false,
+    }),
+    component({
+      id: "process.progress",
+      label: "进度与适配器上下文",
+      parent: "process",
+      available: false,
+    }),
+    component({
+      id: "process.cache",
+      label: "浏览器缓存",
+      parent: "process",
+      bytes: 512,
+      files: 1,
+      space_class: "large",
+    }),
+    component({
+      id: "results.csv",
+      label: "商品 CSV",
+      parent: "results",
+      bytes: 512,
+      files: 1,
+      space_class: "deliverable",
+      requires: ["accept_unrecoverable"],
+    }),
+    component({
+      id: "results.records",
+      label: "明细与 URL",
+      parent: "results",
+      available: false,
+    }),
+    component({
+      id: "results.export",
+      label: "导出文件",
+      parent: "results",
+      available: false,
+    }),
+    component({
+      id: "results.diagnostics",
+      label: "诊断文件",
+      parent: "results",
+      available: false,
+    }),
+    component({
+      id: "summary.current",
+      label: "当前运行摘要",
+      parent: "summary",
+      available: false,
+    }),
+    component({
+      id: "summary.previous",
+      label: "上一次运行摘要",
+      parent: "summary",
+      available: false,
+    }),
+    component({
+      id: "summary.run",
+      label: "运行摘要副本",
+      parent: "summary",
+      available: false,
+    }),
+    component({ id: "other", label: "其他文件", parent: "other", available: false }),
+    component({
+      id: "feedback",
+      label: "验收反馈",
+      parent: "links",
+      available: (options.feedback ?? 0) > 0 && !taskBlocked,
+      requires: ["accept_unrecoverable"],
+    }),
+    component({
+      id: "batch_links",
+      label: "分组关联",
+      parent: "links",
+      available: Boolean(options.links) && !taskBlocked,
+      requires: ["accept_delivery_impact"],
+    }),
+    component({
+      id: "run_record",
+      label: "运行记录",
+      parent: "records",
+      bytes: 1024,
+      files: 2,
+      space_class: "total",
+      available: !taskBlocked,
+      requires_trash: ["accept_trash"],
+      requires_purge: options.runPurge ?? ["accept_unrecoverable"],
+    }),
+    component({
+      id: "task_config",
+      label: "任务配置和树节点",
+      parent: "records",
+      scope: "task",
+      space_class: "none",
+      available: !taskBlocked,
+      requires_trash: ["accept_trash"],
+      requires_purge: options.taskPurge ?? ["confirm_name"],
+    }),
+    component({
+      id: "rule_files",
+      label: "规则文件",
+      parent: "rule",
+      scope: "shared",
+      available: false,
+      blockers: ["规则文件清理尚未接入"],
+    }),
+    component({
+      id: "build_workspace",
+      label: "构建工作区",
+      parent: "build",
+      scope: "build",
+      available: false,
+      blockers: ["构建工作区清理尚未接入"],
+    }),
+  ];
 }
 
 function nodePreview(
@@ -71,6 +242,7 @@ function nodePreview(
     bytes: 1024,
     files: 2,
     target_type: "task",
+    components: componentsFor({ taskPurge: ["confirm_name", "accept_unrecoverable"] }),
     bytes_by_category: { process: 512, results: 512, summary: 0, other: 0 },
     files_by_category: { process: 1, results: 1, summary: 0, other: 0 },
     levels: [
@@ -159,6 +331,15 @@ function runPreview(
     bytes: 1024,
     files: 2,
     target_type: "run",
+    components: componentsFor({
+      feedback: overrides.feedback_count ?? 0,
+      links: Boolean(overrides.batch_links?.length),
+      runPurge: [
+        ...((overrides.feedback_count ?? 0) > 0 ? ["purge_feedback"] : []),
+        ...(overrides.batch_links?.length ? ["detach_batch"] : []),
+        "accept_unrecoverable",
+      ],
+    }),
     bytes_by_category: { process: 512, results: 512, summary: 0, other: 0 },
     files_by_category: { process: 1, results: 1, summary: 0, other: 0 },
     can_continue: false,
@@ -314,6 +495,14 @@ it("requires feedback, batch and unrecoverable confirmation before deleting a ru
   expect(confirm).toBeEnabled();
   fireEvent.click(confirm);
 
+  expect(
+    await screen.findByRole("heading", { name: "再确认一次：删除运行记录？" }),
+  ).toBeVisible();
+  expect(
+    screen.getByText("确认后立即删除，不能还原，也不会进入回收站。"),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "确认彻底删除" }));
+
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
     ([url, init]) =>
@@ -376,6 +565,11 @@ it("requires the task name before deleting a task", async () => {
   expect(confirm).toBeEnabled();
   fireEvent.click(confirm);
 
+  expect(
+    await screen.findByRole("heading", { name: "再确认一次：删除任务及全部数据？" }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "确认彻底删除" }));
+
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
     ([url, init]) =>
@@ -433,6 +627,12 @@ it("moves a run to trash by default", async () => {
   expect(confirm).toBeEnabled();
   fireEvent.click(confirm);
 
+  expect(
+    await screen.findByRole("heading", { name: "再确认一次：删除运行记录？" }),
+  ).toBeVisible();
+  expect(screen.getByText("移入回收站后可在「回收站」还原，保留 7 天。")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "确认移入回收站" }));
+
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
     ([url, init]) =>
@@ -460,6 +660,10 @@ function batchPreview(
     node_id: undefined,
     name: "2 个运行",
     target_type: "runs",
+    components: componentsFor({
+      runPurge: ["accept_unrecoverable"],
+      taskPurge: ["confirm_phrase", "accept_unrecoverable"],
+    }),
     node_ids: [],
     nodes: [],
     task_ids: ["web-1", "web-2"],
@@ -532,6 +736,11 @@ it("moves selected runs to trash in one batch", async () => {
     screen.getByRole("checkbox", { name: "我已知晓这些记录会移入回收站" }),
   );
   fireEvent.click(screen.getByRole("button", { name: "移入回收站" }));
+
+  expect(
+    await screen.findByRole("heading", { name: "再确认一次：删除运行记录？" }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "确认移入回收站" }));
 
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
@@ -651,6 +860,11 @@ it("requires the batch phrase before permanently deleting selected tasks", async
   expect(confirm).toBeEnabled();
   fireEvent.click(confirm);
 
+  expect(
+    await screen.findByRole("heading", { name: "再确认一次：删除任务及全部数据？" }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "确认彻底删除" }));
+
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
     ([url, init]) =>
@@ -768,6 +982,11 @@ it("deletes a directory subtree after confirming the directory name", async () =
   fireEvent.change(nameInput, { target: { value: "法国" } });
   expect(confirm).toBeEnabled();
   fireEvent.click(confirm);
+
+  expect(
+    await screen.findByRole("heading", { name: "再确认一次：删除任务及全部数据？" }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "确认彻底删除" }));
 
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(

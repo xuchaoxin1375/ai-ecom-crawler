@@ -68,6 +68,7 @@ class Task:
     batch_id: str | None = None
     details_cleared_at: str | None = None
     results_cleared_at: str | None = None
+    cleared_components: dict[str, str] = field(default_factory=dict)
     lease_owner: str | None = None
     lease_token: int = 0
     lease_expires_at: float | None = None

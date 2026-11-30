@@ -10,6 +10,7 @@ import {
   ScrollText,
 } from "lucide-react";
 import type { TaskSummary } from "../../lib/api";
+import { taskResultsUnavailable } from "./taskResults";
 import { formatNumber, stopDetailCodeLabel, stopReasonLabel } from "../../lib/format";
 import { Button } from "../../components/ui/Button";
 import { PagePreviewLink } from "../preview/PagePreviewProvider";
@@ -35,6 +36,8 @@ function languageMismatch(task: TaskSummary): boolean {
 export function taskNextStep(task: TaskSummary): TaskNextStep | null {
   const failed = task.counts.failed_products ?? 0;
   const valid = task.counts.valid_products ?? 0;
+
+  if (taskResultsUnavailable(task)) return null;
 
   if (languageMismatch(task)) {
     const check = task.language_check;

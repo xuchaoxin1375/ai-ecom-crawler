@@ -201,6 +201,8 @@ python -m uv run --project app ecom-crawler serve `
 - 主机验证拒绝重复样本：≥3 个商品样本的名称或主图全部相同即失败，避免 review widget／organisation JSON-LD 造成的假通过。运行期 `json_ld_product()` 在多个 Product 块中优先 `offers`，其次 `sku`／`mpn`／`gtin`，最后 `name`。
 - 构建还要留视觉证据：至少一个代表性商品页截图、一张本地商品图、`out/evidence/visual/baseline.json` 和 `compare.md`。截图和商品图优先走同一已放行浏览器会话；静态图片请求被挡时保存渲染后的元素截图并标记 `rendered`。模型不能看图时在基线里标记待人工复核，不能写成已核对。当前是软要求，缺失时记录警告和原因，不直接判构建失败；主机验证结束后会检查这些文件，把缺失写入 `validation.visual_evidence` 和站点备注。格式见[采集视觉证据与待办](44-采集视觉证据与待办.md)。
 - 真实 partsfornissans 探测的冷启动约 157–341 秒、同会话后续约 5–11 秒；premierangling 冷启动约 337 秒，人工点击约 101 秒。冷启动波动大，600 秒验证预算不是固定成本。引擎设计见 [ADR 0021](adr/0021-stealth挑战引擎.md)，处理边界见 [ADR 0022](adr/0022-挑战页处理边界.md)。
+- 挑战页识别同时看本地化标题和响应头：`browser.py` 的 `CHALLENGE_TITLE_MARKERS` 覆盖德、法、西、荷、中、日、韩等语言的 Cloudflare 提示；403／429／503 响应带 `cf-mitigated: challenge` 时也视为挑战。仅标题本地化导致漏判的站点（如 `greentradingxxl.com`）会因此正确进入等待和 `challenge_suspected` 记录。
+- 挑战站的 XML sitemap 可能在已预热会话中仍 403，而 HTML listing 正常；规则把入口或 listing 放在首个发现请求，sitemap 后置，并在 sitemap 失败时改用 listing，不判站点不可采。商品页专属的 `wait_selector` 放在 `fetch.per_url_type.product`；全局选择器会作用于导航页并可能耗尽验证预算。
 
 入口：`http://127.0.0.1:8765/#/workbench`。站点级构建启动／修复入口暂未迁入任务工作台；构建记录和详情仍可查看时间线、暂停／恢复／取消、处理权限和依赖请求。超过构建槽位数的请求进入 `QUEUED` 队列，构建列表／详情显示排队位置并支持取消排队。重启会保留排队项；运行中的模型会话标为 `FINISHED/interrupted` 并保留，用户可在构建详情继续。
 

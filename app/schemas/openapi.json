@@ -3273,6 +3273,11 @@
       },
       "WorkbenchCleanupRequest": {
         "properties": {
+          "accept_build_loss": {
+            "default": false,
+            "title": "Accept Build Loss",
+            "type": "boolean"
+          },
           "accept_delivery_impact": {
             "default": false,
             "title": "Accept Delivery Impact",
@@ -3288,6 +3293,16 @@
             "title": "Accept No Continue",
             "type": "boolean"
           },
+          "accept_rule_loss": {
+            "default": false,
+            "title": "Accept Rule Loss",
+            "type": "boolean"
+          },
+          "accept_summary_loss": {
+            "default": false,
+            "title": "Accept Summary Loss",
+            "type": "boolean"
+          },
           "accept_trash": {
             "default": false,
             "title": "Accept Trash",
@@ -3297,6 +3312,21 @@
             "default": false,
             "title": "Accept Unrecoverable",
             "type": "boolean"
+          },
+          "components": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 80,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Components"
           },
           "confirm_name": {
             "anyOf": [
@@ -3348,6 +3378,8 @@
                 "enum": [
                   "details",
                   "results",
+                  "results_only",
+                  "delete_runs",
                   "remove_task",
                   "delete_task",
                   "delete_run"
@@ -3374,6 +3406,18 @@
               }
             ],
             "title": "Node Ids"
+          },
+          "preset": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preset"
           },
           "purge_feedback": {
             "default": false,

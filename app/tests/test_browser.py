@@ -8,10 +8,16 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from ecom_crawler.execution import run_and_export
-from ecom_crawler.runtime.browser import BrowserConfig
+from ecom_crawler.runtime.browser import (
+    BrowserConfig,
+    header_marks_challenge,
+    is_challenge_title,
+    response_marks_challenge,
+)
 from ecom_crawler.runtime.fetcher import HybridFetcher
 from ecom_crawler.runtime.models import FetchResult
 from ecom_crawler.runtime.resources import pid_alive
@@ -234,6 +240,40 @@ def _browser_available() -> bool:
 
 
 BROWSER_AVAILABLE = _browser_available()
+
+
+class ChallengeDetectionTests(unittest.TestCase):
+    def test_localized_challenge_titles_are_recognized(self) -> None:
+        for title in (
+            "Nur einen Moment…",
+            "请稍候…",
+            "Un instant…",
+            "Een moment geduld…",
+            "Verifica di sicurezza",
+        ):
+            with self.subTest(title=title):
+                self.assertTrue(is_challenge_title(title))
+
+    def test_normal_titles_are_not_challenges(self) -> None:
+        for title in (
+            "Growshop Gronau - Green Trading XXL",
+            "Produktdetails",
+            "Aqua Master Tools C20",
+        ):
+            with self.subTest(title=title):
+                self.assertFalse(is_challenge_title(title))
+
+    def test_cf_mitigated_header_marks_a_challenge(self) -> None:
+        self.assertTrue(header_marks_challenge({"cf-mitigated": "challenge"}))
+        self.assertTrue(header_marks_challenge({"CF-Mitigated": "Challenge"}))
+        self.assertFalse(header_marks_challenge({"server": "cloudflare"}))
+        self.assertFalse(header_marks_challenge({}))
+
+    def test_response_challenge_requires_a_limited_status(self) -> None:
+        response = SimpleNamespace(headers={"cf-mitigated": "challenge"})
+        self.assertTrue(response_marks_challenge(response, 403))
+        self.assertTrue(response_marks_challenge(response, 503))
+        self.assertFalse(response_marks_challenge(response, 200))
 
 
 class BrowserConfigTests(unittest.TestCase):

@@ -167,6 +167,26 @@ describe("Agent 运行记录", () => {
     expect(screen.getByText("web-2")).toBeInTheDocument();
   });
 
+  it("marks cleared results instead of showing stale counts", async () => {
+    installFetch([
+      makeTask("web-1", "FINISHED", {
+        counts: { valid_products: 2172, failed_products: 0, excluded_products: 2 },
+        cleanup: {
+          details_cleared_at: "2026-11-30T03:48:34Z",
+          results_cleared_at: "2026-11-30T03:48:34Z",
+          cleared_components: {
+            "process.products": "2026-11-30T03:48:34Z",
+            "results.csv": "2026-11-30T03:48:34Z",
+          },
+        },
+      }),
+    ]);
+    renderPage("/tasks", "/tasks", <TasksPage />);
+
+    expect(await screen.findByText("已清理")).toBeVisible();
+    expect(screen.queryByText("2,172 / 0 / 2")).not.toBeInTheDocument();
+  });
+
   it("selects the current page and pauses only eligible runs", async () => {
     const fetchMock = installFetch([
       makeTask("web-1", "QUEUED"),

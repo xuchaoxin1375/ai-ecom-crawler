@@ -2,7 +2,7 @@
 title: 规格索引与并行边界
 document_type: spec-index
 status: active
-updated: 2026-11-29
+updated: 2026-11-30
 ---
 
 # 规格索引与并行边界
@@ -37,6 +37,7 @@ updated: 2026-11-29
 | [SPEC-75](SPEC-75.md) | 新站任务创建与 Agent 活动时间线 | implemented | OpenCode | [75](../75-新站任务与Agent活动时间线设计.md) | 按 spec 任务表 | 待用户验收；真实构建与 3 件样本已通过 | 见 spec 证据段 |
 | [SPEC-65E](SPEC-65E.md) | 结果有效性与默认导出白名单 | implemented | OpenCode | [55](../55-数据清理与规则变更设计.md) | 按 spec 任务表 | 待用户验收；T-01～T-04 已实现 | `workbench/spec-65e-result-validity-20261129/` |
 | [SPEC-69](SPEC-69.md) | 构建期资源直读与出口选择 | implemented | OpenCode | [69](../69-构建期资源直读与出口选择设计.md) | 按 spec 任务表 | 待用户验收；T3 真实出口验证待授权 | `workbench/spec-69-egress-20261130/` |
+| [SPEC-74](SPEC-74.md) | 数据清理组件与套餐 | implemented | OpenCode | [74](../74-数据清理组件与套餐设计.md) | 按 spec 任务表 | 待用户验收；T-01～T-05 已实现 | `workbench/spec-74-cleanup-components-20261130/` |
 
 `SPEC-65C` 和 `SPEC-65D` 已验收，见下方已完成规格。
 

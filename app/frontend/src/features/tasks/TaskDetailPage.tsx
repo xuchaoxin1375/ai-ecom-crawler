@@ -72,6 +72,7 @@ import {
 import { WorkbenchRuleDrawer } from "../workbench/WorkbenchRuleDrawer";
 import { TaskCsvPreview } from "../sites/TaskCsvPreview";
 import { PagePreviewLink } from "../preview/PagePreviewProvider";
+import { taskResultsUnavailable } from "./taskResults";
 import { taskIsActive } from "../sites/site";
 import { FeedbackPanel } from "./FeedbackPanel";
 import { QualityExceptionsSection } from "./QualityExceptionsSection";
@@ -755,6 +756,7 @@ export function TaskDetailPage() {
     ? (task.counts.discovered_urls ?? 0)
     : (task.counts.valid_products ?? 0);
   const summaryLabel = isDiscovery ? "发现网址" : "有效商品";
+  const resultsDataUnavailable = taskResultsUnavailable(task);
   const terminal = task.state === "FINISHED" || task.state === "CANCELLED";
   const canStartNewRun = Boolean(task.workbench?.can_start) && !task.can_continue;
   const zeroResult = task.outcome === "COMPLETED" && resultCount === 0;
@@ -769,7 +771,12 @@ export function TaskDetailPage() {
       <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm leading-5 xl:grid-cols-4">
         <div className="flex min-w-0 flex-wrap gap-x-2">
           <dt className="font-semibold text-ink">{summaryLabel}</dt>
-          <dd className="min-w-0 text-ink-2">{formatNumber(resultCount)}</dd>
+          <dd className="min-w-0 text-ink-2">
+            {formatNumber(resultCount)}
+            {resultsDataUnavailable ? (
+              <span className="ml-1 text-ink-3">（历史）</span>
+            ) : null}
+          </dd>
         </div>
         <div className="flex min-w-0 flex-wrap gap-x-2">
           <dt className="font-semibold text-ink">失败／排除</dt>
@@ -886,12 +893,13 @@ export function TaskDetailPage() {
   });
   moreGroups.push(controlActions);
 
+  // The result tab previews the valid product rows; failed items have their
+  // own counters and entry, so they must not inflate the tab badge.
+  const dataTabCount = isDiscovery
+    ? formatNumber(resultCount)
+    : formatNumber(task.counts.valid_products ?? 0);
   const tabCounts: Record<TaskView, string> = {
-    data: isDiscovery
-      ? formatNumber(resultCount)
-      : formatNumber(
-          (task.counts.valid_products ?? 0) + (task.counts.failed_products ?? 0),
-        ),
+    data: resultsDataUnavailable ? "" : dataTabCount,
     quality: formatNumber(quality.length + (task.feedback?.open ?? 0)),
     analysis: "",
     requests: "",
@@ -909,8 +917,9 @@ export function TaskDetailPage() {
       tone: "warning",
       content: (
         <>
-          采集结果已清理：商品
-          CSV、明细和导出文件已移除，只保留运行摘要；导出只包含摘要。
+          采集结果已清理：相关结果文件已移除，只保留运行摘要；
+          {resultsDataUnavailable ? "上方统计为清理前结果；" : ""}
+          导出只包含摘要。
         </>
       ),
     });
@@ -1031,7 +1040,11 @@ export function TaskDetailPage() {
   const dataContent = (
     <>
       {!isDiscovery && !failedOnly ? (
-        <TaskCsvPreview taskId={task.task_id} live={active} />
+        <TaskCsvPreview
+          taskId={task.task_id}
+          live={active}
+          cleared={resultsDataUnavailable}
+        />
       ) : null}
       {failedOnly ? (
         <Link className="text-sm text-accent underline" to="?view=data">
@@ -1474,7 +1487,11 @@ export function TaskDetailPage() {
           <optgroup label="结果">
             <option value="data">
               {TASK_VIEW_LABELS.data}
-              {tabCounts.data && tabCounts.data !== "0" ? `（${tabCounts.data}）` : ""}
+              {resultsDataUnavailable
+                ? "（已清理）"
+                : tabCounts.data && tabCounts.data !== "0"
+                  ? `（${tabCounts.data}）`
+                  : ""}
             </option>
           </optgroup>
           <optgroup label="验收">
@@ -1508,6 +1525,7 @@ export function TaskDetailPage() {
               : group === "quality"
                 ? tabCounts.quality
                 : "";
+          const clearedBadge = group === "result" && resultsDataUnavailable;
           return (
             <button
               key={group}
@@ -1527,7 +1545,11 @@ export function TaskDetailPage() {
               onKeyDown={(event) => handleGroupKey(event, group)}
             >
               {TASK_GROUP_LABELS[group]}
-              {count && count !== "0" ? (
+              {clearedBadge ? (
+                <span className="rounded-full bg-surface-sunken px-1.5 text-[10px] leading-[18px] text-ink-3">
+                  已清理
+                </span>
+              ) : count && count !== "0" ? (
                 <span className="rounded-full bg-surface-sunken px-1.5 text-[10px] leading-[18px] text-ink-3">
                   {count}
                 </span>
@@ -1674,6 +1696,17 @@ export function TaskDetailPage() {
             void queryClient.invalidateQueries({ queryKey: ["tasks"] });
             void queryClient.invalidateQueries({ queryKey: ["workbench"] });
             void queryClient.invalidateQueries({ queryKey: ["feedback"] });
+            void queryClient.invalidateQueries({ queryKey: ["task-csv", taskId] });
+            void queryClient.invalidateQueries({ queryKey: ["task-items", taskId] });
+            void queryClient.invalidateQueries({
+              queryKey: ["task-requests", taskId],
+            });
+            void queryClient.invalidateQueries({
+              queryKey: ["task-analysis", taskId],
+            });
+            void queryClient.invalidateQueries({
+              queryKey: ["task-feedback", taskId],
+            });
           }}
         />
       ) : null}

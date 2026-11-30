@@ -21,6 +21,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings2,
+  Trash2,
   Wrench,
   X,
 } from "lucide-react";
@@ -60,12 +61,14 @@ function SidebarLink({
   icon,
   label,
   expanded,
+  end = false,
   onPointerNavigate,
 }: {
   to: string;
   icon: ReactNode;
   label: string;
   expanded: boolean;
+  end?: boolean;
   onPointerNavigate?: () => void;
 }) {
   return (
@@ -77,6 +80,7 @@ function SidebarLink({
         )
       }
       to={to}
+      end={end}
       aria-label={expanded ? undefined : label}
       title={expanded ? undefined : label}
       onClick={(event) => {
@@ -648,8 +652,18 @@ export function AppShell() {
                 />
                 <SidebarLink
                   to="/settings"
+                  end
                   icon={<Settings2 size={17} />}
                   label="系统设置"
+                  expanded={visualOpen}
+                  onPointerNavigate={() => {
+                    if (!pinned) setFocused(false);
+                  }}
+                />
+                <SidebarLink
+                  to="/settings/trash"
+                  icon={<Trash2 size={17} />}
+                  label="回收站"
                   expanded={visualOpen}
                   onPointerNavigate={() => {
                     if (!pinned) setFocused(false);
@@ -770,8 +784,16 @@ export function AppShell() {
                   />
                   <SidebarLink
                     to="/settings"
+                    end
                     icon={<Settings2 size={17} />}
                     label="系统设置"
+                    expanded
+                    onPointerNavigate={closeMobile}
+                  />
+                  <SidebarLink
+                    to="/settings/trash"
+                    icon={<Trash2 size={17} />}
+                    label="回收站"
                     expanded
                     onPointerNavigate={closeMobile}
                   />

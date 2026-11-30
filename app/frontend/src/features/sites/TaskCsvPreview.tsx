@@ -269,9 +269,14 @@ function CsvPreviewTable({
 interface TaskCsvPreviewProps {
   taskId: string;
   live: boolean;
+  cleared?: boolean;
 }
 
-export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
+export function TaskCsvPreview({
+  taskId,
+  live,
+  cleared: clearedProp,
+}: TaskCsvPreviewProps) {
   const [page, setPage] = useState(0);
   const [previewItem, setPreviewItem] = useState<TaskItem | null>(null);
   const [previewTab, setPreviewTab] = useState<"image" | "description">("image");
@@ -329,15 +334,16 @@ export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
   const query = useQuery({
     queryKey: ["task-csv", taskId, page, live ? "live" : "final"],
     queryFn: ({ signal }) => getTaskCsv(taskId, PAGE_SIZE, page * PAGE_SIZE, signal),
-    enabled: Boolean(taskId),
+    enabled: Boolean(taskId) && !clearedProp,
     refetchInterval: live ? 3000 : false,
   });
 
   const payload = query.data;
-  const total = payload?.total ?? 0;
+  const cleared = Boolean(clearedProp);
+  const total = cleared ? 0 : (payload?.total ?? 0);
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  const rows = payload?.rows ?? [];
-  const columns = payload?.columns ?? [];
+  const rows = cleared ? [] : (payload?.rows ?? []);
+  const columns = cleared ? [] : (payload?.columns ?? []);
   const previewItems = rows.map((row, index) => csvRowItem(row, index));
   const previewGallery = previewItems.filter((item) => Boolean(previewImage(item)));
 
@@ -398,7 +404,8 @@ export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
         <Button
           size="sm"
           onClick={() => void runRefresh(() => query.refetch())}
-          disabled={refreshing}
+          disabled={refreshing || cleared}
+          title={cleared ? "结果已清理，无法重新读取 CSV" : undefined}
         >
           <RefreshCw
             className={refreshing ? "animate-spin" : undefined}
@@ -440,7 +447,7 @@ export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
         </div>
       </div>
 
-      {query.isError ? (
+      {query.isError && !cleared ? (
         <div className="px-4 pt-4">
           <ErrorNotice
             title="读取 CSV 预览失败"
@@ -464,13 +471,15 @@ export function TaskCsvPreview({ taskId, live }: TaskCsvPreviewProps) {
         )
       ) : (
         <p className="px-5 py-8 text-sm text-ink-3">
-          {query.isPending
-            ? live
-              ? "正在读取 CSV…"
-              : "运行已结束，正在更新结果…"
-            : live
-              ? "还没有可预览的 CSV 行；运行中会自动刷新。"
-              : "本次运行没有 CSV 数据。"}
+          {cleared
+            ? "采集结果已清理，CSV 和明细文件已移除；运行摘要仍保留。"
+            : query.isPending
+              ? live
+                ? "正在读取 CSV…"
+                : "运行已结束，正在更新结果…"
+              : live
+                ? "还没有可预览的 CSV 行；运行中会自动刷新。"
+                : "本次运行没有 CSV 数据。"}
         </p>
       )}
 

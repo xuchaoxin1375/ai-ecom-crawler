@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from .cleanup import COMPONENTS, PROCESS_COMPONENTS, RESULT_COMPONENTS, level_components
 from .models import (
     TERMINAL_TASK_STATES,
     Batch,
@@ -56,6 +57,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     batch_id TEXT,
     details_cleared_at TEXT,
     results_cleared_at TEXT,
+    cleared_components_json TEXT NOT NULL DEFAULT '{}',
     lease_owner TEXT,
     lease_token INTEGER NOT NULL DEFAULT 0,
     lease_expires_at REAL,
@@ -358,6 +360,8 @@ CREATE TABLE IF NOT EXISTS data_cleanups (
     target_type TEXT NOT NULL,
     target_id TEXT NOT NULL,
     level TEXT NOT NULL,
+    components_json TEXT NOT NULL DEFAULT '[]',
+    preset TEXT,
     task_ids_json TEXT NOT NULL DEFAULT '[]',
     feedback_ids_json TEXT NOT NULL DEFAULT '[]',
     summary_json TEXT NOT NULL DEFAULT '{}',
@@ -628,9 +632,37 @@ class TaskStore:
                 "batch_id",
                 "details_cleared_at",
                 "results_cleared_at",
+                "cleared_components_json",
             ):
                 if column not in task_columns:
                     connection.execute(f"ALTER TABLE tasks ADD COLUMN {column} TEXT")
+            connection.execute(
+                "UPDATE tasks SET cleared_components_json = '{}' "
+                "WHERE cleared_components_json IS NULL OR cleared_components_json = ''"
+            )
+            for row in connection.execute(
+                "SELECT task_id, details_cleared_at, results_cleared_at, "
+                "cleared_components_json FROM tasks"
+            ).fetchall():
+                mapping = json_loads(row["cleared_components_json"], {})
+                if not isinstance(mapping, dict):
+                    mapping = {}
+                changed = False
+                if row["details_cleared_at"]:
+                    for component in PROCESS_COMPONENTS:
+                        if component not in mapping:
+                            mapping[component] = row["details_cleared_at"]
+                            changed = True
+                if row["results_cleared_at"]:
+                    for component in RESULT_COMPONENTS:
+                        if component not in mapping:
+                            mapping[component] = row["results_cleared_at"]
+                            changed = True
+                if changed:
+                    connection.execute(
+                        "UPDATE tasks SET cleared_components_json = ? WHERE task_id = ?",
+                        (json_dumps(mapping), row["task_id"]),
+                    )
             batch_site_columns = {
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(batch_sites)")
@@ -785,6 +817,13 @@ class TaskStore:
                     "ALTER TABLE data_cleanups ADD COLUMN trash_ids_json TEXT "
                     "NOT NULL DEFAULT '[]'"
                 )
+            if "components_json" not in cleanup_columns:
+                connection.execute(
+                    "ALTER TABLE data_cleanups ADD COLUMN components_json TEXT "
+                    "NOT NULL DEFAULT '[]'"
+                )
+            if "preset" not in cleanup_columns:
+                connection.execute("ALTER TABLE data_cleanups ADD COLUMN preset TEXT")
             rule_cleanup_columns = {
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(rule_cleanups)")
@@ -2824,6 +2863,7 @@ class TaskStore:
             "finished_at": task.finished_at,
             "details_cleared_at": task.details_cleared_at,
             "results_cleared_at": task.results_cleared_at,
+            "cleared_components": task.cleared_components,
             "feedback_ids": feedback_ids,
             "feedback_count": len(feedback_ids),
             "batch_links": batch_links,
@@ -2878,6 +2918,7 @@ class TaskStore:
                     "finished_at": task.finished_at,
                     "details_cleared_at": task.details_cleared_at,
                     "results_cleared_at": task.results_cleared_at,
+                    "cleared_components": task.cleared_components,
                     "feedback_count": len(run_feedback),
                 }
             )
@@ -3012,6 +3053,7 @@ class TaskStore:
                     "finished_at": task.finished_at,
                     "details_cleared_at": task.details_cleared_at,
                     "results_cleared_at": task.results_cleared_at,
+                    "cleared_components": task.cleared_components,
                     "feedback_count": len(feedback_by_task.get(task_id, set())),
                 }
             )
@@ -3370,55 +3412,136 @@ class TaskStore:
     def mark_task_cleanup(
         self, task_ids: list[str], *, level: str
     ) -> list[str]:
-        if level not in {"details", "results"}:
+        if level not in {"details", "results", "results_only"}:
             raise ValueError(f"unsupported cleanup marker level: {level}")
+        return self.mark_task_components(
+            task_ids, components=list(level_components(level))
+        )
+
+    def mark_task_components(
+        self, task_ids: list[str], *, components: list[str]
+    ) -> list[str]:
+        """Record cleared components and remove their ledger-side rows."""
+
         unique_ids = sorted({str(task_id) for task_id in task_ids if task_id})
-        if not unique_ids:
+        wanted = [
+            component
+            for component in dict.fromkeys(components)
+            if component in COMPONENTS
+        ]
+        if not unique_ids or not wanted:
             return []
         now = utc_now()
+        existing_ids: list[str] = []
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 placeholders = ", ".join("?" for _ in unique_ids)
-                existing = {
-                    str(row["task_id"])
+                rows = {
+                    str(row["task_id"]): row
                     for row in connection.execute(
-                        f"SELECT task_id FROM tasks WHERE task_id IN ({placeholders})",
+                        f"SELECT task_id, details_cleared_at, results_cleared_at, "
+                        f"cleared_components_json FROM tasks "
+                        f"WHERE task_id IN ({placeholders})",
                         unique_ids,
                     )
                 }
                 for task_id in unique_ids:
-                    if task_id not in existing:
+                    row = rows.get(task_id)
+                    if row is None:
                         continue
-                    if level == "details":
+                    mapping = json_loads(row["cleared_components_json"], {})
+                    if not isinstance(mapping, dict):
+                        mapping = {}
+                    process_touched = any(
+                        component in PROCESS_COMPONENTS for component in wanted
+                    )
+                    for component in wanted:
+                        mapping.setdefault(component, now)
+                        if component == "process.products":
+                            connection.execute(
+                                "DELETE FROM task_items WHERE task_id = ?",
+                                (task_id,),
+                            )
+                        elif component == "process.requests":
+                            connection.execute(
+                                "DELETE FROM task_requests WHERE task_id = ?",
+                                (task_id,),
+                            )
+                        elif component == "feedback":
+                            feedback_ids, _ = self._cleanup_references(
+                                connection, [task_id]
+                            )
+                            active_builds = self._cleanup_active_builds(
+                                connection, feedback_ids
+                            )
+                            if active_builds:
+                                raise CleanupError(
+                                    "run still has active build references: "
+                                    + ", ".join(
+                                        item["build_id"] for item in active_builds
+                                    )
+                                )
+                            if feedback_ids:
+                                self._detach_feedback_from_builds(
+                                    connection, feedback_ids
+                                )
+                                feedback_placeholders = ", ".join(
+                                    "?" for _ in feedback_ids
+                                )
+                                connection.execute(
+                                    f"DELETE FROM quality_feedback "
+                                    f"WHERE feedback_id IN ({feedback_placeholders})",
+                                    feedback_ids,
+                                )
+                        elif component == "batch_links":
+                            connection.execute(
+                                "UPDATE batch_sites SET task_id = NULL, "
+                                "updated_at = ? WHERE task_id = ?",
+                                (now, task_id),
+                            )
+                            connection.execute(
+                                "UPDATE batch_sites SET delivery_task_id = NULL, "
+                                "updated_at = ? WHERE delivery_task_id = ?",
+                                (now, task_id),
+                            )
+                    if process_touched:
                         connection.execute(
-                            "UPDATE tasks SET details_cleared_at = "
-                            "COALESCE(details_cleared_at, ?), updated_at = ? "
-                            "WHERE task_id = ?",
-                            (now, now, task_id),
+                            "DELETE FROM task_resources WHERE task_id = ?",
+                            (task_id,),
                         )
-                    else:
-                        connection.execute(
-                            "UPDATE tasks SET details_cleared_at = "
-                            "COALESCE(details_cleared_at, ?), "
-                            "results_cleared_at = COALESCE(results_cleared_at, ?), "
-                            "updated_at = ? WHERE task_id = ?",
-                            (now, now, now, task_id),
-                        )
-                    connection.execute(
-                        "DELETE FROM task_items WHERE task_id = ?", (task_id,)
+                    all_process = all(
+                        component in mapping for component in PROCESS_COMPONENTS
+                    )
+                    results_touched = any(
+                        component in mapping
+                        for component in ("results.csv", "results.records")
+                    )
+                    details_cleared_at = row["details_cleared_at"] or (
+                        now if all_process else None
+                    )
+                    results_cleared_at = row["results_cleared_at"] or (
+                        now if results_touched else None
                     )
                     connection.execute(
-                        "DELETE FROM task_requests WHERE task_id = ?", (task_id,)
+                        "UPDATE tasks SET cleared_components_json = ?, "
+                        "details_cleared_at = ?, results_cleared_at = ?, "
+                        "updated_at = ? WHERE task_id = ?",
+                        (
+                            json_dumps(mapping),
+                            details_cleared_at,
+                            results_cleared_at,
+                            now,
+                            task_id,
+                        ),
                     )
-                    connection.execute(
-                        "DELETE FROM task_resources WHERE task_id = ?", (task_id,)
-                    )
+                    existing_ids.append(task_id)
                 connection.commit()
             except Exception:
                 connection.rollback()
                 raise
-        return [task_id for task_id in unique_ids if task_id in existing]
+        return existing_ids
+
 
     def get_data_cleanup_by_request(self, request_id: str) -> dict[str, Any] | None:
         with self._connect() as connection:
@@ -3439,6 +3562,8 @@ class TaskStore:
         summary: dict[str, Any] | None = None,
         disposition: str | None = None,
         trash_ids: list[str] | None = None,
+        components: list[str] | None = None,
+        preset: str | None = None,
     ) -> dict[str, Any]:
         if not request_id:
             raise ValueError("request_id is required")
@@ -3450,11 +3575,11 @@ class TaskStore:
                     """
                     INSERT INTO data_cleanups (
                         cleanup_id, request_id, target_type, target_id, level,
-                        task_ids_json, feedback_ids_json, summary_json,
-                        bytes, files, status, residual_paths_json, error,
-                        disposition, trash_ids_json, created_at, finished_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'RUNNING', '[]', NULL,
-                              ?, ?, ?, NULL)
+                        components_json, preset, task_ids_json, feedback_ids_json,
+                        summary_json, bytes, files, status, residual_paths_json,
+                        error, disposition, trash_ids_json, created_at, finished_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 'RUNNING', '[]',
+                              NULL, ?, ?, ?, NULL)
                     """,
                     (
                         cleanup_id,
@@ -3462,6 +3587,10 @@ class TaskStore:
                         target_type,
                         target_id,
                         level,
+                        json.dumps(
+                            sorted(set(components or [])), ensure_ascii=False
+                        ),
+                        preset,
                         json.dumps(sorted(set(task_ids)), ensure_ascii=False),
                         json.dumps(sorted(set(feedback_ids)), ensure_ascii=False),
                         json.dumps(summary or {}, ensure_ascii=False),
@@ -6820,6 +6949,10 @@ def _data_cleanup_from_row(row: sqlite3.Row) -> dict[str, Any]:
         "target_type": row["target_type"],
         "target_id": row["target_id"],
         "level": row["level"],
+        "components": json_loads(
+            _optional_row_value(row, "components_json") or "[]", []
+        ),
+        "preset": _optional_row_value(row, "preset"),
         "task_ids": json_loads(row["task_ids_json"], []),
         "feedback_ids": json_loads(row["feedback_ids_json"], []),
         "summary": json_loads(row["summary_json"], {}),
@@ -6869,6 +7002,7 @@ def _task_from_row(row: sqlite3.Row) -> Task:
         batch_id=row["batch_id"],
         details_cleared_at=optional("details_cleared_at"),
         results_cleared_at=optional("results_cleared_at"),
+        cleared_components=json_loads(optional("cleared_components_json"), {}) or {},
         lease_owner=row["lease_owner"],
         lease_token=int(row["lease_token"] or 0),
         lease_expires_at=row["lease_expires_at"],
