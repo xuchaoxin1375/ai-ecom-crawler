@@ -134,7 +134,7 @@ class ImageProxyTests(unittest.TestCase):
                 validate_image_url(value)
 
     def test_fetch_image_uses_response_content_type_and_sniffs_octet_stream(self) -> None:
-        with mock.patch("ecom_crawler.image_proxy.httpx.Client", _FakeClient):
+        with mock.patch("ecom_crawler.image_proxy.httpx2.Client", _FakeClient):
             _FakeClient.responses = [
                 _FakeResponse(
                     headers={
@@ -154,7 +154,7 @@ class ImageProxyTests(unittest.TestCase):
         self.assertEqual(_FakeClient.requests[0][1], None)
 
     def test_fetch_image_rejects_svg_and_oversize(self) -> None:
-        with mock.patch("ecom_crawler.image_proxy.httpx.Client", _FakeClient):
+        with mock.patch("ecom_crawler.image_proxy.httpx2.Client", _FakeClient):
             _FakeClient.responses = [
                 _FakeResponse(
                     headers={"content-type": "image/svg+xml"},
@@ -177,7 +177,7 @@ class ImageProxyTests(unittest.TestCase):
                 fetch_image("https://1.1.1.1/image.png", proxy=None, max_bytes=8)
 
     def test_fetch_image_rejects_redirect_to_private_address(self) -> None:
-        with mock.patch("ecom_crawler.image_proxy.httpx.Client", _FakeClient):
+        with mock.patch("ecom_crawler.image_proxy.httpx2.Client", _FakeClient):
             _FakeClient.responses = [
                 _FakeResponse(
                     status_code=302,

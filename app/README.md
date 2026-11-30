@@ -84,7 +84,7 @@ python -m uv run --project app --extra dev --frozen --no-sync ruff check app
 python -m uv run --project app --extra dev --frozen --no-sync python app/tests/recovery_drill.py all --root <证据目录>
 ```
 
-`jsonschema`、`httpx` 和 `ruff` 是开发依赖；`jsonschema`／`httpx` 缺失时测试会失败，不会 skip。应用运行依赖包括 `lxml`、`pyyaml`、`scrapling[fetchers]`、`patchright`、`protego`、`fastapi`、`uvicorn` 和 `psutil`；`scrapling[fetchers]` 会带 `curl_cffi`、`playwright`、`browserforge` 和 `msgspec`。浏览器模式还需要 Chromium：
+`jsonschema` 和 `ruff` 是开发依赖；`jsonschema` 缺失时测试会失败，不会 skip。应用运行依赖包括 `httpx2`、`lxml`、`pyyaml`、`scrapling[fetchers]`、`patchright`、`protego`、`fastapi`、`uvicorn` 和 `psutil`；`httpx2` 同时为 FastAPI `TestClient` 提供 HTTP 客户端；`scrapling[fetchers]` 会带 `curl_cffi`、`playwright`、`browserforge` 和 `msgspec`。浏览器模式还需要 Chromium：
 
 ```powershell
 python -m uv run --project app --extra dev --frozen --no-sync python -m patchright install chromium

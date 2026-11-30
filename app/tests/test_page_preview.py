@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import ClassVar, Self
 from unittest import mock
 
-import httpx
+import httpx2
 from fastapi.testclient import TestClient
 
 from ecom_crawler.image_proxy import ProxyAttempt
@@ -54,7 +54,7 @@ class _FakeResponse:
         url: str = URL,
     ) -> None:
         self.status_code = status_code
-        self.headers = httpx.Headers(headers or {})
+        self.headers = httpx2.Headers(headers or {})
         self._content = content
         self.url = url
 
@@ -87,8 +87,8 @@ class _FakeClient:
         return self.responses.pop(0)
 
 
-def _headers(**values: str) -> httpx.Headers:
-    return httpx.Headers(values)
+def _headers(**values: str) -> httpx2.Headers:
+    return httpx2.Headers(values)
 
 
 def _page_fetch(**overrides: object) -> PageFetch:
@@ -235,7 +235,7 @@ class FramePolicyTests(unittest.TestCase):
         )
 
     def test_multiple_policies_must_all_allow(self) -> None:
-        headers = httpx.Headers(
+        headers = httpx2.Headers(
             [
                 ("content-security-policy", "frame-ancestors *"),
                 ("content-security-policy", "frame-ancestors 'none'"),
@@ -278,7 +278,7 @@ class FramePolicyTests(unittest.TestCase):
 
 class PageFetchTests(unittest.TestCase):
     def test_fetch_page_follows_public_redirect_and_returns_status(self) -> None:
-        with mock.patch("ecom_crawler.page_preview.httpx.Client", _FakeClient):
+        with mock.patch("ecom_crawler.page_preview.httpx2.Client", _FakeClient):
             _FakeClient.requests = []
             _FakeClient.responses = [
                 _FakeResponse(
@@ -301,7 +301,7 @@ class PageFetchTests(unittest.TestCase):
         self.assertEqual(_FakeClient.requests[0][1], None)
 
     def test_fetch_page_rejects_private_redirect(self) -> None:
-        with mock.patch("ecom_crawler.page_preview.httpx.Client", _FakeClient):
+        with mock.patch("ecom_crawler.page_preview.httpx2.Client", _FakeClient):
             _FakeClient.responses = [
                 _FakeResponse(
                     status_code=302,
@@ -312,7 +312,7 @@ class PageFetchTests(unittest.TestCase):
                 fetch_page(URL, proxy=None)
 
     def test_fetch_page_rejects_non_html_oversize_and_empty(self) -> None:
-        with mock.patch("ecom_crawler.page_preview.httpx.Client", _FakeClient):
+        with mock.patch("ecom_crawler.page_preview.httpx2.Client", _FakeClient):
             _FakeClient.responses = [
                 _FakeResponse(
                     headers={"content-type": "application/pdf"},
@@ -344,10 +344,10 @@ class PageFetchTests(unittest.TestCase):
         class _FailingProxyClient(_FakeClient):
             def stream(self, method: str, url: str, **kwargs: object) -> _FakeResponse:
                 if self.proxy:
-                    raise httpx.ConnectError("proxy unavailable")
+                    raise httpx2.ConnectError("proxy unavailable")
                 return super().stream(method, url, **kwargs)
 
-        with mock.patch("ecom_crawler.page_preview.httpx.Client", _FailingProxyClient):
+        with mock.patch("ecom_crawler.page_preview.httpx2.Client", _FailingProxyClient):
             _FailingProxyClient.responses = [
                 _FakeResponse(
                     headers={"content-type": "text/html"},

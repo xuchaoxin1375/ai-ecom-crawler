@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
-import httpx
+import httpx2
 
 from .net_guard import PublicUrlError, validate_public_http_url
 
@@ -190,7 +190,7 @@ def validate_image_url(value: str) -> str:
         raise ImageProxyUrlError(str(exc)) from exc
 
 
-def _content_type(response: httpx.Response, content: bytes) -> str:
+def _content_type(response: httpx2.Response, content: bytes) -> str:
     raw = (response.headers.get("content-type") or "").split(";")[0].strip().lower()
     if raw == "image/svg+xml":
         # Serving SVG as a top-level document can execute embedded script. The
@@ -228,7 +228,7 @@ def fetch_image(
     current = validate_image_url(url)
     if proxy:
         proxy = validate_proxy_url(proxy)
-    request_timeout = httpx.Timeout(
+    request_timeout = httpx2.Timeout(
         timeout,
         connect=min(timeout, IMAGE_CONNECT_TIMEOUT_SECONDS),
     )
@@ -238,7 +238,7 @@ def fetch_image(
     }
     # trust_env=False keeps direct attempts genuinely direct and prevents a
     # shell HTTP(S)_PROXY from silently changing the selected egress.
-    with httpx.Client(
+    with httpx2.Client(
         proxy=proxy,
         timeout=request_timeout,
         follow_redirects=False,
@@ -291,7 +291,7 @@ def fetch_image_with_attempts(
         except (
             ImageProxyConfigError,
             ImageProxyError,
-            httpx.HTTPError,
+            httpx2.HTTPError,
             OSError,
         ) as exc:
             marker = attempt.source if attempt.proxy is None else f"{attempt.source} proxy"

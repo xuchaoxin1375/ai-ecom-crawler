@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
-import httpx
+import httpx2
 from lxml import etree
 from lxml import html as lxml_html
 
@@ -136,7 +136,7 @@ def fetch_page(
     current = validate_page_url(url)
     if proxy:
         proxy = validate_proxy_url(proxy)
-    request_timeout = httpx.Timeout(
+    request_timeout = httpx2.Timeout(
         timeout,
         connect=min(timeout, PAGE_CONNECT_TIMEOUT_SECONDS),
     )
@@ -147,7 +147,7 @@ def fetch_page(
     }
     # trust_env=False keeps a direct attempt genuinely direct and prevents a
     # shell HTTP(S)_PROXY from silently changing the selected egress.
-    with httpx.Client(
+    with httpx2.Client(
         proxy=proxy,
         timeout=request_timeout,
         follow_redirects=False,
@@ -230,7 +230,7 @@ def fetch_page_with_attempts(
         except (
             ImageProxyConfigError,
             PagePreviewError,
-            httpx.HTTPError,
+            httpx2.HTTPError,
             OSError,
         ) as exc:
             marker = attempt.source if attempt.proxy is None else f"{attempt.source} proxy"
