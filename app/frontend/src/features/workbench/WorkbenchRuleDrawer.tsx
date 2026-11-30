@@ -15,6 +15,7 @@ import {
   type RuleChangeSummary,
   type RuleVersionRecord,
   type WorkbenchNode,
+  type WorkbenchStartResponse,
 } from "../../lib/api";
 import {
   buildOutcomeLabel,
@@ -28,6 +29,7 @@ import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InlineNotice } from "../../components/ui/InlineNotice";
 import { cn } from "../../lib/cn";
 import { RuleVersionCleanupDialog } from "../rules/RuleVersionCleanupDialog";
+import { WorkbenchStartDialog } from "./WorkbenchStartDialogs";
 import {
   previewAttributes,
   previewImage,
@@ -125,6 +127,7 @@ export function WorkbenchRuleDrawer({
   const [pendingVersion, setPendingVersion] = useState<RuleVersionRecord | null>(null);
   const [pendingVersionActivate, setPendingVersionActivate] = useState(false);
   const [versionBusy, setVersionBusy] = useState(false);
+  const [startOpen, setStartOpen] = useState(false);
   const [cleanupVersion, setCleanupVersion] = useState<RuleVersionRecord | null>(null);
   const [versionOverride, setVersionOverride] = useState<string | null>(null);
 
@@ -337,30 +340,19 @@ export function WorkbenchRuleDrawer({
     }
   }
 
-  async function startRunWithTaskRule() {
-    if (!node || !taskVersion) return;
-    setVersionBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      const response = await startWorkbenchTask(node.node_id);
-      if (!response.task) {
-        throw new Error(response.build?.error || "运行未创建，请检查规则状态");
-      }
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["workbench-tree"] }),
-        queryClient.invalidateQueries({ queryKey: ["workbench-recent"] }),
-      ]);
-      setNotice(
-        `已创建运行 ${response.task.task_id}，使用任务版本 ${taskVersion}。旧运行和旧结果保留。`,
-      );
-      onChanged();
-    } catch (exc) {
-      const message = exc instanceof Error ? exc.message : String(exc);
-      setError(`新建运行失败：${message}`);
-    } finally {
-      setVersionBusy(false);
+  async function handleStartFinished(response: WorkbenchStartResponse) {
+    if (!response.task) {
+      throw new Error(response.build?.error || "运行未创建，请检查规则状态");
     }
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["workbench-tree"] }),
+      queryClient.invalidateQueries({ queryKey: ["workbench-recent"] }),
+    ]);
+    setNotice(
+      `已创建运行 ${response.task.task_id}，使用任务版本 ${taskVersion}。旧运行和旧结果保留。`,
+    );
+    setError("");
+    onChanged();
   }
 
   const title = definition?.domain || node?.name || "规则与修复";
@@ -523,7 +515,7 @@ export function WorkbenchRuleDrawer({
                   {!readOnly ? (
                     <Button
                       size="sm"
-                      onClick={() => void startRunWithTaskRule()}
+                      onClick={() => setStartOpen(true)}
                       disabled={!canStartRun}
                       title={
                         currentRunActive
@@ -1035,6 +1027,13 @@ export function WorkbenchRuleDrawer({
           }}
         />
       ) : null}
+      <WorkbenchStartDialog
+        open={startOpen}
+        nodeId={node?.node_id ?? null}
+        readOnly={readOnly}
+        onOpenChange={setStartOpen}
+        onStarted={handleStartFinished}
+      />
     </>
   );
 }

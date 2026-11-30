@@ -234,7 +234,10 @@ class RuleLifecycleApiTests(unittest.TestCase):
             action="activate",
         )
         self.assertIsNone(site_rule.retired_at)
-        restarted = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        restarted = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"acknowledge_stale": True},
+        )
         self.assertEqual(restarted.status_code, 202, restarted.text)
 
     def test_restore_retired_site_rule_without_another_version(self) -> None:

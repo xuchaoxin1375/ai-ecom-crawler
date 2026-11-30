@@ -82,6 +82,59 @@ class VisualEvidenceStatusTests(unittest.TestCase):
             self.assertEqual(result["status"], "missing")
             self.assertIn("capture.screenshot (must be relative)", result["missing"])
 
+    def test_legacy_capture_objects_and_prefix_are_normalized(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            root = self._visual_root(workspace)
+            (root / "product-viewport.png").write_bytes(b"png")
+            (root / "product-image.webp").write_bytes(b"webp")
+            (root / "compare.md").write_text("# compare\n", encoding="utf-8")
+            (root / "baseline.json").write_text(
+                json.dumps(
+                    {
+                        "screenshot": {
+                            "path": "out/evidence/visual/product-viewport.png"
+                        },
+                        "image": {
+                            "path": "out\\evidence\\visual\\product-image.webp"
+                        },
+                        "review": {"status": "passed"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = _visual_evidence_status(workspace)
+
+            self.assertEqual(result["status"], "complete")
+            self.assertEqual(result["missing"], [])
+            self.assertEqual(result["screenshot"], "product-viewport.png")
+            self.assertEqual(result["product_image"], "product-image.webp")
+            self.assertEqual(result["blocker"], "")
+
+    def test_capture_blocker_is_reported_separately(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            root = self._visual_root(workspace)
+            (root / "compare.md").write_text("# compare\n", encoding="utf-8")
+            (root / "baseline.json").write_text(
+                json.dumps(
+                    {
+                        "product_url": "https://example.com/product/",
+                        "capture": {"blocker": "product page returned 403"},
+                        "review": {"status": "pending_manual"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            result = _visual_evidence_status(workspace)
+
+            self.assertEqual(result["status"], "blocked")
+            self.assertEqual(result["blocker"], "product page returned 403")
+            self.assertIn("capture.screenshot (missing field)", result["missing"])
+            self.assertIn("capture.product_image (missing field)", result["missing"])
+
 
 if __name__ == "__main__":
     unittest.main()

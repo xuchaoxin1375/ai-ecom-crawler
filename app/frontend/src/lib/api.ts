@@ -2948,9 +2948,78 @@ export interface WorkbenchStartResponse {
   } | null;
 }
 
+export interface WorkbenchStartWarning {
+  code: string;
+  message: string;
+  requires_ack: boolean;
+}
+
+export interface WorkbenchStartBlocker {
+  code: string;
+  message: string;
+}
+
+export interface WorkbenchStartPreview {
+  node_id: string;
+  name: string;
+  kind: "onboarding" | "sample" | "production";
+  definition: WorkbenchDefinition;
+  rule: {
+    task_version: string | null;
+    active_version: string | null;
+    needs_update: boolean;
+    task_status: string | null;
+  };
+  market: string | null;
+  language: string | null;
+  task_type: string;
+  collection_mode: string;
+  limits: {
+    max_urls: number | null;
+    max_products: number | null;
+    max_seconds: number | null;
+    max_attempts: number;
+  };
+  limits_source: Record<string, "task" | "default" | "sample">;
+  scope: {
+    entry_url: string;
+    target_entry: string | null;
+    max_urls: number | null;
+    max_products: number | null;
+    max_seconds: number | null;
+  };
+  warnings: WorkbenchStartWarning[];
+  blockers: WorkbenchStartBlocker[];
+  can_start: boolean;
+  requires_confirmation: boolean;
+  acknowledge: {
+    stale_rule: boolean;
+    unlimited_limits: boolean;
+  };
+  onboarding: { max_products: number } | null;
+}
+
+export function getWorkbenchStartPreview(
+  nodeId: string,
+  options: { sample_url?: string } = {},
+  signal?: AbortSignal,
+): Promise<WorkbenchStartPreview> {
+  return getJson<WorkbenchStartPreview>(
+    `/api/workbench/tasks/${encodeURIComponent(nodeId)}/start-preview${query({
+      sample_url: options.sample_url,
+    })}`,
+    signal,
+  );
+}
+
 export function startWorkbenchTask(
   nodeId: string,
-  body?: { request_id?: string; sample_url?: string },
+  body?: {
+    request_id?: string;
+    sample_url?: string;
+    acknowledge_stale?: boolean;
+    acknowledge_unlimited?: boolean;
+  },
 ): Promise<WorkbenchStartResponse> {
   return sendJson<WorkbenchStartResponse>(
     `/api/workbench/tasks/${encodeURIComponent(nodeId)}/start`,

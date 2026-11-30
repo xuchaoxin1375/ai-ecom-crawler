@@ -1,7 +1,11 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
-import type { WorkbenchTaskDetail, WorkbenchTaskRun } from "../../lib/api";
+import type {
+  WorkbenchStartPreview,
+  WorkbenchTaskDetail,
+  WorkbenchTaskRun,
+} from "../../lib/api";
 import { renderPage } from "../../test/renderPage";
 import { WorkbenchTaskDetailPage } from "./WorkbenchTaskDetailPage";
 
@@ -107,6 +111,53 @@ function detail(overrides: Partial<WorkbenchTaskDetail> = {}): WorkbenchTaskDeta
   };
 }
 
+function startPreview(
+  overrides: Partial<WorkbenchStartPreview> = {},
+): WorkbenchStartPreview {
+  const value = detail();
+  return {
+    node_id: value.node.node_id,
+    name: value.node.name,
+    kind: "production",
+    definition: value.definition!,
+    rule: {
+      task_version: "2026.11.21-1",
+      active_version: "2026.11.21-1",
+      needs_update: false,
+      task_status: "active",
+    },
+    market: "GB",
+    language: "en-GB",
+    task_type: "product",
+    collection_mode: "formal",
+    limits: {
+      max_urls: 100,
+      max_products: 20,
+      max_seconds: 180,
+      max_attempts: 2,
+    },
+    limits_source: {
+      max_urls: "task",
+      max_products: "task",
+      max_seconds: "task",
+    },
+    scope: {
+      entry_url: "https://fixture.example/",
+      target_entry: "https://fixture.example/",
+      max_urls: 100,
+      max_products: 20,
+      max_seconds: 180,
+    },
+    warnings: [],
+    blockers: [],
+    can_start: true,
+    requires_confirmation: false,
+    acknowledge: { stale_rule: false, unlimited_limits: false },
+    onboarding: null,
+    ...overrides,
+  };
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -190,6 +241,9 @@ function stubFetch(
     }
     if (url.includes("/api/builds/") && !url.includes("/messages")) {
       return json({ build: options.buildPayload ?? {} });
+    }
+    if (url.includes(`/api/workbench/tasks/${value.node.node_id}/start-preview`)) {
+      return json(startPreview());
     }
     if (
       url.includes(`/api/workbench/tasks/${value.node.node_id}/start`) &&
@@ -304,6 +358,11 @@ it("starts a new run from the task detail page", async () => {
   );
 
   fireEvent.click(await screen.findByRole("button", { name: "新建运行" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(await within(dialog).findByText("fixture-local@2026.11.21-1")).toBeVisible();
+  const confirm = within(dialog).getByRole("button", { name: "开始采集" });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
   expect(await screen.findByText("运行详情页")).toBeInTheDocument();
   await waitFor(() =>
     expect(

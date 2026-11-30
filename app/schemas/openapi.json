@@ -3781,6 +3781,16 @@
       },
       "WorkbenchStartRequest": {
         "properties": {
+          "acknowledge_stale": {
+            "default": false,
+            "title": "Acknowledge Stale",
+            "type": "boolean"
+          },
+          "acknowledge_unlimited": {
+            "default": false,
+            "title": "Acknowledge Unlimited",
+            "type": "boolean"
+          },
           "request_id": {
             "anyOf": [
               {
@@ -10953,6 +10963,64 @@
           }
         },
         "summary": "Start Workbench Task"
+      }
+    },
+    "/api/workbench/tasks/{node_id}/start-preview": {
+      "get": {
+        "operationId": "get_workbench_task_start_preview_api_workbench_tasks__node_id__start_preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "sample_url",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Sample Url"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Workbench Task Start Preview Api Workbench Tasks  Node Id  Start Preview Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Workbench Task Start Preview"
       }
     },
     "/api/workbench/tree": {

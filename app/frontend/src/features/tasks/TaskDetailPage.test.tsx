@@ -6,6 +6,7 @@ import type {
   TaskAnalysis,
   TaskRequestPage,
   TaskSummary,
+  WorkbenchStartPreview,
 } from "../../lib/api";
 import { renderPage, type RenderEntry } from "../../test/renderPage";
 import { TaskDetailPage } from "./TaskDetailPage";
@@ -50,6 +51,63 @@ const activeBuild = {
   state: "RUNNING",
   outcome: null,
 } as BuildStatus;
+
+const startPreview: WorkbenchStartPreview = {
+  node_id: "node-1",
+  name: "Fixture task",
+  kind: "production",
+  definition: {
+    input_url: "https://fixture.test/",
+    domain: "fixture.test",
+    site_key: "fixture.test",
+    batch_id: null,
+    country: "GB",
+    language: "en-GB",
+    market: "GB",
+    category: null,
+    task_type: "product",
+    collection_mode: "formal",
+    rule_id: "fixture-rule",
+    rule_version: "2",
+    limits: { max_products: 3 },
+    proxy: null,
+    note: null,
+  },
+  rule: {
+    task_version: "2",
+    active_version: "2",
+    needs_update: false,
+    task_status: "active",
+  },
+  market: "GB",
+  language: "en-GB",
+  task_type: "product",
+  collection_mode: "formal",
+  limits: {
+    max_urls: 100,
+    max_products: 3,
+    max_seconds: 180,
+    max_attempts: 2,
+  },
+  limits_source: {
+    max_urls: "default",
+    max_products: "task",
+    max_seconds: "default",
+  },
+  scope: {
+    entry_url: "https://fixture.test/",
+    target_entry: "https://fixture.test/",
+    max_urls: 100,
+    max_products: 3,
+    max_seconds: 180,
+  },
+  warnings: [],
+  blockers: [],
+  can_start: true,
+  requires_confirmation: false,
+  acknowledge: { stale_rule: false, unlimited_limits: false },
+  onboarding: null,
+};
 
 interface TaskPageOptions {
   builds?: BuildStatus[];
@@ -107,6 +165,8 @@ function openTaskPage(
     if (path === "/api/tasks/web-1" && (!init?.method || init.method === "GET")) {
       return Response.json(getTask());
     }
+    if (path === "/api/workbench/tasks/node-1/start-preview")
+      return Response.json(startPreview);
     if (path === "/api/workbench/tasks/node-1/start" && init?.method === "POST")
       return startNewRun();
     if (path.startsWith("/api/tasks/web-2")) {
@@ -980,8 +1040,10 @@ describe("task detail recovery", () => {
     try {
       fireEvent.click(await screen.findByRole("button", { name: "新建运行" }));
       const dialog = await screen.findByRole("dialog");
-      expect(within(dialog).getByText(/fixture-rule@2/)).toBeVisible();
-      fireEvent.click(within(dialog).getByRole("button", { name: "新建运行" }));
+      expect(await within(dialog).findByText(/fixture-rule@2/)).toBeVisible();
+      const confirm = within(dialog).getByRole("button", { name: "新建运行" });
+      await waitFor(() => expect(confirm).toBeEnabled());
+      fireEvent.click(confirm);
       await waitFor(() => expect(startNewRun).toHaveBeenCalledTimes(1));
     } finally {
       unmount();

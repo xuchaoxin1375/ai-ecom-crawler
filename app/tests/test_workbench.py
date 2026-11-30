@@ -312,7 +312,13 @@ class WorkbenchApiTests(unittest.TestCase):
         return cloned.json()["node"]["node_id"]
 
     def start_finished_run(self, node_id: str, *, files: bool = True) -> str:
-        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        started = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={
+                "acknowledge_stale": True,
+                "acknowledge_unlimited": True,
+            },
+        )
         self.assertEqual(started.status_code, 202, started.text)
         task_id = started.json()["task"]["task_id"]
         self.store.update_task(task_id, state="FINISHED", outcome="COMPLETED")
@@ -351,6 +357,92 @@ class WorkbenchApiTests(unittest.TestCase):
             [(item.url, item.state) for item in self.store.items(task_id, "product")],
             [(entry, "DONE")],
         )
+
+    def test_start_preview_requires_formal_unlimited_ack(self) -> None:
+        self.seed_active_rule("fixture.example")
+        _, node_id = self.create_task_node()
+        self.store.update_workbench_task(
+            node_id,
+            utc_now(),
+            limits={
+                "max_urls": None,
+                "max_products": None,
+                "max_seconds": None,
+                "max_attempts": 1,
+            },
+        )
+
+        preview = self.client.get(
+            f"/api/workbench/tasks/{node_id}/start-preview"
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertEqual(body["kind"], "production")
+        self.assertEqual(body["collection_mode"], "formal")
+        self.assertTrue(body["can_start"])
+        self.assertTrue(body["requires_confirmation"])
+        self.assertTrue(body["acknowledge"]["unlimited_limits"])
+        self.assertFalse(body["acknowledge"]["stale_rule"])
+        self.assertIsNone(body["limits"]["max_products"])
+        self.assertEqual(body["limits_source"]["max_products"], "task")
+        self.assertIn(
+            "FORMAL_UNLIMITED",
+            {warning["code"] for warning in body["warnings"]},
+        )
+
+        blocked = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        self.assertEqual(
+            blocked.json()["error"]["code"], "FORMAL_LIMITS_ACK_REQUIRED"
+        )
+
+        started = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"acknowledge_unlimited": True},
+        )
+        self.assertEqual(started.status_code, 202, started.text)
+        task = self.store.get_task(started.json()["task"]["task_id"])
+        self.assertIsNotNone(task)
+        self.assertIsNone(task.input.get("max_products"))
+
+    def test_start_preview_requires_stale_rule_ack(self) -> None:
+        self.seed_active_rule("fixture.example")
+        self.seed_rule_version("2026.11.20-1")
+        _, node_id = self.create_task_node()
+        self.store.update_workbench_task(
+            node_id,
+            utc_now(),
+            rule_version="2026.11.20-1",
+            rule_path="fixture-2026.11.20-1.yaml",
+        )
+
+        preview = self.client.get(
+            f"/api/workbench/tasks/{node_id}/start-preview"
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertTrue(body["can_start"])
+        self.assertTrue(body["requires_confirmation"])
+        self.assertTrue(body["acknowledge"]["stale_rule"])
+        self.assertFalse(body["acknowledge"]["unlimited_limits"])
+        self.assertEqual(body["rule"]["task_version"], "2026.11.20-1")
+        self.assertEqual(body["rule"]["active_version"], "2026.11.21-1")
+        self.assertIn(
+            "STALE_RULE",
+            {warning["code"] for warning in body["warnings"]},
+        )
+
+        blocked = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        self.assertEqual(
+            blocked.json()["error"]["code"], "STALE_RULE_ACK_REQUIRED"
+        )
+
+        started = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"acknowledge_stale": True},
+        )
+        self.assertEqual(started.status_code, 202, started.text)
 
     def test_start_with_sample_url_targets_that_product(self) -> None:
         origin = "http://fixture.example"
@@ -1017,7 +1109,10 @@ class WorkbenchApiTests(unittest.TestCase):
             action="activate",
         )
 
-        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        started = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"acknowledge_stale": True},
+        )
         self.assertEqual(started.status_code, 202, started.text)
         task_id = started.json()["task"]["task_id"]
         task = self.store.get_task(task_id)
@@ -3455,7 +3550,8 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertTrue(definitions[0].rule_path)
 
         started = self.client.post(
-            f"/api/workbench/tasks/{draft.node_id}/start"
+            f"/api/workbench/tasks/{draft.node_id}/start",
+            json={"acknowledge_unlimited": True},
         )
         self.assertEqual(started.status_code, 202, started.text)
         self.assertEqual(started.json()["task"]["task_type"], "product")

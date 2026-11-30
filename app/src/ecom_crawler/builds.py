@@ -963,14 +963,58 @@ def _duplicate_product_sample_error(
 
 
 _VISUAL_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
+_VISUAL_ROOT_PREFIX = "out/evidence/visual/"
+
+
+def _visual_capture_value(
+    capture: dict[str, Any], payload: dict[str, Any], key: str
+) -> str:
+    """Read a capture path as a string.
+
+    The documented contract uses ``capture.screenshot`` and
+    ``capture.product_image`` strings.  A real build wrote top-level
+    ``screenshot.path`` / ``image.path`` objects before the brief spelled out
+    the exact shape; accepting both keeps already-captured evidence readable.
+    """
+
+    candidates = [capture.get(key), payload.get(key)]
+    if key == "screenshot":
+        candidates.extend(
+            [capture.get("screenshot_path"), payload.get("screenshot_path")]
+        )
+    if key == "product_image":
+        candidates.extend(
+            [
+                capture.get("image"),
+                payload.get("image"),
+                capture.get("product_image_path"),
+                payload.get("product_image_path"),
+            ]
+        )
+    for value in candidates:
+        if isinstance(value, dict):
+            value = value.get("path")
+        if value:
+            return str(value).strip()
+    return ""
+
+
+def _normalize_visual_capture_path(value: str) -> str:
+    """Return a path relative to the visual evidence root, or an empty string."""
+
+    normalized = value.replace("\\", "/").strip()
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    return normalized.removeprefix(_VISUAL_ROOT_PREFIX)
 
 
 def _visual_evidence_status(workspace_root: Path) -> dict[str, Any]:
     """Inspect the build's visual evidence without failing the build.
 
     Visual evidence is a soft requirement in the current pilot.  The host only
-    reports missing or unreadable files so the operator can see the gap; the
-    agent's ``PASSED`` result is not rewritten into a visual review.
+    reports missing, unreadable or explicitly blocked evidence so the operator
+    can see the gap; the agent's ``PASSED`` result is not rewritten into a
+    visual review.
     """
 
     root = Path(workspace_root) / "out" / "evidence" / "visual"
@@ -978,6 +1022,7 @@ def _visual_evidence_status(workspace_root: Path) -> dict[str, Any]:
     screenshot = ""
     product_image = ""
     review_status = ""
+    blocker = ""
     baseline = root / "baseline.json"
     compare = root / "compare.md"
     if not baseline.is_file():
@@ -993,11 +1038,20 @@ def _visual_evidence_status(workspace_root: Path) -> dict[str, Any]:
         if isinstance(payload, dict):
             capture = payload.get("capture")
             capture = capture if isinstance(capture, dict) else {}
-            screenshot = str(capture.get("screenshot") or "").strip()
-            product_image = str(capture.get("product_image") or "").strip()
+            screenshot = _normalize_visual_capture_path(
+                _visual_capture_value(capture, payload, "screenshot")
+            )
+            product_image = _normalize_visual_capture_path(
+                _visual_capture_value(capture, payload, "product_image")
+            )
             review = payload.get("review")
             review = review if isinstance(review, dict) else {}
             review_status = str(review.get("status") or "").strip()
+            for source in (capture, review):
+                raw_blocker = source.get("blocker")
+                if isinstance(raw_blocker, str) and raw_blocker.strip():
+                    blocker = raw_blocker.strip()
+                    break
     for label, value in (
         ("capture.screenshot", screenshot),
         ("capture.product_image", product_image),
@@ -1023,13 +1077,20 @@ def _visual_evidence_status(workspace_root: Path) -> dict[str, Any]:
         ]
         if not images:
             missing.append("screenshot/image file")
+    if missing and blocker:
+        status = "blocked"
+    elif missing:
+        status = "missing"
+    else:
+        status = "complete"
     return {
-        "status": "complete" if not missing else "missing",
+        "status": status,
         "root": str(root),
         "missing": missing,
         "screenshot": screenshot,
         "product_image": product_image,
         "review_status": review_status,
+        "blocker": blocker,
     }
 
 
@@ -3233,22 +3294,50 @@ Read first, in this order:
   main image. Save one product image locally; prefer the original image bytes,
   and use the same browser or stealth session that passed any challenge. If the
   image request is blocked, capture the rendered image element and record
-  `capture_method: rendered`.
+  `product_image_capture: rendered`.
 - Write `../out/evidence/visual/baseline.json` and
-  `../out/evidence/visual/compare.md`. The baseline must include product URL,
-  screenshot path, image path and source URL, capture method, viewport,
-  expected name, price, currency, image URL and description fragment, and
-  review status.
-- Compare the extracted or expected fields with the visual baseline, including
-  source URL. Flag wrong products or images, repeated names or images, and
-  material price or currency mismatches.
+  `../out/evidence/visual/compare.md`. Use this exact shape; the host reads
+  `capture.screenshot` and `capture.product_image` as file names relative to
+  `out/evidence/visual/`:
+
+  ```json
+  {
+    "schema_version": "1.0",
+    "product_url": "https://example.com/product/example/",
+    "viewport": { "width": 1704, "height": 903 },
+    "capture": {
+      "screenshot": "product-viewport.png",
+      "product_image": "product-image.webp",
+      "product_image_source_url": "https://example.com/image.webp",
+      "product_image_capture": "original"
+    },
+    "expected": {
+      "name": "Example Product",
+      "price_amount": 49.95,
+      "price_currency": "EUR",
+      "primary_image_url": "https://example.com/image.webp",
+      "description_contains": ["key fragment"]
+    },
+    "review": { "status": "pending_manual" }
+  }
+  ```
+
+  Do not write an absolute path, a `..` segment, or a path such as
+  `out/evidence/visual/product-viewport.png`; the two capture values are file
+  names in that folder.
+- Keep the expected name, price, currency, image URL, description fragment and
+  source URL in `expected`. Compare them with the extracted fields in
+  `compare.md`, including source URL. Flag wrong products or images, repeated
+  names or images, and material price or currency mismatches.
 - If a screenshot tool only writes inside its own file root, save there and
   copy the file into `../out/evidence/visual/` with the shell; do not leave
   evidence only in a temporary directory.
 - If the model cannot inspect images, set `review.status` to `pending_manual`;
   never write that visual review passed.
 - Visual evidence is a soft requirement in this pilot. If it is genuinely
-  unavailable, record the attempted URL, blocker and missing files in
+  unavailable, keep `baseline.json` and set `capture.blocker` to a short
+  reason, for example `"capture": {"blocker": "product page returned 403"}`.
+  Also record the attempted URL, blocker and missing files in
   `build-notes.md`; do not silently omit it.
 
 ## Outputs
@@ -3453,7 +3542,10 @@ Write these files from the workspace (`work/` is your current directory):
 - `../out/plan/rule.yaml` — the complete rule manifest.
 - `../out/evidence/build-notes.md` — what you inspected, sample URLs, selectors,
   limitations and anything you could not verify.
-- `../out/evidence/visual/` — follow the visual evidence instructions in `AGENTS.md`.
+- `../out/evidence/visual/` — follow the visual evidence instructions in
+  `AGENTS.md`; `baseline.json` must set `capture.screenshot` and
+  `capture.product_image` to file names relative to that folder. If capture is
+  impossible, set `capture.blocker` to the reason.
 
 ## Host discovery hints
 
@@ -4410,7 +4502,9 @@ correct the rule; a currency or market mismatch fails host validation.
                 note += f"；验证{validation_status}"
                 if reasons:
                     note += "：" + "；".join(reasons[:2])
-        if visual_evidence["status"] != "complete":
+        if visual_evidence["status"] == "blocked":
+            note += f"；视觉证据阻断：{visual_evidence['blocker'][:200]}"
+        elif visual_evidence["status"] != "complete":
             missing = "、".join(visual_evidence["missing"][:4])
             note += f"；视觉证据缺失：{missing}"
         activation = self.store.get_activation_by_request(f"{build_id}-activate") if auto_activate else None

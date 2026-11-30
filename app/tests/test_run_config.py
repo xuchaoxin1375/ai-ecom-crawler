@@ -75,7 +75,13 @@ class RunConfigApiTests(unittest.TestCase):
         return group_id, created.json()["node"]["node_id"]
 
     def start_task(self, node_id: str) -> str:
-        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        started = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={
+                "acknowledge_stale": True,
+                "acknowledge_unlimited": True,
+            },
+        )
         self.assertEqual(started.status_code, 202, started.text)
         return started.json()["task"]["task_id"]
 

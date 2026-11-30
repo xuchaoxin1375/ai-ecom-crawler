@@ -60,6 +60,7 @@ import {
   getSystemInfo,
   getWorkbenchPendingTargets,
   getWorkbenchRecent,
+  getWorkbenchStartPreview,
   getWorkbenchTree,
   importWorkbenchBatch,
   moveWorkbenchNode,
@@ -80,6 +81,8 @@ import {
   type WorkbenchPendingSite,
   type WorkbenchRecentItem,
   type WorkbenchRunConfigResult,
+  type WorkbenchStartPreview,
+  type WorkbenchStartResponse,
   type WorkbenchTaskCreateRequest,
   type WorkbenchTaskUpdateRequest,
 } from "../../lib/api";
@@ -151,6 +154,10 @@ import { useRealtimeProductList } from "./useRealtimeProductList";
 import { WorkbenchRunConfigPanel } from "./WorkbenchRunConfigPanel";
 import { WorkbenchTaskDialog } from "./WorkbenchTaskDialog";
 import { WorkbenchRuleDrawer } from "./WorkbenchRuleDrawer";
+import {
+  WorkbenchBulkStartDialog,
+  WorkbenchStartDialog,
+} from "./WorkbenchStartDialogs";
 import { WorkbenchTaskRuns } from "./WorkbenchTaskRuns";
 import { WorkbenchTreeToggle } from "./WorkbenchTreeToggle";
 import { useWorkbenchTreeCollapsed } from "./workbenchTreeState";
@@ -406,6 +413,12 @@ export function WorkbenchPage() {
     "group" | "task" | "import-batch" | "new-batch" | "edit-task" | "attach" | ""
   >("");
   const [actionBusy, setActionBusy] = useState<BusyKey>("");
+  const [startTarget, setStartTarget] = useState<WorkbenchNode | null>(null);
+  const [bulkStartPreviews, setBulkStartPreviews] = useState<
+    WorkbenchStartPreview[] | null
+  >(null);
+  const [bulkStartBusy, setBulkStartBusy] = useState(false);
+  const [bulkStartError, setBulkStartError] = useState("");
   const [scope, setScope] = useState<"recent" | "running" | "removed">("recent");
   const [queryDraft, setQueryDraft] = useState("");
   const [queryValue, setQueryValue] = useState("");
@@ -1684,17 +1697,56 @@ export function WorkbenchPage() {
   async function startAllReady() {
     if (readOnly || startableNodes.length === 0) return;
     setActionBusy("start:bulk");
-    const results = await Promise.allSettled(
-      startableNodes.map((node) => startWorkbenchTask(node.node_id)),
-    );
-    const started = results.filter((result) => result.status === "fulfilled").length;
-    const failed = results.length - started;
-    await refreshWorkbench();
-    showToast(
-      failed ? "info" : "success",
-      `已开始采集 ${started} 个任务${failed ? `，${failed} 个失败` : ""}。`,
-    );
-    setActionBusy("");
+    setBulkStartError("");
+    try {
+      const previews = await Promise.all(
+        startableNodes.map((node) => getWorkbenchStartPreview(node.node_id)),
+      );
+      const startable = previews.filter((preview) => preview.can_start);
+      if (startable.length === 0) {
+        showToast("error", "没有可启动的任务；请查看阻断原因。");
+        return;
+      }
+      if (startable.some((preview) => preview.requires_confirmation)) {
+        setBulkStartPreviews(previews);
+        return;
+      }
+      await launchBulk(startable, {
+        acknowledge_stale: false,
+        acknowledge_unlimited: false,
+      });
+    } catch (error) {
+      showToast("error", `读取启动预览失败：${errorText(error)}`);
+    } finally {
+      setActionBusy("");
+    }
+  }
+
+  async function launchBulk(
+    previews: WorkbenchStartPreview[],
+    acks: { acknowledge_stale: boolean; acknowledge_unlimited: boolean },
+  ) {
+    setBulkStartBusy(true);
+    setBulkStartError("");
+    try {
+      const results = await Promise.allSettled(
+        previews.map((preview) => startWorkbenchTask(preview.node_id, acks)),
+      );
+      const started = results.filter((result) => result.status === "fulfilled").length;
+      const failed = results.length - started;
+      await refreshWorkbench();
+      if (started === 0) {
+        setBulkStartError(`没有任务启动成功${failed ? `，${failed} 个失败` : ""}。`);
+        return;
+      }
+      setBulkStartPreviews(null);
+      showToast(
+        failed ? "info" : "success",
+        `已开始采集 ${started} 个任务${failed ? `，${failed} 个失败` : ""}。`,
+      );
+    } finally {
+      setBulkStartBusy(false);
+    }
   }
 
   async function pauseAllRunning() {
@@ -1753,31 +1805,27 @@ export function WorkbenchPage() {
     }
   }
 
-  async function runNode(node: WorkbenchNode) {
+  function runNode(node: WorkbenchNode) {
     if (readOnly) {
       showToast("error", "只读预览不能开始采集。");
       return;
     }
-    setActionBusy(`start:${node.node_id}`);
-    try {
-      const response = await startWorkbenchTask(node.node_id);
-      setSelectedNodeId(node.node_id);
-      if (response.task) {
-        setSelectedTaskId(response.task.task_id);
-      }
-      await refreshWorkbench();
-      if (response.build?.build_id) {
-        showToast(
-          "success",
-          `已启动「${node.name}」的接入构建 ${response.build.build_id}。`,
-        );
-      } else {
-        showToast("success", `已启动「${node.name}」。`);
-      }
-    } catch (error) {
-      showToast("error", `启动失败：${errorText(error)}`);
-    } finally {
-      setActionBusy("");
+    setStartTarget(node);
+  }
+
+  async function handleStartFinished(response: WorkbenchStartResponse) {
+    const target = startTarget;
+    setStartTarget(null);
+    if (target) setSelectedNodeId(target.node_id);
+    if (response.task) setSelectedTaskId(response.task.task_id);
+    await refreshWorkbench();
+    if (response.build?.build_id) {
+      showToast(
+        "success",
+        `已启动「${target?.name ?? "任务"}」的接入构建 ${response.build.build_id}。`,
+      );
+    } else {
+      showToast("success", `已启动「${target?.name ?? "任务"}」。`);
     }
   }
 
@@ -5012,6 +5060,33 @@ export function WorkbenchPage() {
         onOpenChange={(open) => {
           if (!open) setAttributeItem(null);
         }}
+      />
+      <WorkbenchStartDialog
+        open={Boolean(startTarget)}
+        nodeId={startTarget?.node_id ?? null}
+        readOnly={readOnly}
+        onOpenChange={(open) => {
+          if (!open) setStartTarget(null);
+        }}
+        onStarted={handleStartFinished}
+      />
+      <WorkbenchBulkStartDialog
+        open={Boolean(bulkStartPreviews)}
+        previews={bulkStartPreviews ?? []}
+        busy={bulkStartBusy}
+        error={bulkStartError}
+        onOpenChange={(open) => {
+          if (!open) {
+            setBulkStartPreviews(null);
+            setBulkStartError("");
+          }
+        }}
+        onConfirm={(acks) =>
+          void launchBulk(
+            (bulkStartPreviews ?? []).filter((preview) => preview.can_start),
+            acks,
+          )
+        }
       />
       <Toast toast={toast} onDismiss={dismissToast} />
     </div>

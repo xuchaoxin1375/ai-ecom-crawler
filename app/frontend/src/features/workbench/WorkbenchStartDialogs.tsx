@@ -1,0 +1,550 @@
+import * as Dialog from "@radix-ui/react-dialog";
+import { useQuery } from "@tanstack/react-query";
+import { AlertTriangle, Play, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  getWorkbenchStartPreview,
+  startWorkbenchTask,
+  type WorkbenchStartPreview,
+  type WorkbenchStartResponse,
+} from "../../lib/api";
+import { formatDuration, formatNumber } from "../../lib/format";
+import { cn } from "../../lib/cn";
+import { Button } from "../../components/ui/Button";
+import { Checkbox } from "../../components/ui/Input";
+import { ErrorNotice } from "../../components/ui/ErrorNotice";
+
+type AckMap = Record<string, boolean>;
+
+function limitLabel(value: number | null, unit: "url" | "product" | "second") {
+  if (value === null) return "不限";
+  if (unit === "second") return formatDuration(value);
+  return `${formatNumber(value)} ${unit === "url" ? "URL" : "件"}`;
+}
+
+function sourceLabel(source: string | undefined) {
+  if (source === "task") return "任务设置";
+  if (source === "sample") return "样本固定";
+  if (source === "default") return "模式默认";
+  return "";
+}
+
+function ruleVersion(preview: WorkbenchStartPreview) {
+  return preview.rule.task_version
+    ? `${preview.definition.rule_id}@${preview.rule.task_version}`
+    : "待接入";
+}
+
+function kindTitle(preview: WorkbenchStartPreview) {
+  if (preview.kind === "onboarding") return "接入并生成规则？";
+  if (preview.kind === "sample") return "跑 1 件样本？";
+  return "开始采集？";
+}
+
+function kindConfirm(preview: WorkbenchStartPreview) {
+  if (preview.kind === "onboarding") return "启动接入";
+  if (preview.kind === "sample") return "启动样本";
+  return "开始采集";
+}
+
+function warningLabel(code: string) {
+  if (code === "STALE_RULE")
+    return "我确认使用任务绑定的旧规则启动，结果会标记 STALE_RULE。";
+  if (code === "FORMAL_UNLIMITED") return "我确认在正式模式下使用未设置的上限启动。";
+  return "我已了解这条启动提示。";
+}
+
+interface WorkbenchStartDialogProps {
+  open: boolean;
+  nodeId: string | null;
+  sampleUrl?: string;
+  requestId?: string;
+  title?: string;
+  confirmLabel?: string;
+  readOnly?: boolean;
+  onOpenChange: (open: boolean) => void;
+  onStarted: (
+    response: WorkbenchStartResponse,
+    preview: WorkbenchStartPreview,
+  ) => void | Promise<void>;
+}
+
+export function WorkbenchStartDialog({
+  open,
+  nodeId,
+  sampleUrl,
+  requestId,
+  title,
+  confirmLabel,
+  readOnly = false,
+  onOpenChange,
+  onStarted,
+}: WorkbenchStartDialogProps) {
+  const [acks, setAcks] = useState<AckMap>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const initializedFor = useRef<string | null>(null);
+
+  const previewQuery = useQuery<WorkbenchStartPreview>({
+    queryKey: ["workbench-start-preview", nodeId ?? "", sampleUrl ?? ""],
+    queryFn: ({ signal }) => {
+      if (!nodeId) throw new Error("start target is missing");
+      return getWorkbenchStartPreview(
+        nodeId,
+        { sample_url: sampleUrl || undefined },
+        signal,
+      );
+    },
+    enabled: open && Boolean(nodeId),
+    retry: false,
+  });
+  const preview = previewQuery.data ?? null;
+  const requiredWarnings = useMemo(
+    () => (preview?.warnings ?? []).filter((warning) => warning.requires_ack),
+    [preview],
+  );
+
+  useEffect(() => {
+    const key = `${nodeId ?? ""}:${sampleUrl ?? ""}:${open ? "open" : "closed"}`;
+    if (initializedFor.current === key) return;
+    initializedFor.current = key;
+    setAcks({});
+    setError("");
+  }, [nodeId, sampleUrl, open]);
+
+  const allAcknowledged = requiredWarnings.every((warning) => acks[warning.code]);
+  const canConfirm =
+    !readOnly &&
+    !busy &&
+    Boolean(preview?.can_start) &&
+    (!preview?.requires_confirmation || allAcknowledged);
+
+  async function submit() {
+    if (!nodeId || !preview || !canConfirm) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await startWorkbenchTask(nodeId, {
+        request_id: requestId,
+        sample_url: sampleUrl || undefined,
+        acknowledge_stale: Boolean(acks.STALE_RULE),
+        acknowledge_unlimited: Boolean(acks.FORMAL_UNLIMITED),
+      });
+      await onStarted(response, preview);
+      onOpenChange(false);
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : String(exc));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog.Root open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="animate-overlay-in fixed inset-0 z-50 bg-ink/35" />
+        <Dialog.Content
+          className="animate-dialog-in fixed left-1/2 top-1/2 z-50 max-h-[92vh] w-[min(560px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-overlay border border-line bg-surface shadow-overlay focus:outline-none"
+          tabIndex={-1}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            document.getElementById("workbench-start-cancel")?.focus();
+          }}
+        >
+          <header className="flex items-start justify-between gap-4 border-b border-line px-4 py-4 sm:px-6">
+            <div className="flex items-start gap-3">
+              <span
+                className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent"
+                aria-hidden="true"
+              >
+                <Play size={16} />
+              </span>
+              <div>
+                <Dialog.Title className="text-[20px] leading-7 font-semibold tracking-[-0.01em] text-ink">
+                  {title ?? (preview ? kindTitle(preview) : "启动前确认")}
+                </Dialog.Title>
+                <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
+                  启动前核对规则版本、市场、模式、限额和预计范围；不会修改历史运行。
+                </Dialog.Description>
+              </div>
+            </div>
+            <Dialog.Close asChild>
+              <button
+                type="button"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-surface-muted hover:text-ink"
+                aria-label="关闭启动确认"
+                disabled={busy}
+              >
+                <X size={17} aria-hidden="true" />
+              </button>
+            </Dialog.Close>
+          </header>
+
+          <div className="space-y-4 px-4 py-5 sm:px-6">
+            {previewQuery.isPending ? (
+              <p className="text-sm text-ink-3" role="status">
+                正在读取启动预览…
+              </p>
+            ) : null}
+            {previewQuery.isError ? (
+              <ErrorNotice
+                title="读取启动预览失败"
+                message={
+                  previewQuery.error instanceof Error
+                    ? previewQuery.error.message
+                    : "无法读取启动预览。"
+                }
+                compact
+                onRetry={() => void previewQuery.refetch()}
+              />
+            ) : null}
+
+            {preview ? (
+              <>
+                <dl className="grid gap-x-4 gap-y-3 rounded-panel border border-line bg-surface-muted px-3 py-3 text-xs sm:grid-cols-2">
+                  <div>
+                    <dt className="text-ink-3">任务</dt>
+                    <dd className="mt-0.5 font-medium text-ink">{preview.name}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-ink-3">规则版本</dt>
+                    <dd className="mt-0.5 font-mono text-ink">
+                      {ruleVersion(preview)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-ink-3">站点生效</dt>
+                    <dd className="mt-0.5 font-mono text-ink">
+                      {preview.rule.active_version ?? "—"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-ink-3">市场 / 语言</dt>
+                    <dd className="mt-0.5 text-ink">
+                      {preview.market || "未设置"} / {preview.language || "未设置"}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-ink-3">模式</dt>
+                    <dd className="mt-0.5 text-ink">
+                      {preview.collection_mode === "formal" ? "正式采集" : "试采"}
+                      {preview.kind === "sample" ? " · 样本" : ""}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-ink-3">类型</dt>
+                    <dd className="mt-0.5 text-ink">
+                      {preview.task_type === "discovery" ? "发现" : "商品"}
+                    </dd>
+                  </div>
+                </dl>
+
+                <div className="rounded-panel border border-line px-3 py-3">
+                  <p className="text-xs font-medium text-ink">限额与预计范围</p>
+                  {preview.kind === "onboarding" ? (
+                    <p className="mt-1 text-xs leading-5 text-ink-2">
+                      将创建接入构建，最多验证 {preview.onboarding?.max_products ?? 6}{" "}
+                      件样本； 不自动开始正式采集。
+                    </p>
+                  ) : (
+                    <ul className="mt-1 space-y-1 text-xs leading-5 text-ink-2">
+                      <li>
+                        商品：{limitLabel(preview.limits.max_products, "product")}
+                        <span className="text-ink-3">
+                          （{sourceLabel(preview.limits_source.max_products)}）
+                        </span>
+                      </li>
+                      <li>
+                        URL：{limitLabel(preview.limits.max_urls, "url")}
+                        <span className="text-ink-3">
+                          （{sourceLabel(preview.limits_source.max_urls)}）
+                        </span>
+                      </li>
+                      <li>
+                        时长：{limitLabel(preview.limits.max_seconds, "second")}
+                        <span className="text-ink-3">
+                          （{sourceLabel(preview.limits_source.max_seconds)}）
+                        </span>
+                      </li>
+                      <li className="break-all text-ink-3">
+                        入口：{preview.scope.target_entry || preview.scope.entry_url}
+                      </li>
+                    </ul>
+                  )}
+                </div>
+
+                {preview.blockers.length > 0 ? (
+                  <div className="rounded-panel border border-danger/30 bg-danger-soft px-3 py-3 text-xs leading-5 text-danger">
+                    <p className="font-medium">当前不能启动：</p>
+                    <ul className="mt-1 list-disc space-y-1 pl-4">
+                      {preview.blockers.map((blocker) => (
+                        <li key={blocker.code}>{blocker.message}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {preview.warnings.length > 0 ? (
+                  <div className="space-y-2">
+                    {preview.warnings.map((warning) => (
+                      <div
+                        key={warning.code}
+                        className={cn(
+                          "rounded-panel border px-3 py-3 text-xs leading-5",
+                          warning.requires_ack
+                            ? "border-warning/30 bg-warning-soft text-warning"
+                            : "border-line bg-surface-muted text-ink-2",
+                        )}
+                      >
+                        <div className="flex items-start gap-2">
+                          <AlertTriangle
+                            size={14}
+                            className="mt-0.5 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <p>{warning.message}</p>
+                        </div>
+                        {warning.requires_ack ? (
+                          <label className="mt-2 flex items-start gap-2 text-ink">
+                            <Checkbox
+                              className="mt-0.5"
+                              checked={Boolean(acks[warning.code])}
+                              onChange={(event) =>
+                                setAcks((current) => ({
+                                  ...current,
+                                  [warning.code]: event.target.checked,
+                                }))
+                              }
+                              disabled={busy}
+                            />
+                            <span>{warningLabel(warning.code)}</span>
+                          </label>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+
+                {readOnly ? (
+                  <p className="rounded-panel border border-line bg-surface-muted px-3 py-2 text-xs leading-5 text-ink-2">
+                    当前是只读服务，不能启动采集。
+                  </p>
+                ) : null}
+                {error ? (
+                  <ErrorNotice title="启动失败" message={error} compact />
+                ) : null}
+              </>
+            ) : null}
+          </div>
+
+          <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-4 sm:px-6">
+            <Button
+              id="workbench-start-cancel"
+              variant="ghost"
+              onClick={() => onOpenChange(false)}
+              disabled={busy}
+            >
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => void submit()}
+              disabled={!canConfirm}
+            >
+              {busy
+                ? "启动中…"
+                : (confirmLabel ?? (preview ? kindConfirm(preview) : "开始采集"))}
+            </Button>
+          </footer>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+interface WorkbenchBulkStartDialogProps {
+  open: boolean;
+  previews: WorkbenchStartPreview[];
+  busy?: boolean;
+  error?: string;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: (acks: {
+    acknowledge_stale: boolean;
+    acknowledge_unlimited: boolean;
+  }) => void;
+}
+
+export function WorkbenchBulkStartDialog({
+  open,
+  previews,
+  busy = false,
+  error = "",
+  onOpenChange,
+  onConfirm,
+}: WorkbenchBulkStartDialogProps) {
+  const [ackStale, setAckStale] = useState(false);
+  const [ackUnlimited, setAckUnlimited] = useState(false);
+  const startable = previews.filter((preview) => preview.can_start);
+  const needsStale = startable.some((preview) => preview.acknowledge.stale_rule);
+  const needsUnlimited = startable.some(
+    (preview) => preview.acknowledge.unlimited_limits,
+  );
+  const canConfirm =
+    !busy &&
+    startable.length > 0 &&
+    (!needsStale || ackStale) &&
+    (!needsUnlimited || ackUnlimited);
+
+  function handleOpenChange(next: boolean) {
+    if (!busy) {
+      if (!next) {
+        setAckStale(false);
+        setAckUnlimited(false);
+      }
+      onOpenChange(next);
+    }
+  }
+
+  return (
+    <Dialog.Root open={open} onOpenChange={handleOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="animate-overlay-in fixed inset-0 z-50 bg-ink/35" />
+        <Dialog.Content className="animate-dialog-in fixed left-1/2 top-1/2 z-50 max-h-[92vh] w-[min(620px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-overlay border border-line bg-surface shadow-overlay">
+          <header className="flex items-start justify-between gap-4 border-b border-line px-4 py-4 sm:px-6">
+            <div className="flex items-start gap-3">
+              <span
+                className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent"
+                aria-hidden="true"
+              >
+                <Play size={16} />
+              </span>
+              <div>
+                <Dialog.Title className="text-[20px] leading-7 font-semibold tracking-[-0.01em] text-ink">
+                  批量启动前确认
+                </Dialog.Title>
+                <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
+                  将启动 {startable.length} 个任务；下面列出需要确认的旧规则和无限额。
+                </Dialog.Description>
+              </div>
+            </div>
+            <Dialog.Close asChild>
+              <button
+                type="button"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-surface-muted hover:text-ink"
+                aria-label="关闭批量启动确认"
+                disabled={busy}
+              >
+                <X size={17} aria-hidden="true" />
+              </button>
+            </Dialog.Close>
+          </header>
+
+          <div className="space-y-3 px-4 py-5 sm:px-6">
+            <ul
+              className="max-h-64 overflow-y-auto rounded-panel border border-line"
+              aria-label="待启动任务"
+            >
+              {startable.map((preview) => (
+                <li
+                  key={preview.node_id}
+                  className="border-t border-line px-3 py-2 first:border-t-0"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <span
+                      className="min-w-0 truncate text-xs font-medium text-ink"
+                      title={preview.name}
+                    >
+                      {preview.name}
+                    </span>
+                    <span className="shrink-0 font-mono text-[11px] text-ink-3">
+                      {preview.rule.task_version ?? "待接入"}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-ink-2">
+                    {preview.kind === "onboarding" ? (
+                      <span>接入构建</span>
+                    ) : (
+                      <>
+                        <span>
+                          商品 {limitLabel(preview.limits.max_products, "product")}
+                        </span>
+                        <span>
+                          时长 {limitLabel(preview.limits.max_seconds, "second")}
+                        </span>
+                      </>
+                    )}
+                    {preview.acknowledge.stale_rule ? (
+                      <span className="text-warning">旧规则</span>
+                    ) : null}
+                    {preview.acknowledge.unlimited_limits ? (
+                      <span className="text-warning">无限额</span>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            {previews.length > startable.length ? (
+              <p className="rounded-control bg-surface-muted px-3 py-2 text-xs leading-5 text-ink-2">
+                {previews.length - startable.length} 个任务暂不可启动，已跳过。
+              </p>
+            ) : null}
+
+            {needsStale ? (
+              <label
+                htmlFor="bulk-start-ack-stale"
+                className="flex items-start gap-2 rounded-panel border border-warning/30 bg-warning-soft px-3 py-2 text-xs leading-5 text-warning"
+              >
+                <Checkbox
+                  id="bulk-start-ack-stale"
+                  className="mt-0.5"
+                  checked={ackStale}
+                  onChange={(event) => setAckStale(event.target.checked)}
+                  disabled={busy}
+                />
+                <span>确认使用任务绑定的旧规则启动，结果会标记 STALE_RULE。</span>
+              </label>
+            ) : null}
+            {needsUnlimited ? (
+              <label
+                htmlFor="bulk-start-ack-unlimited"
+                className="flex items-start gap-2 rounded-panel border border-warning/30 bg-warning-soft px-3 py-2 text-xs leading-5 text-warning"
+              >
+                <Checkbox
+                  id="bulk-start-ack-unlimited"
+                  className="mt-0.5"
+                  checked={ackUnlimited}
+                  onChange={(event) => setAckUnlimited(event.target.checked)}
+                  disabled={busy}
+                />
+                <span>确认在正式模式下使用未设置的上限启动。</span>
+              </label>
+            ) : null}
+
+            {error ? (
+              <ErrorNotice title="批量启动失败" message={error} compact />
+            ) : null}
+          </div>
+
+          <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-4 sm:px-6">
+            <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() =>
+                onConfirm({
+                  acknowledge_stale: ackStale,
+                  acknowledge_unlimited: ackUnlimited,
+                })
+              }
+              disabled={!canConfirm}
+            >
+              {busy ? "启动中…" : `启动 ${startable.length} 个任务`}
+            </Button>
+          </footer>
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}

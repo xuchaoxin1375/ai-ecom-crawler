@@ -320,6 +320,8 @@ class WorkbenchRunAttachRequest(BaseModel):
 class WorkbenchStartRequest(BaseModel):
     request_id: str | None = Field(default=None, max_length=200)
     sample_url: str | None = Field(default=None, max_length=2048)
+    acknowledge_stale: bool = False
+    acknowledge_unlimited: bool = False
 
 
 class WorkbenchRunLimitsUpdate(BaseModel):
@@ -3582,6 +3584,274 @@ def _workbench_task_detail_payload(
         "sample_run_total": len(samples),
         "latest_production_run": run_payload(latest_production),
         "latest_sample_run": run_payload(latest_sample),
+    }
+
+
+_START_LIMIT_KEYS = ("max_urls", "max_products", "max_seconds")
+
+
+def _normalize_market_value(value: Any) -> str:
+    return str(value or "").strip().upper()
+
+
+def _workbench_effective_limits(
+    store: TaskStore,
+    definition: WorkbenchTaskDef,
+    *,
+    sample_entry: str | None = None,
+) -> tuple[dict[str, Any], dict[str, str]]:
+    """Resolve the limits a workbench start would use.
+
+    Task values win even when they are ``None`` (unlimited).  Missing keys fall
+    back to the mode default so the preview shows what the run will actually
+    use instead of only echoing the task row.
+    """
+
+    definition_limits = dict(definition.limits or {})
+    if sample_entry:
+        definition_limits["max_products"] = 1
+    policy = load_collection_policy(store)
+    if definition.collection_mode == "formal":
+        base_limits = formal_collection_limits(policy)
+    else:
+        base_limits = {"max_urls": 100, "max_products": 20, "max_seconds": 180}
+    limits: dict[str, Any] = {}
+    sources: dict[str, str] = {}
+    for key in _START_LIMIT_KEYS:
+        if key in definition_limits:
+            limits[key] = definition_limits[key]
+            sources[key] = "sample" if sample_entry and key == "max_products" else "task"
+        else:
+            limits[key] = base_limits[key]
+            sources[key] = "default"
+    return limits, sources
+
+
+def _workbench_start_preview_payload(
+    store: TaskStore,
+    node_id: str,
+    *,
+    rules_dir: Path | None = None,
+    sample_url: str | None = None,
+) -> dict[str, Any]:
+    """Describe what ``POST /start`` will do without changing the ledger."""
+
+    node = store.get_workbench_node(node_id)
+    definition = store.get_workbench_task_def(node_id)
+    if node is None or node.node_type != "task" or definition is None:
+        raise KeyError(f"unknown workbench task: {node_id}")
+    site_rule_list = store.list_site_rules()
+    site_rule = _workbench_site_rule_for_definition(site_rule_list, definition)
+    site = (
+        store.get_batch_site(definition.batch_id, definition.site_key)
+        if definition.batch_id
+        else None
+    )
+    batch = store.get_batch(definition.batch_id) if definition.batch_id else None
+    build = None
+    if definition.batch_id:
+        builds = store.list_builds(
+            batch_id=definition.batch_id,
+            site_key=definition.site_key,
+            limit=1,
+        )
+        build = builds[0] if builds else None
+    tasks: list[Task] = []
+    for run in store.list_workbench_task_runs():
+        if run.node_id != node_id:
+            continue
+        task = store.get_task(run.task_id)
+        if task is not None:
+            tasks.append(task)
+    tasks.sort(
+        key=lambda item: (item.started_at or item.created_at, item.task_id),
+        reverse=True,
+    )
+    active_run = next(
+        (task for task in tasks if task.state not in TERMINAL_TASK_STATES),
+        None,
+    )
+    version = (
+        store.get_rule_version(definition.rule_id, definition.rule_version)
+        if definition.rule_id and definition.rule_version
+        else None
+    )
+    active_version = site_rule.rule_version if site_rule is not None else None
+    needs_update = bool(
+        active_version
+        and definition.rule_version
+        and definition.rule_version != active_version
+    )
+    sample_url = (sample_url or "").strip()
+    sample_entry: str | None = None
+
+    blockers: list[dict[str, str]] = []
+    warnings: list[dict[str, Any]] = []
+
+    def block(code: str, message: str) -> None:
+        blockers.append({"code": code, "message": message})
+
+    package: RulePackage | None = None
+    has_rule = bool(definition.rule_id and definition.rule_path)
+    if not has_rule:
+        if site is not None and site.readiness in {"invalid", "duplicate"}:
+            block("INVALID_SITE", site.note or "站点无效或重复")
+        elif build is not None and build.state in ACTIVE_BUILD_STATES:
+            block("BUILD_ACTIVE", f"接入构建进行中：{build.build_id}")
+        elif (
+            build is not None
+            and build.state == "FINISHED"
+            and build.outcome == "succeeded"
+        ):
+            block("BUILD_CANDIDATE_READY", "已有候选规则，请先在任务工作台激活。")
+    else:
+        if version is not None and version.status in {"rejected", "retired"}:
+            block("RULE_STATUS", f"任务规则状态为 {version.status}；请先更新任务版本。")
+        if _retired_site_rule(
+            store, site_key=definition.site_key, rule_id=definition.rule_id
+        ) is not None:
+            block(
+                "SITE_RULE_RETIRED",
+                f"任务规则已停用：{definition.rule_id}@{definition.rule_version}。",
+            )
+        if active_run is not None:
+            block("RUN_ACTIVE", f"任务已有运行在运行中：{active_run.task_id}")
+        rule_path = (rules_dir / definition.rule_path).resolve() if rules_dir else None
+        if rule_path is None or not rule_path.is_file():
+            block("INVALID_RULE", "规则包文件缺失，请先修复规则版本。")
+        else:
+            try:
+                package = load_rule(rule_path)
+            except (RuleError, ContractError) as exc:
+                block("INVALID_RULE", f"规则无法读取：{exc}")
+            if package is not None:
+                if (
+                    package.rule_id != definition.rule_id
+                    or package.rule_version != definition.rule_version
+                ):
+                    block(
+                        "RULE_VERSION_MISMATCH",
+                        "规则文件为 "
+                        f"{package.rule_id}@{package.rule_version}，"
+                        f"任务定义绑定 {definition.rule_id}@{definition.rule_version}",
+                    )
+                else:
+                    actual_sha256 = hashlib.sha256(rule_path.read_bytes()).hexdigest()
+                    if version is not None and actual_sha256 != version.sha256:
+                        block(
+                            "RULE_HASH_MISMATCH",
+                            "规则文件哈希与账本不一致："
+                            f"{definition.rule_id}@{definition.rule_version}",
+                        )
+                    rule_market = _normalize_market_value(
+                        package.site.get("market")
+                    )
+                    task_market = _normalize_market_value(definition.market)
+                    if rule_market and task_market and rule_market != task_market:
+                        block(
+                            "SITE_MARKET_MISMATCH",
+                            f"市场不匹配：规则 {rule_market}，任务 {task_market}",
+                        )
+        if sample_url:
+            parsed_sample = urlsplit(sample_url)
+            if (
+                parsed_sample.scheme not in {"http", "https"}
+                or not parsed_sample.netloc
+            ):
+                block("INVALID_SAMPLE_URL", "样本 URL 必须是绝对 http(s) 地址。")
+            elif package is not None:
+                allowed_hosts = {
+                    (urlsplit(str(origin)).hostname or "").lower()
+                    for origin in package.site.get("allowed_origins") or []
+                }
+                allowed_hosts.add((definition.domain or "").lower())
+                sample_host = (parsed_sample.hostname or "").lower()
+                if sample_host not in allowed_hosts:
+                    block(
+                        "SAMPLE_URL_OUTSIDE_SITE",
+                        f"样本站点 {sample_host!r} 不在该任务范围内。",
+                    )
+                sample_entry = target_entry(sample_url)
+                if (
+                    not sample_entry
+                    or target_entry_mode(package, sample_entry) != "product"
+                ):
+                    block("SAMPLE_URL_NOT_PRODUCT", "样本 URL 不是规则覆盖的商品页。")
+
+    limits, limit_sources = _workbench_effective_limits(
+        store, definition, sample_entry=sample_entry
+    )
+    if has_rule and needs_update:
+        warnings.append(
+            {
+                "code": "STALE_RULE",
+                "message": (
+                    f"任务绑定 {definition.rule_version}，站点生效版本是 "
+                    f"{active_version}；新结果会标记 STALE_RULE。"
+                ),
+                "requires_ack": True,
+            }
+        )
+    formal_unlimited = bool(
+        has_rule
+        and definition.collection_mode == "formal"
+        and not sample_url
+        and any(limits.get(key) is None for key in _START_LIMIT_KEYS)
+    )
+    if formal_unlimited:
+        unlimited = [
+            {"max_urls": "最大 URL", "max_products": "最大商品", "max_seconds": "最大时长"}[
+                key
+            ]
+            for key in _START_LIMIT_KEYS
+            if limits.get(key) is None
+        ]
+        warnings.append(
+            {
+                "code": "FORMAL_UNLIMITED",
+                "message": "正式采集未设置" + "、".join(unlimited) + "上限；可能持续到站点结束。",
+                "requires_ack": True,
+            }
+        )
+
+    market = definition.market or (batch.market if batch is not None else None)
+    language = definition.language or (batch.language if batch is not None else None)
+    kind = "onboarding" if not has_rule else "sample" if sample_url else "production"
+    return {
+        "node_id": node.node_id,
+        "name": node.name,
+        "kind": kind,
+        "definition": _workbench_definition_payload(definition),
+        "rule": {
+            "task_version": definition.rule_version or None,
+            "active_version": active_version,
+            "needs_update": needs_update,
+            "task_status": version.status if version is not None else None,
+        },
+        "market": market,
+        "language": language,
+        "task_type": definition.task_type,
+        "collection_mode": definition.collection_mode,
+        "limits": {**limits, "max_attempts": (definition.limits or {}).get("max_attempts", 2)},
+        "limits_source": limit_sources,
+        "scope": {
+            "entry_url": definition.input_url,
+            "target_entry": sample_entry or target_entry(definition.input_url),
+            **limits,
+        },
+        "warnings": warnings,
+        "blockers": blockers,
+        "can_start": not blockers,
+        "requires_confirmation": any(
+            warning.get("requires_ack") for warning in warnings
+        ),
+        "acknowledge": {
+            "stale_rule": needs_update,
+            "unlimited_limits": formal_unlimited,
+        },
+        "onboarding": (
+            {"max_products": 6} if kind == "onboarding" else None
+        ),
     }
 
 
@@ -8754,6 +9024,21 @@ def create_app(
         except KeyError as exc:
             raise _error("NOT_FOUND", str(exc), 404) from exc
 
+    @app.get("/api/workbench/tasks/{node_id}/start-preview")
+    def get_workbench_task_start_preview(
+        node_id: str,
+        sample_url: Annotated[str | None, Query(max_length=2048)] = None,
+    ) -> dict[str, Any]:
+        try:
+            return _workbench_start_preview_payload(
+                store,
+                node_id,
+                rules_dir=rules,
+                sample_url=sample_url,
+            )
+        except KeyError as exc:
+            raise _error("NOT_FOUND", str(exc), 404) from exc
+
     @app.get("/api/workbench/tasks/{node_id}/runs")
     def list_workbench_task_runs(
         node_id: str,
@@ -9819,6 +10104,37 @@ def create_app(
                     "sample_url is not a product URL covered by the bound rule",
                     400,
                 )
+        preview = _workbench_start_preview_payload(
+            store,
+            node_id,
+            rules_dir=rules,
+            sample_url=sample_url or None,
+        )
+        missing_acks: list[tuple[str, str]] = []
+        if preview["acknowledge"]["stale_rule"] and not (
+            payload is not None and payload.acknowledge_stale
+        ):
+            missing_acks.append(
+                (
+                    "STALE_RULE_ACK_REQUIRED",
+                    (
+                        "任务绑定旧规则，请确认后以 "
+                        f"{definition.rule_version} 启动；结果会标记 STALE_RULE。"
+                    ),
+                )
+            )
+        if preview["acknowledge"]["unlimited_limits"] and not (
+            payload is not None and payload.acknowledge_unlimited
+        ):
+            missing_acks.append(
+                (
+                    "FORMAL_LIMITS_ACK_REQUIRED",
+                    "正式采集存在未设置的上限，请确认后启动。",
+                )
+            )
+        if missing_acks:
+            code, message = missing_acks[0]
+            raise _error(code, message, 409, {"preview": preview})
         definition_limits = dict(definition.limits or {})
         if sample_entry:
             # A sample run deliberately tests one concrete product page.

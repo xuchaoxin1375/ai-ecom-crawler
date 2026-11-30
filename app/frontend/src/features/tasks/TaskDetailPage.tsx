@@ -41,10 +41,10 @@ import {
   restoreTask,
   resumeTask,
   rewriteBuild,
-  startWorkbenchTask,
   taskExportUrl,
   type TaskSummary,
   type WorkbenchNode,
+  type WorkbenchStartResponse,
 } from "../../lib/api";
 import {
   coverageLabel,
@@ -70,6 +70,7 @@ import {
   type WorkbenchCleanupOutcome,
 } from "../workbench/WorkbenchCleanupDialog";
 import { WorkbenchRuleDrawer } from "../workbench/WorkbenchRuleDrawer";
+import { WorkbenchStartDialog } from "../workbench/WorkbenchStartDialogs";
 import { TaskCsvPreview } from "../sites/TaskCsvPreview";
 import { PagePreviewLink } from "../preview/PagePreviewProvider";
 import { taskResultsUnavailable } from "./taskResults";
@@ -272,6 +273,7 @@ export function TaskDetailPage() {
   const [cleanupOpen, setCleanupOpen] = useState(false);
   const [ruleDrawerTaskId, setRuleDrawerTaskId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"" | "cancel" | "new-run" | "stop-rewrite">("");
+  const [startRequestId, setStartRequestId] = useState("");
   const [confirmError, setConfirmError] = useState("");
   const [stopRewriteStep, setStopRewriteStep] = useState<
     "idle" | "cancelling" | "rewriting"
@@ -590,41 +592,26 @@ export function TaskDetailPage() {
   function openNewRun() {
     if (!task?.workbench?.can_start) return;
     setConfirmError("");
+    setStartRequestId(newStartRequestId());
     setDialog("new-run");
   }
 
-  async function startNewRun() {
-    const context = task?.workbench;
-    if (!context?.can_start) {
-      setConfirmError(context?.blocked_reason ?? "当前不能新建运行。");
+  async function handleNewRunStarted(response: WorkbenchStartResponse) {
+    if (response.task) {
+      setDialog("");
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["workbench"] });
+      navigate(`/tasks/${encodeURIComponent(response.task.task_id)}`);
       return;
     }
-    setBusy("new-run");
-    setConfirmError("");
-    try {
-      const response = await startWorkbenchTask(context.node_id, {
-        request_id: newStartRequestId(),
-      });
-      if (response.task) {
-        setDialog("");
-        void queryClient.invalidateQueries({ queryKey: ["tasks"] });
-        void queryClient.invalidateQueries({ queryKey: ["workbench"] });
-        navigate(`/tasks/${encodeURIComponent(response.task.task_id)}`);
-        return;
-      }
-      if (response.build?.build_id) {
-        setDialog("");
-        void queryClient.invalidateQueries({ queryKey: ["builds"] });
-        void queryClient.invalidateQueries({ queryKey: ["workbench"] });
-        navigate(`/builds/${encodeURIComponent(response.build.build_id)}`);
-        return;
-      }
-      setConfirmError("没有创建新运行；请检查任务配置和构建服务。");
-    } catch (exc) {
-      setConfirmError(exc instanceof Error ? exc.message : String(exc));
-    } finally {
-      setBusy("");
+    if (response.build?.build_id) {
+      setDialog("");
+      void queryClient.invalidateQueries({ queryKey: ["builds"] });
+      void queryClient.invalidateQueries({ queryKey: ["workbench"] });
+      navigate(`/builds/${encodeURIComponent(response.build.build_id)}`);
+      return;
     }
+    throw new Error("没有创建新运行；请检查任务配置和构建服务。");
   }
 
   function openStopRewrite() {
@@ -1615,27 +1602,17 @@ export function TaskDetailPage() {
         ) : null}
       </section>
 
-      <ConfirmBatchActionDialog
+      <WorkbenchStartDialog
         open={dialog === "new-run"}
+        nodeId={task.workbench?.node_id ?? null}
+        requestId={startRequestId}
         title="按任务配置再次采集？"
-        description={
-          task.workbench
-            ? `将使用任务「${task.workbench.name}」的当前规则 ${task.workbench.definition.rule_id}@${task.workbench.definition.rule_version} 新建一次采集。旧运行和结果保留。`
-            : "将按任务配置再次采集；旧运行和结果保留。"
-        }
-        consequence={
-          task.workbench?.sample_url
-            ? "新运行是完整运行，不会沿用这次样本 URL；使用任务的当前配置和默认预算，完成后可在任务树和最近运行中查看。"
-            : "新运行使用任务的当前配置和默认预算；规则版本或限额与本次运行不同时，以任务当前值为准。"
-        }
         confirmLabel="新建运行"
-        tone="warning"
-        busy={busy === "new-run"}
-        error={confirmError}
+        readOnly={readOnly}
         onOpenChange={(next) => {
-          if (!next && busy !== "new-run") setDialog("");
+          if (!next) setDialog("");
         }}
-        onConfirm={() => void startNewRun()}
+        onStarted={handleNewRunStarted}
       />
 
       <ConfirmBatchActionDialog

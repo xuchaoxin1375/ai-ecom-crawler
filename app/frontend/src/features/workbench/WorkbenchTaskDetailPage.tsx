@@ -15,11 +15,11 @@ import {
   getBuilds,
   getSystemInfo,
   getWorkbenchTaskDetail,
-  startWorkbenchTask,
   workbenchTaskExportUrl,
   type BuildMessages,
   type BuildStatus,
   type WorkbenchRunKind,
+  type WorkbenchStartResponse,
   type WorkbenchTaskDetail,
   type WorkbenchTaskRun,
 } from "../../lib/api";
@@ -40,6 +40,7 @@ import { Toast, useToast } from "../../components/ui/Toast";
 import { AgentActivityTimeline } from "../activity/AgentActivityTimeline";
 import { useBuildStream } from "../sites/useBuildStream";
 import { taskTypeLabel } from "../tasks/task";
+import { WorkbenchStartDialog } from "./WorkbenchStartDialogs";
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -343,6 +344,7 @@ export function WorkbenchTaskDetailPage() {
   const activeView = searchParams.get("view") === "agent" ? "agent" : "overview";
   const { toast, showToast, dismissToast } = useToast();
   const [busy, setBusy] = useState(false);
+  const [startOpen, setStartOpen] = useState(false);
 
   function selectView(view: "overview" | "agent") {
     const next = new URLSearchParams(searchParams);
@@ -374,28 +376,19 @@ export function WorkbenchTaskDetailPage() {
   const hasRule = Boolean(definition?.rule_id);
   const latestProduction = detail?.latest_production_run ?? null;
 
-  async function startRun() {
-    if (!detail || readOnly) return;
-    setBusy(true);
-    try {
-      const response = await startWorkbenchTask(nodeId);
-      if (response.build?.build_id) {
-        showToast("success", `已启动接入构建 ${response.build.build_id}。`);
-        navigate(`/builds/${encodeURIComponent(response.build.build_id)}`);
-        return;
-      }
-      if (response.task?.task_id) {
-        showToast("success", "已创建新运行。");
-        navigate(`/tasks/${encodeURIComponent(response.task.task_id)}`);
-        return;
-      }
-      showToast("info", "已提交启动请求。");
-      await detailQuery.refetch();
-    } catch (error) {
-      showToast("error", `启动失败：${errorText(error)}`);
-    } finally {
-      setBusy(false);
+  async function handleStarted(response: WorkbenchStartResponse) {
+    if (response.build?.build_id) {
+      showToast("success", `已启动接入构建 ${response.build.build_id}。`);
+      navigate(`/builds/${encodeURIComponent(response.build.build_id)}`);
+      return;
     }
+    if (response.task?.task_id) {
+      showToast("success", "已创建新运行。");
+      navigate(`/tasks/${encodeURIComponent(response.task.task_id)}`);
+      return;
+    }
+    showToast("info", "已提交启动请求。");
+    await detailQuery.refetch();
   }
 
   async function exportTaskResult() {
@@ -488,7 +481,7 @@ export function WorkbenchTaskDetailPage() {
         actions={
           <>
             <Button
-              onClick={() => void startRun()}
+              onClick={() => setStartOpen(true)}
               disabled={startDisabled}
               title={startTitle}
             >
@@ -605,7 +598,7 @@ export function WorkbenchTaskDetailPage() {
           canStart={detail.actions.can_start}
           busy={busy}
           readOnly={readOnly}
-          onStart={() => void startRun()}
+          onStart={() => setStartOpen(true)}
         />
       ) : (
         <>
@@ -757,6 +750,13 @@ export function WorkbenchTaskDetailPage() {
         </>
       )}
 
+      <WorkbenchStartDialog
+        open={startOpen}
+        nodeId={nodeId || null}
+        readOnly={readOnly}
+        onOpenChange={setStartOpen}
+        onStarted={handleStarted}
+      />
       <Toast toast={toast} onDismiss={dismissToast} />
     </div>
   );

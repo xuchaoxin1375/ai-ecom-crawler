@@ -9,6 +9,7 @@ import type {
   WorkbenchPendingTargets,
   WorkbenchRecentPage,
   WorkbenchRunConfig,
+  WorkbenchStartPreview,
   WorkbenchTreePayload,
 } from "../../lib/api";
 import { renderPage } from "../../test/renderPage";
@@ -93,6 +94,52 @@ const nodes: WorkbenchNode[] = [
 ];
 
 const tree: WorkbenchTreePayload = { nodes };
+
+function startPreview(
+  overrides: Partial<WorkbenchStartPreview> = {},
+): WorkbenchStartPreview {
+  return {
+    node_id: "n-1",
+    name: "fixture.example",
+    kind: "production",
+    definition,
+    rule: {
+      task_version: "2026.11.21-1",
+      active_version: "2026.11.21-1",
+      needs_update: false,
+      task_status: "active",
+    },
+    market: "GB",
+    language: "en-GB",
+    task_type: "product",
+    collection_mode: "formal",
+    limits: {
+      max_urls: 100,
+      max_products: 20,
+      max_seconds: 180,
+      max_attempts: 2,
+    },
+    limits_source: {
+      max_urls: "default",
+      max_products: "default",
+      max_seconds: "default",
+    },
+    scope: {
+      entry_url: definition.input_url,
+      target_entry: definition.input_url,
+      max_urls: 100,
+      max_products: 20,
+      max_seconds: 180,
+    },
+    warnings: [],
+    blockers: [],
+    can_start: true,
+    requires_confirmation: false,
+    acknowledge: { stale_rule: false, unlimited_limits: false },
+    onboarding: null,
+    ...overrides,
+  };
+}
 const recent: WorkbenchRecentPage = {
   total: 1,
   counts: { recent: 1, running: 1, queued: 0, removed: 0 },
@@ -492,6 +539,7 @@ function stubFetch(
   treePage: WorkbenchTreePayload = tree,
   pendingPage: WorkbenchPendingTargets = emptyPending,
   doneItems: Array<typeof productItem> = [productItem],
+  previewOverrides: Partial<WorkbenchStartPreview> = {},
 ) {
   let createdGroupCount = 0;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -699,6 +747,9 @@ function stubFetch(
     }
     if (path === "/api/workbench/tasks/n-1/runs") {
       return Response.json(taskRunsPage);
+    }
+    if (path === "/api/workbench/tasks/n-1/start-preview") {
+      return Response.json(startPreview(previewOverrides));
     }
     if (path === "/api/workbench/tasks/n-1/start" && init?.method === "POST") {
       return Response.json({ created: true, node_id: "n-1", task });
@@ -1203,6 +1254,50 @@ it("runs header bulk actions and exports the selected run", async () => {
   );
 });
 
+it("requires bulk confirmation before starting an unlimited formal task", async () => {
+  const fetchMock = stubFetch(false, recent, tree, emptyPending, [productItem], {
+    warnings: [
+      {
+        code: "FORMAL_UNLIMITED",
+        message: "正式采集未设置上限。",
+        requires_ack: true,
+      },
+    ],
+    requires_confirmation: true,
+    acknowledge: { stale_rule: false, unlimited_limits: true },
+  });
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const start = await screen.findByRole("button", { name: "开始采集可采任务" });
+  await waitFor(() => expect(start).toBeEnabled());
+  fireEvent.click(start);
+
+  const dialog = await screen.findByRole("dialog", { name: "批量启动前确认" });
+  const confirm = within(dialog).getByRole("button", {
+    name: "启动 1 个任务",
+  });
+  expect(confirm).toBeDisabled();
+  fireEvent.click(
+    within(dialog).getByRole("checkbox", {
+      name: /正式模式下使用未设置的上限/,
+    }),
+  );
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+
+  await waitFor(() => {
+    const call = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        String(url).includes("/api/workbench/tasks/n-1/start") &&
+        init?.method === "POST",
+    );
+    expect(call).toBeTruthy();
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+      acknowledge_unlimited: true,
+    });
+  });
+});
+
 it("opens the import and new batch dialogs from the tree", async () => {
   const fetchMock = stubFetch();
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
@@ -1399,6 +1494,10 @@ it("starts a finished task from the recent task context menu", async () => {
 
   const menu = await screen.findByRole("menu", { name: "最近运行操作" });
   fireEvent.click(within(menu).getByRole("menuitem", { name: /新建运行/ }));
+  const dialog = await screen.findByRole("dialog");
+  const confirm = within(dialog).getByRole("button", { name: "开始采集" });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
   await waitFor(() =>
     expect(
       fetchMock.mock.calls.some(
@@ -1581,6 +1680,12 @@ it("starts a task definition and opens the create dialogs", async () => {
   });
   await waitFor(() => expect(start).toBeEnabled());
   fireEvent.click(start);
+  const startDialog = await screen.findByRole("dialog");
+  const confirm = within(startDialog).getByRole("button", {
+    name: "开始采集",
+  });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
   await waitFor(() => {
     expect(
       fetchMock.mock.calls.some(([url]) =>
