@@ -263,8 +263,8 @@ it("switches between build status, evidence, repairs and logs", async () => {
   expect(await screen.findByRole("heading", { name: "验证证据" })).toBeVisible();
   fireEvent.click(screen.getByRole("tab", { name: /修复轮次/ }));
   expect(await screen.findByRole("heading", { name: "自动修复轮次" })).toBeVisible();
-  fireEvent.click(screen.getByRole("tab", { name: /日志与 Trace/ }));
-  expect(await screen.findByRole("heading", { name: "构建时间线" })).toBeVisible();
+  fireEvent.click(screen.getByRole("tab", { name: /活动时间线/ }));
+  expect(await screen.findByRole("heading", { name: "活动时间线" })).toBeVisible();
   expect(
     within(screen.getByRole("tabpanel")).getByRole("button", {
       name: "下载构建过程",

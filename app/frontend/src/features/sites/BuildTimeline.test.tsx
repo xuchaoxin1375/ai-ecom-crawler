@@ -87,10 +87,10 @@ describe("BuildTimeline", () => {
       />,
     );
 
-    expect(screen.getByText("构建时间线")).toBeInTheDocument();
+    expect(screen.getByText("活动时间线")).toBeInTheDocument();
     expect(screen.getByText("先检查站点结构和分页。")).toBeInTheDocument();
-    expect(screen.getByText("抓取")).toBeInTheDocument();
-    expect(screen.getByText("https://site.fr/")).toBeInTheDocument();
+    expect(screen.getByText(/^抓取 /)).toBeInTheDocument();
+    expect(screen.getByText(/https:\/\/site\.fr\//)).toBeInTheDocument();
     expect(screen.getByText("正在生成候选规则。")).toBeInTheDocument();
     expect(screen.getByText("实时")).toBeInTheDocument();
     expect(screen.getByText("思考仅实时展示，不写入 trace。")).toBeInTheDocument();
@@ -131,7 +131,7 @@ describe("BuildTimeline", () => {
     );
 
     expect(screen.getByText("工具活动")).toBeInTheDocument();
-    expect(screen.getByText("2 次")).toBeInTheDocument();
+    expect(screen.getByText(/2 次/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /工具活动/ }));
     fireEvent.click(screen.getByRole("button", { name: /抓取.*site\.fr/ }));

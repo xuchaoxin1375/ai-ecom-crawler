@@ -32,6 +32,7 @@ import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Toast, useToast } from "../../components/ui/Toast";
 import { taskTypeLabel } from "../tasks/task";
+import { AgentWorkSummary } from "../activity/AgentWorkSummary";
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -433,6 +434,8 @@ export function WorkbenchTaskDetailPage() {
         </dl>
       </Section>
 
+      {detail.build ? <AgentWorkSummary buildId={detail.build.build_id} /> : null}
+
       <Section
         title="生产运行"
         description={
@@ -515,20 +518,6 @@ export function WorkbenchTaskDetailPage() {
           </ul>
         )}
       </Section>
-
-      {detail.build ? (
-        <p className="text-xs text-ink-3">
-          最近构建{" "}
-          <Link
-            className="font-medium text-accent hover:underline"
-            to={`/builds/${encodeURIComponent(detail.build.build_id)}`}
-          >
-            {detail.build.build_id}
-          </Link>{" "}
-          · {detail.build.state}
-          {detail.build.outcome ? ` / ${detail.build.outcome}` : ""}
-        </p>
-      ) : null}
 
       {latestProduction ? (
         <p className="text-xs text-ink-3">

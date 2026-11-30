@@ -569,6 +569,6 @@ describe("WorkbenchRuleDrawer", () => {
       messages({ timeline: [], messages: [] }),
     );
 
-    expect(await screen.findByText(/未开启模型思考记录/)).toBeInTheDocument();
+    expect(await screen.findByText(/未开启思考记录/)).toBeInTheDocument();
   });
 });

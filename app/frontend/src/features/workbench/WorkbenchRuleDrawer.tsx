@@ -6,7 +6,6 @@ import { ArrowUpRight, CheckCircle2, Play, ShieldCheck, Trash2, X } from "lucide
 import {
   activateSiteRule,
   getBuild,
-  getBuildMessages,
   getRuleVersions,
   getSiteRule,
   getTask,
@@ -29,6 +28,7 @@ import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InlineNotice } from "../../components/ui/InlineNotice";
 import { cn } from "../../lib/cn";
 import { RuleVersionCleanupDialog } from "../rules/RuleVersionCleanupDialog";
+import { AgentWorkSummary } from "../activity/AgentWorkSummary";
 import {
   previewAttributes,
   previewImage,
@@ -51,12 +51,6 @@ function requestId(prefix: string): string {
     return `${prefix}-${crypto.randomUUID()}`;
   }
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-
-function shortText(value: string | undefined, limit = 480): string {
-  const text = (value ?? "").replace(/\s+/g, " ").trim();
-  if (text.length <= limit) return text;
-  return `${text.slice(0, limit)}…`;
 }
 
 function validationTone(
@@ -179,12 +173,6 @@ export function WorkbenchRuleDrawer({
       .map((sample) => String(sample.source_url || ""))
       .find(Boolean) ?? "";
   const effectiveSampleUrl = sampleUrl || defaultSampleUrl;
-  const messagesQuery = useQuery({
-    queryKey: ["build-messages", buildId],
-    queryFn: ({ signal }) => getBuildMessages(buildId ?? "", signal),
-    enabled: open && Boolean(buildId),
-    retry: false,
-  });
   const sampleTaskQuery = useQuery({
     queryKey: ["task", sampleTaskId],
     queryFn: ({ signal }) => getTask(sampleTaskId ?? "", signal),
@@ -248,17 +236,6 @@ export function WorkbenchRuleDrawer({
   const currentRunActive = runIsActive(node?.current_run?.state);
   const canStartRun = Boolean(
     node && taskVersion && !currentRunActive && !readOnly && !versionBusy,
-  );
-
-  const reasoning = (messagesQuery.data?.timeline ?? [])
-    .filter((item) => item.kind === "reasoning" && item.text?.trim())
-    .slice(-2)
-    .map((item) => shortText(item.text));
-  const finalText = shortText(
-    [...(messagesQuery.data?.messages ?? [])]
-      .reverse()
-      .find((message) => message.role === "assistant" && message.text?.trim())?.text,
-    420,
   );
 
   async function apply(action: PendingAction) {
@@ -818,40 +795,9 @@ export function WorkbenchRuleDrawer({
               <section className="mt-4 rounded-panel border border-line p-4">
                 <div className="flex items-center gap-2">
                   <ShieldCheck size={15} className="text-ink-3" aria-hidden="true" />
-                  <h2 className="text-sm font-semibold text-ink">模型修复摘要</h2>
+                  <h2 className="text-sm font-semibold text-ink">模型工作记录</h2>
                 </div>
-                {messagesQuery.isLoading ? (
-                  <p className="mt-2 text-xs text-ink-3">正在读取构建输出…</p>
-                ) : messagesQuery.isError ? (
-                  <p className="mt-2 text-xs text-ink-3">
-                    构建输出暂时不可读；可在构建详情查看完整日志。
-                  </p>
-                ) : reasoning.length || finalText ? (
-                  <div className="mt-2 space-y-3 text-xs leading-5 text-ink-2">
-                    {reasoning.length ? (
-                      <div>
-                        <p className="text-[11px] font-medium text-ink-3">思考片段</p>
-                        {reasoning.map((item, index) => (
-                          <p key={`reasoning-${index}`} className="mt-1 break-words">
-                            {item}
-                          </p>
-                        ))}
-                      </div>
-                    ) : null}
-                    {finalText ? (
-                      <div>
-                        <p className="text-[11px] font-medium text-ink-3">模型结论</p>
-                        <p className="mt-1 break-words">{finalText}</p>
-                      </div>
-                    ) : null}
-                  </div>
-                ) : (
-                  <p className="mt-2 text-xs leading-5 text-ink-3">
-                    {build && !build.reasoning_capture_enabled
-                      ? "本次构建未开启模型思考记录；可查看构建详情中的工具调用和可见消息。"
-                      : "本次构建没有可展示的思考片段。"}
-                  </p>
-                )}
+                <AgentWorkSummary buildId={buildId} embedded />
               </section>
 
               <section className="mt-4 rounded-panel border border-line p-4">

@@ -116,7 +116,12 @@ function json(body: unknown, status = 200): Response {
 
 function stubFetch(
   value: WorkbenchTaskDetail,
-  options: { readOnly?: boolean; startTaskId?: string } = {},
+  options: {
+    readOnly?: boolean;
+    startTaskId?: string;
+    buildPayload?: unknown;
+    messagesPayload?: unknown;
+  } = {},
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input.toString();
@@ -124,6 +129,12 @@ function stubFetch(
       return json({
         runtime: { read_only: Boolean(options.readOnly) },
       });
+    }
+    if (url.includes("/messages") && url.includes("/api/builds/")) {
+      return json(options.messagesPayload ?? {});
+    }
+    if (url.includes("/api/builds/") && !url.includes("/messages")) {
+      return json({ build: options.buildPayload ?? {} });
     }
     if (
       url.includes(`/api/workbench/tasks/${value.node.node_id}/start`) &&
@@ -179,6 +190,64 @@ it("renders task configuration, production history and samples", async () => {
       .getAllByRole("link", { name: "web-1" })
       .some((link) => link.getAttribute("href") === "/tasks/web-1"),
   ).toBe(true);
+});
+
+it("shows the latest build's model work summary", async () => {
+  stubFetch(
+    detail({
+      build: { build_id: "build-1", state: "FINISHED", outcome: "succeeded" },
+    }),
+    {
+      buildPayload: {
+        build_id: "build-1",
+        state: "FINISHED",
+        outcome: "succeeded",
+        reasoning_capture_enabled: true,
+        reasoning_live: true,
+        reasoning_retained: false,
+        model: { providerID: "fixture", id: "model-1", variant: "high" },
+        updated_at: date,
+      },
+      messagesPayload: {
+        timeline: [
+          {
+            kind: "reasoning",
+            created_at: date,
+            text: "先检查首页和商品页，再选择 stealth 引擎。",
+          },
+          {
+            kind: "tool",
+            created_at: date,
+            name: "webfetch",
+            status: "success",
+            input: { url: "https://fixture.example/p1.html" },
+            duration_ms: 1200,
+          },
+        ],
+        messages: [
+          { created_at: date, role: "assistant", text: "规则已生成并通过样本验证。" },
+        ],
+      },
+    },
+  );
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1" },
+    <WorkbenchTaskDetailPage />,
+  );
+
+  expect(await screen.findByText("模型工作记录")).toBeVisible();
+  expect(
+    await screen.findByText(
+      "先检查首页和商品页，再选择 stealth 引擎。",
+      {},
+      { timeout: 5000 },
+    ),
+  ).toBeVisible();
+  expect(screen.getAllByText("https://fixture.example/p1.html").length).toBeGreaterThan(
+    0,
+  );
+  expect(screen.getByText("规则已生成并通过样本验证。")).toBeVisible();
 });
 
 it("starts a new run from the task detail page", async () => {

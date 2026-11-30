@@ -1,0 +1,147 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import axe from "axe-core";
+import { describe, expect, it } from "vitest";
+import type { BuildMessages, BuildStatus } from "../../lib/api";
+import { AgentActivityTimeline } from "./AgentActivityTimeline";
+
+function build(overrides: Partial<BuildStatus> = {}): BuildStatus {
+  return {
+    build_id: "build-1",
+    batch_id: "b-1",
+    site_key: "site.fr",
+    state: "FINISHED",
+    outcome: "succeeded",
+    mode: "build",
+    workspace: null,
+    session_id: null,
+    model: null,
+    proxy: null,
+    proxy_configured: false,
+    error: null,
+    rule: null,
+    created_at: "2026-11-23T10:00:00Z",
+    updated_at: "2026-11-23T10:01:05Z",
+    started_at: "2026-11-23T10:00:00Z",
+    finished_at: "2026-11-23T10:01:05Z",
+    elapsed_seconds: 65,
+    events: [],
+    pending_permissions: [],
+    pending_dependencies: [],
+    trace_available: true,
+    reasoning_capture_enabled: true,
+    reasoning_live: true,
+    reasoning_retained: true,
+    repair_limit: 1,
+    repair_round: 0,
+    repairs: [],
+    continuations: [],
+    archive: null,
+    archive_stats: null,
+    catalog: null,
+    ...overrides,
+  };
+}
+
+function messages(overrides: Partial<BuildMessages> = {}): BuildMessages {
+  return {
+    build_id: "build-1",
+    state: "FINISHED",
+    live: false,
+    messages: [],
+    reasoning: [],
+    reasoning_retained: true,
+    timeline: [
+      {
+        kind: "reasoning",
+        created_at: "2026-11-23T10:00:01Z",
+        text: "先检查站点结构和分页。",
+      },
+      {
+        kind: "tool",
+        created_at: "2026-11-23T10:00:02Z",
+        name: "webfetch",
+        status: "completed",
+        input: { url: "https://site.fr/" },
+        output: "HTTP 200",
+        duration_ms: 1400,
+      },
+      {
+        kind: "tool",
+        created_at: "2026-11-23T10:00:03Z",
+        name: "read",
+        status: "completed",
+        input: { path: "rules/site.yml" },
+        output: "rule body",
+        duration_ms: 200,
+      },
+      {
+        kind: "text",
+        created_at: "2026-11-23T10:00:04Z",
+        role: "assistant",
+        text: "正在生成候选规则。",
+      },
+      {
+        kind: "tool",
+        created_at: "2026-11-23T10:00:05Z",
+        name: "write",
+        status: "failed",
+        input: { path: "out/rule.yaml" },
+        output: "permission denied",
+        duration_ms: 80,
+      },
+    ],
+    timeline_truncated: false,
+    truncated: false,
+    ...overrides,
+  };
+}
+
+function renderTimeline(overrides: Partial<BuildStatus> = {}) {
+  return render(
+    <AgentActivityTimeline
+      build={build(overrides)}
+      messages={messages()}
+      live={false}
+      autoFollow={false}
+    />,
+  );
+}
+
+describe("AgentActivityTimeline", () => {
+  it("renders reasoning, grouped tools, text and the final status", () => {
+    renderTimeline();
+
+    expect(screen.getByText("活动时间线")).toBeInTheDocument();
+    expect(screen.getByText("思考")).toBeInTheDocument();
+    expect(screen.getByText("工具活动")).toBeInTheDocument();
+    expect(screen.getByText("正在生成候选规则。")).toBeInTheDocument();
+    expect(screen.getByText("已完成，用时 1 分 5 秒")).toBeInTheDocument();
+  });
+
+  it("expands reasoning and tool details", () => {
+    renderTimeline();
+
+    fireEvent.click(screen.getByRole("button", { name: /思考/ }));
+    expect(screen.getByText("先检查站点结构和分页。")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /工具活动/ }));
+    fireEvent.click(screen.getByRole("button", { name: /抓取/ }));
+    expect(screen.getAllByText("入参").length).toBeGreaterThan(0);
+    expect(screen.getByText("HTTP 200")).toBeInTheDocument();
+  });
+
+  it("shows a failed tool with an error affordance", () => {
+    renderTimeline();
+
+    expect(screen.getByRole("button", { name: /写入/ })).toBeInTheDocument();
+    expect(screen.getByText("permission denied")).toBeInTheDocument();
+  });
+
+  it("has no axe violations", async () => {
+    const { container } = renderTimeline();
+    const results = await axe.run(container, {
+      rules: { "color-contrast": { enabled: false } },
+    });
+    expect(results.violations).toEqual([]);
+  });
+});
