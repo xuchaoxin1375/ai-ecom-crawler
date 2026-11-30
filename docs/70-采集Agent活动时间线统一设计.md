@@ -392,7 +392,8 @@ export function AgentActivityTimeline(props: AgentActivityTimelineProps) {
 | 任务详情 390 | 通过；无横向溢出，compact 行可读 |
 | 运行详情 | 通过；说明本次采集运行不调用模型，并链接到对应构建的 Agent 活动时间线 |
 | 页面边距 | 任务详情/运行详情/构建详情 1280 外沿 32px、390 为 16px；任务详情此前因 `/workbench` 前缀被误判为全宽页的 0px 边距已修复 |
-| 外壳回归 | 新增 `pageShell.test.ts`：只有 `/workbench` 首页全宽，`/workbench/tasks/*`、`/tasks/*`、`/builds/*` 都走标准页面容器 |
+| 外壳回归 | 新增 `pageShell.test.ts`：只有 `/workbench` 首页全宽，`/workbench/tasks/*`、`/tasks/*`、`/builds/*` 都走标准页面容器；新增 `scripts/check_frontend_shell.py`，用真实浏览器断言 1280/390 的容器 padding、max-width、横向溢出 |
+| 骨架溢出 | Playwright 门禁发现运行详情加载骨架 `w-96` 在 390 下横向溢出；已改为 `max-w-full` 并复跑通过 |
 | 规则抽屉 390 | 通过；无横向溢出，规则版本/验证/样本操作不受影响 |
 | 浏览器控制台 | 构建详情无错误 |
 | 前端检查 | 354 项测试、lint、typecheck、format:check、build |

@@ -132,9 +132,9 @@ function DetailSkeleton() {
         正在读取运行详情…
       </span>
       <div className="rounded-panel border border-line bg-surface p-6">
-        <div className="h-3 w-28 animate-pulse rounded bg-surface-sunken" />
-        <div className="mt-5 h-7 w-72 animate-pulse rounded bg-surface-sunken" />
-        <div className="mt-3 h-3 w-96 animate-pulse rounded bg-surface-sunken" />
+        <div className="h-3 w-28 max-w-full animate-pulse rounded bg-surface-sunken" />
+        <div className="mt-5 h-7 w-72 max-w-full animate-pulse rounded bg-surface-sunken" />
+        <div className="mt-3 h-3 w-96 max-w-full animate-pulse rounded bg-surface-sunken" />
       </div>
       <div className="h-24 animate-pulse rounded-panel border border-line bg-surface" />
       <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,8fr)_minmax(320px,4fr)]">
