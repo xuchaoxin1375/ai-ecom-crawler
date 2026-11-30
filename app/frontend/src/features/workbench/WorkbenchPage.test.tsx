@@ -781,7 +781,7 @@ it("selects recent runs and switches the bottom pane tabs", async () => {
   expect(screen.queryByText(/已选/)).not.toBeInTheDocument();
   fireEvent.click(within(screen.getByLabelText("最近运行")).getByText(/web-1/));
 
-  fireEvent.click(screen.getByRole("tab", { name: "运行详情" }));
+  fireEvent.click(screen.getByRole("tab", { name: "运行摘要" }));
   expect(screen.getByText("规则")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("tab", { name: "文件与导出" }));
   expect(screen.getByRole("link", { name: /下载当前运行导出包/ })).toBeInTheDocument();
@@ -865,8 +865,8 @@ it("resizes and collapses the workbench panels", async () => {
   ).not.toBeInTheDocument();
   expect(screen.queryByRole("tabpanel", { name: "运行日志" })).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("tab", { name: "运行详情" }));
-  expect(screen.getByRole("tabpanel", { name: "运行详情" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: "运行摘要" }));
+  expect(screen.getByRole("tabpanel", { name: "运行摘要" })).toBeInTheDocument();
   expect(screen.getByRole("separator", { name: "调整上下窗格高度" })).toHaveAttribute(
     "aria-valuenow",
     "62",

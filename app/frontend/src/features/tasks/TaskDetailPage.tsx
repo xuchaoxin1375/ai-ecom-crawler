@@ -1068,6 +1068,15 @@ export function TaskDetailPage() {
             {task.workbench?.node_id ? (
               <Button asChild variant="secondary">
                 <Link
+                  to={`/workbench/tasks/${encodeURIComponent(task.workbench.node_id)}`}
+                >
+                  任务详情
+                </Link>
+              </Button>
+            ) : null}
+            {task.workbench?.node_id ? (
+              <Button asChild variant="secondary">
+                <Link
                   to={`/workbench?node=${encodeURIComponent(
                     task.workbench.node_id,
                   )}&rule=1`}

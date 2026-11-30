@@ -3797,7 +3797,7 @@ export function WorkbenchPage() {
                   [
                     ["logs", "运行日志", "日志"],
                     ["data", "实时数据", "数据"],
-                    ["detail", "运行详情", "详情"],
+                    ["detail", "运行摘要", "摘要"],
                     ["config", "运行配置", "配置"],
                     ["files", "文件与导出", "文件"],
                   ] as const
@@ -3998,7 +3998,7 @@ export function WorkbenchPage() {
             ) : bottomTab === "detail" ? (
               <div
                 role="tabpanel"
-                aria-label="运行详情"
+                aria-label="运行摘要"
                 className="min-h-0 flex-1 overflow-y-auto"
               >
                 {!selectedTaskId && !selectedNode ? (

@@ -289,7 +289,7 @@ export function AppShell() {
   const isModelSettings = location.pathname.startsWith("/models");
   const isTrash = location.pathname.startsWith("/settings/trash");
   const isSystemSettings = location.pathname.startsWith("/settings");
-  const isWorkbench = location.pathname.startsWith("/workbench");
+  const isWorkbench = /^\/workbench\/?$/.test(location.pathname);
   const showBreadcrumb = isTaskDetail || isWorkbenchTaskDetail || isBuildDetail;
 
   const visualOpen = pinned || (!suppressed && (hovered || focused));
