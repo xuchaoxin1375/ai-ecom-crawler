@@ -2,7 +2,7 @@
 title: 运行归属与虚拟运行子行
 spec_id: SPEC-73
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 updated: 2026-11-30
 design_doc: ../73-任务运行归属与规则所有权设计.md
@@ -73,7 +73,7 @@ design_doc: ../73-任务运行归属与规则所有权设计.md
 | T-03 虚拟运行子行与隐藏/删除 | OpenCode | `app/frontend/src/features/workbench/WorkbenchPage.tsx`、新增 `app/frontend/src/features/workbench/WorkbenchTaskRuns.tsx`、`app/frontend/src/lib/api.ts`、`app/frontend/src/features/workbench/WorkbenchPage.test.tsx` | 运行详情页主体、树持久结构、清理层级 | T-02 | AC-06、AC-07、AC-09 | 前端 lint／typecheck／test／format／build | 测试与截图 | IMPLEMENTED |
 | T-04 激活文案与清理入口 | OpenCode | `app/frontend/src/features/builds/BuildDetailPage.tsx`、`app/frontend/src/features/rules/RuleCandidateCard.tsx`、`app/frontend/src/features/workbench/WorkbenchCleanupDialog.tsx` 及对应测试 | 规则账本、构建流程、清理预览契约 | T-03 | AC-07、AC-08 | 前端测试 | 测试与截图 | IMPLEMENTED |
 | T-05 文档同步 | OpenCode | `docs/73-任务运行归属与规则所有权设计.md`、`docs/specs/SPEC-73.md`、`docs/15-交接.md`、`docs/README.md`、`docs/specs/README.md`、`docs/49-任务树与最近任务工作台设计.md`、`docs/66-任务运行与规则版本模型设计.md` | 历史验收和归档 | T-01～T-04 | 现行文档口径一致，链接和导出通过 | `check_docs_links.py --require-tracked`、`check_examples.py`、导出 | 命令输出 | IMPLEMENTED |
-| T-06 真实入口与临时账本走查 | OpenCode | 仅证据目录 | 真实账本写操作、真实站点采集 | T-03、T-04 | 8765 加载新构建，展开任务、加载更多、筛选和 390 走查；隐藏/删除/恢复在临时实例走查 | 浏览器走查 | `workbench/spec-73-run-ownership-20261130/` | IMPLEMENTED |
+| T-06 真实入口与临时账本走查 | OpenCode | 仅证据目录 | 真实账本写操作、真实站点采集 | T-03、T-04 | 8765 加载新构建，展开任务、加载更多、筛选和 390 走查；隐藏/删除/恢复在临时实例走查 | 浏览器走查 | `workbench/spec-73-run-ownership-20261130/` | VERIFIED |
 
 ## 共享文件
 
@@ -128,8 +128,13 @@ design_doc: ../73-任务运行归属与规则所有权设计.md
 - 验证：后端 `api` 240 项、`build` 165 项、`runtime` 115 项和 `ruff` 通过；前端 361 项、lint、typecheck、format:check、build 通过；OpenAPI 快照已重新生成。
 - 8765 已加载新构建，只读走查 `www.mylussocasa.co.uk` 展开 6 条运行、打开运行详情、1280／390 无页面级横向溢出；证据在仓库外 `workbench/spec-73-run-ownership-20261130/`。未在真实账本执行隐藏、删除或恢复；这些由既有清理/回收站测试覆盖。
 
+## 验收记录
+
+2026-11-30 项目方在 8765 验收通过：任务行展开虚拟运行子行、最近运行隐藏不影响任务树、运行详情链接、状态/类型筛选、1280／390 布局符合预期。验收基于后端 `api` 240 项、`build` 165 项、`runtime` 115 项和 `ruff`，前端 361 项、lint／typecheck／format／build，以及 8765 只读走查。真实账本未执行隐藏、删除或恢复；删除/恢复由既有清理/回收站测试覆盖。
+
 ## 变更记录
 
 - 2026-11-30：创建 P0 spec；用户确认“任务自带规则、虚拟运行子行、旧规则随运行快照保留、先写文档再分阶段实现”。本切片只落运行归属和树展开，任务自带规则迁移留到 P1；状态 `draft`。
 - 2026-11-30：用户确认直接进入 T-01；spec 转 `in-progress`，T-01 实现并完成后端分组验证，AC-01～AC-03 通过；T-02～T-06 待做。
 - 2026-11-30：T-02～T-06 实现并完成自动验证；后端 `api` 240、`build` 165、`runtime` 115，前端 361 项和构建通过；8765 只读走查 1280／390。spec 转 `implemented`，等待用户验收。
+- 2026-11-30：项目方在 8765 验收通过；spec 转 `verified`，P0 收口，任务自带规则迁移留到 P1。

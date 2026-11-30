@@ -34,7 +34,6 @@ updated: 2026-11-29
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [SPEC-73](SPEC-73.md) | 运行归属与虚拟运行子行 | implemented | OpenCode | [73](../73-任务运行归属与规则所有权设计.md) | 按 spec 任务表 | 待用户验收；T-01～T-06 已实现 | `workbench/spec-73-run-ownership-20261130/` |
 | [SPEC-65E](SPEC-65E.md) | 结果有效性与默认导出白名单 | implemented | OpenCode | [55](../55-数据清理与规则变更设计.md) | 按 spec 任务表 | 待用户验收；T-01～T-04 已实现 | `workbench/spec-65e-result-validity-20261129/` |
 | [SPEC-69](SPEC-69.md) | 构建期资源直读与出口选择 | implemented | OpenCode | [69](../69-构建期资源直读与出口选择设计.md) | 按 spec 任务表 | 待用户验收；T3 真实出口验证待授权 | `workbench/spec-69-egress-20261130/` |
 
@@ -44,6 +43,7 @@ updated: 2026-11-29
 
 | 规格 | 标题 | 状态 | 验收日期 | 设计文档 | 证据 |
 | --- | --- | --- | --- | --- | --- |
+| [SPEC-73](SPEC-73.md) | 运行归属与虚拟运行子行 | verified | 2026-11-30 | [73](../73-任务运行归属与规则所有权设计.md) | `workbench/spec-73-run-ownership-20261130/` |
 | [SPEC-72](SPEC-72.md) | Agent 运行记录整页重排与批量管理 | verified | 2026-11-30 | [72](../72-Agent运行记录与批量管理设计.md) | `workbench/spec-72-agent-runs-20261130/` |
 | [SPEC-68A](SPEC-68A.md) | 删除面板与回收站 | verified | 2026-11-30 | [68](../68-批量清理与回收站设计.md) | `workbench/spec-68a-trash-20261130/` |
 | [SPEC-68B](SPEC-68B.md) | 批量清理与任务树选择 | verified | 2026-11-30 | [68](../68-批量清理与回收站设计.md) | `workbench/spec-68b-batch-20261130/` |
