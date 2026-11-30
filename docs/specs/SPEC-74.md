@@ -2,9 +2,9 @@
 title: 数据清理组件与套餐
 spec_id: SPEC-74
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
-updated: 2026-11-30
+updated: 2026-12-01
 design_doc: ../74-数据清理组件与套餐设计.md
 ---
 
@@ -84,3 +84,4 @@ design_doc: ../74-数据清理组件与套餐设计.md
 
 - 2026-11-30：用户确认默认简单、按需详细的清理方向，以及规则文件／构建工作区作为删除任务的可选附加项；创建本 spec，状态 `draft`，等待设计确认后进入实现。
 - 2026-11-30：组件模型、默认四个方式、高级自定义、构建工作区清理、旧 `level` 兼容、OpenAPI 快照和 8765 只读走查完成；后端 `api` 245 项、`build` 165 项、`ruff` 通过，前端 361 项及 lint／typecheck／format／build 通过；spec 状态改为 `implemented`，等待用户验收。
+- 2026-12-01：项目方确认视为验收通过；状态改为 `verified`。验收不追溯补记此前未执行的真实删除、还原和彻底删除操作。

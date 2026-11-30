@@ -34,10 +34,8 @@ updated: 2026-11-30
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [SPEC-75](SPEC-75.md) | 新站任务创建与 Agent 活动时间线 | implemented | OpenCode | [75](../75-新站任务与Agent活动时间线设计.md) | 按 spec 任务表 | 待用户验收；真实构建与 3 件样本已通过 | 见 spec 证据段 |
 | [SPEC-65E](SPEC-65E.md) | 结果有效性与默认导出白名单 | implemented | OpenCode | [55](../55-数据清理与规则变更设计.md) | 按 spec 任务表 | 待用户验收；T-01～T-04 已实现 | `workbench/spec-65e-result-validity-20261129/` |
 | [SPEC-69](SPEC-69.md) | 构建期资源直读与出口选择 | implemented | OpenCode | [69](../69-构建期资源直读与出口选择设计.md) | 按 spec 任务表 | 待用户验收；T3 真实出口验证待授权 | `workbench/spec-69-egress-20261130/` |
-| [SPEC-74](SPEC-74.md) | 数据清理组件与套餐 | implemented | OpenCode | [74](../74-数据清理组件与套餐设计.md) | 按 spec 任务表 | 待用户验收；T-01～T-05 已实现 | `workbench/spec-74-cleanup-components-20261130/` |
 
 `SPEC-65C` 和 `SPEC-65D` 已验收，见下方已完成规格。
 
@@ -45,6 +43,8 @@ updated: 2026-11-30
 
 | 规格 | 标题 | 状态 | 验收日期 | 设计文档 | 证据 |
 | --- | --- | --- | --- | --- | --- |
+| [SPEC-75](SPEC-75.md) | 新站任务创建与 Agent 活动时间线 | verified | 2026-12-01 | [75](../75-新站任务与Agent活动时间线设计.md) | 见 spec 证据段 |
+| [SPEC-74](SPEC-74.md) | 数据清理组件与套餐 | verified | 2026-12-01 | [74](../74-数据清理组件与套餐设计.md) | `workbench/spec-74-cleanup-components-20261130/` |
 | [SPEC-73](SPEC-73.md) | 运行归属与虚拟运行子行 | verified | 2026-11-30 | [73](../73-任务运行归属与规则所有权设计.md) | `workbench/spec-73-run-ownership-20261130/` |
 | [SPEC-72](SPEC-72.md) | Agent 运行记录整页重排与批量管理 | verified | 2026-11-30 | [72](../72-Agent运行记录与批量管理设计.md) | `workbench/spec-72-agent-runs-20261130/` |
 | [SPEC-68A](SPEC-68A.md) | 删除面板与回收站 | verified | 2026-11-30 | [68](../68-批量清理与回收站设计.md) | `workbench/spec-68a-trash-20261130/` |

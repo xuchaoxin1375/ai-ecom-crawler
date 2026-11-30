@@ -1,8 +1,8 @@
 ---
 title: 新站任务创建与 Agent 活动时间线
 document_type: spec
-status: implemented
-updated: 2026-11-30
+status: verified
+updated: 2026-12-01
 design: ../75-新站任务与Agent活动时间线设计.md
 ---
 
@@ -63,8 +63,10 @@ npm run build
 - 思考：`reasoning_retained=true`，`trace.json` 23 段 reasoning，`agent-activity.jsonl` 129 行。
 - 8765：双击任务节点进入 `?view=agent`；Agent 活动视图显示构建选择器、规则版本和完整时间线；失败节点显示“构建失败／查看失败构建”。
 
+2026-12-01 项目方确认视为验收通过，状态改为 `verified`。
+
 ## 未覆盖
 
 - 隐藏宿主仍是批次/site 过渡实现；站点注册表拆分后复审。
 - 历史构建入队时未开启 reasoning，任务时间线只显示工具／文本，并提示 OpenCode 会话 ID。
-- 真实构建的最终成功／失败和样本运行导出待本轮真实模型验证。
+- 视觉证据、启动预览、正式限额、用户手册等后续项已记录在[待办](../75-新站任务与Agent活动时间线设计.md#待办2026-12-01)，不在本 spec 验收范围。
