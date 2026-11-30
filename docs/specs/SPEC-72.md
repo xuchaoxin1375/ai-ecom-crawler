@@ -2,7 +2,7 @@
 title: Agent 运行记录整页重排与批量管理
 spec_id: SPEC-72
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 updated: 2026-11-30
 design_doc: ../72-Agent运行记录与批量管理设计.md
@@ -54,10 +54,10 @@ design_doc: ../72-Agent运行记录与批量管理设计.md
 
 | 任务 | 负责人 | 允许修改 | 只读／禁止 | 依赖 | 完成判据 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| T-01 批量控制与服务端搜索 | OpenCode | `app/src/ecom_crawler/web/app.py`、`app/tests/test_web.py`、`app/frontend/src/lib/api.ts` | 运行状态机、清理层级、导出 | 无 | `batch/control` 逐项结果、`q` 搜索和参数校验覆盖 | `app/tests/run.py api`、`ruff` | 仓库外 `workbench/spec-72-agent-runs-20261130/` | IMPLEMENTED |
-| T-02 页面重排、命名与批量 UI | OpenCode | `app/frontend/src/features/tasks/TasksPage.tsx`、`app/frontend/src/features/tasks/TasksPage.test.tsx`、`app/frontend/src/app/AppShell.tsx`、`app/frontend/src/app/NotFoundPage.tsx`、`app/frontend/src/lib/listReturn.test.tsx` | 运行详情、工作台、构建详情 | T-01 | 六列单行表格、选择、批量条、清理弹窗、命名和 390 卡片 | `npm run lint`、`typecheck`、`test`、`format:check`、`build` | 同上 | IMPLEMENTED |
-| T-03 文档同步 | OpenCode | `docs/72-Agent运行记录与批量管理设计.md`、`docs/specs/SPEC-72.md`、`docs/术语表.md`、`docs/27-开发与运行时概念行话说明.md`、`docs/49-任务树与最近任务工作台设计.md`、`docs/55-数据清理与规则变更设计.md` | 历史验收和归档 | T-02 | 现行文档的导航和术语一致，设计／spec 可检索 | `check_docs_links.py --require-tracked`、`check_examples.py`、导出 | 同上 | IMPLEMENTED |
-| T-04 真实入口验收 | OpenCode | 仅证据目录 | 业务代码 | T-02 | 8765 加载新构建，1280／390 走查选择、批量条、清理弹窗和搜索；确认框由组件测试覆盖 | 浏览器走查 | 同上 | IMPLEMENTED |
+| T-01 批量控制与服务端搜索 | OpenCode | `app/src/ecom_crawler/web/app.py`、`app/tests/test_web.py`、`app/frontend/src/lib/api.ts` | 运行状态机、清理层级、导出 | 无 | `batch/control` 逐项结果、`q` 搜索和参数校验覆盖 | `app/tests/run.py api`、`ruff` | 仓库外 `workbench/spec-72-agent-runs-20261130/` | VERIFIED |
+| T-02 页面重排、命名与批量 UI | OpenCode | `app/frontend/src/features/tasks/TasksPage.tsx`、`app/frontend/src/features/tasks/TasksPage.test.tsx`、`app/frontend/src/app/AppShell.tsx`、`app/frontend/src/app/NotFoundPage.tsx`、`app/frontend/src/lib/listReturn.test.tsx` | 运行详情、工作台、构建详情 | T-01 | 六列单行表格、选择、批量条、清理弹窗、命名和 390 卡片 | `npm run lint`、`typecheck`、`test`、`format:check`、`build` | 同上 | VERIFIED |
+| T-03 文档同步 | OpenCode | `docs/72-Agent运行记录与批量管理设计.md`、`docs/specs/SPEC-72.md`、`docs/术语表.md`、`docs/27-开发与运行时概念行话说明.md`、`docs/49-任务树与最近任务工作台设计.md`、`docs/55-数据清理与规则变更设计.md` | 历史验收和归档 | T-02 | 现行文档的导航和术语一致，设计／spec 可检索 | `check_docs_links.py --require-tracked`、`check_examples.py`、导出 | 同上 | VERIFIED |
+| T-04 真实入口验收 | OpenCode | 仅证据目录 | 业务代码 | T-02 | 8765 加载新构建，1280／390 走查选择、批量条、清理弹窗和搜索；确认框由组件测试覆盖 | 浏览器走查 | 同上 | VERIFIED |
 
 ## 共享文件
 
@@ -90,3 +90,4 @@ design_doc: ../72-Agent运行记录与批量管理设计.md
 
 - 2026-11-30：创建；用户确认按“Agent 运行记录 + 批量清理／删除 + 批量取消／暂停／继续 + 整页 Cloudflare 风格”推进。
 - 2026-11-30：实现和自动验证完成；后端新增批量控制和 `q` 搜索，前端完成命名、整页重排、选择与批量条；`api` 237 项、前端 359 项、lint／typecheck／format／build 和 `ruff` 通过。8765 只读走查 1280／390，未在真实账本执行暂停、取消、清理或删除；确认框由组件测试覆盖。spec 状态 `implemented`，等待用户界面验收。
+- 2026-11-30：项目方在 8765 验收通过；提交 `8547442` 已推送，CI `app` 与 `docs` 均 success。spec 状态 `verified`。
