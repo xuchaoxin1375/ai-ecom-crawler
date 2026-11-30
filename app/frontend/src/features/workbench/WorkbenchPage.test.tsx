@@ -1668,6 +1668,41 @@ it("creates intermediate groups for a nested task name", async () => {
   );
 });
 
+it("creates a pending task without a rule or group", async () => {
+  const fetchMock = stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "新建" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "新建单个任务" }));
+  const dialog = await screen.findByRole("dialog", { name: "新建单个任务" });
+  fireEvent.change(within(dialog).getByLabelText(/站点 URL/), {
+    target: { value: "https://unknown.example/" },
+  });
+  expect(
+    within(dialog).getByText(/未匹配到规则时会创建待接入任务/),
+  ).toBeInTheDocument();
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "创建任务" }));
+  await waitFor(() => {
+    const taskCalls = fetchMock.mock.calls.filter(
+      ([url]) => String(url) === "/api/workbench/tasks",
+    );
+    expect(taskCalls).toHaveLength(1);
+  });
+  const body = fetchMock.mock.calls
+    .filter(([url]) => String(url) === "/api/workbench/tasks")
+    .map(([, init]) => JSON.parse(String(init?.body)))[0];
+  expect(body).toEqual(
+    expect.objectContaining({
+      input_url: "https://unknown.example/",
+      parent_id: null,
+      rule_id: "",
+      rule_version: "",
+      collection_mode: "sample",
+    }),
+  );
+});
+
 it("shows task rule version, stale markers and sample-only state", async () => {
   const sampleRun = {
     ...task,

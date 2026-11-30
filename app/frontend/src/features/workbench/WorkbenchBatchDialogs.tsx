@@ -411,6 +411,7 @@ export function WorkbenchNewBatchDialog({
 }: NewBatchDialogProps) {
   const [name, setName] = useState("");
   const [parentId, setParentId] = useState(initialParentId ?? "");
+  const [collectionMode, setCollectionMode] = useState<"sample" | "formal">("sample");
   const [country, setCountry] = useState("FR");
   const [language, setLanguage] = useState("fr");
   const [market, setMarket] = useState("FR");
@@ -457,7 +458,7 @@ export function WorkbenchNewBatchDialog({
     setLocalError("");
     onSubmit({
       name: batchName,
-      collection_mode: "formal",
+      collection_mode: collectionMode,
       country: country.trim() || null,
       language: language.trim() || null,
       market: market.trim() || null,
@@ -512,6 +513,24 @@ export function WorkbenchNewBatchDialog({
                   {group.label}
                 </option>
               ))}
+            </Select>
+          </div>
+          <div>
+            <label
+              className="mb-1 block text-xs font-medium text-ink-3"
+              htmlFor="workbench-new-batch-mode"
+            >
+              采集模式
+            </label>
+            <Select
+              id="workbench-new-batch-mode"
+              value={collectionMode}
+              onChange={(event) =>
+                setCollectionMode(event.target.value as "sample" | "formal")
+              }
+            >
+              <option value="sample">试采（默认 100 URL／20 商品／180 秒）</option>
+              <option value="formal">正式采集（创建后需设置限额）</option>
             </Select>
           </div>
           <div>

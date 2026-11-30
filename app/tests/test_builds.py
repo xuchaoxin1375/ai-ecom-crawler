@@ -778,6 +778,11 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertIsNotNone(build)
             self.assertEqual(build.validation["auto_collect"]["status"], "created")
             self.assertEqual(build.validation["auto_collect"]["node_id"], node_id)
+            definition = self.store.get_workbench_task_def(node_id)
+            self.assertIsNotNone(definition)
+            self.assertTrue(definition.rule_id)
+            self.assertTrue(definition.rule_version)
+            self.assertTrue(definition.rule_path)
 
     def test_onboarding_budget_settings_apply_only_to_new_builds(self) -> None:
         manager = self._manager(FakeBuildAdapter(self.root, hang=True))

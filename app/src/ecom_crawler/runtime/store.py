@@ -94,7 +94,8 @@ CREATE TABLE IF NOT EXISTS batches (
     updated_at TEXT NOT NULL,
     archived_at TEXT,
     collection_mode TEXT,
-    folder_id TEXT
+    folder_id TEXT,
+    hidden INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS batch_sites (
@@ -653,6 +654,10 @@ class TaskStore:
                 connection.execute("ALTER TABLE batches ADD COLUMN collection_mode TEXT")
             if "folder_id" not in batch_columns:
                 connection.execute("ALTER TABLE batches ADD COLUMN folder_id TEXT")
+            if "hidden" not in batch_columns:
+                connection.execute(
+                    "ALTER TABLE batches ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0"
+                )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_batches_folder ON batches(folder_id)"
             )
@@ -1968,10 +1973,20 @@ class TaskStore:
         if cursor.rowcount != 1:
             raise BatchTransitionError("only idle trial batches can start formal collection")
 
-    def list_batches(self, *, include_archived: bool = False) -> list[Batch]:
-        query = "SELECT * FROM batches"
+    def list_batches(
+        self,
+        *,
+        include_archived: bool = False,
+        include_hidden: bool = False,
+    ) -> list[Batch]:
+        clauses: list[str] = []
         if not include_archived:
-            query += " WHERE archived_at IS NULL"
+            clauses.append("archived_at IS NULL")
+        if not include_hidden:
+            clauses.append("hidden = 0")
+        query = "SELECT * FROM batches"
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
         query += " ORDER BY created_at DESC, batch_id DESC"
         with self._connect() as connection:
             rows = connection.execute(query).fetchall()
@@ -2477,6 +2492,7 @@ class TaskStore:
             "category",
             "task_type",
             "collection_mode",
+            "batch_id",
             "rule_id",
             "rule_version",
             "rule_path",
@@ -6648,8 +6664,8 @@ def _insert_batch(connection: sqlite3.Connection, batch: Batch) -> None:
         INSERT INTO batches (
             batch_id, name, country, market, language, category,
             note, created_at, updated_at, archived_at, collection_mode,
-            folder_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            folder_id, hidden
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             batch.batch_id,
@@ -6664,6 +6680,7 @@ def _insert_batch(connection: sqlite3.Connection, batch: Batch) -> None:
             batch.archived_at,
             batch.collection_mode,
             batch.folder_id,
+            int(batch.hidden),
         ),
     )
 
@@ -6693,6 +6710,7 @@ def _batch_from_row(row: sqlite3.Row) -> Batch:
         archived_at=row["archived_at"],
         collection_mode=dict(row).get("collection_mode"),
         folder_id=dict(row).get("folder_id"),
+        hidden=bool(dict(row).get("hidden", 0)),
     )
 
 

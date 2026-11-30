@@ -104,6 +104,7 @@ export function WorkbenchTaskDialog({
   const [ruleKey, setRuleKey] = useState(
     definition ? `${definition.rule_id}@${definition.rule_version}` : "",
   );
+  const [ruleTouched, setRuleTouched] = useState(Boolean(definition));
   const [collectionMode, setCollectionMode] = useState<"sample" | "formal">(
     definition?.collection_mode === "formal" ? "formal" : "sample",
   );
@@ -183,9 +184,25 @@ export function WorkbenchTaskDialog({
     [rules, taskType],
   );
 
+  const matchedRules = useMemo(() => {
+    const host = dialogHostKey(inputUrl);
+    if (!host) return [];
+    return validRules.filter((rule) =>
+      (rule.domains ?? []).some((domain) => dialogHostKey(domain) === host),
+    );
+  }, [inputUrl, validRules]);
+
   const selectedRule =
-    validRules.find((rule) => `${rule.rule_id}@${rule.rule_version}` === ruleKey) ??
-    validRules[0];
+    ruleKey === "__pending__"
+      ? undefined
+      : (validRules.find(
+          (rule) => `${rule.rule_id}@${rule.rule_version}` === ruleKey,
+        ) ?? (ruleKey ? undefined : matchedRules[0]));
+  const ruleSelectionValue = selectedRule
+    ? `${selectedRule.rule_id}@${selectedRule.rule_version}`
+    : ruleKey === "__pending__"
+      ? "__pending__"
+      : "";
 
   const duplicateCandidates = useMemo(() => {
     if (editing) return [];
@@ -233,7 +250,16 @@ export function WorkbenchTaskDialog({
       setLocalError("站点 URL 不能为空");
       return;
     }
-    if (!selectedRule?.rule_id || !selectedRule.rule_version) {
+    if (editing && definition?.rule_id && ruleKey === "__pending__") {
+      setLocalError("已绑定规则的任务不能改为待接入；请新建任务。");
+      return;
+    }
+    if (
+      !editing &&
+      ruleKey &&
+      ruleKey !== "__pending__" &&
+      (!selectedRule?.rule_id || !selectedRule.rule_version)
+    ) {
       setLocalError("请选择可用的规则包");
       return;
     }
@@ -313,16 +339,24 @@ export function WorkbenchTaskDialog({
     const initialRuleKey = definition
       ? `${definition.rule_id}@${definition.rule_version}`
       : "";
-    const ruleChanged =
-      !definition || ruleKey !== initialRuleKey || taskType !== definition.task_type;
-    const update: WorkbenchTaskUpdateRequest = ruleChanged
-      ? {
-          ...common,
-          rule_id: selectedRule.rule_id,
-          rule_version: selectedRule.rule_version,
-          task_type: taskType,
-        }
-      : common;
+    const selectedRuleKey = selectedRule
+      ? `${selectedRule.rule_id}@${selectedRule.rule_version}`
+      : "";
+    const ruleChanged = Boolean(
+      selectedRule &&
+      (!definition ||
+        selectedRuleKey !== initialRuleKey ||
+        taskType !== definition.task_type),
+    );
+    const update: WorkbenchTaskUpdateRequest =
+      ruleChanged && selectedRule
+        ? {
+            ...common,
+            rule_id: selectedRule.rule_id ?? "",
+            rule_version: selectedRule.rule_version ?? "",
+            task_type: taskType,
+          }
+        : common;
     if (editing) {
       onSubmitUpdate?.(update);
       return;
@@ -339,8 +373,8 @@ export function WorkbenchTaskDialog({
     onSubmit(
       {
         ...update,
-        rule_id: selectedRule.rule_id,
-        rule_version: selectedRule.rule_version,
+        rule_id: selectedRule?.rule_id ?? "",
+        rule_version: selectedRule?.rule_version ?? "",
         task_type: taskType,
         name: name.trim() || null,
         input_url: parsedUrl.toString(),
@@ -405,8 +439,8 @@ export function WorkbenchTaskDialog({
             ) : null}
             {validRules.length === 0 ? (
               <ErrorNotice
-                title="没有可用规则包"
-                message={`当前规则目录没有支持${taskType === "discovery" ? "发现" : "商品"}任务的规则。请先在采集分组中完成接入或激活规则。`}
+                title="当前没有可用规则包"
+                message={`仍可创建待接入任务；保存后从节点启动接入构建。`}
                 compact
               />
             ) : null}
@@ -461,6 +495,7 @@ export function WorkbenchTaskDialog({
                   disabled={editing}
                   onChange={(event) => {
                     setInputUrl(event.target.value);
+                    if (!editing && !ruleTouched) setRuleKey("");
                     setLocalError("");
                     setShowDuplicateWarning(false);
                   }}
@@ -588,17 +623,13 @@ export function WorkbenchTaskDialog({
                   className="mb-1 block text-xs font-medium text-ink-3"
                   htmlFor="workbench-task-rule"
                 >
-                  规则包 <span className="text-danger">*</span>
+                  规则包（可选）
                 </label>
                 <Select
                   id="workbench-task-rule"
-                  value={
-                    ruleKey ||
-                    (selectedRule
-                      ? `${selectedRule.rule_id}@${selectedRule.rule_version}`
-                      : "")
-                  }
+                  value={ruleSelectionValue}
                   onChange={(event) => {
+                    setRuleTouched(true);
                     setRuleKey(event.target.value);
                     const rule = validRules.find(
                       (item) =>
@@ -607,6 +638,8 @@ export function WorkbenchTaskDialog({
                     if (rule?.market && !market) setMarket(rule.market);
                   }}
                 >
+                  <option value="">自动匹配（按站点域名）</option>
+                  <option value="__pending__">待接入（不绑定规则）</option>
                   {validRules.map((rule) => (
                     <option
                       key={`${rule.rule_id}@${rule.rule_version}`}
@@ -617,6 +650,11 @@ export function WorkbenchTaskDialog({
                     </option>
                   ))}
                 </Select>
+                <p className="mt-1 text-[11px] leading-5 text-ink-3">
+                  {selectedRule
+                    ? `已匹配 ${selectedRule.rule_id}@${selectedRule.rule_version}；保存后仍可手动改。`
+                    : "未匹配到规则时会创建待接入任务，稍后可从节点启动接入构建。"}
+                </p>
               </div>
               <div>
                 <label

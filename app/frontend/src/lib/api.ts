@@ -367,6 +367,7 @@ export interface TaskWorkbenchContext {
 export interface TaskCleanupState {
   details_cleared_at: string | null;
   results_cleared_at: string | null;
+  cleared_components?: Record<string, string>;
 }
 
 export interface TaskSummary {
@@ -1209,8 +1210,8 @@ export interface WorkbenchTaskCreateRequest {
   input_url: string;
   parent_id?: string | null;
   allow_duplicate?: boolean;
-  rule_id: string;
-  rule_version: string;
+  rule_id?: string;
+  rule_version?: string;
   task_type?: "product" | "discovery";
   collection_mode?: "sample" | "formal";
   country?: string | null;

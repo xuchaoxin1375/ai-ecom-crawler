@@ -3941,16 +3941,28 @@
             "title": "Proxy"
           },
           "rule_id": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Rule Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Id"
           },
           "rule_version": {
-            "maxLength": 120,
-            "minLength": 1,
-            "title": "Rule Version",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Version"
           },
           "task_type": {
             "default": "product",
@@ -3963,9 +3975,7 @@
           }
         },
         "required": [
-          "input_url",
-          "rule_id",
-          "rule_version"
+          "input_url"
         ],
         "title": "WorkbenchTaskCreateRequest",
         "type": "object"

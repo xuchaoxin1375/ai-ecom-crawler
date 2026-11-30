@@ -34,6 +34,7 @@ updated: 2026-11-29
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [SPEC-75](SPEC-75.md) | 新站任务创建与 Agent 活动时间线 | implemented | OpenCode | [75](../75-新站任务与Agent活动时间线设计.md) | 按 spec 任务表 | 待用户验收；真实构建与 3 件样本已通过 | 见 spec 证据段 |
 | [SPEC-65E](SPEC-65E.md) | 结果有效性与默认导出白名单 | implemented | OpenCode | [55](../55-数据清理与规则变更设计.md) | 按 spec 任务表 | 待用户验收；T-01～T-04 已实现 | `workbench/spec-65e-result-validity-20261129/` |
 | [SPEC-69](SPEC-69.md) | 构建期资源直读与出口选择 | implemented | OpenCode | [69](../69-构建期资源直读与出口选择设计.md) | 按 spec 任务表 | 待用户验收；T3 真实出口验证待授权 | `workbench/spec-69-egress-20261130/` |
 

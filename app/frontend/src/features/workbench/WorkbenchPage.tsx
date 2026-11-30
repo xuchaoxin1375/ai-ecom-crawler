@@ -723,7 +723,7 @@ export function WorkbenchPage() {
       toggleGroupCollapsed(node.node_id);
       return;
     }
-    navigate(`/workbench/tasks/${encodeURIComponent(node.node_id)}`);
+    navigate(`/workbench/tasks/${encodeURIComponent(node.node_id)}?view=agent`);
   }
 
   function recentRowBusy(item: WorkbenchRecentItem): boolean {
@@ -2750,12 +2750,18 @@ export function WorkbenchPage() {
       build.outcome === "succeeded" &&
       !ruleReady,
     );
+    const buildFailed = Boolean(
+      build &&
+      build.state === "FINISHED" &&
+      build.outcome !== "succeeded" &&
+      !ruleReady,
+    );
     const needsOnboarding = !isGroup && !ruleReady;
     const canStart =
       !isGroup &&
       (ruleReady
         ? !run || (!isActiveState(runState) && runState !== null)
-        : !buildActive && !buildCandidate);
+        : !buildActive && !buildCandidate && !buildFailed);
     const dropPosition =
       dropTarget !== "root" && dropTarget?.nodeId === node.node_id
         ? dropTarget.position
@@ -2883,7 +2889,7 @@ export function WorkbenchPage() {
                   : "点击切换选择"
                 : isGroup
                   ? "双击展开或收起"
-                  : "双击打开任务详情"
+                  : "双击打开 Agent 活动"
             }`}
           >
             {isGroup ? (
@@ -2930,8 +2936,19 @@ export function WorkbenchPage() {
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate font-medium">{node.name}</span>
                   {needsOnboarding ? (
-                    <span className="ml-auto shrink-0 text-[11px] text-ink-3">
-                      {buildActive ? "构建中" : buildCandidate ? "待激活" : "待接入"}
+                    <span
+                      className={cn(
+                        "ml-auto shrink-0 text-[11px]",
+                        buildFailed ? "text-danger" : "text-ink-3",
+                      )}
+                    >
+                      {buildActive
+                        ? "构建中"
+                        : buildCandidate
+                          ? "待激活"
+                          : buildFailed
+                            ? "构建失败"
+                            : "待接入"}
                     </span>
                   ) : runState ? (
                     <span
@@ -2992,12 +3009,23 @@ export function WorkbenchPage() {
               </span>
             )}
           </button>
-          {!isGroup && (buildActive || buildCandidate) && build ? (
+          {!isGroup && (buildActive || buildCandidate || buildFailed) && build ? (
             <Link
               to={`/builds/${encodeURIComponent(build.build_id)}`}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-surface-muted hover:text-accent"
+              className={cn(
+                "flex h-6 w-6 shrink-0 items-center justify-center rounded-control hover:bg-surface-muted",
+                buildFailed
+                  ? "text-danger hover:text-danger"
+                  : "text-ink-3 hover:text-accent",
+              )}
               aria-label={`查看构建 ${build.build_id}`}
-              title={buildActive ? "接入构建进行中" : "构建已完成，待激活规则"}
+              title={
+                buildActive
+                  ? "接入构建进行中"
+                  : buildFailed
+                    ? "构建失败；打开构建详情继续原会话或重新构建"
+                    : "构建已完成，待激活规则"
+              }
             >
               <GitBranchPlus size={13} aria-hidden="true" />
             </Link>
@@ -4413,9 +4441,15 @@ export function WorkbenchPage() {
                       build.outcome === "succeeded" &&
                       !ruleReady,
                     );
+                    const buildFailed = Boolean(
+                      build &&
+                      build.state === "FINISHED" &&
+                      build.outcome !== "succeeded" &&
+                      !ruleReady,
+                    );
                     const canStart = ruleReady
                       ? !run || (!isActiveState(runState) && runState !== null)
-                      : !buildActive && !buildCandidate;
+                      : !buildActive && !buildCandidate && !buildFailed;
                     const items: WorkbenchMenuItem[] = [];
                     if (run?.can_continue) {
                       items.push({
@@ -4426,10 +4460,18 @@ export function WorkbenchPage() {
                         onSelect: () => openRunConfig(run.task_id),
                       });
                     }
-                    if (!ruleReady && (buildActive || buildCandidate) && build) {
+                    if (
+                      !ruleReady &&
+                      (buildActive || buildCandidate || buildFailed) &&
+                      build
+                    ) {
                       items.push({
                         key: "view-build",
-                        label: buildActive ? "查看接入构建" : "查看候选规则",
+                        label: buildActive
+                          ? "查看接入构建"
+                          : buildFailed
+                            ? "查看失败构建"
+                            : "查看候选规则",
                         icon: <GitBranchPlus size={14} />,
                         onSelect: () =>
                           navigate(`/builds/${encodeURIComponent(build.build_id)}`),

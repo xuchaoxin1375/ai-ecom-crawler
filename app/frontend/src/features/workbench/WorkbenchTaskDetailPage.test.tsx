@@ -129,6 +129,65 @@ function stubFetch(
         runtime: { read_only: Boolean(options.readOnly) },
       });
     }
+    if (url.includes("/api/builds?") && init?.method !== "POST") {
+      return json({
+        builds: [
+          {
+            build_id: "build-1",
+            site_key: "fixture.example",
+            state: "FINISHED",
+            outcome: "succeeded",
+            mode: "build",
+            session_id: "ses-1",
+            reasoning_capture_enabled: true,
+            reasoning_live: true,
+            reasoning_retained: true,
+            rule: { rule_version: "2026.11.21-1" },
+            created_at: date,
+            updated_at: date,
+            started_at: date,
+            finished_at: date,
+            elapsed_seconds: 12,
+          },
+          {
+            build_id: "build-0",
+            site_key: "fixture.example",
+            state: "FINISHED",
+            outcome: "failed",
+            mode: "build",
+            session_id: "ses-0",
+            reasoning_capture_enabled: false,
+            reasoning_live: false,
+            reasoning_retained: false,
+            rule: { rule_version: "2026.11.20-1" },
+            created_at: date,
+            updated_at: date,
+            started_at: date,
+            finished_at: date,
+            elapsed_seconds: 9,
+          },
+        ],
+      });
+    }
+    if (url.includes("/messages")) {
+      return json({
+        build_id: "build-1",
+        state: "FINISHED",
+        live: false,
+        messages: [],
+        reasoning: [{ created_at: date, text: "先检查首页和商品页" }],
+        reasoning_retained: true,
+        timeline: [
+          {
+            kind: "reasoning",
+            created_at: date,
+            text: "先检查首页和商品页",
+          },
+        ],
+        timeline_truncated: false,
+        truncated: false,
+      });
+    }
     if (url.includes("/api/builds/") && !url.includes("/messages")) {
       return json({ build: options.buildPayload ?? {} });
     }
@@ -214,6 +273,25 @@ it("does not render build Agent activity on task detail", async () => {
   expect(
     screen.queryByText("先检查首页和商品页，再选择 stealth 引擎。"),
   ).not.toBeInTheDocument();
+});
+
+it("shows the agent activity timeline from task builds", async () => {
+  stubFetch(
+    detail({
+      build: { build_id: "build-1", state: "FINISHED", outcome: "succeeded" },
+    }),
+  );
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1", search: "?view=agent" },
+    <WorkbenchTaskDetailPage />,
+  );
+
+  expect(await screen.findByText("Agent 活动时间线")).toBeVisible();
+  fireEvent.click(await screen.findByText("思考"));
+  expect(await screen.findByText("先检查首页和商品页")).toBeVisible();
+  expect(screen.getAllByText(/规则 2026\.11\.21-1/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/规则 2026\.11\.20-1/).length).toBeGreaterThan(0);
 });
 
 it("starts a new run from the task detail page", async () => {

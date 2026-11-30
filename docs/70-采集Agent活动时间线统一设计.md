@@ -19,6 +19,8 @@ updated: 2026-11-30
 
 旧 `BuildTimeline`、`BuildWorkSummary` 和规则抽屉内联摘要只作为现状与回退基线，不作为必须保留的架构。目标是把它们收敛为一套事件投影和一套行组件；旧实现可以在迁移完成后删除或替换。
 
+> 2026-11-30 更新：任务详情的 compact 摘要已移除；任务详情改为完整 Agent 活动视图（`?view=agent`），按构建版本切换并复用 `AgentActivityTimeline`。本页 compact 相关段落作为历史设计保留，最新实现见[75](75-新站任务与Agent活动时间线设计.md)。
+
 ## 结论
 
 **推荐采用 shadcn/ui 新版 AI Elements 的 `Trace` 作为行原语（copy-in），配合现有 React/Tailwind/Radix 组件，做一层领域适配。** 不引入 assistant-ui 运行时、Ant Design X、CopilotKit 或 OpenCode session-ui。

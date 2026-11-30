@@ -1400,21 +1400,18 @@ class BuildManager:
             or Path.home() / ".config" / "proxy-resources.json"
         )
         self.proxy_registry = Path(configured_registry).expanduser().resolve()
-        dev_trace = _env_flag("ECOM_BUILD_DEV_TRACE")
+        # Local pilot default: keep the agent's reasoning available for review
+        # and efficiency analysis.  Operations that need a smaller evidence
+        # footprint can opt out explicitly with the environment flags.
         self.reasoning_capture_enabled = (
             capture_reasoning
             if capture_reasoning is not None
-            else _env_flag("ECOM_BUILD_CAPTURE_REASONING", dev_trace)
+            else _env_flag("ECOM_BUILD_CAPTURE_REASONING", True)
         )
-        # Live reasoning is useful for the build timeline; persisting it into
-        # trace.json is a separate, explicit decision because the trace is kept
-        # as local evidence and may contain page or prompt content.  The
-        # development switch turns both on by default; an explicit per-switch
-        # environment value still wins.
         self.persist_reasoning_enabled = (
             persist_reasoning
             if persist_reasoning is not None
-            else _env_flag("ECOM_BUILD_PERSIST_REASONING", dev_trace)
+            else _env_flag("ECOM_BUILD_PERSIST_REASONING", True)
         )
         self.robots_probe = robots_probe or _probe_robots
         self._trace_reasoning: dict[str, bool] = {}
@@ -3222,6 +3219,12 @@ Read first, in this order:
 - Logins, payments and personal-data submission are outside this build unless
   the operator explicitly includes them.
 - Stay within the brief's request and time budget; do not crawl the whole site.
+- Scope page waits to the URL type that uses them. A product-only
+  `wait_selector` belongs under `fetch.per_url_type.product.wait_selector`; a
+  global `fetch.browser.wait_selector` also runs on entry and listing pages and
+  can exhaust the validation budget. For a challenge site, set
+  `fetch.timeout_ms` and `browser.challenge_wait_ms` above the measured cold
+  start instead of copying the defaults.
 
 ## Visual evidence
 
@@ -4451,6 +4454,24 @@ correct the rule; a currency or market mismatch fails host validation.
                     proxy=record.proxy,
                     note=note,
                 )
+                workbench_node_id = str(
+                    record.request.get("workbench_node_id") or ""
+                ).strip()
+                if workbench_node_id:
+                    definition = self.store.get_workbench_task_def(workbench_node_id)
+                    if definition is not None and not definition.rule_id:
+                        self.store.update_workbench_task(
+                            workbench_node_id,
+                            utc_now(),
+                            rule_id=rule_id,
+                            rule_version=rule_version,
+                            rule_path=(
+                                str(validation.get("rule_path") or "")
+                                or record.rule_path
+                                or rule_name
+                            ),
+                            note=note,
+                        )
             if record.feedback_id or record.feedback_ids:
                 for feedback in self._linked_feedbacks(record):
                     if feedback.status == "REPAIRING":
@@ -5122,6 +5143,44 @@ correct the rule; a currency or market mismatch fails host validation.
             render_trace_markdown(trace),
             encoding="utf-8",
         )
+        activity, _ = _trace_timeline(trace)
+        activity_lines: list[str] = [
+            json.dumps(
+                {
+                    "kind": "meta",
+                    "build_id": build_id,
+                    "model": trace.get("model"),
+                    "tokens": trace.get("tokens"),
+                    "cost": trace.get("cost"),
+                    "reasoning_retained": bool(trace.get("reasoning_retained")),
+                },
+                ensure_ascii=False,
+            )
+        ]
+        for item in activity:
+            kind = str(item.get("kind") or "")
+            line: dict[str, Any] = {
+                "kind": kind,
+                "ts": item.get("created_at"),
+            }
+            if kind == "tool":
+                line.update(
+                    {
+                        "tool": item.get("name"),
+                        "status": item.get("status"),
+                        "call_id": item.get("call_id"),
+                    }
+                )
+            else:
+                line["text"] = str(item.get("text") or "")[:4000]
+            activity_lines.append(json.dumps(line, ensure_ascii=False))
+        (out_dir / "agent-activity.jsonl").write_text(
+            "\n".join(activity_lines) + "\n",
+            encoding="utf-8",
+        )
+        # A summary may have been requested while the trace was being written;
+        # drop that stale cache so the next read sees reasoning_retained.
+        self._trace_meta_cache.pop(build_id, None)
 
     def _find_rule(self, session: BuildSession) -> Path:
         plan_dir = session.workspace.out_dir / "plan"
@@ -5483,9 +5542,8 @@ correct the rule; a currency or market mismatch fails host validation.
         repair_limit = self._repair_limits.get(build_id)
         repairs = list(self._repairs.get(build_id, []))
         request = dict(record.request or {})
-        trace_meta: dict[str, Any] = {}
+        trace_meta = self._trace_meta(build_id, record.workspace)
         if repair_limit is None:
-            trace_meta = self._trace_meta(build_id, record.workspace)
             repair_limit = int(trace_meta.get("repair_limit") or 0)
             if not trace_meta and request.get("repair_rounds") is not None:
                 repair_limit = int(request.get("repair_rounds") or 0)

@@ -115,6 +115,7 @@ class Batch:
     archived_at: str | None = None
     collection_mode: str | None = None
     folder_id: str | None = None
+    hidden: bool = False
 
 
 @dataclass

@@ -264,8 +264,8 @@ class WorkbenchTaskCreateRequest(BaseModel):
     input_url: str = Field(min_length=1, max_length=1000)
     parent_id: str | None = Field(default=None, max_length=40)
     allow_duplicate: bool = False
-    rule_id: str = Field(min_length=1, max_length=200)
-    rule_version: str = Field(min_length=1, max_length=120)
+    rule_id: str | None = Field(default=None, max_length=200)
+    rule_version: str | None = Field(default=None, max_length=120)
     task_type: Literal["product", "discovery"] = "product"
     collection_mode: Literal["sample", "formal"] = "sample"
     country: str | None = Field(default=None, max_length=80)
@@ -3187,11 +3187,7 @@ def _workbench_task_detail_payload(
     blocked_reason: str | None = None
     needs_onboarding = False
     if not definition.rule_id or not definition.rule_path:
-        if (
-            definition.batch_id
-            and site is not None
-            and site.readiness not in {"invalid", "duplicate"}
-        ):
+        if site is None or site.readiness not in {"invalid", "duplicate"}:
             if build is not None and build.state in ACTIVE_BUILD_STATES:
                 blocked_reason = f"接入构建进行中：{build.build_id}"
             elif (
@@ -3203,10 +3199,7 @@ def _workbench_task_detail_payload(
             else:
                 needs_onboarding = True
         else:
-            blocked_reason = (
-                "任务尚未绑定规则，且没有可用的批次来源；"
-                "请先在任务工作台完成接入。"
-            )
+            blocked_reason = "站点无效或重复，不能启动接入构建。"
     elif version is not None and version.status in {"rejected", "retired"}:
         blocked_reason = (
             f"任务规则状态为 {version.status}；请先更新任务版本。"
@@ -3251,7 +3244,7 @@ def _workbench_task_detail_payload(
         "definition": _workbench_definition_payload(definition),
         "batch": (
             {"batch_id": batch.batch_id, "name": batch.name}
-            if batch is not None
+            if batch is not None and not batch.hidden
             else None
         ),
         "site": (
@@ -8080,7 +8073,11 @@ def create_app(
                     rule_id=rule["rule_id"] if rule is not None else "",
                     rule_version=rule["rule_version"] if rule is not None else "",
                     rule_path=str(rule["path"]) if rule is not None else "",
-                    limits={},
+                    limits=(
+                        Limits().model_dump()
+                        if batch.collection_mode == "sample"
+                        else {}
+                    ),
                     proxy=site.proxy,
                     note=site.note or (note if rule is None else None),
                     created_at=now,
@@ -8310,26 +8307,38 @@ def create_app(
 
     @app.post("/api/workbench/tasks", status_code=201)
     def create_workbench_task(payload: WorkbenchTaskCreateRequest) -> dict[str, Any]:
-        if rules is None or not rules.is_dir():
-            raise _error("RULES_NOT_CONFIGURED", "serve --rules-dir is not set", 400)
-        entries = _rule_entries(rules)
-        matches = [
-            entry
-            for entry in entries
-            if entry.get("rule_id") == payload.rule_id
-            and entry.get("rule_version") == payload.rule_version
-        ]
-        if not matches:
-            raise _error("NOT_FOUND", "rule package not found", 404)
-        if len(matches) != 1 or not matches[0].get("valid"):
-            raise _error("INVALID_RULE", "rule package is invalid or duplicated", 400)
-        entry = matches[0]
-        if payload.task_type not in entry.get("task_types", []):
+        rule_id = (payload.rule_id or "").strip()
+        rule_version = (payload.rule_version or "").strip()
+        if bool(rule_id) != bool(rule_version):
             raise _error(
-                "INVALID_TASK_TYPE",
-                f"rule does not support {payload.task_type}",
-                400,
+                "INVALID_RULE",
+                "rule_id and rule_version must be provided together",
+                422,
             )
+        entry: dict[str, Any] | None = None
+        if rule_id:
+            if rules is None or not rules.is_dir():
+                raise _error("RULES_NOT_CONFIGURED", "serve --rules-dir is not set", 400)
+            entries = _rule_entries(rules)
+            matches = [
+                candidate
+                for candidate in entries
+                if candidate.get("rule_id") == rule_id
+                and candidate.get("rule_version") == rule_version
+            ]
+            if not matches:
+                raise _error("NOT_FOUND", "rule package not found", 404)
+            if len(matches) != 1 or not matches[0].get("valid"):
+                raise _error(
+                    "INVALID_RULE", "rule package is invalid or duplicated", 400
+                )
+            entry = matches[0]
+            if payload.task_type not in entry.get("task_types", []):
+                raise _error(
+                    "INVALID_TASK_TYPE",
+                    f"rule does not support {payload.task_type}",
+                    400,
+                )
         parsed = normalize_site(payload.input_url)
         if not parsed.valid or not (parsed.site_key or parsed.domain):
             raise _error(
@@ -8337,15 +8346,16 @@ def create_app(
                 parsed.error or "站点 URL 无效",
                 422,
             )
-        rule_domains = [
-            _workbench_host_key(str(domain)) for domain in entry.get("domains", [])
-        ]
-        if rule_domains and _workbench_host_key(parsed.domain) not in rule_domains:
-            raise _error(
-                "RULE_SITE_MISMATCH",
-                "站点域名与所选规则包不匹配",
-                422,
-            )
+        if entry is not None:
+            rule_domains = [
+                _workbench_host_key(str(domain)) for domain in entry.get("domains", [])
+            ]
+            if rule_domains and _workbench_host_key(parsed.domain) not in rule_domains:
+                raise _error(
+                    "RULE_SITE_MISMATCH",
+                    "站点域名与所选规则包不匹配",
+                    422,
+                )
         if payload.parent_id:
             parent = store.get_workbench_node(payload.parent_id)
             if parent is None:
@@ -8412,9 +8422,9 @@ def create_app(
             input_url=payload.input_url.strip(),
             domain=parsed.domain,
             site_key=site_key,
-            rule_id=payload.rule_id,
-            rule_version=payload.rule_version,
-            rule_path=str(entry["path"]),
+            rule_id=rule_id,
+            rule_version=rule_version,
+            rule_path=str(entry["path"]) if entry is not None else "",
             task_type=payload.task_type,
             collection_mode=payload.collection_mode,
             country=payload.country,
@@ -8423,7 +8433,8 @@ def create_app(
             category=payload.category,
             limits=payload.limits.model_dump(),
             proxy=payload.proxy,
-            note=payload.note,
+            note=payload.note
+            or (None if entry is not None else "待接入：未匹配受管规则包"),
             created_at=now,
             updated_at=now,
         )
@@ -9305,6 +9316,43 @@ def create_app(
             "skipped": skipped,
         }
 
+    def ensure_standalone_onboarding(
+        definition: WorkbenchTaskDef,
+    ) -> tuple[Batch, BatchSite]:
+        """Create the hidden build host for a task that has no batch/group.
+
+        The user-facing task stays independent: this batch is only the build
+        harness' site record.  It is hidden from batch lists and group pickers.
+        """
+        now = utc_now()
+        batch = Batch(
+            batch_id=f"b-{uuid.uuid4().hex[:12]}",
+            name=f"系统接入：{definition.domain}",
+            country=definition.country,
+            market=definition.market,
+            language=definition.language,
+            category=definition.category,
+            note="系统接入宿主，不在分组列表展示",
+            collection_mode=definition.collection_mode,
+            hidden=True,
+            created_at=now,
+            updated_at=now,
+        )
+        store.create_batch(batch)
+        site = BatchSite(
+            batch_id=batch.batch_id,
+            site_key=definition.site_key,
+            domain=definition.domain,
+            input_value=definition.input_url,
+            readiness="needs_onboarding",
+            proxy=definition.proxy,
+            note="独立任务接入",
+            created_at=now,
+            updated_at=now,
+        )
+        store.add_batch_sites([site])
+        return batch, site
+
     @app.post("/api/workbench/tasks/{node_id}/start", status_code=202)
     def start_workbench_task(
         node_id: str, payload: WorkbenchStartRequest | None = None
@@ -9322,15 +9370,17 @@ def create_app(
                     409,
                 )
             if not definition.batch_id:
-                raise _error(
-                    "RULE_NOT_READY",
-                    "任务尚未绑定规则且没有批次来源，无法自动接入",
-                    409,
+                batch, site = ensure_standalone_onboarding(definition)
+                definition = store.update_workbench_task(
+                    node_id,
+                    utc_now(),
+                    batch_id=batch.batch_id,
                 )
-            batch = require_batch(definition.batch_id)
-            site = store.get_batch_site(batch.batch_id, definition.site_key)
-            if site is None:
-                raise _error("NOT_FOUND", "批次站点不存在", 404)
+            else:
+                batch = require_batch(definition.batch_id)
+                site = store.get_batch_site(batch.batch_id, definition.site_key)
+                if site is None:
+                    raise _error("NOT_FOUND", "批次站点不存在", 404)
             if site.readiness in {"invalid", "duplicate"}:
                 raise _error(
                     "INVALID_SITE",
@@ -9364,7 +9414,7 @@ def create_app(
                     max_total_seconds=budget["max_seconds"],
                     repair_rounds=1,
                     proxy=definition.proxy or site.proxy,
-                    auto_collect=True,
+                    auto_collect=not batch.hidden,
                     workbench_node_id=node_id,
                     **budget,
                 )

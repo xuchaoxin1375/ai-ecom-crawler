@@ -140,7 +140,7 @@ OpenCode 的项目技能优先级高于全局技能。使用联接／符号链�
 
 构建会话使用独立状态：`QUEUED`、`CREATED`、`RUNNING`、`PAUSING`、`PAUSED`、`CANCELLING`、`CANCELLED`、`FINISHED`。它不映射为采集任务状态；`QUEUED` 表示请求已持久化、等待构建槽位，尚未创建 Harness 会话。
 
-事件写入 `out/session.ndjson`；trace 写入 `out/trace.json`／`trace.md`，包含工具调用、命令／路径摘要、截断输出、可见消息、tokens／费用、主机验证和修复轮次。生产默认不保存 reasoning；开发期设置 `ECOM_BUILD_DEV_TRACE=1` 时，默认实时展示思考并写入 trace。需要单独控制时用 `ECOM_BUILD_CAPTURE_REASONING=1` 开启实时思考、`ECOM_BUILD_PERSIST_REASONING=1` 允许 trace 落盘；显式开关优先于 `ECOM_BUILD_DEV_TRACE`，构建请求的 `capture_reasoning` 仍可按单次覆盖。
+事件写入 `out/session.ndjson`；trace 写入 `out/trace.json`／`trace.md`，包含工具调用、命令／路径摘要、截断输出、可见消息、tokens／费用、主机验证和修复轮次。本地单用户试点默认开启 reasoning 捕获和落盘，并额外写 `out/agent-activity.jsonl`（每行一条时间线事件，便于分析 Agent 效率）。需要关闭时用 `ECOM_BUILD_CAPTURE_REASONING=0` 关闭实时思考、`ECOM_BUILD_PERSIST_REASONING=0` 禁止落盘；单次构建的 `capture_reasoning=true` 只能收窄服务端已开启的能力。`ECOM_BUILD_DEV_TRACE` 只作兼容保留，不再决定默认值。
 
 主机验证在 Agent 结束后执行：
 
@@ -173,9 +173,9 @@ python -m uv run --project app ecom-crawler serve `
 | `ECOM_BUILD_SKILLS_DIR` | 额外或固定的 skills 根 |
 | `ECOM_BUILD_PYTHON` | 专用 build venv 的 Python；未设置时不安装依赖 |
 | `ECOM_BUILD_DEPENDENCY_ALLOWLIST` | 逗号分隔的 `name==version`；仅在 `ECOM_BUILD_PYTHON` 设置后生效 |
-| `ECOM_BUILD_DEV_TRACE` | `1` 时开发期默认实时展示思考并写入 trace；生产不设 |
-| `ECOM_BUILD_CAPTURE_REASONING` | `1` 时捕获实时 reasoning；显式值优先于 `ECOM_BUILD_DEV_TRACE` |
-| `ECOM_BUILD_PERSIST_REASONING` | `1` 时允许 reasoning 写入 trace；显式值优先于 `ECOM_BUILD_DEV_TRACE` |
+| `ECOM_BUILD_DEV_TRACE` | 兼容保留；默认思考已开启，不再需要此开关 |
+| `ECOM_BUILD_CAPTURE_REASONING` | 默认开启实时 reasoning；设为 `0` 关闭 |
+| `ECOM_BUILD_PERSIST_REASONING` | 默认允许 reasoning 写入 trace／活动文件；设为 `0` 关闭 |
 | `ECOM_BUILD_MAX_REPAIR_ROUNDS` | 自动修复轮次 |
 | `ECOM_BUILD_REPAIR_SECONDS` | 每轮修复额外时间 |
 | `ECOM_BUILD_VALIDATION_SECONDS` | 主机验证基础时长，默认 120 秒 |

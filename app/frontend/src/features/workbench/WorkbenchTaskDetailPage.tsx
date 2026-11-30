@@ -1,19 +1,24 @@
-import { useState, type ReactNode } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useState, type ReactNode } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Download,
   ExternalLink,
+  GitBranchPlus,
   Play,
   RefreshCw,
   ShieldCheck,
 } from "lucide-react";
 import {
+  getBuildMessages,
+  getBuilds,
   getSystemInfo,
   getWorkbenchTaskDetail,
   startWorkbenchTask,
   workbenchTaskExportUrl,
+  type BuildMessages,
+  type BuildStatus,
   type WorkbenchRunKind,
   type WorkbenchTaskDetail,
   type WorkbenchTaskRun,
@@ -29,8 +34,11 @@ import { cn } from "../../lib/cn";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
+import { Select } from "../../components/ui/Input";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Toast, useToast } from "../../components/ui/Toast";
+import { AgentActivityTimeline } from "../activity/AgentActivityTimeline";
+import { useBuildStream } from "../sites/useBuildStream";
 import { taskTypeLabel } from "../tasks/task";
 
 function errorText(error: unknown): string {
@@ -177,11 +185,169 @@ function ruleStatusLabel(value: string | null): string {
   return value ? labels[value] || value : "未登记";
 }
 
+const TERMINAL_BUILD_STATES = new Set(["FINISHED", "CANCELLED"]);
+
+function buildRuleLabel(build: BuildStatus): string {
+  const version =
+    build.candidate_rule?.rule_version ||
+    build.rule?.rule_version ||
+    build.source_rule?.rule_version ||
+    "";
+  return version ? `规则 ${version}` : "未绑定规则";
+}
+
+function BuildActivityTab({
+  siteKey,
+  canStart,
+  busy,
+  readOnly,
+  onStart,
+}: {
+  siteKey: string;
+  canStart: boolean;
+  busy: boolean;
+  readOnly: boolean;
+  onStart: () => void;
+}) {
+  const buildsQuery = useQuery({
+    queryKey: ["workbench-task-builds", siteKey],
+    queryFn: ({ signal }) => getBuilds({ siteKey, limit: 50 }, signal),
+    enabled: Boolean(siteKey),
+    refetchInterval: 10_000,
+  });
+  const builds = buildsQuery.data?.builds ?? [];
+  const [selectedBuildId, setSelectedBuildId] = useState("");
+  const selected =
+    builds.find((build) => build.build_id === selectedBuildId) ?? builds[0] ?? null;
+  const active = Boolean(selected && !TERMINAL_BUILD_STATES.has(selected.state));
+  const stream = useBuildStream(selected?.build_id ?? null, active);
+  const messagesQuery = useQuery({
+    queryKey: ["build-messages", selected?.build_id ?? ""],
+    queryFn: ({ signal }) => getBuildMessages(selected!.build_id, signal),
+    enabled: Boolean(selected),
+    refetchInterval: active ? 5_000 : false,
+  });
+  const messages: BuildMessages | null = stream.messages ?? messagesQuery.data ?? null;
+
+  useEffect(() => {
+    if (!active && selected) void messagesQuery.refetch();
+    // The build list flips `active` to false when the build finishes; load the
+    // retained trace once so reasoning does not disappear with the live stream.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, selected?.build_id, messagesQuery.refetch]);
+
+  if (buildsQuery.isPending && siteKey) {
+    return (
+      <Section title="Agent 活动" description="正在读取构建版本…">
+        <p className="px-4 py-5 text-xs text-ink-3" role="status">
+          正在读取构建记录…
+        </p>
+      </Section>
+    );
+  }
+
+  if (builds.length === 0) {
+    return (
+      <Section
+        title="Agent 活动"
+        description="任务还没有构建记录；接入后会在这里显示模型思考、工具调用和输出。"
+      >
+        <div className="flex flex-wrap items-center gap-3 px-4 py-5">
+          <p className="text-xs leading-5 text-ink-3">
+            {canStart
+              ? "点击“接入并生成规则”开始第一次构建。"
+              : "当前没有可启动的构建。"}
+          </p>
+          {canStart ? (
+            <Button onClick={onStart} disabled={busy || readOnly}>
+              <GitBranchPlus size={14} aria-hidden="true" />
+              {busy ? "处理中…" : "接入并生成规则"}
+            </Button>
+          ) : null}
+        </div>
+      </Section>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <Section
+        title="Agent 活动"
+        description="按构建版本查看模型思考、工具调用和输出；切换版本不会改变任务绑定。"
+      >
+        <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-end">
+          <div className="min-w-0 flex-1">
+            <label
+              className="mb-1 block text-xs font-medium text-ink-3"
+              htmlFor="workbench-task-build-select"
+            >
+              构建版本
+            </label>
+            <Select
+              id="workbench-task-build-select"
+              value={selected?.build_id ?? ""}
+              onChange={(event) => setSelectedBuildId(event.target.value)}
+            >
+              {builds.map((build) => (
+                <option key={build.build_id} value={build.build_id}>
+                  {build.build_id} · {buildRuleLabel(build)} · {build.state}
+                  {build.outcome ? ` / ${build.outcome}` : ""}
+                </option>
+              ))}
+            </Select>
+          </div>
+          {selected ? (
+            <Button asChild variant="secondary">
+              <Link to={`/builds/${encodeURIComponent(selected.build_id)}`}>
+                <GitBranchPlus size={14} aria-hidden="true" />
+                构建详情
+              </Link>
+            </Button>
+          ) : null}
+        </div>
+        <div className="border-t border-line px-4 py-3 text-[11px] leading-5 text-ink-3">
+          <p>
+            {selected
+              ? `${buildRuleLabel(selected)} · ${selected.state}${
+                  selected.outcome ? ` / ${selected.outcome}` : ""
+                } · 开始 ${formatTime(selected.started_at || selected.created_at)}`
+              : "—"}
+          </p>
+          {selected && !selected.reasoning_capture_enabled ? (
+            <p className="mt-1 text-warning">
+              本次构建入队时未开启思考捕获；历史思考可在 OpenCode 会话
+              {selected.session_id ? ` ${selected.session_id}` : ""} 查看。
+            </p>
+          ) : null}
+        </div>
+      </Section>
+      <AgentActivityTimeline
+        build={selected}
+        messages={messages}
+        live={active}
+        connected={stream.connected}
+        streamError={stream.error}
+        ended={stream.ended}
+        heading="Agent 活动时间线"
+      />
+    </div>
+  );
+}
+
 export function WorkbenchTaskDetailPage() {
   const { nodeId = "" } = useParams();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeView = searchParams.get("view") === "agent" ? "agent" : "overview";
   const { toast, showToast, dismissToast } = useToast();
   const [busy, setBusy] = useState(false);
+
+  function selectView(view: "overview" | "agent") {
+    const next = new URLSearchParams(searchParams);
+    if (view === "agent") next.set("view", "agent");
+    else next.delete("view");
+    setSearchParams(next, { replace: true });
+  }
   const detailQuery = useQuery({
     queryKey: ["workbench-task-detail", nodeId],
     queryFn: ({ signal }) => getWorkbenchTaskDetail(nodeId, signal),
@@ -384,6 +550,41 @@ export function WorkbenchTaskDetailPage() {
         )}
       </div>
 
+      <div
+        className="flex gap-1 border-b border-line"
+        role="tablist"
+        aria-label="任务详情视图"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeView === "overview"}
+          className={cn(
+            "border-b-2 px-3 py-2 text-xs font-medium transition-colors",
+            activeView === "overview"
+              ? "border-accent text-ink"
+              : "border-transparent text-ink-3 hover:text-ink",
+          )}
+          onClick={() => selectView("overview")}
+        >
+          概览
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeView === "agent"}
+          className={cn(
+            "border-b-2 px-3 py-2 text-xs font-medium transition-colors",
+            activeView === "agent"
+              ? "border-accent text-ink"
+              : "border-transparent text-ink-3 hover:text-ink",
+          )}
+          onClick={() => selectView("agent")}
+        >
+          Agent 活动
+        </button>
+      </div>
+
       {!detail.actions.can_start && detail.actions.blocked_reason ? (
         <div className="rounded-panel border border-warning/30 bg-warning-soft px-4 py-3 text-xs leading-5 text-warning">
           {detail.actions.blocked_reason}
@@ -396,144 +597,163 @@ export function WorkbenchTaskDetailPage() {
         </div>
       ) : null}
 
-      <Section
-        title="任务配置"
-        description="规则版本和限额在任务上固定；站点生效版本只作参考。"
-      >
-        <dl className="grid gap-x-6 gap-y-3 px-4 py-4 sm:grid-cols-2 lg:grid-cols-3">
-          <Fact label="站点" title={definition?.domain}>
-            {definition?.domain || "—"}
-          </Fact>
-          <Fact label="入口" title={definition?.input_url}>
-            {definition?.input_url || "—"}
-          </Fact>
-          <Fact label="任务类型">{taskTypeLabel(definition?.task_type)}</Fact>
-          <Fact label="市场 / 国家 / 语言">
-            {[definition?.market, definition?.country, definition?.language]
-              .filter(Boolean)
-              .join(" · ") || "—"}
-          </Fact>
-          <Fact label="品类">{definition?.category || "—"}</Fact>
-          <Fact label="分组来源">{detail.batch ? detail.batch.name : "独立任务"}</Fact>
-          <Fact label="规则版本">
-            {definition?.rule_id
-              ? `${definition.rule_id}@${definition.rule_version}`
-              : "未绑定规则"}
-          </Fact>
-          <Fact label="任务规则状态">{ruleStatusLabel(detail.rule.task_status)}</Fact>
-          <Fact label="站点规则状态">{detail.site?.readiness || "—"}</Fact>
-          <Fact label="最大 URL">{limitText(definition?.limits.max_urls, " 条")}</Fact>
-          <Fact label="最大商品">
-            {limitText(definition?.limits.max_products, " 件")}
-          </Fact>
-          <Fact label="最大时长">
-            {limitText(definition?.limits.max_seconds, " 秒")}
-          </Fact>
-          <Fact label="最大尝试">{definition?.limits.max_attempts ?? "—"}</Fact>
-          <Fact label="代理">{definition?.proxy ? "已配置" : "未配置"}</Fact>
-          <Fact label="备注">{definition?.note || "—"}</Fact>
-        </dl>
-      </Section>
-
-      <Section
-        title="生产运行"
-        description={
-          detail.production_run_total > productionRuns.length
-            ? `共 ${detail.production_run_total} 次，显示最近 ${productionRuns.length} 次。`
-            : `共 ${detail.production_run_total} 次。`
-        }
-      >
-        {productionRuns.length === 0 ? (
-          <p className="px-4 py-5 text-xs text-ink-3">
-            还没有生产运行。点击上方“{startLabel}”创建第一次运行。
-          </p>
-        ) : (
-          <ul>
-            {productionRuns.map((run) => (
-              <RunRow
-                key={run.task_id}
-                run={run}
-                exportSource={detail.actions.export_source}
-              />
-            ))}
-          </ul>
-        )}
-      </Section>
-
-      <Section
-        title="最近样本"
-        description="样本只验证单个商品页，不进入生产运行列表，也不改变当前交付。"
-      >
-        {samples.length === 0 ? (
-          <p className="px-4 py-5 text-xs text-ink-3">
-            还没有样本运行。可在“规则与修复”抽屉里跑一件样本。
-          </p>
-        ) : (
-          <ul>
-            {samples.map((run) => (
-              <li
-                key={run.task_id}
-                className="border-t border-line px-4 py-3 first:border-t-0"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <Link
-                    className="font-mono text-xs font-medium text-accent hover:underline"
-                    to={`/tasks/${encodeURIComponent(run.task_id)}`}
-                  >
-                    {run.task_id}
-                  </Link>
-                  <Badge tone="info" dot={false}>
-                    样本
-                  </Badge>
-                  <Badge tone={validityTone(run.result_validity)} dot={false}>
-                    {VALIDITY_LABEL[run.result_validity || "UNKNOWN"] ||
-                      run.result_validity}
-                  </Badge>
-                  <span className="ml-auto text-[11px] text-ink-3">
-                    {taskStateLabel(run.state)}
-                    {run.outcome ? ` · ${outcomeLabel(run.outcome)}` : ""}
-                  </span>
-                </div>
-                <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-ink-3 sm:grid-cols-3">
-                  <span className="truncate" title={run.sample_url || undefined}>
-                    {run.sample_url || "—"}
-                  </span>
-                  <span>规则 {run.rule_version || "—"}</span>
-                  <span>开始 {formatTime(run.started_at)}</span>
-                </div>
-                {run.sample_baseline_task_id ? (
-                  <p className="mt-1 text-[11px] text-ink-3">
-                    对比基线{" "}
-                    <Link
-                      className="text-accent hover:underline"
-                      to={`/tasks/${encodeURIComponent(run.sample_baseline_task_id)}`}
-                    >
-                      {run.sample_baseline_task_id}
-                    </Link>
-                  </p>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
-
-      {latestProduction ? (
-        <p className="text-xs text-ink-3">
-          最新生产运行{" "}
-          <Link
-            className="font-medium text-accent hover:underline"
-            to={`/tasks/${encodeURIComponent(latestProduction.task_id)}`}
+      {activeView === "agent" ? (
+        <BuildActivityTab
+          siteKey={definition?.site_key ?? detail.site?.site_key ?? ""}
+          canStart={detail.actions.can_start}
+          busy={busy}
+          readOnly={readOnly}
+          onStart={() => void startRun()}
+        />
+      ) : (
+        <>
+          <Section
+            title="任务配置"
+            description="规则版本和限额在任务上固定；站点生效版本只作参考。"
           >
-            {latestProduction.task_id}
-          </Link>
-        </p>
-      ) : null}
+            <dl className="grid gap-x-6 gap-y-3 px-4 py-4 sm:grid-cols-2 lg:grid-cols-3">
+              <Fact label="站点" title={definition?.domain}>
+                {definition?.domain || "—"}
+              </Fact>
+              <Fact label="入口" title={definition?.input_url}>
+                {definition?.input_url || "—"}
+              </Fact>
+              <Fact label="任务类型">{taskTypeLabel(definition?.task_type)}</Fact>
+              <Fact label="市场 / 国家 / 语言">
+                {[definition?.market, definition?.country, definition?.language]
+                  .filter(Boolean)
+                  .join(" · ") || "—"}
+              </Fact>
+              <Fact label="品类">{definition?.category || "—"}</Fact>
+              <Fact label="分组来源">
+                {detail.batch ? detail.batch.name : "独立任务"}
+              </Fact>
+              <Fact label="规则版本">
+                {definition?.rule_id
+                  ? `${definition.rule_id}@${definition.rule_version}`
+                  : "未绑定规则"}
+              </Fact>
+              <Fact label="任务规则状态">
+                {ruleStatusLabel(detail.rule.task_status)}
+              </Fact>
+              <Fact label="站点规则状态">{detail.site?.readiness || "—"}</Fact>
+              <Fact label="最大 URL">
+                {limitText(definition?.limits.max_urls, " 条")}
+              </Fact>
+              <Fact label="最大商品">
+                {limitText(definition?.limits.max_products, " 件")}
+              </Fact>
+              <Fact label="最大时长">
+                {limitText(definition?.limits.max_seconds, " 秒")}
+              </Fact>
+              <Fact label="最大尝试">{definition?.limits.max_attempts ?? "—"}</Fact>
+              <Fact label="代理">{definition?.proxy ? "已配置" : "未配置"}</Fact>
+              <Fact label="备注">{definition?.note || "—"}</Fact>
+            </dl>
+          </Section>
 
-      <p className="text-xs text-ink-3">
-        双击任务进入本页；运行行仍进入运行详情。需要修改任务配置时，回到任务树使用“编辑任务”。
-        <ExternalLink size={12} className="ml-1 inline" aria-hidden="true" />
-      </p>
+          <Section
+            title="生产运行"
+            description={
+              detail.production_run_total > productionRuns.length
+                ? `共 ${detail.production_run_total} 次，显示最近 ${productionRuns.length} 次。`
+                : `共 ${detail.production_run_total} 次。`
+            }
+          >
+            {productionRuns.length === 0 ? (
+              <p className="px-4 py-5 text-xs text-ink-3">
+                还没有生产运行。点击上方“{startLabel}”创建第一次运行。
+              </p>
+            ) : (
+              <ul>
+                {productionRuns.map((run) => (
+                  <RunRow
+                    key={run.task_id}
+                    run={run}
+                    exportSource={detail.actions.export_source}
+                  />
+                ))}
+              </ul>
+            )}
+          </Section>
+
+          <Section
+            title="最近样本"
+            description="样本只验证单个商品页，不进入生产运行列表，也不改变当前交付。"
+          >
+            {samples.length === 0 ? (
+              <p className="px-4 py-5 text-xs text-ink-3">
+                还没有样本运行。可在“规则与修复”抽屉里跑一件样本。
+              </p>
+            ) : (
+              <ul>
+                {samples.map((run) => (
+                  <li
+                    key={run.task_id}
+                    className="border-t border-line px-4 py-3 first:border-t-0"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link
+                        className="font-mono text-xs font-medium text-accent hover:underline"
+                        to={`/tasks/${encodeURIComponent(run.task_id)}`}
+                      >
+                        {run.task_id}
+                      </Link>
+                      <Badge tone="info" dot={false}>
+                        样本
+                      </Badge>
+                      <Badge tone={validityTone(run.result_validity)} dot={false}>
+                        {VALIDITY_LABEL[run.result_validity || "UNKNOWN"] ||
+                          run.result_validity}
+                      </Badge>
+                      <span className="ml-auto text-[11px] text-ink-3">
+                        {taskStateLabel(run.state)}
+                        {run.outcome ? ` · ${outcomeLabel(run.outcome)}` : ""}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 text-[11px] text-ink-3 sm:grid-cols-3">
+                      <span className="truncate" title={run.sample_url || undefined}>
+                        {run.sample_url || "—"}
+                      </span>
+                      <span>规则 {run.rule_version || "—"}</span>
+                      <span>开始 {formatTime(run.started_at)}</span>
+                    </div>
+                    {run.sample_baseline_task_id ? (
+                      <p className="mt-1 text-[11px] text-ink-3">
+                        对比基线{" "}
+                        <Link
+                          className="text-accent hover:underline"
+                          to={`/tasks/${encodeURIComponent(run.sample_baseline_task_id)}`}
+                        >
+                          {run.sample_baseline_task_id}
+                        </Link>
+                      </p>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+
+          {latestProduction ? (
+            <p className="text-xs text-ink-3">
+              最新生产运行{" "}
+              <Link
+                className="font-medium text-accent hover:underline"
+                to={`/tasks/${encodeURIComponent(latestProduction.task_id)}`}
+              >
+                {latestProduction.task_id}
+              </Link>
+            </p>
+          ) : null}
+
+          <p className="text-xs text-ink-3">
+            双击任务进入 Agent
+            活动；运行行仍进入运行详情。需要修改任务配置时，回到任务树使用“编辑任务”。
+            <ExternalLink size={12} className="ml-1 inline" aria-hidden="true" />
+          </p>
+        </>
+      )}
 
       <Toast toast={toast} onDismiss={dismissToast} />
     </div>

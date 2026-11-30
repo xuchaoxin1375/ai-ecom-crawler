@@ -43,6 +43,44 @@ CLIENT_HEADERS = {
 }
 
 
+class FakeBuildManager:
+    max_concurrent = 1
+
+    def __init__(self, store: TaskStore) -> None:
+        self.store = store
+
+    def onboarding_budget(self) -> tuple[dict[str, int], bool]:
+        return (
+            {
+                "max_seconds": 60,
+                "max_input_tokens": 1000,
+                "max_output_tokens": 1000,
+            },
+            False,
+        )
+
+    def start(self, batch, site, **kwargs) -> BuildRecord:
+        request = {
+            "auto_collect": bool(kwargs.get("auto_collect")),
+            "workbench_node_id": kwargs.get("workbench_node_id"),
+        }
+        build = BuildRecord(
+            build_id=f"build-{site.site_key.replace('.', '-')}",
+            batch_id=batch.batch_id,
+            site_key=site.site_key,
+            state="QUEUED",
+            request=request,
+        )
+        self.store.create_build(build)
+        self.store.update_batch_site(
+            batch.batch_id,
+            site.site_key,
+            build_id=build.build_id,
+            readiness="building",
+        )
+        return build
+
+
 class WorkbenchStoreTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -3158,6 +3196,85 @@ class WorkbenchApiTests(unittest.TestCase):
         )
         self.assertEqual(started.status_code, 202, started.text)
         self.assertEqual(started.json()["task"]["task_type"], "product")
+
+    def test_create_pending_task_without_rule_or_group(self) -> None:
+        created = self.client.post(
+            "/api/workbench/tasks",
+            json={
+                "name": "unknown.example",
+                "input_url": "https://unknown.example/",
+                "collection_mode": "sample",
+                "country": "ES",
+                "language": "es",
+                "market": "ES",
+                "category": "sports",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        node_id = created.json()["node"]["node_id"]
+        definition = self.store.get_workbench_task_def(node_id)
+        self.assertIsNotNone(definition)
+        self.assertEqual(definition.rule_id, "")
+        self.assertEqual(definition.rule_version, "")
+        self.assertEqual(definition.rule_path, "")
+        self.assertIsNone(definition.batch_id)
+        self.assertEqual(definition.note, "待接入：未匹配受管规则包")
+
+        detail = self.client.get(f"/api/workbench/tasks/{node_id}").json()
+        self.assertTrue(detail["actions"]["needs_onboarding"])
+        self.assertTrue(detail["actions"]["can_start"])
+        self.assertIsNone(detail["batch"])
+
+        tree = self.client.get("/api/workbench/tree").json()
+        node = next(item for item in tree["nodes"] if item["node_id"] == node_id)
+        self.assertEqual(node["definition"]["rule_id"], "")
+        self.assertIsNone(node["site_readiness"])
+
+    def test_start_pending_task_creates_hidden_onboarding_host(self) -> None:
+        client = TestClient(
+            create_app(
+                self.db_path,
+                self.out_root,
+                self.rules_dir,
+                build_manager=FakeBuildManager(self.store),
+            ),
+            headers=CLIENT_HEADERS,
+        )
+        created = client.post(
+            "/api/workbench/tasks",
+            json={
+                "name": "unknown.example",
+                "input_url": "https://unknown.example/",
+                "collection_mode": "sample",
+                "market": "ES",
+                "language": "es",
+                "country": "ES",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        node_id = created.json()["node"]["node_id"]
+
+        started = client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        self.assertEqual(started.json()["build"]["state"], "QUEUED")
+
+        definition = self.store.get_workbench_task_def(node_id)
+        self.assertIsNotNone(definition)
+        self.assertTrue(definition.batch_id)
+        batch = self.store.get_batch(definition.batch_id)
+        self.assertIsNotNone(batch)
+        self.assertTrue(batch.hidden)
+        self.assertNotIn(
+            definition.batch_id,
+            {item.batch_id for item in self.store.list_batches()},
+        )
+        site = self.store.get_batch_site(definition.batch_id, definition.site_key)
+        self.assertIsNotNone(site)
+        self.assertEqual(site.readiness, "building")
+
+        detail = client.get(f"/api/workbench/tasks/{node_id}").json()
+        self.assertIsNone(detail["batch"])
+        self.assertEqual(detail["build"]["state"], "QUEUED")
 
     def test_root_batch_keeps_recovery_intent_before_import(self) -> None:
         payload = {"name": "root batch", "market": "GB", "sites": ["https://fixture.example/"]}
