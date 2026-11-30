@@ -130,6 +130,58 @@ class WorkbenchStoreTests(unittest.TestCase):
         self.assertNotIn("task-3", summaries)
         self.assertEqual(self.store.feedback_summaries([]), {})
 
+    def test_create_task_idempotent_links_run_to_workbench_task(self) -> None:
+        now = utc_now()
+        self.store.create_workbench_task(
+            WorkbenchNode(
+                node_id="n-owned",
+                node_type="task",
+                name="owned task",
+                created_at=now,
+                updated_at=now,
+            ),
+            WorkbenchTaskDef(
+                node_id="n-owned",
+                input_url="https://fixture.example/",
+                domain="fixture.example",
+                site_key="fixture.example",
+                rule_id="fixture-local",
+                rule_version="2026.11.21-1",
+                rule_path="fixture.yaml",
+                created_at=now,
+                updated_at=now,
+            ),
+        )
+        task = Task(
+            task_id="web-owned",
+            plan_id="fixture-local",
+            plan_version="2026.11.21-1",
+            task_type="product",
+            state="QUEUED",
+            site_key="fixture.example",
+        )
+        created_task, created = self.store.create_task_idempotent(
+            task,
+            "owned-request",
+            "{}",
+            node_id="n-owned",
+        )
+        self.assertTrue(created)
+        self.assertEqual(created_task.task_id, "web-owned")
+        mapped = self.store.get_workbench_run("web-owned")
+        self.assertIsNotNone(mapped)
+        self.assertEqual(mapped.node_id, "n-owned")
+
+        replay, created_again = self.store.create_task_idempotent(
+            task,
+            "owned-request",
+            "{}",
+            node_id="n-owned",
+        )
+        self.assertFalse(created_again)
+        self.assertEqual(replay.task_id, "web-owned")
+        self.assertEqual(self.store.get_workbench_run("web-owned").node_id, "n-owned")
+
     def test_workbench_tables_are_created_for_existing_ledgers(self) -> None:
         with self.store._connect() as connection:
             names = {
@@ -362,6 +414,40 @@ class WorkbenchApiTests(unittest.TestCase):
         )
         self.assertTrue(production_run["is_delivery"])
         self.assertEqual(production_run["result_validity"], "CURRENT")
+
+    def test_feedback_rerun_keeps_workbench_ownership(self) -> None:
+        batch_id = self.create_batch("feedback rerun ownership")
+        node_id = self.create_batch_task_node(batch_id)
+        self.seed_active_rule("fixture.example")
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        run_id = started.json()["task"]["task_id"]
+        self.store.update_task(run_id, state="FINISHED", outcome="COMPLETED")
+
+        created = self.client.post(
+            f"/api/tasks/{run_id}/feedback",
+            json={
+                "request_id": "feedback-rerun-owner",
+                "category": "OTHER",
+                "expectation": "复跑后仍属于原任务",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        feedback_id = created.json()["feedback"]["feedback_id"]
+        self.store.update_feedback(feedback_id, status="AWAITING_RERUN")
+
+        rerun = self.client.post(
+            f"/api/feedback/{feedback_id}/rerun",
+            json={"request_id": "rerun-owner-request"},
+        )
+        self.assertEqual(rerun.status_code, 202, rerun.text)
+        rerun_id = rerun.json()["task"]["task_id"]
+        mapped = self.store.get_workbench_run(rerun_id)
+        self.assertIsNotNone(mapped)
+        self.assertEqual(mapped.node_id, node_id)
+        self.assertEqual(
+            self.store.get_feedback(feedback_id).rerun_task_id, rerun_id
+        )
 
     def test_task_detail_marks_batch_delivery_run(self) -> None:
         batch_id = self.create_batch("task detail delivery")

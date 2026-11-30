@@ -1724,6 +1724,7 @@ class BuildManager:
         request_id: str | None = None,
         model_ref: str | None = None,
         auto_collect: bool = False,
+        workbench_node_id: str | None = None,
         promote_trial: bool = False,
     ) -> BuildRecord:
         if self.read_only:
@@ -1990,6 +1991,7 @@ class BuildManager:
                 "catalog": dict(self._catalog_configs[build_id]),
                 "model_selection": selection,
                 "auto_collect": auto_collect,
+                "workbench_node_id": workbench_node_id or "",
             }
             linked_feedback_ids = list(
                 dict.fromkeys(
@@ -4506,13 +4508,47 @@ correct the rule; a currency or market mismatch fails host validation.
                     task.rule_sha256 = rule_sha256
                     task.rule_package_sha256 = rule_package_sha256
                     task.input["collection_mode"] = mode
+                    workbench_node_id = (
+                        str(record.request.get("workbench_node_id") or "") or None
+                    )
+                    if workbench_node_id:
+                        task.input["workbench_node_id"] = workbench_node_id
                     task.state = "QUEUED"
                     try:
-                        self.store.create_task_for_site(
-                            task, site_key=site.site_key, onboarding_build_id=build_id,
+                        created = self.store.create_task_for_site(
+                            task,
+                            site_key=site.site_key,
+                            onboarding_build_id=build_id,
+                            workbench_node_id=workbench_node_id,
                         )
                     except BatchNotFoundError:
-                        logger.info("skipping automatic collection for unavailable batch target %s", site.site_key)
+                        logger.info(
+                            "skipping automatic collection for unavailable batch target %s",
+                            site.site_key,
+                        )
+                        validation["auto_collect"] = {
+                            "status": "skipped",
+                            "reason": "batch target unavailable",
+                            "node_id": workbench_node_id,
+                        }
+                    else:
+                        if created:
+                            validation["auto_collect"] = {
+                                "status": "created",
+                                "task_id": task.task_id,
+                                "node_id": workbench_node_id,
+                            }
+                        else:
+                            logger.info(
+                                "skipping automatic collection for %s/%s: task or site is busy",
+                                site.batch_id,
+                                site.site_key,
+                            )
+                            validation["auto_collect"] = {
+                                "status": "skipped",
+                                "reason": "task or site is busy",
+                                "node_id": workbench_node_id,
+                            }
         elif not auto_activate and site is not None and site.build_id == build_id:
             self.store.update_batch_site(
                 record.batch_id,
@@ -4558,6 +4594,7 @@ correct the rule; a currency or market mismatch fails host validation.
             rule_path=rule_name,
             target_rule_version=rule_version,
             target_rule_sha256=rule_sha256,
+            validation=validation,
             evidence_sha256=str(validation.get("evidence_sha256") or "") or None,
             finished_at=utc_now(),
             error=None,

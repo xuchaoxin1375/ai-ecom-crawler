@@ -850,8 +850,14 @@ class TaskStore:
         *,
         feedback_id: str | None = None,
         feedback_ids: list[str] | None = None,
+        node_id: str | None = None,
     ) -> tuple[Task, bool]:
-        """Insert a task once per request id; return (task, created)."""
+        """Insert a task once per request id; return (task, created).
+
+        When ``node_id`` is set, the run and its workbench mapping are inserted
+        in the same transaction, so a product-path run cannot be created
+        without a task owner.
+        """
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -871,6 +877,10 @@ class TaskStore:
                         raise TaskNotFoundError(f"unknown task: {task_id}")
                     return existing, False
                 self._insert_task(connection, task)
+                if node_id:
+                    self._link_workbench_run(
+                        connection, node_id, task.task_id, utc_now()
+                    )
                 linked_feedback_ids = list(
                     dict.fromkeys(
                         [
@@ -4154,6 +4164,52 @@ class TaskStore:
             )
             for row in rows
         ]
+
+    def get_workbench_run(self, task_id: str) -> WorkbenchRun | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT node_id, task_id, created_at FROM workbench_task_runs "
+                "WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return WorkbenchRun(
+            node_id=str(row["node_id"]),
+            task_id=str(row["task_id"]),
+            created_at=str(row["created_at"]),
+        )
+
+    def _link_workbench_run(
+        self,
+        connection: sqlite3.Connection,
+        node_id: str,
+        task_id: str,
+        created_at: str,
+    ) -> bool:
+        """Link a run to a task inside an existing transaction."""
+        node = connection.execute(
+            "SELECT node_type FROM workbench_nodes WHERE node_id = ?", (node_id,)
+        ).fetchone()
+        if node is None or node["node_type"] != "task":
+            raise ValueError(f"unknown workbench task: {node_id}")
+        existing = connection.execute(
+            "SELECT node_id FROM workbench_task_runs WHERE task_id = ?", (task_id,)
+        ).fetchone()
+        if existing is not None:
+            if str(existing["node_id"]) == node_id:
+                return False
+            raise ValueError(f"task is already attached to {existing['node_id']}")
+        connection.execute(
+            "INSERT INTO workbench_task_runs (node_id, task_id, created_at) "
+            "VALUES (?, ?, ?)",
+            (node_id, task_id, created_at),
+        )
+        connection.execute(
+            "UPDATE workbench_nodes SET updated_at = ? WHERE node_id = ?",
+            (created_at, node_id),
+        )
+        return True
 
     def create_workbench_run(
         self,

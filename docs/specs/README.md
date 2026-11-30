@@ -34,7 +34,7 @@ updated: 2026-11-29
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [SPEC-73](SPEC-73.md) | 运行归属与虚拟运行子行 | draft | OpenCode | [73](../73-任务运行归属与规则所有权设计.md) | 按 spec 任务表 | 待用户确认范围后转 approved；T-01～T-06 待实现 | `workbench/spec-73-run-ownership-20261130/` |
+| [SPEC-73](SPEC-73.md) | 运行归属与虚拟运行子行 | in-progress | OpenCode | [73](../73-任务运行归属与规则所有权设计.md) | 按 spec 任务表 | T-01 已实现；T-02 任务运行列表 API 待做 | `workbench/spec-73-run-ownership-20261130/` |
 | [SPEC-65E](SPEC-65E.md) | 结果有效性与默认导出白名单 | implemented | OpenCode | [55](../55-数据清理与规则变更设计.md) | 按 spec 任务表 | 待用户验收；T-01～T-04 已实现 | `workbench/spec-65e-result-validity-20261129/` |
 | [SPEC-69](SPEC-69.md) | 构建期资源直读与出口选择 | implemented | OpenCode | [69](../69-构建期资源直读与出口选择设计.md) | 按 spec 任务表 | 待用户验收；T3 真实出口验证待授权 | `workbench/spec-69-egress-20261130/` |
 

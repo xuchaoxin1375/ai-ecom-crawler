@@ -729,6 +729,56 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertEqual(cancelled["cancelled_onboarding"], [])
             self.assertEqual(self.store.get_task(task.task_id).state, "CANCELLED")
 
+    def test_workbench_onboarding_links_auto_collect_run(self) -> None:
+        adapter = FakeBuildAdapter(self.root, rule_payloads=[listing_rule_payload()])
+        with mock.patch.dict(os.environ, {
+            "ECOM_BUILD_MAX_INPUT_TOKENS": "230000",
+            "ECOM_BUILD_MAX_OUTPUT_TOKENS": "45000",
+        }):
+            manager = self._manager(adapter, activation_mode="manual")
+        with self._client(manager) as client:
+            created = client.post("/api/batches", json={
+                "name": "Workbench onboarding",
+                "market": "FR",
+                "collection_mode": "sample",
+                "sites": ["https://example.fr/"],
+            })
+            self.assertEqual(created.status_code, 201, created.text)
+            batch = created.json()["batch"]
+            batch_id = batch["batch_id"]
+            site_key = batch["sites"][0]["site_key"]
+
+            imported = client.post(
+                "/api/workbench/import-batch",
+                json={"batch_id": batch_id},
+            )
+            self.assertEqual(imported.status_code, 200, imported.text)
+            node = next(
+                item
+                for item in imported.json()["added"]
+                if item["site_key"] == site_key
+            )
+            node_id = node["node_id"]
+            self.assertTrue(node["pending_rule"])
+
+            started = client.post(f"/api/workbench/tasks/{node_id}/start")
+            self.assertEqual(started.status_code, 202, started.text)
+            build_id = started.json()["build"]["build_id"]
+            result = self._wait_ready(client, build_id)
+            self.assertEqual(result["outcome"], "succeeded", result.get("error"))
+
+            site = self.store.get_batch_site(batch_id, site_key)
+            self.assertIsNotNone(site)
+            task = self.store.get_task(site.task_id)
+            self.assertIsNotNone(task)
+            mapped = self.store.get_workbench_run(task.task_id)
+            self.assertIsNotNone(mapped)
+            self.assertEqual(mapped.node_id, node_id)
+            build = self.store.get_build(build_id)
+            self.assertIsNotNone(build)
+            self.assertEqual(build.validation["auto_collect"]["status"], "created")
+            self.assertEqual(build.validation["auto_collect"]["node_id"], node_id)
+
     def test_onboarding_budget_settings_apply_only_to_new_builds(self) -> None:
         manager = self._manager(FakeBuildAdapter(self.root, hang=True))
         endpoint = "/api/builds/config/onboarding-budget"
@@ -1501,6 +1551,8 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertIn("in place of generic skill defaults", agents)
             self.assertIn("Use the recorded exit", agents)
             self.assertIn("honor Retry-After", agents)
+            self.assertIn("per_url_type.product.wait_selector", agents)
+            self.assertIn("above the measured cold", agents)
             self.assertNotIn("Read local files from", brief)
             self.assertIn("../out/evidence/visual/", brief)
             self.assertIn("follow the visual evidence instructions", brief)

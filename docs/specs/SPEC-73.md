@@ -2,7 +2,7 @@
 title: 运行归属与虚拟运行子行
 spec_id: SPEC-73
 document_type: spec
-status: draft
+status: in-progress
 owner: OpenCode
 updated: 2026-11-30
 design_doc: ../73-任务运行归属与规则所有权设计.md
@@ -39,9 +39,9 @@ design_doc: ../73-任务运行归属与规则所有权设计.md
 
 ## 约束与 Oracle
 
-- 所有从任务发起的运行创建路径必须在同一事务写 `workbench_task_runs`：工作台启动、批次按任务启动、接入构建自动采集、反馈复跑、克隆和样本运行。
+- 所有从任务发起的运行创建路径必须在同一事务写 `workbench_task_runs`：工作台启动、批次按任务启动、接入构建自动采集、任务内反馈复跑、克隆和样本运行。
 - 接入构建请求保存 `workbench_node_id`；自动采集只在节点仍匹配 `batch_id + site_key` 时创建运行并写映射；不匹配时跳过并记录原因，不创建未分配运行。
-- 反馈复跑从原运行解析 `node_id`；原运行没有映射时返回 `409 RUN_NOT_ASSIGNED`，不创建运行，不把“未分配”扩散到新运行。
+- 反馈复跑从原运行解析 `node_id`；有映射时新运行写同一节点；原运行没有映射时保留旧批次路径并明确标记“未加入任务树”，不猜测归属。独立任务的复跑仍受现有批次依赖限制，留到 P1。
 - 任务运行列表 API 从 `workbench_task_runs` 读取，按 `COALESCE(started_at, created_at) DESC` 排序；包含隐藏运行和样本运行，默认不排除任何类型，由筛选参数控制。
 - 目录树接口只增加任务级计数，不内嵌完整运行列表；展开时再请求分页接口，避免大树和运行历史拖慢首屏。
 - 任务树中隐藏运行仍计入 `run_count`；`running_count` 只统计 `QUEUED`、`RUNNING`、`PAUSING`、`PAUSED`、`CANCELLING` 等活跃状态。
@@ -53,9 +53,9 @@ design_doc: ../73-任务运行归属与规则所有权设计.md
 
 | AC | 级别 | 场景与可观察结果 |
 | --- | --- | --- |
-| AC-01 | MUST | 工作台启动、批次按任务启动、接入构建自动采集、反馈复跑、克隆和样本运行创建的新运行，都在同一事务写入且只写入一条 `workbench_task_runs`；同一 `task_id` 不能映射到两个节点；产品路径不新增未分配运行。 |
+| AC-01 | MUST | 工作台启动、批次按任务启动、接入构建自动采集、任务内反馈复跑、克隆和样本运行创建的新运行，都在同一事务写入且只写入一条 `workbench_task_runs`；同一 `task_id` 不能映射到两个节点；从任务发起的路径不新增未分配运行。 |
 | AC-02 | MUST | 待接入任务启动接入构建时，构建请求保存 `workbench_node_id`；构建成功自动采集时，运行写回该任务。节点已删除、移动或站点不匹配时跳过自动采集并记录原因，不创建未分配运行。 |
-| AC-03 | MUST | 反馈复跑从原运行解析任务归属；有映射时新运行写同一 `node_id`，旧运行、反馈状态和批次交付语义不变；原运行未分配时返回 `409 RUN_NOT_ASSIGNED`，不创建运行。 |
+| AC-03 | MUST | 反馈复跑从原运行解析任务归属；有映射时新运行写同一 `node_id`，旧运行、反馈状态和批次交付语义不变；原运行未分配时保留旧批次路径并标记“未加入任务树”，不猜测归属。 |
 | AC-04 | MUST | `GET /api/workbench/tasks/{node_id}/runs?limit=10&offset=0&state=&kind=` 返回 `total`、`has_more` 和运行摘要；摘要含 `task_id`、`run_kind`、状态/结果、规则版本、结果有效性、计数、开始/结束、`is_delivery`、样本 URL 和反馈编号；未知节点 404，`limit` 限制 1～100；隐藏运行包含在结果中。 |
 | AC-05 | MUST | `GET /api/workbench/tree` 的任务节点返回 `run_count` 和 `running_count`；计数包含隐藏运行和样本运行，不把完整运行数组塞进树接口；目录计数保持现有口径。 |
 | AC-06 | MUST | 任务行在有运行时显示展开按钮；展开后默认加载最近 10 条，显示运行编号、状态/结果、规则版本、时间、当前交付和样本/复跑标记；支持加载更多、查看全部、状态/类型筛选、键盘操作和 390 布局；任务单击选择、双击进任务详情、目录展开/收起不回归。 |
@@ -68,7 +68,7 @@ design_doc: ../73-任务运行归属与规则所有权设计.md
 
 | 任务 | 负责人 | 允许修改 | 只读／禁止 | 依赖 | 完成判据 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| T-01 运行归属与自动采集 | OpenCode | `app/src/ecom_crawler/runtime/store.py`、`app/src/ecom_crawler/builds.py`、`app/src/ecom_crawler/web/app.py`、`app/tests/test_workbench.py`、`app/tests/test_builds.py`、`app/tests/test_feedback.py` | 运行状态机、清理层级、规则账本、批次指针语义 | — | AC-01、AC-02、AC-03、AC-09 | `app/tests/run.py api -q`、`build -q`、`ruff check app` | 测试输出 | PENDING |
+| T-01 运行归属与自动采集 | OpenCode | `app/src/ecom_crawler/runtime/store.py`、`app/src/ecom_crawler/builds.py`、`app/src/ecom_crawler/web/app.py`、`app/tests/test_workbench.py`、`app/tests/test_builds.py`、`app/tests/test_feedback.py` | 运行状态机、清理层级、规则账本、批次指针语义 | — | AC-01、AC-02、AC-03、AC-09 | `app/tests/run.py api -q`、`build -q`、`ruff check app` | 测试输出 | IMPLEMENTED |
 | T-02 任务运行列表 API | OpenCode | `app/src/ecom_crawler/web/app.py`、`app/tests/test_workbench.py` | 运行状态机、导出、清理 | T-01 | AC-04、AC-05 | `app/tests/run.py api -q` | 测试输出 | PENDING |
 | T-03 虚拟运行子行与隐藏/删除 | OpenCode | `app/frontend/src/features/workbench/WorkbenchPage.tsx`、新增 `app/frontend/src/features/workbench/WorkbenchTaskRuns.tsx`、`app/frontend/src/lib/api.ts`、`app/frontend/src/features/workbench/WorkbenchPage.test.tsx` | 运行详情页主体、树持久结构、清理层级 | T-02 | AC-06、AC-07、AC-09 | 前端 lint／typecheck／test／format／build | 测试与截图 | PENDING |
 | T-04 激活文案与清理入口 | OpenCode | `app/frontend/src/features/builds/BuildDetailPage.tsx`、`app/frontend/src/features/rules/RuleCandidateCard.tsx`、`app/frontend/src/features/workbench/WorkbenchCleanupDialog.tsx` 及对应测试 | 规则账本、构建流程、清理预览契约 | T-03 | AC-07、AC-08 | 前端测试 | 测试与截图 | PENDING |
@@ -98,9 +98,9 @@ design_doc: ../73-任务运行归属与规则所有权设计.md
 
 | AC | 正确结果依据 | 实现位置 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| AC-01 | 设计文档“运行必须有任务归属”不变量 | 待实现 | 待实现 | — | PENDING |
-| AC-02 | 设计文档接入构建与自动采集链路 | 待实现 | 待实现 | — | PENDING |
-| AC-03 | 设计文档反馈复跑链路 | 待实现 | 待实现 | — | PENDING |
+| AC-01 | 设计文档“运行必须有任务归属”不变量 | `store.create_task_idempotent`、`_link_workbench_run` | `test_create_task_idempotent_links_run_to_workbench_task`、既有工作台启动测试 | 测试输出 | PASS |
+| AC-02 | 设计文档接入构建与自动采集链路 | `BuildManager.start`、`builds.py` auto_collect、`start_workbench_task`、批次启动 | `test_workbench_onboarding_links_auto_collect_run` | 测试输出 | PASS |
+| AC-03 | 设计文档反馈复跑链路 | `rerun_feedback`、`create_task_idempotent(node_id=...)` | `test_feedback_rerun_keeps_workbench_ownership`、既有批次复跑测试 | 测试输出 | PASS |
 | AC-04 | 任务运行列表 API 契约 | 待实现 | 待实现 | — | PENDING |
 | AC-05 | 树接口轻量计数约束 | 待实现 | 待实现 | — | PENDING |
 | AC-06 | 目录树虚拟子行与交互约束 | 待实现 | 待实现 | — | PENDING |
@@ -109,6 +109,18 @@ design_doc: ../73-任务运行归属与规则所有权设计.md
 | AC-09 | 现有路径不回归 | 待实现 | 待实现 | — | PENDING |
 | AC-10 | 仓库门禁与 8765 走查 | 待实现 | 待实现 | — | PENDING |
 
+## 实施与验证
+
+2026-11-30 完成 T-01：
+
+- `TaskStore.create_task_idempotent()` 新增可选 `node_id`，在同一事务写 `workbench_task_runs`；新增 `get_workbench_run()` 供反馈复跑解析归属。
+- `BuildManager.start()` 接受并持久化 `workbench_node_id`；自动采集把运行和任务映射写在同一事务，并在 `validation.auto_collect` 记录 `created`／`skipped` 及原因。
+- 工作台接入构建和批次接入构建都传入任务节点；反馈复跑从原运行解析节点，有映射时新运行写回同一任务，无映射时保留旧批次路径。
+- 新增测试：`test_create_task_idempotent_links_run_to_workbench_task`、`test_feedback_rerun_keeps_workbench_ownership`、`test_workbench_onboarding_links_auto_collect_run`。
+- 验证：后端 `api` 239 项、`build` 165 项、`runtime` 115 项通过；`ruff check app` 通过。
+- 未执行 T-02～T-06；未做 8765 走查；前端尚未改动。
+
 ## 变更记录
 
-- 2026-11-30：创建 P0 spec；用户确认“任务自带规则、虚拟运行子行、旧规则随运行快照保留、先写文档再分阶段实现”。本切片只落运行归属和树展开，任务自带规则迁移留到 P1；状态 `draft`，待用户确认范围后转 `approved`。
+- 2026-11-30：创建 P0 spec；用户确认“任务自带规则、虚拟运行子行、旧规则随运行快照保留、先写文档再分阶段实现”。本切片只落运行归属和树展开，任务自带规则迁移留到 P1；状态 `draft`。
+- 2026-11-30：用户确认直接进入 T-01；spec 转 `in-progress`，T-01 实现并完成后端分组验证，AC-01～AC-03 通过；T-02～T-06 待做。

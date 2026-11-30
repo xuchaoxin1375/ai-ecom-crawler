@@ -7057,6 +7057,16 @@ def create_app(
         feedback = store.get_feedback(feedback_id)
         if feedback is None:
             raise _error("FEEDBACK_NOT_FOUND", f"unknown feedback: {feedback_id}", 404)
+        mapped_run = store.get_workbench_run(feedback.task_id)
+        node_id = mapped_run.node_id if mapped_run is not None else None
+        if node_id:
+            definition = store.get_workbench_task_def(node_id)
+            if (
+                definition is None
+                or definition.batch_id != feedback.batch_id
+                or definition.site_key != feedback.site_key
+            ):
+                node_id = None
         linked_ids = [feedback_id]
         if feedback.repair_build_id:
             repair_build = store.get_build(feedback.repair_build_id)
@@ -7222,11 +7232,14 @@ def create_app(
                 request_json,
                 feedback_id=feedback_id,
                 feedback_ids=rerun_ids,
+                node_id=node_id,
             )
         except RequestConflictError as exc:
             raise _error("CONFLICT", str(exc), 409) from exc
         except FeedbackTransitionError as exc:
             raise _error("INVALID_FEEDBACK_STATE", str(exc), 409) from exc
+        except ValueError as exc:
+            raise _error("CONFLICT", str(exc), 409) from exc
         updated = store.get_feedback(feedback_id) or feedback
         return {
             "accepted": True,
@@ -9244,6 +9257,7 @@ def create_app(
                     repair_rounds=1,
                     proxy=definition.proxy or site.proxy,
                     auto_collect=True,
+                    workbench_node_id=node_id,
                     **budget,
                 )
             except BatchTransitionError as exc:
@@ -11552,6 +11566,7 @@ def create_app(
                                 or definition.proxy
                                 or site.proxy,
                                 auto_collect=True,
+                                workbench_node_id=definition.node_id,
                                 promote_trial=promotion_pending,
                                 **onboarding_budget,
                             )
