@@ -364,7 +364,7 @@ export function AgentActivityTimeline(props: AgentActivityTimelineProps) {
 | 320 单栏 | 通过（局部滚动） | 页面无横向溢出；一个内联 code 在自身容器内超出，未撑破页面 |
 | 键盘 | 通过 | 首个工具组按钮可聚焦；Enter 后 `aria-expanded` 从 true 变为 false |
 | axe | 通过 | 组件测试 0 violations；沿用现有测试口径，关闭 `color-contrast` |
-| 前端检查 | 通过 | 352 项测试、lint、typecheck、format:check、build |
+| 前端检查 | 通过 | 354 项测试、lint、typecheck、format:check、build |
 
 证据在仓库外 `workbench/activity-trace-spike-20261130/`（`1280.png`、`390.png`）。
 
@@ -392,9 +392,10 @@ export function AgentActivityTimeline(props: AgentActivityTimelineProps) {
 | 任务详情 390 | 通过；无横向溢出，compact 行可读 |
 | 运行详情 | 通过；说明本次采集运行不调用模型，并链接到对应构建的 Agent 活动时间线 |
 | 页面边距 | 任务详情/运行详情/构建详情 1280 外沿 32px、390 为 16px；任务详情此前因 `/workbench` 前缀被误判为全宽页的 0px 边距已修复 |
+| 外壳回归 | 新增 `pageShell.test.ts`：只有 `/workbench` 首页全宽，`/workbench/tasks/*`、`/tasks/*`、`/builds/*` 都走标准页面容器 |
 | 规则抽屉 390 | 通过；无横向溢出，规则版本/验证/样本操作不受影响 |
 | 浏览器控制台 | 构建详情无错误 |
-| 前端检查 | 352 项测试、lint、typecheck、format:check、build |
+| 前端检查 | 354 项测试、lint、typecheck、format:check、build |
 | bundle | `AgentActivityRows` 共享块 180.95 kB／54.67 kB gzip（含 Markdown）；`AgentWorkSummary` 7.40 kB／2.89 kB gzip；构建详情页块 55.66 kB／16.40 kB gzip |
 
 证据在仓库外 `workbench/activity-trace-spike-20261130/`（`production-build-1280.png`、`production-build-390.png`、`production-task-1280.png`、`production-task-390.png`、`production-run-1280.png`、`production-rule-390.png`）。

@@ -9,6 +9,7 @@ import {
 } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
+import { isWorkbenchFullBleedPath } from "./pageShell";
 import {
   Cpu,
   FlaskConical,
@@ -289,7 +290,7 @@ export function AppShell() {
   const isModelSettings = location.pathname.startsWith("/models");
   const isTrash = location.pathname.startsWith("/settings/trash");
   const isSystemSettings = location.pathname.startsWith("/settings");
-  const isWorkbench = /^\/workbench\/?$/.test(location.pathname);
+  const isWorkbench = isWorkbenchFullBleedPath(location.pathname);
   const showBreadcrumb = isTaskDetail || isWorkbenchTaskDetail || isBuildDetail;
 
   const visualOpen = pinned || (!suppressed && (hovered || focused));
