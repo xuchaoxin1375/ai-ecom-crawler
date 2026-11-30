@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 export interface RowSelection<T> {
   selectedKeys: ReadonlySet<string>;
@@ -21,10 +21,17 @@ export interface RowSelection<T> {
 export function useRowSelection<T>(
   rows: T[],
   keyOf: (row: T) => string,
+  resetKey?: string | number | null,
 ): RowSelection<T> {
   const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+
+  useEffect(() => {
+    // Reset is an external query change, not derived state.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSelectedKeys(new Set());
+  }, [resetKey]);
 
   const selectedRows = useMemo(
     () => rows.filter((row) => selectedKeys.has(keyOf(row))),

@@ -567,6 +567,27 @@ export interface TaskPage {
   items: TaskSummary[];
 }
 
+export type BatchTaskControlAction = "pause" | "resume" | "cancel";
+
+export interface BatchTaskControlItem {
+  task_id: string;
+  ok: boolean;
+  state?: string;
+  outcome?: string | null;
+  archived_at?: string | null;
+  updated_at?: string;
+  code?: "NOT_FOUND" | "INVALID_STATE" | string;
+  message?: string;
+}
+
+export interface BatchTaskControlResult {
+  action: BatchTaskControlAction;
+  items: BatchTaskControlItem[];
+  succeeded: number;
+  skipped: number;
+  failed: number;
+}
+
 export interface WorkbenchLimits {
   max_urls?: number | null;
   max_products?: number | null;
@@ -1304,6 +1325,7 @@ export interface TaskListParams {
   taskType?: string;
   batchId?: string;
   siteKey?: string;
+  q?: string;
   includeArchived?: boolean;
   limit?: number;
   offset?: number;
@@ -2511,6 +2533,7 @@ export function getTasks(
       task_type: params.taskType,
       batch_id: params.batchId,
       site_key: params.siteKey,
+      q: params.q,
       include_archived: params.includeArchived,
       limit: params.limit ?? 50,
       offset: params.offset,
@@ -2645,6 +2668,16 @@ export function archiveTask(taskId: string): Promise<TaskSummary> {
 
 export function restoreTask(taskId: string): Promise<TaskSummary> {
   return controlTask(taskId, "restore");
+}
+
+export function batchControlTasks(
+  action: BatchTaskControlAction,
+  taskIds: string[],
+): Promise<BatchTaskControlResult> {
+  return sendJson<BatchTaskControlResult>("/api/tasks/batch/control", "POST", {
+    action,
+    task_ids: taskIds,
+  });
 }
 
 export function getWorkbenchTree(signal?: AbortSignal): Promise<WorkbenchTreePayload> {

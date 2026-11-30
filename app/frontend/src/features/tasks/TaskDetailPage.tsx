@@ -264,7 +264,7 @@ export function TaskDetailPage() {
   const newFeedback = searchParams.get("feedback") === "new";
   const returnTo = readListReturn(location.state);
   const backHref = returnTo?.href ?? "/tasks";
-  const backLabel = returnTo?.label ?? "运行记录";
+  const backLabel = returnTo?.label ?? "Agent 运行记录";
   const queryClient = useQueryClient();
 
   const [busy, setBusy] = useState("");

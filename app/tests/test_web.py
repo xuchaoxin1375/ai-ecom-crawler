@@ -527,6 +527,29 @@ class WebApiTests(unittest.TestCase):
             self.client.get("/api/tasks?batch_id=missing").json()["total"], 0
         )
 
+    def test_list_searches_site_task_and_batch(self) -> None:
+        self.store.create_task(
+            make_task("task-search", site_key="search.test", batch_id="batch-search")
+        )
+
+        by_site = self.client.get("/api/tasks?q=search.test").json()
+        self.assertEqual([item["task_id"] for item in by_site["items"]], ["task-search"])
+
+        by_task = self.client.get("/api/tasks?q=task-search").json()
+        self.assertEqual([item["task_id"] for item in by_task["items"]], ["task-search"])
+
+        by_batch = self.client.get("/api/tasks?q=batch-search").json()
+        self.assertEqual([item["task_id"] for item in by_batch["items"]], ["task-search"])
+
+        self.assertEqual(self.client.get("/api/tasks?q=missing").json()["total"], 0)
+        self.assertEqual(
+            self.client.get("/api/tasks?q=search&limit=1").json()["total"], 1
+        )
+        self.assertEqual(
+            self.client.get("/api/tasks?q=").json()["total"],
+            self.client.get("/api/tasks").json()["total"],
+        )
+
     def test_list_sorts_by_requested_field(self) -> None:
         self.store.create_task(
             make_task("task-sort-b", site_key="beta.test", state="RUNNING")
@@ -750,6 +773,67 @@ class WebApiTests(unittest.TestCase):
         self.assertIsNone(restore.json()["archived_at"])
         default_list = self.client.get("/api/tasks").json()
         self.assertIn(task_id, [item["task_id"] for item in default_list["items"]])
+
+    def test_batch_control_returns_per_item_results(self) -> None:
+        self.store.create_task(make_task("task-batch-pause", state="QUEUED"))
+
+        paused = self.client.post(
+            "/api/tasks/batch/control",
+            json={
+                "action": "pause",
+                "task_ids": ["task-batch-pause", "task-1", "missing-task", "task-batch-pause"],
+            },
+        )
+        self.assertEqual(paused.status_code, 202, paused.text)
+        payload = paused.json()
+        self.assertEqual(payload["action"], "pause")
+        self.assertEqual(payload["succeeded"], 1)
+        self.assertEqual(payload["skipped"], 1)
+        self.assertEqual(payload["failed"], 1)
+        self.assertEqual(len(payload["items"]), 3)
+        by_id = {item["task_id"]: item for item in payload["items"]}
+        self.assertTrue(by_id["task-batch-pause"]["ok"])
+        self.assertEqual(by_id["task-batch-pause"]["state"], "PAUSED")
+        self.assertFalse(by_id["task-1"]["ok"])
+        self.assertEqual(by_id["task-1"]["code"], "INVALID_STATE")
+        self.assertEqual(by_id["missing-task"]["code"], "NOT_FOUND")
+
+        resumed = self.client.post(
+            "/api/tasks/batch/control",
+            json={"action": "resume", "task_ids": ["task-batch-pause"]},
+        )
+        self.assertEqual(resumed.status_code, 202, resumed.text)
+        self.assertEqual(resumed.json()["items"][0]["state"], "QUEUED")
+
+        cancelled = self.client.post(
+            "/api/tasks/batch/control",
+            json={"action": "cancel", "task_ids": ["task-batch-pause"]},
+        )
+        self.assertEqual(cancelled.status_code, 202, cancelled.text)
+        self.assertEqual(cancelled.json()["items"][0]["state"], "CANCELLED")
+
+    def test_batch_control_validates_action_and_ids(self) -> None:
+        self.assertEqual(
+            self.client.post(
+                "/api/tasks/batch/control",
+                json={"action": "pause", "task_ids": []},
+            ).status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/tasks/batch/control",
+                json={"action": "archive", "task_ids": ["task-1"]},
+            ).status_code,
+            422,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/tasks/batch/control",
+                json={"action": "pause", "task_ids": [f"task-{index}" for index in range(201)]},
+            ).status_code,
+            422,
+        )
 
     def test_archive_running_task_is_rejected(self) -> None:
         rule = self._first_rule()

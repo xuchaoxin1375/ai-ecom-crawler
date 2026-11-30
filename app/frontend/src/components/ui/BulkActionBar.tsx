@@ -10,6 +10,8 @@ export interface BulkAction {
   onClick: () => void;
   disabled?: boolean;
   danger?: boolean;
+  /** Explains why the action is disabled without adding visible copy. */
+  hint?: string;
 }
 
 interface BulkActionBarProps {
@@ -61,6 +63,7 @@ export function BulkActionBar({
               )}
               onClick={action.onClick}
               disabled={busy || action.disabled}
+              title={action.hint}
             >
               {busyAction === action.key ? (
                 <RefreshCw size={13} className="animate-spin" aria-hidden="true" />

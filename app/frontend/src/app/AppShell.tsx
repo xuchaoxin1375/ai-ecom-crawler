@@ -329,7 +329,7 @@ export function AppShell() {
                 : location.pathname.startsWith("/workbench")
                   ? "任务工作台"
                   : location.pathname.startsWith("/tasks")
-                    ? "运行记录"
+                    ? "Agent 运行记录"
                     : location.pathname.startsWith("/builds")
                       ? "构建记录"
                       : "任务工作台";
@@ -557,7 +557,7 @@ export function AppShell() {
             ) : isTaskDetail ? (
               <>
                 <a className="hover:text-ink" href="#/tasks">
-                  运行记录
+                  Agent 运行记录
                 </a>
                 <span className="text-line-strong" aria-hidden="true">
                   /
@@ -620,7 +620,7 @@ export function AppShell() {
                 <SidebarLink
                   to="/tasks"
                   icon={<ListTodo size={17} />}
-                  label="运行记录"
+                  label="Agent 运行记录"
                   expanded={visualOpen}
                   onPointerNavigate={() => {
                     if (!pinned) setFocused(false);
@@ -748,7 +748,7 @@ export function AppShell() {
                   <SidebarLink
                     to="/tasks"
                     icon={<ListTodo size={17} />}
-                    label="运行记录"
+                    label="Agent 运行记录"
                     expanded
                     onPointerNavigate={closeMobile}
                   />

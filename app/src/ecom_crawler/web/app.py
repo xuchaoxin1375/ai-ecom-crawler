@@ -347,6 +347,11 @@ class WorkbenchRecentDismissRequest(BaseModel):
     task_ids: list[str] = Field(min_length=1, max_length=200)
 
 
+class BatchTaskControlRequest(BaseModel):
+    action: Literal["pause", "resume", "cancel"]
+    task_ids: list[str] = Field(min_length=1, max_length=200)
+
+
 class WorkbenchCleanupRequest(BaseModel):
     purge_runs: bool = False
     purge_feedback: bool = False
@@ -6020,6 +6025,7 @@ def create_app(
         task_type: Annotated[str | None, Query()] = None,
         batch_id: Annotated[str | None, Query(max_length=200)] = None,
         site_key: Annotated[str | None, Query(max_length=200)] = None,
+        q: Annotated[str | None, Query(max_length=200)] = None,
         include_archived: Annotated[bool, Query()] = False,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
         offset: Annotated[int, Query(ge=0)] = 0,
@@ -6042,6 +6048,25 @@ def create_app(
                 for task in tasks
                 if (task.site_key or task.plan_id) == site_key
             ]
+        if q:
+            needle = q.strip().casefold()
+            if needle:
+                tasks = [
+                    task
+                    for task in tasks
+                    if needle
+                    in " ".join(
+                        filter(
+                            None,
+                            [
+                                task.task_id,
+                                task.site_key,
+                                task.plan_id,
+                                task.batch_id,
+                            ],
+                        )
+                    ).casefold()
+                ]
         total = len(tasks)
         sort_keys = {"task", "state", "results", "coverage", "quality", "updated"}
         if sort in sort_keys:
@@ -6519,6 +6544,59 @@ def create_app(
     @app.post("/api/tasks/{task_id}/restore", status_code=202)
     def restore_task(task_id: str) -> dict[str, Any]:
         return control(task_id, "restore")
+
+    @app.post("/api/tasks/batch/control", status_code=202)
+    def batch_task_control(payload: BatchTaskControlRequest) -> dict[str, Any]:
+        task_ids = list(dict.fromkeys(item for item in payload.task_ids if item))
+        if not task_ids:
+            raise _error("INVALID_CONTROL_TARGET", "task_ids 不能为空", 400)
+        items: list[dict[str, Any]] = []
+        succeeded = 0
+        skipped = 0
+        failed = 0
+        for task_id in task_ids:
+            try:
+                task = getattr(store, f"request_{payload.action}")(task_id)
+            except TaskNotFoundError as exc:
+                failed += 1
+                items.append(
+                    {
+                        "task_id": task_id,
+                        "ok": False,
+                        "code": "NOT_FOUND",
+                        "message": str(exc),
+                    }
+                )
+                continue
+            except TaskTransitionError as exc:
+                skipped += 1
+                items.append(
+                    {
+                        "task_id": task_id,
+                        "ok": False,
+                        "code": "INVALID_STATE",
+                        "message": str(exc),
+                    }
+                )
+                continue
+            succeeded += 1
+            items.append(
+                {
+                    "task_id": task.task_id,
+                    "ok": True,
+                    "state": task.state,
+                    "outcome": task.outcome,
+                    "archived_at": task.archived_at,
+                    "updated_at": task.updated_at,
+                }
+            )
+        return {
+            "action": payload.action,
+            "items": items,
+            "succeeded": succeeded,
+            "skipped": skipped,
+            "failed": failed,
+        }
 
     @app.get("/api/tasks/{task_id}/events")
     async def task_events(
