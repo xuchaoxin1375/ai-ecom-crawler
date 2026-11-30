@@ -35,6 +35,7 @@ import {
   cancelTask,
   getBatch,
   getBuilds,
+  getSystemInfo,
   getTask,
   pauseTask,
   restoreTask,
@@ -43,6 +44,7 @@ import {
   startWorkbenchTask,
   taskExportUrl,
   type TaskSummary,
+  type WorkbenchNode,
 } from "../../lib/api";
 import {
   coverageLabel,
@@ -67,6 +69,7 @@ import {
   WorkbenchCleanupDialog,
   type WorkbenchCleanupOutcome,
 } from "../workbench/WorkbenchCleanupDialog";
+import { WorkbenchRuleDrawer } from "../workbench/WorkbenchRuleDrawer";
 import { TaskCsvPreview } from "../sites/TaskCsvPreview";
 import { PagePreviewLink } from "../preview/PagePreviewProvider";
 import { taskIsActive } from "../sites/site";
@@ -266,6 +269,7 @@ export function TaskDetailPage() {
 
   const [busy, setBusy] = useState("");
   const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [ruleDrawerTaskId, setRuleDrawerTaskId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<"" | "cancel" | "new-run" | "stop-rewrite">("");
   const [confirmError, setConfirmError] = useState("");
   const [stopRewriteStep, setStopRewriteStep] = useState<
@@ -295,6 +299,12 @@ export function TaskDetailPage() {
       return stream.connected ? 15_000 : 3000;
     },
   });
+  const systemQuery = useQuery({
+    queryKey: ["system"],
+    queryFn: ({ signal }) => getSystemInfo(signal),
+    staleTime: 30_000,
+  });
+  const readOnly = Boolean(systemQuery.data?.runtime.read_only);
 
   useEffect(() => {
     if (!stream.task || stream.task.task_id !== taskId) return;
@@ -382,6 +392,56 @@ export function TaskDetailPage() {
     task?.rule?.rule_version &&
     relatedBuild.rule?.rule_version === task.rule.rule_version,
   );
+  const ruleNode: WorkbenchNode | null = (() => {
+    const context = task?.workbench;
+    if (!task || !context) return null;
+    const activeRun = context.active_run;
+    const viewedRun = !activeRun || activeRun.task_id === task.task_id;
+    const runTaskId = activeRun?.task_id ?? task.task_id;
+    return {
+      node_id: context.node_id,
+      node_type: "task",
+      parent_id: null,
+      name: context.name,
+      sort_order: 0,
+      created_at: task.created_at,
+      updated_at: task.updated_at,
+      definition: {
+        ...context.definition,
+        domain: context.name,
+        batch_id: task.batch_id,
+        country: null,
+        language: null,
+        market: task.market,
+        category: null,
+        proxy: null,
+        note: null,
+      },
+      current_run: {
+        task_id: runTaskId,
+        state: activeRun?.state ?? task.state,
+        outcome: viewedRun ? task.outcome : null,
+        stop_reason: viewedRun ? task.stop_reason : null,
+        counts: viewedRun ? task.counts : {},
+        started_at: viewedRun ? task.started_at : null,
+        updated_at: task.updated_at,
+        sample_url: viewedRun ? (context.sample_url ?? null) : null,
+        can_continue: viewedRun ? task.can_continue : undefined,
+      },
+      active_rule_version: activeVersion ?? null,
+      needs_update: stale,
+      result_stale: stale,
+      build: relatedBuild
+        ? {
+            build_id: relatedBuild.build_id,
+            state: relatedBuild.state,
+            outcome: relatedBuild.outcome ?? null,
+          }
+        : null,
+      path: null,
+    };
+  })();
+  const ruleDrawerOpen = ruleDrawerTaskId === taskId && Boolean(ruleNode);
   const stopRewriteBlockedReason = !task?.site_key
     ? "缺少站点"
     : buildsQuery.isPending
@@ -883,14 +943,12 @@ export function TaskDetailPage() {
           。需要复跑后再判断新规则是否改善。
           {task.workbench?.node_id ? (
             <div className="mt-2">
-              <Button asChild size="sm" variant="secondary">
-                <Link
-                  to={`/workbench?node=${encodeURIComponent(
-                    task.workbench.node_id,
-                  )}&rule=1`}
-                >
-                  查看规则版本
-                </Link>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setRuleDrawerTaskId(taskId)}
+              >
+                查看规则版本
               </Button>
             </div>
           ) : null}
@@ -1249,14 +1307,13 @@ export function TaskDetailPage() {
                 <span className="text-line-strong" aria-hidden="true">
                   ·
                 </span>
-                <Link
+                <button
+                  type="button"
                   className="font-medium text-accent hover:underline"
-                  to={`/workbench?node=${encodeURIComponent(
-                    task.workbench.node_id,
-                  )}&rule=1`}
+                  onClick={() => setRuleDrawerTaskId(taskId)}
                 >
                   规则版本
-                </Link>
+                </button>
               </div>
             ) : null}
           </div>
@@ -1620,6 +1677,19 @@ export function TaskDetailPage() {
           }}
         />
       ) : null}
+
+      <WorkbenchRuleDrawer
+        key={`${taskId}:${ruleNode?.node_id ?? "none"}`}
+        open={ruleDrawerOpen}
+        node={ruleNode}
+        readOnly={readOnly}
+        onClose={() => setRuleDrawerTaskId(null)}
+        onChanged={() => {
+          void queryClient.invalidateQueries({ queryKey: ["task", taskId] });
+          void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+          void queryClient.invalidateQueries({ queryKey: ["builds"] });
+        }}
+      />
     </div>
   );
 }

@@ -125,6 +125,49 @@ function openTaskPage(
     if (path === "/api/builds") {
       return Response.json({ builds: options.builds ?? [] });
     }
+    if (path === "/api/system") {
+      return Response.json({ runtime: { read_only: false } });
+    }
+    if (path === "/api/sites/fixture.test/rule") {
+      return Response.json({
+        site_key: "fixture.test",
+        rule_id: "fixture-rule",
+        active: {
+          rule_version: "1",
+          sha256: "a".repeat(64),
+          path: "rules/fixture.yaml",
+          activated_at: "2026-11-24T09:00:00Z",
+        },
+        candidates: [],
+        stale_tasks: 0,
+        open_feedback: 0,
+        retired_at: null,
+        retired_by: null,
+      });
+    }
+    if (path === "/api/rules/fixture-rule/versions") {
+      return Response.json({
+        total: 1,
+        items: [
+          {
+            rule_id: "fixture-rule",
+            rule_version: "1",
+            sha256: "a".repeat(64),
+            parent_version: null,
+            status: "active",
+            source_build_id: null,
+            source_feedback_id: null,
+            path: "rules/fixture.yaml",
+            created_at: "2026-11-24T09:00:00Z",
+            activated_at: "2026-11-24T09:00:00Z",
+            activated_by: null,
+            reviewed_by: null,
+            reviewed_at: null,
+            notes: null,
+          },
+        ],
+      });
+    }
     if (path === "/api/builds/build-1/rewrite" && init?.method === "POST")
       return rewriteBuild();
     if (path === "/api/tasks/web-1/items" || path === "/api/tasks/web-1/feedback") {
@@ -175,6 +218,26 @@ const finishedTask: TaskSummary = {
   outcome: "COMPLETED",
   counts: { valid_products: 20, failed_products: 0, excluded_products: 0 },
   finished_at: "2026-11-24T10:20:00Z",
+};
+
+const workbenchTask: TaskSummary = {
+  ...finishedTask,
+  workbench: {
+    node_id: "node-1",
+    name: "fixture.test",
+    definition: {
+      input_url: "https://fixture.test/",
+      site_key: "fixture.test",
+      task_type: "product",
+      collection_mode: "full",
+      rule_id: "fixture-rule",
+      rule_version: "1",
+      limits: {},
+    },
+    active_run: null,
+    can_start: true,
+    blocked_reason: null,
+  },
 };
 
 const analysisFixture: TaskAnalysis = {
@@ -651,6 +714,18 @@ describe("task detail recovery", () => {
       const more = screen.getByRole("button", { name: "更多运行操作" });
       fireEvent.pointerDown(more, { button: 0 });
       expect(screen.queryByRole("menuitem", { name: /导出/ })).not.toBeInTheDocument();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("opens the rule drawer in place from the run header", async () => {
+    const { unmount } = openTaskPage(workbenchTask);
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "规则版本" }));
+      const dialog = await screen.findByRole("dialog", { name: "规则与修复" });
+      expect(within(dialog).getByRole("heading", { name: "规则版本" })).toBeVisible();
+      expect(screen.getByText("运行详情")).toBeInTheDocument();
     } finally {
       unmount();
     }

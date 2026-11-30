@@ -12,7 +12,7 @@ design_doc: ../71-详情页信息架构重设计.md
 
 ## 用户结果
 
-运行详情首屏先回答“这次结果能不能用、缺什么、下一步做什么”：只保留一个状态主操作，结果／验收／诊断三层页签；构建来源收进诊断；技术事实不再占默认层；页头和「下一步」不再重复同一动作。
+运行详情首屏先回答“这次结果能不能用、缺什么、下一步做什么”：只保留一个状态主操作，结果／验收／诊断三层页签；构建来源收进诊断；技术事实不再占默认层；页头和「下一步」不再重复同一动作。规则版本在运行页内打开规则与修复抽屉，关闭后回到原运行，不切换到工作台。
 
 本片只做运行详情，不改任务详情、构建详情和任务工作台底部面板。
 
@@ -45,6 +45,7 @@ design_doc: ../71-详情页信息架构重设计.md
 | AC-05 | MUST | 旧规则、非当前交付、过程数据清理和结果清理同时出现时，只显示最高优先级提示；其余通过「其他提示」展开可见。 |
 | AC-06 | MUST | 1280 和 390 无页面级横向溢出；页签支持方向键、Home、End；控制台 0 错误；8765 加载新构建并完成只读走查。 |
 | AC-07 | MUST | 不改后端；前端 lint、typecheck、test、format:check、build 通过；文档链接和导出通过。 |
+| AC-08 | MUST | 运行详情的「规则版本」和旧规则提示里的「查看规则版本」在当前运行页内打开规则与修复抽屉，关闭后仍停留在该运行详情；不再跳转到 `/workbench`。 |
 
 ## 任务与边界
 
@@ -52,6 +53,7 @@ design_doc: ../71-详情页信息架构重设计.md
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | T-01 运行详情页签与动作收敛 | OpenCode | `app/frontend/src/features/tasks/TaskDetailPage.tsx`、`TaskDetailPage.test.tsx`、`TaskNextActions.tsx` | 后端、任务详情、构建详情、工作台 | 无 | 三组页签、诊断子页签、页头动作去重、下一步动作降为次操作、构建来源和技术提示回归通过 | `npm run lint`、`npm run typecheck`、`npm test`、`npm run format:check`、`npm run build` | 仓库外 `workbench/spec-71-run-detail-20261130/` | IMPLEMENTED |
 | T-02 真实入口验证 | OpenCode | 仅证据目录 | 业务代码 | T-01 | 8765 只读走查真实运行，1280／390 量测、页签键盘和控制台检查通过 | 浏览器走查 | 同上 | VERIFIED |
+| T-03 规则版本页内抽屉 | OpenCode | `app/frontend/src/features/tasks/TaskDetailPage.tsx`、`TaskDetailPage.test.tsx`、`docs/61`、`docs/71` | 后端、工作台页面、`WorkbenchRuleDrawer.tsx` | T-01 | 页头「规则版本」和旧规则提示「查看规则版本」均在当前运行页打开同一抽屉；关闭后回到原运行；不再跳转工作台 | `npm run lint`、`npm run typecheck`、`npm test`、`npx prettier --check`（改动文件）、`npm run build`、8765 走查 | 仓库外 `workbench/spec-71-run-detail-20261130/` | VERIFIED |
 
 ## 共享文件
 
@@ -68,6 +70,7 @@ design_doc: ../71-详情页信息架构重设计.md
 | AC-05 | 设计文档提示优先级 | `TaskDetailPage.tsx`、测试 | 清理标记测试 | 组件测试输出 | PASS |
 | AC-06 | 响应式与可访问性基线 | 前端页面 | 浏览器量测、键盘、控制台 | `spec71-390-detail-2.png`、量测记录 | PASS |
 | AC-07 | 仓库门禁 | 全部改动 | 前端与文档命令 | 命令输出 | PASS |
+| AC-08 | 用户反馈的运行详情跳转问题 | `TaskDetailPage.tsx` | 组件测试 + 8765 走查 | `rule-drawer-in-place-1280.png`、`rule-drawer-in-place-stale-1280.png`、`rule-drawer-in-place-390.png` | PASS |
 
 ## 停止条件
 
@@ -80,3 +83,4 @@ design_doc: ../71-详情页信息架构重设计.md
 
 - 2026-11-30：创建；用户确认按“运行详情先行”推进，范围限定运行详情 IA 重组。
 - 2026-11-30：实现和自动验证完成；前端 353 项、lint／typecheck／format／build 通过；8765 只读走查 `web-882df4d8a213`，1280／390、深链接和控制台通过。同日移除任务详情与规则抽屉的 Agent 活动摘要，构建详情完整时间线保留。spec 状态 `implemented`，等待用户界面验收；证据在仓库外 `workbench/spec-71-run-detail-20261130/`。
+- 2026-11-30：修复运行详情规则版本入口。页头「规则版本」和旧规则提示「查看规则版本」改为在当前运行页内打开规则与修复抽屉，关闭后回到原运行，不再跳转工作台。
