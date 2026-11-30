@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
   RuleCleanupResult,
+  RuleValidation,
   RuleVersionCleanupPreview,
   RuleVersionRecord,
   SiteRuleResponse,
@@ -55,6 +56,30 @@ function version(
   };
 }
 
+function validValidation(): RuleValidation {
+  return {
+    status: "PASSED",
+    issue_checks: [],
+    regression: {
+      checked: 0,
+      regressions: [],
+      executed: false,
+      required: false,
+    },
+    content_audit: { products_checked: 0, description_gaps: 0 },
+    diff: { changed_fields: [], discovery_changed: false },
+    evidence_sha256: "evidence",
+    candidate_smoke: {
+      executed: true,
+      valid_products: 1,
+      failed_products: 0,
+      excluded_products: 0,
+      currencies: { EUR: 1 },
+      product_samples: [{}],
+    },
+  };
+}
+
 function cleanupPreview(
   overrides: Partial<RuleVersionCleanupPreview> = {},
 ): RuleVersionCleanupPreview {
@@ -103,6 +128,46 @@ function cleanupResult(): RuleCleanupResult {
     references: cleanupPreview().references,
   };
 }
+
+it("explains that activation does not update task binding", async () => {
+  const fetchMock = vi.fn(async (url: string) => {
+    const path = url.split("?")[0];
+    if (path === `/api/sites/${SITE_KEY}/rule`) {
+      return Response.json(
+        siteRule({
+          candidates: [
+            {
+              rule_version: "2026.11.24-2",
+              sha256: "sha-2026.11.24-2",
+              build_id: "build-1",
+              validation_status: "PASSED",
+              validation: validValidation(),
+              created_at: "2026-11-24T00:00:00Z",
+            },
+          ],
+        }),
+      );
+    }
+    if (path === `/api/rules/${RULE_ID}/versions/2026.11.24-2`) {
+      return Response.json(version("2026.11.24-2", "candidate"));
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  renderPage(
+    "*",
+    "/",
+    <RuleCandidateCard
+      siteKey={SITE_KEY}
+      ruleId={RULE_ID}
+      ruleVersion="2026.11.24-2"
+    />,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "激活规则" }));
+  expect(await screen.findByText(/任务绑定不会自动更新/)).toBeVisible();
+});
 
 it("retires the active site rule after confirmation", async () => {
   const onChanged = vi.fn();

@@ -2562,6 +2562,16 @@ def _is_sample_task(task: Task | None) -> bool:
     return bool(task and task.input.get("sample_url"))
 
 
+def _workbench_run_kind(task: Task | None) -> str | None:
+    if task is None:
+        return None
+    if _is_sample_task(task):
+        return "sample"
+    if task.input.get("feedback_id"):
+        return "rerun"
+    return "production"
+
+
 def _workbench_site_rule_for_definition(
     site_rules: list[SiteRule], definition: WorkbenchTaskDef | None
 ) -> SiteRule | None:
@@ -2948,10 +2958,18 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
     runs = sorted(store.list_workbench_task_runs(), key=lambda item: item.created_at)
     production_by_node: dict[str, Task] = {}
     sample_by_node: dict[str, Task] = {}
+    run_count_by_node: dict[str, int] = {}
+    running_count_by_node: dict[str, int] = {}
+    active_run_states = {"QUEUED", "RUNNING", "PAUSING", "PAUSED", "CANCELLING"}
     for run in runs:
         task = store.get_task(run.task_id)
         if task is None:
             continue
+        run_count_by_node[run.node_id] = run_count_by_node.get(run.node_id, 0) + 1
+        if task.state in active_run_states:
+            running_count_by_node[run.node_id] = (
+                running_count_by_node.get(run.node_id, 0) + 1
+            )
         if _is_sample_task(task):
             sample_by_node[run.node_id] = task
         else:
@@ -3028,6 +3046,10 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
             payload["latest_sample_run"] = _workbench_task_brief(
                 store, sample, root,
             )
+            payload["run_count"] = run_count_by_node.get(node.node_id, 0)
+            payload["running_count"] = running_count_by_node.get(
+                node.node_id, 0
+            )
             payload["path"] = _workbench_path(node, nodes_by_id)
         items.append(payload)
     return {"nodes": items}
@@ -3048,15 +3070,9 @@ def _workbench_task_run_payload(
         site_rules=site_rules,
         feedback_summaries={},
     )
-    if _is_sample_task(task):
-        run_kind = "sample"
-    elif task.input.get("feedback_id"):
-        run_kind = "rerun"
-    else:
-        run_kind = "production"
     return {
         "task_id": task.task_id,
-        "run_kind": run_kind,
+        "run_kind": _workbench_run_kind(task) or "production",
         "state": task.state,
         "outcome": task.outcome,
         "stop_reason": task.stop_reason,
@@ -8437,6 +8453,98 @@ def create_app(
             )
         except KeyError as exc:
             raise _error("NOT_FOUND", str(exc), 404) from exc
+
+    @app.get("/api/workbench/tasks/{node_id}/runs")
+    def list_workbench_task_runs(
+        node_id: str,
+        limit: Annotated[int, Query(ge=1, le=100)] = 10,
+        offset: Annotated[int, Query(ge=0)] = 0,
+        state: Annotated[str | None, Query(max_length=30)] = None,
+        kind: Annotated[str | None, Query(max_length=20)] = None,
+        q: Annotated[str | None, Query(max_length=200)] = None,
+    ) -> dict[str, Any]:
+        node = store.get_workbench_node(node_id)
+        definition = store.get_workbench_task_def(node_id)
+        if node is None or node.node_type != "task" or definition is None:
+            raise _error("NOT_FOUND", f"unknown workbench task: {node_id}", 404)
+        valid_states = {
+            "DRAFT",
+            "QUEUED",
+            "RUNNING",
+            "PAUSING",
+            "PAUSED",
+            "CANCELLING",
+            "CANCELLED",
+            "FINISHED",
+        }
+        normalized_state = (state or "").strip().upper()
+        if normalized_state and normalized_state not in valid_states:
+            raise _error("INVALID_STATE", f"unknown run state: {normalized_state}", 422)
+        normalized_kind = (kind or "").strip().lower()
+        if normalized_kind and normalized_kind not in {
+            "production",
+            "sample",
+            "rerun",
+        }:
+            raise _error("INVALID_KIND", f"unknown run kind: {normalized_kind}", 422)
+        needle = (q or "").strip().casefold()
+
+        rows: list[tuple[str, Task]] = []
+        for link in store.list_workbench_task_runs():
+            if link.node_id != node_id:
+                continue
+            task = store.get_task(link.task_id)
+            if task is None:
+                continue
+            run_kind = _workbench_run_kind(task) or "production"
+            if normalized_state and task.state != normalized_state:
+                continue
+            if normalized_kind and run_kind != normalized_kind:
+                continue
+            haystack = " ".join(
+                filter(
+                    None,
+                    (
+                        task.task_id,
+                        task.plan_id,
+                        task.plan_version,
+                        task.input.get("feedback_id"),
+                    ),
+                )
+            ).casefold()
+            if needle and needle not in haystack:
+                continue
+            rows.append((task.started_at or task.created_at, task))
+        rows.sort(key=lambda item: (item[0], item[1].task_id), reverse=True)
+        total = len(rows)
+        page = rows[offset : offset + limit]
+        site_rules = {rule.site_key: rule for rule in store.list_site_rules()}
+        delivery_task_id = None
+        if definition.batch_id:
+            batch_site = store.get_batch_site(
+                definition.batch_id, definition.site_key
+            )
+            if batch_site is not None:
+                delivery_task_id = batch_site.delivery_task_id
+        items = []
+        for _, task in page:
+            payload = _workbench_task_run_payload(
+                store,
+                root,
+                task,
+                site_rules=site_rules,
+                delivery_task_id=delivery_task_id,
+            )
+            payload["node_id"] = node_id
+            items.append(payload)
+        return {
+            "node_id": node_id,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + len(page) < total,
+            "items": items,
+        }
 
     @app.get("/api/workbench/tasks/{node_id}/clone-preview")
     def get_workbench_task_clone_preview(node_id: str) -> dict[str, Any]:

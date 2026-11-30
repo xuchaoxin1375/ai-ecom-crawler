@@ -449,6 +449,73 @@ class WorkbenchApiTests(unittest.TestCase):
             self.store.get_feedback(feedback_id).rerun_task_id, rerun_id
         )
 
+    def test_task_runs_include_hidden_and_sample_runs(self) -> None:
+        batch_id = self.create_batch("task runs")
+        node_id = self.create_batch_task_node(batch_id)
+        production = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(production.status_code, 202, production.text)
+        production_id = production.json()["task"]["task_id"]
+        self.store.update_task(
+            production_id, state="FINISHED", outcome="COMPLETED"
+        )
+        self.store.dismiss_workbench_runs([production_id])
+
+        sample = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"sample_url": "https://fixture.example/p1.html"},
+        )
+        self.assertEqual(sample.status_code, 202, sample.text)
+        sample_id = sample.json()["task"]["task_id"]
+
+        runs = self.client.get(f"/api/workbench/tasks/{node_id}/runs")
+        self.assertEqual(runs.status_code, 200, runs.text)
+        payload = runs.json()
+        self.assertEqual(payload["total"], 2)
+        self.assertFalse(payload["has_more"])
+        kinds = {item["task_id"]: item["run_kind"] for item in payload["items"]}
+        self.assertEqual(kinds[production_id], "production")
+        self.assertEqual(kinds[sample_id], "sample")
+        self.assertIn(sample_id, {item["task_id"] for item in payload["items"]})
+
+        first_page = self.client.get(
+            f"/api/workbench/tasks/{node_id}/runs",
+            params={"limit": 1, "offset": 0},
+        ).json()
+        self.assertEqual(len(first_page["items"]), 1)
+        self.assertTrue(first_page["has_more"])
+        second_page = self.client.get(
+            f"/api/workbench/tasks/{node_id}/runs",
+            params={"limit": 1, "offset": 1},
+        ).json()
+        self.assertEqual(len(second_page["items"]), 1)
+        self.assertFalse(second_page["has_more"])
+
+        sample_only = self.client.get(
+            f"/api/workbench/tasks/{node_id}/runs",
+            params={"kind": "sample"},
+        ).json()
+        self.assertEqual(sample_only["total"], 1)
+        self.assertEqual(sample_only["items"][0]["task_id"], sample_id)
+        queued_only = self.client.get(
+            f"/api/workbench/tasks/{node_id}/runs",
+            params={"state": "QUEUED"},
+        ).json()
+        self.assertEqual(
+            [item["task_id"] for item in queued_only["items"]], [sample_id]
+        )
+        invalid = self.client.get(
+            f"/api/workbench/tasks/{node_id}/runs",
+            params={"state": "NOPE"},
+        )
+        self.assertEqual(invalid.status_code, 422)
+        missing = self.client.get("/api/workbench/tasks/n-missing/runs")
+        self.assertEqual(missing.status_code, 404)
+
+        tree = self.client.get("/api/workbench/tree").json()["nodes"]
+        task_node = next(item for item in tree if item["node_id"] == node_id)
+        self.assertEqual(task_node["run_count"], 2)
+        self.assertEqual(task_node["running_count"], 1)
+
     def test_task_detail_marks_batch_delivery_run(self) -> None:
         batch_id = self.create_batch("task detail delivery")
         node_id = self.create_batch_task_node(batch_id)

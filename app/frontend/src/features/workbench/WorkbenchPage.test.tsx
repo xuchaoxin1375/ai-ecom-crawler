@@ -109,6 +109,64 @@ const recent: WorkbenchRecentPage = {
     },
   ],
 };
+const taskRunsPage = {
+  node_id: "n-1",
+  total: 2,
+  limit: 10,
+  offset: 0,
+  has_more: false,
+  items: [
+    {
+      task_id: "web-1",
+      node_id: "n-1",
+      run_kind: "production",
+      state: "RUNNING",
+      outcome: null,
+      stop_reason: null,
+      stop_detail: null,
+      counts: task.counts,
+      rule_id: "fixture-local",
+      rule_version: "2026.11.21-1",
+      collection_mode: "formal",
+      result_validity: "PENDING",
+      result_validity_reason: null,
+      started_at: date,
+      finished_at: null,
+      created_at: date,
+      updated_at: date,
+      can_continue: false,
+      is_delivery: false,
+      sample_url: null,
+      sample_baseline_task_id: null,
+      feedback_id: null,
+    },
+    {
+      task_id: "web-2",
+      node_id: "n-1",
+      run_kind: "sample",
+      state: "FINISHED",
+      outcome: "PARTIAL",
+      stop_reason: "BUDGET_EXHAUSTED",
+      stop_detail: null,
+      counts: { valid_products: 1, failed_products: 0 },
+      rule_id: "fixture-local",
+      rule_version: "2026.11.21-1",
+      collection_mode: "formal",
+      result_validity: "PARTIAL",
+      result_validity_reason: null,
+      started_at: date,
+      finished_at: date,
+      created_at: date,
+      updated_at: date,
+      can_continue: false,
+      is_delivery: false,
+      sample_url: "https://fixture.example/p1.html",
+      sample_baseline_task_id: "web-1",
+      feedback_id: null,
+    },
+  ],
+};
+
 const runConfig: WorkbenchRunConfig = {
   task_id: "web-1",
   task_type: "product",
@@ -639,6 +697,9 @@ function stubFetch(
         levels: [],
       });
     }
+    if (path === "/api/workbench/tasks/n-1/runs") {
+      return Response.json(taskRunsPage);
+    }
     if (path === "/api/workbench/tasks/n-1/start" && init?.method === "POST") {
       return Response.json({ created: true, node_id: "n-1", task });
     }
@@ -677,6 +738,39 @@ it("renders the task tree, recent run and structured events", async () => {
   expect((await screen.findAllByText("task_started")).length).toBeGreaterThan(0);
   expect(screen.getByRole("button", { name: "暂停 web-1" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /更多 web-1 操作/ })).toBeInTheDocument();
+});
+
+it("expands a task to show its runs and collapses them", async () => {
+  const treeWithRuns: WorkbenchTreePayload = {
+    nodes: nodes.map((node) =>
+      node.node_id === "n-1" ? { ...node, run_count: 2, running_count: 1 } : node,
+    ),
+  };
+  stubFetch(false, recent, treeWithRuns);
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const treePanel = await screen.findByLabelText("任务目录");
+  fireEvent.click(
+    await within(treePanel).findByRole("button", {
+      name: "展开 fixture.example 的运行",
+    }),
+  );
+  const runGroup = await screen.findByRole("group", {
+    name: "fixture.example 的运行",
+  });
+  expect(await within(runGroup).findByText("web-2")).toBeInTheDocument();
+  expect(within(runGroup).getByText("部分完成")).toBeInTheDocument();
+
+  fireEvent.click(
+    within(treePanel).getByRole("button", {
+      name: "收起 fixture.example 的运行",
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("group", { name: "fixture.example 的运行" }),
+    ).not.toBeInTheDocument(),
+  );
 });
 
 it("opens the task detail page when a recent run is double-clicked", async () => {

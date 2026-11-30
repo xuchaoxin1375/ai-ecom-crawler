@@ -651,6 +651,7 @@ export interface WorkbenchNode {
   created_at: string;
   updated_at: string;
   task_count?: number;
+  run_count?: number;
   running_count?: number;
   definition?: WorkbenchDefinition | null;
   current_run?: WorkbenchRunBrief | null;
@@ -671,6 +672,7 @@ export type WorkbenchRunKind = "production" | "sample" | "rerun";
 
 export interface WorkbenchTaskRun {
   task_id: string;
+  node_id?: string;
   run_kind: WorkbenchRunKind;
   state: string;
   outcome: string | null;
@@ -691,6 +693,15 @@ export interface WorkbenchTaskRun {
   sample_url: string | null;
   sample_baseline_task_id: string | null;
   feedback_id: string | null;
+}
+
+export interface WorkbenchTaskRunsPage {
+  node_id: string;
+  total: number;
+  limit: number;
+  offset: number;
+  has_more: boolean;
+  items: WorkbenchTaskRun[];
 }
 
 export interface WorkbenchTaskDetail {
@@ -2692,6 +2703,30 @@ export function getWorkbenchTaskDetail(
   const query = new URLSearchParams({ limit: String(limit) });
   return getJson<WorkbenchTaskDetail>(
     `/api/workbench/tasks/${encodeURIComponent(nodeId)}?${query.toString()}`,
+    signal,
+  );
+}
+
+export function getWorkbenchTaskRuns(
+  nodeId: string,
+  params: {
+    limit?: number;
+    offset?: number;
+    state?: string;
+    kind?: WorkbenchRunKind | "";
+    q?: string;
+  } = {},
+  signal?: AbortSignal,
+): Promise<WorkbenchTaskRunsPage> {
+  const query = new URLSearchParams();
+  if (params.limit != null) query.set("limit", String(params.limit));
+  if (params.offset != null) query.set("offset", String(params.offset));
+  if (params.state) query.set("state", params.state);
+  if (params.kind) query.set("kind", params.kind);
+  if (params.q) query.set("q", params.q);
+  const suffix = query.toString();
+  return getJson<WorkbenchTaskRunsPage>(
+    `/api/workbench/tasks/${encodeURIComponent(nodeId)}/runs${suffix ? `?${suffix}` : ""}`,
     signal,
   );
 }

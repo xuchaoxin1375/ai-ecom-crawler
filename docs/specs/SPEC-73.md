@@ -2,7 +2,7 @@
 title: 运行归属与虚拟运行子行
 spec_id: SPEC-73
 document_type: spec
-status: in-progress
+status: implemented
 owner: OpenCode
 updated: 2026-11-30
 design_doc: ../73-任务运行归属与规则所有权设计.md
@@ -69,11 +69,11 @@ design_doc: ../73-任务运行归属与规则所有权设计.md
 | 任务 | 负责人 | 允许修改 | 只读／禁止 | 依赖 | 完成判据 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | T-01 运行归属与自动采集 | OpenCode | `app/src/ecom_crawler/runtime/store.py`、`app/src/ecom_crawler/builds.py`、`app/src/ecom_crawler/web/app.py`、`app/tests/test_workbench.py`、`app/tests/test_builds.py`、`app/tests/test_feedback.py` | 运行状态机、清理层级、规则账本、批次指针语义 | — | AC-01、AC-02、AC-03、AC-09 | `app/tests/run.py api -q`、`build -q`、`ruff check app` | 测试输出 | IMPLEMENTED |
-| T-02 任务运行列表 API | OpenCode | `app/src/ecom_crawler/web/app.py`、`app/tests/test_workbench.py` | 运行状态机、导出、清理 | T-01 | AC-04、AC-05 | `app/tests/run.py api -q` | 测试输出 | PENDING |
-| T-03 虚拟运行子行与隐藏/删除 | OpenCode | `app/frontend/src/features/workbench/WorkbenchPage.tsx`、新增 `app/frontend/src/features/workbench/WorkbenchTaskRuns.tsx`、`app/frontend/src/lib/api.ts`、`app/frontend/src/features/workbench/WorkbenchPage.test.tsx` | 运行详情页主体、树持久结构、清理层级 | T-02 | AC-06、AC-07、AC-09 | 前端 lint／typecheck／test／format／build | 测试与截图 | PENDING |
-| T-04 激活文案与清理入口 | OpenCode | `app/frontend/src/features/builds/BuildDetailPage.tsx`、`app/frontend/src/features/rules/RuleCandidateCard.tsx`、`app/frontend/src/features/workbench/WorkbenchCleanupDialog.tsx` 及对应测试 | 规则账本、构建流程、清理预览契约 | T-03 | AC-07、AC-08 | 前端测试 | 测试与截图 | PENDING |
-| T-05 文档同步 | OpenCode | `docs/73-任务运行归属与规则所有权设计.md`、`docs/specs/SPEC-73.md`、`docs/15-交接.md`、`docs/README.md`、`docs/specs/README.md`、`docs/49-任务树与最近任务工作台设计.md`、`docs/66-任务运行与规则版本模型设计.md` | 历史验收和归档 | T-01～T-04 | 现行文档口径一致，链接和导出通过 | `check_docs_links.py --require-tracked`、`check_examples.py`、导出 | 命令输出 | PENDING |
-| T-06 真实入口与临时账本走查 | OpenCode | 仅证据目录 | 真实账本写操作、真实站点采集 | T-03、T-04 | 8765 加载新构建，展开任务、加载更多、筛选和 390 走查；隐藏/删除/恢复在临时实例走查 | 浏览器走查 | `workbench/spec-73-run-ownership-20261130/` | PENDING |
+| T-02 任务运行列表 API | OpenCode | `app/src/ecom_crawler/web/app.py`、`app/tests/test_workbench.py` | 运行状态机、导出、清理 | T-01 | AC-04、AC-05 | `app/tests/run.py api -q` | 测试输出 | IMPLEMENTED |
+| T-03 虚拟运行子行与隐藏/删除 | OpenCode | `app/frontend/src/features/workbench/WorkbenchPage.tsx`、新增 `app/frontend/src/features/workbench/WorkbenchTaskRuns.tsx`、`app/frontend/src/lib/api.ts`、`app/frontend/src/features/workbench/WorkbenchPage.test.tsx` | 运行详情页主体、树持久结构、清理层级 | T-02 | AC-06、AC-07、AC-09 | 前端 lint／typecheck／test／format／build | 测试与截图 | IMPLEMENTED |
+| T-04 激活文案与清理入口 | OpenCode | `app/frontend/src/features/builds/BuildDetailPage.tsx`、`app/frontend/src/features/rules/RuleCandidateCard.tsx`、`app/frontend/src/features/workbench/WorkbenchCleanupDialog.tsx` 及对应测试 | 规则账本、构建流程、清理预览契约 | T-03 | AC-07、AC-08 | 前端测试 | 测试与截图 | IMPLEMENTED |
+| T-05 文档同步 | OpenCode | `docs/73-任务运行归属与规则所有权设计.md`、`docs/specs/SPEC-73.md`、`docs/15-交接.md`、`docs/README.md`、`docs/specs/README.md`、`docs/49-任务树与最近任务工作台设计.md`、`docs/66-任务运行与规则版本模型设计.md` | 历史验收和归档 | T-01～T-04 | 现行文档口径一致，链接和导出通过 | `check_docs_links.py --require-tracked`、`check_examples.py`、导出 | 命令输出 | IMPLEMENTED |
+| T-06 真实入口与临时账本走查 | OpenCode | 仅证据目录 | 真实账本写操作、真实站点采集 | T-03、T-04 | 8765 加载新构建，展开任务、加载更多、筛选和 390 走查；隐藏/删除/恢复在临时实例走查 | 浏览器走查 | `workbench/spec-73-run-ownership-20261130/` | IMPLEMENTED |
 
 ## 共享文件
 
@@ -101,13 +101,13 @@ design_doc: ../73-任务运行归属与规则所有权设计.md
 | AC-01 | 设计文档“运行必须有任务归属”不变量 | `store.create_task_idempotent`、`_link_workbench_run` | `test_create_task_idempotent_links_run_to_workbench_task`、既有工作台启动测试 | 测试输出 | PASS |
 | AC-02 | 设计文档接入构建与自动采集链路 | `BuildManager.start`、`builds.py` auto_collect、`start_workbench_task`、批次启动 | `test_workbench_onboarding_links_auto_collect_run` | 测试输出 | PASS |
 | AC-03 | 设计文档反馈复跑链路 | `rerun_feedback`、`create_task_idempotent(node_id=...)` | `test_feedback_rerun_keeps_workbench_ownership`、既有批次复跑测试 | 测试输出 | PASS |
-| AC-04 | 任务运行列表 API 契约 | 待实现 | 待实现 | — | PENDING |
-| AC-05 | 树接口轻量计数约束 | 待实现 | 待实现 | — | PENDING |
-| AC-06 | 目录树虚拟子行与交互约束 | 待实现 | 待实现 | — | PENDING |
-| AC-07 | 隐藏、清理、删除与回收站语义 | 待实现 | 待实现 | — | PENDING |
-| AC-08 | 激活只改站点指针的事实 | 待实现 | 待实现 | — | PENDING |
-| AC-09 | 现有路径不回归 | 待实现 | 待实现 | — | PENDING |
-| AC-10 | 仓库门禁与 8765 走查 | 待实现 | 待实现 | — | PENDING |
+| AC-04 | 任务运行列表 API 契约 | `list_workbench_task_runs` | `test_task_runs_include_hidden_and_sample_runs` | `api` 240 项 | PASS |
+| AC-05 | 树接口轻量计数约束 | `_workbench_tree_payload` | 同一 API 测试断言 `run_count`／`running_count` | `api` 240 项 | PASS |
+| AC-06 | 目录树虚拟子行与交互约束 | `WorkbenchTaskRuns.tsx`、`WorkbenchPage.tsx` | `WorkbenchPage.test.tsx` 展开/收起用例 + 8765 1280／390 | 前端 361 项、截图 | PASS |
+| AC-07 | 隐藏、清理、删除与回收站语义 | `WorkbenchTaskRuns.tsx`、`WorkbenchCleanupDialog` 入口 | `test_task_runs_include_hidden_and_sample_runs`、既有 `test_cleanup_run_trash_restore_keeps_results_and_feedback` | `api` 240 项 | PASS |
+| AC-08 | 激活只改站点指针的事实 | `RuleCandidateCard.tsx` 确认文案 | `RuleCandidateCard.test.tsx` 新增激活文案用例 | 前端 361 项 | PASS |
+| AC-09 | 现有路径不回归 | 全部改动 | 后端 `api`／`build`／`runtime`，前端全量，`ruff` | 命令输出 | PASS |
+| AC-10 | 仓库门禁与 8765 走查 | 全部改动 | 文档检查、导出、8765 展开/链接/390；删除/恢复由既有后端测试覆盖 | 截图与命令输出 | PASS |
 
 ## 实施与验证
 
@@ -118,9 +118,18 @@ design_doc: ../73-任务运行归属与规则所有权设计.md
 - 工作台接入构建和批次接入构建都传入任务节点；反馈复跑从原运行解析节点，有映射时新运行写回同一任务，无映射时保留旧批次路径。
 - 新增测试：`test_create_task_idempotent_links_run_to_workbench_task`、`test_feedback_rerun_keeps_workbench_ownership`、`test_workbench_onboarding_links_auto_collect_run`。
 - 验证：后端 `api` 239 项、`build` 165 项、`runtime` 115 项通过；`ruff check app` 通过。
-- 未执行 T-02～T-06；未做 8765 走查；前端尚未改动。
+
+2026-11-30 完成 T-02～T-06：
+
+- 新增 `GET /api/workbench/tasks/{node_id}/runs`，支持 `limit`／`offset`／`state`／`kind`／`q`，返回 `total`、`has_more` 和运行摘要；隐藏运行仍包含在任务运行列表中。
+- `/api/workbench/tree` 任务节点增加 `run_count` 和 `running_count`；不把完整运行数组塞进树接口。
+- 新增 `WorkbenchTaskRuns` 虚拟子行：默认 10 条、加载更多、查看全部、状态/类型筛选、运行详情链接和清理入口；任务行展开/收起，最近运行隐藏不影响树。
+- 构建候选激活确认文案改为“只切换站点规则指针；任务绑定不会自动更新”，并新增文案回归测试。
+- 验证：后端 `api` 240 项、`build` 165 项、`runtime` 115 项和 `ruff` 通过；前端 361 项、lint、typecheck、format:check、build 通过；OpenAPI 快照已重新生成。
+- 8765 已加载新构建，只读走查 `www.mylussocasa.co.uk` 展开 6 条运行、打开运行详情、1280／390 无页面级横向溢出；证据在仓库外 `workbench/spec-73-run-ownership-20261130/`。未在真实账本执行隐藏、删除或恢复；这些由既有清理/回收站测试覆盖。
 
 ## 变更记录
 
 - 2026-11-30：创建 P0 spec；用户确认“任务自带规则、虚拟运行子行、旧规则随运行快照保留、先写文档再分阶段实现”。本切片只落运行归属和树展开，任务自带规则迁移留到 P1；状态 `draft`。
 - 2026-11-30：用户确认直接进入 T-01；spec 转 `in-progress`，T-01 实现并完成后端分组验证，AC-01～AC-03 通过；T-02～T-06 待做。
+- 2026-11-30：T-02～T-06 实现并完成自动验证；后端 `api` 240、`build` 165、`runtime` 115，前端 361 项和构建通过；8765 只读走查 1280／390。spec 转 `implemented`，等待用户验收。

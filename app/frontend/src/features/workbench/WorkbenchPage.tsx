@@ -150,6 +150,7 @@ import { useRealtimeProductList } from "./useRealtimeProductList";
 import { WorkbenchRunConfigPanel } from "./WorkbenchRunConfigPanel";
 import { WorkbenchTaskDialog } from "./WorkbenchTaskDialog";
 import { WorkbenchRuleDrawer } from "./WorkbenchRuleDrawer";
+import { WorkbenchTaskRuns } from "./WorkbenchTaskRuns";
 import { WorkbenchTreeToggle } from "./WorkbenchTreeToggle";
 import { useWorkbenchTreeCollapsed } from "./workbenchTreeState";
 import { planWorkbenchPath } from "./workbenchTreePath";
@@ -449,6 +450,9 @@ export function WorkbenchPage() {
     ready: previewSettingsReady,
   } = usePreviewDisplaySettings();
   const showImageLink = previewSettingsReady && !previewThumbnailsEnabled;
+  const [expandedRunNodeIds, setExpandedRunNodeIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [treeMenu, setTreeMenu] = useState<{
     x: number;
     y: number;
@@ -690,6 +694,15 @@ export function WorkbenchPage() {
 
   function toggleGroupCollapsed(nodeId: string) {
     setCollapsed((current) => {
+      const next = new Set(current);
+      if (next.has(nodeId)) next.delete(nodeId);
+      else next.add(nodeId);
+      return next;
+    });
+  }
+
+  function toggleRunNode(nodeId: string) {
+    setExpandedRunNodeIds((current) => {
       const next = new Set(current);
       if (next.has(nodeId)) next.delete(nodeId);
       else next.add(nodeId);
@@ -1263,6 +1276,7 @@ export function WorkbenchPage() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["workbench-tree"] }),
       queryClient.invalidateQueries({ queryKey: ["workbench-recent"] }),
+      queryClient.invalidateQueries({ queryKey: ["workbench-task-runs"] }),
       queryClient.invalidateQueries({ queryKey: ["workbench-pending-targets"] }),
     ]);
   }
@@ -2707,6 +2721,7 @@ export function WorkbenchPage() {
     const childNodes = children.get(node.node_id) ?? [];
     const isGroup = node.node_type === "group";
     const open = searchNeedle ? true : !collapsed.has(node.node_id);
+    const runOpen = !isGroup && expandedRunNodeIds.has(node.node_id);
     const selected = selectedNodeId === node.node_id;
     const subtreeTaskIds = isGroup ? taskNodeIdsUnder(node.node_id) : [];
     const checked =
@@ -2819,7 +2834,30 @@ export function WorkbenchPage() {
               )}
             </button>
           ) : (
-            <span className="w-5 shrink-0" aria-hidden="true" />
+            <button
+              type="button"
+              className="flex h-7 w-5 shrink-0 items-center justify-center rounded-control text-ink-3 hover:text-ink disabled:opacity-40"
+              aria-label={
+                runOpen ? `收起 ${node.name} 的运行` : `展开 ${node.name} 的运行`
+              }
+              aria-expanded={runOpen}
+              title={`${node.run_count ?? 0} 次运行`}
+              onClick={(event) => {
+                event.stopPropagation();
+                toggleRunNode(node.node_id);
+              }}
+              disabled={!node.run_count}
+            >
+              {node.run_count ? (
+                runOpen ? (
+                  <ChevronDown size={14} aria-hidden="true" />
+                ) : (
+                  <ChevronRight size={14} aria-hidden="true" />
+                )
+              ) : (
+                <span className="h-1 w-1 rounded-full bg-line-strong" />
+              )}
+            </button>
           )}
           <button
             type="button"
@@ -3024,6 +3062,17 @@ export function WorkbenchPage() {
           <div role="group">
             {childNodes.map((child) => renderNode(child, depth + 1))}
           </div>
+        ) : null}
+        {!isGroup && runOpen ? (
+          <WorkbenchTaskRuns
+            nodeId={node.node_id}
+            nodeName={node.name}
+            open={runOpen}
+            readOnly={readOnly}
+            onCleanupRun={({ taskId, name }) =>
+              setCleanupTarget({ kind: "run", taskId, name })
+            }
+          />
         ) : null}
       </div>
     );
