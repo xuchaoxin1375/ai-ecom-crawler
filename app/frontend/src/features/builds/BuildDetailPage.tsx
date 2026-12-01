@@ -66,6 +66,7 @@ import { BuildTimeline } from "../sites/BuildTimeline";
 import { useBuildStream } from "../sites/useBuildStream";
 import { RuleCandidateCard } from "../rules/RuleCandidateCard";
 import { RuleEvidence } from "../rules/RuleEvidence";
+import { RuleSourceViewer } from "../rules/RuleSourceViewer";
 import { feedbackStatusLabel, feedbackStatusTone } from "../tasks/task";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -1230,6 +1231,21 @@ export function BuildDetailPage() {
           }}
         />
       ) : null}
+      {build.state !== "FINISHED" ? (
+        <InlineNotice tone="info" title="规则源码">
+          构建结束后可查看本次候选规则源码。
+        </InlineNotice>
+      ) : candidateVersion && candidateRuleId ? (
+        <RuleSourceViewer
+          ruleId={candidateRuleId}
+          ruleVersion={candidateVersion}
+          title="本次规则源码"
+        />
+      ) : (
+        <InlineNotice tone="info" title="没有可查看的候选规则">
+          本次构建没有生成候选规则；已安装规则可在任务详情查看。
+        </InlineNotice>
+      )}
       <LinkedFeedbackCard
         build={build}
         busy={rerunBusy}

@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
+import yaml
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
@@ -4432,6 +4433,149 @@ def _rule_entries(rules_dir: Path | None) -> list[dict[str, Any]]:
     return entries
 
 
+MAX_RULE_SOURCE_BYTES = 512 * 1024
+
+
+def _rule_source_file(rules_dir: Path | None, path: str) -> Path:
+    if rules_dir is None or not rules_dir.is_dir():
+        raise _error("RULES_NOT_CONFIGURED", "serve --rules-dir is not set", 400)
+    root = rules_dir.resolve()
+    target = (root / path).resolve()
+    if target != root and not target.is_relative_to(root):
+        raise _error("INVALID_RULE_PATH", "规则路径不在 rules 目录内", 400)
+    if not target.is_file():
+        raise _error(
+            "RULE_SOURCE_MISSING",
+            "规则文件不存在或已被清理，无法显示源码",
+            404,
+            {"path": path},
+        )
+    return target
+
+
+def _rule_source_payload(
+    rules_dir: Path | None,
+    *,
+    rule_id: str,
+    rule_version: str,
+    sha256: str | None,
+    path: str,
+    status: str | None,
+    kind: str,
+) -> dict[str, Any]:
+    target = _rule_source_file(rules_dir, path)
+    size = target.stat().st_size
+    if size > MAX_RULE_SOURCE_BYTES:
+        raise _error(
+            "RULE_SOURCE_TOO_LARGE",
+            f"规则文件超过 {MAX_RULE_SOURCE_BYTES} 字节，无法在页面内显示",
+            413,
+            {"path": path, "bytes": size},
+        )
+    raw = target.read_bytes()
+    try:
+        content = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise _error(
+            "RULE_SOURCE_NOT_TEXT",
+            "规则文件不是 UTF-8 文本，无法显示源码",
+            422,
+            {"path": path},
+        ) from exc
+    actual_sha256 = hashlib.sha256(raw).hexdigest()
+    return {
+        "rule_id": rule_id,
+        "rule_version": rule_version,
+        "sha256": sha256,
+        "actual_sha256": actual_sha256,
+        "sha256_matches": None if not sha256 else actual_sha256 == sha256,
+        "status": status,
+        "path": path,
+        "content": content,
+        "format": "yaml",
+        "kind": kind,
+        "empty": False,
+    }
+
+
+def _empty_rule_template(definition: WorkbenchTaskDef) -> dict[str, Any]:
+    market = definition.market or ""
+    currency = MARKET_CURRENCY.get(market.upper(), "")
+    limits = dict(definition.limits or {})
+    template = {
+        "schema_version": "1.5",
+        "rule_id": "",
+        "rule_version": "",
+        "kind": "declarative",
+        "status": "draft",
+        "site": {
+            "name": definition.domain or definition.site_key,
+            "entry_urls": [definition.input_url],
+            "allowed_origins": [],
+            "allowed_path_prefixes": [],
+            "market": market,
+            "locale": definition.language or "",
+            "currency": currency,
+        },
+        "scope": {
+            "include": [],
+            "exclude": [],
+            "max_products": limits.get("max_products"),
+            "max_seconds": limits.get("max_seconds"),
+            "notes": "空模板；接入构建后由 Agent 填写。",
+        },
+        "capabilities": {"discovery": False, "product": True},
+        "discovery": {
+            "strategies": [],
+            "entry_url": definition.input_url,
+            "link_selector": "",
+            "product_url_patterns": [],
+        },
+        "fetch": {
+            "default_engine": "static",
+            "concurrency": 1,
+            "delay_ms": 1000,
+            "retry": {"max_attempts": 2, "backoff_ms": 1000},
+            "timeout_ms": 45000,
+            "browser": False,
+            "login": False,
+        },
+        "extract": {
+            "fields": {
+                name: {"required": name in {"name", "price.amount"}, "fallbacks": []}
+                for name in (
+                    "name",
+                    "price.amount",
+                    "price.currency",
+                    "description_html",
+                    "product_image_url",
+                    "sku",
+                    "availability",
+                )
+            }
+        },
+        "audit": {"blocks": {}},
+    }
+    header = (
+        "# 空采集任务模板\n"
+        "# 这是任务定义占位，不是可执行规则。接入构建后由 Agent 分析站点并填写。\n"
+    )
+    return {
+        "rule_id": "",
+        "rule_version": "",
+        "sha256": None,
+        "actual_sha256": None,
+        "sha256_matches": None,
+        "status": "draft",
+        "path": None,
+        "content": header
+        + yaml.safe_dump(template, allow_unicode=True, sort_keys=False),
+        "format": "yaml",
+        "kind": "template",
+        "empty": True,
+    }
+
+
 def create_app(
     db_path: str | Path,
     out_root: str | Path,
@@ -7934,6 +8078,27 @@ def create_app(
         )
         return rule_version_payload(version, build)
 
+    @app.get("/api/rules/{rule_id}/versions/{rule_version}/source")
+    def get_rule_version_source(
+        rule_id: str, rule_version: str
+    ) -> dict[str, Any]:
+        version = store.get_rule_version(rule_id, rule_version)
+        if version is None:
+            raise _error(
+                "RULE_NOT_FOUND",
+                f"unknown rule version: {rule_id}@{rule_version}",
+                404,
+            )
+        return _rule_source_payload(
+            rules,
+            rule_id=version.rule_id,
+            rule_version=version.rule_version,
+            sha256=version.sha256,
+            path=version.path,
+            status=version.status,
+            kind="candidate" if version.status == "candidate" else "current",
+        )
+
     @app.post(
         "/api/rules/{rule_id}/versions/{rule_version}/reject",
         response_model=RuleVersionRecord,
@@ -9041,6 +9206,32 @@ def create_app(
             )
         except KeyError as exc:
             raise _error("NOT_FOUND", str(exc), 404) from exc
+
+    @app.get("/api/workbench/tasks/{node_id}/rule-source")
+    def get_workbench_task_rule_source(node_id: str) -> dict[str, Any]:
+        definition = store.get_workbench_task_def(node_id)
+        if definition is None:
+            raise _error("NOT_FOUND", f"unknown workbench task: {node_id}", 404)
+        if definition.rule_id and definition.rule_version:
+            version = store.get_rule_version(
+                definition.rule_id, definition.rule_version
+            )
+            if version is None:
+                raise _error(
+                    "RULE_VERSION_MISSING",
+                    "任务绑定的规则版本不在账本中，无法显示源码",
+                    404,
+                )
+            return _rule_source_payload(
+                rules,
+                rule_id=version.rule_id,
+                rule_version=version.rule_version,
+                sha256=version.sha256,
+                path=version.path,
+                status=version.status,
+                kind="current",
+            )
+        return _empty_rule_template(definition)
 
     @app.get("/api/workbench/tasks/{node_id}/start-preview")
     def get_workbench_task_start_preview(

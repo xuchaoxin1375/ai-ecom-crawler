@@ -547,6 +547,66 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertTrue(production_run["is_delivery"])
         self.assertEqual(production_run["result_validity"], "CURRENT")
 
+    def test_task_rule_source_returns_current_rule_yaml(self) -> None:
+        origin = "http://fixture.example"
+        (self.rules_dir / "fixture.yaml").write_text(
+            RULE_TEMPLATE.replace("__BASE__", origin), encoding="utf-8"
+        )
+        self.seed_active_rule("fixture.example")
+        _, node_id = self.create_task_node(input_url=f"{origin}/")
+
+        response = self.client.get(f"/api/workbench/tasks/{node_id}/rule-source")
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["kind"], "current")
+        self.assertFalse(body["empty"])
+        self.assertEqual(body["rule_id"], "fixture-local")
+        self.assertEqual(body["rule_version"], "2026.11.21-1")
+        self.assertTrue(body["sha256_matches"])
+        self.assertIn('rule_id: "fixture-local"', body["content"])
+
+    def test_task_rule_source_returns_empty_template_without_rule(self) -> None:
+        group_id = self.create_group("空模板")
+        created = self.client.post(
+            "/api/workbench/tasks",
+            json={
+                "name": "empty.example",
+                "input_url": "https://empty.example/",
+                "parent_id": group_id,
+                "task_type": "product",
+                "collection_mode": "formal",
+                "country": "FR",
+                "language": "fr-FR",
+                "market": "FR",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        node_id = created.json()["node"]["node_id"]
+
+        response = self.client.get(f"/api/workbench/tasks/{node_id}/rule-source")
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["kind"], "template")
+        self.assertTrue(body["empty"])
+        self.assertIsNone(body["path"])
+        self.assertIn("空采集任务模板", body["content"])
+        self.assertIn("empty.example", body["content"])
+        self.assertIn("discovery:", body["content"])
+
+    def test_task_rule_source_reports_missing_file(self) -> None:
+        origin = "http://fixture.example"
+        rule_path = self.rules_dir / "fixture.yaml"
+        rule_path.write_text(
+            RULE_TEMPLATE.replace("__BASE__", origin), encoding="utf-8"
+        )
+        self.seed_active_rule("fixture.example")
+        _, node_id = self.create_task_node(input_url=f"{origin}/")
+        rule_path.unlink()
+
+        response = self.client.get(f"/api/workbench/tasks/{node_id}/rule-source")
+        self.assertEqual(response.status_code, 404, response.text)
+        self.assertEqual(response.json()["error"]["code"], "RULE_SOURCE_MISSING")
+
     def test_task_detail_separates_current_run_from_current_result(self) -> None:
         origin = "http://fixture.example"
         (self.rules_dir / "fixture.yaml").write_text(

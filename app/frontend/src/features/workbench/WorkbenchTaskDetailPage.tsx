@@ -38,6 +38,7 @@ import { Select } from "../../components/ui/Input";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Toast, useToast } from "../../components/ui/Toast";
 import { AgentActivityTimeline } from "../activity/AgentActivityTimeline";
+import { RuleSourceViewer } from "../rules/RuleSourceViewer";
 import { useBuildStream } from "../sites/useBuildStream";
 import { taskTypeLabel } from "../tasks/task";
 import { WorkbenchStartDialog } from "./WorkbenchStartDialogs";
@@ -663,6 +664,11 @@ export function WorkbenchTaskDetailPage() {
               <Fact label="备注">{definition?.note || "—"}</Fact>
             </dl>
           </Section>
+
+          <RuleSourceViewer
+            nodeId={nodeId}
+            title={hasRule ? "当前规则源码" : "空采集任务模板"}
+          />
 
           <Section
             title="当前运行"

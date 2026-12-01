@@ -171,6 +171,7 @@ function stubFetch(
     readOnly?: boolean;
     startTaskId?: string;
     buildPayload?: unknown;
+    ruleSource?: unknown;
   } = {},
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -261,6 +262,23 @@ function stubFetch(
         202,
       );
     }
+    if (url.includes(`/api/workbench/tasks/${value.node.node_id}/rule-source`)) {
+      return json(
+        options.ruleSource ?? {
+          rule_id: "fixture-local",
+          rule_version: "2026.11.21-1",
+          sha256: "a".repeat(64),
+          actual_sha256: "a".repeat(64),
+          sha256_matches: true,
+          status: "active",
+          path: "fixture.yaml",
+          content: 'rule_id: "fixture-local"\nrule_version: "2026.11.21-1"\n',
+          format: "yaml",
+          kind: "current",
+          empty: false,
+        },
+      );
+    }
     if (url.includes(`/api/workbench/tasks/${value.node.node_id}`)) {
       return json(value);
     }
@@ -294,6 +312,9 @@ it("renders task configuration, production history and samples", async () => {
   expect(screen.getByText("https://fixture.example/p1.html")).toBeVisible();
   expect(screen.getByText("web-sample")).toBeVisible();
   expect(screen.getByText("任务备注")).toBeVisible();
+  expect(
+    await screen.findByRole("region", { name: "当前规则源码 YAML" }),
+  ).toHaveTextContent('rule_id: "fixture-local"');
   expect(
     screen
       .getAllByRole("link", { name: "web-1" })
@@ -346,6 +367,63 @@ it("separates the current run from history and the current result", async () => 
   expect(historyRow).not.toBeNull();
   expect(within(historyRow!).queryByText("当前")).not.toBeInTheDocument();
   expect(within(currentSection!).getByText(/当前导出结果来自/)).toBeVisible();
+});
+
+it("shows the empty task template before a rule is built", async () => {
+  const base = detail();
+  stubFetch(
+    detail({
+      definition: { ...base.definition, rule_id: "", rule_version: "" },
+      build: null,
+      rule: {
+        active_version: null,
+        task_version: null,
+        task_status: null,
+        needs_update: false,
+        result_stale: false,
+      },
+      actions: {
+        ...base.actions,
+        needs_onboarding: true,
+        export_run_id: null,
+        export_source: null,
+      },
+      runs: [],
+      run_total: 0,
+      production_run_total: 0,
+      sample_run_total: 0,
+      current_run: null,
+      current_result_run: null,
+      latest_production_run: null,
+      latest_sample_run: null,
+    }),
+    {
+      ruleSource: {
+        rule_id: "",
+        rule_version: "",
+        sha256: null,
+        actual_sha256: null,
+        sha256_matches: null,
+        status: "draft",
+        path: null,
+        content: "# 空采集任务模板\ndiscovery: []\n",
+        format: "yaml",
+        kind: "template",
+        empty: true,
+      },
+    },
+  );
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1" },
+    <WorkbenchTaskDetailPage />,
+    <Route path="/tasks/:taskId" element={<div>运行详情页</div>} />,
+  );
+
+  expect(await screen.findByRole("heading", { name: "空采集任务模板" })).toBeVisible();
+  expect(
+    await screen.findByRole("region", { name: "空采集任务模板 YAML" }),
+  ).toHaveTextContent("# 空采集任务模板");
 });
 
 it("does not render build Agent activity on task detail", async () => {

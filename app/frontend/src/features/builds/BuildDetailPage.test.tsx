@@ -112,6 +112,24 @@ async function renderBuild(
     if (path === "/api/sites/fixture.test/rule" && currentSiteRule) {
       return Response.json(currentSiteRule);
     }
+    const sourceMatch = path.match(
+      /^\/api\/rules\/([^/]+)\/versions\/([^/]+)\/source$/,
+    );
+    if (sourceMatch) {
+      return Response.json({
+        rule_id: decodeURIComponent(sourceMatch[1]),
+        rule_version: decodeURIComponent(sourceMatch[2]),
+        sha256: "a".repeat(64),
+        actual_sha256: "a".repeat(64),
+        sha256_matches: true,
+        status: "candidate",
+        path: "fixture.yaml",
+        content: 'rule_id: "fixture-rule"\nrule_version: "2026.11.28-1"\n',
+        format: "yaml",
+        kind: "candidate",
+        empty: false,
+      });
+    }
     if (/^\/api\/feedback\/[^/]+\/rerun$/.test(path) && init?.method === "POST") {
       return Response.json({
         accepted: true,
@@ -625,6 +643,9 @@ it("activates a verified candidate from the build detail", async () => {
   );
 
   expect(await screen.findByRole("heading", { name: "规则候选" })).toBeVisible();
+  expect(
+    await screen.findByRole("region", { name: "本次规则源码 YAML" }),
+  ).toHaveTextContent('rule_id: "fixture-rule"');
   fireEvent.click(await screen.findByRole("button", { name: "激活规则" }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByRole("button", { name: "激活规则" }));

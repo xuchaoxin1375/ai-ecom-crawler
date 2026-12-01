@@ -79,6 +79,38 @@ class RuleLifecycleApiTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
+    def test_rule_version_source_returns_yaml_and_hash(self) -> None:
+        response = self.client.get(
+            f"/api/rules/{self.rule_id}/versions/{BASE_VERSION}/source"
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["kind"], "current")
+        self.assertEqual(body["rule_id"], self.rule_id)
+        self.assertEqual(body["rule_version"], BASE_VERSION)
+        self.assertTrue(body["sha256_matches"])
+        self.assertEqual(
+            body["content"], self.rule_path.read_text(encoding="utf-8")
+        )
+
+    def test_rule_version_source_rejects_path_escape(self) -> None:
+        outside = self.root / "outside.yaml"
+        outside.write_text("rule_id: outside\n", encoding="utf-8")
+        self.store.create_rule_version(
+            RuleVersion(
+                rule_id=self.rule_id,
+                rule_version="2026.11.21-9",
+                sha256=hashlib.sha256(outside.read_bytes()).hexdigest(),
+                path="../outside.yaml",
+                status="candidate",
+            )
+        )
+        response = self.client.get(
+            f"/api/rules/{self.rule_id}/versions/2026.11.21-9/source"
+        )
+        self.assertEqual(response.status_code, 400, response.text)
+        self.assertEqual(response.json()["error"]["code"], "INVALID_RULE_PATH")
+
     def add_version(
         self,
         version: str,

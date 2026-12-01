@@ -1672,6 +1672,20 @@ export interface RuleVersionListResponse {
   items: RuleVersionRecord[];
 }
 
+export interface RuleSourceResponse {
+  rule_id: string;
+  rule_version: string;
+  sha256: string | null;
+  actual_sha256: string | null;
+  sha256_matches: boolean | null;
+  status: string | null;
+  path: string | null;
+  content: string;
+  format: "yaml";
+  kind: "current" | "candidate" | "template";
+  empty: boolean;
+}
+
 export interface SiteRuleCandidate {
   rule_version: string;
   sha256: string;
@@ -2759,6 +2773,16 @@ export function getWorkbenchTaskDetail(
   );
 }
 
+export function getWorkbenchTaskRuleSource(
+  nodeId: string,
+  signal?: AbortSignal,
+): Promise<RuleSourceResponse> {
+  return getJson<RuleSourceResponse>(
+    `/api/workbench/tasks/${encodeURIComponent(nodeId)}/rule-source`,
+    signal,
+  );
+}
+
 export function getWorkbenchTaskRuns(
   nodeId: string,
   params: {
@@ -3430,6 +3454,19 @@ export function getRuleVersion(
     `/api/rules/${encodeURIComponent(ruleId)}/versions/${encodeURIComponent(
       ruleVersion,
     )}`,
+    signal,
+  );
+}
+
+export function getRuleVersionSource(
+  ruleId: string,
+  ruleVersion: string,
+  signal?: AbortSignal,
+): Promise<RuleSourceResponse> {
+  return getJson<RuleSourceResponse>(
+    `/api/rules/${encodeURIComponent(ruleId)}/versions/${encodeURIComponent(
+      ruleVersion,
+    )}/source`,
     signal,
   );
 }
