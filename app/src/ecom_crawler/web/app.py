@@ -7851,11 +7851,35 @@ def create_app(
         busy = site_busy(reference.site_key)  # type: ignore[arg-type]
         if busy:
             raise _error("SITE_BUSY", "site has active work", 409, busy)
-        active = build_manager.ensure_site_rule(reference.site_key)  # type: ignore[arg-type]
+        origin_task_id = next(
+            (
+                run.node_id
+                for run in store.list_workbench_task_runs()
+                if run.task_id == reference.task_id
+            ),
+            None,
+        )
+        definition = (
+            store.get_workbench_task_def(origin_task_id)
+            if origin_task_id
+            else None
+        )
+        if definition is not None:
+            if not definition.rule_version or not definition.rule_path:
+                raise _error(
+                    "TASK_RULE_MISSING",
+                    "任务还没有当前规则；请先完成接入或激活候选",
+                    409,
+                )
+            active = store.get_rule_version(
+                definition.rule_id, definition.rule_version
+            )
+        else:
+            active = build_manager.ensure_site_rule(reference.site_key)  # type: ignore[arg-type]
         if active is None:
             raise _error(
                 "RULE_NOT_ACTIVE",
-                "site has no active rule; use the site build entry",
+                "任务或站点没有可用的当前规则",
                 409,
             )
         batch = store.get_batch(reference.batch_id)  # type: ignore[arg-type]
@@ -7896,6 +7920,7 @@ def create_app(
                 feedback_ids=[item.feedback_id for item in items],
                 request_id=payload.request_id,
                 model_ref=payload.model_ref,
+                origin_task_id=origin_task_id,
             )
         except BuildError as exc:
             for item in items:
