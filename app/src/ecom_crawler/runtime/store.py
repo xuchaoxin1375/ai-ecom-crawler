@@ -25,6 +25,7 @@ from .models import (
     RuleVersion,
     SiteRule,
     Task,
+    TaskRuleActivation,
     WorkbenchBatchImport,
     WorkbenchNode,
     WorkbenchRun,
@@ -37,6 +38,27 @@ from .models import (
 
 BATCH_FOLDER_MAX_DEPTH = 4
 _UNSET = object()
+CONTENT_RESET_TABLES = (
+    "task_resources",
+    "task_requests",
+    "task_items",
+    "tasks",
+    "workbench_task_runs",
+    "workbench_task_defs",
+    "workbench_nodes",
+    "workbench_recent_dismissals",
+    "workbench_batch_imports",
+    "build_continuations",
+    "builds",
+    "quality_feedback",
+    "rule_activations",
+    "task_rule_activations",
+    "rule_cleanups",
+    "rule_versions",
+    "site_rules",
+    "data_cleanups",
+    "trash_items",
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
@@ -189,6 +211,7 @@ CREATE TABLE IF NOT EXISTS builds (
     build_id TEXT PRIMARY KEY,
     batch_id TEXT NOT NULL,
     site_key TEXT NOT NULL,
+    origin_task_id TEXT,
     state TEXT NOT NULL,
     outcome TEXT,
     workspace TEXT,
@@ -332,6 +355,24 @@ CREATE TABLE IF NOT EXISTS rule_activations (
 
 CREATE INDEX IF NOT EXISTS idx_rule_activations_site
     ON rule_activations(site_key, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS task_rule_activations (
+    activation_id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL UNIQUE,
+    node_id TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    from_version TEXT,
+    from_sha256 TEXT,
+    to_version TEXT NOT NULL,
+    to_sha256 TEXT NOT NULL,
+    reason TEXT,
+    actor TEXT NOT NULL DEFAULT 'local-user',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_task_rule_activations_node
+    ON task_rule_activations(node_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS rule_cleanups (
     cleanup_id TEXT PRIMARY KEY,
@@ -704,6 +745,7 @@ class TaskStore:
                     "ALTER TABLE builds ADD COLUMN mode TEXT NOT NULL DEFAULT 'build'"
                 )
             for column in (
+                "origin_task_id",
                 "feedback_id",
                 "parent_build_id",
                 "request_id",
@@ -728,6 +770,10 @@ class TaskStore:
             connection.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS idx_builds_request "
                 "ON builds(request_id) WHERE request_id IS NOT NULL"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_builds_origin_task "
+                "ON builds(origin_task_id, created_at DESC)"
             )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_builds_feedback "
@@ -4647,20 +4693,35 @@ class TaskStore:
                 }:
                     connection.rollback()
                     return False
-                if onboarding_build_id and connection.execute(
-                    "SELECT 1 FROM batch_sites s JOIN builds b ON b.build_id = s.build_id "
-                    "AND b.batch_id = s.batch_id AND b.site_key = s.site_key "
-                    "JOIN site_rules r ON r.site_key = s.site_key "
-                    "WHERE s.batch_id = ? AND s.site_key = ? AND b.build_id = ? "
-                    "AND b.state = 'VALIDATING' "
-                    "AND r.rule_id = ? AND r.rule_version = ? AND r.sha256 = ? "
-                    "AND json_extract(b.request_json, '$.auto_collect') = 1 "
-                    "AND COALESCE(json_extract(b.request_json, '$.batch_cancel_requested'), 0) = 0",
-                    (task.batch_id, site_key, onboarding_build_id,
-                     task.plan_id, task.plan_version, task.rule_sha256),
-                ).fetchone() is None:
-                    connection.rollback()
-                    return False
+                if onboarding_build_id:
+                    onboarding_ok = connection.execute(
+                        "SELECT 1 FROM batch_sites s JOIN builds b ON b.build_id = s.build_id "
+                        "AND b.batch_id = s.batch_id AND b.site_key = s.site_key "
+                        "JOIN site_rules r ON r.site_key = s.site_key "
+                        "WHERE s.batch_id = ? AND s.site_key = ? AND b.build_id = ? "
+                        "AND b.state = 'VALIDATING' "
+                        "AND r.rule_id = ? AND r.rule_version = ? AND r.sha256 = ? "
+                        "AND json_extract(b.request_json, '$.auto_collect') = 1 "
+                        "AND COALESCE(json_extract(b.request_json, '$.batch_cancel_requested'), 0) = 0",
+                        (task.batch_id, site_key, onboarding_build_id,
+                         task.plan_id, task.plan_version, task.rule_sha256),
+                    ).fetchone() is not None
+                    task_ok = workbench_node_id is not None and connection.execute(
+                        "SELECT 1 FROM batch_sites s "
+                        "JOIN builds b ON b.build_id = s.build_id "
+                        "AND b.batch_id = s.batch_id AND b.site_key = s.site_key "
+                        "JOIN workbench_task_defs d ON d.node_id = ? "
+                        "WHERE s.batch_id = ? AND s.site_key = ? AND b.build_id = ? "
+                        "AND b.state = 'VALIDATING' "
+                        "AND d.rule_id = ? AND d.rule_version = ? "
+                        "AND json_extract(b.request_json, '$.auto_collect') = 1 "
+                        "AND COALESCE(json_extract(b.request_json, '$.batch_cancel_requested'), 0) = 0",
+                        (workbench_node_id, task.batch_id, site_key,
+                         onboarding_build_id, task.plan_id, task.plan_version),
+                    ).fetchone() is not None
+                    if not (onboarding_ok or task_ok):
+                        connection.rollback()
+                        return False
                 if workbench_node_id is not None:
                     definition = connection.execute(
                         "SELECT batch_id, site_key FROM workbench_task_defs "
@@ -4807,23 +4868,24 @@ class TaskStore:
                 connection.execute(
                     """
                     INSERT INTO builds (
-                        build_id, batch_id, site_key, state, outcome, workspace,
-                        session_id, model_json, proxy, error, rule_id, rule_version,
-                        rule_path, mode, feedback_id, feedback_ids_json,
-                        parent_build_id, request_id, request_json,
-                        source_rule_version, source_rule_sha256,
+                        build_id, batch_id, site_key, origin_task_id, state, outcome,
+                        workspace, session_id, model_json, proxy, error, rule_id,
+                        rule_version, rule_path, mode, feedback_id,
+                        feedback_ids_json, parent_build_id, request_id,
+                        request_json, source_rule_version, source_rule_sha256,
                         target_rule_version, target_rule_sha256, error_class,
                         change_summary_json, validation_json, evidence_sha256,
                         created_at, updated_at, started_at, finished_at
                     ) VALUES (
                         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                     )
                     """,
                     (
                         build.build_id,
                         build.batch_id,
                         build.site_key,
+                        build.origin_task_id,
                         build.state,
                         build.outcome,
                         build.workspace,
@@ -4982,6 +5044,7 @@ class TaskStore:
         *,
         batch_id: str | None = None,
         site_key: str | None = None,
+        origin_task_id: str | None = None,
         feedback_id: str | None = None,
         states: set[str] | None = None,
         limit: int | None = 50,
@@ -4996,6 +5059,9 @@ class TaskStore:
         if site_key is not None:
             clauses.append("site_key = ?")
             values.append(site_key)
+        if origin_task_id is not None:
+            clauses.append("origin_task_id = ?")
+            values.append(origin_task_id)
         if feedback_id is not None:
             clauses.append("feedback_id = ?")
             values.append(feedback_id)
@@ -5027,6 +5093,58 @@ class TaskStore:
         if model.get("providerID") and model.get("id"):
             return f"{model['providerID']}/{model['id']}"
         return None
+
+    def content_reset_counts(self) -> dict[str, int]:
+        with self._connect() as connection:
+            return {
+                table: int(
+                    connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                )
+                for table in CONTENT_RESET_TABLES
+            }
+
+    def reset_content(self) -> dict[str, Any]:
+        """Remove tasks, builds, rules and trash while keeping settings and batches."""
+        if self.read_only:
+            raise RuntimeError("task ledger is read-only")
+        now = utc_now()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                deleted = {
+                    table: int(
+                        connection.execute(
+                            f"SELECT COUNT(*) FROM {table}"
+                        ).fetchone()[0]
+                    )
+                    for table in CONTENT_RESET_TABLES
+                }
+                for table in CONTENT_RESET_TABLES:
+                    connection.execute(f"DELETE FROM {table}")
+                batch_sites = connection.execute(
+                    """
+                    UPDATE batch_sites
+                    SET task_id = NULL,
+                        delivery_task_id = NULL,
+                        rule_id = NULL,
+                        rule_version = NULL,
+                        rule_path = NULL,
+                        build_id = NULL,
+                        readiness = 'needs_onboarding',
+                        note = NULL,
+                        updated_at = ?
+                    """,
+                    (now,),
+                ).rowcount
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        return {
+            "deleted": deleted,
+            "deleted_total": sum(deleted.values()),
+            "batch_sites_reset": max(0, int(batch_sites)),
+        }
 
     def get_setting(self, key: str) -> str | None:
         try:
@@ -5538,6 +5656,275 @@ class TaskStore:
                 (rule_id, site_key),
             ).fetchall()
         return [_rule_version_from_row(row) for row in rows]
+
+    def get_task_rule_activation_by_request(
+        self, request_id: str
+    ) -> TaskRuleActivation | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM task_rule_activations WHERE request_id = ?",
+                (request_id,),
+            ).fetchone()
+        return _task_rule_activation_from_row(row) if row else None
+
+    def list_task_rule_activations(
+        self, node_id: str, *, limit: int = 50
+    ) -> list[TaskRuleActivation]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT * FROM task_rule_activations
+                WHERE node_id = ?
+                ORDER BY created_at DESC, rowid DESC
+                LIMIT ?
+                """,
+                (node_id, max(1, int(limit))),
+            ).fetchall()
+        return [_task_rule_activation_from_row(row) for row in rows]
+
+    def list_task_rule_versions(
+        self, node_id: str, *, limit: int = 500
+    ) -> tuple[list[RuleVersion], int]:
+        definition = self.get_workbench_task_def(node_id)
+        if definition is None:
+            raise KeyError(f"unknown workbench task: {node_id}")
+        if not definition.rule_id:
+            return [], 0
+        return self.list_rule_versions(definition.rule_id, limit=limit)
+
+    def activate_task_rule(
+        self,
+        *,
+        node_id: str,
+        rule_id: str,
+        rule_version: str,
+        sha256: str,
+        package_sha256: str | None = None,
+        expected_current_version: str | None = None,
+        expected_current_sha256: str | None = None,
+        request_id: str,
+        reason: str | None = None,
+        actor: str = "local-user",
+        action: str = "activate",
+    ) -> tuple[WorkbenchTaskDef, TaskRuleActivation]:
+        if action not in {"activate", "rollback"}:
+            raise RuleVersionError(f"unsupported task rule action: {action}")
+        now = utc_now()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                definition_row = connection.execute(
+                    "SELECT * FROM workbench_task_defs WHERE node_id = ?",
+                    (node_id,),
+                ).fetchone()
+                if definition_row is None:
+                    raise KeyError(f"unknown workbench task: {node_id}")
+                if definition_row["rule_id"] != rule_id:
+                    raise RuleVersionError(
+                        "task rule id mismatch: "
+                        f"{definition_row['rule_id']} != {rule_id}"
+                    )
+                target_row = connection.execute(
+                    "SELECT * FROM rule_versions WHERE rule_id = ? AND rule_version = ?",
+                    (rule_id, rule_version),
+                ).fetchone()
+                if target_row is None:
+                    raise RuleVersionError(
+                        f"unknown rule version: {rule_id}@{rule_version}"
+                    )
+                target = _rule_version_from_row(target_row)
+                if target.sha256 != sha256:
+                    raise RuleVersionError(
+                        f"rule hash mismatch: {rule_id}@{rule_version}"
+                    )
+                if (
+                    package_sha256 is not None
+                    and target.package_sha256 is not None
+                    and target.package_sha256 != package_sha256
+                ):
+                    raise RuleVersionError(
+                        f"rule package hash mismatch: {rule_id}@{rule_version}"
+                    )
+                if action == "activate" and target.status not in {
+                    "candidate",
+                    "active",
+                    "superseded",
+                }:
+                    raise RuleVersionError(
+                        f"rule {rule_id}@{rule_version} is {target.status}"
+                    )
+                if target.source_build_id:
+                    source_build = connection.execute(
+                        "SELECT origin_task_id FROM builds WHERE build_id = ?",
+                        (target.source_build_id,),
+                    ).fetchone()
+                    if (
+                        source_build is None
+                        or source_build["origin_task_id"] != node_id
+                    ):
+                        raise RuleVersionError(
+                            "candidate build does not belong to this task: "
+                            f"{target.source_build_id}"
+                        )
+                current_version = definition_row["rule_version"] or None
+                current_sha256 = None
+                if current_version:
+                    current_row = connection.execute(
+                        "SELECT sha256 FROM rule_versions WHERE rule_id = ? AND rule_version = ?",
+                        (rule_id, current_version),
+                    ).fetchone()
+                    current_sha256 = (
+                        current_row["sha256"] if current_row is not None else None
+                    )
+                if (
+                    expected_current_version is not None
+                    and current_version != expected_current_version
+                ):
+                    raise RuleActivationConflictError(
+                        "expected task rule version does not match current pointer"
+                    )
+                if (
+                    expected_current_sha256 is not None
+                    and current_sha256 != expected_current_sha256
+                ):
+                    raise RuleActivationConflictError(
+                        "expected task rule hash does not match current pointer"
+                    )
+                if (
+                    target.parent_version
+                    and current_version
+                    and target.parent_version != current_version
+                    and action == "activate"
+                ):
+                    raise RuleActivationConflictError(
+                        "candidate was validated against a different task rule version"
+                    )
+                if current_version == rule_version:
+                    definition = _workbench_task_def_from_row(definition_row)
+                    existing = connection.execute(
+                        "SELECT * FROM task_rule_activations WHERE request_id = ?",
+                        (request_id,),
+                    ).fetchone()
+                    if existing is not None:
+                        return definition, _task_rule_activation_from_row(existing)
+                    activation = TaskRuleActivation(
+                        activation_id=f"tra-{uuid.uuid4().hex[:12]}",
+                        request_id=request_id,
+                        node_id=node_id,
+                        rule_id=rule_id,
+                        action=action,
+                        from_version=current_version,
+                        from_sha256=current_sha256,
+                        to_version=rule_version,
+                        to_sha256=target.sha256,
+                        reason=reason,
+                        actor=actor,
+                        created_at=now,
+                    )
+                    connection.execute(
+                        """
+                        INSERT INTO task_rule_activations (
+                            activation_id, request_id, node_id, rule_id, action,
+                            from_version, from_sha256, to_version, to_sha256,
+                            reason, actor, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            activation.activation_id,
+                            activation.request_id,
+                            activation.node_id,
+                            activation.rule_id,
+                            activation.action,
+                            activation.from_version,
+                            activation.from_sha256,
+                            activation.to_version,
+                            activation.to_sha256,
+                            activation.reason,
+                            activation.actor,
+                            activation.created_at,
+                        ),
+                    )
+                    connection.commit()
+                    return definition, activation
+                if current_version:
+                    connection.execute(
+                        """
+                        UPDATE rule_versions SET status = 'superseded'
+                        WHERE rule_id = ? AND rule_version = ? AND status = 'active'
+                        """,
+                        (rule_id, current_version),
+                    )
+                connection.execute(
+                    """
+                    UPDATE rule_versions
+                    SET status = 'active',
+                        activated_at = CASE WHEN status = 'active' THEN activated_at ELSE ? END,
+                        activated_by = CASE WHEN status = 'active' THEN activated_by ELSE ? END
+                    WHERE rule_id = ? AND rule_version = ?
+                    """,
+                    (now, actor, rule_id, rule_version),
+                )
+                connection.execute(
+                    """
+                    UPDATE workbench_task_defs
+                    SET rule_version = ?, rule_path = ?, updated_at = ?
+                    WHERE node_id = ?
+                    """,
+                    (rule_version, target.path, now, node_id),
+                )
+                activation = TaskRuleActivation(
+                    activation_id=f"tra-{uuid.uuid4().hex[:12]}",
+                    request_id=request_id,
+                    node_id=node_id,
+                    rule_id=rule_id,
+                    action=action,
+                    from_version=current_version,
+                    from_sha256=current_sha256,
+                    to_version=rule_version,
+                    to_sha256=target.sha256,
+                    reason=reason,
+                    actor=actor,
+                    created_at=now,
+                )
+                connection.execute(
+                    """
+                    INSERT INTO task_rule_activations (
+                        activation_id, request_id, node_id, rule_id, action,
+                        from_version, from_sha256, to_version, to_sha256,
+                        reason, actor, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        activation.activation_id,
+                        activation.request_id,
+                        activation.node_id,
+                        activation.rule_id,
+                        activation.action,
+                        activation.from_version,
+                        activation.from_sha256,
+                        activation.to_version,
+                        activation.to_sha256,
+                        activation.reason,
+                        activation.actor,
+                        activation.created_at,
+                    ),
+                )
+                updated = connection.execute(
+                    "SELECT * FROM workbench_task_defs WHERE node_id = ?",
+                    (node_id,),
+                ).fetchone()
+                connection.commit()
+            except sqlite3.IntegrityError as exc:
+                connection.rollback()
+                raise RuleActivationConflictError(
+                    f"task rule activation request already exists: {request_id}"
+                ) from exc
+            except Exception:
+                connection.rollback()
+                raise
+        if updated is None:
+            raise RuleVersionError("task rule pointer was not updated")
+        return _workbench_task_def_from_row(updated), activation
 
     @staticmethod
     def _find_rollback_rule(
@@ -6868,6 +7255,7 @@ def _build_from_row(row: sqlite3.Row) -> BuildRecord:
         build_id=row["build_id"],
         batch_id=row["batch_id"],
         site_key=row["site_key"],
+        origin_task_id=dict(row).get("origin_task_id"),
         state=row["state"],
         outcome=row["outcome"],
         workspace=row["workspace"],
@@ -7088,6 +7476,23 @@ def _rule_activation_from_row(row: sqlite3.Row) -> RuleActivation:
         activation_id=row["activation_id"],
         request_id=row["request_id"],
         site_key=row["site_key"],
+        rule_id=row["rule_id"],
+        action=row["action"],
+        from_version=row["from_version"],
+        from_sha256=row["from_sha256"],
+        to_version=row["to_version"],
+        to_sha256=row["to_sha256"],
+        reason=row["reason"],
+        actor=row["actor"],
+        created_at=row["created_at"],
+    )
+
+
+def _task_rule_activation_from_row(row: sqlite3.Row) -> TaskRuleActivation:
+    return TaskRuleActivation(
+        activation_id=row["activation_id"],
+        request_id=row["request_id"],
+        node_id=row["node_id"],
         rule_id=row["rule_id"],
         action=row["action"],
         from_version=row["from_version"],

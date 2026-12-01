@@ -1183,7 +1183,7 @@ export function BuildDetailPage() {
                 候选未通过，可以继续修复
               </h2>
               <p className="mt-1 max-w-3xl text-xs leading-5 text-ink-2">
-                以这次构建的失败候选为起点新建一次修复构建；回归基线仍是站点当前生效规则。旧构建、候选、会话和运行保留，新候选激活前旧规则继续生效。
+                以这次构建的失败候选为起点新建一次修复构建；回归基线仍是任务当前规则。旧构建、候选、会话和运行保留，新候选激活前旧规则继续生效。
               </p>
             </div>
             <div className="flex max-w-full flex-col items-start gap-2 sm:items-end">
@@ -1220,6 +1220,8 @@ export function BuildDetailPage() {
           siteKey={build.site_key}
           ruleId={candidateRuleId}
           ruleVersion={candidateVersion}
+          originTaskId={build.origin_task_id ?? null}
+          originTaskName={build.origin_task?.name ?? null}
           validation={build.validation}
           change={build.change_summary}
           sourceVersion={candidateSourceVersion}
@@ -1440,6 +1442,14 @@ export function BuildDetailPage() {
             </p>
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-3">
               <span>站点 {build.site_key || "—"}</span>
+              {build.origin_task ? (
+                <Link
+                  className="font-medium text-accent hover:underline"
+                  to={`/workbench/tasks/${encodeURIComponent(build.origin_task.node_id)}`}
+                >
+                  来源任务 {build.origin_task.name}
+                </Link>
+              ) : null}
               <span>更新 {formatTime(build.updated_at)}</span>
               {queued && build.queue_position ? (
                 <span className="font-medium text-ink-2">
@@ -1734,7 +1744,7 @@ export function BuildDetailPage() {
       <ConfirmBatchActionDialog
         open={confirmCandidateRepair}
         title="基于这次候选继续修复？"
-        description="会以这次构建的失败候选为起点新建一次修复构建；会沿用上次构建的规则、验证结论和脱敏摘要，回归基线仍是站点当前生效规则。旧构建、候选、会话和运行保留；新候选激活前旧规则继续生效。"
+        description="会以这次构建的失败候选为起点新建一次修复构建；会沿用上次构建的规则、验证结论和脱敏摘要，回归基线仍是任务当前规则。旧构建、候选、会话和运行保留；新候选激活前旧规则继续生效。"
         consequence={`${rebuildModelHint}。会产生模型调用和费用；新构建仍需验证和激活，不会自动开始采集。`}
         confirmLabel="继续修复"
         tone="warning"
@@ -1749,7 +1759,7 @@ export function BuildDetailPage() {
       <ConfirmBatchActionDialog
         open={confirmForkRepair}
         title="沿用旧模型会话继续修复？"
-        description="会基于这次构建的旧模型会话创建 fork，并把会话移动到新构建工作区；旧构建、旧会话和旧工作区不被追加。回归基线仍是站点当前生效规则，新候选激活前旧规则继续生效。"
+        description="会基于这次构建的旧模型会话创建 fork，并把会话移动到新构建工作区；旧构建、旧会话和旧工作区不被追加。回归基线仍是任务当前规则，新候选激活前旧规则继续生效。"
         consequence={`${rebuildModelHint}。会产生模型调用和费用；fork 继承旧会话上下文，但新输出只写新构建工作区。`}
         confirmLabel="沿用旧会话"
         tone="warning"
@@ -1764,7 +1774,7 @@ export function BuildDetailPage() {
       <ConfirmBatchActionDialog
         open={confirmCancel}
         title="取消这次构建？"
-        description="构建会停止，站点回到待接入；已经生成的中间文件和原因会保留。"
+        description="构建会停止，任务回到待接入；已经生成的中间文件和原因会保留。"
         consequence="取消构建不影响已有采集运行和结果；之后可以重新开始构建。"
         confirmLabel="确认取消构建"
         tone="warning"

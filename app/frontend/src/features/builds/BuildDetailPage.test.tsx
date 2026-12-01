@@ -470,7 +470,7 @@ it("continues from a failed candidate and opens the new build", async () => {
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText(/以这次构建的失败候选为起点/)).toBeVisible();
   expect(within(dialog).getByText(/脱敏摘要/)).toBeVisible();
-  expect(within(dialog).getByText(/回归基线仍是站点当前生效规则/)).toBeVisible();
+  expect(within(dialog).getByText(/回归基线仍是任务当前规则/)).toBeVisible();
   fireEvent.click(within(dialog).getByRole("button", { name: "继续修复" }));
 
   await waitFor(() =>

@@ -1808,7 +1808,6 @@ it("creates intermediate groups for a nested task name", async () => {
   ).toBeInTheDocument();
 
   fireEvent.click(within(dialog).getByRole("button", { name: "创建任务" }));
-  fireEvent.click(await within(dialog).findByRole("button", { name: "仍然创建" }));
   await waitFor(() => {
     const taskCalls = fetchMock.mock.calls.filter(
       ([url]) => String(url) === "/api/workbench/tasks",
@@ -1828,9 +1827,9 @@ it("creates intermediate groups for a nested task name", async () => {
     expect.objectContaining({
       name: "fixture.example",
       parent_id: "g-created-2",
-      allow_duplicate: true,
     }),
   );
+  expect(bodies[2]).not.toHaveProperty("rule_id");
 });
 
 it("creates a pending task without a rule or group", async () => {
@@ -1843,9 +1842,6 @@ it("creates a pending task without a rule or group", async () => {
   fireEvent.change(within(dialog).getByLabelText(/站点 URL/), {
     target: { value: "https://unknown.example/" },
   });
-  expect(
-    within(dialog).getByText(/未匹配到规则时会创建待接入任务/),
-  ).toBeInTheDocument();
 
   fireEvent.click(within(dialog).getByRole("button", { name: "创建任务" }));
   await waitFor(() => {
@@ -1861,11 +1857,11 @@ it("creates a pending task without a rule or group", async () => {
     expect.objectContaining({
       input_url: "https://unknown.example/",
       parent_id: null,
-      rule_id: "",
-      rule_version: "",
       collection_mode: "sample",
     }),
   );
+  expect(body).not.toHaveProperty("rule_id");
+  expect(body).not.toHaveProperty("rule_version");
 });
 
 it("shows task rule version, stale markers and sample-only state", async () => {
@@ -1891,7 +1887,7 @@ it("shows task rule version, stale markers and sample-only state", async () => {
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
   expect(await screen.findByText("v2026.11.21-1")).toBeInTheDocument();
-  expect(screen.getByText("有更新")).toBeInTheDocument();
+  expect(screen.getByText("有候选")).toBeInTheDocument();
   expect(screen.getByText("旧结果")).toBeInTheDocument();
   expect(screen.getByText("仅有样本")).toBeInTheDocument();
 });
@@ -1980,7 +1976,9 @@ it("shows a rule-less task as a direct draft node with an onboard action", async
   const treePanel = await screen.findByLabelText("任务目录");
   expect(await within(treePanel).findByText("待接入")).toBeInTheDocument();
   expect(
-    within(treePanel).getByRole("button", { name: "接入 fixture.example" }),
+    within(treePanel).getByRole("button", {
+      name: "接入并生成规则 fixture.example",
+    }),
   ).toBeInTheDocument();
 });
 

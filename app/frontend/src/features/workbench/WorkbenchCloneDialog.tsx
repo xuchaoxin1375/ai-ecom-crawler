@@ -241,7 +241,7 @@ export function WorkbenchCloneDialog({
                     <span>
                       <span className="font-medium">复制规则包</span>
                       <span className="mt-0.5 block text-xs leading-5 text-ink-3">
-                        生成同 rule_id 的新实验版本，原规则和站点指针不变。
+                        生成该任务自己的规则副本和新 rule_id，原任务规则不变。
                         {!copyRule && preview.can_copy_rule
                           ? " 不复制时，克隆会共享原规则文件，修改规则会同时影响两个任务。"
                           : ""}

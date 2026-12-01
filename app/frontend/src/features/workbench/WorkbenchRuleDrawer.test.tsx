@@ -3,9 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   BuildStatus,
   RuleValidation,
-  RuleVersionListResponse,
-  SiteRuleResponse,
   WorkbenchNode,
+  WorkbenchTaskRulesResponse,
 } from "../../lib/api";
 import { renderPage } from "../../test/renderPage";
 import { WorkbenchRuleDrawer } from "./WorkbenchRuleDrawer";
@@ -73,56 +72,52 @@ function validation(): RuleValidation {
   };
 }
 
-function siteRule(overrides: Partial<SiteRuleResponse> = {}): SiteRuleResponse {
+function taskRules(
+  overrides: Partial<WorkbenchTaskRulesResponse> = {},
+): WorkbenchTaskRulesResponse {
+  const versions = ruleVersions().items.map((item) => ({
+    ...item,
+    is_current: item.rule_version === "2026.11.28-1",
+    validation_status: item.rule_version === "2026.11.29-1" ? "PASSED" : null,
+    origin_task_id: TASK_NODE,
+  }));
   return {
-    site_key: SITE_KEY,
+    node_id: TASK_NODE,
     rule_id: RULE_ID,
-    active: {
+    current: {
+      rule_id: RULE_ID,
       rule_version: "2026.11.28-1",
       sha256: "a".repeat(64),
       path: "example-2026.11.28-1.yaml",
       activated_at: "2026-11-28T07:57:56Z",
     },
-    candidates: [
-      {
-        rule_version: "2026.11.29-1",
-        sha256: "b".repeat(64),
-        build_id: "build-1",
-        validation_status: "PASSED",
-        created_at: "2026-11-29T01:00:00Z",
-        change_summary: {
-          rule_id: RULE_ID,
-          rule_version: "2026.11.29-1",
-          parent_version: "2026.11.28-1",
-          changed_fields: ["extract.fields.options", "schema_version"],
-          changed_selectors: [],
-          currency_changed: false,
-          discovery_changed: false,
-          scope_changed: false,
-          market_changed: false,
-        },
-        validation: validation(),
-      },
-    ],
-    stale_tasks: 1,
-    open_feedback: 0,
-    retired_at: null,
-    retired_by: null,
+    versions,
+    version_total: versions.length,
+    candidates: versions.filter((item) => item.rule_version === "2026.11.29-1"),
+    activations: [],
+    needs_update: true,
+    result_stale: false,
     ...overrides,
   };
 }
 
-function ruleVersions(): RuleVersionListResponse {
+function ruleVersions(): {
+  total: number;
+  items: WorkbenchTaskRulesResponse["versions"];
+} {
   const base = {
     rule_id: RULE_ID,
     sha256: "a".repeat(64),
-    parent_version: null,
+    parent_version: null as string | null,
     source_feedback_id: null,
     path: "example.yaml",
     activated_by: null,
     reviewed_by: null,
     reviewed_at: null,
     notes: null,
+    is_current: false,
+    validation_status: null as string | null,
+    origin_task_id: TASK_NODE,
   };
   return {
     total: 3,
@@ -134,6 +129,7 @@ function ruleVersions(): RuleVersionListResponse {
         source_build_id: "build-1",
         created_at: "2026-11-29T01:00:00Z",
         activated_at: null,
+        validation_status: "PASSED",
       },
       {
         ...base,
@@ -142,6 +138,7 @@ function ruleVersions(): RuleVersionListResponse {
         source_build_id: "build-0",
         created_at: "2026-11-28T01:00:00Z",
         activated_at: "2026-11-28T02:00:00Z",
+        is_current: true,
       },
       {
         ...base,
@@ -216,21 +213,38 @@ function json(body: unknown, status = 200): Promise<Response> {
 }
 
 function renderDrawer(
-  site: SiteRuleResponse,
+  rulesData: WorkbenchTaskRulesResponse,
   buildStatus: BuildStatus,
   onChanged = vi.fn(),
   drawerNode: WorkbenchNode = node(),
 ) {
   const fetchMock = vi.fn(async (url: string | URL, init?: RequestInit) => {
     const value = String(url);
-    if (value.includes(`/api/sites/${SITE_KEY}/rule/activate`)) {
-      return json({ activated: true, site: {}, previous: {} });
+    if (
+      value.includes(`/api/workbench/tasks/${TASK_NODE}/rule/activate`) &&
+      init?.method === "POST"
+    ) {
+      return json({
+        activated: true,
+        task: rulesData,
+        activation: {
+          activation_id: "tra-1",
+          request_id: "req-1",
+          node_id: TASK_NODE,
+          rule_id: RULE_ID,
+          action: "activate",
+          from_version: rulesData.current?.rule_version ?? null,
+          from_sha256: null,
+          to_version: "2026.11.29-1",
+          to_sha256: "b".repeat(64),
+          reason: null,
+          actor: "local-user",
+          created_at: "2026-11-29T02:00:00Z",
+        },
+      });
     }
-    if (value.includes(`/api/rules/${RULE_ID}/versions`)) {
-      return json(ruleVersions());
-    }
-    if (value.includes(`/api/sites/${SITE_KEY}/rule`)) {
-      return json(site);
+    if (value.includes(`/api/workbench/tasks/${TASK_NODE}/rules`)) {
+      return json(rulesData);
     }
     if (value.includes("/builds/build-1")) {
       return json({ build: buildStatus });
@@ -347,96 +361,80 @@ function renderDrawer(
 
 describe("WorkbenchRuleDrawer", () => {
   it("activates a candidate and updates the task definition", async () => {
-    const { fetchMock, onChanged } = renderDrawer(siteRule(), build());
+    const { fetchMock, onChanged } = renderDrawer(taskRules(), build());
 
-    expect(await screen.findByText("任务版本落后")).toBeInTheDocument();
+    expect(await screen.findByText("有候选规则")).toBeInTheDocument();
     expect((await screen.findAllByText("2026.11.29-1")).length).toBeGreaterThan(0);
     expect(screen.queryByText("Agent 活动摘要")).not.toBeInTheDocument();
     expect(screen.queryByText(/检查依赖属性组/)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "激活并更新任务" }));
+    fireEvent.click(screen.getByRole("button", { name: "激活候选为任务规则" }));
     fireEvent.click(screen.getByRole("button", { name: "确认" }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
-        expect.stringContaining(`/api/sites/${SITE_KEY}/rule/activate`),
+        expect.stringContaining(`/api/workbench/tasks/${TASK_NODE}/rule/activate`),
         expect.objectContaining({ method: "POST" }),
       );
     });
-    await waitFor(() => {
-      const patch = fetchMock.mock.calls.find(
-        ([url, init]) =>
-          String(url).includes(`/api/workbench/tasks/${TASK_NODE}`) &&
-          init?.method === "PATCH",
-      );
-      expect(patch).toBeTruthy();
-      expect(JSON.parse(String(patch?.[1]?.body))).toMatchObject({
-        rule_version: "2026.11.29-1",
-      });
-    });
-    expect(await screen.findByText(/规则 2026.11.29-1 已激活/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/任务规则已更新到 2026.11.29-1/),
+    ).toBeInTheDocument();
     expect(onChanged).toHaveBeenCalled();
   });
 
-  it("only updates the task definition when the active rule is newer", async () => {
+  it("switches the task to a historical task rule version", async () => {
     const { fetchMock } = renderDrawer(
-      siteRule({
-        active: {
+      taskRules({
+        current: {
+          rule_id: RULE_ID,
           rule_version: "2026.11.29-1",
           sha256: "b".repeat(64),
           path: "example-2026.11.29-1.yaml",
           activated_at: "2026-11-29T02:00:00Z",
         },
         candidates: [],
+        needs_update: false,
       }),
       build(),
     );
-
-    expect(await screen.findByText("任务版本落后")).toBeInTheDocument();
-    expect((await screen.findAllByText("2026.11.29-1")).length).toBeGreaterThan(0);
-
-    fireEvent.click(screen.getByRole("button", { name: "更新任务到 2026.11.29-1" }));
-    fireEvent.click(screen.getByRole("button", { name: "确认" }));
-
-    await waitFor(() => {
-      const patch = fetchMock.mock.calls.find(
-        ([url, init]) =>
-          String(url).includes(`/api/workbench/tasks/${TASK_NODE}`) &&
-          init?.method === "PATCH",
-      );
-      expect(patch).toBeTruthy();
-    });
-    expect(
-      fetchMock.mock.calls.some(([url]) => String(url).includes("/rule/activate")),
-    ).toBe(false);
-  });
-
-  it("lists all rule versions and updates the task to a historical version", async () => {
-    const { fetchMock } = renderDrawer(siteRule(), build());
 
     expect(
       await screen.findByRole("heading", { name: "规则版本" }),
     ).toBeInTheDocument();
     expect(await screen.findByText("2026.11.27-1")).toBeInTheDocument();
     expect(screen.getByText("已被替换")).toBeInTheDocument();
-    expect(screen.getByText("当前任务")).toBeInTheDocument();
+    expect(screen.getAllByText("任务当前").length).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByRole("button", { name: "使用此版本" }));
-    expect(screen.getByText("更新任务版本？")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "使用此版本" })[1]);
+    expect(screen.getByText("切换任务当前规则？")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "确认" }));
 
     await waitFor(() => {
-      const patch = fetchMock.mock.calls.find(
+      const call = fetchMock.mock.calls.find(
         ([url, init]) =>
-          String(url).includes(`/api/workbench/tasks/${TASK_NODE}`) &&
-          init?.method === "PATCH",
+          String(url).includes(`/api/workbench/tasks/${TASK_NODE}/rule/activate`) &&
+          init?.method === "POST",
       );
-      expect(patch).toBeTruthy();
-      expect(JSON.parse(String(patch?.[1]?.body))).toMatchObject({
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
         rule_version: "2026.11.27-1",
       });
     });
-    expect(await screen.findByText(/任务已更新到 2026.11.27-1/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/任务当前规则已切换到 2026.11.27-1/),
+    ).toBeInTheDocument();
+  });
+
+  it("lists all task rule versions and marks the current one", async () => {
+    renderDrawer(taskRules(), build());
+
+    expect(
+      await screen.findByRole("heading", { name: "规则版本" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("2026.11.27-1")).toBeInTheDocument();
+    expect(screen.getByText("已被替换")).toBeInTheDocument();
+    expect(screen.getAllByText("任务当前").length).toBeGreaterThan(0);
   });
 
   it("starts a single-product sample and compares the same URL", async () => {
@@ -453,14 +451,16 @@ describe("WorkbenchRuleDrawer", () => {
       },
     };
     const { fetchMock } = renderDrawer(
-      siteRule({
-        active: {
+      taskRules({
+        current: {
+          rule_id: RULE_ID,
           rule_version: "2026.11.29-1",
           sha256: "b".repeat(64),
           path: "example-2026.11.29-1.yaml",
           activated_at: "2026-11-29T02:00:00Z",
         },
         candidates: [],
+        needs_update: false,
       }),
       build(),
       vi.fn(),
@@ -507,14 +507,16 @@ describe("WorkbenchRuleDrawer", () => {
       },
     };
     renderDrawer(
-      siteRule({
-        active: {
+      taskRules({
+        current: {
+          rule_id: RULE_ID,
           rule_version: "2026.11.29-1",
           sha256: "b".repeat(64),
           path: "example-2026.11.29-1.yaml",
           activated_at: "2026-11-29T02:00:00Z",
         },
         candidates: [],
+        needs_update: false,
       }),
       build(),
       vi.fn(),

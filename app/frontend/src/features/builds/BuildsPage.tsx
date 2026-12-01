@@ -143,7 +143,7 @@ export function BuildsPage() {
       header: "构建",
       label: "构建",
       sortable: true,
-      sortValue: (build) => build.site_key || build.build_id,
+      sortValue: (build) => build.origin_task?.name || build.site_key || build.build_id,
       width: 270,
       minWidth: 190,
       maxWidth: 720,
@@ -156,11 +156,11 @@ export function BuildsPage() {
             data-return-focus={build.build_id}
             title={
               compact
-                ? `${build.site_key || "未关联站点"} · ${build.build_id}`
+                ? `${build.origin_task?.name || build.site_key || "未关联任务"} · ${build.build_id}`
                 : undefined
             }
           >
-            {build.site_key || "未关联站点"}
+            {build.origin_task?.name || build.site_key || "未关联任务"}
           </Link>
           {compact ? null : (
             <>
@@ -174,6 +174,14 @@ export function BuildsPage() {
                 >
                   {buildModeLabel(build.mode)}
                 </Badge>
+                {build.origin_task ? (
+                  <Link
+                    className="text-accent hover:underline"
+                    to={`/workbench/tasks/${encodeURIComponent(build.origin_task.node_id)}`}
+                  >
+                    来源任务
+                  </Link>
+                ) : null}
               </div>
             </>
           )}
@@ -182,12 +190,12 @@ export function BuildsPage() {
     },
     {
       key: "site",
-      header: "站点／规则",
+      header: "任务／规则",
       compactHeader: "规则",
-      label: "站点／规则",
+      label: "任务／规则",
       hideable: true,
       sortable: true,
-      sortValue: (build) => build.site_key || "",
+      sortValue: (build) => build.origin_task?.name || build.site_key || "",
       width: 230,
       minWidth: 160,
       maxWidth: 400,
@@ -197,11 +205,12 @@ export function BuildsPage() {
           : build.mode === "repair" && build.source_rule?.rule_version
             ? `源规则 @${build.source_rule.rule_version}`
             : "尚未安装规则";
+        const taskText = build.origin_task?.name || build.site_key || "未关联任务";
         if (compact) {
           return (
             <span
               className="block truncate font-mono text-xs text-ink-2"
-              title={`${build.site_key || "未关联站点"}：${ruleText}`}
+              title={`${taskText}：${ruleText}`}
             >
               {ruleText}
             </span>
@@ -209,9 +218,7 @@ export function BuildsPage() {
         }
         return (
           <div className="min-w-0">
-            <span className="block truncate text-sm text-ink">
-              {build.site_key || "—"}
-            </span>
+            <span className="block truncate text-sm text-ink">{taskText}</span>
             <span className="mt-0.5 block truncate font-mono text-[11px] text-ink-3">
               {ruleText}
             </span>
@@ -503,7 +510,7 @@ export function BuildsPage() {
               description={
                 hasFilters
                   ? "换一个筛选条件，或重置后查看全部构建。"
-                  : "站点构建入口暂未迁入任务工作台；已有构建记录仍可在这里查看。"
+                  : "构建由任务发起；在任务详情或规则抽屉开始接入后，记录会出现在这里。"
               }
               action={
                 hasFilters ? (

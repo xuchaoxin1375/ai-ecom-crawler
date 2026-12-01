@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import time
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
-from ecom_crawler.runtime.models import Task, WorkItem
+from ecom_crawler.runtime.models import RuleVersion, Task, WorkItem, utc_now
 from ecom_crawler.runtime.runner import TaskRunner
 from ecom_crawler.runtime.store import TaskStore
 from ecom_crawler.web.app import _workbench_stop_detail, create_app
@@ -58,8 +59,6 @@ class RunConfigApiTests(unittest.TestCase):
                 "name": "fixture.example",
                 "input_url": "https://fixture.example/",
                 "parent_id": group_id,
-                "rule_id": "fixture-local",
-                "rule_version": "2026.11.21-1",
                 "task_type": "product",
                 "collection_mode": "formal",
                 "limits": limits
@@ -72,7 +71,35 @@ class RunConfigApiTests(unittest.TestCase):
             },
         )
         self.assertEqual(created.status_code, 201, created.text)
-        return group_id, created.json()["node"]["node_id"]
+        node_id = created.json()["node"]["node_id"]
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        target_dir = self.rules_dir / "tasks" / node_id
+        target_dir.mkdir(parents=True, exist_ok=True)
+        content = (self.rules_dir / "fixture.yaml").read_text(
+            encoding="utf-8"
+        ).replace('rule_id: "fixture-local"', f'rule_id: "{definition.rule_id}"')
+        target = target_dir / "2026.11.21-1.yaml"
+        target.write_text(content, encoding="utf-8")
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        self.store.create_rule_version(
+            RuleVersion(
+                rule_id=definition.rule_id,
+                rule_version="2026.11.21-1",
+                sha256=digest,
+                path=target.relative_to(self.rules_dir).as_posix(),
+                status="active",
+                activated_at=utc_now(),
+                activated_by="test",
+            )
+        )
+        self.store.update_workbench_task(
+            node_id,
+            utc_now(),
+            rule_version="2026.11.21-1",
+            rule_path=target.relative_to(self.rules_dir).as_posix(),
+        )
+        return group_id, node_id
 
     def start_task(self, node_id: str) -> str:
         started = self.client.post(

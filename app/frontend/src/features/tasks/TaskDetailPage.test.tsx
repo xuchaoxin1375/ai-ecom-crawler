@@ -300,6 +300,16 @@ const workbenchTask: TaskSummary = {
   },
 };
 
+const runningWorkbenchTask: TaskSummary = {
+  ...task,
+  workbench: workbenchTask.workbench,
+};
+
+const finishedWorkbenchTask: TaskSummary = {
+  ...finishedTask,
+  workbench: workbenchTask.workbench,
+};
+
 const analysisFixture: TaskAnalysis = {
   task_id: "web-1",
   generated_at: "2026-11-24T10:21:00Z",
@@ -532,7 +542,7 @@ describe("task detail recovery", () => {
   it("stops the run and starts a rewrite", async () => {
     const events: string[] = [];
     const { cancelTask, fetchMock, rewriteBuild, setTask, unmount } = openTaskPage(
-      task,
+      runningWorkbenchTask,
       "/tasks/web-1",
       null,
       analysisFixture,
@@ -586,9 +596,15 @@ describe("task detail recovery", () => {
   });
 
   it("disables stop-and-rewrite without a finished build", async () => {
-    const { unmount } = openTaskPage(task, "/tasks/web-1", null, analysisFixture, {
-      builds: [],
-    });
+    const { unmount } = openTaskPage(
+      runningWorkbenchTask,
+      "/tasks/web-1",
+      null,
+      analysisFixture,
+      {
+        builds: [],
+      },
+    );
     try {
       const more = await screen.findByRole("button", { name: "更多运行操作" });
       fireEvent.pointerDown(more, { button: 0 });
@@ -602,17 +618,23 @@ describe("task detail recovery", () => {
     }
   });
 
-  it("disables stop-and-rewrite while the site build is active", async () => {
-    const { unmount } = openTaskPage(task, "/tasks/web-1", null, analysisFixture, {
-      builds: [activeBuild, finishedBuild],
-    });
+  it("disables stop-and-rewrite while the task build is active", async () => {
+    const { unmount } = openTaskPage(
+      runningWorkbenchTask,
+      "/tasks/web-1",
+      null,
+      analysisFixture,
+      {
+        builds: [activeBuild, finishedBuild],
+      },
+    );
     try {
       const more = await screen.findByRole("button", { name: "更多运行操作" });
       fireEvent.pointerDown(more, { button: 0 });
       const item = await screen.findByRole("menuitem", {
         name: /停止并重写规则/,
       });
-      await waitFor(() => expect(item).toHaveTextContent("站点构建中"));
+      await waitFor(() => expect(item).toHaveTextContent("任务构建中"));
       expect(item).toHaveAttribute("data-disabled");
     } finally {
       unmount();
@@ -1126,7 +1148,7 @@ describe("task detail recovery", () => {
 
   it("shows the build source in technical detail instead of a header strip", async () => {
     const { unmount } = openTaskPage(
-      finishedTask,
+      finishedWorkbenchTask,
       "/tasks/web-1?view=detail",
       null,
       analysisFixture,

@@ -36,8 +36,8 @@ function referenceRows(preview: RuleVersionCleanupPreview): Array<[string, numbe
       Math.max(0, preview.references.builds - preview.references.builds_active),
     ],
     ["反馈", preview.references.feedback],
-    ["站点指针", preview.references.site_rules],
-    ["分组站点", preview.references.batch_sites],
+    ["旧站点指针", preview.references.site_rules],
+    ["旧分组指针", preview.references.batch_sites],
     ["任务", preview.references.workbench_defs],
     ["审计", preview.references.activations],
     ["子版本", preview.references.child_versions],
@@ -140,7 +140,7 @@ export function RuleVersionCleanupDialog({
                   删除规则版本
                 </Dialog.Title>
                 <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
-                  只允许删除未被任务、任务定义、反馈、站点指针或活跃构建引用的旧版本；当前生效版本需先替换或停用。
+                  只允许删除未被任务、任务定义、反馈、旧站点指针或活跃构建引用的旧版本；当前任务规则需先切换。
                 </Dialog.Description>
               </div>
             </div>

@@ -233,7 +233,7 @@ export function WorkbenchImportBatchDialog({
                 <p className="mt-1.5 text-[11px] leading-5 text-ink-3">
                   {selectedBatch.counts.sites} 个站点，已在任务树中 {inTree} 个；
                   {detailQuery.isPending
-                    ? "正在核对站点规则…"
+                    ? "正在核对规则…"
                     : "只添加有可用规则的其余站点。"}
                 </p>
               ) : null}
@@ -750,7 +750,7 @@ function PendingBatchSection({
                     </div>
                     {site.active_rule ? (
                       <div className="mt-1 text-xs text-ink-3">
-                        生效规则 {site.active_rule.rule_id}@
+                        已有规则 {site.active_rule.rule_id}@
                         {site.active_rule.rule_version}
                       </div>
                     ) : null}

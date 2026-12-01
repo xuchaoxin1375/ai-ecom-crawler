@@ -12,6 +12,14 @@ from unittest import mock
 
 from ecom_crawler.cli import _resolve_serve_access, _serve_urls, main
 from ecom_crawler.model import ContractError
+from ecom_crawler.runtime.models import (
+    Batch,
+    BatchSite,
+    BuildRecord,
+    RuleVersion,
+    WorkbenchNode,
+    WorkbenchTaskDef,
+)
 from ecom_crawler.runtime.store import TaskStore
 from ecom_crawler.web.access import (
     SETTING_LAN_ENABLED,
@@ -348,6 +356,108 @@ class ResetAccessKeyTests(unittest.TestCase):
                 code = main(["reset-access-key", "--db", str(missing)])
             self.assertEqual(code, 2)
             self.assertIn("task ledger not found", error.getvalue())
+
+
+    def test_reset_content_dry_run_and_execute(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            db_path = root / "tasks.db"
+            rules_dir = root / "rules"
+            rules_dir.mkdir()
+            (rules_dir / "old.yaml").write_text("rule_id: old\n", encoding="utf-8")
+            store = TaskStore(db_path)
+            store.set_setting("keep-me", "yes")
+            store.create_batch(
+                Batch(batch_id="b-keep", name="keep", country="GB", market="GB")
+            )
+            store.add_batch_sites(
+                [
+                    BatchSite(
+                        batch_id="b-keep",
+                        site_key="keep.example",
+                        domain="keep.example",
+                        input_value="https://keep.example/",
+                        readiness="ready",
+                        rule_id="old-rule",
+                        rule_version="2026.11.21-1",
+                        rule_path="old.yaml",
+                        task_id="task-old",
+                        build_id="build-old",
+                    )
+                ]
+            )
+            store.create_rule_version(
+                RuleVersion(
+                    rule_id="task-n-1",
+                    rule_version="2026.11.21-1",
+                    sha256="a" * 64,
+                    path="tasks/n-1/2026.11.21-1.yaml",
+                )
+            )
+            store.create_build(
+                BuildRecord(
+                    build_id="build-old",
+                    batch_id="b-keep",
+                    site_key="keep.example",
+                    origin_task_id="n-1",
+                )
+            )
+            store.create_workbench_task(
+                WorkbenchNode(node_id="n-1", node_type="task", name="task"),
+                WorkbenchTaskDef(
+                    node_id="n-1",
+                    input_url="https://keep.example/",
+                    domain="keep.example",
+                    site_key="keep.example",
+                    rule_id="task-n-1",
+                    rule_version="2026.11.21-1",
+                    rule_path="tasks/n-1/2026.11.21-1.yaml",
+                ),
+            )
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = main(
+                    [
+                        "reset-content",
+                        "--db",
+                        str(db_path),
+                        "--rules-dir",
+                        str(rules_dir),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertEqual(len(store.list_workbench_task_defs()), 1)
+            self.assertEqual(store.get_setting("keep-me"), "yes")
+            self.assertTrue((rules_dir / "old.yaml").is_file())
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = main(
+                    [
+                        "reset-content",
+                        "--db",
+                        str(db_path),
+                        "--rules-dir",
+                        str(rules_dir),
+                        "--backup-dir",
+                        str(root / "backups"),
+                        "--yes",
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertEqual(store.list_workbench_task_defs(), [])
+            self.assertEqual(store.list_rule_versions("task-n-1")[0], [])
+            self.assertIsNone(store.get_build("build-old"))
+            self.assertEqual(store.get_setting("keep-me"), "yes")
+            self.assertIsNotNone(store.get_batch("b-keep"))
+            site = store.get_batch_site("b-keep", "keep.example")
+            self.assertIsNotNone(site)
+            assert site is not None
+            self.assertIsNone(site.rule_id)
+            self.assertIsNone(site.task_id)
+            self.assertIsNone(site.build_id)
+            self.assertEqual(site.readiness, "needs_onboarding")
+            self.assertEqual(list(rules_dir.iterdir()), [])
+            self.assertTrue(any((root / "backups").iterdir()))
 
 
 if __name__ == "__main__":

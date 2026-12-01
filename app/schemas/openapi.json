@@ -864,6 +864,18 @@
             ],
             "title": "Model Ref"
           },
+          "origin_task_id": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Origin Task Id"
+          },
           "proxy": {
             "anyOf": [
               {
@@ -3222,6 +3234,88 @@
         "title": "SystemTokenRequest",
         "type": "object"
       },
+      "TaskRuleActivateRequest": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "expected_current_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Current Sha256"
+          },
+          "expected_current_version": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Current Version"
+          },
+          "feedback_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Feedback Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "request_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          },
+          "rule_version": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Rule Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "rule_version"
+        ],
+        "title": "TaskRuleActivateRequest",
+        "type": "object"
+      },
       "TrashEmptyRequest": {
         "properties": {
           "confirm": {
@@ -5342,6 +5436,22 @@
                 }
               ],
               "title": "Site Key"
+            }
+          },
+          {
+            "in": "query",
+            "name": "origin_task_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Origin Task Id"
             }
           },
           {
@@ -10935,6 +11045,98 @@
           }
         },
         "summary": "Get Workbench Task Rule Source"
+      }
+    },
+    "/api/workbench/tasks/{node_id}/rule/activate": {
+      "post": {
+        "operationId": "activate_workbench_task_rule_api_workbench_tasks__node_id__rule_activate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskRuleActivateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Activate Workbench Task Rule Api Workbench Tasks  Node Id  Rule Activate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activate Workbench Task Rule"
+      }
+    },
+    "/api/workbench/tasks/{node_id}/rules": {
+      "get": {
+        "operationId": "get_workbench_task_rules_api_workbench_tasks__node_id__rules_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Workbench Task Rules Api Workbench Tasks  Node Id  Rules Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Workbench Task Rules"
       }
     },
     "/api/workbench/tasks/{node_id}/runs": {

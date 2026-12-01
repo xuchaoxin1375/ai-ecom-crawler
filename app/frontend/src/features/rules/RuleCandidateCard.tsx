@@ -11,8 +11,10 @@ import {
 } from "lucide-react";
 import {
   activateSiteRule,
+  activateWorkbenchTaskRule,
   getRuleVersion,
   getSiteRule,
+  getWorkbenchTaskRules,
   rejectRuleVersion,
   restoreSiteRule,
   retireSiteRule,
@@ -20,6 +22,7 @@ import {
   type RuleChangeSummary,
   type RuleCleanupResult,
   type RuleValidation,
+  type SiteRuleCandidate,
 } from "../../lib/api";
 import {
   candidateActivationBlockedReason,
@@ -37,6 +40,8 @@ interface RuleCandidateCardProps {
   siteKey: string;
   ruleId: string | null;
   ruleVersion: string | null;
+  originTaskId?: string | null;
+  originTaskName?: string | null;
   validation?: RuleValidation | null;
   change?: RuleChangeSummary | null;
   sourceVersion?: string | null;
@@ -74,6 +79,8 @@ export function RuleCandidateCard({
   siteKey,
   ruleId,
   ruleVersion,
+  originTaskId = null,
+  originTaskName = null,
   validation,
   change,
   sourceVersion,
@@ -92,7 +99,12 @@ export function RuleCandidateCard({
   const siteRuleQuery = useQuery({
     queryKey: ["site-rule", siteKey],
     queryFn: ({ signal }) => getSiteRule(siteKey, signal),
-    enabled: Boolean(siteKey && ruleVersion),
+    enabled: Boolean(siteKey && ruleVersion && !originTaskId),
+  });
+  const taskRulesQuery = useQuery({
+    queryKey: ["workbench-task-rules", originTaskId ?? ""],
+    queryFn: ({ signal }) => getWorkbenchTaskRules(originTaskId ?? "", signal),
+    enabled: Boolean(originTaskId && ruleVersion),
   });
   const versionQuery = useQuery({
     queryKey: ["rule-version", ruleId ?? "", ruleVersion ?? ""],
@@ -104,16 +116,29 @@ export function RuleCandidateCard({
   if (!ruleVersion) return null;
 
   const siteRule = siteRuleQuery.data;
-  const active = siteRule?.active ?? null;
-  const candidate =
-    siteRule?.candidates.find((item) => item.rule_version === ruleVersion) ?? null;
+  const taskRules = taskRulesQuery.data;
+  const active = originTaskId
+    ? (taskRules?.current ?? null)
+    : (siteRule?.active ?? null);
+  const candidate = originTaskId
+    ? (taskRules?.candidates.find((item) => item.rule_version === ruleVersion) ?? null)
+    : (siteRule?.candidates.find((item) => item.rule_version === ruleVersion) ?? null);
   const isRetired = Boolean(siteRule?.retired_at);
   const isPointerRetired = isRetired && active?.rule_version === ruleVersion;
   const isActive = active?.rule_version === ruleVersion && !isRetired;
   const versionStatus = cleaned ? null : (versionQuery.data?.status ?? null);
   const status = validation?.status ?? candidate?.validation_status ?? null;
-  const blocker = candidate
-    ? candidateActivationBlockedReason(candidate)
+  const siteCandidate = candidate
+    ? "build_id" in candidate
+      ? candidate
+      : {
+          ...candidate,
+          build_id:
+            (candidate as { source_build_id?: string | null }).source_build_id ?? null,
+        }
+    : null;
+  const blocker = siteCandidate
+    ? candidateActivationBlockedReason(siteCandidate as SiteRuleCandidate)
     : validationActivationBlockedReason(validation);
   const canActivate =
     Boolean(candidate) &&
@@ -123,10 +148,15 @@ export function RuleCandidateCard({
     !busy &&
     Boolean(ruleId);
   const canReject =
-    Boolean(candidate) && !isActive && !disabled && !busy && Boolean(ruleId);
-  const canRestore = isPointerRetired && !disabled && !busy;
-  const canRollback = isActive && !disabled && !busy;
-  const canRetire = isActive && !disabled && !busy;
+    !originTaskId &&
+    Boolean(candidate) &&
+    !isActive &&
+    !disabled &&
+    !busy &&
+    Boolean(ruleId);
+  const canRestore = !originTaskId && isPointerRetired && !disabled && !busy;
+  const canRollback = !originTaskId && isActive && !disabled && !busy;
+  const canRetire = !originTaskId && isActive && !disabled && !busy;
   const canCleanup =
     !cleaned &&
     !isActive &&
@@ -142,16 +172,28 @@ export function RuleCandidateCard({
     try {
       if (action === "activate") {
         if (!ruleId) throw new Error("缺少规则 ID，无法激活候选版本。");
-        await activateSiteRule(siteKey, {
-          request_id: requestId("rule-activate"),
-          rule_id: ruleId,
-          rule_version: ruleVersion,
-          expected_active_version: active?.rule_version ?? null,
-          expected_active_sha256: active?.sha256 ?? null,
-          feedback_id: feedbackId ?? null,
-          reason: "从构建详情人工激活候选规则",
-        });
-        setNotice("候选规则已激活；旧运行会标记为基于旧规则。");
+        if (originTaskId) {
+          await activateWorkbenchTaskRule(originTaskId, {
+            request_id: requestId("task-rule-activate"),
+            rule_version: ruleVersion,
+            expected_current_version: active?.rule_version ?? null,
+            expected_current_sha256: active?.sha256 ?? null,
+            feedback_id: feedbackId ?? null,
+            reason: "从构建详情应用到任务",
+          });
+          setNotice("候选规则已应用到任务；旧运行会标记为基于旧规则。");
+        } else {
+          await activateSiteRule(siteKey, {
+            request_id: requestId("rule-activate"),
+            rule_id: ruleId,
+            rule_version: ruleVersion,
+            expected_active_version: active?.rule_version ?? null,
+            expected_active_sha256: active?.sha256 ?? null,
+            feedback_id: feedbackId ?? null,
+            reason: "从构建详情人工激活候选规则",
+          });
+          setNotice("候选规则已激活；旧运行会标记为基于旧规则。");
+        }
       } else if (action === "reject") {
         if (!ruleId) throw new Error("缺少规则 ID，无法放弃候选版本。");
         await rejectRuleVersion(ruleId, ruleVersion, {
@@ -186,6 +228,7 @@ export function RuleCandidateCard({
       }
       setPending(null);
       await siteRuleQuery.refetch();
+      if (originTaskId) await taskRulesQuery.refetch();
       void versionQuery.refetch();
       void queryClient.invalidateQueries({ queryKey: ["builds"] });
       onChanged?.();
@@ -240,9 +283,13 @@ export function RuleCandidateCard({
                   : isPointerRetired
                     ? "已停用"
                     : isActive
-                      ? "已激活"
+                      ? originTaskId
+                        ? "任务当前"
+                        : "已激活"
                       : candidate
-                        ? "等待激活"
+                        ? originTaskId
+                          ? "待应用"
+                          : "等待激活"
                         : "未安装候选"}
               </Badge>
               <Badge tone={validationTone(status)} dot={false}>
@@ -251,7 +298,8 @@ export function RuleCandidateCard({
             </div>
             <p className="mt-1 text-xs leading-5 text-ink-3">
               来源 {sourceVersion || "—"} → 候选 {ruleVersion}
-              {siteRule?.rule_id ? ` · ${siteRule.rule_id}` : ""}
+              {ruleId ? ` · ${ruleId}` : ""}
+              {originTaskId ? ` · 任务 ${originTaskName || originTaskId}` : ""}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -265,7 +313,7 @@ export function RuleCandidateCard({
                 }}
               >
                 <ShieldCheck size={13} aria-hidden="true" />
-                激活规则
+                {originTaskId ? "应用到任务" : "激活规则"}
               </Button>
             ) : null}
             {canRestore ? (
@@ -346,7 +394,7 @@ export function RuleCandidateCard({
           ) : null}
           {cleaned ? (
             <p className="text-xs leading-5 text-ink-2">
-              规则版本已清理；构建记录保留版本号和哈希，任务和站点指针不受影响。
+              规则版本已清理；构建记录保留版本号和哈希，任务规则指针不受影响。
             </p>
           ) : null}
           {siteRule && !candidate && !isActive && !isPointerRetired && !cleaned ? (
@@ -361,7 +409,9 @@ export function RuleCandidateCard({
           ) : null}
           {isActive ? (
             <p className="text-xs leading-5 text-ink-2">
-              站点当前使用这个版本。回滚只改站点指针，旧运行、旧规则和候选版本都会保留。
+              {originTaskId
+                ? "任务当前使用这个版本。切换历史版本只改任务规则指针，旧运行、旧规则和候选版本都会保留。"
+                : "站点当前使用这个版本。回滚只改站点指针，旧运行、旧规则和候选版本都会保留。"}
             </p>
           ) : null}
           {candidate && !isActive ? (
@@ -395,7 +445,9 @@ export function RuleCandidateCard({
         open={pending !== null}
         title={
           pending === "activate"
-            ? "激活候选规则？"
+            ? originTaskId
+              ? "应用候选到任务？"
+              : "激活候选规则？"
             : pending === "reject"
               ? "放弃候选规则？"
               : pending === "retire"
@@ -406,7 +458,9 @@ export function RuleCandidateCard({
         }
         description={
           pending === "activate"
-            ? `站点将从 ${active?.rule_version || "未配置"} 切换到 ${ruleVersion}。`
+            ? originTaskId
+              ? `任务 ${originTaskName || originTaskId} 将从 ${active?.rule_version || "未配置"} 切换到 ${ruleVersion}。`
+              : `站点将从 ${active?.rule_version || "未配置"} 切换到 ${ruleVersion}。`
             : pending === "reject"
               ? `候选 ${ruleVersion} 会被标记为放弃，不会成为生效版本。`
               : pending === "retire"
@@ -417,7 +471,9 @@ export function RuleCandidateCard({
         }
         consequence={
           pending === "activate"
-            ? "激活只切换站点规则指针；任务绑定不会自动更新。要在任务的下一次运行使用新版本，请在任务工作台的「规则与修复」中更新任务。旧运行保留并标记为基于旧规则，不会删除旧结果。"
+            ? originTaskId
+              ? "只切换任务当前规则；同站其他任务、站点指针和旧运行不变。下一次运行使用新版本，旧结果保留并标记为基于旧规则。"
+              : "激活只切换站点规则指针；任务绑定不会自动更新。要在任务的下一次运行使用新版本，请在任务工作台的「规则与修复」中更新任务。旧运行保留并标记为基于旧规则，不会删除旧结果。"
             : pending === "reject"
               ? "当前生效版本不变；候选文件和历史构建保留，反馈会按放弃结果处理。"
               : pending === "retire"
@@ -428,7 +484,9 @@ export function RuleCandidateCard({
         }
         confirmLabel={
           pending === "activate"
-            ? "激活规则"
+            ? originTaskId
+              ? "应用到任务"
+              : "激活规则"
             : pending === "reject"
               ? "放弃候选"
               : pending === "retire"

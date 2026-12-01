@@ -284,6 +284,7 @@ class BuildRecord:
     build_id: str
     batch_id: str
     site_key: str
+    origin_task_id: str | None = None
     state: str = "CREATED"
     outcome: str | None = None
     workspace: str | None = None
@@ -437,6 +438,28 @@ class RuleActivation:
     def __post_init__(self) -> None:
         if self.action not in RULE_ACTIONS:
             raise ValueError(f"unsupported rule action: {self.action!r}")
+
+
+@dataclass
+class TaskRuleActivation:
+    """One activation of a task-owned rule version."""
+
+    activation_id: str
+    request_id: str
+    node_id: str
+    rule_id: str
+    action: str
+    to_version: str
+    to_sha256: str
+    from_version: str | None = None
+    from_sha256: str | None = None
+    reason: str | None = None
+    actor: str = "local-user"
+    created_at: str = field(default_factory=utc_now)
+
+    def __post_init__(self) -> None:
+        if self.action not in {"activate", "rollback"}:
+            raise ValueError(f"unsupported task rule action: {self.action!r}")
 
 
 @dataclass

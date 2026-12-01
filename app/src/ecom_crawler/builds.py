@@ -1653,6 +1653,7 @@ class BuildManager:
         model_ref: str | None = None,
         auto_collect: bool = False,
         workbench_node_id: str | None = None,
+        origin_task_id: str | None = None,
         promote_trial: bool = False,
     ) -> BuildRecord:
         if self.read_only:
@@ -1670,42 +1671,88 @@ class BuildManager:
             raise BuildError("context fork requires a source session id")
         if site.readiness in {"invalid", "duplicate"}:
             raise BuildError("invalid or duplicate sites cannot be built")
-        if not repair and not rebuild and site.task_id:
+        task_definition = None
+        if origin_task_id:
+            task_definition = self.store.get_workbench_task_def(origin_task_id)
+            if task_definition is None:
+                raise BuildError(f"unknown workbench task: {origin_task_id}")
+            if (
+                task_definition.site_key != site.site_key
+                or task_definition.batch_id != site.batch_id
+            ):
+                raise BuildError(
+                    "build origin task does not belong to this batch site"
+                )
+            if not repair and not rebuild and task_definition.rule_version:
+                raise BuildError(
+                    "task already has a rule; use repair or rebuild"
+                )
+            for run in self.store.list_workbench_task_runs():
+                if run.node_id != origin_task_id:
+                    continue
+                current_task = self.store.get_task(run.task_id)
+                if (
+                    current_task is not None
+                    and current_task.state in ACTIVE_TASK_STATES
+                ):
+                    raise BuildError(
+                        "task has an active run; pause, cancel or wait before "
+                        f"rebuilding the rule: {current_task.task_id} ({current_task.state})"
+                    )
+        if not origin_task_id and not repair and not rebuild and site.task_id:
             raise BuildError("site already has a task")
         if repair or rebuild:
-            active_rule = self._ensure_site_rule(site)
-            if active_rule is not None and not site.rule_path:
-                # Older batch sites can lose the denormalized rule fields while
-                # the site_rules pointer is still active.  Repair must follow
-                # the active pointer instead of rejecting the site.
-                site = copy.copy(site)
-                site.rule_id = active_rule.rule_id
-                site.rule_version = active_rule.rule_version
-                site.rule_path = active_rule.path
-                self.store.update_batch_site(
-                    site.batch_id,
-                    site.site_key,
-                    rule_id=site.rule_id,
-                    rule_version=site.rule_version,
-                    rule_path=site.rule_path,
-                )
-            if site.readiness != "ready" or not site.rule_path:
-                raise BuildError(
-                    "only a ready site with an installed rule can be repaired or rebuilt"
-                )
-            if not (self.rules_dir / site.rule_path).is_file():
-                raise BuildError(f"installed rule file not found: {site.rule_path}")
-            if site.task_id:
-                current = self.store.get_task(site.task_id)
-                if current is not None and current.state in ACTIVE_TASK_STATES:
+            if task_definition is not None:
+                if (
+                    not task_definition.rule_version
+                    or not task_definition.rule_path
+                ):
                     raise BuildError(
-                        "site has an active task; pause, cancel or wait before "
-                        "repairing or rebuilding the rule: "
-                        f"{current.task_id} ({current.state})"
+                        "task has no installed rule to repair or rebuild"
                     )
+                if not (self.rules_dir / task_definition.rule_path).is_file():
+                    raise BuildError(
+                        f"installed task rule file not found: {task_definition.rule_path}"
+                    )
+                site = copy.copy(site)
+                site.rule_id = task_definition.rule_id
+                site.rule_version = task_definition.rule_version
+                site.rule_path = task_definition.rule_path
+            else:
+                active_rule = self._ensure_site_rule(site)
+                if active_rule is not None and not site.rule_path:
+                    # Older batch sites can lose the denormalized rule fields while
+                    # the site_rules pointer is still active.  Repair must follow
+                    # the active pointer instead of rejecting the site.
+                    site = copy.copy(site)
+                    site.rule_id = active_rule.rule_id
+                    site.rule_version = active_rule.rule_version
+                    site.rule_path = active_rule.path
+                    self.store.update_batch_site(
+                        site.batch_id,
+                        site.site_key,
+                        rule_id=site.rule_id,
+                        rule_version=site.rule_version,
+                        rule_path=site.rule_path,
+                    )
+                if site.readiness != "ready" or not site.rule_path:
+                    raise BuildError(
+                        "only a ready site with an installed rule can be repaired or rebuilt"
+                    )
+                if not (self.rules_dir / site.rule_path).is_file():
+                    raise BuildError(f"installed rule file not found: {site.rule_path}")
+                if site.task_id:
+                    current = self.store.get_task(site.task_id)
+                    if current is not None and current.state in ACTIVE_TASK_STATES:
+                        raise BuildError(
+                            "site has an active task; pause, cancel or wait before "
+                            "repairing or rebuilding the rule: "
+                            f"{current.task_id} ({current.state})"
+                        )
         if not self.rules_dir.is_dir():
             raise BuildError("rules directory is not configured")
-        self._ensure_site_rule(site)
+        if task_definition is None:
+            self._ensure_site_rule(site)
         source_site = site
         source_rule_sha256 = None
         base_rule_version: str | None = None
@@ -1717,13 +1764,24 @@ class BuildManager:
         if base_rule is not None:
             if not repair:
                 raise BuildError("candidate continuation requires repair mode")
-            active_rule = self.store.get_site_rule(site.site_key)
+            if task_definition is not None:
+                active_rule = (
+                    self.store.get_rule_version(
+                        task_definition.rule_id, task_definition.rule_version
+                    )
+                    if task_definition.rule_version
+                    else None
+                )
+            else:
+                active_rule = self.store.get_site_rule(site.site_key)
             if active_rule is None:
                 raise BuildError("candidate continuation requires an active rule")
-            expected_rule_id = site.rule_id or active_rule.rule_id
+            expected_rule_id = (
+                task_definition.rule_id if task_definition is not None else site.rule_id
+            ) or active_rule.rule_id
             if not expected_rule_id or base_rule.rule_id != expected_rule_id:
                 raise BuildError(
-                    "candidate continuation must keep the site rule_id: "
+                    "candidate continuation must keep the task rule_id: "
                     f"{expected_rule_id or '?'} != {base_rule.rule_id}"
                 )
             base_path = self.rules_dir / base_rule.path
@@ -1920,6 +1978,7 @@ class BuildManager:
                 "model_selection": selection,
                 "auto_collect": auto_collect,
                 "workbench_node_id": workbench_node_id or "",
+                "origin_task_id": origin_task_id or "",
             }
             linked_feedback_ids = list(
                 dict.fromkeys(
@@ -1933,6 +1992,7 @@ class BuildManager:
                 build_id=build_id,
                 batch_id=batch.batch_id,
                 site_key=site.site_key,
+                origin_task_id=origin_task_id,
                 state="QUEUED",
                 model=selected_model,
                 proxy=resolved_proxy,
@@ -1992,6 +2052,7 @@ class BuildManager:
         feedback_ids: list[str] | None = None,
         request_id: str | None = None,
         model_ref: str | None = None,
+        origin_task_id: str | None = None,
     ) -> BuildRecord:
         """Revalidate and repair an installed rule without clearing task data."""
         return self.start(
@@ -2016,6 +2077,7 @@ class BuildManager:
             feedback_ids=feedback_ids,
             request_id=request_id,
             model_ref=model_ref,
+            origin_task_id=origin_task_id,
         )
 
     def repair_candidate(
@@ -2042,6 +2104,7 @@ class BuildManager:
         archive_max_bytes: int | None = None,
         request_id: str | None = None,
         model_ref: str | None = None,
+        origin_task_id: str | None = None,
     ) -> BuildRecord:
         """Continue from a failed candidate instead of the active rule."""
         return self.start(
@@ -2069,6 +2132,7 @@ class BuildManager:
             context_source_session_id=context_source_session_id,
             request_id=request_id,
             model_ref=model_ref,
+            origin_task_id=origin_task_id,
         )
 
     def rebuild(
@@ -2093,6 +2157,7 @@ class BuildManager:
         catalog_products: int | None = None,
         request_id: str | None = None,
         model_ref: str | None = None,
+        origin_task_id: str | None = None,
     ) -> BuildRecord:
         """Rewrite an installed rule from scratch, preserving the old rule."""
         return self.start(
@@ -2116,6 +2181,7 @@ class BuildManager:
             rebuild_reason=reason,
             request_id=request_id,
             model_ref=model_ref,
+            origin_task_id=origin_task_id,
         )
 
     # ----------------------------------------------------------------- queue
@@ -2143,6 +2209,53 @@ class BuildManager:
     def _queue_precondition_error(
         self, record: BuildRecord, site: BatchSite
     ) -> str | None:
+        if isinstance(record.origin_task_id, str) and record.origin_task_id:
+            definition = self.store.get_workbench_task_def(record.origin_task_id)
+            if definition is None:
+                return f"来源任务不存在：{record.origin_task_id}"
+            request = record.request if isinstance(record.request, dict) else {}
+            if record.mode in {"repair", "rebuild"}:
+                action = "重写" if record.mode == "rebuild" else "修复"
+                if not definition.rule_version or not definition.rule_path:
+                    return f"任务已不再满足规则{action}条件"
+                if not (self.rules_dir / definition.rule_path).is_file():
+                    return f"已安装任务规则文件不存在：{definition.rule_path}"
+                source_path_name = str(
+                    request.get("base_rule_path") or definition.rule_path
+                )
+                source_sha256 = str(
+                    request.get("base_rule_sha256")
+                    or record.source_rule_sha256
+                    or ""
+                )
+                if source_sha256:
+                    source_path = self.rules_dir / source_path_name
+                    if not source_path.is_file():
+                        return f"源规则文件不存在：{source_path_name}"
+                    current_sha256 = hashlib.sha256(
+                        source_path.read_bytes()
+                    ).hexdigest()
+                    if current_sha256 != source_sha256:
+                        return f"源规则文件在排队期间发生变化；请重新发起{action}"
+                regression_path_name = str(
+                    request.get("regression_rule_path") or ""
+                )
+                regression_sha256 = str(
+                    request.get("regression_rule_sha256") or ""
+                )
+                if regression_sha256:
+                    regression_path = self.rules_dir / regression_path_name
+                    if not regression_path.is_file():
+                        return f"回归基线规则文件不存在：{regression_path_name}"
+                    current_sha256 = hashlib.sha256(
+                        regression_path.read_bytes()
+                    ).hexdigest()
+                    if current_sha256 != regression_sha256:
+                        return "回归基线规则在排队期间发生变化；请重新发起候选继续修复"
+                return None
+            if definition.rule_version:
+                return "任务已有规则，不能重复接入"
+            return None
         if site.build_id and site.build_id != record.build_id:
             return f"站点已关联其他构建：{site.build_id}"
         request = record.request if isinstance(record.request, dict) else {}
@@ -2237,6 +2350,11 @@ class BuildManager:
             proxy_registry=self.proxy_registry,
         )
         permissions.extend(self.extra_permissions)
+        origin_task = (
+            self.store.get_workbench_task_def(record.origin_task_id)
+            if isinstance(record.origin_task_id, str) and record.origin_task_id
+            else None
+        )
         return BuildTask(
             build_id=record.build_id,
             site={
@@ -2269,6 +2387,7 @@ class BuildManager:
             ),
             extra={
                 **({"proxy": record.proxy} if record.proxy else {}),
+                "task_rule_id": origin_task.rule_id if origin_task else "",
                 "permissions": permissions,
                 "skills": skill_manifest,
                 "resources": {
@@ -3453,6 +3572,13 @@ candidate; the host validates and installs it.
         )
         product_source_currency = expected_currency or "<verified ISO currency>"
         resource_section = self._resource_section(task)
+        task_rule_id = str(task.extra.get("task_rule_id") or "").strip()
+        rule_id_line = (
+            f"- `rule_id`: must be `{task_rule_id}` for this task; do not invent "
+            "another id.\n"
+            if task_rule_id
+            else f"- `rule_id`: lowercase letters, digits and hyphens, e.g. `{site.site_key.replace('.', '-')}-build`.\n"
+        )
         return f"""# Build brief: {site.site_key}
 
 Write a **declarative** candidate rule for this public e-commerce target.
@@ -3522,8 +3648,7 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
 `validate`, `output`.
 
 - `kind: declarative`; `status: candidate`.
-- `rule_id`: lowercase letters, digits and hyphens, e.g. `{site.site_key.replace(".", "-")}-build`.
-- `rule_version`: `YYYY.MM.DD-1`.
+{rule_id_line}- `rule_version`: `YYYY.MM.DD-1`.
 - `site`: `name`, `entry_urls`, `allowed_origins`, `allowed_path_prefixes`,
   `market`, `locale`, `currency`. Determine the currency from the site; it must
   be a 3-letter code. Use `{batch.market or "the batch market"}` as the market
@@ -4465,15 +4590,26 @@ correct the rule; a currency or market mismatch fails host validation.
         failed = validation["failed_products"]
         validation_status = str(validation.get("status") or "FAILED")
         current_site_rule = self.store.get_site_rule(record.site_key)
-        auto_activate = (
-            record.mode != "rebuild"
-            and (record.mode == "build" or self.activation_mode == "legacy")
-            and validation_status == "PASSED"
-            and not (
-                current_site_rule is not None
-                and current_site_rule.retired_at is not None
-            )
+        task_definition = (
+            self.store.get_workbench_task_def(record.origin_task_id)
+            if isinstance(record.origin_task_id, str) and record.origin_task_id
+            else None
         )
+        if task_definition is not None:
+            auto_activate = (
+                record.mode == "build"
+                and validation_status == "PASSED"
+            )
+        else:
+            auto_activate = (
+                record.mode != "rebuild"
+                and (record.mode == "build" or self.activation_mode == "legacy")
+                and validation_status == "PASSED"
+                and not (
+                    current_site_rule is not None
+                    and current_site_rule.retired_at is not None
+                )
+            )
         note_prefix = "已激活方案" if auto_activate else "候选方案"
         reasons = [
             str(reason)
@@ -4496,164 +4632,246 @@ correct the rule; a currency or market mismatch fails host validation.
         elif visual_evidence["status"] != "complete":
             missing = "、".join(visual_evidence["missing"][:4])
             note += f"；视觉证据缺失：{missing}"
-        activation = self.store.get_activation_by_request(f"{build_id}-activate") if auto_activate else None
-        current = current_site_rule if auto_activate else None
-        activation_matches = activation is None or (
-            current is not None
-            and (current.rule_id, current.rule_version, current.sha256)
-            == (rule_id, rule_version, rule_sha256)
-            and (activation.site_key, activation.rule_id, activation.to_version, activation.to_sha256)
-            == (record.site_key, rule_id, rule_version, rule_sha256)
-        )
-        if auto_activate and activation_matches:
-            if activation is None:
-                try:
-                    self.store.activate_rule(
-                        site_key=record.site_key,
-                        rule_id=rule_id,
-                        rule_version=rule_version,
-                        sha256=rule_sha256,
-                        package_sha256=rule_package_sha256,
-                        expected_active_version=current.rule_version if current else None,
-                        expected_active_sha256=current.sha256 if current else None,
-                        feedback_id=record.feedback_id,
-                        feedback_ids=record.feedback_ids,
-                        request_id=f"{build_id}-activate",
-                        reason="host validation passed",
-                        actor="build" if record.mode == "build" else "legacy-build",
-                        action="activate",
-                    )
-                except RuleVersionError as exc:
-                    message = f"无法激活已验证规则：{exc}"
-                    self._write_trace(build_id, session, validation=validation, error=message)
-                    self._release_site(record.batch_id, record.site_key, build_id, message)
-                    self._record_failure(build_id, message, error_class="rule_activation")
-                    return
-            if site is not None and site.build_id == build_id:
-                self.store.update_batch_site(
-                    record.batch_id,
-                    record.site_key,
-                    readiness="ready",
-                    proxy=record.proxy,
-                    note=note,
+        if task_definition is not None:
+            current_rule = (
+                self.store.get_rule_version(
+                    task_definition.rule_id, task_definition.rule_version
                 )
-                workbench_node_id = str(
-                    record.request.get("workbench_node_id") or ""
-                ).strip()
-                if workbench_node_id:
-                    definition = self.store.get_workbench_task_def(workbench_node_id)
-                    if definition is not None and not definition.rule_id:
-                        self.store.update_workbench_task(
-                            workbench_node_id,
-                            utc_now(),
+                if task_definition.rule_version
+                else None
+            )
+            activation = (
+                self.store.get_task_rule_activation_by_request(
+                    f"{build_id}-activate"
+                )
+                if auto_activate
+                else None
+            )
+            current = current_rule if auto_activate else None
+            activation_matches = activation is None or (
+                current is not None
+                and (current.rule_version, current.sha256)
+                == (rule_version, rule_sha256)
+                and activation.node_id == record.origin_task_id
+                and (activation.to_version, activation.to_sha256)
+                == (rule_version, rule_sha256)
+            )
+            if auto_activate and activation_matches:
+                if activation is None:
+                    try:
+                        self.store.activate_task_rule(
+                            node_id=str(record.origin_task_id),
                             rule_id=rule_id,
                             rule_version=rule_version,
-                            rule_path=(
-                                str(validation.get("rule_path") or "")
-                                or record.rule_path
-                                or rule_name
+                            sha256=rule_sha256,
+                            package_sha256=rule_package_sha256,
+                            expected_current_version=(
+                                current_rule.rule_version if current_rule else None
                             ),
-                            note=note,
+                            expected_current_sha256=(
+                                current_rule.sha256 if current_rule else None
+                            ),
+                            request_id=f"{build_id}-activate",
+                            reason="host validation passed",
+                            actor="build",
+                            action="activate",
                         )
-            if record.feedback_id or record.feedback_ids:
-                for feedback in self._linked_feedbacks(record):
-                    if feedback.status == "REPAIRING":
-                        self.store.update_feedback(
-                            feedback.feedback_id,
-                            status="AWAITING_RERUN",
-                            repair_build_id=build_id,
+                    except RuleVersionError as exc:
+                        message = f"无法激活已验证任务规则：{exc}"
+                        self._write_trace(
+                            build_id, session, validation=validation, error=message
                         )
-            if record.request.get("auto_collect") and batch is not None and site is not None:
-                current_rule = self.store.get_site_rule(record.site_key)
-                mode = batch.collection_mode
-                if (
-                    current_rule is not None
-                    and current_rule.retired_at is not None
-                ):
-                    logger.info(
-                        "skipping automatic collection for retired site %s",
-                        record.site_key,
-                    )
-                elif mode in BATCH_COLLECTION_LIMITS and site.build_id == build_id:
-                    collection_policy = load_collection_policy(self.store)
-                    limits = (
-                        formal_collection_limits(collection_policy)
-                        if mode == "formal"
-                        else BATCH_COLLECTION_LIMITS[mode]
-                    )
-                    rate_policy = {
-                        **default_rate_overrides(collection_policy),
-                        **load_policies(self.store).get(
-                            normalize_domain(site.domain),
-                            {},
-                        ),
-                    }
-                    task = build_task(
-                        rule_path=self.rules_dir / rule_name,
-                        task_id=f"web-{uuid.uuid4().hex[:12]}",
-                        task_type="product",
-                        max_attempts=(
-                            rate_policy["max_attempts"]
-                            if rate_policy.get("max_attempts") is not None
-                            else 2
-                        ),
-                        proxy=record.proxy,
-                        target_entry=target_entry(site.input_value),
-                        concurrency=rate_policy.get("concurrency"),
-                        delay_ms=rate_policy.get("delay_ms"),
-                        retry_backoff_ms=rate_policy.get("backoff_ms"),
-                        rate_policy=rate_policy,
-                        **limits,
-                    )
-                    task.batch_id = batch.batch_id
-                    task.site_key = site.site_key
-                    task.domain_key = normalize_site(site.input_value).site_key or site.domain
-                    task.market = batch.market or task.market
-                    task.rule_sha256 = rule_sha256
-                    task.rule_package_sha256 = rule_package_sha256
-                    task.input["collection_mode"] = mode
-                    workbench_node_id = (
-                        str(record.request.get("workbench_node_id") or "") or None
-                    )
-                    if workbench_node_id:
-                        task.input["workbench_node_id"] = workbench_node_id
-                    task.state = "QUEUED"
+                        self._release_site(
+                            record.batch_id, record.site_key, build_id, message
+                        )
+                        self._record_failure(
+                            build_id, message, error_class="rule_activation"
+                        )
+                        return
+                self.store.update_workbench_task(
+                    str(record.origin_task_id),
+                    utc_now(),
+                    rule_version=rule_version,
+                    rule_path=rule_name,
+                    note=note,
+                )
+        else:
+            activation = (
+                self.store.get_activation_by_request(f"{build_id}-activate")
+                if auto_activate
+                else None
+            )
+            current = current_site_rule if auto_activate else None
+            activation_matches = activation is None or (
+                current is not None
+                and (current.rule_id, current.rule_version, current.sha256)
+                == (rule_id, rule_version, rule_sha256)
+                and (activation.site_key, activation.rule_id, activation.to_version, activation.to_sha256)
+                == (record.site_key, rule_id, rule_version, rule_sha256)
+            )
+            if auto_activate and activation_matches:
+                if activation is None:
                     try:
-                        created = self.store.create_task_for_site(
-                            task,
-                            site_key=site.site_key,
-                            onboarding_build_id=build_id,
-                            workbench_node_id=workbench_node_id,
+                        self.store.activate_rule(
+                            site_key=record.site_key,
+                            rule_id=rule_id,
+                            rule_version=rule_version,
+                            sha256=rule_sha256,
+                            package_sha256=rule_package_sha256,
+                            expected_active_version=current.rule_version if current else None,
+                            expected_active_sha256=current.sha256 if current else None,
+                            feedback_id=record.feedback_id,
+                            feedback_ids=record.feedback_ids,
+                            request_id=f"{build_id}-activate",
+                            reason="host validation passed",
+                            actor="build" if record.mode == "build" else "legacy-build",
+                            action="activate",
                         )
-                    except BatchNotFoundError:
+                    except RuleVersionError as exc:
+                        message = f"无法激活已验证规则：{exc}"
+                        self._write_trace(
+                            build_id, session, validation=validation, error=message
+                        )
+                        self._release_site(
+                            record.batch_id, record.site_key, build_id, message
+                        )
+                        self._record_failure(
+                            build_id, message, error_class="rule_activation"
+                        )
+                        return
+                if site is not None and site.build_id == build_id:
+                    self.store.update_batch_site(
+                        record.batch_id,
+                        record.site_key,
+                        readiness="ready",
+                        proxy=record.proxy,
+                        note=note,
+                    )
+                    workbench_node_id = str(
+                        record.request.get("workbench_node_id") or ""
+                    ).strip()
+                    if workbench_node_id:
+                        definition = self.store.get_workbench_task_def(
+                            workbench_node_id
+                        )
+                        if definition is not None and not definition.rule_version:
+                            self.store.update_workbench_task(
+                                workbench_node_id,
+                                utc_now(),
+                                rule_version=rule_version,
+                                rule_path=(
+                                    str(validation.get("rule_path") or "")
+                                    or record.rule_path
+                                    or rule_name
+                                ),
+                                note=note,
+                            )
+        if record.feedback_id or record.feedback_ids:
+            for feedback in self._linked_feedbacks(record):
+                if feedback.status == "REPAIRING":
+                    self.store.update_feedback(
+                        feedback.feedback_id,
+                        status="AWAITING_RERUN",
+                        repair_build_id=build_id,
+                    )
+        if record.request.get("auto_collect") and batch is not None and site is not None:
+            mode = batch.collection_mode
+            if task_definition is not None:
+                current_rule = self.store.get_rule_version(rule_id, rule_version)
+            else:
+                current_rule = self.store.get_site_rule(record.site_key)
+            if (
+                current_rule is not None
+                and getattr(current_rule, "retired_at", None) is not None
+            ):
+                logger.info(
+                    "skipping automatic collection for retired rule %s",
+                    record.site_key,
+                )
+            elif mode in BATCH_COLLECTION_LIMITS and (
+                task_definition is not None or site.build_id == build_id
+            ):
+                collection_policy = load_collection_policy(self.store)
+                limits = (
+                    formal_collection_limits(collection_policy)
+                    if mode == "formal"
+                    else BATCH_COLLECTION_LIMITS[mode]
+                )
+                rate_policy = {
+                    **default_rate_overrides(collection_policy),
+                    **load_policies(self.store).get(
+                        normalize_domain(site.domain),
+                        {},
+                    ),
+                }
+                task = build_task(
+                    rule_path=self.rules_dir / rule_name,
+                    task_id=f"web-{uuid.uuid4().hex[:12]}",
+                    task_type="product",
+                    max_attempts=(
+                        rate_policy["max_attempts"]
+                        if rate_policy.get("max_attempts") is not None
+                        else 2
+                    ),
+                    proxy=record.proxy,
+                    target_entry=target_entry(site.input_value),
+                    concurrency=rate_policy.get("concurrency"),
+                    delay_ms=rate_policy.get("delay_ms"),
+                    retry_backoff_ms=rate_policy.get("backoff_ms"),
+                    rate_policy=rate_policy,
+                    **limits,
+                )
+                task.batch_id = batch.batch_id
+                task.site_key = site.site_key
+                task.domain_key = normalize_site(site.input_value).site_key or site.domain
+                task.market = batch.market or task.market
+                task.rule_sha256 = rule_sha256
+                task.rule_package_sha256 = rule_package_sha256
+                task.input["collection_mode"] = mode
+                workbench_node_id = (
+                    str(record.request.get("workbench_node_id") or "")
+                    or record.origin_task_id
+                    or None
+                )
+                if workbench_node_id:
+                    task.input["workbench_node_id"] = workbench_node_id
+                task.state = "QUEUED"
+                try:
+                    created = self.store.create_task_for_site(
+                        task,
+                        site_key=site.site_key,
+                        onboarding_build_id=build_id,
+                        workbench_node_id=workbench_node_id,
+                    )
+                except BatchNotFoundError:
+                    logger.info(
+                        "skipping automatic collection for unavailable batch target %s",
+                        site.site_key,
+                    )
+                    validation["auto_collect"] = {
+                        "status": "skipped",
+                        "reason": "batch target unavailable",
+                        "node_id": workbench_node_id,
+                    }
+                else:
+                    if created:
+                        validation["auto_collect"] = {
+                            "status": "created",
+                            "task_id": task.task_id,
+                            "node_id": workbench_node_id,
+                        }
+                    else:
                         logger.info(
-                            "skipping automatic collection for unavailable batch target %s",
+                            "skipping automatic collection for %s/%s: task or site is busy",
+                            site.batch_id,
                             site.site_key,
                         )
                         validation["auto_collect"] = {
                             "status": "skipped",
-                            "reason": "batch target unavailable",
+                            "reason": "task or site is busy",
                             "node_id": workbench_node_id,
                         }
-                    else:
-                        if created:
-                            validation["auto_collect"] = {
-                                "status": "created",
-                                "task_id": task.task_id,
-                                "node_id": workbench_node_id,
-                            }
-                        else:
-                            logger.info(
-                                "skipping automatic collection for %s/%s: task or site is busy",
-                                site.batch_id,
-                                site.site_key,
-                            )
-                            validation["auto_collect"] = {
-                                "status": "skipped",
-                                "reason": "task or site is busy",
-                                "node_id": workbench_node_id,
-                            }
-        elif not auto_activate and site is not None and site.build_id == build_id:
+        if not auto_activate and site is not None and site.build_id == build_id:
             self.store.update_batch_site(
                 record.batch_id,
                 record.site_key,
@@ -5301,6 +5519,21 @@ correct the rule; a currency or market mismatch fails host validation.
         if not isinstance(payload, dict):
             raise BuildError("rule manifest is not a mapping")
         package_rule = load_rule(rule_path)
+        task_definition = (
+            self.store.get_workbench_task_def(record.origin_task_id)
+            if isinstance(record.origin_task_id, str) and record.origin_task_id
+            else None
+        )
+        if (
+            isinstance(record.origin_task_id, str)
+            and record.origin_task_id
+            and task_definition is None
+        ):
+            raise BuildError(
+                f"build origin task is missing: {record.origin_task_id}"
+            )
+        if task_definition is not None:
+            payload["rule_id"] = task_definition.rule_id
         payload["status"] = "candidate"
         payload["updated_at"] = utc_now()
         evidence = payload.get("evidence")
@@ -5329,7 +5562,11 @@ correct the rule; a currency or market mismatch fails host validation.
         rule_version = str(payload.get("rule_version") or "").strip()
         if not rule_id or not rule_version:
             raise BuildError("rule_id and rule_version are required")
-        previous = self.store.get_batch_site(record.batch_id, record.site_key)
+        previous = (
+            task_definition
+            if task_definition is not None
+            else self.store.get_batch_site(record.batch_id, record.site_key)
+        )
         existing = self.store.get_rule_version(rule_id, rule_version)
         if record.mode in {"repair", "rebuild"} and previous is not None and previous.rule_id:
             label = "rebuild" if record.mode == "rebuild" else "repair"
@@ -5352,7 +5589,13 @@ correct the rule; a currency or market mismatch fails host validation.
             parent_version = base_rule_version
             parent_path_name = base_rule_path
         else:
-            parent_rule = self.store.get_site_rule(record.site_key)
+            parent_rule = (
+                self.store.get_rule_version(
+                    task_definition.rule_id, task_definition.rule_version
+                )
+                if task_definition is not None and task_definition.rule_version
+                else self.store.get_site_rule(record.site_key)
+            )
             parent_version = (
                 parent_rule.rule_version
                 if parent_rule is not None
@@ -5421,15 +5664,21 @@ correct the rule; a currency or market mismatch fails host validation.
                 f"rule version already exists: {rule_id}@{rule_version}"
             )
         self.rules_dir.mkdir(parents=True, exist_ok=True)
-        base = f"{_safe_filename(rule_id)}-{_safe_filename(rule_version)}"
+        if task_definition is not None:
+            install_root = self.rules_dir / "tasks" / str(record.origin_task_id)
+            install_root.mkdir(parents=True, exist_ok=True)
+            base = _safe_filename(rule_version)
+        else:
+            install_root = self.rules_dir
+            base = f"{_safe_filename(rule_id)}-{_safe_filename(rule_version)}"
         if package_rule.kind == "hybrid":
-            target_dir = self.rules_dir / base
+            target_dir = install_root / base
             if target_dir.exists():
                 if record.mode in {"repair", "rebuild"}:
                     raise BuildError(
                         f"rule package already exists: {rule_id}@{rule_version}"
                     )
-                target_dir = self.rules_dir / f"{base}-{record.build_id}"
+                target_dir = install_root / f"{base}-{record.build_id}"
             target_dir.mkdir(parents=True)
             target = target_dir / "rule.yaml"
             for source in package_rule.package_files():
@@ -5440,13 +5689,13 @@ correct the rule; a currency or market mismatch fails host validation.
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, destination)
         else:
-            target = self.rules_dir / f"{base}.yaml"
+            target = install_root / f"{base}.yaml"
             if target.exists():
                 if record.mode in {"repair", "rebuild"}:
                     raise BuildError(
                         f"rule version already exists: {rule_id}@{rule_version}"
                     )
-                target = self.rules_dir / f"{base}-{record.build_id}.yaml"
+                target = install_root / f"{base}-{record.build_id}.yaml"
         temporary = target.with_name(target.name + ".tmp")
         temporary.write_text(
             yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
@@ -5651,6 +5900,17 @@ correct the rule; a currency or market mismatch fails host validation.
             "build_id": record.build_id,
             "batch_id": record.batch_id,
             "site_key": record.site_key,
+            "origin_task_id": record.origin_task_id,
+            "origin_task": (
+                {
+                    "node_id": origin_node.node_id,
+                    "name": origin_node.name,
+                }
+                if record.origin_task_id
+                and (origin_node := self.store.get_workbench_node(record.origin_task_id))
+                is not None
+                else None
+            ),
             "state": state,
             "outcome": outcome,
             "queue_position": queue_position,

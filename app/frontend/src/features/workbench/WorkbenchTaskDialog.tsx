@@ -2,7 +2,6 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { FilePlus2, Pencil, RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
-  RuleCatalogEntry,
   WorkbenchDefinition,
   WorkbenchLimits,
   WorkbenchNode,
@@ -34,19 +33,6 @@ function optionalNumberText(value: unknown): string {
   return typeof value === "number" ? String(value) : "";
 }
 
-function dialogHostKey(value: string): string {
-  const text = value.trim();
-  if (!text) return "";
-  try {
-    const url = new URL(
-      /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`,
-    );
-    return url.hostname.toLowerCase().replace(/^www\./, "");
-  } catch {
-    return "";
-  }
-}
-
 function nodePaths(nodes: WorkbenchNode[]): Map<string, string> {
   const byId = new Map(nodes.map((node) => [node.node_id, node]));
   const paths = new Map<string, string>();
@@ -69,7 +55,6 @@ function nodePaths(nodes: WorkbenchNode[]): Map<string, string> {
 interface WorkbenchTaskDialogProps {
   open: boolean;
   nodes: WorkbenchNode[];
-  rules: RuleCatalogEntry[];
   mode?: "create" | "edit";
   definition?: WorkbenchDefinition | null;
   initialParentId?: string | null;
@@ -83,7 +68,6 @@ interface WorkbenchTaskDialogProps {
 export function WorkbenchTaskDialog({
   open,
   nodes,
-  rules,
   mode = "create",
   definition = null,
   initialParentId = null,
@@ -101,10 +85,6 @@ export function WorkbenchTaskDialog({
   const [taskType, setTaskType] = useState<"product" | "discovery">(
     definition?.task_type === "discovery" ? "discovery" : "product",
   );
-  const [ruleKey, setRuleKey] = useState(
-    definition ? `${definition.rule_id}@${definition.rule_version}` : "",
-  );
-  const [ruleTouched, setRuleTouched] = useState(Boolean(definition));
   const [collectionMode, setCollectionMode] = useState<"sample" | "formal">(
     definition?.collection_mode === "formal" ? "formal" : "sample",
   );
@@ -154,7 +134,6 @@ export function WorkbenchTaskDialog({
   const [proxy, setProxy] = useState(definition?.proxy ?? "");
   const [note, setNote] = useState(definition?.note ?? "");
   const [localError, setLocalError] = useState("");
-  const [showDuplicateWarning, setShowDuplicateWarning] = useState(false);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [scrollEdges, setScrollEdges] = useState({ up: false, down: false });
 
@@ -178,51 +157,6 @@ export function WorkbenchTaskDialog({
         "zh-CN",
       ),
     );
-  const validRules = useMemo(
-    () =>
-      rules.filter(
-        (rule) => rule.valid && rule.rule_id && rule.task_types.includes(taskType),
-      ),
-    [rules, taskType],
-  );
-
-  const matchedRules = useMemo(() => {
-    const host = dialogHostKey(inputUrl);
-    if (!host) return [];
-    return validRules.filter((rule) =>
-      (rule.domains ?? []).some((domain) => dialogHostKey(domain) === host),
-    );
-  }, [inputUrl, validRules]);
-
-  const selectedRule =
-    ruleKey === "__pending__"
-      ? undefined
-      : (validRules.find(
-          (rule) => `${rule.rule_id}@${rule.rule_version}` === ruleKey,
-        ) ?? (ruleKey ? undefined : matchedRules[0]));
-  const ruleSelectionValue = selectedRule
-    ? `${selectedRule.rule_id}@${selectedRule.rule_version}`
-    : ruleKey === "__pending__"
-      ? "__pending__"
-      : "";
-
-  const duplicateCandidates = useMemo(() => {
-    if (editing) return [];
-    const host = dialogHostKey(inputUrl);
-    if (!host) return [];
-    const marketKey = market.trim().toUpperCase();
-    return nodes
-      .filter((node) => {
-        if (node.node_type !== "task" || !node.definition) return false;
-        const candidate = node.definition;
-        if (dialogHostKey(candidate.input_url || candidate.domain) !== host) {
-          return false;
-        }
-        const candidateMarket = (candidate.market ?? "").trim().toUpperCase();
-        return !marketKey || !candidateMarket || candidateMarket === marketKey;
-      })
-      .slice(0, 5);
-  }, [editing, inputUrl, market, nodes]);
 
   const syncScrollEdges = useCallback(() => {
     const body = bodyRef.current;
@@ -239,9 +173,9 @@ export function WorkbenchTaskDialog({
   });
 
   useEffect(() => {
-    if (!showDuplicateWarning && !error && !localError) return;
+    if (!error && !localError) return;
     if (bodyRef.current) bodyRef.current.scrollTop = 0;
-  }, [showDuplicateWarning, error, localError]);
+  }, [error, localError]);
 
   useEffect(() => {
     window.addEventListener("resize", syncScrollEdges);
@@ -270,23 +204,10 @@ export function WorkbenchTaskDialog({
     setLocalError("");
   }
 
-  function submit(forceDuplicate = false) {
+  function submit() {
     const url = inputUrl.trim();
     if (!editing && !url) {
       setLocalError("站点 URL 不能为空");
-      return;
-    }
-    if (editing && definition?.rule_id && ruleKey === "__pending__") {
-      setLocalError("已绑定规则的任务不能改为待接入；请新建任务。");
-      return;
-    }
-    if (
-      !editing &&
-      ruleKey &&
-      ruleKey !== "__pending__" &&
-      (!selectedRule?.rule_id || !selectedRule.rule_version)
-    ) {
-      setLocalError("请选择可用的规则包");
       return;
     }
     if (!editing) {
@@ -362,27 +283,10 @@ export function WorkbenchTaskDialog({
       proxy: proxy.trim() || null,
       note: note.trim() || null,
     } satisfies WorkbenchTaskUpdateRequest;
-    const initialRuleKey = definition
-      ? `${definition.rule_id}@${definition.rule_version}`
-      : "";
-    const selectedRuleKey = selectedRule
-      ? `${selectedRule.rule_id}@${selectedRule.rule_version}`
-      : "";
-    const ruleChanged = Boolean(
-      selectedRule &&
-      (!definition ||
-        selectedRuleKey !== initialRuleKey ||
-        taskType !== definition.task_type),
-    );
-    const update: WorkbenchTaskUpdateRequest =
-      ruleChanged && selectedRule
-        ? {
-            ...common,
-            rule_id: selectedRule.rule_id ?? "",
-            rule_version: selectedRule.rule_version ?? "",
-            task_type: taskType,
-          }
-        : common;
+    const update: WorkbenchTaskUpdateRequest = {
+      ...common,
+      task_type: taskType,
+    };
     if (editing) {
       onSubmitUpdate?.(update);
       return;
@@ -390,22 +294,13 @@ export function WorkbenchTaskDialog({
     const parsedUrl = new URL(
       /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `https://${url}`,
     );
-    if (!forceDuplicate && duplicateCandidates.length > 0) {
-      setShowDuplicateWarning(true);
-      setLocalError("");
-      return;
-    }
-    setShowDuplicateWarning(false);
     onSubmit(
       {
         ...update,
-        rule_id: selectedRule?.rule_id ?? "",
-        rule_version: selectedRule?.rule_version ?? "",
         task_type: taskType,
         name: name.trim() || null,
         input_url: parsedUrl.toString(),
         parent_id: parentId || null,
-        allow_duplicate: forceDuplicate || undefined,
       },
       { nested: nestedPathEnabled },
     );
@@ -419,9 +314,7 @@ export function WorkbenchTaskDialog({
           className="animate-dialog-in fixed left-1/2 top-1/2 z-50 flex max-h-[min(92dvh,900px)] w-[min(720px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-overlay border border-line bg-surface shadow-overlay"
           onOpenAutoFocus={(event) => {
             event.preventDefault();
-            document
-              .getElementById(editing ? "workbench-task-rule" : "workbench-task-url")
-              ?.focus();
+            document.getElementById("workbench-task-url")?.focus();
           }}
         >
           <header className="flex shrink-0 items-start justify-between gap-4 border-b border-line px-4 py-4 sm:px-6">
@@ -481,50 +374,8 @@ export function WorkbenchTaskDialog({
                     compact
                   />
                 ) : null}
-                {validRules.length === 0 ? (
-                  <ErrorNotice
-                    title="当前没有可用规则包"
-                    message={`仍可创建待接入任务；保存后从节点启动接入构建。`}
-                    compact
-                  />
-                ) : null}
-                {showDuplicateWarning && duplicateCandidates.length > 0 ? (
-                  <div
-                    role="alert"
-                    className="rounded-panel border border-warning/25 bg-warning-soft px-4 py-3"
-                  >
-                    <p className="text-sm font-semibold text-warning">
-                      同一站点已有任务
-                    </p>
-                    <p className="mt-1 text-xs leading-5 text-ink-2">
-                      仍然创建会得到独立任务；两个任务各自保存规则版本、限额和运行历史，互不覆盖。
-                    </p>
-                    <ul className="mt-2 space-y-1 text-xs leading-5 text-ink-2">
-                      {duplicateCandidates.map((candidate) => (
-                        <li key={candidate.node_id}>
-                          <span className="font-medium">{candidate.name}</span>
-                          {" · "}
-                          {candidate.definition?.rule_version
-                            ? `v${candidate.definition.rule_version}`
-                            : "待接入"}
-                          {" · "}
-                          {candidate.definition?.market || "未设市场"}
-                        </li>
-                      ))}
-                    </ul>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <Button size="sm" onClick={() => submit(true)}>
-                        仍然创建
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setShowDuplicateWarning(false)}
-                      >
-                        取消
-                      </Button>
-                    </div>
-                  </div>
+                {localError ? (
+                  <ErrorNotice title="请检查输入" message={localError} compact />
                 ) : null}
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="sm:col-span-2">
@@ -541,9 +392,7 @@ export function WorkbenchTaskDialog({
                       disabled={editing}
                       onChange={(event) => {
                         setInputUrl(event.target.value);
-                        if (!editing && !ruleTouched) setRuleKey("");
                         setLocalError("");
-                        setShowDuplicateWarning(false);
                       }}
                     />
                     {editing ? (
@@ -659,55 +508,15 @@ export function WorkbenchTaskDialog({
                       <Select
                         id="workbench-task-type"
                         value={taskType}
-                        onChange={(event) => {
-                          setTaskType(event.target.value as "product" | "discovery");
-                          setRuleKey("");
-                        }}
+                        onChange={(event) =>
+                          setTaskType(event.target.value as "product" | "discovery")
+                        }
                       >
                         <option value="product">商品</option>
                         <option value="discovery">发现</option>
                       </Select>
                     </div>
                   ) : null}
-                  <div className="sm:col-span-2">
-                    <label
-                      className="mb-1 block text-xs font-medium text-ink-3"
-                      htmlFor="workbench-task-rule"
-                    >
-                      规则包（可选）
-                    </label>
-                    <Select
-                      id="workbench-task-rule"
-                      value={ruleSelectionValue}
-                      onChange={(event) => {
-                        setRuleTouched(true);
-                        setRuleKey(event.target.value);
-                        const rule = validRules.find(
-                          (item) =>
-                            `${item.rule_id}@${item.rule_version}` ===
-                            event.target.value,
-                        );
-                        if (rule?.market && !market) setMarket(rule.market);
-                      }}
-                    >
-                      <option value="">自动匹配（按站点域名）</option>
-                      <option value="__pending__">待接入（不绑定规则）</option>
-                      {validRules.map((rule) => (
-                        <option
-                          key={`${rule.rule_id}@${rule.rule_version}`}
-                          value={`${rule.rule_id}@${rule.rule_version}`}
-                        >
-                          {rule.rule_id} · {rule.rule_version}
-                          {rule.market ? ` · ${rule.market}` : ""}
-                        </option>
-                      ))}
-                    </Select>
-                    <p className="mt-1 text-[11px] leading-5 text-ink-3">
-                      {selectedRule
-                        ? `已匹配 ${selectedRule.rule_id}@${selectedRule.rule_version}；保存后仍可手动改。`
-                        : "未匹配到规则时会创建待接入任务，稍后可从节点启动接入构建。"}
-                    </p>
-                  </div>
                   <div>
                     <label
                       className="mb-1 block text-xs font-medium text-ink-3"
@@ -739,7 +548,6 @@ export function WorkbenchTaskDialog({
                       maxLength={20}
                       onChange={(event) => {
                         setMarket(event.target.value);
-                        setShowDuplicateWarning(false);
                       }}
                     />
                   </div>
@@ -957,11 +765,7 @@ export function WorkbenchTaskDialog({
                   取消
                 </Button>
               </Dialog.Close>
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={busy || validRules.length === 0}
-              >
+              <Button type="submit" variant="primary" disabled={busy}>
                 {busy
                   ? editing
                     ? "保存中…"

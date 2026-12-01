@@ -6,6 +6,7 @@ import argparse
 import ipaddress
 import json
 import os
+import shutil
 import signal
 import socket
 import sys
@@ -407,6 +408,36 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="custom access key; omit to generate a random key and print it once",
     )
+    reset_content = subparsers.add_parser(
+        "reset-content",
+        help=(
+            "delete tasks, runs, builds, feedback and rules while keeping "
+            "settings, batches and groups (stop serve first)"
+        ),
+    )
+    reset_content.add_argument(
+        "--db",
+        required=True,
+        type=Path,
+        help="SQLite task ledger",
+    )
+    reset_content.add_argument(
+        "--rules-dir",
+        default=None,
+        type=Path,
+        help="managed rule package directory to back up and clear",
+    )
+    reset_content.add_argument(
+        "--backup-dir",
+        default=None,
+        type=Path,
+        help="backup directory; defaults to <db parent>/backups",
+    )
+    reset_content.add_argument(
+        "--yes",
+        action="store_true",
+        help="execute the reset; without it the command only prints the plan",
+    )
     return parser
 
 
@@ -769,6 +800,54 @@ def _reset_access_key(args: argparse.Namespace) -> int:
     return 0
 
 
+def _reset_content(args: argparse.Namespace) -> int:
+    print(
+        "note: stop serve before resetting; a running process keeps its old "
+        "connections and may rewrite the ledger."
+    )
+    if not args.db.is_file():
+        raise ContractError(f"task ledger not found: {args.db}")
+    store = TaskStore(args.db)
+    counts = store.content_reset_counts()
+    print("will delete:")
+    for table, count in counts.items():
+        print(f"  {table}: {count}")
+    print(f"  total rows: {sum(counts.values())}")
+    print("will keep: app_settings, batch_folders, batches, batch_sites (pointers reset)")
+    if not args.yes:
+        print("dry-run only; pass --yes to execute")
+        return 0
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    backup_dir = (args.backup_dir or (args.db.parent / "backups")).expanduser()
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    db_backup = backup_dir / f"{args.db.name}.{stamp}.bak"
+    shutil.copy2(args.db, db_backup)
+    print(f"ledger backup: {db_backup}")
+    if args.rules_dir is not None:
+        rules_dir = args.rules_dir.expanduser()
+        if rules_dir.is_dir():
+            archive_base = backup_dir / f"rules-{stamp}"
+            archive = shutil.make_archive(
+                str(archive_base), "zip", root_dir=rules_dir
+            )
+            print(f"rules backup: {archive}")
+            for child in rules_dir.iterdir():
+                if child.is_dir():
+                    shutil.rmtree(child)
+                else:
+                    child.unlink()
+            print(f"rules cleared: {rules_dir}")
+        else:
+            print(f"rules directory not found; skipped: {rules_dir}")
+    result = store.reset_content()
+    print(
+        "reset complete: "
+        f"{result['deleted_total']} rows deleted, "
+        f"{result['batch_sites_reset']} batch sites reset"
+    )
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -878,6 +957,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0 if summary["errors"] == 0 else 1
         if args.command == "reset-access-key":
             return _reset_access_key(args)
+        if args.command == "reset-content":
+            return _reset_content(args)
         if args.command == "serve":
             return _serve(args)
         if args.command in {"pause", "resume", "cancel"}:

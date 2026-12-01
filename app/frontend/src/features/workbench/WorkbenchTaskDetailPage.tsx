@@ -187,7 +187,7 @@ function limitText(value: number | null | undefined, unit: string): string {
 
 function ruleStatusLabel(value: string | null): string {
   const labels: Record<string, string> = {
-    active: "站点生效",
+    active: "任务当前",
     candidate: "候选",
     superseded: "已替换",
     rejected: "未通过",
@@ -381,7 +381,7 @@ export function WorkbenchTaskDetailPage() {
       : detail?.latest_sample_run
         ? [detail.latest_sample_run]
         : [];
-  const hasRule = Boolean(definition?.rule_id);
+  const hasRule = Boolean(definition?.rule_version);
   const latestProduction = detail?.latest_production_run ?? null;
   const currentRun =
     detail?.current_run ?? latestProduction ?? productionRuns[0] ?? null;
@@ -544,9 +544,9 @@ export function WorkbenchTaskDetailPage() {
           任务版本 {detail.rule.task_version || "—"}
         </Badge>
         <Badge tone="neutral" dot={false}>
-          站点生效 {detail.rule.active_version || "—"}
+          任务规则 {detail.rule.active_version || "—"}
         </Badge>
-        {detail.rule.needs_update ? <Badge tone="warning">有更新版本</Badge> : null}
+        {detail.rule.needs_update ? <Badge tone="warning">有候选规则</Badge> : null}
         {detail.rule.result_stale ? <Badge tone="warning">结果基于旧规则</Badge> : null}
         {currentRun ? (
           <Badge tone={taskStateTone(currentRun.state)}>
@@ -622,7 +622,7 @@ export function WorkbenchTaskDetailPage() {
         <>
           <Section
             title="任务配置"
-            description="规则版本和限额在任务上固定；站点生效版本只作参考。"
+            description="每个任务拥有自己的规则、版本和限额；同站其他任务互不影响。"
           >
             <dl className="grid gap-x-6 gap-y-3 px-4 py-4 sm:grid-cols-2 lg:grid-cols-3">
               <Fact label="站点" title={definition?.domain}>
@@ -642,14 +642,16 @@ export function WorkbenchTaskDetailPage() {
                 {detail.batch ? detail.batch.name : "独立任务"}
               </Fact>
               <Fact label="规则版本">
-                {definition?.rule_id
+                {definition?.rule_version
                   ? `${definition.rule_id}@${definition.rule_version}`
-                  : "未绑定规则"}
+                  : definition?.rule_id
+                    ? `${definition.rule_id}（待接入）`
+                    : "未绑定规则"}
               </Fact>
               <Fact label="任务规则状态">
                 {ruleStatusLabel(detail.rule.task_status)}
               </Fact>
-              <Fact label="站点规则状态">{detail.site?.readiness || "—"}</Fact>
+              <Fact label="候选版本">{detail.rule.candidate_count ?? 0}</Fact>
               <Fact label="最大 URL">
                 {limitText(definition?.limits.max_urls, " 条")}
               </Fact>

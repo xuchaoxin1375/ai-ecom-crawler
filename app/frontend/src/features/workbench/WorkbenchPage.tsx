@@ -56,7 +56,6 @@ import {
   dismissWorkbenchRecent,
   dismissWorkbenchRecentBatch,
   dissolveWorkbenchGroup,
-  getRules,
   getSystemInfo,
   getWorkbenchPendingTargets,
   getWorkbenchRecent,
@@ -521,10 +520,6 @@ export function WorkbenchPage() {
       return live ? 5000 : 15000;
     },
   });
-  const rulesQuery = useQuery({
-    queryKey: ["rules"],
-    queryFn: ({ signal }) => getRules(signal),
-  });
   const systemQuery = useQuery({
     queryKey: ["system"],
     queryFn: ({ signal }) => getSystemInfo(signal),
@@ -621,7 +616,7 @@ export function WorkbenchPage() {
   const startableNodes = nodes.filter(
     (node) =>
       node.node_type === "task" &&
-      Boolean(node.definition?.rule_id) &&
+      Boolean(node.definition?.rule_version) &&
       !(
         node.build &&
         ["QUEUED", "RUNNING", "PAUSED", "CANCEL_REQUESTED"].includes(node.build.state)
@@ -2807,7 +2802,7 @@ export function WorkbenchPage() {
     const run = node.current_run;
     const runState = run?.state ?? null;
     const definition = node.definition;
-    const ruleReady = Boolean(definition?.rule_id);
+    const ruleReady = Boolean(definition?.rule_version);
     const build = node.build;
     const buildActive = Boolean(
       build &&
@@ -3055,11 +3050,7 @@ export function WorkbenchPage() {
                       <span
                         className="shrink-0 rounded bg-surface-sunken px-1 py-0.5 font-mono"
                         aria-label={`规则版本 ${definition.rule_id}@${definition.rule_version}`}
-                        title={`任务规则 ${definition.rule_id}@${definition.rule_version}${
-                          node.active_rule_version
-                            ? `；站点生效 ${node.active_rule_version}`
-                            : ""
-                        }`}
+                        title={`任务规则 ${definition.rule_id}@${definition.rule_version}`}
                       >
                         v{definition.rule_version}
                       </span>
@@ -3082,9 +3073,9 @@ export function WorkbenchPage() {
                     {node.needs_update ? (
                       <span
                         className="shrink-0 font-medium text-warning"
-                        title="站点已有新规则版本；任务仍使用当前绑定版本"
+                        title="任务有新的候选规则；当前绑定版本仍在使用"
                       >
-                        有更新
+                        有候选
                       </span>
                     ) : null}
                     {node.result_stale ? (
@@ -3126,12 +3117,12 @@ export function WorkbenchPage() {
               className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-surface-muted hover:text-accent"
               aria-label={
                 needsOnboarding
-                  ? `接入 ${node.name}`
+                  ? `接入并生成规则 ${node.name}`
                   : `${run?.can_continue ? "续采" : run ? "新建运行" : "启动"} ${node.name}`
               }
               title={
                 needsOnboarding
-                  ? "接入并生成采集规则"
+                  ? "接入并生成该任务自己的规则"
                   : run?.can_continue
                     ? "续采此运行"
                     : run
@@ -4198,14 +4189,16 @@ export function WorkbenchPage() {
                         [
                           "规则",
                           selectedDefinition
-                            ? `${selectedDefinition.rule_id} · ${selectedDefinition.rule_version}`
+                            ? selectedDefinition.rule_version
+                              ? `${selectedDefinition.rule_id} · ${selectedDefinition.rule_version}`
+                              : `${selectedDefinition.rule_id}（待接入）`
                             : "—",
                         ],
-                        ["站点版本", selectedNode?.active_rule_version ?? "—"],
+                        ["任务版本", selectedNode?.active_rule_version ?? "—"],
                         [
                           "版本状态",
                           selectedNode?.needs_update
-                            ? "有更新"
+                            ? "有候选"
                             : selectedNode?.result_stale
                               ? "结果基于旧规则"
                               : selectedDefinition?.rule_version
@@ -4527,7 +4520,7 @@ export function WorkbenchPage() {
                     const node = treeMenu.node!;
                     const run = node.current_run;
                     const runState = run?.state ?? null;
-                    const ruleReady = Boolean(node.definition?.rule_id);
+                    const ruleReady = Boolean(node.definition?.rule_version);
                     const build = node.build;
                     const buildActive = Boolean(
                       build &&
@@ -4786,7 +4779,6 @@ export function WorkbenchPage() {
         <WorkbenchTaskDialog
           open
           nodes={nodes}
-          rules={rulesQuery.data?.items ?? []}
           initialParentId={dialogParentId}
           busy={formBusy === "task"}
           error={dialogError}
@@ -4804,7 +4796,6 @@ export function WorkbenchPage() {
           mode="edit"
           definition={editNode.definition ?? null}
           nodes={nodes}
-          rules={rulesQuery.data?.items ?? []}
           busy={formBusy === "edit-task"}
           error={dialogError}
           onOpenChange={(open) => {

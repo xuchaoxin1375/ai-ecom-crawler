@@ -728,9 +728,11 @@ export interface WorkbenchTaskDetail {
   } | null;
   build: WorkbenchNodeBuild | null;
   rule: {
+    rule_id: string;
     active_version: string | null;
     task_version: string | null;
     task_status: string | null;
+    candidate_count: number;
     needs_update: boolean;
     result_stale: boolean;
   };
@@ -1260,9 +1262,6 @@ export interface WorkbenchTaskCreateRequest {
   name?: string | null;
   input_url: string;
   parent_id?: string | null;
-  allow_duplicate?: boolean;
-  rule_id?: string;
-  rule_version?: string;
   task_type?: "product" | "discovery";
   collection_mode?: "sample" | "formal";
   country?: string | null;
@@ -1275,8 +1274,6 @@ export interface WorkbenchTaskCreateRequest {
 }
 
 export interface WorkbenchTaskUpdateRequest {
-  rule_id?: string;
-  rule_version?: string;
   task_type?: "product" | "discovery";
   collection_mode?: "sample" | "formal";
   country?: string | null;
@@ -1686,6 +1683,45 @@ export interface RuleSourceResponse {
   empty: boolean;
 }
 
+export interface WorkbenchTaskRuleRecord extends RuleVersionRecord {
+  origin_task_id?: string | null;
+  is_current: boolean;
+  validation_status: string | null;
+}
+
+export interface TaskRuleActivationRecord {
+  activation_id: string;
+  request_id: string;
+  node_id: string;
+  rule_id: string;
+  action: "activate" | "rollback";
+  from_version: string | null;
+  from_sha256: string | null;
+  to_version: string;
+  to_sha256: string;
+  reason: string | null;
+  actor: string;
+  created_at: string;
+}
+
+export interface WorkbenchTaskRulesResponse {
+  node_id: string;
+  rule_id: string;
+  current: {
+    rule_id: string;
+    rule_version: string;
+    sha256: string | null;
+    path: string;
+    activated_at?: string | null;
+  } | null;
+  versions: WorkbenchTaskRuleRecord[];
+  version_total: number;
+  candidates: WorkbenchTaskRuleRecord[];
+  activations: TaskRuleActivationRecord[];
+  needs_update: boolean;
+  result_stale: boolean;
+}
+
 export interface SiteRuleCandidate {
   rule_version: string;
   sha256: string;
@@ -1834,6 +1870,8 @@ export interface BuildStatus {
   build_id: string;
   batch_id: string;
   site_key: string;
+  origin_task_id?: string | null;
+  origin_task?: { node_id: string; name: string } | null;
   state: string;
   outcome: string | null;
   queue_position?: number | null;
@@ -2011,6 +2049,7 @@ export interface BuildStartOptions {
   mode?: "build" | "repair";
   model_ref?: string;
   reason?: string;
+  origin_task_id?: string;
   max_products?: number;
   max_seconds?: number;
   proxy?: string;
@@ -2874,6 +2913,39 @@ export function updateWorkbenchTask(
   );
 }
 
+export function getWorkbenchTaskRules(
+  nodeId: string,
+  signal?: AbortSignal,
+): Promise<WorkbenchTaskRulesResponse> {
+  return getJson<WorkbenchTaskRulesResponse>(
+    `/api/workbench/tasks/${encodeURIComponent(nodeId)}/rules`,
+    signal,
+  );
+}
+
+export function activateWorkbenchTaskRule(
+  nodeId: string,
+  body: {
+    request_id: string;
+    rule_version: string;
+    expected_current_version?: string | null;
+    expected_current_sha256?: string | null;
+    feedback_id?: string | null;
+    reason?: string | null;
+    actor?: string | null;
+  },
+): Promise<{
+  activated: boolean;
+  task: WorkbenchTaskRulesResponse;
+  activation: TaskRuleActivationRecord;
+}> {
+  return sendJson<{
+    activated: boolean;
+    task: WorkbenchTaskRulesResponse;
+    activation: TaskRuleActivationRecord;
+  }>(`/api/workbench/tasks/${encodeURIComponent(nodeId)}/rule/activate`, "POST", body);
+}
+
 export function getWorkbenchClonePreview(
   nodeId: string,
   signal?: AbortSignal,
@@ -3683,6 +3755,7 @@ export function getBuilds(
   params: {
     batchId?: string;
     siteKey?: string;
+    originTaskId?: string;
     state?: string;
     limit?: number;
   } = {},
@@ -3691,6 +3764,7 @@ export function getBuilds(
   const search = new URLSearchParams();
   if (params.batchId) search.set("batch_id", params.batchId);
   if (params.siteKey) search.set("site_key", params.siteKey);
+  if (params.originTaskId) search.set("origin_task_id", params.originTaskId);
   if (params.state) search.set("state", params.state);
   if (params.limit) search.set("limit", String(params.limit));
   const query = search.toString();

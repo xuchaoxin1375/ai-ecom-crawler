@@ -63,11 +63,13 @@ class FakeBuildManager:
         request = {
             "auto_collect": bool(kwargs.get("auto_collect")),
             "workbench_node_id": kwargs.get("workbench_node_id"),
+            "origin_task_id": kwargs.get("origin_task_id"),
         }
         build = BuildRecord(
             build_id=f"build-{site.site_key.replace('.', '-')}",
             batch_id=batch.batch_id,
             site_key=site.site_key,
+            origin_task_id=kwargs.get("origin_task_id"),
             state="QUEUED",
             request=request,
         )
@@ -273,8 +275,6 @@ class WorkbenchApiTests(unittest.TestCase):
                 "name": "fixture.example",
                 "input_url": input_url,
                 "parent_id": group_id,
-                "rule_id": "fixture-local",
-                "rule_version": "2026.11.21-1",
                 "task_type": "product",
                 "collection_mode": "formal",
                 "country": "GB",
@@ -291,7 +291,57 @@ class WorkbenchApiTests(unittest.TestCase):
             },
         )
         self.assertEqual(created.status_code, 201, created.text)
-        return group_id, created.json()["node"]["node_id"]
+        node_id = created.json()["node"]["node_id"]
+        self.attach_fixture_rule(node_id)
+        return group_id, node_id
+
+    def attach_fixture_rule(
+        self,
+        node_id: str,
+        *,
+        version: str = "2026.11.21-1",
+        status: str = "active",
+        activate: bool = True,
+        source_build_id: str | None = None,
+        parent_version: str | None = None,
+    ) -> str:
+        definition = self.store.get_workbench_task_def(node_id)
+        self.assertIsNotNone(definition)
+        assert definition is not None
+        target_dir = self.rules_dir / "tasks" / node_id
+        target_dir.mkdir(parents=True, exist_ok=True)
+        template = (self.rules_dir / "fixture.yaml").read_text(encoding="utf-8")
+        content = template.replace(
+            'rule_id: "fixture-local"',
+            f'rule_id: "{definition.rule_id}"',
+        ).replace(
+            'rule_version: "2026.11.21-1"',
+            f'rule_version: "{version}"',
+        )
+        target = target_dir / f"{version}.yaml"
+        target.write_text(content, encoding="utf-8")
+        digest = hashlib.sha256(target.read_bytes()).hexdigest()
+        self.store.create_rule_version(
+            RuleVersion(
+                rule_id=definition.rule_id,
+                rule_version=version,
+                sha256=digest,
+                path=target.relative_to(self.rules_dir).as_posix(),
+                status=status,
+                parent_version=parent_version,
+                source_build_id=source_build_id,
+                activated_at=utc_now() if status == "active" else None,
+                activated_by="test" if status == "active" else None,
+            )
+        )
+        if activate:
+            self.store.update_workbench_task(
+                node_id,
+                utc_now(),
+                rule_version=version,
+                rule_path=target.relative_to(self.rules_dir).as_posix(),
+            )
+        return target.relative_to(self.rules_dir).as_posix()
 
     def create_group(self, name: str, *, parent_id: str | None = None) -> str:
         payload: dict[str, object] = {"name": name}
@@ -306,7 +356,7 @@ class WorkbenchApiTests(unittest.TestCase):
     ) -> str:
         cloned = self.client.post(
             f"/api/workbench/tasks/{node_id}/clone",
-            json={"name": name, "parent_id": parent_id},
+            json={"name": name, "parent_id": parent_id, "copy_rule": True},
         )
         self.assertEqual(cloned.status_code, 201, cloned.text)
         return cloned.json()["node"]["node_id"]
@@ -406,14 +456,12 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertIsNone(task.input.get("max_products"))
 
     def test_start_preview_requires_stale_rule_ack(self) -> None:
-        self.seed_active_rule("fixture.example")
-        self.seed_rule_version("2026.11.20-1")
         _, node_id = self.create_task_node()
-        self.store.update_workbench_task(
+        self.attach_fixture_rule(
             node_id,
-            utc_now(),
-            rule_version="2026.11.20-1",
-            rule_path="fixture-2026.11.20-1.yaml",
+            version="2026.11.29-1",
+            status="candidate",
+            activate=False,
         )
 
         preview = self.client.get(
@@ -425,7 +473,7 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertTrue(body["requires_confirmation"])
         self.assertTrue(body["acknowledge"]["stale_rule"])
         self.assertFalse(body["acknowledge"]["unlimited_limits"])
-        self.assertEqual(body["rule"]["task_version"], "2026.11.20-1")
+        self.assertEqual(body["rule"]["task_version"], "2026.11.21-1")
         self.assertEqual(body["rule"]["active_version"], "2026.11.21-1")
         self.assertIn(
             "STALE_RULE",
@@ -554,16 +602,112 @@ class WorkbenchApiTests(unittest.TestCase):
         )
         self.seed_active_rule("fixture.example")
         _, node_id = self.create_task_node(input_url=f"{origin}/")
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
 
         response = self.client.get(f"/api/workbench/tasks/{node_id}/rule-source")
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         self.assertEqual(body["kind"], "current")
         self.assertFalse(body["empty"])
-        self.assertEqual(body["rule_id"], "fixture-local")
+        self.assertEqual(body["rule_id"], definition.rule_id)
         self.assertEqual(body["rule_version"], "2026.11.21-1")
         self.assertTrue(body["sha256_matches"])
-        self.assertIn('rule_id: "fixture-local"', body["content"])
+        self.assertIn(f'rule_id: "{definition.rule_id}"', body["content"])
+
+    def test_task_rule_activation_updates_pointer_and_audit(self) -> None:
+        _, node_id = self.create_task_node()
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        version = "2026.11.29-1"
+        self.attach_fixture_rule(
+            node_id,
+            version=version,
+            status="candidate",
+            activate=False,
+            source_build_id="build-task-candidate",
+            parent_version=definition.rule_version,
+        )
+        target = self.store.get_rule_version(definition.rule_id, version)
+        assert target is not None
+        evidence = "e" * 64
+        self.store.create_build(
+            BuildRecord(
+                build_id="build-task-candidate",
+                batch_id="b-test",
+                site_key=definition.site_key,
+                origin_task_id=node_id,
+                state="FINISHED",
+                outcome="succeeded",
+                rule_id=definition.rule_id,
+                rule_version=version,
+                target_rule_version=version,
+                target_rule_sha256=target.sha256,
+                evidence_sha256=evidence,
+                validation={
+                    "status": "PASSED",
+                    "evidence_sha256": evidence,
+                    "candidate_smoke": {
+                        "executed": True,
+                        "valid_products": 1,
+                        "failed_products": 0,
+                    },
+                    "regression": {
+                        "required": False,
+                        "executed": False,
+                        "checked": 0,
+                        "regressions": [],
+                    },
+                },
+            )
+        )
+        self.store.update_workbench_task(
+            node_id,
+            utc_now(),
+            rule_version=definition.rule_version,
+            rule_path=definition.rule_path,
+        )
+
+        payload = {
+            "request_id": "task-activate-1",
+            "rule_version": version,
+            "expected_current_version": definition.rule_version,
+        }
+        activated = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/activate",
+            json=payload,
+        )
+        self.assertEqual(activated.status_code, 200, activated.text)
+        body = activated.json()
+        self.assertEqual(body["task"]["current"]["rule_version"], version)
+        self.assertEqual(body["activation"]["to_version"], version)
+        self.assertEqual(body["activation"]["node_id"], node_id)
+        self.assertEqual(
+            self.store.get_workbench_task_def(node_id).rule_version, version
+        )
+        self.assertEqual(self.store.list_site_rules(), [])
+
+        replay = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/activate",
+            json=payload,
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(
+            replay.json()["activation"]["activation_id"],
+            body["activation"]["activation_id"],
+        )
+        self.assertEqual(
+            len(self.store.list_task_rule_activations(node_id)), 1
+        )
+
+        rules = self.client.get(f"/api/workbench/tasks/{node_id}/rules")
+        self.assertEqual(rules.status_code, 200, rules.text)
+        rules_body = rules.json()
+        self.assertEqual(rules_body["rule_id"], definition.rule_id)
+        self.assertEqual(rules_body["current"]["rule_version"], version)
+        self.assertTrue(
+            any(item["rule_version"] == version for item in rules_body["versions"])
+        )
 
     def test_task_rule_source_returns_empty_template_without_rule(self) -> None:
         group_id = self.create_group("空模板")
@@ -601,7 +745,9 @@ class WorkbenchApiTests(unittest.TestCase):
         )
         self.seed_active_rule("fixture.example")
         _, node_id = self.create_task_node(input_url=f"{origin}/")
-        rule_path.unlink()
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        (self.rules_dir / definition.rule_path).unlink()
 
         response = self.client.get(f"/api/workbench/tasks/{node_id}/rule-source")
         self.assertEqual(response.status_code, 404, response.text)
@@ -825,7 +971,8 @@ class WorkbenchApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200, response.text)
         detail = response.json()
-        self.assertEqual(detail["definition"]["rule_id"], "")
+        self.assertTrue(detail["definition"]["rule_id"].startswith("task-"))
+        self.assertEqual(detail["definition"]["rule_version"], "")
         self.assertEqual(detail["runs"], [])
         self.assertEqual(detail["run_total"], 0)
         self.assertTrue(detail["actions"]["can_start"])
@@ -1208,18 +1355,15 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(result["pending_navigation"], 0)
         self.assertIsNone(result["continue_hint"])
 
-    def test_start_keeps_definition_rule_when_site_pointer_changes(self) -> None:
-        self.seed_active_rule("fixture.example")
+    def test_start_keeps_task_rule_when_candidate_appears(self) -> None:
         _, node_id = self.create_task_node()
-        digest, _ = self.seed_rule_version("2026.11.21-2")
-        self.store.activate_rule(
-            site_key="fixture.example",
-            rule_id="fixture-local",
-            rule_version="2026.11.21-2",
-            sha256=digest,
-            expected_active_version="2026.11.21-1",
-            request_id="activate-for-workbench-start",
-            action="activate",
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        self.attach_fixture_rule(
+            node_id,
+            version="2026.11.21-2",
+            status="candidate",
+            activate=False,
         )
 
         started = self.client.post(
@@ -1231,10 +1375,12 @@ class WorkbenchApiTests(unittest.TestCase):
         task = self.store.get_task(task_id)
         assert task is not None
         self.assertEqual(task.plan_version, "2026.11.21-1")
-        self.assertEqual(task.rule_path, str(self.rules_dir / "fixture.yaml"))
+        self.assertEqual(
+            task.rule_path, str(self.rules_dir / definition.rule_path)
+        )
         summary = self.client.get(f"/api/tasks/{task_id}").json()
-        self.assertEqual(summary["rule"]["active_version"], "2026.11.21-2")
-        self.assertTrue(summary["rule"]["stale"])
+        self.assertEqual(summary["rule"]["active_version"], "2026.11.21-1")
+        self.assertFalse(summary["rule"]["stale"])
         self.assertEqual(summary["workbench"]["node_id"], node_id)
         self.assertFalse(summary["workbench"]["can_start"])
         self.assertIn("尚未结束", summary["workbench"]["blocked_reason"])
@@ -1246,18 +1392,10 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(
             finished["workbench"]["definition"]["rule_version"], "2026.11.21-1"
         )
-        self.store.activate_rule(
-            site_key="fixture.example",
-            rule_id="fixture-local",
-            rule_version="2026.11.21-1",
-            sha256=self.store.get_rule_version(
-                "fixture-local", "2026.11.21-1"
-            ).sha256,
-            expected_active_version="2026.11.21-2",
-            request_id="rollback-for-workbench-start",
-            action="rollback",
+        second = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"acknowledge_stale": True},
         )
-        second = self.client.post(f"/api/workbench/tasks/{node_id}/start")
         self.assertEqual(second.status_code, 202, second.text)
         second_task = self.store.get_task(second.json()["task"]["task_id"])
         assert second_task is not None
@@ -1282,9 +1420,10 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(self.store.list_workbench_task_runs(), [])
 
     def test_start_rejects_changed_rule_file_hash_before_enqueue(self) -> None:
-        self.seed_active_rule("fixture.example")
         _, node_id = self.create_task_node()
-        rule_path = self.rules_dir / "fixture.yaml"
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        rule_path = self.rules_dir / definition.rule_path
         rule_path.write_text(
             rule_path.read_text(encoding="utf-8") + "\n# changed after binding\n",
             encoding="utf-8",
@@ -1296,9 +1435,10 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(self.store.list_workbench_task_runs(), [])
 
     def test_start_rejects_changed_rule_version_before_enqueue(self) -> None:
-        self.seed_active_rule("fixture.example")
         _, node_id = self.create_task_node()
-        rule_path = self.rules_dir / "fixture.yaml"
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        rule_path = self.rules_dir / definition.rule_path
         rule_path.write_text(
             rule_path.read_text(encoding="utf-8").replace(
                 '"2026.11.21-1"', '"2026.11.21-9"'
@@ -1339,20 +1479,21 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(
             payload["definition"]["rule_version"], payload["rule"]["rule_version"]
         )
-        self.assertEqual(payload["rule"]["status"], "candidate")
+        self.assertEqual(payload["rule"]["status"], "active")
         self.assertEqual(source_rule.read_text(encoding="utf-8"), source_text)
 
         cloned_rule = self.rules_dir / payload["rule"]["path"]
         self.assertTrue(cloned_rule.is_file())
         rule = load_rule(cloned_rule)
-        self.assertEqual(rule.rule_id, "fixture-local")
+        self.assertEqual(rule.rule_id, payload["definition"]["rule_id"])
+        self.assertNotEqual(rule.rule_id, "fixture-local")
         self.assertEqual(rule.rule_version, payload["rule"]["rule_version"])
         self.assertEqual(rule.raw.get("status"), "candidate")
         ledger_version = self.store.get_rule_version(
-            "fixture-local", payload["rule"]["rule_version"]
+            payload["definition"]["rule_id"], payload["rule"]["rule_version"]
         )
         self.assertIsNotNone(ledger_version)
-        self.assertEqual(ledger_version.status, "candidate")
+        self.assertEqual(ledger_version.status, "active")
         self.assertEqual(ledger_version.parent_version, "2026.11.21-1")
         self.assertEqual(ledger_version.path, payload["rule"]["path"])
 
@@ -1370,9 +1511,8 @@ class WorkbenchApiTests(unittest.TestCase):
         versions = {
             item["rule_version"]
             for item in rules
-            if item["rule_id"] == "fixture-local"
+            if item["rule_id"] == payload["definition"]["rule_id"]
         }
-        self.assertIn("2026.11.21-1", versions)
         self.assertIn(payload["rule"]["rule_version"], versions)
 
     def test_clone_task_with_data_isolates_batch_and_rewrites_clone_run(self) -> None:
@@ -2974,8 +3114,6 @@ class WorkbenchApiTests(unittest.TestCase):
                 "name": "fixture.example",
                 "input_url": "https://fixture.example/",
                 "parent_id": group_id,
-                "rule_id": "fixture-local",
-                "rule_version": "2026.11.21-1",
                 "task_type": "product",
                 "collection_mode": "formal",
                 "country": "GB",
@@ -3378,15 +3516,17 @@ class WorkbenchApiTests(unittest.TestCase):
             f"/api/workbench/tasks/{node_id}",
             json={"rule_version": "2099.01.01-1"},
         )
-        self.assertEqual(missing_rule.status_code, 400)
+        self.assertEqual(missing_rule.status_code, 422)
         self.assertEqual(missing_rule.json()["error"]["code"], "INVALID_RULE")
 
         switched = self.client.patch(
             f"/api/workbench/tasks/{node_id}",
             json={"task_type": "discovery"},
         )
-        self.assertEqual(switched.status_code, 200, switched.text)
-        self.assertEqual(switched.json()["definition"]["task_type"], "discovery")
+        self.assertEqual(switched.status_code, 409, switched.text)
+        self.assertEqual(
+            switched.json()["error"]["code"], "INVALID_TASK_TYPE"
+        )
 
     def test_import_batch_adds_definitions_and_skips_duplicates(self) -> None:
         group = self.client.post(
@@ -3474,7 +3614,8 @@ class WorkbenchApiTests(unittest.TestCase):
         definitions = self.store.list_workbench_task_defs()
         self.assertEqual(len(definitions), 1)
         self.assertEqual(definitions[0].site_key, "fixture.example")
-        self.assertEqual(definitions[0].rule_id, "fixture-local")
+        self.assertTrue(definitions[0].rule_id.startswith("task-"))
+        self.assertNotEqual(definitions[0].rule_id, "fixture-local")
         self.assertEqual(definitions[0].rule_version, "2026.11.21-1")
         self.assertEqual(
             self.client.get("/api/workbench/pending-targets").json()["total_pending"],
@@ -3569,7 +3710,7 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(imported.json()["counts"]["added"], 1)
         definitions = self.store.list_workbench_task_defs()
         self.assertEqual(len(definitions), 1)
-        self.assertEqual(definitions[0].rule_id, "")
+        self.assertTrue(definitions[0].rule_id.startswith("task-"))
         tree = self.client.get("/api/workbench/tree").json()
         draft = next(
             item
@@ -3577,7 +3718,8 @@ class WorkbenchApiTests(unittest.TestCase):
             if item["node_id"] == definitions[0].node_id
         )
         self.assertEqual(draft["parent_id"], group_id)
-        self.assertEqual(draft["definition"]["rule_id"], "")
+        self.assertTrue(draft["definition"]["rule_id"].startswith("task-"))
+        self.assertEqual(draft["definition"]["rule_version"], "")
         self.assertEqual(draft["site_readiness"], "needs_onboarding")
         dismissed = self.client.post(
             f"/api/workbench/pending-targets/{batch_id}/dismiss"
@@ -3624,7 +3766,7 @@ class WorkbenchApiTests(unittest.TestCase):
         definitions = self.store.list_workbench_task_defs()
         self.assertEqual(len(definitions), 1)
         draft = definitions[0]
-        self.assertEqual(draft.rule_id, "")
+        self.assertTrue(draft.rule_id.startswith("task-"))
         self.assertEqual(draft.rule_path, "")
 
         (self.rules_dir / "unknown.yaml").write_text(
@@ -3659,7 +3801,8 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(bound.json()["counts"]["added"], 1)
         definitions = self.store.list_workbench_task_defs()
         self.assertEqual(len(definitions), 1)
-        self.assertEqual(definitions[0].rule_id, "unknown-local")
+        self.assertEqual(definitions[0].rule_id, draft.rule_id)
+        self.assertEqual(definitions[0].rule_version, "2026.11.21-1")
         self.assertTrue(definitions[0].rule_path)
 
         started = self.client.post(
@@ -3686,11 +3829,11 @@ class WorkbenchApiTests(unittest.TestCase):
         node_id = created.json()["node"]["node_id"]
         definition = self.store.get_workbench_task_def(node_id)
         self.assertIsNotNone(definition)
-        self.assertEqual(definition.rule_id, "")
+        self.assertEqual(definition.rule_id, f"task-{node_id}")
         self.assertEqual(definition.rule_version, "")
         self.assertEqual(definition.rule_path, "")
         self.assertIsNone(definition.batch_id)
-        self.assertEqual(definition.note, "待接入：未匹配受管规则包")
+        self.assertIn("待接入", definition.note or "")
 
         detail = self.client.get(f"/api/workbench/tasks/{node_id}").json()
         self.assertTrue(detail["actions"]["needs_onboarding"])
@@ -3699,7 +3842,7 @@ class WorkbenchApiTests(unittest.TestCase):
 
         tree = self.client.get("/api/workbench/tree").json()
         node = next(item for item in tree["nodes"] if item["node_id"] == node_id)
-        self.assertEqual(node["definition"]["rule_id"], "")
+        self.assertTrue(node["definition"]["rule_id"].startswith("task-"))
         self.assertIsNone(node["site_readiness"])
 
     def test_start_pending_task_creates_hidden_onboarding_host(self) -> None:
@@ -4031,37 +4174,26 @@ class WorkbenchApiTests(unittest.TestCase):
         )
         self.assertEqual(remaining.json()["unassigned_total"], 2)
 
-    def test_duplicate_site_requires_confirmation(self) -> None:
+    def test_duplicate_site_is_an_independent_task(self) -> None:
         _, node_id = self.create_task_node()
-        duplicate = self.client.post(
-            "/api/workbench/tasks",
-            json={
-                "name": "fixture-copy",
-                "input_url": "https://fixture.example/",
-                "rule_id": "fixture-local",
-                "rule_version": "2026.11.21-1",
-            },
-        )
-        self.assertEqual(duplicate.status_code, 409)
-        self.assertEqual(
-            duplicate.json()["error"]["code"], "WORKBENCH_TASK_EXISTS"
-        )
-        existing = duplicate.json()["error"]["details"]["existing"]
-        self.assertEqual([item["node_id"] for item in existing], [node_id])
-
         created = self.client.post(
             "/api/workbench/tasks",
             json={
                 "name": "fixture-copy",
                 "input_url": "https://fixture.example/",
-                "rule_id": "fixture-local",
-                "rule_version": "2026.11.21-1",
-                "allow_duplicate": True,
             },
         )
         self.assertEqual(created.status_code, 201, created.text)
         self.assertNotEqual(created.json()["node"]["node_id"], node_id)
         self.assertEqual(len(self.store.list_workbench_task_defs()), 2)
+        second = self.store.get_workbench_task_def(
+            created.json()["node"]["node_id"]
+        )
+        first = self.store.get_workbench_task_def(node_id)
+        self.assertIsNotNone(second)
+        self.assertIsNotNone(first)
+        assert second is not None and first is not None
+        self.assertNotEqual(second.rule_id, first.rule_id)
 
         bad_parent = self.client.post(
             "/api/workbench/groups",
@@ -4069,20 +4201,8 @@ class WorkbenchApiTests(unittest.TestCase):
         )
         self.assertEqual(bad_parent.status_code, 404)
 
-        mismatch = self.client.post(
-            "/api/workbench/tasks",
-            json={
-                "input_url": "https://other.example/",
-                "rule_id": "fixture-local",
-                "rule_version": "2026.11.21-1",
-            },
-        )
-        self.assertEqual(mismatch.status_code, 422)
-        self.assertEqual(mismatch.json()["error"]["code"], "RULE_SITE_MISMATCH")
-
     def test_tree_exposes_task_and_active_rule_versions(self) -> None:
         _, node_id = self.create_task_node()
-        self.seed_active_rule("fixture.example")
 
         tree = self.client.get("/api/workbench/tree")
         self.assertEqual(tree.status_code, 200, tree.text)
@@ -4093,25 +4213,32 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertFalse(node["needs_update"])
         self.assertFalse(node["result_stale"])
 
-        digest, path = self.seed_rule_version("2026.11.29-1")
-        self.store.upsert_site_rule(
-            SiteRule(
-                site_key="fixture.example",
-                rule_id="fixture-local",
-                rule_version="2026.11.29-1",
-                sha256=digest,
-                path=path,
-                updated_at=utc_now(),
-            )
-        )
         task_id = self.start_finished_run(node_id)
+        candidate_path = self.attach_fixture_rule(
+            node_id,
+            version="2026.11.29-1",
+            status="candidate",
+            activate=False,
+        )
         tree = self.client.get("/api/workbench/tree")
         node = next(
             item for item in tree.json()["nodes"] if item["node_id"] == node_id
         )
         self.assertTrue(node["needs_update"])
-        self.assertTrue(node["result_stale"])
+        self.assertFalse(node["result_stale"])
         self.assertEqual(node["current_run"]["task_id"], task_id)
+
+        self.store.update_workbench_task(
+            node_id,
+            utc_now(),
+            rule_version="2026.11.29-1",
+            rule_path=candidate_path,
+        )
+        tree = self.client.get("/api/workbench/tree")
+        node = next(
+            item for item in tree.json()["nodes"] if item["node_id"] == node_id
+        )
+        self.assertTrue(node["result_stale"])
 
     def test_sample_run_is_not_current_and_does_not_link_batch(self) -> None:
         batch_id = self.create_batch()

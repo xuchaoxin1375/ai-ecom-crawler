@@ -213,12 +213,6 @@ export function WorkbenchStartDialog({
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-ink-3">站点生效</dt>
-                    <dd className="mt-0.5 font-mono text-ink">
-                      {preview.rule.active_version ?? "—"}
-                    </dd>
-                  </div>
-                  <div>
                     <dt className="text-ink-3">市场 / 语言</dt>
                     <dd className="mt-0.5 text-ink">
                       {preview.market || "未设置"} / {preview.language || "未设置"}

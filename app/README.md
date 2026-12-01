@@ -23,7 +23,7 @@
 - 9 列业务 CSV、`task-result.json`、内部记录和排除／失败诊断。
 - 计数不变量、`outcome` 推导、`quality_exceptions` 异常索引。
 - 停止证据与语言检查：`ACCESS_DENIED` 记录 `stop_detail_code`（`challenge_unresolved`、`http_401`、`http_403`）和 `stop_evidence`；`LANGUAGE_MISMATCH` 在首次 HTML 导航页和商品页比较 `site.locale` 与实际语言，记录 `language_check` 和可用 `hreflang` 入口，任务详情显示对应标记。
-- `export`、`validate`、`preflight`、`run`、`submit`、`worker`、`pause`、`resume`、`cancel`、`status`、`list` 和 `serve` CLI 子命令。
+- `export`、`validate`、`preflight`、`run`、`submit`、`worker`、`pause`、`resume`、`cancel`、`status`、`list`、`reset-content` 和 `serve` CLI 子命令。
 - 声明式规则包读取与校验；`entry_links`、`sitemap`、`listing`、`html_index`、`public_json` 发现来源。
 - Shopify JSON 产品源：`schema_version: "1.3"` 的 `product_source: shopify_json` 从 `/products.json` 映射商品字段，描述不足或 JSON 被挡时回退 HTML／discovery；见 [ADR 0020](../docs/adr/0020-shopify-json产品源.md)。
 - 静态发现、获取、提取、基础重试和 SQLite 任务账本。
@@ -174,6 +174,19 @@ python scripts/live_probe.py jsonld https://example.com/p/1 --proxy http://127.0
 4. 要恢复运行中的任务，先恢复到记录中的原路径，再用原启动参数启动。任务规则路径、构建工作区及自定义归档路径可为绝对路径。OpenCode 未结束会话还依赖原 harness 会话存储。另一路径的只读下载演练只验证历史交付。
 
 备份位置含运行数据和配置，只保存在有权限的仓库外目录。恢复实现及边界见[批次中断与交付恢复](../docs/45-批次采集与交付改进计划.md#批次中断与交付恢复)。
+
+### 重置旧内容
+
+任务自带规则模型上线后，旧站点规则任务不再迁移。确认要清空旧任务时，先停止 `serve`，再执行：
+
+```powershell
+python -m uv run --project app ecom-crawler reset-content --db "$data\tasks.db" --rules-dir "$data\rules"
+# 上面只打印将删除的行数；确认后追加 --yes 执行
+python -m uv run --project app ecom-crawler reset-content --db "$data\tasks.db" --rules-dir "$data\rules" --yes
+```
+
+命令默认 dry-run。`--yes` 会先把账本和规则目录备份到 `<db 目录>/backups/`（可用 `--backup-dir` 改位置），再删除任务、运行、构建、反馈、规则版本、站点规则、激活和回收站内容；`app_settings`、批次、分组保留，批次站点的任务／规则／构建／交付指针清空并回到待接入。旧数据不可恢复时只能从备份还原。
+
 
 ### 局域网访问
 

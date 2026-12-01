@@ -911,7 +911,7 @@ export function WorkbenchCleanupDialog({
                       ))}
                     </div>
                     <p className="mt-2 text-[11px] leading-5 text-ink-3">
-                      规则文件不在这里删除；删除任务后到「规则与修复」停用站点规则并清理版本。
+                      规则文件不在这里删除；删除任务前可在「规则与修复」清理该任务的规则版本。
                     </p>
                   </details>
 

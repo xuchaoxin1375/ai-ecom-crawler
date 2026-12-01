@@ -87,9 +87,11 @@ function detail(overrides: Partial<WorkbenchTaskDetail> = {}): WorkbenchTaskDeta
     site: null,
     build: null,
     rule: {
+      rule_id: "fixture-local",
       active_version: "2026.11.22-2",
       task_version: "2026.11.21-1",
       task_status: "superseded",
+      candidate_count: 1,
       needs_update: true,
       result_stale: false,
     },
@@ -304,8 +306,8 @@ it("renders task configuration, production history and samples", async () => {
   expect(await screen.findByRole("heading", { name: "fixture.example" })).toBeVisible();
   expect(screen.getByText(/英国 \/ fixture\.example/)).toBeVisible();
   expect(screen.getByText("任务版本 2026.11.21-1")).toBeVisible();
-  expect(screen.getByText("站点生效 2026.11.22-2")).toBeVisible();
-  expect(screen.getByText("有更新版本")).toBeVisible();
+  expect(screen.getByText("任务规则 2026.11.22-2")).toBeVisible();
+  expect(screen.getByText("有候选规则")).toBeVisible();
   expect(screen.getAllByText("web-1").length).toBeGreaterThan(0);
   expect(screen.getByText("默认导出")).toBeVisible();
   expect(screen.getByText("最近样本")).toBeVisible();
@@ -373,12 +375,14 @@ it("shows the empty task template before a rule is built", async () => {
   const base = detail();
   stubFetch(
     detail({
-      definition: { ...base.definition, rule_id: "", rule_version: "" },
+      definition: { ...base.definition, rule_id: "task-n-test", rule_version: "" },
       build: null,
       rule: {
+        rule_id: "task-n-test",
         active_version: null,
         task_version: null,
         task_status: null,
+        candidate_count: 0,
         needs_update: false,
         result_stale: false,
       },

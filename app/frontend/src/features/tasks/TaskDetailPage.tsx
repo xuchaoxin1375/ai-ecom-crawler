@@ -365,30 +365,36 @@ export function TaskDetailPage() {
   const exportTaskId = site?.export_task_id ?? null;
   const canStopRewrite = Boolean(task && STOP_REWRITE_TASK_STATES.has(task.state));
   const buildsQuery = useQuery({
-    queryKey: ["builds", "site", task?.site_key],
+    queryKey: ["builds", "task", task?.workbench?.node_id],
     queryFn: ({ signal }) =>
-      getBuilds({ siteKey: task?.site_key ?? "", limit: 20 }, signal),
-    enabled: Boolean(task?.site_key),
+      getBuilds(
+        {
+          originTaskId: task?.workbench?.node_id ?? "",
+          limit: 20,
+        },
+        signal,
+      ),
+    enabled: Boolean(task?.workbench?.node_id),
     staleTime: 10_000,
   });
-  const siteBuilds = buildsQuery.data?.builds ?? [];
-  const activeSiteBuild = siteBuilds.find((build) =>
+  const taskBuilds = buildsQuery.data?.builds ?? [];
+  const activeTaskBuild = taskBuilds.find((build) =>
     ACTIVE_BUILD_STATES.has(build.state),
   );
-  const finishedSiteBuilds = siteBuilds.filter((build) => build.state === "FINISHED");
+  const finishedTaskBuilds = taskBuilds.filter((build) => build.state === "FINISHED");
   const rewriteSourceBuild =
-    finishedSiteBuilds.find(
+    finishedTaskBuilds.find(
       (build) => Boolean(activeVersion) && build.rule?.rule_version === activeVersion,
     ) ??
-    finishedSiteBuilds[0] ??
+    finishedTaskBuilds[0] ??
     null;
   const relatedBuild =
-    finishedSiteBuilds.find(
+    finishedTaskBuilds.find(
       (build) =>
         Boolean(task?.rule?.rule_version) &&
         build.rule?.rule_version === task?.rule?.rule_version,
     ) ??
-    finishedSiteBuilds[0] ??
+    finishedTaskBuilds[0] ??
     null;
   const relatedBuildMatchesRule = Boolean(
     relatedBuild &&
@@ -451,8 +457,8 @@ export function TaskDetailPage() {
       ? "读取构建…"
       : buildsQuery.isError
         ? "构建读取失败"
-        : activeSiteBuild
-          ? "站点构建中"
+        : activeTaskBuild
+          ? "任务构建中"
           : !rewriteSourceBuild
             ? "无已结束构建"
             : null;
@@ -928,7 +934,7 @@ export function TaskDetailPage() {
       tone: "warning",
       content: (
         <>
-          站点规则已更新到{" "}
+          任务规则已更新到{" "}
           <code className="font-mono text-xs">
             {task.rule?.rule_id ?? task.plan_id}@{activeVersion}
           </code>
@@ -995,8 +1001,8 @@ export function TaskDetailPage() {
       : stopRewriteStep === "rewriting"
         ? "运行已停止，正在创建重写构建；完成后会打开新构建详情。"
         : task.state === "CANCELLING"
-          ? `运行 ${task.task_id} 已在停止中；会等运行结束后，以站点生效规则 ${activeVersion ?? "（未知版本）"} 为基线新建一次全量重写构建。已产生的部分结果保留；旧运行、旧规则和旧构建不会被删除。`
-          : `会先取消运行 ${task.task_id}，再以站点生效规则 ${activeVersion ?? "（未知版本）"} 为基线新建一次全量重写构建。取消是终态，已产生的部分结果保留；旧运行、旧规则和旧构建不会被删除。`;
+          ? `运行 ${task.task_id} 已在停止中；会等运行结束后，以任务当前规则 ${activeVersion ?? "（未知版本）"} 为基线新建一次全量重写构建。已产生的部分结果保留；旧运行、旧规则和旧构建不会被删除。`
+          : `会先取消运行 ${task.task_id}，再以任务当前规则 ${activeVersion ?? "（未知版本）"} 为基线新建一次全量重写构建。取消是终态，已产生的部分结果保留；旧运行、旧规则和旧构建不会被删除。`;
   const stopRewriteConsequence =
     stopRewriteStep === "cancelling"
       ? "正在等待取消完成… 运行结束后才会创建重写构建。"
@@ -1068,7 +1074,7 @@ export function TaskDetailPage() {
               {task.plan_id}@{task.plan_version}
             </code>
           </Fact>
-          <Fact label="站点当前规则">
+          <Fact label="任务当前规则">
             {activeVersion ? (
               <span>
                 <code className="font-mono text-[11px]">
@@ -1268,7 +1274,7 @@ export function TaskDetailPage() {
               ) : null}
               {stale && activeVersion ? (
                 <span
-                  title={`站点当前规则 ${task.rule?.rule_id ?? task.plan_id}@${activeVersion}`}
+                  title={`任务当前规则 ${task.rule?.rule_id ?? task.plan_id}@${activeVersion}`}
                 >
                   <Badge tone="warning" dot={false}>
                     结果基于旧规则

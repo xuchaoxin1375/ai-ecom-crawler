@@ -23,7 +23,7 @@ import zipfile
 from collections import Counter
 from collections.abc import Iterable
 from contextlib import asynccontextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -606,6 +606,16 @@ class RuleActivateRequest(BaseModel):
     actor: str | None = Field(default=None, max_length=120)
 
 
+class TaskRuleActivateRequest(BaseModel):
+    request_id: str = Field(min_length=1, max_length=200)
+    rule_version: str = Field(min_length=1, max_length=120)
+    expected_current_version: str | None = Field(default=None, max_length=120)
+    expected_current_sha256: str | None = Field(default=None, max_length=64)
+    feedback_id: str | None = Field(default=None, max_length=200)
+    reason: str | None = Field(default=None, max_length=2000)
+    actor: str | None = Field(default=None, max_length=120)
+
+
 class RuleRollbackRequest(BaseModel):
     request_id: str = Field(min_length=1, max_length=200)
     to_version: str | None = Field(default=None, max_length=120)
@@ -813,6 +823,7 @@ class BuildStartRequest(BaseModel):
     catalog_scope: Literal["sample", "target", "full"] = "sample"
     catalog_products: int | None = Field(default=None, ge=1, le=10000)
     feedback_id: str | None = Field(default=None, max_length=200)
+    origin_task_id: str | None = Field(default=None, max_length=40)
     request_id: str | None = Field(default=None, max_length=200)
 
 
@@ -2217,7 +2228,9 @@ def _yaml_scalar(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _clone_rule_text(text: str, version: str, now: str) -> str:
+def _clone_rule_text(
+    text: str, version: str, now: str, *, rule_id: str | None = None
+) -> str:
     newline = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines()
 
@@ -2229,6 +2242,8 @@ def _clone_rule_text(text: str, version: str, now: str) -> str:
                 return index
         return -1
 
+    if rule_id and replace_top_level("rule_id", _yaml_scalar(rule_id)) < 0:
+        raise ValueError("规则文件缺少 rule_id")
     version_index = replace_top_level("rule_version", _yaml_scalar(version))
     if version_index < 0:
         raise ValueError("规则文件缺少 rule_version")
@@ -2254,23 +2269,71 @@ def _clone_rule_names(source: Path, source_version: str) -> tuple[str, str]:
 
 
 def _write_clone_rule(
-    source: Path, rules_root: Path, *, version: str, filename: str, now: str
+    source: Path,
+    rules_root: Path,
+    *,
+    version: str,
+    filename: str,
+    now: str,
+    rule_id: str | None = None,
+    target_dir: Path | None = None,
 ) -> Path:
-    target = rules_root / filename
+    directory = target_dir or rules_root
+    directory.mkdir(parents=True, exist_ok=True)
+    target = directory / filename
     if target.exists():
         raise ValueError(f"规则副本已存在：{filename}")
     text = source.read_bytes().decode("utf-8-sig")
-    new_text = _clone_rule_text(text, version, now)
+    new_text = _clone_rule_text(text, version, now, rule_id=rule_id)
     with target.open("x", encoding="utf-8", newline="") as handle:
         handle.write(new_text)
     try:
         rule = load_rule(target)
-        if rule.rule_version != version:
+        if rule.rule_version != version or (
+            rule_id is not None and rule.rule_id != rule_id
+        ):
             raise ValueError("规则副本元数据与原规则不一致")
     except Exception:
         target.unlink(missing_ok=True)
         raise
     return target
+
+
+def _copy_rule_for_task(
+    rules_dir: Path,
+    node_id: str,
+    source_path: str,
+    source_version: str,
+    now: str,
+) -> tuple[str, str, str, RuleVersion]:
+    root = rules_dir.resolve()
+    source = (root / source_path).resolve()
+    if not source.is_file() or not source.is_relative_to(root):
+        raise ValueError(f"规则文件不可用：{source_path}")
+    rule_id = f"task-{node_id}"
+    task_dir = root / "tasks" / node_id
+    filename = f"{source_version}.yaml"
+    target = _write_clone_rule(
+        source,
+        root,
+        version=source_version,
+        filename=filename,
+        now=now,
+        rule_id=rule_id,
+        target_dir=task_dir,
+    )
+    relative = target.relative_to(root).as_posix()
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    version = RuleVersion(
+        rule_id=rule_id,
+        rule_version=source_version,
+        sha256=digest,
+        path=relative,
+        status="active",
+        activated_at=now,
+        activated_by="task-import",
+    )
+    return rule_id, source_version, relative, version
 
 
 def _clone_task_snapshot(
@@ -2631,7 +2694,9 @@ def _utc_datetime(value: datetime | None) -> datetime | None:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
-def _result_validity(task: Task, site_rule: SiteRule | None) -> tuple[str, str]:
+def _result_validity(
+    task: Task, current_rule: RuleVersion | SiteRule | None
+) -> tuple[str, str]:
     """Return the read-model validity and a short human-readable reason."""
     if task.results_cleared_at:
         return "PURGED", "结果文件已清理"
@@ -2645,20 +2710,20 @@ def _result_validity(task: Task, site_rule: SiteRule | None) -> tuple[str, str]:
         return "PARTIAL", "运行部分完成，默认不进入当前导出"
     if task.outcome != "COMPLETED":
         return "UNKNOWN", f"无法识别的运行结论：{task.outcome or '空'}"
-    if site_rule is None:
-        return "UNKNOWN", "站点没有生效规则指针，无法判断结果是否仍有效"
+    if current_rule is None:
+        return "UNKNOWN", "当前没有生效规则，无法判断结果是否仍有效"
     if not task.plan_version:
         return "UNKNOWN", "运行缺少规则版本，无法判断结果是否仍有效"
-    if not task.rule_sha256 or not site_rule.sha256:
-        return "UNKNOWN", "运行或站点规则缺少哈希，无法判断结果是否仍有效"
-    if task.rule_sha256 != site_rule.sha256:
-        return "STALE_RULE", f"站点已使用新规则 {site_rule.rule_version}"
-    if task.plan_version != site_rule.rule_version:
+    if not task.rule_sha256 or not current_rule.sha256:
+        return "UNKNOWN", "运行或当前规则缺少哈希，无法判断结果是否仍有效"
+    if task.rule_sha256 != current_rule.sha256:
+        return "STALE_RULE", f"当前已使用新规则 {current_rule.rule_version}"
+    if task.plan_version != current_rule.rule_version:
         return (
             "STALE_RULE",
-            f"运行规则版本 {task.plan_version} 与站点生效版本 {site_rule.rule_version} 不一致",
+            f"运行规则版本 {task.plan_version} 与当前规则版本 {current_rule.rule_version} 不一致",
         )
-    return "CURRENT", "运行规则与站点生效版本一致"
+    return "CURRENT", "运行规则与当前规则一致"
 
 
 def _summary(
@@ -2670,16 +2735,44 @@ def _summary(
     feedback_summaries: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     result = _current_task_result(task, out_root)
+    task_node_id = str(task.input.get("workbench_node_id") or "").strip()
+    if not task_node_id:
+        task_node_id = next(
+            (
+                run.node_id
+                for run in store.list_workbench_task_runs()
+                if run.task_id == task.task_id
+            ),
+            "",
+        )
+    definition = (
+        store.get_workbench_task_def(task_node_id) if task_node_id else None
+    )
+    task_rule = (
+        store.get_rule_version(definition.rule_id, definition.rule_version)
+        if definition is not None and definition.rule_id and definition.rule_version
+        else None
+    )
     site_key = task.site_key or task.plan_id
     site_rule = (
         site_rules.get(site_key)
         if site_rules is not None
         else store.get_site_rule(site_key)
     )
-    active_version = site_rule.rule_version if site_rule else None
-    active_sha256 = site_rule.sha256 if site_rule else None
-    if site_rule is None:
-        stale: bool | None = None
+    if task_rule is not None:
+        active_version = task_rule.rule_version
+        active_sha256 = task_rule.sha256
+    else:
+        active_version = site_rule.rule_version if site_rule else None
+        active_sha256 = site_rule.sha256 if site_rule else None
+    if task_rule is not None:
+        stale = (
+            task.rule_sha256 != task_rule.sha256
+            if task.rule_sha256
+            else task.plan_version != task_rule.rule_version
+        )
+    elif site_rule is None:
+        stale = None
     elif task.rule_sha256:
         stale = task.rule_sha256 != site_rule.sha256
     elif task.plan_version != site_rule.rule_version:
@@ -2707,7 +2800,9 @@ def _summary(
         }
     counts = _counts(store, task, result)
     continuation = _workbench_run_can_continue(store, task, result)
-    result_validity, result_validity_reason = _result_validity(task, site_rule)
+    result_validity, result_validity_reason = _result_validity(
+        task, task_rule or site_rule
+    )
     return {
         "task_id": task.task_id,
         "task_type": task.task_type,
@@ -2794,16 +2889,15 @@ def _task_workbench_context(
         blocked_reason = "当前运行尚未结束，结束后才能新建运行。"
     elif active_run is not None and active_run.task_id != task.task_id:
         blocked_reason = f"该任务定义已有运行在运行中：{active_run.task_id}"
-    elif not definition.rule_id or not definition.rule_path:
-        blocked_reason = "任务定义尚未绑定规则；请先在工作台完成接入或编辑任务定义。"
+    elif not definition.rule_version or not definition.rule_path:
+        blocked_reason = "任务尚未绑定规则；请先在工作台完成接入。"
     else:
-        retired = _retired_site_rule(
-            store, site_key=definition.site_key, rule_id=definition.rule_id
+        version = store.get_rule_version(
+            definition.rule_id, definition.rule_version
         )
-        if retired is not None:
+        if version is not None and version.status in {"rejected", "retired"}:
             blocked_reason = (
-                f"站点规则已停用：{retired.rule_id}@{retired.rule_version}；"
-                "请先在规则与修复中恢复。"
+                f"任务规则状态为 {version.status}；请先切换任务规则版本。"
             )
     return {
         "node_id": node.node_id,
@@ -3248,17 +3342,11 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
     site_by_node: dict[str, Any] = {}
     build_by_node: dict[str, Any] = {}
     for node_id, definition in definitions.items():
-        if not definition.batch_id:
-            continue
-        site = store.get_batch_site(definition.batch_id, definition.site_key)
-        if site is None:
-            continue
-        site_by_node[node_id] = site
-        builds = store.list_builds(
-            batch_id=definition.batch_id,
-            site_key=definition.site_key,
-            limit=1,
-        )
+        if definition.batch_id:
+            site = store.get_batch_site(definition.batch_id, definition.site_key)
+            if site is not None:
+                site_by_node[node_id] = site
+        builds = store.list_builds(origin_task_id=node_id, limit=1)
         if builds:
             build_by_node[node_id] = builds[0]
     runs = sorted(store.list_workbench_task_runs(), key=lambda item: item.created_at)
@@ -3280,7 +3368,6 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
             sample_by_node[run.node_id] = task
         else:
             production_by_node[run.node_id] = task
-    site_rules = store.list_site_rules()
 
     task_counts = {node.node_id: 0 for node in nodes if node.node_type == "group"}
     running_counts = {node.node_id: 0 for node in nodes if node.node_type == "group"}
@@ -3332,16 +3419,20 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
             definition = definitions.get(node.node_id)
             production = production_by_node.get(node.node_id)
             sample = sample_by_node.get(node.node_id)
-            site_rule = _workbench_site_rule_for_definition(site_rules, definition)
             active_rule_version = (
-                site_rule.rule_version if site_rule is not None else None
+                definition.rule_version if definition is not None else None
             )
+            candidate_versions = []
+            if definition is not None:
+                task_versions, _ = store.list_task_rule_versions(node.node_id)
+                candidate_versions = [
+                    item.rule_version
+                    for item in task_versions
+                    if item.status == "candidate"
+                ]
             payload["active_rule_version"] = active_rule_version
-            payload["needs_update"] = bool(
-                active_rule_version
-                and definition is not None
-                and definition.rule_version
-                and definition.rule_version != active_rule_version
+            payload["needs_update"] = any(
+                item != active_rule_version for item in candidate_versions
             )
             payload["result_stale"] = bool(
                 active_rule_version
@@ -3416,24 +3507,15 @@ def _workbench_task_detail_payload(
         raise KeyError(f"unknown workbench task: {node_id}")
     nodes = store.list_workbench_nodes()
     nodes_by_id = {item.node_id: item for item in nodes}
-    site_rule_list = store.list_site_rules()
-    site_rules = {item.site_key: item for item in site_rule_list}
-    site_rule = _workbench_site_rule_for_definition(site_rule_list, definition)
+    site_rules = {item.site_key: item for item in store.list_site_rules()}
     site = (
         store.get_batch_site(definition.batch_id, definition.site_key)
         if definition.batch_id
         else None
     )
     batch = store.get_batch(definition.batch_id) if definition.batch_id else None
-    build: BuildRecord | None = None
-    if definition.batch_id:
-        builds = store.list_builds(
-            batch_id=definition.batch_id,
-            site_key=definition.site_key,
-            limit=1,
-        )
-        if builds:
-            build = builds[0]
+    builds = store.list_builds(origin_task_id=node_id, limit=1)
+    build = builds[0] if builds else None
     tasks: list[Task] = []
     for run in store.list_workbench_task_runs():
         if run.node_id != node_id:
@@ -3475,17 +3557,17 @@ def _workbench_task_detail_payload(
     latest_production = production[0] if production else None
     latest_sample = samples[0] if samples else None
 
-    active_version = site_rule.rule_version if site_rule is not None else None
+    active_version = definition.rule_version or None
     version = (
         store.get_rule_version(definition.rule_id, definition.rule_version)
         if definition.rule_id and definition.rule_version
         else None
     )
-    needs_update = bool(
-        active_version
-        and definition.rule_version
-        and definition.rule_version != active_version
-    )
+    task_versions, _ = store.list_task_rule_versions(node_id)
+    candidate_versions = [
+        item.rule_version for item in task_versions if item.status == "candidate"
+    ]
+    needs_update = any(item != active_version for item in candidate_versions)
     result_stale = bool(
         active_version
         and latest_production is not None
@@ -3494,7 +3576,7 @@ def _workbench_task_detail_payload(
 
     blocked_reason: str | None = None
     needs_onboarding = False
-    if not definition.rule_id or not definition.rule_path:
+    if not definition.rule_version or not definition.rule_path:
         if site is None or site.readiness not in {"invalid", "duplicate"}:
             if build is not None and build.state in ACTIVE_BUILD_STATES:
                 blocked_reason = f"接入构建进行中：{build.build_id}"
@@ -3511,15 +3593,6 @@ def _workbench_task_detail_payload(
     elif version is not None and version.status in {"rejected", "retired"}:
         blocked_reason = (
             f"任务规则状态为 {version.status}；请先更新任务版本。"
-        )
-    elif (
-        site_rule is not None
-        and site_rule.retired_at
-        and site_rule.rule_id == definition.rule_id
-        and site_rule.rule_version == definition.rule_version
-    ):
-        blocked_reason = (
-            f"任务规则已停用：{definition.rule_id}@{definition.rule_version}。"
         )
     else:
         active_run = next(
@@ -3577,9 +3650,11 @@ def _workbench_task_detail_payload(
             else None
         ),
         "rule": {
+            "rule_id": definition.rule_id,
             "active_version": active_version,
             "task_version": definition.rule_version or None,
             "task_status": version.status if version is not None else None,
+            "candidate_count": len(candidate_versions),
             "needs_update": needs_update,
             "result_stale": result_stale,
         },
@@ -3659,22 +3734,14 @@ def _workbench_start_preview_payload(
     definition = store.get_workbench_task_def(node_id)
     if node is None or node.node_type != "task" or definition is None:
         raise KeyError(f"unknown workbench task: {node_id}")
-    site_rule_list = store.list_site_rules()
-    site_rule = _workbench_site_rule_for_definition(site_rule_list, definition)
     site = (
         store.get_batch_site(definition.batch_id, definition.site_key)
         if definition.batch_id
         else None
     )
     batch = store.get_batch(definition.batch_id) if definition.batch_id else None
-    build = None
-    if definition.batch_id:
-        builds = store.list_builds(
-            batch_id=definition.batch_id,
-            site_key=definition.site_key,
-            limit=1,
-        )
-        build = builds[0] if builds else None
+    builds = store.list_builds(origin_task_id=node_id, limit=1)
+    build = builds[0] if builds else None
     tasks: list[Task] = []
     for run in store.list_workbench_task_runs():
         if run.node_id != node_id:
@@ -3695,12 +3762,12 @@ def _workbench_start_preview_payload(
         if definition.rule_id and definition.rule_version
         else None
     )
-    active_version = site_rule.rule_version if site_rule is not None else None
-    needs_update = bool(
-        active_version
-        and definition.rule_version
-        and definition.rule_version != active_version
-    )
+    task_versions, _ = store.list_task_rule_versions(node_id)
+    candidate_versions = [
+        item.rule_version for item in task_versions if item.status == "candidate"
+    ]
+    active_version = definition.rule_version or None
+    needs_update = any(item != active_version for item in candidate_versions)
     sample_url = (sample_url or "").strip()
     sample_entry: str | None = None
 
@@ -3711,7 +3778,7 @@ def _workbench_start_preview_payload(
         blockers.append({"code": code, "message": message})
 
     package: RulePackage | None = None
-    has_rule = bool(definition.rule_id and definition.rule_path)
+    has_rule = bool(definition.rule_version and definition.rule_path)
     if not has_rule:
         if site is not None and site.readiness in {"invalid", "duplicate"}:
             block("INVALID_SITE", site.note or "站点无效或重复")
@@ -3726,13 +3793,6 @@ def _workbench_start_preview_payload(
     else:
         if version is not None and version.status in {"rejected", "retired"}:
             block("RULE_STATUS", f"任务规则状态为 {version.status}；请先更新任务版本。")
-        if _retired_site_rule(
-            store, site_key=definition.site_key, rule_id=definition.rule_id
-        ) is not None:
-            block(
-                "SITE_RULE_RETIRED",
-                f"任务规则已停用：{definition.rule_id}@{definition.rule_version}。",
-            )
         if active_run is not None:
             block("RUN_ACTIVE", f"任务已有运行在运行中：{active_run.task_id}")
         rule_path = (rules_dir / definition.rule_path).resolve() if rules_dir else None
@@ -3805,8 +3865,8 @@ def _workbench_start_preview_payload(
             {
                 "code": "STALE_RULE",
                 "message": (
-                    f"任务绑定 {definition.rule_version}，站点生效版本是 "
-                    f"{active_version}；新结果会标记 STALE_RULE。"
+                    f"任务已有候选规则 {candidate_versions[0] if candidate_versions else '新版本'}，"
+                    f"当前仍绑定 {definition.rule_version}；新结果会标记 STALE_RULE。"
                 ),
                 "requires_ack": True,
             }
@@ -3842,8 +3902,10 @@ def _workbench_start_preview_payload(
         "kind": kind,
         "definition": _workbench_definition_payload(definition),
         "rule": {
+            "rule_id": definition.rule_id,
             "task_version": definition.rule_version or None,
             "active_version": active_version,
+            "candidate_count": len(candidate_versions),
             "needs_update": needs_update,
             "task_status": version.status if version is not None else None,
         },
@@ -4939,6 +5001,85 @@ def create_app(
             change_summary=(build.change_summary or None) if build else None,
             validation=(build.validation or None) if build else None,
         )
+
+    def task_rule_payload(definition: WorkbenchTaskDef) -> dict[str, Any]:
+        versions, total = store.list_task_rule_versions(
+            definition.node_id, limit=200
+        )
+        current_version = definition.rule_version or None
+        current_sha = None
+        if current_version:
+            current_record = store.get_rule_version(
+                definition.rule_id, current_version
+            )
+            current_sha = current_record.sha256 if current_record else None
+        version_payloads: list[dict[str, Any]] = []
+        candidates: list[dict[str, Any]] = []
+        for version in versions:
+            build = (
+                store.get_build(version.source_build_id)
+                if version.source_build_id
+                else None
+            )
+            payload = rule_version_payload(version, build).model_dump()
+            payload["origin_task_id"] = (
+                build.origin_task_id if build is not None else None
+            )
+            payload["is_current"] = version.rule_version == current_version
+            payload["validation_status"] = (
+                str((build.validation or {}).get("status") or "") or None
+                if build is not None
+                else None
+            )
+            version_payloads.append(payload)
+            if version.status == "candidate":
+                candidates.append(payload)
+        latest_production = None
+        for run in sorted(
+            (item for item in store.list_workbench_task_runs() if item.node_id == definition.node_id),
+            key=lambda item: item.created_at,
+            reverse=True,
+        ):
+            task = store.get_task(run.task_id)
+            if task is not None and not _is_sample_task(task):
+                latest_production = task
+                break
+        needs_update = any(
+            item.rule_version != current_version for item in candidates
+        )
+        result_stale = bool(
+            current_version
+            and latest_production is not None
+            and latest_production.plan_version != current_version
+        )
+        return {
+            "node_id": definition.node_id,
+            "rule_id": definition.rule_id,
+            "current": (
+                {
+                    "rule_id": definition.rule_id,
+                    "rule_version": current_version,
+                    "sha256": current_sha,
+                    "path": definition.rule_path,
+                    "activated_at": (
+                        current_record.activated_at if current_record else None
+                    ),
+                }
+                if current_version
+                else None
+            ),
+            "versions": version_payloads,
+            "version_total": total,
+            "candidates": candidates,
+            "activations": [
+                asdict(item)
+                for item in store.list_task_rule_activations(
+                    definition.node_id, limit=20
+                )
+            ],
+            "needs_update": needs_update,
+            "result_stale": result_stale,
+        }
 
     def ensure_site_rule(site_key: str) -> SiteRule | None:
         if build_manager is not None:
@@ -8730,7 +8871,7 @@ def create_app(
                     else f"https://{site.domain}/"
                 )
                 if existing is not None:
-                    if not existing.rule_id and rule is not None:
+                    if not existing.rule_version and rule is not None:
                         task_types = list(rule.get("task_types", []))
                         task_type = (
                             "product"
@@ -8740,15 +8881,35 @@ def create_app(
                         if not task_type:
                             skip(site, "pending", "规则不支持任务类型")
                             continue
+                        if rules is None or not rules.is_dir():
+                            skip(site, "pending", "规则目录不可用")
+                            continue
+                        try:
+                            (
+                                bound_rule_id,
+                                bound_version,
+                                bound_path,
+                                bound_record,
+                            ) = _copy_rule_for_task(
+                                rules,
+                                existing.node_id,
+                                str(rule["path"]),
+                                str(rule["rule_version"]),
+                                utc_now(),
+                            )
+                        except (OSError, ValueError) as exc:
+                            skip(site, "pending", f"规则副本失败：{exc}")
+                            continue
                         updated = store.update_workbench_task(
                             existing.node_id,
                             utc_now(),
-                            rule_id=rule["rule_id"],
-                            rule_version=rule["rule_version"],
-                            rule_path=str(rule["path"]),
+                            rule_id=bound_rule_id,
+                            rule_version=bound_version,
+                            rule_path=bound_path,
                             task_type=task_type,
                             note=site.note or note or existing.note,
                         )
+                        store.create_rule_version(bound_record)
                         existing_by_key[site.site_key] = updated
                         existing_by_identity[identity] = updated
                         attached = False
@@ -8796,6 +8957,30 @@ def create_app(
                     created_at=now,
                     updated_at=now,
                 )
+                task_rule_id = f"task-{node.node_id}"
+                task_rule_version = ""
+                task_rule_path = ""
+                task_rule_record: RuleVersion | None = None
+                if rule is not None:
+                    if rules is None or not rules.is_dir():
+                        skip(site, "pending", "规则目录不可用")
+                        continue
+                    try:
+                        (
+                            task_rule_id,
+                            task_rule_version,
+                            task_rule_path,
+                            task_rule_record,
+                        ) = _copy_rule_for_task(
+                            rules,
+                            node.node_id,
+                            str(rule["path"]),
+                            str(rule["rule_version"]),
+                            now,
+                        )
+                    except (OSError, ValueError) as exc:
+                        skip(site, "pending", f"规则副本失败：{exc}")
+                        continue
                 definition = WorkbenchTaskDef(
                     node_id=node.node_id,
                     input_url=input_url,
@@ -8812,9 +8997,9 @@ def create_app(
                         if batch.collection_mode in {"sample", "formal"}
                         else "formal"
                     ),
-                    rule_id=rule["rule_id"] if rule is not None else "",
-                    rule_version=rule["rule_version"] if rule is not None else "",
-                    rule_path=str(rule["path"]) if rule is not None else "",
+                    rule_id=task_rule_id,
+                    rule_version=task_rule_version,
+                    rule_path=task_rule_path,
                     limits=(
                         Limits().model_dump()
                         if batch.collection_mode == "sample"
@@ -8827,6 +9012,8 @@ def create_app(
                 )
                 try:
                     store.create_workbench_task(node, definition)
+                    if task_rule_record is not None:
+                        store.create_rule_version(task_rule_record)
                 except ValueError as exc:
                     skip(site, "failed", str(exc))
                     continue
@@ -9049,38 +9236,12 @@ def create_app(
 
     @app.post("/api/workbench/tasks", status_code=201)
     def create_workbench_task(payload: WorkbenchTaskCreateRequest) -> dict[str, Any]:
-        rule_id = (payload.rule_id or "").strip()
-        rule_version = (payload.rule_version or "").strip()
-        if bool(rule_id) != bool(rule_version):
+        if (payload.rule_id or "").strip() or (payload.rule_version or "").strip():
             raise _error(
                 "INVALID_RULE",
-                "rule_id and rule_version must be provided together",
+                "新建任务自带规则身份，不能再选择规则包",
                 422,
             )
-        entry: dict[str, Any] | None = None
-        if rule_id:
-            if rules is None or not rules.is_dir():
-                raise _error("RULES_NOT_CONFIGURED", "serve --rules-dir is not set", 400)
-            entries = _rule_entries(rules)
-            matches = [
-                candidate
-                for candidate in entries
-                if candidate.get("rule_id") == rule_id
-                and candidate.get("rule_version") == rule_version
-            ]
-            if not matches:
-                raise _error("NOT_FOUND", "rule package not found", 404)
-            if len(matches) != 1 or not matches[0].get("valid"):
-                raise _error(
-                    "INVALID_RULE", "rule package is invalid or duplicated", 400
-                )
-            entry = matches[0]
-            if payload.task_type not in entry.get("task_types", []):
-                raise _error(
-                    "INVALID_TASK_TYPE",
-                    f"rule does not support {payload.task_type}",
-                    400,
-                )
         parsed = normalize_site(payload.input_url)
         if not parsed.valid or not (parsed.site_key or parsed.domain):
             raise _error(
@@ -9088,16 +9249,6 @@ def create_app(
                 parsed.error or "站点 URL 无效",
                 422,
             )
-        if entry is not None:
-            rule_domains = [
-                _workbench_host_key(str(domain)) for domain in entry.get("domains", [])
-            ]
-            if rule_domains and _workbench_host_key(parsed.domain) not in rule_domains:
-                raise _error(
-                    "RULE_SITE_MISMATCH",
-                    "站点域名与所选规则包不匹配",
-                    422,
-                )
         if payload.parent_id:
             parent = store.get_workbench_node(payload.parent_id)
             if parent is None:
@@ -9105,45 +9256,6 @@ def create_app(
             if parent.node_type != "group":
                 raise _error("INVALID_PARENT", "parent must be a workbench group", 409)
         site_key = parsed.site_key or parsed.domain
-        host_key = _workbench_host_key(parsed.domain or payload.input_url)
-        normalized_market = normalize_market(payload.market) or ""
-        existing_definitions = [
-            item
-            for item in store.list_workbench_task_defs()
-            if _workbench_host_key(item.input_url or item.domain) == host_key
-            and (
-                not normalized_market
-                or not normalize_market(item.market)
-                or normalize_market(item.market) == normalized_market
-            )
-        ]
-        if existing_definitions and not payload.allow_duplicate:
-            nodes_by_id = {
-                node.node_id: node for node in store.list_workbench_nodes()
-            }
-            existing = [
-                {
-                    "node_id": item.node_id,
-                    "name": (
-                        nodes_by_id[item.node_id].name
-                        if item.node_id in nodes_by_id
-                        else item.domain or item.site_key
-                    ),
-                    "site_key": item.site_key,
-                    "market": item.market,
-                    "rule_id": item.rule_id,
-                    "rule_version": item.rule_version,
-                    "created_at": item.created_at,
-                }
-                for item in existing_definitions
-            ]
-            raise _error(
-                "WORKBENCH_TASK_EXISTS",
-                "same site and market already has a workbench task; "
-                "confirm to create another one",
-                409,
-                {"existing": existing, "allow_duplicate": True},
-            )
         siblings = [
             node
             for node in store.list_workbench_nodes()
@@ -9164,9 +9276,9 @@ def create_app(
             input_url=payload.input_url.strip(),
             domain=parsed.domain,
             site_key=site_key,
-            rule_id=rule_id,
-            rule_version=rule_version,
-            rule_path=str(entry["path"]) if entry is not None else "",
+            rule_id=f"task-{node.node_id}",
+            rule_version="",
+            rule_path="",
             task_type=payload.task_type,
             collection_mode=payload.collection_mode,
             country=payload.country,
@@ -9175,8 +9287,7 @@ def create_app(
             category=payload.category,
             limits=payload.limits.model_dump(),
             proxy=payload.proxy,
-            note=payload.note
-            or (None if entry is not None else "待接入：未匹配受管规则包"),
+            note=payload.note or "待接入：尚未生成任务规则",
             created_at=now,
             updated_at=now,
         )
@@ -9232,6 +9343,110 @@ def create_app(
                 kind="current",
             )
         return _empty_rule_template(definition)
+
+    @app.get("/api/workbench/tasks/{node_id}/rules")
+    def get_workbench_task_rules(node_id: str) -> dict[str, Any]:
+        definition = store.get_workbench_task_def(node_id)
+        if definition is None:
+            raise _error("NOT_FOUND", f"unknown workbench task: {node_id}", 404)
+        return task_rule_payload(definition)
+
+    @app.post("/api/workbench/tasks/{node_id}/rule/activate")
+    def activate_workbench_task_rule(
+        node_id: str, payload: TaskRuleActivateRequest
+    ) -> dict[str, Any]:
+        definition = store.get_workbench_task_def(node_id)
+        if definition is None:
+            raise _error("NOT_FOUND", f"unknown workbench task: {node_id}", 404)
+        existing = store.get_task_rule_activation_by_request(payload.request_id)
+        if existing is not None:
+            if (
+                existing.node_id != node_id
+                or existing.rule_id != definition.rule_id
+                or existing.to_version != payload.rule_version
+            ):
+                raise _error(
+                    "TASK_RULE_CONFLICT",
+                    "request_id belongs to another task rule activation",
+                    409,
+                )
+            current = store.get_workbench_task_def(node_id)
+            return {
+                "activated": True,
+                "task": task_rule_payload(current or definition),
+                "activation": asdict(existing),
+            }
+        target = store.get_rule_version(
+            definition.rule_id, payload.rule_version
+        )
+        if target is None:
+            raise _error(
+                "RULE_NOT_FOUND",
+                f"任务规则版本不存在：{definition.rule_id}@{payload.rule_version}",
+                404,
+            )
+        gate_error = activation_validation_error(
+            target, payload.feedback_id or target.source_feedback_id
+        )
+        if gate_error is not None:
+            code, message = gate_error
+            raise _error(
+                code,
+                message,
+                409,
+                {
+                    "rule_version": target.rule_version,
+                    "build_id": target.source_build_id,
+                },
+            )
+        package_digest = require_file_hash(target)
+        active_runs = [
+            task
+            for run in store.list_workbench_task_runs()
+            if run.node_id == node_id
+            for task in [store.get_task(run.task_id)]
+            if task is not None and task.state not in TERMINAL_TASK_STATES
+        ]
+        if active_runs:
+            raise _error(
+                "TASK_RUN_ACTIVE",
+                f"任务有运行未结束：{active_runs[0].task_id}；请等待或取消后再激活",
+                409,
+                {"task_id": active_runs[0].task_id},
+            )
+        active_builds = store.list_builds(
+            origin_task_id=node_id, states=ACTIVE_BUILD_STATES, limit=1
+        )
+        if active_builds:
+            raise _error(
+                "BUILD_ACTIVE",
+                f"任务构建进行中：{active_builds[0].build_id}；请等待构建结束后再激活",
+                409,
+                {"build_id": active_builds[0].build_id},
+            )
+        try:
+            updated, activation = store.activate_task_rule(
+                node_id=node_id,
+                rule_id=definition.rule_id,
+                rule_version=target.rule_version,
+                sha256=target.sha256,
+                package_sha256=package_digest,
+                expected_current_version=payload.expected_current_version,
+                expected_current_sha256=payload.expected_current_sha256,
+                request_id=payload.request_id,
+                reason=payload.reason,
+                actor=payload.actor or "local-user",
+                action="activate",
+            )
+        except RuleActivationConflictError as exc:
+            raise _error("TASK_RULE_CONFLICT", str(exc), 409) from exc
+        except RuleVersionError as exc:
+            raise _error("TASK_RULE_CONFLICT", str(exc), 409) from exc
+        return {
+            "activated": True,
+            "task": task_rule_payload(updated),
+            "activation": asdict(activation),
+        }
 
     @app.get("/api/workbench/tasks/{node_id}/start-preview")
     def get_workbench_task_start_preview(
@@ -9356,7 +9571,7 @@ def create_app(
         if node is None or node.node_type != "task" or definition is None:
             raise _error("NOT_FOUND", f"unknown workbench task: {node_id}", 404)
         rule, rule_error = _clone_rule_source(rules, definition)
-        if rule is None:
+        if payload.copy_rule and rule is None:
             raise _error(
                 "CLONE_RULE_UNAVAILABLE",
                 rule_error or "规则文件不可用",
@@ -9456,21 +9671,25 @@ def create_app(
         created_data: Path | None = None
         cloned_task: Task | None = None
         rule_version_record: RuleVersion | None = None
+        new_rule_id = f"task-{new_node_id}"
+        new_rule_path = ""
+        new_rule_version = ""
         try:
             rules_root = rules.resolve()
-            new_rule_path = rule.path.resolve().relative_to(rules_root).as_posix()
-            new_rule_version = rule.rule_version
             rule_payload = None
-            if payload.copy_rule:
+            if payload.copy_rule and rule is not None:
                 version, filename = _clone_rule_names(
                     rule.path, rule.rule_version
                 )
+                task_rule_dir = rules_root / "tasks" / new_node_id
                 copied_rule = _write_clone_rule(
                     rule.path,
                     rules_root,
                     version=version,
                     filename=filename,
                     now=now,
+                    rule_id=new_rule_id,
+                    target_dir=task_rule_dir,
                 )
                 created_rule = copied_rule
                 new_rule_path = (
@@ -9479,19 +9698,21 @@ def create_app(
                 new_rule_version = version
                 rule_digest = hashlib.sha256(copied_rule.read_bytes()).hexdigest()
                 rule_version_record = RuleVersion(
-                    rule_id=rule.rule_id,
+                    rule_id=new_rule_id,
                     rule_version=version,
                     sha256=rule_digest,
                     path=new_rule_path,
-                    status="candidate",
+                    status="active",
                     parent_version=rule.rule_version,
-                    notes=f"任务克隆实验版本，克隆自 {node.name}",
+                    activated_at=now,
+                    activated_by="clone",
+                    notes=f"任务克隆规则，克隆自 {node.name}",
                 )
                 rule_payload = {
-                    "rule_id": rule.rule_id,
+                    "rule_id": new_rule_id,
                     "rule_version": version,
                     "path": new_rule_path,
-                    "status": "candidate",
+                    "status": "active",
                     "sha256": rule_digest,
                 }
             if source_task is not None:
@@ -9535,7 +9756,7 @@ def create_app(
                 input_url=definition.input_url,
                 domain=definition.domain,
                 site_key=definition.site_key,
-                rule_id=definition.rule_id,
+                rule_id=new_rule_id,
                 rule_version=new_rule_version,
                 rule_path=new_rule_path,
                 task_type=definition.task_type,
@@ -9609,46 +9830,26 @@ def create_app(
             if key in updates:
                 value = updates[key]
                 updates[key] = value.strip() or None if isinstance(value, str) else value
-        if "rule_id" in updates or "rule_version" in updates or "task_type" in updates:
-            if rules is None or not rules.is_dir():
-                raise _error("RULES_NOT_CONFIGURED", "serve --rules-dir is not set", 400)
-            rule_id = str(updates.get("rule_id") or definition.rule_id)
-            rule_version = str(
-                updates.get("rule_version") or definition.rule_version
-            )
-            task_type = str(updates.get("task_type") or definition.task_type)
-            entries = _rule_entries(rules)
-            matches = [
-                entry
-                for entry in entries
-                if entry.get("rule_id") == rule_id
-                and entry.get("rule_version") == rule_version
-            ]
-            if len(matches) != 1 or not matches[0].get("valid"):
-                raise _error("INVALID_RULE", "rule package is invalid or duplicated", 400)
-            entry = matches[0]
-            if task_type not in entry.get("task_types", []):
+        for key in ("rule_id", "rule_version"):
+            if key in updates and str(updates[key] or "") not in {
+                "",
+                str(getattr(definition, key) or ""),
+            }:
                 raise _error(
-                    "INVALID_TASK_TYPE",
-                    f"rule does not support {task_type}",
-                    400,
-                )
-            rule_domains = [
-                _workbench_host_key(str(domain)) for domain in entry.get("domains", [])
-            ]
-            if rule_domains and _workbench_host_key(definition.domain) not in rule_domains:
-                raise _error(
-                    "RULE_SITE_MISMATCH",
-                    "站点域名与所选规则包不匹配",
+                    "INVALID_RULE",
+                    "任务规则只能通过激活接口变更，不能手工改 rule_id 或 rule_version",
                     422,
                 )
-            updates.update(
-                {
-                    "rule_id": rule_id,
-                    "rule_version": rule_version,
-                    "rule_path": str(entry["path"]),
-                    "task_type": task_type,
-                }
+            updates.pop(key, None)
+        if (
+            "task_type" in updates
+            and updates["task_type"] != definition.task_type
+            and definition.rule_version
+        ):
+            raise _error(
+                "INVALID_TASK_TYPE",
+                "已有规则的任务不能修改任务类型；请新建任务",
+                409,
             )
         if "limits" in updates and updates["limits"] is None:
             updates.pop("limits")
@@ -9770,6 +9971,25 @@ def create_app(
             created_at=now,
             updated_at=now,
         )
+        try:
+            (
+                task_rule_id,
+                task_rule_version,
+                task_rule_path,
+                task_rule_record,
+            ) = _copy_rule_for_task(
+                rules,
+                node.node_id,
+                str(entry["path"]),
+                task.plan_version,
+                now,
+            )
+        except (OSError, ValueError) as exc:
+            raise _error(
+                "RULE_NOT_AVAILABLE",
+                f"任务规则副本失败：{exc}",
+                409,
+            ) from exc
         definition = WorkbenchTaskDef(
             node_id=node.node_id,
             input_url=input_url,
@@ -9782,9 +10002,9 @@ def create_app(
             category=batch.category if batch else None,
             task_type=task.task_type,
             collection_mode=mode if mode in {"sample", "formal"} else "formal",
-            rule_id=task.plan_id,
-            rule_version=task.plan_version,
-            rule_path=str(entry["path"]),
+            rule_id=task_rule_id,
+            rule_version=task_rule_version,
+            rule_path=task_rule_path,
             limits=limits,
             proxy=batch_site.proxy if batch_site else None,
             note=batch_site.note if batch_site else None,
@@ -9793,6 +10013,7 @@ def create_app(
         )
         try:
             store.create_workbench_task(node, definition)
+            store.create_rule_version(task_rule_record)
             store.attach_workbench_run(node.node_id, task_id, now)
         except (ValueError, KeyError) as exc:
             raise _error("CONFLICT", str(exc), 409) from exc
@@ -10145,7 +10366,7 @@ def create_app(
         definition = store.get_workbench_task_def(node_id)
         if definition is None:
             raise _error("NOT_FOUND", f"unknown workbench task: {node_id}", 404)
-        if not definition.rule_id or not definition.rule_path:
+        if not definition.rule_version or not definition.rule_path:
             if build_manager is None or builds_disabled:
                 raise _error(
                     "BUILD_UNAVAILABLE",
@@ -10199,6 +10420,7 @@ def create_app(
                     proxy=definition.proxy or site.proxy,
                     auto_collect=not batch.hidden,
                     workbench_node_id=node_id,
+                    origin_task_id=node_id,
                     **budget,
                 )
             except BatchTransitionError as exc:
@@ -10216,13 +10438,13 @@ def create_app(
                 ],
                 "build": build_summary(build.build_id),
             }
-        retired = _retired_site_rule(
-            store, site_key=definition.site_key, rule_id=definition.rule_id
+        version = store.get_rule_version(
+            definition.rule_id, definition.rule_version
         )
-        if retired is not None:
+        if version is not None and version.status in {"rejected", "retired"}:
             raise _error(
-                "SITE_RULE_RETIRED",
-                f"站点规则已停用：{retired.rule_id}@{retired.rule_version}",
+                "RULE_STATUS",
+                f"任务规则状态为 {version.status}；请先更新任务版本",
                 409,
             )
         active_builds = store.list_builds(
@@ -13907,6 +14129,7 @@ def create_app(
     def list_builds(
         batch_id: str | None = None,
         site_key: str | None = None,
+        origin_task_id: str | None = None,
         feedback_id: str | None = None,
         state: str | None = None,
         limit: int = Query(default=20, ge=1, le=100),
@@ -13916,6 +14139,7 @@ def create_app(
         records = store.list_builds(
             batch_id=batch_id,
             site_key=site_key,
+            origin_task_id=origin_task_id,
             feedback_id=feedback_id,
             states={state} if state else None,
             limit=limit,
@@ -13953,6 +14177,24 @@ def create_app(
         if site is None:
             raise _error("NOT_FOUND", f"unknown batch site: {site_key}", 404)
         request = payload or BuildStartRequest()
+        origin_task_id = (request.origin_task_id or "").strip() or None
+        if origin_task_id:
+            definition = store.get_workbench_task_def(origin_task_id)
+            if definition is None:
+                raise _error(
+                    "NOT_FOUND",
+                    f"unknown workbench task: {origin_task_id}",
+                    404,
+                )
+            if (
+                definition.site_key != site.site_key
+                or definition.batch_id != batch.batch_id
+            ):
+                raise _error(
+                    "INVALID_STATE",
+                    "origin_task_id does not belong to this batch site",
+                    409,
+                )
         feedback = None
         if request.feedback_id:
             if request.mode != "repair":
@@ -14009,6 +14251,7 @@ def create_app(
                     feedback_id=request.feedback_id,
                     request_id=request.request_id,
                     model_ref=request.model_ref,
+                    origin_task_id=origin_task_id,
                 )
                 if request.feedback_id:
                     store.update_feedback(
@@ -14036,6 +14279,7 @@ def create_app(
                     catalog_products=request.catalog_products,
                     request_id=request.request_id,
                     model_ref=request.model_ref,
+                    origin_task_id=origin_task_id,
                 )
             else:
                 record = build_manager.start(
@@ -14056,6 +14300,7 @@ def create_app(
                     catalog_scope=request.catalog_scope,
                     catalog_products=request.catalog_products,
                     model_ref=request.model_ref,
+                    origin_task_id=origin_task_id,
                 )
         except BuildError as exc:
             raise _error("BUILD_CONFLICT", str(exc), 409) from exc
@@ -14277,6 +14522,7 @@ def create_app(
                 catalog_scope=catalog_scope,
                 catalog_products=catalog.get("catalog_products"),
                 request_id=request.request_id,
+                origin_task_id=record.origin_task_id,
             )
         except BuildError as exc:
             raise _error("BUILD_CONFLICT", str(exc), 409) from exc
@@ -14380,11 +14626,25 @@ def create_app(
                 f"候选规则哈希与账本不一致：{candidate.path}",
                 409,
             )
-        active_rule = store.get_site_rule(site.site_key)
+        if record.origin_task_id:
+            definition = store.get_workbench_task_def(record.origin_task_id)
+            active_rule = (
+                store.get_rule_version(
+                    definition.rule_id, definition.rule_version
+                )
+                if definition is not None
+                and definition.rule_id
+                and definition.rule_version
+                else None
+            )
+        else:
+            active_rule = store.get_site_rule(site.site_key)
         if active_rule is None:
             raise _error(
                 "RULE_NOT_ACTIVE",
-                "站点没有可用的回归基线规则",
+                "任务没有可用的回归基线规则"
+                if record.origin_task_id
+                else "站点没有可用的回归基线规则",
                 409,
             )
         if request.context_mode == "fork":
@@ -14431,6 +14691,7 @@ def create_app(
                 archive_sample_limit=archive.get("sample_limit"),
                 archive_max_bytes=archive.get("max_bytes"),
                 request_id=request.request_id,
+                origin_task_id=record.origin_task_id,
             )
         except BuildError as exc:
             raise _error("BUILD_CONFLICT", str(exc), 409) from exc
