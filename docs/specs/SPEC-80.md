@@ -2,7 +2,7 @@
 title: 任务即规则 P0：当前运行主视图与构建状态
 spec_id: SPEC-80
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 updated: 2026-12-01
 design_doc: ../80-任务即规则与运行工作流重设计.md
@@ -96,6 +96,7 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 前端 375 项测试、lint、typecheck、format:check、build 通过。
 - 8765 真实账本只读走查：`n-7ea17323d336` 显示当前运行 `web-62d05ef69afc` 与历史运行 `web-0d7b9732fdc9`；`n-62dad7956e09` 已有规则且构建失败时树行显示“构建失败”；成功构建且候选已生效的站点不再误显示“待激活”；运行列表仍只有运行记录。
 - 390 视口无页面级横向溢出，浏览器控制台无错误；本轮未创建构建、运行或调用模型。
+- 项目方于 2026-12-01 验收通过，并选择随后进入 P1a；本轮因新增规则可见性需求，P1a 暂缓，先完成 SPEC-81。
 - 截图和详细记录在仓库外 `C:\repos\ai-ecom-crawler-evidence\workbench\spec-80-current-run-20261201\`。
 - 真实活跃构建期间的 UI 启动保护未走查，由后端测试覆盖；留待下次真实构建时补。
 

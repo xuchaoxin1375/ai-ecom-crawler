@@ -35,7 +35,6 @@ updated: 2026-12-01
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [SPEC-81](SPEC-81.md) | 规则源码与空采集任务模板可见 | implemented | OpenCode | [80](../80-任务即规则与运行工作流重设计.md) | 按 spec 任务表 | 待用户验收；当前／候选规则源码、空模板和 CodeViewer 复用已实现 | `workbench/spec-81-rule-source-20261201/` |
-| [SPEC-80](SPEC-80.md) | 任务即规则 P0：当前运行主视图与构建状态 | implemented | OpenCode | [80](../80-任务即规则与运行工作流重设计.md) | 按 spec 任务表 | 待用户验收；当前／历史分区、树构建状态和启动保护已实现 | `workbench/spec-80-current-run-20261201/` |
 | [SPEC-65E](SPEC-65E.md) | 结果有效性与默认导出白名单 | implemented | OpenCode | [55](../55-数据清理与规则变更设计.md) | 按 spec 任务表 | 待用户验收；T-01～T-04 已实现 | `workbench/spec-65e-result-validity-20261129/` |
 | [SPEC-69](SPEC-69.md) | 构建期资源直读与出口选择 | implemented | OpenCode | [69](../69-构建期资源直读与出口选择设计.md) | 按 spec 任务表 | 待用户验收；T3 真实出口验证待授权 | `workbench/spec-69-egress-20261130/` |
 
@@ -45,6 +44,7 @@ updated: 2026-12-01
 
 | 规格 | 标题 | 状态 | 验收日期 | 设计文档 | 证据 |
 | --- | --- | --- | --- | --- | --- |
+| [SPEC-80](SPEC-80.md) | 任务即规则 P0：当前运行主视图与构建状态 | verified | 2026-12-01 | [80](../80-任务即规则与运行工作流重设计.md) | `workbench/spec-80-current-run-20261201/` |
 | [SPEC-77](SPEC-77.md) | 构建 Agent 入环自检与样本内容审计 | verified | 2026-12-01 | [77](../77-构建Agent自检与样本审计设计.md) | 见 spec 证据段 |
 | [SPEC-78](SPEC-78.md) | 构建预算与会话延续 | verified | 2026-12-01 | [78](../78-构建预算与会话延续设计.md) | 见 spec 证据段 |
 | [SPEC-76](SPEC-76.md) | 构建视觉证据与启动预览 | verified | 2026-12-01 | [76](../76-构建视觉证据与启动预览设计.md) | 见 spec 证据段；新构建视觉证据待验证 |
