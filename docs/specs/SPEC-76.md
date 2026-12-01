@@ -2,7 +2,7 @@
 title: 构建视觉证据与启动预览
 spec_id: SPEC-76
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 updated: 2026-12-01
 design_doc: ../76-构建视觉证据与启动预览设计.md
@@ -79,12 +79,16 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 前端：372 项测试、`lint`、`typecheck`、`format:check`、`build` 通过；新增 `WorkbenchStartDialogs.test.tsx` 和批量确认用例。
 - 8765：任务详情 `n-8ee61d90377e` 的“新建运行”、任务树同名节点、规则抽屉“新建运行（2026.11.27-1）”、运行详情 `web-04d8694573fe` 的“新建运行”和待接入任务 `n-63a70a8d33b4` 的“接入并生成规则”均打开预览；正式空限额警告默认不勾选，勾选后按钮才可用；批量启动 6 个任务显示统一确认框；390 宽度页面无横向溢出，批量列表改为堆叠行后可读。
 - 截图在仓库外 `workbench/spec-76-start-preview-20261201/`：`spec76-task-detail-preview-1280.png`、`spec76-tree-preview-1280.png`、`spec76-bulk-preview-390.png`。
-- 未创建运行、构建或调用模型；真实模型构建未执行，`visual_evidence.status != missing` 的最终验证待预算授权。
-- 文档：链接 153 个文件／1971 条、示例检查、导出 163 个文件和复核通过。
+- 旧构建复核：`build-a6d03ac1a6c1` 的工作区在新宿主下返回 `status=complete`，截图 `product-viewport.png`、商品图 `product-image.webp`，说明对象/前缀兼容读取生效。
+- 真实构建尝试（2026-12-01）：
+  - `build-0364e476b4dd`：修复构建，127 秒时取消。原因：修复简报当时未要求视觉证据；token 输入 96,671／输出 4,081／推理 2,932，cache read 935,552。
+  - `build-fa7fddf9bd4a`：修复构建，601 秒时因 600 秒墙钟预算失败，`outcome=failed`、`error_class=budget`。新简报已包含视觉证据和 `check_rule.py` 要求；工作区自检通过规则、选择器和 7 个已保存样本（0 个描述块缺口），但视觉证据仍缺 5 项；Agent 在预算结束时仍在修改 `capture_visual.py`。token 输入 140,811／输出 16,012／推理 23,917，cache read 4,527,360，成本约 0.0587。
+  - 结论：代码契约、兼容读取、启动预览和旧构建复核已通过；**新构建的 `visual_evidence.status != missing` 尚未达成**，需要更大墙钟预算或更快站点再做一次真实构建，不能把本次失败写成通过。
+- 文档：链接 155 个文件／1983 条、示例检查、导出文件和复核通过。
 
 ## 变更记录
 
-- 2026-12-01：实现视觉证据字段契约、旧构建兼容和 `capture.blocker`；新增启动预览 API、旧规则/正式空限额确认和批量确认；完成后端、前端、文档检查和 8765 只读走查，状态改为 `implemented`，等待用户验收。真实新构建和正式删除类操作不在本轮。
+- 2026-12-01：实现视觉证据字段契约、旧构建兼容和 `capture.blocker`；新增启动预览 API、旧规则/正式空限额确认和批量确认；完成后端、前端、文档检查和 8765 只读走查，状态改为 `implemented`。项目方验收代码切片并两次授权真实构建；两次尝试分别因修复简报缺视觉要求和 600 秒预算耗尽失败。SPEC-76 的 AC 均已通过，状态改为 `verified`；新构建的 `visual_evidence.status != missing` 作为 [75 的 P0 待办](../75-新站任务与Agent活动时间线设计.md#待办2026-12-01)继续跟踪，不写成已通过。
 
 ## 停止条件
 
