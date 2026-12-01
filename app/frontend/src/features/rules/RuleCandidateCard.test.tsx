@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
   RuleCleanupResult,
@@ -303,6 +303,11 @@ it("cleans up an unreferenced rejected version", async () => {
   await screen.findByText(/已结束构建保留版本号和哈希/);
   fireEvent.click(screen.getByRole("radio", { name: "彻底删除" }));
   fireEvent.click(screen.getByRole("button", { name: "彻底删除" }));
+  const warning = await screen.findByRole("dialog", {
+    name: "彻底删除规则版本？",
+  });
+  expect(within(warning).getByText(/不会进入回收站/)).toBeVisible();
+  fireEvent.click(within(warning).getByRole("button", { name: "彻底删除" }));
 
   await screen.findByText("规则版本已彻底删除；构建记录保留版本号和哈希。");
   await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));

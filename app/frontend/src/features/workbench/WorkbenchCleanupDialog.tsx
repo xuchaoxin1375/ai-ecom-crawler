@@ -170,6 +170,7 @@ export function WorkbenchCleanupDialog({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [customOpen, setCustomOpen] = useState(false);
   const [disposition, setDisposition] = useState<CleanupDisposition>("trash");
+  const [warningOpen, setWarningOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [requestId, setRequestId] = useState(() =>
@@ -183,6 +184,7 @@ export function WorkbenchCleanupDialog({
     setSelected(new Set());
     setCustomOpen(false);
     setDisposition("trash");
+    setWarningOpen(false);
     setError("");
     setRequestId(makeRequestId(target));
   }, [open, key, target]);
@@ -339,6 +341,13 @@ export function WorkbenchCleanupDialog({
     ) &&
     !busy &&
     primaryBlockers.length === 0;
+  const requiresPurgeWarning =
+    disposition === "purge" &&
+    (mode === "delete-run" || mode === "delete-task" || mode === "remove-task");
+  const purgeWarningTitle =
+    mode === "remove-task"
+      ? `彻底删除「${confirmTarget}」的任务配置？`
+      : `彻底删除「${confirmTarget}」？`;
   const categoryLabels = Object.entries(preview?.bytes_by_category ?? {}).filter(
     ([category, value]) => category in CATEGORY_LABELS && Number(value) > 0,
   );
@@ -400,6 +409,12 @@ export function WorkbenchCleanupDialog({
         : (selectedLevel.frees_bytes ?? 0)
       : (recordComponent?.bytes ?? 0)
     : selectedComponents.reduce((total, item) => total + item.bytes, 0);
+  const purgeWarningImpact =
+    mode === "remove-task"
+      ? "将删除任务配置和任务树节点；运行记录、采集结果和验收反馈保留。"
+      : mode === "delete-task"
+        ? `将立即释放 ${formatBytes(selectedSize)}；任务、全部运行、采集结果和过程数据一起删除。`
+        : `将立即释放 ${formatBytes(selectedSize)}；运行记录、采集结果和过程文件一起删除。`;
   const ctaLabel = (() => {
     if (mode === "process") return "清理过程数据";
     if (mode === "space") return "清理过程和采集结果";
@@ -414,8 +429,18 @@ export function WorkbenchCleanupDialog({
     return disposition === "trash" ? "移入回收站" : "彻底删除";
   })();
 
+  function requestCleanup() {
+    if (!canConfirm) return;
+    if (requiresPurgeWarning) {
+      setWarningOpen(true);
+      return;
+    }
+    void performCleanup();
+  }
+
   async function performCleanup() {
     if (!target || !preview || busy) return;
+    setWarningOpen(false);
     setBusy(true);
     setError("");
     const body: WorkbenchCleanupActionRequest = {
@@ -599,7 +624,7 @@ export function WorkbenchCleanupDialog({
     <Dialog.Root
       open={open}
       onOpenChange={(next) => {
-        if (busy) return;
+        if (warningOpen || busy) return;
         onOpenChange(next);
       }}
     >
@@ -1059,12 +1084,81 @@ export function WorkbenchCleanupDialog({
                   ? "danger"
                   : "secondary"
               }
-              onClick={() => void performCleanup()}
+              onClick={() => requestCleanup()}
               disabled={!canConfirm}
             >
               {busy ? "处理中…" : ctaLabel}
             </Button>
           </footer>
+
+          <Dialog.Root
+            open={warningOpen}
+            onOpenChange={(next) => {
+              if (!busy) setWarningOpen(next);
+            }}
+          >
+            <Dialog.Portal>
+              <Dialog.Overlay className="animate-overlay-in fixed inset-0 z-[60] bg-ink/45" />
+              <Dialog.Content
+                className="animate-dialog-in fixed left-1/2 top-1/2 z-[60] w-[min(520px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-overlay border border-line bg-surface shadow-overlay focus:outline-none"
+                tabIndex={-1}
+                onOpenAutoFocus={(event) => {
+                  event.preventDefault();
+                  document.getElementById("workbench-cleanup-warning-cancel")?.focus();
+                }}
+              >
+                <header className="flex items-start gap-3 border-b border-line px-4 py-4 sm:px-5">
+                  <span
+                    className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-danger-soft text-danger"
+                    aria-hidden="true"
+                  >
+                    <AlertTriangle size={17} />
+                  </span>
+                  <div>
+                    <Dialog.Title className="text-[18px] leading-6 font-semibold tracking-[-0.01em] text-ink">
+                      {purgeWarningTitle}
+                    </Dialog.Title>
+                    <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
+                      这是不可恢复操作，删除后不会进入回收站，也不能还原。
+                    </Dialog.Description>
+                  </div>
+                </header>
+
+                <div className="space-y-3 px-4 py-5 text-sm leading-6 text-ink-2 sm:px-5">
+                  <div className="rounded-control border border-danger/25 bg-danger-soft px-3 py-3 text-xs leading-5 text-danger">
+                    <p className="font-medium text-ink">{confirmTarget}</p>
+                    <p className="mt-1">{purgeWarningImpact}</p>
+                  </div>
+                  {impactNotes.length ? (
+                    <ul className="list-disc space-y-1 pl-5 text-xs leading-5 text-ink-2">
+                      {impactNotes.map((note) => (
+                        <li key={note}>{note}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+
+                <footer className="flex justify-end gap-2 border-t border-line bg-surface-muted px-4 py-3 sm:px-5">
+                  <Button
+                    id="workbench-cleanup-warning-cancel"
+                    type="button"
+                    onClick={() => setWarningOpen(false)}
+                    disabled={busy}
+                  >
+                    返回检查
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="danger"
+                    onClick={() => void performCleanup()}
+                    disabled={busy}
+                  >
+                    {busy ? "处理中…" : "彻底删除"}
+                  </Button>
+                </footer>
+              </Dialog.Content>
+            </Dialog.Portal>
+          </Dialog.Root>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

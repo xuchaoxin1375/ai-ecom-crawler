@@ -54,6 +54,7 @@ export function RuleVersionCleanupDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [disposition, setDisposition] = useState<"trash" | "purge">("trash");
+  const [warningOpen, setWarningOpen] = useState(false);
   const previewQuery = useQuery<RuleVersionCleanupPreview>({
     queryKey: ["rule-cleanup-preview", ruleId, ruleVersion],
     queryFn: ({ signal }) => getRuleVersionCleanup(ruleId, ruleVersion, signal),
@@ -70,13 +71,24 @@ export function RuleVersionCleanupDialog({
   function handleOpenChange(next: boolean) {
     if (!next) {
       setDisposition("trash");
+      setWarningOpen(false);
       setError("");
     }
     onOpenChange(next);
   }
 
+  function requestCleanup() {
+    if (!canProceed) return;
+    if (disposition === "purge") {
+      setWarningOpen(true);
+      return;
+    }
+    void confirm();
+  }
+
   async function confirm() {
     if (!preview || !canProceed) return;
+    setWarningOpen(false);
     setBusy(true);
     setError("");
     try {
@@ -99,7 +111,10 @@ export function RuleVersionCleanupDialog({
   }
 
   return (
-    <Dialog.Root open={open} onOpenChange={(next) => !busy && handleOpenChange(next)}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => !busy && !warningOpen && handleOpenChange(next)}
+    >
       <Dialog.Portal>
         <Dialog.Overlay className="animate-overlay-in fixed inset-0 z-50 bg-ink/35" />
         <Dialog.Content
@@ -272,12 +287,80 @@ export function RuleVersionCleanupDialog({
             <Button
               type="button"
               variant="danger"
-              onClick={() => void confirm()}
+              onClick={() => requestCleanup()}
               disabled={busy || !canProceed}
             >
               {busy ? "处理中…" : disposition === "trash" ? "移入回收站" : "彻底删除"}
             </Button>
           </footer>
+
+          <Dialog.Root
+            open={warningOpen}
+            onOpenChange={(next) => {
+              if (!busy) setWarningOpen(next);
+            }}
+          >
+            <Dialog.Portal>
+              <Dialog.Overlay className="animate-overlay-in fixed inset-0 z-[60] bg-ink/45" />
+              <Dialog.Content
+                className="animate-dialog-in fixed left-1/2 top-1/2 z-[60] w-[min(520px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 rounded-overlay border border-line bg-surface shadow-overlay focus:outline-none"
+                tabIndex={-1}
+                onOpenAutoFocus={(event) => {
+                  event.preventDefault();
+                  document.getElementById("rule-cleanup-warning-cancel")?.focus();
+                }}
+              >
+                <header className="flex items-start gap-3 border-b border-line px-4 py-4 sm:px-5">
+                  <span
+                    className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-danger-soft text-danger"
+                    aria-hidden="true"
+                  >
+                    <AlertTriangle size={17} />
+                  </span>
+                  <div>
+                    <Dialog.Title className="text-[18px] leading-6 font-semibold tracking-[-0.01em] text-ink">
+                      彻底删除规则版本？
+                    </Dialog.Title>
+                    <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
+                      这是不可恢复操作，删除后不会进入回收站，也不能还原。
+                    </Dialog.Description>
+                  </div>
+                </header>
+
+                <div className="space-y-3 px-4 py-5 text-sm leading-6 text-ink-2 sm:px-5">
+                  <div className="rounded-control border border-danger/25 bg-danger-soft px-3 py-3 text-xs leading-5 text-danger">
+                    <p className="font-medium text-ink">
+                      {ruleId}@{ruleVersion}
+                    </p>
+                    <p className="mt-1">
+                      将删除规则文件和账本记录
+                      {preview ? `（${formatBytes(preview.bytes)}）` : ""}
+                      ，构建记录保留版本号和哈希。
+                    </p>
+                  </div>
+                </div>
+
+                <footer className="flex justify-end gap-2 border-t border-line bg-surface-muted px-4 py-3 sm:px-5">
+                  <Button
+                    id="rule-cleanup-warning-cancel"
+                    type="button"
+                    onClick={() => setWarningOpen(false)}
+                    disabled={busy}
+                  >
+                    返回检查
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="danger"
+                    onClick={() => void confirm()}
+                    disabled={busy}
+                  >
+                    {busy ? "处理中…" : "彻底删除"}
+                  </Button>
+                </footer>
+              </Dialog.Content>
+            </Dialog.Portal>
+          </Dialog.Root>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

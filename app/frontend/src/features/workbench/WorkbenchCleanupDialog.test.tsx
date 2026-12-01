@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
   WorkbenchBatchCleanupPreview,
@@ -494,6 +494,9 @@ it("deletes a run in one confirmation and includes impact flags", async () => {
     screen.queryByRole("checkbox", { name: /我已知晓|同时解除/ }),
   ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "彻底删除" }));
+  const warning = await screen.findByRole("dialog", { name: /彻底删除「/ });
+  expect(within(warning).getByText(/不会进入回收站/)).toBeVisible();
+  fireEvent.click(within(warning).getByRole("button", { name: "彻底删除" }));
 
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
@@ -551,6 +554,8 @@ it("deletes a task in one confirmation without typing the name", async () => {
   expect(confirm).toBeEnabled();
   expect(screen.queryByLabelText(/输入任务名称/)).not.toBeInTheDocument();
   fireEvent.click(confirm);
+  const warning = await screen.findByRole("dialog", { name: /彻底删除「/ });
+  fireEvent.click(within(warning).getByRole("button", { name: "彻底删除" }));
 
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
@@ -821,6 +826,8 @@ it("permanently deletes selected tasks after one click", async () => {
     screen.queryByLabelText("输入「彻底删除」以确认批量删除"),
   ).not.toBeInTheDocument();
   fireEvent.click(confirm);
+  const warning = await screen.findByRole("dialog", { name: /彻底删除「/ });
+  fireEvent.click(within(warning).getByRole("button", { name: "彻底删除" }));
 
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
@@ -936,6 +943,8 @@ it("deletes a directory subtree after one click", async () => {
   expect(confirm).toBeEnabled();
   expect(screen.queryByLabelText(/输入目录名称/)).not.toBeInTheDocument();
   fireEvent.click(confirm);
+  const warning = await screen.findByRole("dialog", { name: /彻底删除「/ });
+  fireEvent.click(within(warning).getByRole("button", { name: "彻底删除" }));
 
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
