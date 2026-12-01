@@ -21,6 +21,7 @@ import {
 import type { TaskEventItem } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
+import { CodeViewer } from "../../components/ui/CodeViewer";
 import { PagePreviewLink } from "../preview/PagePreviewProvider";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { SearchInput } from "../../components/ui/SearchInput";
@@ -39,7 +40,6 @@ import {
   eventType,
   eventTypeOptions,
   eventUrl,
-  prettyEventJson,
   rawEventJson,
   type TaskLogLevelFilter,
 } from "./taskLog";
@@ -572,9 +572,16 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
                 </button>
               </Dialog.Close>
             </div>
-            <pre className="min-h-0 flex-1 overflow-auto bg-surface-muted/50 px-4 py-3 font-mono text-[11px] leading-5 whitespace-pre-wrap break-all text-ink-2">
-              {detail ? prettyEventJson(detail) : ""}
-            </pre>
+            <div className="min-h-0 flex-1 overflow-auto bg-surface-muted/50 p-3">
+              <CodeViewer
+                code={detail ? rawEventJson(detail) : ""}
+                language="json"
+                fileName="event.json"
+                meta={detail ? `#${detail.seq}` : undefined}
+                ariaLabel="事件原始 JSON"
+                maxHeight="60vh"
+              />
+            </div>
             <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2.5">
               <Button
                 size="sm"

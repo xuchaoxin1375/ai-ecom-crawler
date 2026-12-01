@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>源码工作区 · 设计草稿</title>
+  <style>
+    :root { --ink:#1c2939; --muted:#667990; --line:#d6e0ee; --brand:#34538b; --app-mono-font:"Cascadia Mono",Consolas,"Microsoft YaHei",monospace; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:#f4f5f1; color:var(--ink); font:14px/1.6 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif; }
+    button,input { font:inherit; } button { cursor:pointer; } button:focus-visible,input:focus-visible { outline:2px solid #5076b2; outline-offset:2px; }
+    .top { height:58px; border-bottom:1px solid #dfe4dd; background:#fff; }
+    .top-inner { max-width:1250px; height:100%; margin:auto; padding:0 24px; display:flex; align-items:center; gap:12px; }
+    .brand-mark { display:grid; place-items:center; width:28px; height:28px; border-radius:7px; background:#1f5c4a; color:#fff; font-weight:800; }
+    .brand { color:#1a1d19; font-weight:700; } .top-divider { height:20px; border-left:1px solid #dfe4dd; } .top-context { color:#697568; font-size:12px; }
+    .draft-label { margin-left:auto; color:#46654e; font-size:11px; font-weight:650; white-space:nowrap; }
+    main { max-width:1190px; margin:0 auto; padding:27px 24px 60px; }
+    .heading { display:flex; align-items:end; justify-content:space-between; gap:18px; margin:0 0 21px; }
+    .eyebrow { color:#647b96; font-size:10px; font-weight:750; letter-spacing:.12em; }
+    h1 { margin:3px 0; font-size:23px; line-height:1.3; letter-spacing:-.03em; color:#1a252f; }
+    .lead { margin:0; color:#6a776e; font-size:12px; }
+    .mode { display:inline-flex; padding:3px; gap:3px; border:1px solid #d9e1da; border-radius:7px; background:#edf0eb; flex:none; }
+    .mode button { min-height:30px; border:0; padding:4px 12px; border-radius:5px; background:transparent; color:#68786c; font-size:12px; font-weight:600; white-space:nowrap; }
+    .mode button[aria-pressed="true"] { color:#244e3c; background:#fff; box-shadow:0 1px 3px #2336271c; }
+    .scenarios { display:flex; gap:5px; flex-wrap:wrap; padding-bottom:0; border-bottom:1px solid #dce2dc; }
+    .scenario { margin-bottom:-1px; border:0; border-bottom:2px solid transparent; background:transparent; padding:9px 14px 10px; color:#718072; font-size:12px; font-weight:650; }
+    .scenario[aria-pressed="true"] { border-bottom-color:#1f5c4a; color:#1f5c4a; }
+    .context { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:20px 0 12px; }
+    .context h2 { margin:0; color:#243242; font-size:14px; } .context .meta { color:#82909d; font:11px/1.4 var(--app-mono-font); }
+    .context .tip { margin-left:auto; color:#7c8b95; font-size:11px; }
+    .shell[hidden] { display:none; }
+    .source-workbench { --source-workbench-code-bg:#fff; --source-workbench-code-ink:#112b4f; --source-workbench-gutter:#f7f9fc; --source-workbench-border:#d5e0f0; --source-workbench-muted:#7186a2; --source-workbench-caret:#355fc0; --source-workbench-active-line:#edf4ff; --source-workbench-active-gutter:#e6eefb; --source-workbench-selection:#cddffe; --source-workbench-search:#ffe59e; --source-workbench-search-outline:#d39b21; --source-workbench-search-active:#f8c75b; display:grid; grid-template-rows:auto auto minmax(0,1fr) auto; height:min(60vh,570px); min-height:350px; min-width:0; overflow:hidden; border:1px solid var(--source-workbench-border); border-radius:11px; background:#fff; box-shadow:0 10px 25px rgb(30 53 86 / 8%); }
+    .source-workbench-toolbar { grid-row:1; min-width:0; border-bottom:1px solid var(--source-workbench-border); background:#f8fafd; }
+    .source-workbench-toolbar-main { display:flex; align-items:center; gap:8px; min-height:48px; min-width:0; padding:7px 10px; }
+    .source-workbench-identity { display:inline-flex; min-width:0; align-items:center; gap:7px; }
+    .source-workbench-traffic { display:inline-flex; flex:none; gap:4px; margin-right:2px; }
+    .source-workbench-traffic i { width:9px; height:9px; border-radius:50%; background:#ff5f57; } .source-workbench-traffic i:nth-child(2) { background:#febc2e; } .source-workbench-traffic i:nth-child(3) { background:#28c840; }
+    .source-workbench-icon { width:15px; height:15px; flex:none; stroke-width:1.8; }
+    .source-workbench-identity > .source-workbench-icon { color:#7488a4; }
+    .source-workbench-file { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#23344d; font:700 12px/1.3 var(--app-mono-font); }
+    .source-workbench-language { flex:none; padding:3px 6px; border:1px solid #b7c9e9; border-radius:5px; background:#edf3ff; color:#3554a3; font:700 10px/1 var(--app-mono-font); }
+    .source-workbench-actions { display:inline-flex; align-items:center; gap:2px; flex:none; margin-left:auto; }
+    .source-workbench-actions button { display:grid; place-items:center; width:31px; height:31px; padding:0; border:1px solid transparent; border-radius:5px; background:transparent; color:#7186a2; }
+    .source-workbench-actions button:hover,.source-workbench-actions button.is-active,.source-workbench-actions button:focus-visible { border-color:#d1def1; background:#ebf2fc; color:#355b99; }
+    .source-workbench-toolbar-divider { width:1px; height:17px; margin:0 3px; background:#d8e1ee; }
+    .source-workbench-search { grid-row:2; display:none; min-width:0; gap:8px; padding:8px 10px; border-bottom:1px solid var(--source-workbench-border); background:#f8fafd; }
+    .source-workbench-search[data-open="true"] { display:flex; flex-wrap:wrap; }
+    .source-workbench-search-group,.source-workbench-line-jump { display:flex; min-width:0; align-items:center; gap:5px; }
+    .source-workbench-search-group { flex:1 1 260px; } .source-workbench-search-group > svg { color:#7186a2; }
+    .source-workbench-search input { width:100%; min-width:0; height:31px; border:1px solid #cbd7e7; border-radius:5px; background:white; padding:4px 8px; color:var(--ink); font-size:12px; }
+    .source-workbench-line-jump input { width:54px; }
+    .source-workbench-search button { flex:none; min-width:30px; height:31px; border:1px solid #d5e0ed; border-radius:5px; background:#fff; color:#5f7391; font-size:11px; }
+    .source-workbench-search [data-source-workbench-match-count] { min-width:43px; color:#7186a2; text-align:center; font:11px var(--app-mono-font); white-space:nowrap; }
+    .visually-hidden { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
+    .source-workbench-editor { grid-row:3; min-width:0; min-height:0; overflow:hidden; }
+    .source-workbench-editor .cm-editor { height:100%; font-size:13.5px; }
+    .source-workbench-editor .cm-scroller { scrollbar-gutter:stable; }
+    .source-workbench-editor .cm-focused { outline:2px solid #91add7; outline-offset:-2px; }
+    .source-workbench-statusbar { grid-row:4; display:flex; min-width:0; align-items:center; justify-content:space-between; gap:8px; min-height:32px; padding:5px 12px; border-top:1px solid var(--source-workbench-border); background:#f8fafd; color:#768ba6; font-size:11px; }
+    .source-workbench-status,.source-workbench-status-meta { display:inline-flex; min-width:0; flex-wrap:wrap; align-items:center; gap:7px; }
+    .source-workbench-status { color:#158364; font-weight:650; } .source-workbench-status i { width:6px; height:6px; border-radius:50%; background:currentColor; }
+    .source-workbench-status-meta { font:11px/1.3 var(--app-mono-font); } .source-workbench-status-meta > i { opacity:.4; font-style:normal; }
+    .source-workbench.is-readonly [data-source-workbench-action="undo"], .source-workbench.is-readonly [data-source-workbench-action="redo"], .source-workbench.is-readonly [data-source-workbench-action="download"], .source-workbench.is-readonly .source-workbench-toolbar-divider, .source-workbench.is-readonly .source-workbench-replace-group { display:none; }
+    .bottom { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; padding-top:15px; }
+    .bottom p { margin:0; color:#78867c; font-size:12px; } .bottom-actions { display:flex; gap:8px; }
+    .bottom button { min-height:34px; padding:5px 12px; border:1px solid #d9e2da; border-radius:6px; background:#fff; color:#506457; font-size:12px; font-weight:600; }
+    .bottom button.primary { color:#fff; border-color:#1f5c4a; background:#1f5c4a; } .bottom button:disabled { opacity:.45; cursor:default; }
+    .notice { margin-top:23px; padding:13px 15px; border:1px solid #e0e6df; border-radius:7px; background:#fafbf9; color:#6e7d71; font-size:12px; }
+    .notice strong { color:#40594a; }
+    @media(max-width:640px) { .top-inner { padding:0 16px; } .top-context,.top-divider { display:none; } main { padding:22px 16px 45px; } .heading { align-items:start; flex-direction:column; gap:12px; } h1 { font-size:21px; } .scenario { padding:8px 9px; } .context .tip { width:100%; margin-left:0; } .source-workbench { height:min(62vh,520px); min-height:330px; } .source-workbench-traffic { display:none; } .source-workbench-file { max-width:110px; } .source-workbench-actions { gap:0; } .source-workbench-actions button { width:32px; height:36px; } .source-workbench-editor .cm-editor { font-size:13px; } .source-workbench-statusbar { align-items:flex-start; flex-direction:column; } .bottom { align-items:flex-start; } }
+    @media(max-width:390px) { .source-workbench-toolbar-main { flex-wrap:wrap; } .source-workbench-identity { width:100%; } .source-workbench-actions { margin-left:0; } .source-workbench-file { max-width:180px; } }
+  </style>
+</head>
+<body>
+  <header class="top"><div class="top-inner"><span class="brand-mark" aria-hidden="true">e</span><span class="brand">采集工作台</span><span class="top-divider"></span><span class="top-context">源码工作区</span><span class="draft-label">设计草稿 · 示例数据</span></div></header>
+  <main>
+    <div class="heading"><div><div class="eyebrow">SOURCE WORKSPACE</div><h1>源码工作区</h1><p class="lead">查看规则与数据，也为未来的配置编辑预留一致的操作方式。</p></div><div class="mode" aria-label="工作区模式"><button type="button" data-mode="read" aria-pressed="false">只读查看</button><button type="button" data-mode="edit" aria-pressed="true">编辑示意</button></div></div>
+    <nav class="scenarios" aria-label="示例场景"><button class="scenario" type="button" data-scene="toml" aria-pressed="true">配置 TOML</button><button class="scenario" type="button" data-scene="yaml" aria-pressed="false">规则 YAML</button><button class="scenario" type="button" data-scene="json" aria-pressed="false">属性 JSON</button><button class="scenario" type="button" data-scene="python" aria-pressed="false">Agent 片段</button></nav>
+    <div class="context"><h2 id="context-title">模型配置</h2><span class="meta" id="context-meta">example.config.toml</span><span class="tip" id="context-tip">示例配置 · 编辑仅在本页生效</span></div>
+    <div id="workspaces"></div>
+    <div class="bottom"><p id="message" role="status">示例内容不会写入真实配置文件。</p><div class="bottom-actions"><button id="reset" type="button">恢复示例</button><button id="save" class="primary" type="button">应用到草稿</button></div></div>
+    <div class="notice"><strong>这是交互草稿。</strong> 源码区域使用本地加载的 CodeMirror 6，可体验编辑、撤销、查找／替换、换行和复制；“应用到草稿”只更新本页状态，不保存到服务器。</div>
+  </main>
+  <script>
+    const examples = {
+      toml: { title:'模型配置', file:'example.config.toml', lang:'toml', text:`# 模型配置示例\nmodel = "example-model"\nmodel_provider = "example"\nmodel_reasoning_effort = "high"\n\n[model_providers.example]\nname = "Example"\nbase_url = "https://api.example.com/v1"\nwire_api = "responses"\nrequires_openai_auth = true\n\n# API 密钥从本地环境变量读取，不写入配置文件\nenv_key = "EXAMPLE_API_KEY"\nenv_key_instructions = "请设置环境变量以提供密钥。"\n\n[projects."/workspace/ecom-crawler"]\ntrust_level = "trusted"\n\n# 请求与连接设置\n[network]\nrequest_timeout_seconds = 120\nretry_attempts = 3\nuse_proxy = false\n` },
+      yaml: { title:'当前规则源码', file:'example-rule.yaml', lang:'yaml', text:`# 商品采集规则示例\nschema_version: "1.5"\nsite:\n  domain: "example.fr"\n  market: "FR"\n  language: "fr"\n\ndiscovery:\n  entry_urls:\n    - "https://example.fr/collections/all"\n  max_pages: 20\n\nextract:\n  name: "h1.product-title"\n  price: "[data-product-price]"\n  image: ".product-gallery img::attr(src)"\n  description: ".product-description"\n\naudit:\n  enabled: true\n` },
+      json: { title:'商品属性', file:'attributes.json', lang:'json', text:`[\n  {\n    "name": "Taille",\n    "values": ["S", "M", "L"]\n  },\n  {\n    "name": "Couleur",\n    "values": ["Vert", "Bleu"]\n  }\n]\n` },
+      python: { title:'Agent 代码片段', file:'extract.py', lang:'python', text:`# 从商品页面提取主要字段\ndef extract_product(page):\n    return {\n        "name": page.css_first("h1.product-title").text,\n        "price": page.css_first("[data-product-price]").text,\n    }\n` }
+    };
+    let scene = 'toml', mode = 'edit';
+    const host = document.getElementById('workspaces');
+    Object.entries(examples).forEach(([key, sample]) => {
+      const shell = document.createElement('section'); shell.className='shell source-workbench'; shell.hidden=key!==scene; shell.dataset.sourceWorkbench=''; shell.dataset.sourceLanguage=sample.lang; shell.dataset.sourceFileName=sample.file; shell.setAttribute('aria-label',sample.title);
+      const area=document.createElement('textarea'); area.dataset.sourceWorkbenchSource='true'; area.value=sample.text; area.setAttribute('aria-label',sample.title); shell.append(area); host.append(shell); sample.shell=shell; sample.area=area; sample.snapshot=sample.text;
+    });
+  </script>
+  <script src="./code-viewer-source-workbench.js"></script>
+  <script>
+    const byId = id => document.getElementById(id);
+    function instance(sample=examples[scene]) { return window.EcomCrawler?.sourceWorkbenchFor(sample.area); }
+    function status() { const sample=examples[scene], editor=instance(sample); if(!editor) return; editor.setStatus(mode==='read' ? '只读浏览' : (sample.area.value===sample.snapshot ? '编辑示意' : '已修改 · 未应用')); }
+    function setMode(next) { mode=next; document.querySelectorAll('[data-mode]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.mode===mode))); Object.values(examples).forEach(sample=>{sample.area.readOnly=mode==='read'; sample.shell.classList.toggle('is-readonly',mode==='read');}); byId('save').disabled=mode==='read'; byId('reset').disabled=mode==='read'; byId('context-tip').textContent=mode==='read'?'示例内容 · 只读查看':'示例内容 · 编辑仅在本页生效'; status(); }
+    function showScene(next) { scene=next; const sample=examples[scene]; Object.entries(examples).forEach(([key,item])=>item.shell.hidden=key!==scene); document.querySelectorAll('[data-scene]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.scene===scene))); byId('context-title').textContent=sample.title; byId('context-meta').textContent=sample.file; byId('message').textContent='示例内容不会写入真实配置文件。'; status(); requestAnimationFrame(()=>instance()?.view.requestMeasure()); }
+    function saveDraft() { if(mode==='read') return; const sample=examples[scene]; sample.snapshot=sample.area.value; byId('message').textContent='已应用到本页草稿；刷新后恢复示例。'; status(); }
+    document.addEventListener('DOMContentLoaded',()=>{
+      if (!window.EcomCrawler?.sourceWorkbenchFor(examples.toml.area)) { byId('message').textContent='编辑器资源未加载，请通过工作台预览地址访问。'; return; }
+      document.querySelectorAll('[data-scene]').forEach(button=>button.addEventListener('click',()=>showScene(button.dataset.scene)));
+      document.querySelectorAll('[data-mode]').forEach(button=>button.addEventListener('click',()=>setMode(button.dataset.mode)));
+      Object.values(examples).forEach(sample=>{sample.shell.addEventListener('source-workbench:change',()=>{ if(sample===examples[scene]) { status(); byId('message').textContent='内容已修改，仅保留在本页。'; } }); sample.shell.addEventListener('source-workbench:save-request',saveDraft); sample.shell.addEventListener('source-workbench:copy-result',event=>{byId('message').textContent=event.detail.copied?'已复制源码。':'复制失败，请手动选择源码。';});});
+      byId('reset').addEventListener('click',()=>{const sample=examples[scene]; instance().setValue(sample.text); sample.snapshot=sample.text; status(); byId('message').textContent='已恢复示例内容。';});
+      byId('save').addEventListener('click',saveDraft); setMode('edit');
+    });
+  </script>
+</body>
+</html>

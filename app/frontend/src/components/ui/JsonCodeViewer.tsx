@@ -10,8 +10,8 @@ interface JsonCodeViewerProps {
 }
 
 /**
- * Read-only JSON viewer used by attribute previews. The source rendering,
- * Prism highlighting, copy and line wrapping live in the shared CodeViewer.
+ * Read-only JSON viewer used by attribute previews. Source rendering,
+ * highlighting, copy and line wrapping live in the shared CodeViewer.
  */
 export function JsonCodeViewer({
   value,
@@ -20,7 +20,9 @@ export function JsonCodeViewer({
   ariaLabel = "属性 JSON 代码",
   className,
 }: JsonCodeViewerProps) {
-  const code = useMemo(() => JSON.stringify(value, null, 2) ?? "", [value]);
+  // Pass the compact source; CodeViewer formats it by default and can toggle
+  // back to the original one-line JSON.
+  const code = useMemo(() => JSON.stringify(value) ?? "", [value]);
   return (
     <CodeViewer
       code={code}

@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { createContext, memo, useContext, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -35,7 +35,31 @@ import {
   type BuildTimelineEntry,
 } from "../sites/buildTimelineModel";
 import { formatTimelineValue, timelineTime } from "../sites/build";
+import { Button } from "../../components/ui/Button";
 import { cn } from "../../lib/cn";
+
+export interface AgentSourceRequest {
+  title: string;
+  code: string;
+  language: "json" | "text";
+}
+
+/** Supplied by the timeline so one dialog serves every tool row. */
+export const AgentSourceContext = createContext<(request: AgentSourceRequest) => void>(
+  () => undefined,
+);
+
+function sourceLanguage(value: string): "json" | "text" {
+  const trimmed = value.trim();
+  const first = trimmed[0];
+  if (first !== "{" && first !== "[") return "text";
+  try {
+    JSON.parse(trimmed);
+    return "json";
+  } catch {
+    return "text";
+  }
+}
 
 type ReasoningEntry = Extract<BuildTimelineEntry, { kind: "reasoning" }>;
 type TextEntry = Extract<BuildTimelineEntry, { kind: "text" }>;
@@ -144,6 +168,7 @@ const AgentMarkdown = memo(function AgentMarkdown({ text }: { text: string }) {
 });
 
 function ToolDetail({ item }: { item: BuildTimelineItem }) {
+  const openSource = useContext(AgentSourceContext);
   const input = formatTimelineValue(item.input);
   const output = item.output ?? "";
   const running = item.status === "running";
@@ -162,7 +187,24 @@ function ToolDetail({ item }: { item: BuildTimelineItem }) {
     <div className="space-y-2">
       {input ? (
         <div>
-          <p className="mb-1 text-[10px] font-semibold text-ink-3">入参</p>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <p className="text-[10px] font-semibold text-ink-3">入参</p>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-6 px-1.5 text-[10px] text-accent max-sm:h-10"
+              aria-label={`查看 ${item.name || "工具"} 入参源码`}
+              onClick={() =>
+                openSource({
+                  title: "工具入参",
+                  code: input,
+                  language: sourceLanguage(input),
+                })
+              }
+            >
+              查看源码
+            </Button>
+          </div>
           <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-muted p-2 font-mono text-[11px] leading-5 text-ink-2">
             {input}
           </pre>
@@ -170,7 +212,24 @@ function ToolDetail({ item }: { item: BuildTimelineItem }) {
       ) : null}
       {output ? (
         <div>
-          <p className="mb-1 text-[10px] font-semibold text-ink-3">输出</p>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <p className="text-[10px] font-semibold text-ink-3">输出</p>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-6 px-1.5 text-[10px] text-accent max-sm:h-10"
+              aria-label={`查看 ${item.name || "工具"} 输出源码`}
+              onClick={() =>
+                openSource({
+                  title: "工具输出",
+                  code: output,
+                  language: sourceLanguage(output),
+                })
+              }
+            >
+              查看源码
+            </Button>
+          </div>
           <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-muted p-2 font-mono text-[11px] leading-5 text-ink-2">
             {output}
           </pre>

@@ -1,15 +1,28 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import Prism from "prismjs";
-import "prismjs/components/prism-json";
-import "prismjs/components/prism-yaml";
-import { Braces, Check, Copy, FileCode2, WrapText } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import {
+  AlignLeft,
+  Braces,
+  Check,
+  Copy,
+  FileCode2,
+  MoreHorizontal,
+  Palette,
+  Search,
+  WrapText,
+} from "lucide-react";
 import { cn } from "../../lib/cn";
+import { setCodeTheme, useCodeTheme } from "../../lib/codeTheme";
+import { useMediaQuery } from "../../lib/useMediaQuery";
+import { RowActionsMenu, type RowActionItem } from "./DropdownMenu";
+import type { ReadOnlyEditorHandle } from "./codeMirrorRuntime";
+import { formatCode } from "./formatCode";
 
-// Only highlight the strings passed to Prism, never scan the whole document
-// looking for `language-*` code blocks.
-Prism.manual = true;
+export type CodeLanguage = "json" | "yaml" | "text" | "html";
 
-export type CodeLanguage = "json" | "yaml";
+// The rule-source API rejects files above 512 KiB, so every valid rule uses the
+// editor. The guard only protects attribute payloads or future callers that
+// bypass that limit.
+const MAX_EDITOR_CHARS = 512 * 1024;
 
 interface CodeViewerProps {
   code: string;
@@ -19,12 +32,84 @@ interface CodeViewerProps {
   meta?: string;
   ariaLabel: string;
   className?: string;
+  maxHeight?: string;
 }
 
+function normalizeCode(code: string) {
+  return code.replace(/\r\n?/g, "\n");
+}
+
+/* eslint-disable jsx-a11y/no-noninteractive-tabindex -- scrollable code needs a tab stop for keyboard users. */
+function PlainCode({
+  lines,
+  wrap,
+  ariaLabel,
+  large,
+}: {
+  lines: string[];
+  wrap: boolean;
+  ariaLabel: string;
+  large: boolean;
+}) {
+  if (large) {
+    return (
+      <pre
+        tabIndex={0}
+        aria-label={`${ariaLabel}（纯文本）`}
+        className={cn(
+          "min-h-32 overflow-auto bg-surface px-3 py-2 font-mono text-[12px] leading-5 text-ink-2",
+          wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre",
+        )}
+        style={{
+          maxHeight: "var(--code-viewer-max-height, 42vh)",
+          tabSize: 2,
+        }}
+      >
+        {lines.join("\n")}
+      </pre>
+    );
+  }
+
+  const gutter = `${Math.max(2, String(lines.length).length) + 1}ch`;
+  const lineStyle = { gridTemplateColumns: `${gutter} minmax(0, 1fr)` };
+
+  return (
+    <div
+      tabIndex={0}
+      aria-label={`${ariaLabel}（纯文本）`}
+      className="min-h-32 overflow-auto bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40"
+      style={{ maxHeight: "var(--code-viewer-max-height, 42vh)" }}
+    >
+      <div className={cn("py-2", wrap ? "w-full" : "min-w-max")}>
+        {lines.map((line, index) => (
+          <div key={index} className="grid" style={lineStyle}>
+            <span
+              className="sticky left-0 z-10 select-none border-r border-line bg-surface-muted px-2 text-right font-mono text-[11px] leading-5 text-ink-3 tabular"
+              aria-hidden="true"
+            >
+              {index + 1}
+            </span>
+            <code
+              className={cn(
+                "block px-3 font-mono text-[12px] leading-5 text-ink-2",
+                wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre",
+              )}
+              style={{ tabSize: 2 }}
+            >
+              {line || "\u00a0"}
+            </code>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+/* eslint-enable jsx-a11y/no-noninteractive-tabindex */
+
 /**
- * Read-only source viewer used by attribute previews and rule YAML. Prism
- * supplies token markup; one grid row per logical line keeps the gutter
- * aligned even when wrapping is enabled.
+ * Read-only source viewer shared by attribute JSON and rule YAML. CodeMirror is
+ * loaded only when this component mounts, and the plain-text fallback keeps the
+ * content readable and copyable while the editor chunk loads or if it fails.
  */
 export function CodeViewer({
   code,
@@ -34,19 +119,95 @@ export function CodeViewer({
   meta,
   ariaLabel,
   className,
+  maxHeight = "42vh",
 }: CodeViewerProps) {
   const safeCode = typeof code === "string" ? code : "";
-  const lines = useMemo(() => safeCode.split("\n"), [safeCode]);
-  const highlighted = useMemo(() => {
-    const grammar = Prism.languages[language] ?? Prism.languages.plain;
-    return lines.map((line) => Prism.highlight(line, grammar, language));
-  }, [language, lines]);
+  const normalized = useMemo(() => normalizeCode(safeCode), [safeCode]);
+  const format = useMemo(
+    () => formatCode(normalized, language),
+    [language, normalized],
+  );
+  const canFormat = format !== null;
+  const [formatted, setFormatted] = useState(true);
+  const displayCode = formatted && format ? format : normalized;
+  const lines = useMemo(() => displayCode.split("\n"), [displayCode]);
+  const isLarge = displayCode.length > MAX_EDITOR_CHARS;
+  const theme = useCodeTheme();
+  const themeLabel = theme === "light" ? "阅读浅色" : "高对比";
+  const nextTheme = theme === "light" ? "contrast" : "light";
+  const compactToolbar = useMediaQuery("(max-width: 639px)");
+
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const handleRef = useRef<ReadOnlyEditorHandle | null>(null);
+  const codeRef = useRef(displayCode);
+  const languageRef = useRef(language);
+  const wrapRef = useRef(false);
+  const [ready, setReady] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [wrap, setWrap] = useState(false);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<number | null>(null);
-  const gutter = `${Math.max(2, String(lines.length).length) + 1}ch`;
-  const lineStyle = { gridTemplateColumns: `${gutter} minmax(0, 1fr)` };
   const Icon = language === "json" ? Braces : FileCode2;
+
+  useEffect(() => {
+    codeRef.current = displayCode;
+    if (!isLarge) handleRef.current?.setDoc(displayCode);
+  }, [displayCode, isLarge]);
+
+  useEffect(() => {
+    languageRef.current = language;
+    handleRef.current?.setLanguage(language);
+  }, [language]);
+
+  useEffect(() => {
+    wrapRef.current = wrap;
+    handleRef.current?.setWrap(wrap);
+  }, [wrap]);
+
+  useEffect(() => {
+    if (isLarge) {
+      handleRef.current?.destroy();
+      handleRef.current = null;
+      // Switching to the plain-text fallback must reset the loading state.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setReady(false);
+      return;
+    }
+
+    let cancelled = false;
+    // Reset before mounting a fresh editor or retrying after an import error.
+    setReady(false);
+    setLoadError(false);
+
+    void import("./codeMirrorRuntime")
+      .then(async ({ mountReadOnlyEditor }) => {
+        if (cancelled || !hostRef.current) return;
+        const htmlExtension =
+          languageRef.current === "html"
+            ? (await import("./codeMirrorHtml")).html()
+            : undefined;
+        if (cancelled || !hostRef.current) return;
+        const handle = mountReadOnlyEditor({
+          parent: hostRef.current,
+          doc: codeRef.current,
+          language: languageRef.current,
+          wrap: wrapRef.current,
+          ariaLabel,
+          languageExtension: htmlExtension,
+        });
+        handleRef.current = handle;
+        setReady(true);
+      })
+      .catch(() => {
+        if (!cancelled) setLoadError(true);
+      });
+
+    return () => {
+      cancelled = true;
+      handleRef.current?.destroy();
+      handleRef.current = null;
+    };
+  }, [ariaLabel, isLarge]);
 
   useEffect(
     () => () => {
@@ -58,10 +219,10 @@ export function CodeViewer({
   async function copyCode() {
     try {
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(safeCode);
+        await navigator.clipboard.writeText(displayCode);
       } else {
         const textarea = document.createElement("textarea");
-        textarea.value = safeCode;
+        textarea.value = displayCode;
         textarea.style.position = "fixed";
         textarea.style.opacity = "0";
         document.body.appendChild(textarea);
@@ -78,8 +239,53 @@ export function CodeViewer({
     timer.current = window.setTimeout(() => setCopyState("idle"), 1800);
   }
 
+  const showFallback = !ready || isLarge || loadError;
+  const statusLabel = `${badge} · 只读`;
+  const viewerStyle = {
+    "--code-viewer-max-height": maxHeight,
+  } as CSSProperties;
+  function openSearchPanel() {
+    handleRef.current?.openSearch();
+  }
+  const moreItems: RowActionItem[] = [];
+  if (canFormat) {
+    moreItems.push({
+      key: "format",
+      label: formatted ? "显示原始源码" : "显示格式化视图",
+      icon: <AlignLeft size={14} aria-hidden="true" />,
+      onSelect: () => setFormatted((value) => !value),
+    });
+  }
+  moreItems.push(
+    {
+      key: "theme",
+      label: theme === "light" ? "切换到高对比" : "切换到阅读浅色",
+      icon: <Palette size={14} aria-hidden="true" />,
+      onSelect: () => setCodeTheme(nextTheme),
+    },
+    // The callback is invoked by the menu after render; it does not read the
+    // ref while this object is being built.
+    // eslint-disable-next-line react-hooks/refs
+    {
+      key: "find",
+      label: "查找",
+      icon: <Search size={14} aria-hidden="true" />,
+      disabled: !ready || isLarge,
+      onSelect: openSearchPanel,
+    },
+    {
+      key: "wrap",
+      label: "自动换行",
+      icon: <WrapText size={14} aria-hidden="true" />,
+      hint: wrap ? "已开启" : undefined,
+      onSelect: () => setWrap((current) => !current),
+    },
+  );
+
   return (
     <div
+      style={viewerStyle}
+      data-code-theme={theme}
       className={cn(
         "code-viewer min-w-0 overflow-hidden rounded-panel border border-line bg-surface",
         className,
@@ -99,35 +305,103 @@ export function CodeViewer({
           </span>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            className={cn(
-              "flex h-7 min-w-7 items-center justify-center gap-1 rounded-control px-1.5 text-[11px] text-ink-2 hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-sm:h-10",
-              wrap && "bg-surface text-accent",
-            )}
-            aria-label="自动换行"
-            aria-pressed={wrap}
-            title={wrap ? "关闭自动换行" : "自动换行"}
-            onClick={() => setWrap((current) => !current)}
-          >
-            <WrapText size={14} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="flex h-7 items-center gap-1 rounded-control px-2 text-[11px] font-medium text-ink-2 hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-sm:h-10"
-            onClick={() => void copyCode()}
-          >
-            {copyState === "copied" ? (
-              <Check className="text-success" size={14} aria-hidden="true" />
-            ) : (
-              <Copy size={14} aria-hidden="true" />
-            )}
-            {copyState === "copied"
-              ? "已复制"
-              : copyState === "failed"
-                ? "复制失败"
-                : "复制"}
-          </button>
+          {compactToolbar ? (
+            <>
+              <button
+                type="button"
+                className="flex h-10 w-10 items-center justify-center rounded-control text-ink-2 hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                aria-label="复制"
+                title="复制"
+                onClick={() => void copyCode()}
+              >
+                {copyState === "copied" ? (
+                  <Check className="text-success" size={14} aria-hidden="true" />
+                ) : (
+                  <Copy size={14} aria-hidden="true" />
+                )}
+              </button>
+              <RowActionsMenu
+                label="更多源码操作"
+                groups={[moreItems]}
+                trigger={
+                  <button
+                    type="button"
+                    className="flex h-10 w-10 items-center justify-center rounded-control text-ink-2 hover:bg-surface hover:text-ink data-[state=open]:bg-surface data-[state=open]:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                    aria-label="更多源码操作"
+                    title="更多源码操作"
+                  >
+                    <MoreHorizontal size={16} aria-hidden="true" />
+                  </button>
+                }
+              />
+            </>
+          ) : (
+            <>
+              {canFormat ? (
+                <button
+                  type="button"
+                  className={cn(
+                    "flex h-7 min-w-7 items-center justify-center rounded-control px-1.5 text-ink-2 hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40",
+                    formatted && "bg-surface text-accent",
+                  )}
+                  aria-label="格式化源码"
+                  aria-pressed={formatted}
+                  title={formatted ? "显示原始源码" : "显示格式化视图"}
+                  onClick={() => setFormatted((value) => !value)}
+                >
+                  <AlignLeft size={14} aria-hidden="true" />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="flex h-7 min-w-7 items-center justify-center rounded-control px-1.5 text-ink-2 hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                aria-label={`切换代码高亮主题（当前：${themeLabel}）`}
+                title={`代码高亮主题：${themeLabel}；点击切换`}
+                onClick={() => setCodeTheme(nextTheme)}
+              >
+                <Palette size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="flex h-7 min-w-7 items-center justify-center rounded-control px-1.5 text-ink-2 hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-40"
+                aria-label="在当前源码中查找"
+                title="查找（Ctrl+F）"
+                disabled={!ready || isLarge}
+                onClick={openSearchPanel}
+              >
+                <Search size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className={cn(
+                  "flex h-7 min-w-7 items-center justify-center gap-1 rounded-control px-1.5 text-[11px] text-ink-2 hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40",
+                  wrap && "bg-surface text-accent",
+                )}
+                aria-label="自动换行"
+                aria-pressed={wrap}
+                title={wrap ? "关闭自动换行" : "自动换行"}
+                onClick={() => setWrap((current) => !current)}
+              >
+                <WrapText size={14} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="flex h-7 items-center gap-1 rounded-control px-2 text-[11px] font-medium text-ink-2 hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                onClick={() => void copyCode()}
+              >
+                {copyState === "copied" ? (
+                  <Check className="text-success" size={14} aria-hidden="true" />
+                ) : (
+                  <Copy size={14} aria-hidden="true" />
+                )}
+                {copyState === "copied"
+                  ? "已复制"
+                  : copyState === "failed"
+                    ? "复制失败"
+                    : "复制"}
+              </button>
+            </>
+          )}
           <span className="sr-only" role="status">
             {copyState === "copied"
               ? `${badge} 已复制`
@@ -138,39 +412,28 @@ export function CodeViewer({
         </div>
       </div>
 
-      {/* Scrollable code regions need a tab stop so keyboard users can scroll. */}
-      {/* eslint-disable jsx-a11y/no-noninteractive-tabindex */}
+      {isLarge || loadError ? (
+        <p className="border-b border-line bg-warning-soft/40 px-3 py-1.5 text-[11px] leading-4 text-ink-2">
+          {isLarge
+            ? "内容较大，已切换为纯文本显示；复制和换行仍可用。"
+            : "源码视图加载失败，已显示纯文本；复制仍可用。"}
+        </p>
+      ) : null}
+
       <div
         role="region"
         aria-label={ariaLabel}
-        tabIndex={0}
-        className="max-h-[42vh] min-h-32 overflow-auto bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40"
+        aria-busy={!ready && !isLarge && !loadError}
+        className="relative min-h-32 overflow-hidden bg-surface focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent/40"
       >
-        <div className={cn("py-2", wrap ? "w-full" : "min-w-max")}>
-          {lines.map((_line, index) => (
-            <div key={index} className="grid" style={lineStyle}>
-              <span
-                className="sticky left-0 z-10 select-none border-r border-line bg-surface-muted px-2 text-right font-mono text-[11px] leading-5 text-ink-3 tabular"
-                aria-hidden="true"
-              >
-                {index + 1}
-              </span>
-              <code
-                className={cn(
-                  "block px-3 font-mono text-[12px] leading-5 text-ink-2",
-                  wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre",
-                )}
-                style={{ tabSize: 2 }}
-                dangerouslySetInnerHTML={{ __html: highlighted[index] || "&nbsp;" }}
-              />
-            </div>
-          ))}
-        </div>
+        {!isLarge ? <div ref={hostRef} /> : null}
+        {showFallback ? (
+          <PlainCode lines={lines} wrap={wrap} ariaLabel={ariaLabel} large={isLarge} />
+        ) : null}
       </div>
-      {/* eslint-enable jsx-a11y/no-noninteractive-tabindex */}
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-muted px-3 py-1.5 text-[10.5px] text-ink-3">
-        <span>{badge} · 只读</span>
+        <span>{statusLabel}</span>
         <span className="tabular">
           {meta ? `${meta} · ` : ""}
           {lines.length} 行

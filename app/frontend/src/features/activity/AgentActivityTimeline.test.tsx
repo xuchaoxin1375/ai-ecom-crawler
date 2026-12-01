@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { describe, expect, it } from "vitest";
 import type { BuildMessages, BuildStatus } from "../../lib/api";
@@ -128,6 +128,25 @@ describe("AgentActivityTimeline", () => {
     fireEvent.click(screen.getByRole("button", { name: /抓取/ }));
     expect(screen.getAllByText("入参").length).toBeGreaterThan(0);
     expect(screen.getByText("HTTP 200")).toBeInTheDocument();
+  });
+
+  it("opens tool input in the shared source viewer", async () => {
+    renderTimeline();
+
+    fireEvent.click(screen.getByRole("button", { name: /工具活动/ }));
+    fireEvent.click(screen.getByRole("button", { name: /抓取/ }));
+    fireEvent.click(screen.getByRole("button", { name: "查看 webfetch 入参源码" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "工具源码" });
+    expect(within(dialog).getByRole("region", { name: "工具源码" })).toHaveTextContent(
+      '"url": "https://site.fr/"',
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭工具源码" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "工具源码" }),
+      ).not.toBeInTheDocument(),
+    );
   });
 
   it("shows a failed tool with an error affordance", () => {

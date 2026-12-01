@@ -24,6 +24,7 @@ import {
 } from "../../lib/format";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
+import { CodeViewer } from "../../components/ui/CodeViewer";
 import { cn } from "../../lib/cn";
 import { imageProxyUrl } from "../../lib/media";
 import { usePreviewDisplaySettings } from "../../lib/previewSettings";
@@ -163,12 +164,19 @@ export function ProductPreviewDialog({
   const activeItem =
     foundIndex >= 0 ? gallery[foundIndex] : (pinnedItem ?? gallery[0] ?? item);
   const [tab, setTab] = useState<"image" | "description" | "attributes">(initialTab);
+  const [descriptionView, setDescriptionView] = useState<"rendered" | "source">(
+    "rendered",
+  );
   const [zoom, setZoom] = useState(1);
   const [message, setMessage] = useState("");
 
   const product = activeItem ? productPreview(activeItem) : {};
   const image = activeItem ? previewImage(activeItem) : "";
   const attributes = activeItem ? previewAttributes(activeItem) : "";
+  const descriptionHtml = String(product.description_html || "");
+  const descriptionSource = String(
+    product.description_html || product.description_text || "",
+  );
   const description = String(
     product.description_text || product.description_html || "",
   );
@@ -260,6 +268,7 @@ export function ProductPreviewDialog({
     if (!nextItem) return;
     setSelectedId(nextItem.item_id);
     setPinnedItem(nextItem);
+    setDescriptionView("rendered");
     setZoom(1);
     setMessage("");
     if (tab === "image" && !previewImage(nextItem)) {
@@ -423,6 +432,45 @@ export function ProductPreviewDialog({
               </div>
             ) : activeTab === "description" && hasDescription ? (
               <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    className="inline-flex rounded-control border border-line bg-surface-muted p-0.5"
+                    role="group"
+                    aria-label="描述显示方式"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={descriptionView === "rendered"}
+                      className={cn(
+                        "rounded-[3px] px-2.5 py-1 text-[11px] font-medium max-sm:h-10 max-sm:px-3",
+                        descriptionView === "rendered"
+                          ? "bg-surface text-ink shadow-raised"
+                          : "text-ink-3 hover:text-ink",
+                      )}
+                      onClick={() => setDescriptionView("rendered")}
+                    >
+                      阅读
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={descriptionView === "source"}
+                      className={cn(
+                        "rounded-[3px] px-2.5 py-1 text-[11px] font-medium max-sm:h-10 max-sm:px-3",
+                        descriptionView === "source"
+                          ? "bg-surface text-ink shadow-raised"
+                          : "text-ink-3 hover:text-ink",
+                      )}
+                      onClick={() => setDescriptionView("source")}
+                    >
+                      源码
+                    </button>
+                  </div>
+                  {descriptionView === "source" ? (
+                    <span className="text-[11px] text-ink-3">
+                      {descriptionHtml ? "HTML 源码" : "文本源码"}
+                    </span>
+                  ) : null}
+                </div>
                 {attributes || product.description_status ? (
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-3">
                     {attributes ? (
@@ -446,26 +494,41 @@ export function ProductPreviewDialog({
                     ) : null}
                   </div>
                 ) : null}
-                <pre className="max-h-[56vh] overflow-auto whitespace-pre-wrap rounded-panel border border-line bg-surface-muted p-4 font-sans text-sm leading-6 text-ink-2">
-                  {plainDescription}
-                </pre>
+                {descriptionView === "source" ? (
+                  <CodeViewer
+                    code={descriptionSource}
+                    language={descriptionHtml ? "html" : "text"}
+                    fileName={descriptionHtml ? "description.html" : "description.txt"}
+                    meta={descriptionHtml ? "HTML 源码" : "文本源码"}
+                    ariaLabel="商品描述源码"
+                    maxHeight="56vh"
+                  />
+                ) : (
+                  <pre className="max-h-[56vh] overflow-auto whitespace-pre-wrap rounded-panel border border-line bg-surface-muted p-4 font-sans text-sm leading-6 text-ink-2">
+                    {plainDescription}
+                  </pre>
+                )}
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    size="sm"
-                    onClick={() => void copy(plainDescription, "描述文本")}
-                  >
-                    <Copy size={13} aria-hidden="true" />
-                    复制文本
-                  </Button>
-                  {product.description_html ? (
-                    <Button
-                      size="sm"
-                      onClick={() =>
-                        void copy(String(product.description_html), "描述 HTML")
-                      }
-                    >
-                      复制 HTML
-                    </Button>
+                  {descriptionView === "rendered" ? (
+                    <>
+                      <Button
+                        size="sm"
+                        onClick={() => void copy(plainDescription, "描述文本")}
+                      >
+                        <Copy size={13} aria-hidden="true" />
+                        复制文本
+                      </Button>
+                      {product.description_html ? (
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            void copy(String(product.description_html), "描述 HTML")
+                          }
+                        >
+                          复制 HTML
+                        </Button>
+                      ) : null}
+                    </>
                   ) : null}
                   {activeItem ? (
                     <Button asChild size="sm">

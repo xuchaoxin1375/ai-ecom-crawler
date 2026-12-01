@@ -1266,6 +1266,20 @@ it("shows live product data and runtime log lines", async () => {
   expect(
     within(logPanel).getByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/),
   ).toBeInTheDocument();
+
+  const eventRow = within(logPanel)
+    .getAllByRole("button")
+    .find((button) => button.textContent?.includes("task_started"));
+  expect(eventRow).toBeTruthy();
+  fireEvent.click(eventRow!);
+  const eventDialog = await screen.findByRole("dialog", { name: "事件详情" });
+  expect(
+    within(eventDialog).getByRole("region", { name: "事件原始 JSON" }),
+  ).toHaveTextContent('"event": "task_started"');
+  fireEvent.click(within(eventDialog).getByRole("button", { name: "关闭事件详情" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "事件详情" })).not.toBeInTheDocument(),
+  );
 });
 
 it("runs header bulk actions and exports the selected run", async () => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { TaskItem } from "../../lib/api";
 import { PreviewSettingsContext } from "../../lib/previewSettings";
@@ -94,6 +94,40 @@ describe("ProductPreviewDialog", () => {
 
     expect(screen.getByText("这是完整描述内容。")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "下一张商品" })).toBeNull();
+  });
+
+  it("switches the description between rendered text and source", async () => {
+    const item = product(
+      "p-html",
+      "HTML 商品",
+      "https://example.test/html.jpg",
+      "这是纯文本",
+    );
+    const preview = item.result.product_preview as Record<string, unknown>;
+    preview.description_html = "<p>HTML <strong>源码</strong></p>";
+
+    render(
+      <ProductPreviewDialog
+        open
+        item={item}
+        items={[item]}
+        onOpenChange={() => undefined}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "完整描述" }));
+    fireEvent.click(screen.getByRole("button", { name: "源码" }));
+    const source = screen.getByRole("region", { name: "商品描述源码" });
+    expect(source).toHaveTextContent("<p>HTML <strong>源码</strong></p>");
+    await waitFor(() => {
+      expect(source.querySelector(".cm-editor")).toBeInTheDocument();
+    });
+    expect(source.querySelectorAll(".cm-content span[class]").length).toBeGreaterThan(
+      0,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "阅读" }));
+    expect(screen.getByText("这是纯文本")).toBeInTheDocument();
   });
 
   it("shows attributes as a structured tab with the JSON viewer", () => {

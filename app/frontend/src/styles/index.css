@@ -209,28 +209,20 @@
   }
 }
 
-/* Prism token classes are scoped to the attribute JSON viewer. */
-.attribute-json-code .token.property {
-  color: var(--color-accent);
+.code-viewer {
+  --code-key: #116329;
+  --code-string: #0a3069;
+  --code-number: #0550ae;
+  --code-atom: #cf222e;
+  --code-comment: #6e7781;
+  --code-punctuation: #57606a;
 }
 
-.attribute-json-code .token.string {
-  color: var(--color-warning);
-}
-
-.attribute-json-code .token.number {
-  color: var(--color-info);
-}
-
-.attribute-json-code .token.boolean,
-.attribute-json-code .token.null {
-  color: var(--color-danger);
-}
-
-.attribute-json-code .token.punctuation {
-  color: var(--color-ink-3);
-}
-
-.attribute-json-code .token.operator {
-  color: var(--color-ink-3);
+.code-viewer[data-code-theme="contrast"] {
+  --code-key: #0b5d2e;
+  --code-string: #003a8c;
+  --code-number: #003d9b;
+  --code-atom: #a4001c;
+  --code-comment: #3f4954;
+  --code-punctuation: #24292f;
 }

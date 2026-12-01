@@ -1,9 +1,15 @@
+import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown } from "lucide-react";
+import { ArrowDown, X } from "lucide-react";
 import type { BuildMessages, BuildStatus } from "../../lib/api";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { AgentActivityRows } from "./AgentActivityRows";
+import { CodeViewer } from "../../components/ui/CodeViewer";
+import {
+  AgentActivityRows,
+  AgentSourceContext,
+  type AgentSourceRequest,
+} from "./AgentActivityRows";
 import { formatTime } from "../../lib/format";
 
 export interface AgentActivityTimelineProps {
@@ -29,6 +35,7 @@ export function AgentActivityTimeline({
 }: AgentActivityTimelineProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [follow, setFollow] = useState(autoFollow);
+  const [source, setSource] = useState<AgentSourceRequest | null>(null);
   const queued = build?.state === "QUEUED";
   const finished = ended || build?.state === "FINISHED" || build?.state === "CANCELLED";
   const reasoningEnabled = Boolean(build?.reasoning_capture_enabled);
@@ -122,18 +129,20 @@ export function AgentActivityTimeline({
         onScroll={handleScroll}
       >
         <div className="mx-auto w-full max-w-[900px]">
-          <AgentActivityRows
-            build={build}
-            messages={messages}
-            live={live && !finished}
-            emptyNote={
-              queued
-                ? "排队中的构建尚未创建会话；开始后会在这里显示模型输出和工具调用。"
-                : live
-                  ? "等待模型输出…"
-                  : "这次构建没有可见输出；可下载 trace 查看工具调用和错误。"
-            }
-          />
+          <AgentSourceContext.Provider value={(request) => setSource(request)}>
+            <AgentActivityRows
+              build={build}
+              messages={messages}
+              live={live && !finished}
+              emptyNote={
+                queued
+                  ? "排队中的构建尚未创建会话；开始后会在这里显示模型输出和工具调用。"
+                  : live
+                    ? "等待模型输出…"
+                    : "这次构建没有可见输出；可下载 trace 查看工具调用和错误。"
+              }
+            />
+          </AgentSourceContext.Provider>
         </div>
       </div>
 
@@ -160,6 +169,47 @@ export function AgentActivityTimeline({
           </span>
         ) : null}
       </p>
+
+      <Dialog.Root
+        open={Boolean(source)}
+        onOpenChange={(open) => {
+          if (!open) setSource(null);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="animate-overlay-in fixed inset-0 z-50 bg-ink/55" />
+          <Dialog.Content className="animate-dialog-in fixed left-1/2 top-1/2 z-50 flex max-h-[92vh] w-[min(900px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-overlay border border-line bg-surface shadow-overlay">
+            <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
+              <div>
+                <Dialog.Title className="text-sm font-semibold text-ink">
+                  工具源码
+                </Dialog.Title>
+                <Dialog.Description className="mt-0.5 text-[11px] text-ink-3">
+                  {source?.title ?? ""} · 只读
+                </Dialog.Description>
+              </div>
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-surface-muted hover:text-ink"
+                  aria-label="关闭工具源码"
+                >
+                  <X size={15} aria-hidden="true" />
+                </button>
+              </Dialog.Close>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto bg-surface-muted/50 p-3">
+              <CodeViewer
+                code={source?.code ?? ""}
+                language={source?.language ?? "text"}
+                fileName={source?.language === "json" ? "tool.json" : "tool.txt"}
+                ariaLabel="工具源码"
+                maxHeight="60vh"
+              />
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </section>
   );
 }
