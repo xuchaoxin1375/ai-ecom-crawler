@@ -315,6 +315,66 @@ it("cleans up an unreferenced rejected version", async () => {
   expect(JSON.parse(String(post?.[1]?.body)).disposition).toBe("purge");
 });
 
+it("moves an unreferenced rejected version to trash in one click", async () => {
+  const onChanged = vi.fn();
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if (path === `/api/sites/${SITE_KEY}/rule`) {
+      return Response.json(siteRule());
+    }
+    if (path === `/api/rules/${RULE_ID}/versions/2026.11.24-2`) {
+      return Response.json(version("2026.11.24-2", "rejected"));
+    }
+    if (path === `/api/rules/${RULE_ID}/versions/2026.11.24-2/cleanup-preview`) {
+      return Response.json(cleanupPreview());
+    }
+    if (
+      path === `/api/rules/${RULE_ID}/versions/2026.11.24-2/cleanup` &&
+      init?.method === "POST"
+    ) {
+      return Response.json({
+        ...cleanupResult(),
+        purged: false,
+        moved_to_trash: true,
+        disposition: "trash",
+        trash_id: "tr-1",
+      });
+    }
+    throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  renderPage(
+    "*",
+    "/",
+    <RuleCandidateCard
+      siteKey={SITE_KEY}
+      ruleId={RULE_ID}
+      ruleVersion="2026.11.24-2"
+      onChanged={onChanged}
+    />,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "清理版本…" }));
+  await screen.findByText(/已结束构建保留版本号和哈希/);
+  expect(
+    screen.queryByRole("checkbox", { name: /我已知晓这个规则版本会移入回收站/ }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "移入回收站" }));
+
+  await screen.findByText("规则版本已移入回收站；构建记录保留版本号和哈希。");
+  await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  const post = fetchMock.mock.calls.find(
+    ([url, init]) =>
+      String(url) === `/api/rules/${RULE_ID}/versions/2026.11.24-2/cleanup` &&
+      init?.method === "POST",
+  );
+  expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+    disposition: "trash",
+    accept_trash: true,
+  });
+});
+
 it("blocks cleanup when the version is still referenced", async () => {
   const fetchMock = vi.fn(async (url: string) => {
     const path = url.split("?")[0];

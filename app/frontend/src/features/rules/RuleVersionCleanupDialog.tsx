@@ -10,7 +10,6 @@ import {
 } from "../../lib/api";
 import { formatBytes, formatNumber } from "../../lib/format";
 import { Button } from "../../components/ui/Button";
-import { Checkbox } from "../../components/ui/Input";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 
 interface RuleVersionCleanupDialogProps {
@@ -55,7 +54,6 @@ export function RuleVersionCleanupDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [disposition, setDisposition] = useState<"trash" | "purge">("trash");
-  const [accepted, setAccepted] = useState(false);
   const previewQuery = useQuery<RuleVersionCleanupPreview>({
     queryKey: ["rule-cleanup-preview", ruleId, ruleVersion],
     queryFn: ({ signal }) => getRuleVersionCleanup(ruleId, ruleVersion, signal),
@@ -67,13 +65,11 @@ export function RuleVersionCleanupDialog({
     Boolean(preview) &&
     (disposition === "trash"
       ? Boolean(preview?.can_trash ?? preview?.can_purge)
-      : Boolean(preview?.can_purge)) &&
-    (disposition === "purge" || accepted);
+      : Boolean(preview?.can_purge));
 
   function handleOpenChange(next: boolean) {
     if (!next) {
       setDisposition("trash");
-      setAccepted(false);
       setError("");
     }
     onOpenChange(next);
@@ -91,7 +87,7 @@ export function RuleVersionCleanupDialog({
             ? "从规则版本列表移入回收站"
             : "从规则版本列表彻底删除",
         disposition,
-        accept_trash: disposition === "trash" ? accepted : undefined,
+        accept_trash: disposition === "trash" ? true : undefined,
       });
       onCompleted(result);
       onOpenChange(false);
@@ -228,10 +224,7 @@ export function RuleVersionCleanupDialog({
                         aria-label="移入回收站"
                         checked={disposition === "trash"}
                         disabled={busy || !preview.can_trash}
-                        onChange={() => {
-                          setDisposition("trash");
-                          setAccepted(false);
-                        }}
+                        onChange={() => setDisposition("trash")}
                       />
                       <span>
                         <span className="font-medium text-ink">移入回收站</span>
@@ -249,10 +242,7 @@ export function RuleVersionCleanupDialog({
                         aria-label="彻底删除"
                         checked={disposition === "purge"}
                         disabled={busy || !preview.can_purge}
-                        onChange={() => {
-                          setDisposition("purge");
-                          setAccepted(false);
-                        }}
+                        onChange={() => setDisposition("purge")}
                       />
                       <span>
                         <span className="font-medium text-ink">彻底删除</span>
@@ -262,22 +252,6 @@ export function RuleVersionCleanupDialog({
                       </span>
                     </label>
                   </div>
-                  {disposition === "trash" ? (
-                    <label
-                      htmlFor="rule-cleanup-accept-trash"
-                      className="mt-2 flex items-start gap-2 text-xs text-ink-2"
-                    >
-                      <Checkbox
-                        id="rule-cleanup-accept-trash"
-                        className="mt-0.5"
-                        aria-label="我已知晓这个规则版本会移入回收站"
-                        checked={accepted}
-                        disabled={busy}
-                        onChange={(event) => setAccepted(event.target.checked)}
-                      />
-                      <span>我已知晓这个规则版本会移入回收站</span>
-                    </label>
-                  ) : null}
                 </div>
                 {error ? (
                   <ErrorNotice title="清理失败" message={error} compact />

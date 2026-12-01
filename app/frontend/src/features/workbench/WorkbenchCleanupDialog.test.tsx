@@ -412,7 +412,7 @@ it("cleans process data by default", async () => {
   });
 });
 
-it("requires feedback, batch and unrecoverable confirmation before deleting a run", async () => {
+it("deletes a run in one confirmation and includes impact flags", async () => {
   const onCompleted = vi.fn();
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];
@@ -487,21 +487,13 @@ it("requires feedback, batch and unrecoverable confirmation before deleting a ru
 
   fireEvent.click(await screen.findByRole("radio", { name: /删除运行记录/ }));
   fireEvent.click(screen.getByRole("radio", { name: "彻底删除" }));
-  const confirm = screen.getByRole("button", { name: "彻底删除" });
-  expect(confirm).toBeDisabled();
-  fireEvent.click(screen.getByRole("checkbox", { name: "我已知晓不可恢复" }));
-  fireEvent.click(screen.getByRole("checkbox", { name: /同时删除 1 条验收反馈/ }));
-  fireEvent.click(screen.getByRole("checkbox", { name: "同时解除分组关联" }));
-  expect(confirm).toBeEnabled();
-  fireEvent.click(confirm);
-
+  expect(screen.getByText("彻底删除后不能恢复。")).toBeVisible();
+  expect(screen.getByText(/同时删除 1 条验收反馈/)).toBeVisible();
+  expect(screen.getByText(/会解除分组关联/)).toBeVisible();
   expect(
-    await screen.findByRole("heading", { name: "再确认一次：删除运行记录？" }),
-  ).toBeVisible();
-  expect(
-    screen.getByText("确认后立即删除，不能还原，也不会进入回收站。"),
-  ).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "确认彻底删除" }));
+    screen.queryByRole("checkbox", { name: /我已知晓|同时解除/ }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "彻底删除" }));
 
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
@@ -522,7 +514,7 @@ it("requires feedback, batch and unrecoverable confirmation before deleting a ru
   });
 });
 
-it("requires the task name before deleting a task", async () => {
+it("deletes a task in one confirmation without typing the name", async () => {
   const onCompleted = vi.fn();
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];
@@ -556,19 +548,9 @@ it("requires the task name before deleting a task", async () => {
   fireEvent.click(await screen.findByRole("radio", { name: /删除任务及全部数据/ }));
   fireEvent.click(screen.getByRole("radio", { name: "彻底删除" }));
   const confirm = screen.getByRole("button", { name: "彻底删除" });
-  expect(confirm).toBeDisabled();
-  fireEvent.click(screen.getByRole("checkbox", { name: "我已知晓不可恢复" }));
-  const nameInput = screen.getByLabelText(/输入任务名称/);
-  fireEvent.change(nameInput, { target: { value: "wrong" } });
-  expect(confirm).toBeDisabled();
-  fireEvent.change(nameInput, { target: { value: "fixture.example" } });
   expect(confirm).toBeEnabled();
+  expect(screen.queryByLabelText(/输入任务名称/)).not.toBeInTheDocument();
   fireEvent.click(confirm);
-
-  expect(
-    await screen.findByRole("heading", { name: "再确认一次：删除任务及全部数据？" }),
-  ).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "确认彻底删除" }));
 
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
@@ -619,19 +601,8 @@ it("moves a run to trash by default", async () => {
   );
 
   fireEvent.click(await screen.findByRole("radio", { name: /删除运行记录/ }));
-  const confirm = screen.getByRole("button", { name: "移入回收站" });
-  expect(confirm).toBeDisabled();
-  fireEvent.click(
-    screen.getByRole("checkbox", { name: "我已知晓这些记录会移入回收站" }),
-  );
-  expect(confirm).toBeEnabled();
-  fireEvent.click(confirm);
-
-  expect(
-    await screen.findByRole("heading", { name: "再确认一次：删除运行记录？" }),
-  ).toBeVisible();
-  expect(screen.getByText("移入回收站后可在「回收站」还原，保留 7 天。")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "确认移入回收站" }));
+  expect(screen.getByText("删除记录会移入回收站，可在「回收站」还原。")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "移入回收站" }));
 
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
@@ -732,15 +703,7 @@ it("moves selected runs to trash in one batch", async () => {
   );
 
   fireEvent.click(await screen.findByRole("radio", { name: /删除运行记录/ }));
-  fireEvent.click(
-    screen.getByRole("checkbox", { name: "我已知晓这些记录会移入回收站" }),
-  );
   fireEvent.click(screen.getByRole("button", { name: "移入回收站" }));
-
-  expect(
-    await screen.findByRole("heading", { name: "再确认一次：删除运行记录？" }),
-  ).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "确认移入回收站" }));
 
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
@@ -760,7 +723,7 @@ it("moves selected runs to trash in one batch", async () => {
   });
 });
 
-it("requires the batch phrase before permanently deleting selected tasks", async () => {
+it("permanently deletes selected tasks after one click", async () => {
   const onCompleted = vi.fn();
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];
@@ -853,17 +816,11 @@ it("requires the batch phrase before permanently deleting selected tasks", async
   fireEvent.click(await screen.findByRole("radio", { name: /删除任务及全部数据/ }));
   fireEvent.click(screen.getByRole("radio", { name: "彻底删除" }));
   const confirm = screen.getByRole("button", { name: "彻底删除" });
-  expect(confirm).toBeDisabled();
-  fireEvent.change(screen.getByLabelText("输入「彻底删除」以确认批量删除"), {
-    target: { value: "彻底删除" },
-  });
   expect(confirm).toBeEnabled();
-  fireEvent.click(confirm);
-
   expect(
-    await screen.findByRole("heading", { name: "再确认一次：删除任务及全部数据？" }),
-  ).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "确认彻底删除" }));
+    screen.queryByLabelText("输入「彻底删除」以确认批量删除"),
+  ).not.toBeInTheDocument();
+  fireEvent.click(confirm);
 
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
@@ -938,7 +895,7 @@ it("excludes blocked batch targets", async () => {
   expect(onExcludeBlocked).toHaveBeenCalledWith(["n-2"]);
 });
 
-it("deletes a directory subtree after confirming the directory name", async () => {
+it("deletes a directory subtree after one click", async () => {
   const onCompleted = vi.fn();
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];
@@ -976,17 +933,9 @@ it("deletes a directory subtree after confirming the directory name", async () =
   fireEvent.click(screen.getByRole("radio", { name: /删除任务及全部数据/ }));
   fireEvent.click(screen.getByRole("radio", { name: "彻底删除" }));
   const confirm = screen.getByRole("button", { name: "彻底删除" });
-  expect(confirm).toBeDisabled();
-  fireEvent.click(screen.getByRole("checkbox", { name: "我已知晓不可恢复" }));
-  const nameInput = screen.getByLabelText(/输入目录名称/);
-  fireEvent.change(nameInput, { target: { value: "法国" } });
   expect(confirm).toBeEnabled();
+  expect(screen.queryByLabelText(/输入目录名称/)).not.toBeInTheDocument();
   fireEvent.click(confirm);
-
-  expect(
-    await screen.findByRole("heading", { name: "再确认一次：删除任务及全部数据？" }),
-  ).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "确认彻底删除" }));
 
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(

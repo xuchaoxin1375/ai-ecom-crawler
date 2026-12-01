@@ -21,7 +21,6 @@ import {
 } from "../../lib/api";
 import { formatBytes, formatNumber, taskStatusLabel } from "../../lib/format";
 import { Button } from "../../components/ui/Button";
-import { Checkbox, Input } from "../../components/ui/Input";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { cn } from "../../lib/cn";
 
@@ -72,18 +71,15 @@ const CATEGORY_LABELS: Record<string, string> = {
   other: "其他文件",
 };
 
-const REQUIREMENT_LABELS: Record<string, string> = {
-  accept_no_continue: "我知晓清理后不能续采",
-  accept_delivery_impact: "我接受分组导出缺少该站点结果",
-  accept_feedback_impact: "我接受验收反馈中的样本可能无法预览",
-  detach_batch: "同时解除分组关联",
-  purge_feedback: "同时删除关联验收反馈",
-  accept_unrecoverable: "我已知晓不可恢复",
-  accept_trash: "我已知晓这些记录会移入回收站",
-  accept_summary_loss: "我已知晓删除运行摘要后，计数和停止原因只能从运行记录核对",
-  accept_rule_loss: "我已知晓规则文件删除后不能恢复，相关运行可能无法按原规则复跑",
-  accept_build_loss:
-    "我已知晓构建工作区删除后，截图、session 和 validation.db 不能恢复",
+const REQUIREMENT_NOTES: Record<string, string> = {
+  accept_no_continue: "清理后不能续采。",
+  accept_delivery_impact: "分组导出会缺少该站点结果。",
+  accept_feedback_impact: "验收反馈中的样本可能无法预览。",
+  accept_unrecoverable: "彻底删除后不能恢复。",
+  accept_trash: "删除记录会移入回收站，可在「回收站」还原。",
+  accept_summary_loss: "删除运行摘要后，计数和停止原因只能从运行记录核对。",
+  accept_rule_loss: "规则文件删除后不能恢复，相关运行可能无法按原规则复跑。",
+  accept_build_loss: "构建工作区删除后，截图、session 和 validation.db 不能恢复。",
 };
 
 const SPACE_LABELS: Record<string, string> = {
@@ -174,10 +170,6 @@ export function WorkbenchCleanupDialog({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [customOpen, setCustomOpen] = useState(false);
   const [disposition, setDisposition] = useState<CleanupDisposition>("trash");
-  const [confirmed, setConfirmed] = useState<Record<string, boolean>>({});
-  const [confirmName, setConfirmName] = useState("");
-  const [confirmPhrase, setConfirmPhrase] = useState("");
-  const [riskConfirmOpen, setRiskConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [requestId, setRequestId] = useState(() =>
@@ -191,10 +183,6 @@ export function WorkbenchCleanupDialog({
     setSelected(new Set());
     setCustomOpen(false);
     setDisposition("trash");
-    setConfirmed({});
-    setConfirmName("");
-    setConfirmPhrase("");
-    setRiskConfirmOpen(false);
     setError("");
     setRequestId(makeRequestId(target));
   }, [open, key, target]);
@@ -309,21 +297,38 @@ export function WorkbenchCleanupDialog({
     return [...values];
   })();
 
+  const impactNotes = (() => {
+    const notes = new Set<string>();
+    if (requirements.includes("detach_batch") && preview && batchLinkText(preview)) {
+      notes.add(`会解除分组关联：${batchLinkText(preview)}`);
+    }
+    if (requirements.includes("purge_feedback")) {
+      notes.add(
+        `会同时删除 ${formatNumber(preview?.feedback_count ?? 0)} 条验收反馈，删除后不能恢复。`,
+      );
+    }
+    for (const requirement of requirements) {
+      const note = REQUIREMENT_NOTES[requirement];
+      if (note) notes.add(note);
+    }
+    if (
+      (requirements.includes("confirm_name") ||
+        requirements.includes("confirm_phrase")) &&
+      !requirements.includes("accept_unrecoverable") &&
+      !requirements.includes("accept_trash")
+    ) {
+      notes.add(
+        disposition === "trash"
+          ? "记录会移入回收站，可在「回收站」还原。"
+          : "彻底删除后不能恢复，也不会进入回收站。",
+      );
+    }
+    return [...notes];
+  })();
+
   const confirmTarget =
     taskPreview?.name ??
     (target?.kind === "run" ? target.taskId : (target?.name ?? ""));
-  const requiresConfirmName = requirements.includes("confirm_name");
-  const confirmNameMatches =
-    !requiresConfirmName ||
-    (confirmName.trim() !== "" && confirmName.trim() === String(confirmTarget).trim());
-  const requiresConfirmPhrase = requirements.includes("confirm_phrase");
-  const confirmPhraseMatches =
-    !requiresConfirmPhrase || confirmPhrase.trim() === "彻底删除";
-  const requirementsMet = requirements.every((requirement) => {
-    if (requirement === "confirm_name") return confirmNameMatches;
-    if (requirement === "confirm_phrase") return confirmPhraseMatches;
-    return Boolean(confirmed[requirement]);
-  });
   const hasSelection = activeLevel
     ? Boolean(selectedLevel || recordComponent)
     : activeComponents.length > 0;
@@ -333,8 +338,7 @@ export function WorkbenchCleanupDialog({
       activeLevel ? (selectedLevel?.available ?? recordComponent?.available) : true,
     ) &&
     !busy &&
-    primaryBlockers.length === 0 &&
-    requirementsMet;
+    primaryBlockers.length === 0;
   const categoryLabels = Object.entries(preview?.bytes_by_category ?? {}).filter(
     ([category, value]) => category in CATEGORY_LABELS && Number(value) > 0,
   );
@@ -350,17 +354,10 @@ export function WorkbenchCleanupDialog({
             .map((node) => node.node_id)
         : [];
 
-  function resetConfirmations() {
-    setConfirmed({});
-    setConfirmName("");
-    setConfirmPhrase("");
-  }
-
   function chooseMode(next: CleanupMode) {
     setMode(next);
     setCustomOpen(next === "custom");
     setDisposition("trash");
-    resetConfirmations();
     if (next === "custom" && selected.size === 0) {
       setSelected(
         new Set(
@@ -379,7 +376,6 @@ export function WorkbenchCleanupDialog({
       else next.add(id);
       return next;
     });
-    resetConfirmations();
   }
 
   function toggleGroup(ids: string[]) {
@@ -395,7 +391,6 @@ export function WorkbenchCleanupDialog({
       }
       return next;
     });
-    resetConfirmations();
   }
 
   const selectedSize = activeLevel
@@ -405,15 +400,6 @@ export function WorkbenchCleanupDialog({
         : (selectedLevel.frees_bytes ?? 0)
       : (recordComponent?.bytes ?? 0)
     : selectedComponents.reduce((total, item) => total + item.bytes, 0);
-  const selectedFiles = activeLevel
-    ? disposition === "trash"
-      ? (selectedLevel?.process_files ??
-        selectedLevel?.frees_files ??
-        recordComponent?.files ??
-        0)
-      : (selectedLevel?.frees_files ?? recordComponent?.files ?? 0)
-    : selectedComponents.reduce((total, item) => total + item.files, 0);
-
   const ctaLabel = (() => {
     if (mode === "process") return "清理过程数据";
     if (mode === "space") return "清理过程和采集结果";
@@ -428,58 +414,8 @@ export function WorkbenchCleanupDialog({
     return disposition === "trash" ? "移入回收站" : "彻底删除";
   })();
 
-  const requiresRiskConfirmation =
-    mode === "delete-run" ||
-    mode === "delete-task" ||
-    (mode === "remove-task" && disposition === "purge") ||
-    (mode === "custom" &&
-      ["run_record", "task_config", "rule_files"].some((id) => selected.has(id)));
-  const riskTrash =
-    (mode === "delete-run" || mode === "delete-task" || mode === "remove-task") &&
-    disposition === "trash";
-  const riskTargetName =
-    taskPreview?.name ??
-    (target?.kind === "run" ? target.taskId : (target?.name ?? ""));
-  const riskTargetLabel =
-    target?.kind === "runs"
-      ? `${formatNumber(target.taskIds.length)} 个运行`
-      : target?.kind === "tasks"
-        ? `${formatNumber(target.nodeIds.length)} 个任务`
-        : riskTargetName;
-  const riskTitle =
-    mode === "delete-run"
-      ? "再确认一次：删除运行记录？"
-      : mode === "delete-task"
-        ? "再确认一次：删除任务及全部数据？"
-        : mode === "remove-task"
-          ? "再确认一次：彻底删除任务配置？"
-          : "再确认一次：删除所选记录？";
-  const riskDescription = riskTrash
-    ? "记录会移入回收站，7 天内可以在「回收站」还原；过程数据仍会立即释放。"
-    : "这是不可逆操作，确认后会立即删除，不能还原，也不会进入回收站。";
-  const riskImpact =
-    mode === "delete-run"
-      ? "将删除这次运行的全部数据、结果文件和关联引用；分组交付指针会解除。"
-      : mode === "delete-task"
-        ? "将删除任务配置、节点、全部运行、结果和过程数据；共享规则、站点指针和分组本身保留。"
-        : mode === "remove-task"
-          ? "将删除任务配置和节点；运行记录和结果保留。"
-          : "将删除所选组件；未选中的项目保留。";
-  const riskConfirmLabel =
-    mode === "custom" ? "确认删除" : riskTrash ? "确认移入回收站" : "确认彻底删除";
-
-  function confirm() {
-    if (!target || !preview) return;
-    if (requiresRiskConfirmation) {
-      setRiskConfirmOpen(true);
-      return;
-    }
-    void performCleanup();
-  }
-
   async function performCleanup() {
     if (!target || !preview || busy) return;
-    setRiskConfirmOpen(false);
     setBusy(true);
     setError("");
     const body: WorkbenchCleanupActionRequest = {
@@ -491,13 +427,19 @@ export function WorkbenchCleanupDialog({
         : {}),
     };
     for (const requirement of requirements) {
-      if (requirement === "confirm_name") body.confirm_name = confirmName.trim();
-      else if (requirement === "confirm_phrase")
-        body.confirm_phrase = confirmPhrase.trim();
-      else if (requirement === "purge_feedback") body.purge_feedback = true;
-      else if (requirement === "detach_batch") body.detach_batch = true;
-      else if (requirement === "accept_trash") body.accept_trash = true;
-      else (body as unknown as Record<string, unknown>)[requirement] = true;
+      if (requirement === "confirm_name") {
+        body.confirm_name = String(confirmTarget).trim();
+      } else if (requirement === "confirm_phrase") {
+        body.confirm_phrase = "彻底删除";
+      } else if (requirement === "purge_feedback") {
+        body.purge_feedback = true;
+      } else if (requirement === "detach_batch") {
+        body.detach_batch = true;
+      } else if (requirement === "accept_trash") {
+        body.accept_trash = true;
+      } else {
+        (body as unknown as Record<string, unknown>)[requirement] = true;
+      }
     }
     try {
       const result =
@@ -657,7 +599,7 @@ export function WorkbenchCleanupDialog({
     <Dialog.Root
       open={open}
       onOpenChange={(next) => {
-        if (riskConfirmOpen || busy) return;
+        if (busy) return;
         onOpenChange(next);
       }}
     >
@@ -831,10 +773,7 @@ export function WorkbenchCleanupDialog({
                             className="mt-0.5 h-3.5 w-3.5 accent-accent"
                             checked={disposition === "trash"}
                             disabled={busy}
-                            onChange={() => {
-                              setDisposition("trash");
-                              resetConfirmations();
-                            }}
+                            onChange={() => setDisposition("trash")}
                           />
                           <span>
                             <span className="font-medium text-ink">移入回收站</span>
@@ -853,10 +792,7 @@ export function WorkbenchCleanupDialog({
                             className="mt-0.5 h-3.5 w-3.5 accent-accent"
                             checked={disposition === "purge"}
                             disabled={busy}
-                            onChange={() => {
-                              setDisposition("purge");
-                              resetConfirmations();
-                            }}
+                            onChange={() => setDisposition("purge")}
                           />
                           <span>
                             <span className="font-medium text-ink">彻底删除</span>
@@ -1031,84 +967,12 @@ export function WorkbenchCleanupDialog({
                   </div>
                 ) : null}
 
-                {requirements.length ? (
-                  <div className="space-y-2 rounded-control border border-warning/30 bg-warning-soft px-3 py-3 text-xs leading-5 text-warning">
-                    <p className="font-medium">执行前确认</p>
-                    {requirements.includes("detach_batch") && batchLinkText(preview) ? (
-                      <p>会解除分组关联：{batchLinkText(preview)}</p>
-                    ) : null}
-                    {requirements
-                      .filter(
-                        (requirement) =>
-                          requirement !== "confirm_name" &&
-                          requirement !== "confirm_phrase",
-                      )
-                      .map((requirement) => (
-                        <label
-                          key={requirement}
-                          className="flex items-start gap-2 text-ink-2"
-                        >
-                          <Checkbox
-                            className="mt-0.5"
-                            checked={Boolean(confirmed[requirement])}
-                            disabled={busy}
-                            onChange={(event) =>
-                              setConfirmed((current) => ({
-                                ...current,
-                                [requirement]: event.target.checked,
-                              }))
-                            }
-                          />
-                          <span>
-                            {requirement === "purge_feedback"
-                              ? `同时删除 ${formatNumber(preview.feedback_count ?? 0)} 条验收反馈`
-                              : (REQUIREMENT_LABELS[requirement] ?? requirement)}
-                          </span>
-                        </label>
-                      ))}
-                    {requiresConfirmName ? (
-                      <div className="space-y-1.5">
-                        <label
-                          htmlFor="workbench-cleanup-confirm-name"
-                          className="block text-ink-2"
-                        >
-                          输入{target?.kind === "group" ? "目录" : "任务"}名称「
-                          {confirmTarget}」以确认删除
-                        </label>
-                        <Input
-                          id="workbench-cleanup-confirm-name"
-                          value={confirmName}
-                          onChange={(event) => setConfirmName(event.target.value)}
-                          placeholder={String(confirmTarget)}
-                          autoComplete="off"
-                          disabled={busy}
-                        />
-                        {confirmName && !confirmNameMatches ? (
-                          <p className="text-danger">名称不一致，不能继续。</p>
-                        ) : null}
-                      </div>
-                    ) : null}
-                    {requiresConfirmPhrase ? (
-                      <div className="space-y-1.5">
-                        <label
-                          htmlFor="workbench-cleanup-confirm-phrase"
-                          className="block text-ink-2"
-                        >
-                          输入「彻底删除」以确认批量删除
-                        </label>
-                        <Input
-                          id="workbench-cleanup-confirm-phrase"
-                          value={confirmPhrase}
-                          onChange={(event) => setConfirmPhrase(event.target.value)}
-                          placeholder="彻底删除"
-                          autoComplete="off"
-                          disabled={busy}
-                        />
-                        {confirmPhrase && !confirmPhraseMatches ? (
-                          <p className="text-danger">请完整输入「彻底删除」。</p>
-                        ) : null}
-                      </div>
-                    ) : null}
+                {impactNotes.length ? (
+                  <div className="space-y-1.5 rounded-control border border-warning/30 bg-warning-soft px-3 py-3 text-xs leading-5 text-warning">
+                    <p className="font-medium">执行影响</p>
+                    {impactNotes.map((note) => (
+                      <p key={note}>{note}</p>
+                    ))}
                   </div>
                 ) : null}
 
@@ -1195,136 +1059,12 @@ export function WorkbenchCleanupDialog({
                   ? "danger"
                   : "secondary"
               }
-              onClick={() => void confirm()}
+              onClick={() => void performCleanup()}
               disabled={!canConfirm}
             >
               {busy ? "处理中…" : ctaLabel}
             </Button>
           </footer>
-
-          <Dialog.Root
-            open={riskConfirmOpen}
-            onOpenChange={(next) => {
-              if (!busy) setRiskConfirmOpen(next);
-            }}
-          >
-            <Dialog.Portal>
-              <Dialog.Overlay className="animate-overlay-in fixed inset-0 z-[60] bg-ink/45" />
-              <Dialog.Content
-                className="animate-dialog-in fixed left-1/2 top-1/2 z-[60] max-h-[90vh] w-[min(520px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-overlay border border-line bg-surface shadow-overlay focus:outline-none"
-                tabIndex={-1}
-                onOpenAutoFocus={(event) => {
-                  event.preventDefault();
-                  document.getElementById("workbench-cleanup-risk-cancel")?.focus();
-                }}
-              >
-                <header className="flex items-start justify-between gap-4 border-b border-line px-4 py-4 sm:px-5">
-                  <div className="flex items-start gap-3">
-                    <span
-                      className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-danger-soft text-danger"
-                      aria-hidden="true"
-                    >
-                      <AlertTriangle size={17} />
-                    </span>
-                    <div>
-                      <Dialog.Title className="text-[18px] leading-6 font-semibold tracking-[-0.01em] text-ink">
-                        {riskTitle}
-                      </Dialog.Title>
-                      <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
-                        {riskDescription}
-                      </Dialog.Description>
-                    </div>
-                  </div>
-                  <Dialog.Close asChild>
-                    <button
-                      type="button"
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-surface-muted hover:text-ink"
-                      aria-label="关闭二次确认"
-                      disabled={busy}
-                    >
-                      <X size={17} />
-                    </button>
-                  </Dialog.Close>
-                </header>
-
-                <div className="space-y-3 px-4 py-5 text-sm leading-6 text-ink-2 sm:px-5">
-                  <div className="rounded-control border border-danger/25 bg-danger-soft px-3 py-3 text-xs leading-5 text-danger">
-                    <p className="font-medium text-ink">{riskTargetLabel}</p>
-                    <p className="mt-1">{riskImpact}</p>
-                  </div>
-                  <dl className="grid grid-cols-2 gap-2 text-xs">
-                    <div>
-                      <dt className="text-ink-3">方式</dt>
-                      <dd className="font-medium text-ink">
-                        {riskTrash ? "移入回收站" : "彻底删除"}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt className="text-ink-3">预计释放</dt>
-                      <dd className="font-medium text-ink">
-                        {formatBytes(selectedSize)} · {formatNumber(selectedFiles)}{" "}
-                        个文件
-                      </dd>
-                    </div>
-                    {riskTrash && (selectedLevel?.trash_bytes ?? 0) > 0 ? (
-                      <div>
-                        <dt className="text-ink-3">回收站占用</dt>
-                        <dd className="font-medium text-ink">
-                          {formatBytes(selectedLevel?.trash_bytes ?? 0)}
-                          {selectedLevel?.trash_files
-                            ? ` · ${formatNumber(selectedLevel.trash_files)} 个文件`
-                            : ""}
-                        </dd>
-                      </div>
-                    ) : null}
-                    {(preview?.feedback_count ?? 0) > 0 ? (
-                      <div>
-                        <dt className="text-ink-3">关联验收反馈</dt>
-                        <dd className="font-medium text-ink">
-                          {formatNumber(preview?.feedback_count ?? 0)} 条
-                        </dd>
-                      </div>
-                    ) : null}
-                  </dl>
-                  {preview && batchLinkText(preview) ? (
-                    <p className="text-xs leading-5 text-ink-3">
-                      批次关联：{batchLinkText(preview)}
-                    </p>
-                  ) : null}
-                  <p
-                    className={
-                      riskTrash
-                        ? "text-xs leading-5 text-ink-3"
-                        : "text-xs leading-5 text-danger"
-                    }
-                  >
-                    {riskTrash
-                      ? "移入回收站后可在「回收站」还原，保留 7 天。"
-                      : "确认后立即删除，不能还原，也不会进入回收站。"}
-                  </p>
-                </div>
-
-                <footer className="flex justify-end gap-2 border-t border-line bg-surface-muted px-4 py-3 sm:px-5">
-                  <Button
-                    id="workbench-cleanup-risk-cancel"
-                    type="button"
-                    onClick={() => setRiskConfirmOpen(false)}
-                    disabled={busy}
-                  >
-                    返回检查
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="danger"
-                    onClick={() => void performCleanup()}
-                    disabled={busy}
-                  >
-                    {riskConfirmLabel}
-                  </Button>
-                </footer>
-              </Dialog.Content>
-            </Dialog.Portal>
-          </Dialog.Root>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

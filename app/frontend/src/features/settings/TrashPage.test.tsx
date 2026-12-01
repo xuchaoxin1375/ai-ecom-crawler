@@ -110,9 +110,9 @@ it("saves retention settings and purges a single item", async () => {
 
   fireEvent.click(screen.getAllByRole("button", { name: "彻底删除" })[0]);
   const dialog = await screen.findByRole("dialog");
-  fireEvent.change(within(dialog).getByLabelText("输入「彻底删除」以确认"), {
-    target: { value: "彻底删除" },
-  });
+  expect(
+    within(dialog).queryByLabelText("输入「彻底删除」以确认"),
+  ).not.toBeInTheDocument();
   fireEvent.click(within(dialog).getByRole("button", { name: "彻底删除" }));
   await waitFor(() =>
     expect(

@@ -50,7 +50,6 @@ interface ConfirmDialogProps {
   title: string;
   description: string;
   confirmLabel: string;
-  phrase?: string;
   busy?: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
@@ -61,13 +60,10 @@ function TrashConfirmDialog({
   title,
   description,
   confirmLabel,
-  phrase,
   busy = false,
   onOpenChange,
   onConfirm,
 }: ConfirmDialogProps) {
-  const [value, setValue] = useState("");
-  const ready = !phrase || value.trim() === phrase;
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       <Dialog.Portal>
@@ -79,27 +75,11 @@ function TrashConfirmDialog({
           <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
             {description}
           </Dialog.Description>
-          {phrase ? (
-            <label className="mt-4 block space-y-1.5 text-xs text-ink-2">
-              <span>输入「{phrase}」以确认</span>
-              <Input
-                value={value}
-                onChange={(event) => setValue(event.target.value)}
-                autoComplete="off"
-                disabled={busy}
-              />
-            </label>
-          ) : null}
           <div className="mt-5 flex justify-end gap-2">
             <Button type="button" onClick={() => onOpenChange(false)} disabled={busy}>
               取消
             </Button>
-            <Button
-              type="button"
-              variant="danger"
-              onClick={onConfirm}
-              disabled={busy || !ready}
-            >
+            <Button type="button" variant="danger" onClick={onConfirm} disabled={busy}>
               {busy ? "处理中…" : confirmLabel}
             </Button>
           </div>
@@ -663,7 +643,6 @@ export function TrashPage() {
           purgeTarget ? `「${purgeTarget.label}」及其文件将从磁盘删除，不能还原。` : ""
         }
         confirmLabel="彻底删除"
-        phrase="彻底删除"
         busy={busy === `purge:${purgeTarget?.trash_id ?? ""}`}
         onOpenChange={(open) => {
           if (!open) setPurgeTarget(null);
@@ -678,7 +657,6 @@ export function TrashPage() {
         title="彻底删除所选条目？"
         description={`将删除 ${selection.selectedCount} 个回收站条目及其文件，不能还原。`}
         confirmLabel="彻底删除所选"
-        phrase="彻底删除"
         busy={busy === "purge:bulk"}
         onOpenChange={setBulkPurge}
         onConfirm={() => void purgeSelected()}
@@ -689,7 +667,6 @@ export function TrashPage() {
         title="清空回收站？"
         description={`将删除 ${formatNumber(items.length)} 个条目及其文件，不能还原。`}
         confirmLabel="清空回收站"
-        phrase="清空回收站"
         busy={busy === "empty"}
         onOpenChange={setEmptyOpen}
         onConfirm={() => void emptyAll()}
