@@ -54,6 +54,7 @@ export function RuleVersionCleanupDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [disposition, setDisposition] = useState<"trash" | "purge">("trash");
+  const [purgeAcknowledged, setPurgeAcknowledged] = useState(false);
   const [warningOpen, setWarningOpen] = useState(false);
   const previewQuery = useQuery<RuleVersionCleanupPreview>({
     queryKey: ["rule-cleanup-preview", ruleId, ruleVersion],
@@ -71,6 +72,7 @@ export function RuleVersionCleanupDialog({
   function handleOpenChange(next: boolean) {
     if (!next) {
       setDisposition("trash");
+      setPurgeAcknowledged(false);
       setWarningOpen(false);
       setError("");
     }
@@ -79,7 +81,7 @@ export function RuleVersionCleanupDialog({
 
   function requestCleanup() {
     if (!canProceed) return;
-    if (disposition === "purge") {
+    if (disposition === "purge" && !purgeAcknowledged) {
       setWarningOpen(true);
       return;
     }
@@ -239,7 +241,10 @@ export function RuleVersionCleanupDialog({
                         aria-label="移入回收站"
                         checked={disposition === "trash"}
                         disabled={busy || !preview.can_trash}
-                        onChange={() => setDisposition("trash")}
+                        onChange={() => {
+                          setDisposition("trash");
+                          setPurgeAcknowledged(false);
+                        }}
                       />
                       <span>
                         <span className="font-medium text-ink">移入回收站</span>
@@ -257,7 +262,10 @@ export function RuleVersionCleanupDialog({
                         aria-label="彻底删除"
                         checked={disposition === "purge"}
                         disabled={busy || !preview.can_purge}
-                        onChange={() => setDisposition("purge")}
+                        onChange={() => {
+                          setDisposition("purge");
+                          setPurgeAcknowledged(false);
+                        }}
                       />
                       <span>
                         <span className="font-medium text-ink">彻底删除</span>
@@ -267,6 +275,32 @@ export function RuleVersionCleanupDialog({
                       </span>
                     </label>
                   </div>
+                  {disposition === "purge" ? (
+                    <div className="mt-2 border-t border-line pt-2">
+                      <label className="flex cursor-pointer items-start gap-2 text-xs leading-5 text-ink-2">
+                        <input
+                          type="checkbox"
+                          className="mt-0.5 h-3.5 w-3.5 accent-danger"
+                          checked={purgeAcknowledged}
+                          disabled={busy}
+                          aria-label="我已了解彻底删除不可恢复"
+                          aria-describedby="rule-cleanup-purge-ack-help"
+                          onChange={(event) =>
+                            setPurgeAcknowledged(event.target.checked)
+                          }
+                        />
+                        <span className="font-medium text-ink">
+                          我已了解彻底删除不可恢复
+                        </span>
+                      </label>
+                      <p
+                        id="rule-cleanup-purge-ack-help"
+                        className="mt-1 pl-5 text-[11px] leading-5 text-ink-3"
+                      >
+                        勾选后直接执行；不勾选会先弹出警告确认。
+                      </p>
+                    </div>
+                  ) : null}
                 </div>
                 {error ? (
                   <ErrorNotice title="清理失败" message={error} compact />

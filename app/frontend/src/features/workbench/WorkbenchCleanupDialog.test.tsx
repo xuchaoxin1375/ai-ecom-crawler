@@ -412,7 +412,7 @@ it("cleans process data by default", async () => {
   });
 });
 
-it("deletes a run in one confirmation and includes impact flags", async () => {
+it("warns before purging a run and includes impact flags", async () => {
   const onCompleted = vi.fn();
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];
@@ -491,8 +491,9 @@ it("deletes a run in one confirmation and includes impact flags", async () => {
   expect(screen.getByText(/同时删除 1 条验收反馈/)).toBeVisible();
   expect(screen.getByText(/会解除分组关联/)).toBeVisible();
   expect(
-    screen.queryByRole("checkbox", { name: /我已知晓|同时解除/ }),
-  ).not.toBeInTheDocument();
+    screen.getByRole("checkbox", { name: "我已了解彻底删除不可恢复" }),
+  ).not.toBeChecked();
+  expect(screen.getByText("勾选后直接执行；不勾选会先弹出警告确认。")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "彻底删除" }));
   const warning = await screen.findByRole("dialog", { name: /彻底删除「/ });
   expect(within(warning).getByText(/不会进入回收站/)).toBeVisible();
@@ -517,7 +518,91 @@ it("deletes a run in one confirmation and includes impact flags", async () => {
   });
 });
 
-it("deletes a task in one confirmation without typing the name", async () => {
+it("skips the purge warning when the irreversible action is acknowledged", async () => {
+  const onCompleted = vi.fn();
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if (path === "/api/workbench/nodes/n-1/cleanup-preview") {
+      return Response.json(nodePreview());
+    }
+    if (path === "/api/workbench/nodes/n-1/cleanup" && init?.method === "POST") {
+      return Response.json({
+        deleted: true,
+        level: "delete_task",
+        bytes: 1024,
+        files: 2,
+        cleanup: { status: "DONE" },
+      });
+    }
+    throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  renderPage(
+    "*",
+    "/",
+    <WorkbenchCleanupDialog
+      open
+      target={{ kind: "node", nodeId: "n-1", name: "fixture.example" }}
+      onOpenChange={() => undefined}
+      onCompleted={onCompleted}
+    />,
+  );
+
+  fireEvent.click(await screen.findByRole("radio", { name: /删除任务及全部数据/ }));
+  fireEvent.click(screen.getByRole("radio", { name: "彻底删除" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "我已了解彻底删除不可恢复" }));
+  fireEvent.click(screen.getByRole("button", { name: "彻底删除" }));
+
+  await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
+  expect(screen.queryByRole("dialog", { name: /彻底删除「/ })).not.toBeInTheDocument();
+  const post = fetchMock.mock.calls.find(
+    ([url, init]) =>
+      String(url) === "/api/workbench/nodes/n-1/cleanup" && init?.method === "POST",
+  );
+  expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
+    level: "delete_task",
+    disposition: "purge",
+    confirm_name: "fixture.example",
+    accept_unrecoverable: true,
+  });
+});
+
+it("re-arms the purge warning after switching disposition", async () => {
+  const fetchMock = vi.fn(async (url: string) => {
+    const path = url.split("?")[0];
+    if (path === "/api/workbench/nodes/n-1/cleanup-preview") {
+      return Response.json(nodePreview());
+    }
+    throw new Error(`Unexpected request: GET ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  renderPage(
+    "*",
+    "/",
+    <WorkbenchCleanupDialog
+      open
+      target={{ kind: "node", nodeId: "n-1", name: "fixture.example" }}
+      onOpenChange={() => undefined}
+      onCompleted={() => undefined}
+    />,
+  );
+
+  fireEvent.click(await screen.findByRole("radio", { name: /删除任务及全部数据/ }));
+  fireEvent.click(screen.getByRole("radio", { name: "彻底删除" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "我已了解彻底删除不可恢复" }));
+  fireEvent.click(screen.getByRole("radio", { name: "移入回收站" }));
+  fireEvent.click(screen.getByRole("radio", { name: "彻底删除" }));
+  expect(
+    screen.getByRole("checkbox", { name: "我已了解彻底删除不可恢复" }),
+  ).not.toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "彻底删除" }));
+
+  expect(await screen.findByRole("dialog", { name: /彻底删除「/ })).toBeVisible();
+});
+
+it("warns before purging a task without typing the name", async () => {
   const onCompleted = vi.fn();
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];

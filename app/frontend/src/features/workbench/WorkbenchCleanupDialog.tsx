@@ -170,6 +170,7 @@ export function WorkbenchCleanupDialog({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [customOpen, setCustomOpen] = useState(false);
   const [disposition, setDisposition] = useState<CleanupDisposition>("trash");
+  const [purgeAcknowledged, setPurgeAcknowledged] = useState(false);
   const [warningOpen, setWarningOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -184,10 +185,15 @@ export function WorkbenchCleanupDialog({
     setSelected(new Set());
     setCustomOpen(false);
     setDisposition("trash");
+    setPurgeAcknowledged(false);
     setWarningOpen(false);
     setError("");
     setRequestId(makeRequestId(target));
   }, [open, key, target]);
+
+  useEffect(() => {
+    setPurgeAcknowledged(false);
+  }, [mode, disposition]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const previewQuery = useQuery<
@@ -431,7 +437,7 @@ export function WorkbenchCleanupDialog({
 
   function requestCleanup() {
     if (!canConfirm) return;
-    if (requiresPurgeWarning) {
+    if (requiresPurgeWarning && !purgeAcknowledged) {
       setWarningOpen(true);
       return;
     }
@@ -829,6 +835,32 @@ export function WorkbenchCleanupDialog({
                           </span>
                         </label>
                       </div>
+                      {disposition === "purge" ? (
+                        <div className="mt-2 border-t border-line pt-2">
+                          <label className="flex cursor-pointer items-start gap-2 text-xs leading-5 text-ink-2">
+                            <input
+                              type="checkbox"
+                              className="mt-0.5 h-3.5 w-3.5 accent-danger"
+                              checked={purgeAcknowledged}
+                              disabled={busy}
+                              aria-label="我已了解彻底删除不可恢复"
+                              aria-describedby="workbench-cleanup-purge-ack-help"
+                              onChange={(event) =>
+                                setPurgeAcknowledged(event.target.checked)
+                              }
+                            />
+                            <span className="font-medium text-ink">
+                              我已了解彻底删除不可恢复
+                            </span>
+                          </label>
+                          <p
+                            id="workbench-cleanup-purge-ack-help"
+                            className="mt-1 pl-5 text-[11px] leading-5 text-ink-3"
+                          >
+                            勾选后直接执行；不勾选会先弹出警告确认。
+                          </p>
+                        </div>
+                      ) : null}
                     </div>
                   ) : null}
 
