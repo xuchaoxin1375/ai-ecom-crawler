@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .build_check import check_workspace
 from .execution import run_and_export, submit_task
 from .executor.preflight import preflight_rule
 from .model import ContractError
@@ -114,6 +115,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="statically check a rule package without network access",
     )
     preflight.add_argument("--rule", required=True, type=Path, help="rule package YAML")
+    preflight.add_argument(
+        "--workspace",
+        type=Path,
+        default=None,
+        help=(
+            "build workspace root; also audit work/samples and "
+            "out/evidence/visual"
+        ),
+    )
+    preflight.add_argument(
+        "--samples",
+        type=Path,
+        default=None,
+        help="override the saved product HTML directory (default: <workspace>/work/samples)",
+    )
     preflight.add_argument(
         "--json",
         action="store_true",
@@ -877,7 +893,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "list":
             return _print_task_list(TaskStore(args.db), args.state, as_json=args.json)
         if args.command == "preflight":
-            report = preflight_rule(args.rule)
+            report = (
+                check_workspace(
+                    args.rule,
+                    args.workspace,
+                    samples_dir=args.samples,
+                )
+                if args.workspace is not None
+                else preflight_rule(args.rule)
+            )
             if args.json:
                 print(json.dumps(report, ensure_ascii=False, indent=2))
             else:
@@ -905,6 +929,44 @@ def main(argv: Sequence[str] | None = None) -> int:
                     f"{len(report.get('fields') or [])} "
                     f"selectors_checked={(report.get('selectors') or {}).get('checked', 0)}"
                 )
+                samples = report.get("samples")
+                if isinstance(samples, dict):
+                    print(
+                        "samples: "
+                        f"{samples.get('audited', 0)} audited, "
+                        f"{samples.get('gaps', 0)} with block gaps, "
+                        f"declared_blocks={samples.get('declared_blocks', 0)}"
+                    )
+                    for item in samples.get("results") or []:
+                        price = item.get("price")
+                        price_text = (
+                            f"{price:g} {item.get('currency') or ''}".strip()
+                            if isinstance(price, (int, float))
+                            else "-"
+                        )
+                        print(
+                            f"  - {item.get('file')}: "
+                            f"{item.get('name') or '-'} | {price_text} | "
+                            "fields="
+                            f"{', '.join(item.get('missing_fields') or []) or 'ok'} | "
+                            "missing_blocks="
+                            f"{', '.join(item.get('missing_blocks') or []) or 'none'}"
+                        )
+                    if samples.get("skipped"):
+                        print(
+                            f"  audit skipped: {samples['skipped']}",
+                            file=sys.stderr,
+                        )
+                visual = report.get("visual")
+                if isinstance(visual, dict):
+                    print(
+                        "visual: "
+                        f"{visual.get('status') or '-'} "
+                        f"missing={len(visual.get('missing') or [])}"
+                    )
+                    for item in visual.get("missing") or []:
+                        print(f"  - {item}")
+                sys.stdout.flush()
                 for warning in report.get("warnings") or []:
                     print(f"WARN: {warning.get('code')}: {warning.get('message')}")
                 for error in report.get("errors") or []:
@@ -913,6 +975,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                         f"ERROR: {error.get('code')}: {path}{error.get('message')}",
                         file=sys.stderr,
                     )
+                print(
+                    "OK"
+                    if report.get("ok")
+                    else "FAILED: fix the ERROR lines above"
+                )
             return 0 if report.get("ok") else 1
         if args.command == "validate":
             if args.task_result is not None:

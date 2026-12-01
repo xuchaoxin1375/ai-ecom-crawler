@@ -38,6 +38,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import yaml
 
+from .build_check import visual_evidence_status as _visual_evidence_status
 from .build_models import BuildModelPool, ModelPoolError
 from .collection_policy import (
     default_rate_overrides,
@@ -960,138 +961,6 @@ def _duplicate_product_sample_error(
             f"{value[:160]!r}"
         )
     return None
-
-
-_VISUAL_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
-_VISUAL_ROOT_PREFIX = "out/evidence/visual/"
-
-
-def _visual_capture_value(
-    capture: dict[str, Any], payload: dict[str, Any], key: str
-) -> str:
-    """Read a capture path as a string.
-
-    The documented contract uses ``capture.screenshot`` and
-    ``capture.product_image`` strings.  A real build wrote top-level
-    ``screenshot.path`` / ``image.path`` objects before the brief spelled out
-    the exact shape; accepting both keeps already-captured evidence readable.
-    """
-
-    candidates = [capture.get(key), payload.get(key)]
-    if key == "screenshot":
-        candidates.extend(
-            [capture.get("screenshot_path"), payload.get("screenshot_path")]
-        )
-    if key == "product_image":
-        candidates.extend(
-            [
-                capture.get("image"),
-                payload.get("image"),
-                capture.get("product_image_path"),
-                payload.get("product_image_path"),
-            ]
-        )
-    for value in candidates:
-        if isinstance(value, dict):
-            value = value.get("path")
-        if value:
-            return str(value).strip()
-    return ""
-
-
-def _normalize_visual_capture_path(value: str) -> str:
-    """Return a path relative to the visual evidence root, or an empty string."""
-
-    normalized = value.replace("\\", "/").strip()
-    while normalized.startswith("./"):
-        normalized = normalized[2:]
-    return normalized.removeprefix(_VISUAL_ROOT_PREFIX)
-
-
-def _visual_evidence_status(workspace_root: Path) -> dict[str, Any]:
-    """Inspect the build's visual evidence without failing the build.
-
-    Visual evidence is a soft requirement in the current pilot.  The host only
-    reports missing, unreadable or explicitly blocked evidence so the operator
-    can see the gap; the agent's ``PASSED`` result is not rewritten into a
-    visual review.
-    """
-
-    root = Path(workspace_root) / "out" / "evidence" / "visual"
-    missing: list[str] = []
-    screenshot = ""
-    product_image = ""
-    review_status = ""
-    blocker = ""
-    baseline = root / "baseline.json"
-    compare = root / "compare.md"
-    if not baseline.is_file():
-        missing.append("baseline.json")
-    if not compare.is_file():
-        missing.append("compare.md")
-    if baseline.is_file():
-        try:
-            payload = json.loads(baseline.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            missing.append("baseline.json (unreadable)")
-            payload = {}
-        if isinstance(payload, dict):
-            capture = payload.get("capture")
-            capture = capture if isinstance(capture, dict) else {}
-            screenshot = _normalize_visual_capture_path(
-                _visual_capture_value(capture, payload, "screenshot")
-            )
-            product_image = _normalize_visual_capture_path(
-                _visual_capture_value(capture, payload, "product_image")
-            )
-            review = payload.get("review")
-            review = review if isinstance(review, dict) else {}
-            review_status = str(review.get("status") or "").strip()
-            for source in (capture, review):
-                raw_blocker = source.get("blocker")
-                if isinstance(raw_blocker, str) and raw_blocker.strip():
-                    blocker = raw_blocker.strip()
-                    break
-    for label, value in (
-        ("capture.screenshot", screenshot),
-        ("capture.product_image", product_image),
-    ):
-        if not value:
-            missing.append(f"{label} (missing field)")
-            continue
-        candidate = Path(value)
-        if candidate.is_absolute() or ".." in candidate.parts:
-            missing.append(f"{label} (must be relative)")
-            continue
-        path = root / candidate
-        if not path.is_file():
-            missing.append(f"{label} ({value})")
-            continue
-        if path.suffix.casefold() not in _VISUAL_IMAGE_SUFFIXES:
-            missing.append(f"{label} (unsupported image type)")
-    if not screenshot and not product_image:
-        images = [
-            path
-            for path in root.glob("*")
-            if path.is_file() and path.suffix.casefold() in _VISUAL_IMAGE_SUFFIXES
-        ]
-        if not images:
-            missing.append("screenshot/image file")
-    if missing and blocker:
-        status = "blocked"
-    elif missing:
-        status = "missing"
-    else:
-        status = "complete"
-    return {
-        "status": status,
-        "root": str(root),
-        "missing": missing,
-        "screenshot": screenshot,
-        "product_image": product_image,
-        "review_status": review_status,
-        "blocker": blocker,
-    }
 
 
 def _validation_error_message(
@@ -2680,6 +2549,47 @@ class BuildManager:
             self._agent_rules(),
             encoding="utf-8",
         )
+        self._write_workspace_check(session.workspace)
+
+    @staticmethod
+    def _write_workspace_check(workspace: BuildWorkspace) -> None:
+        """Write the local self-check the build agent runs before answering."""
+
+        source_root = Path(__file__).resolve().parents[1]
+        (workspace.work_dir / "samples").mkdir(parents=True, exist_ok=True)
+        script = f'''#!/usr/bin/env python3
+"""Host-provided self-check for this build workspace.
+
+Run from ``work/`` after writing ``out/plan/rule.yaml`` and again before you
+answer.  It uses the host manifest loader, selector preflight and description
+audit; it reads only local files and never fetches pages.
+"""
+
+import sys
+from pathlib import Path
+
+SOURCE_ROOT = Path({str(source_root)!r})
+if str(SOURCE_ROOT) not in sys.path:
+    sys.path.insert(0, str(SOURCE_ROOT))
+
+from ecom_crawler.cli import main
+
+WORK_DIR = Path(__file__).resolve().parent
+WORKSPACE = WORK_DIR.parent
+raise SystemExit(
+    main(
+        [
+            "preflight",
+            "--rule",
+            str(WORKSPACE / "out" / "plan" / "rule.yaml"),
+            "--workspace",
+            str(WORKSPACE),
+            *sys.argv[1:],
+        ]
+    )
+)
+'''
+        (workspace.work_dir / "check_rule.py").write_text(script, encoding="utf-8")
 
     def _write_repair_inputs(
         self,
@@ -3070,6 +2980,9 @@ from scratch. The previous rule is available at
 - `../out/evidence/visual/` — one `baseline.json` and `compare.md`; see
   `AGENTS.md` for the exact `capture.screenshot` / `capture.product_image`
   fields and the `capture.blocker` fallback.
+- `samples/` — the final HTML of every product page you inspect.
+
+Before returning, run `python check_rule.py` in `work/` and fix every `ERROR`.
 
 ## Host discovery hints
 
@@ -3206,7 +3119,10 @@ prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
 - `../out/evidence/visual/` — one `baseline.json` and `compare.md`; see
   `AGENTS.md` for the exact `capture.screenshot` / `capture.product_image`
   fields and the `capture.blocker` fallback.
+- `samples/` — the final HTML of every product page you inspect.
 - `../out/plan/change-summary.json`
+
+Before returning, run `python check_rule.py` in `work/` and fix every `ERROR`.
 
 ## Host discovery hints
 
@@ -3237,6 +3153,22 @@ Read first, in this order:
    `../input/repair-brief.md` or `../input/rebuild-brief.md`);
 2. `../input/reference-rule.yaml` or `../input/existing-rule.yaml`;
 3. `../input/build-task.json` when present (machine-readable target and budget).
+
+## Self-check (required)
+
+- `check_rule.py` is the host's static checker. It runs the same manifest
+  loader, selector preflight and description audit as host validation. It
+  reads only workspace files and makes no network request.
+- Save the final HTML of every product page you inspect (static bytes, or the
+  rendered page after a challenge) as `samples/<slug>.html`. Add
+  `<slug>.url` with the page URL only when the HTML has no canonical link.
+  The checker audits `samples/` against `audit.blocks`.
+- After writing `../out/plan/rule.yaml` and after every rule edit, run
+  `python check_rule.py` from `work/`. Fix every `ERROR` line and run it
+  again.
+- Run it again as the last action before you answer. Do not return while it
+  reports `ERROR`: the host rejects the same rule and the build loses its one
+  repair round.
 
 ## Local files, network and tools
 
@@ -3539,9 +3471,10 @@ by the host and can automatically queue collection for the batch.
   requests are acceptable.
 {catalog_lines}- Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
-Budget checkpoint: write a minimal valid rule by about 50% of the wall-clock
-budget and stop discovery by about 70%. Leave time for repair. The host runs
-its own bounded validation.
+Budget checkpoint: write a minimal valid rule and run `python check_rule.py`
+by about 50% of the wall-clock budget; stop discovery by about 70% and leave
+at least 120 seconds for the self-check and its fixes. The host runs its own
+bounded validation.
 
 Reuse the first successful static response for field, selector and currency
 checks. Start with the reference manifest. Read schema or skill sections only
@@ -3562,6 +3495,13 @@ Write these files from the workspace (`work/` is your current directory):
   `AGENTS.md`; `baseline.json` must set `capture.screenshot` and
   `capture.product_image` to file names relative to that folder. If capture is
   impossible, set `capture.blocker` to the reason.
+- `samples/` — the final HTML of every product page you inspect, up to the host
+  sample budget, named `<slug>.html`. The self-check audits these pages against
+  `audit.blocks`.
+
+Before you answer, run `python check_rule.py` from `work/` and fix every
+`ERROR`. The host validates the same rule, so an `ERROR` means the build will
+fail and lose its repair round.
 
 ## Host discovery hints
 
@@ -3691,6 +3631,21 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   Add `extract.fields.description_html.audit.blocks` for every block used
   (narrative, feature list, specification tab); the host fails validation when
   a present block is not represented in the final `description_html`.
+  `audit.blocks` is a list of mappings, not selectors:
+
+  ```yaml
+  extract:
+    fields:
+      description_html:
+        audit:
+          blocks:
+            - {{selector: "#product_description", label: "narrative"}}
+            - {{selector: "#product_specifications", label: "specifications"}}
+  ```
+
+  Every declared block must exist and be merged on every sampled product.
+  check_rule.py audits the pages you saved under `samples/`; if the host
+  sample would miss a block, the host validation fails.
   Declare only blocks you actually extract: if a specification accordion is
   empty or rendered only by JavaScript, do not declare it; a single narrative
   block is valid when that is all the static page provides. Optional fields
@@ -3718,6 +3673,11 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   before the preset when it is more reliable, or append it after the preset.
   Presets stop at the first accepted candidate and filter obvious logos, icons,
   placeholders and SVGs. Relative image URLs are resolved automatically.
+- A `preset` fallback accepts only `preset` and `transforms`.
+  `- {{preset: product_image}}` and
+  `- {{preset: product_image, transforms: [...]}}` are valid; adding `label`,
+  `type` or `selector` fails preflight with `preset only accepts transforms;
+  remove: ...`. Do not copy the `label` style used by other fallback types.
 - `normalize.price`: `tax_basis: "exclusive_or_inclusive"`, `choose:
   "smaller_public_pair"`, `positive_only: true`.
 - `normalize.options`: `exclude_quantity: true`, `strip_price_delta: true`;
@@ -5070,6 +5030,21 @@ correct the rule; a currency or market mismatch fails host validation.
                 "Required work:",
                 "- Edit ../out/plan/rule.yaml only, plus evidence notes if needed.",
                 "- Keep the same site, market, currency, scope and five core fields.",
+                (
+                    "- After editing, run `python check_rule.py` in `work/` and fix every "
+                    "ERROR before you answer. The checker uses the host manifest loader, "
+                    "selector preflight and the description audit over saved samples."
+                ),
+                (
+                    "- If the message says `preset only accepts transforms`, remove every "
+                    "key except `preset` and `transforms` from that fallback; do not add "
+                    "`label`, `type` or `selector` to a preset."
+                ),
+                (
+                    "- For a description-block gap, fix the `compose` parts or remove the "
+                    "block from `audit.blocks`; audit the saved `work/samples/` pages "
+                    "instead of re-fetching them."
+                ),
                 (
                     "- Every CSS selector must compile under lxml/cssselect. In particular, "
                     "`:not(:first-of-type)` fails in lxml with `*:first-of-type is not "

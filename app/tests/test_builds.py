@@ -1565,9 +1565,17 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertIn("product_image_capture: rendered", agents)
             self.assertIn("capture.product_image", agents)
             self.assertIn("capture.blocker", agents)
+            self.assertIn("## Self-check (required)", agents)
+            self.assertIn("python check_rule.py", agents)
+            self.assertTrue((workspace / "work" / "check_rule.py").is_file())
+            self.assertTrue((workspace / "work" / "samples").is_dir())
             self.assertNotIn("pending_manual", brief)
             self.assertNotIn("alternate same-market", brief)
             self.assertIn("A passing initial build is activated", brief)
+            self.assertIn("preset only accepts transforms", brief)
+            self.assertIn("audit.blocks", brief)
+            self.assertIn("python check_rule.py", brief)
+            self.assertIn("samples/", brief)
             self.assertIn("product_source", brief)
             self.assertIn("schema_version: \"1.3\"", brief)
             self.assertIn("shopify_json", brief)
@@ -2437,6 +2445,7 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertIn("capture.product_image", brief)
             self.assertIn("capture.blocker", brief)
             self.assertIn("../out/evidence/visual/", brief)
+            self.assertIn("python check_rule.py", brief)
             self.assertTrue((workspace / "out" / "plan" / "rule.yaml").is_file())
 
     def test_rebuild_reuses_build_budget_and_is_idempotent(self) -> None:
@@ -2552,6 +2561,7 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertIn("capture.product_image", rebuild_brief)
             self.assertIn("capture.blocker", rebuild_brief)
             self.assertIn("../out/evidence/visual/", rebuild_brief)
+            self.assertIn("python check_rule.py", rebuild_brief)
             context = yaml.safe_load(
                 (workspace / "input" / "rebuild-context.json").read_text(
                     encoding="utf-8"

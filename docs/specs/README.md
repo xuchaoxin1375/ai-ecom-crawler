@@ -34,6 +34,7 @@ updated: 2026-12-01
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [SPEC-77](SPEC-77.md) | 构建 Agent 入环自检与样本内容审计 | implemented | OpenCode | [77](../77-构建Agent自检与样本审计设计.md) | 按 spec 任务表 | 待用户验收；真实模型构建待预算 | 见 spec 证据段 |
 | [SPEC-76](SPEC-76.md) | 构建视觉证据与启动预览 | implemented | OpenCode | [76](../76-构建视觉证据与启动预览设计.md) | 按 spec 任务表 | 待用户验收；真实构建视觉证据待预算 | 见 spec 证据段 |
 | [SPEC-65E](SPEC-65E.md) | 结果有效性与默认导出白名单 | implemented | OpenCode | [55](../55-数据清理与规则变更设计.md) | 按 spec 任务表 | 待用户验收；T-01～T-04 已实现 | `workbench/spec-65e-result-validity-20261129/` |
 | [SPEC-69](SPEC-69.md) | 构建期资源直读与出口选择 | implemented | OpenCode | [69](../69-构建期资源直读与出口选择设计.md) | 按 spec 任务表 | 待用户验收；T3 真实出口验证待授权 | `workbench/spec-69-egress-20261130/` |
