@@ -962,7 +962,8 @@ export function BuildDetailPage() {
             </h2>
             <p className="mt-1 text-xs leading-5 text-ink-2">
               沿用当前构建记录、会话和工作区，把补充指令发回同一模型会话，不产生新的
-              build。重新构建会创建新的构建记录，旧记录和证据保留。
+              build。继续会追加当前默认预算（至少 1200 秒），不会沿用已耗尽的旧预算；
+              重新构建会创建新的构建记录，旧记录和证据保留。
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1687,7 +1688,7 @@ export function BuildDetailPage() {
       <ConfirmBatchActionDialog
         open={confirmRebuild}
         title="重新构建规则？"
-        description="会按这次构建的预算、存档、出口和当前模型池新建一次构建；站点已有生效规则时按规则修复处理。旧构建、会话和证据保留。"
+        description="会按当前默认 1200 秒预算、这次构建的存档、出口和当前模型池新建一次构建；站点已有生效规则时按规则修复处理。旧构建、会话和证据保留。"
         consequence={`${rebuildModelHint}。会产生模型调用和费用；新构建完成后仍需验证和激活，才影响后续采集。继续原会话不会创建新构建。`}
         confirmLabel="重新构建"
         tone="warning"
@@ -1702,7 +1703,7 @@ export function BuildDetailPage() {
       <ConfirmBatchActionDialog
         open={confirmRewrite}
         title="全量重写规则？"
-        description="会按这次构建的预算、存档和出口新建一次重写构建；Agent 从站点入口重新分析，可能改变发现源和范围。市场和币种保持不变。旧规则在候选激活前继续生效，旧构建、会话和运行保留。"
+        description="会按当前默认 1200 秒预算、这次构建的存档和出口新建一次重写构建；Agent 从站点入口重新分析，可能改变发现源和范围。市场和币种保持不变。旧规则在候选激活前继续生效，旧构建、会话和运行保留。"
         consequence={`${rebuildModelHint}。会产生模型调用和费用；新构建产出候选，仍需验证和激活，不会自动开始采集。`}
         confirmLabel="全量重写"
         tone="warning"

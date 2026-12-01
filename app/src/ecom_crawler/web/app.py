@@ -44,7 +44,13 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Valida
 
 from .. import __version__
 from ..build_models import ModelPoolError, discover_models, known_models
-from ..builds import ACTIVE_BUILD_STATES, MARKET_CURRENCY, BuildError, BuildManager
+from ..builds import (
+    ACTIVE_BUILD_STATES,
+    DEFAULT_BUILD_SECONDS,
+    MARKET_CURRENCY,
+    BuildError,
+    BuildManager,
+)
 from ..collection_policy import (
     COLLECTION_POLICY_SETTING,
     CollectionPolicyError,
@@ -490,8 +496,10 @@ class FeedbackRepairRequest(BaseModel):
     model_ref: str | None = Field(default=None, max_length=200)
     reason: str | None = Field(default=None, max_length=2000)
     max_products: int = Field(default=6, ge=1, le=50)
-    max_seconds: int = Field(default=600, ge=60, le=3600)
-    max_total_seconds: int | None = Field(default=None, ge=60, le=7200)
+    max_seconds: int = Field(default=DEFAULT_BUILD_SECONDS, ge=60, le=3600)
+    max_total_seconds: int | None = Field(
+        default=DEFAULT_BUILD_SECONDS, ge=60, le=7200
+    )
     max_input_tokens: int | None = Field(default=None, ge=1000, le=100_000_000)
     max_output_tokens: int | None = Field(default=None, ge=1000, le=10_000_000)
     repair_rounds: int | None = Field(default=None, ge=0, le=10)
@@ -788,8 +796,10 @@ class BuildStartRequest(BaseModel):
     model_ref: str | None = Field(default=None, max_length=200)
     reason: str | None = Field(default=None, max_length=2000)
     max_products: int = Field(default=6, ge=1, le=50)
-    max_seconds: int = Field(default=600, ge=60, le=3600)
-    max_total_seconds: int | None = Field(default=None, ge=60, le=7200)
+    max_seconds: int = Field(default=DEFAULT_BUILD_SECONDS, ge=60, le=3600)
+    max_total_seconds: int | None = Field(
+        default=DEFAULT_BUILD_SECONDS, ge=60, le=7200
+    )
     max_input_tokens: int | None = Field(default=None, ge=1000, le=100_000_000)
     max_output_tokens: int | None = Field(default=None, ge=1000, le=10_000_000)
     proxy: str | None = Field(default=None, max_length=500)
@@ -807,12 +817,16 @@ class BuildStartRequest(BaseModel):
 
 class BuildRebuildRequest(BaseModel):
     request_id: str | None = Field(default=None, max_length=200)
+    max_seconds: int | None = Field(default=None, ge=60, le=3600)
+    max_total_seconds: int | None = Field(default=None, ge=60, le=7200)
 
 
 class BuildRewriteRequest(BaseModel):
     request_id: str | None = Field(default=None, max_length=200)
     market: str | None = Field(default=None, max_length=20)
     currency: str | None = Field(default=None, max_length=10)
+    max_seconds: int | None = Field(default=None, ge=60, le=3600)
+    max_total_seconds: int | None = Field(default=None, ge=60, le=7200)
 
 
 class BuildRepairCandidateRequest(BaseModel):
@@ -13900,8 +13914,16 @@ def create_app(
             catalog_scope = "sample"
         common: dict[str, Any] = {
             "max_products": original.get("max_products"),
-            "max_seconds": original.get("max_seconds"),
-            "max_total_seconds": original.get("max_total_seconds"),
+            "max_seconds": (
+                request.max_seconds
+                if request.max_seconds is not None
+                else original.get("max_seconds")
+            ),
+            "max_total_seconds": (
+                request.max_total_seconds
+                if request.max_total_seconds is not None
+                else original.get("max_total_seconds")
+            ),
             "max_input_tokens": original.get("max_input_tokens"),
             "max_output_tokens": original.get("max_output_tokens"),
             "proxy": record.proxy,
@@ -14024,8 +14046,16 @@ def create_app(
                 site,
                 reason=f"从构建 {build_id} 全量重写",
                 max_products=original.get("max_products"),
-                max_seconds=original.get("max_seconds"),
-                max_total_seconds=original.get("max_total_seconds"),
+                max_seconds=(
+                    request.max_seconds
+                    if request.max_seconds is not None
+                    else original.get("max_seconds")
+                ),
+                max_total_seconds=(
+                    request.max_total_seconds
+                    if request.max_total_seconds is not None
+                    else original.get("max_total_seconds")
+                ),
                 max_input_tokens=original.get("max_input_tokens"),
                 max_output_tokens=original.get("max_output_tokens"),
                 proxy=record.proxy,

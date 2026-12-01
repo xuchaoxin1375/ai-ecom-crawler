@@ -549,6 +549,32 @@
       },
       "BuildRebuildRequest": {
         "properties": {
+          "max_seconds": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Seconds"
+          },
+          "max_total_seconds": {
+            "anyOf": [
+              {
+                "maximum": 7200.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Total Seconds"
+          },
           "request_id": {
             "anyOf": [
               {
@@ -630,6 +656,32 @@
               }
             ],
             "title": "Market"
+          },
+          "max_seconds": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Seconds"
+          },
+          "max_total_seconds": {
+            "anyOf": [
+              {
+                "maximum": 7200.0,
+                "minimum": 60.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Total Seconds"
           },
           "request_id": {
             "anyOf": [
@@ -770,7 +822,7 @@
             "type": "integer"
           },
           "max_seconds": {
-            "default": 600,
+            "default": 1200,
             "maximum": 3600.0,
             "minimum": 60.0,
             "title": "Max Seconds",
@@ -787,6 +839,7 @@
                 "type": "null"
               }
             ],
+            "default": 1200,
             "title": "Max Total Seconds"
           },
           "mode": {
@@ -1554,7 +1607,7 @@
             "type": "integer"
           },
           "max_seconds": {
-            "default": 600,
+            "default": 1200,
             "maximum": 3600.0,
             "minimum": 60.0,
             "title": "Max Seconds",
@@ -1571,6 +1624,7 @@
                 "type": "null"
               }
             ],
+            "default": 1200,
             "title": "Max Total Seconds"
           },
           "model_ref": {

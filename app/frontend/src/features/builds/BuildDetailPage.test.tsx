@@ -340,6 +340,14 @@ it("rebuilds from the build detail and opens the new build", async () => {
       expect.objectContaining({ method: "POST" }),
     ),
   );
+  const rebuildCall = fetchMock.mock.calls.find(
+    ([url, init]) =>
+      String(url) === "/api/builds/build-1/rebuild" &&
+      (init as RequestInit | undefined)?.method === "POST",
+  );
+  expect(
+    JSON.parse(String((rebuildCall?.[1] as RequestInit | undefined)?.body)),
+  ).toMatchObject({ max_seconds: 1200, max_total_seconds: 1200 });
   await waitFor(() =>
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/builds/build-2",

@@ -3582,25 +3582,37 @@ export function startSiteBuild(
   );
 }
 
+export const DEFAULT_BUILD_SECONDS = 1200;
+
 export function rebuildBuild(
   buildId: string,
   requestId?: string,
+  maxSeconds = DEFAULT_BUILD_SECONDS,
 ): Promise<BuildResponse> {
   return sendJson<BuildResponse>(
     `/api/builds/${encodeURIComponent(buildId)}/rebuild`,
     "POST",
-    requestId ? { request_id: requestId } : {},
+    {
+      ...(requestId ? { request_id: requestId } : {}),
+      max_seconds: maxSeconds,
+      max_total_seconds: maxSeconds,
+    },
   );
 }
 
 export function rewriteBuild(
   buildId: string,
   requestId?: string,
+  maxSeconds = DEFAULT_BUILD_SECONDS,
 ): Promise<BuildResponse> {
   return sendJson<BuildResponse>(
     `/api/builds/${encodeURIComponent(buildId)}/rewrite`,
     "POST",
-    requestId ? { request_id: requestId } : {},
+    {
+      ...(requestId ? { request_id: requestId } : {}),
+      max_seconds: maxSeconds,
+      max_total_seconds: maxSeconds,
+    },
   );
 }
 

@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 
 from ecom_crawler.build_models import BuildModelPool, ModelPoolError
 from ecom_crawler.builds import (
+    DEFAULT_BUILD_SECONDS,
     BuildError,
     BuildManager,
     _agent_egress_choice,
@@ -791,6 +792,7 @@ class BuildWorkflowTests(unittest.TestCase):
         second = {**first, "max_output_tokens": 150_000}
         with self._client(manager) as client:
             default = client.get("/api/builds/config").json()["onboarding_budget"]
+            self.assertEqual(default["max_seconds"], DEFAULT_BUILD_SECONDS)
             saved = client.put(endpoint, json=first)
             self.assertEqual(saved.status_code, 200, saved.text)
             self.assertTrue(saved.json()["onboarding_budget_override"])
@@ -2882,7 +2884,45 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertEqual(current.outcome, "failed", current)
         self.assertIn("wall-clock budget", current.error or "")
         self.assertIn("1s", current.error or "")
-        self.assertIn(record.build_id, adapter.canceled)
+        self.assertIn(record.build_id, adapter.detached)
+        self.assertNotIn(record.build_id, adapter.canceled)
+        manager.shutdown()
+
+    def test_budget_timeout_preserves_session_and_continue_extends_budget(self) -> None:
+        adapter = FakeBuildAdapter(self.root, hang=True)
+        manager = self._manager(adapter)
+        site = self.store.get_batch_site("b-1", "example.fr")
+        record = manager.start(
+            self.batch,
+            site,
+            max_seconds=1,
+            max_total_seconds=1,
+        )
+        deadline = time.monotonic() + 8
+        current = None
+        while time.monotonic() < deadline:
+            current = self.store.get_build(record.build_id)
+            if current is not None and current.state == "FINISHED":
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(current)
+        self.assertEqual(current.outcome, "failed", current)
+        self.assertIn(record.build_id, adapter.detached)
+        self.assertNotIn(record.build_id, adapter.canceled)
+        self.assertTrue(current.session_id)
+
+        manager.continue_session(record.build_id, "补视觉证据并收口")
+
+        self.assertIn(
+            (record.build_id, "补视觉证据并收口"), adapter.continued
+        )
+        saved = self.store.get_build(record.build_id)
+        self.assertIsNotNone(saved)
+        assert saved is not None
+        self.assertGreaterEqual(saved.request["max_seconds"], DEFAULT_BUILD_SECONDS)
+        self.assertGreaterEqual(
+            saved.request["max_total_seconds"], DEFAULT_BUILD_SECONDS
+        )
         manager.shutdown()
 
     def test_per_build_budget_overrides_shorter_global_default(self) -> None:
@@ -2914,7 +2954,8 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertEqual(current.outcome, "failed", current)
         self.assertEqual(current.error_class, "budget", current)
         self.assertIn("total wall-clock budget", current.error or "")
-        self.assertIn(record.build_id, adapter.canceled)
+        self.assertIn(record.build_id, adapter.detached)
+        self.assertNotIn(record.build_id, adapter.canceled)
         manager.shutdown()
 
     def test_token_budget_stops_hanging_build(self) -> None:
@@ -2943,7 +2984,8 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertEqual(current.error_class, "budget", current)
         self.assertIn("token budget", current.error or "")
         self.assertIn("input 600000/500000", current.error or "")
-        self.assertIn(record.build_id, adapter.canceled)
+        self.assertIn(record.build_id, adapter.detached)
+        self.assertNotIn(record.build_id, adapter.canceled)
         manager.shutdown()
 
     def test_dev_trace_enables_live_and_persisted_reasoning_by_default(self) -> None:

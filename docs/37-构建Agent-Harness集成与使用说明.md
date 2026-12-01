@@ -2,7 +2,7 @@
 title: 构建 Agent Harness 集成与使用说明
 document_type: technical-guide
 status: provisional
-updated: 2026-11-27
+updated: 2026-12-01
 ---
 
 ## 目的与范围
@@ -177,6 +177,8 @@ python -m uv run --project app ecom-crawler serve `
 | `ECOM_BUILD_CAPTURE_REASONING` | 默认开启实时 reasoning；设为 `0` 关闭 |
 | `ECOM_BUILD_PERSIST_REASONING` | 默认允许 reasoning 写入 trace／活动文件；设为 `0` 关闭 |
 | `ECOM_BUILD_MAX_REPAIR_ROUNDS` | 自动修复轮次 |
+| `ECOM_BUILD_MAX_SECONDS` | 单个模型回合默认时长，默认 1200 秒 |
+| `ECOM_BUILD_MAX_TOTAL_SECONDS` | 整次构建墙钟默认上限；接口默认 1200 秒，环境变量可覆盖 |
 | `ECOM_BUILD_REPAIR_SECONDS` | 每轮修复额外时间 |
 | `ECOM_BUILD_VALIDATION_SECONDS` | 主机验证基础时长，默认 120 秒 |
 | `ECOM_BUILD_BROWSER_VALIDATION_SECONDS` | 浏览器规则的主机验证时长下限，默认 600 秒；实际取基础时长与它的较大值 |
@@ -227,7 +229,7 @@ python -m uv run --project app ecom-crawler serve `
 
 #### 模型配置页
 
-「批次接入预算」可调整每个自动接入目标的模型会话时限、累计输入和累计输出 token。输出包含推理。保存后从新提交的批次接入开始使用。在构建详情的概览可查看该次限额、耗时和已记录的实际用量。操作与默认值见[接入构建预算](45-批次采集与交付改进计划.md#接入构建预算与样本)。
+「批次接入预算」可调整每个自动接入目标的模型会话时限、累计输入和累计输出 token。输出包含推理。保存后从新提交的批次接入开始使用。默认 1200 秒（20 分钟）、40 万输入和 8 万输出；重做和全量重写由页面显式发送 1200 秒。预算超时只中断当前回合并保留会话，继续原会话会追加至少 1200 秒的新预算段。在构建详情的概览可查看该次限额、耗时和已记录的实际用量。操作与默认值见[接入构建预算](45-批次采集与交付改进计划.md#接入构建预算与样本)和[构建预算与会话延续设计](78-构建预算与会话延续设计.md)。
 
 入口：`http://127.0.0.1:8765/#/models`，侧栏“模型配置”。页面支持从 OpenCode 读取模型元数据（分页、搜索、供应商／元数据状态／模型池归属筛选）、在加入前测试可用性、维护活动池、显式选择轮询或固定默认模型、调整默认思考等级、保存、恢复环境变量配置和按模型／档位测试可用性。
 

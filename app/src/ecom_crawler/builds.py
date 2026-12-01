@@ -161,6 +161,7 @@ ROBOTS_TIMEOUT_SECONDS = 10.0
 MODEL_POOL_SETTING = "build_model_pool"
 MODEL_DEFAULT_SETTING = "build_model_default"
 ONBOARDING_BUDGET_SETTING = "build_onboarding_budget"
+DEFAULT_BUILD_SECONDS = 1200
 logger = logging.getLogger(__name__)
 
 
@@ -1404,7 +1405,7 @@ class BuildManager:
         self.max_seconds = int(
             max_seconds
             if max_seconds is not None
-            else os.environ.get("ECOM_BUILD_MAX_SECONDS", "600")
+            else os.environ.get("ECOM_BUILD_MAX_SECONDS", str(DEFAULT_BUILD_SECONDS))
         )
         self.validation_seconds = int(
             validation_seconds
@@ -1519,7 +1520,7 @@ class BuildManager:
 
     def onboarding_budget(self) -> tuple[dict[str, int], bool]:
         defaults = {
-            "max_seconds": self.max_total_seconds or 900,
+            "max_seconds": self.max_total_seconds or DEFAULT_BUILD_SECONDS,
             "max_input_tokens": self.max_input_tokens or 400_000,
             "max_output_tokens": self.max_output_tokens or 80_000,
         }
@@ -3795,17 +3796,22 @@ correct the rule; a currency or market mismatch fails host validation.
                     return
                 if time.monotonic() >= deadline:
                     try:
-                        self._service_for(build_id).cancel(build_id)
+                        # Keep the conversation for a manual continuation;
+                        # budget exhaustion is not an explicit cancellation.
+                        self._service_for(build_id).detach(build_id)
                     except Exception as exc:  # noqa: BLE001 - timeout boundary
                         self._finalize(
                             build_id,
-                            error=f"build timed out and cancel failed: {exc}",
+                            error=f"build timed out and detach failed: {exc}",
                             error_class="budget",
                         )
                         return
                     self._finalize(
                         build_id,
-                        error=f"build exceeded the wall-clock budget ({budget}s)",
+                        error=(
+                            f"build exceeded the wall-clock budget ({budget}s)；"
+                            "会话已保留，可继续原会话补指令"
+                        ),
                         error_class="budget",
                     )
                     return
@@ -3859,13 +3865,20 @@ correct the rule; a currency or market mismatch fails host validation.
         return None
 
     def _cancel_for_budget(self, build_id: str, error: str) -> None:
+        # Budget exhaustion is an interrupted turn, not an explicit user
+        # cancellation.  Detach keeps the OpenCode conversation for a later
+        # manual continuation (ADR 0015); only an explicit cancel deletes it.
         try:
-            self._service_for(build_id).cancel(build_id)
+            self._service_for(build_id).detach(build_id)
         except Exception as exc:
             logger.warning(
-                "budget cancel failed for %s: %s", build_id, exc, exc_info=True
+                "budget detach failed for %s: %s", build_id, exc, exc_info=True
             )
-        self._finalize(build_id, error=error, error_class="budget")
+        self._finalize(
+            build_id,
+            error=f"{error}；会话已保留，可继续原会话补指令",
+            error_class="budget",
+        )
 
     def _session(self, build_id: str) -> BuildSession | None:
         try:
@@ -5914,6 +5927,23 @@ correct the rule; a currency or market mismatch fails host validation.
             )
         if record.request:
             self._hydrate_request(record)
+        # A manual continuation is a new budget segment.  Keep the original
+        # conversation and samples, but do not immediately re-hit the old
+        # wall-clock limit; explicit larger budgets are preserved.
+        request = dict(record.request or {})
+        extended = False
+        for key in ("max_seconds", "max_total_seconds"):
+            raw = request.get(key)
+            try:
+                current = int(raw) if raw is not None else 0
+            except (TypeError, ValueError):
+                current = 0
+            if current < DEFAULT_BUILD_SECONDS:
+                request[key] = DEFAULT_BUILD_SECONDS
+                extended = True
+        if extended:
+            record.request = request
+            self.store.update_build(build_id, request=request)
         with self._lock:
             if build_id in self._active:
                 raise BuildError(f"build {build_id} already has an active watcher")
