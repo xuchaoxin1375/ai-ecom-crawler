@@ -1,13 +1,13 @@
 ---
 title: 构建 Agent 自检与样本内容审计设计
 document_type: design
-status: implemented
+status: accepted
 updated: 2026-12-01
 ---
 
 # 构建 Agent 自检与样本内容审计设计
 
-> **实施状态（2026-12-01）**：构建工作区生成 `work/check_rule.py`，在 Agent 返回前检查规则 schema、选择器、视觉证据和已保存样本的描述块覆盖；构建简报、`work/AGENTS.md` 和修复提示同步要求保存样本并运行自检。spec 见 [SPEC-77](specs/SPEC-77.md)。真实 `build-1618837b5850` 的已保存商品页可复现 `specifications` 缺块。
+> **实施状态（2026-12-01）**：构建工作区生成 `work/check_rule.py`，在 Agent 返回前检查规则 schema、选择器、视觉证据和已保存样本的描述块覆盖；构建简报、`work/AGENTS.md` 和修复提示同步要求保存样本并运行自检。项目方已接受本地证据，见 [SPEC-77](specs/SPEC-77.md)。真实 `build-1618837b5850` 的已保存商品页可复现 `specifications` 缺块；真实模型构建待后续预算。
 
 ## 问题
 

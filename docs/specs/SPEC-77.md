@@ -2,7 +2,7 @@
 title: 构建 Agent 入环自检与样本内容审计
 spec_id: SPEC-77
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 updated: 2026-12-01
 design_doc: ../77-构建Agent自检与样本审计设计.md
@@ -68,9 +68,12 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 生成脚本：在临时 `BuildWorkspace` 中由宿主解释器执行 `python work/check_rule.py`，返回 0 且输出 `samples: 1 audited`、`OK`。
 - 文档：链接、示例、导出和导出复核见本轮交付记录；未调用真实模型，未创建构建或运行。
 
+2026-12-01 项目方确认接受本地证据，状态改为 `verified`。本次验收不包含真实模型构建，真实构建效果和耗时收益待后续预算授权。
+
 ## 变更记录
 
 - 2026-12-01：实现自检模块、CLI workspace 模式、工作区生成脚本和指导更新；真实 1618 样本复现缺块；完成后端和文档检查，状态改为 `implemented`，等待用户验收。
+- 2026-12-01：项目方接受本地证据，状态改为 `verified`。
 
 ## 停止条件
 

@@ -122,7 +122,7 @@ flowchart TD
 | P2 | schema 修复预算 | 评估 schema 错误是否单独计一轮，不与内容修复共用 `repair_limit` |
 | P2 | 限速与 `Crawl-delay` | 把构建期观察到的 403／429 和站点 `Crawl-delay` 转成任务限速建议；启动预览可见 |
 
-已完成（2026-12-01）：入环 schema／选择器预检、全样本描述块审计和视觉证据检查已进入 `work/check_rule.py`，见 [SPEC-77](specs/SPEC-77.md)；真实 `build-1618837b5850` 样本可复现缺块。
+已完成（2026-12-01）：入环 schema／选择器预检、全样本描述块审计和视觉证据检查已进入 `work/check_rule.py`，见 [SPEC-77](specs/SPEC-77.md)；真实 `build-1618837b5850` 样本可复现缺块。项目方已接受本地证据，真实构建待预算。
 
 ## 非目标
 
