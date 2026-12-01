@@ -447,6 +447,52 @@ it("selects tasks in the tree for batch actions", async () => {
   expect(screen.getByRole("button", { name: "退出选择模式" })).toBeInTheDocument();
 });
 
+it("shows build status for a task that already has a rule", async () => {
+  const treeWithBuild: WorkbenchTreePayload = {
+    nodes: nodes.map((node) =>
+      node.node_id === "n-1"
+        ? {
+            ...node,
+            build: {
+              build_id: "build-repair",
+              state: "FINISHED",
+              outcome: "failed",
+            },
+          }
+        : node,
+    ),
+  };
+  stubFetch(false, recent, treeWithBuild);
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  expect(await screen.findByText("构建失败")).toBeVisible();
+  expect(screen.getByRole("link", { name: "查看构建 build-repair" })).toBeVisible();
+});
+
+it("does not mark an already active successful build as pending", async () => {
+  const treeWithBuild: WorkbenchTreePayload = {
+    nodes: nodes.map((node) =>
+      node.node_id === "n-1"
+        ? {
+            ...node,
+            active_rule_version: "2026.11.21-1",
+            build: {
+              build_id: "build-active",
+              state: "FINISHED",
+              outcome: "succeeded",
+              rule_version: "2026.11.21-1",
+            },
+          }
+        : node,
+    ),
+  };
+  stubFetch(false, recent, treeWithBuild);
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  expect(await screen.findByText("未开始采集")).toBeVisible();
+  expect(screen.queryByText("待激活")).not.toBeInTheDocument();
+});
+
 it("offers batch cleanup from the recent runs selection bar", async () => {
   stubFetch();
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);

@@ -3322,6 +3322,8 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
                     "build_id": build.build_id,
                     "state": build.state,
                     "outcome": build.outcome,
+                    "rule_id": build.rule_id,
+                    "rule_version": build.rule_version,
                 }
                 if build is not None
                 else None
@@ -3596,6 +3598,8 @@ def _workbench_task_detail_payload(
         "run_total": len(tasks),
         "production_run_total": len(production),
         "sample_run_total": len(samples),
+        "current_run": run_payload(latest_production),
+        "current_result_run": run_payload(delivery_task),
         "latest_production_run": run_payload(latest_production),
         "latest_sample_run": run_payload(latest_sample),
     }
@@ -10029,6 +10033,20 @@ def create_app(
                 "SITE_RULE_RETIRED",
                 f"站点规则已停用：{retired.rule_id}@{retired.rule_version}",
                 409,
+            )
+        active_builds = store.list_builds(
+            site_key=definition.site_key,
+            states=ACTIVE_BUILD_STATES,
+            limit=1,
+        )
+        if active_builds:
+            active_build = active_builds[0]
+            raise _error(
+                "BUILD_ACTIVE",
+                f"站点有构建进行中：{active_build.build_id}；"
+                "请等待构建结束或取消后再启动运行",
+                409,
+                {"build_id": active_build.build_id},
             )
         runs = [
             run for run in store.list_workbench_task_runs() if run.node_id == node_id

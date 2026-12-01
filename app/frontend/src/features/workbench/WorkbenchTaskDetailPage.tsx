@@ -122,9 +122,11 @@ function runDeliveryLabel(
 function RunRow({
   run,
   exportSource,
+  isCurrent = false,
 }: {
   run: WorkbenchTaskRun;
   exportSource: WorkbenchTaskDetail["actions"]["export_source"];
+  isCurrent?: boolean;
 }) {
   const delivery = runDeliveryLabel(run, exportSource);
   const counts = run.counts || {};
@@ -139,6 +141,11 @@ function RunRow({
           <Badge tone={run.run_kind === "sample" ? "info" : "neutral"}>
             {RUN_KIND_LABEL[run.run_kind]}
           </Badge>
+          {isCurrent ? (
+            <Badge tone="info" dot={false}>
+              当前
+            </Badge>
+          ) : null}
           {delivery ? (
             <Badge tone="success" dot={false}>
               {delivery}
@@ -375,6 +382,17 @@ export function WorkbenchTaskDetailPage() {
         : [];
   const hasRule = Boolean(definition?.rule_id);
   const latestProduction = detail?.latest_production_run ?? null;
+  const currentRun =
+    detail?.current_run ?? latestProduction ?? productionRuns[0] ?? null;
+  const currentRunId = currentRun?.task_id ?? null;
+  const exportRunId = detail?.actions.export_run_id ?? null;
+  const currentResultRun =
+    detail?.current_result_run ??
+    (exportRunId
+      ? (productionRuns.find((run) => run.task_id === exportRunId) ?? null)
+      : null);
+  const currentResultId = currentResultRun?.task_id ?? exportRunId;
+  const historyRuns = productionRuns.filter((run) => run.task_id !== currentRunId);
 
   async function handleStarted(response: WorkbenchStartResponse) {
     if (response.build?.build_id) {
@@ -446,11 +464,7 @@ export function WorkbenchTaskDetailPage() {
     );
   }
 
-  const startLabel = !hasRule
-    ? "接入并生成规则"
-    : latestProduction
-      ? "新建运行"
-      : "开始采集";
+  const startLabel = !hasRule ? "接入并生成规则" : currentRun ? "新建运行" : "开始采集";
   const startDisabled = busy || readOnly || !detail.actions.can_start;
   const startTitle = readOnly
     ? "只读服务不能开始采集"
@@ -533,16 +547,19 @@ export function WorkbenchTaskDetailPage() {
         </Badge>
         {detail.rule.needs_update ? <Badge tone="warning">有更新版本</Badge> : null}
         {detail.rule.result_stale ? <Badge tone="warning">结果基于旧规则</Badge> : null}
-        {latestProduction ? (
-          <Badge tone={taskStateTone(latestProduction.state)}>
-            {taskStateLabel(latestProduction.state)}
-            {latestProduction.outcome
-              ? ` · ${outcomeLabel(latestProduction.outcome)}`
-              : ""}
+        {currentRun ? (
+          <Badge tone={taskStateTone(currentRun.state)}>
+            {taskStateLabel(currentRun.state)}
+            {currentRun.outcome ? ` · ${outcomeLabel(currentRun.outcome)}` : ""}
           </Badge>
         ) : (
           <Badge tone="neutral">未开始采集</Badge>
         )}
+        {currentResultId && currentResultId !== currentRunId ? (
+          <Badge tone="neutral" dot={false}>
+            导出结果 {currentResultId}
+          </Badge>
+        ) : null}
       </div>
 
       <div
@@ -648,20 +665,49 @@ export function WorkbenchTaskDetailPage() {
           </Section>
 
           <Section
-            title="生产运行"
-            description={
-              detail.production_run_total > productionRuns.length
-                ? `共 ${detail.production_run_total} 次，显示最近 ${productionRuns.length} 次。`
-                : `共 ${detail.production_run_total} 次。`
-            }
+            title="当前运行"
+            description="任务最近一次生产运行；它是当前主状态，不自动等于当前有效结果。"
           >
-            {productionRuns.length === 0 ? (
+            {currentRun ? (
+              <ul>
+                <RunRow
+                  run={currentRun}
+                  exportSource={detail.actions.export_source}
+                  isCurrent
+                />
+              </ul>
+            ) : (
               <p className="px-4 py-5 text-xs text-ink-3">
                 还没有生产运行。点击上方“{startLabel}”创建第一次运行。
               </p>
+            )}
+            {currentResultId && currentResultId !== currentRunId ? (
+              <p className="border-t border-line px-4 py-2 text-[11px] text-ink-3">
+                当前导出结果来自{" "}
+                <Link
+                  className="font-medium text-accent hover:underline"
+                  to={`/tasks/${encodeURIComponent(currentResultId)}`}
+                >
+                  {currentResultId}
+                </Link>
+                ；当前运行还没有可导出的结果。
+              </p>
+            ) : null}
+          </Section>
+
+          <Section
+            title="历史运行"
+            description={
+              detail.production_run_total > productionRuns.length
+                ? `共 ${detail.production_run_total} 次生产运行，显示最近 ${productionRuns.length} 次；历史只读。`
+                : `共 ${detail.production_run_total} 次生产运行；历史只读。`
+            }
+          >
+            {historyRuns.length === 0 ? (
+              <p className="px-4 py-5 text-xs text-ink-3">还没有历史运行。</p>
             ) : (
               <ul>
-                {productionRuns.map((run) => (
+                {historyRuns.map((run) => (
                   <RunRow
                     key={run.task_id}
                     run={run}
@@ -729,18 +775,6 @@ export function WorkbenchTaskDetailPage() {
               </ul>
             )}
           </Section>
-
-          {latestProduction ? (
-            <p className="text-xs text-ink-3">
-              最新生产运行{" "}
-              <Link
-                className="font-medium text-accent hover:underline"
-                to={`/tasks/${encodeURIComponent(latestProduction.task_id)}`}
-              >
-                {latestProduction.task_id}
-              </Link>
-            </p>
-          ) : null}
 
           <p className="text-xs text-ink-3">
             双击任务进入 Agent

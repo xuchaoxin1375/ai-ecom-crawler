@@ -641,6 +641,8 @@ export interface WorkbenchNodeBuild {
   build_id: string;
   state: string;
   outcome: string | null;
+  rule_id?: string | null;
+  rule_version?: string | null;
 }
 
 export interface WorkbenchNode {
@@ -744,6 +746,8 @@ export interface WorkbenchTaskDetail {
   run_total: number;
   production_run_total: number;
   sample_run_total: number;
+  current_run?: WorkbenchTaskRun | null;
+  current_result_run?: WorkbenchTaskRun | null;
   latest_production_run: WorkbenchTaskRun | null;
   latest_sample_run: WorkbenchTaskRun | null;
 }

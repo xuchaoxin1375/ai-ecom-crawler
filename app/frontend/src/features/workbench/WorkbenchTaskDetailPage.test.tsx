@@ -301,6 +301,53 @@ it("renders task configuration, production history and samples", async () => {
   ).toBe(true);
 });
 
+it("separates the current run from history and the current result", async () => {
+  const base = detail();
+  const current = run({
+    task_id: "web-current",
+    state: "RUNNING",
+    outcome: null,
+    result_validity: "PENDING",
+    is_delivery: false,
+  });
+  const currentResult = run({ task_id: "web-result", is_delivery: true });
+  stubFetch(
+    detail({
+      runs: [current, currentResult],
+      production_run_total: 2,
+      current_run: current,
+      current_result_run: currentResult,
+      latest_production_run: current,
+      actions: {
+        ...base.actions,
+        export_run_id: "web-result",
+        export_source: "latest_production",
+      },
+    }),
+  );
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1" },
+    <WorkbenchTaskDetailPage />,
+    <Route path="/tasks/:taskId" element={<div>运行详情页</div>} />,
+  );
+
+  const currentHeading = await screen.findByRole("heading", { name: "当前运行" });
+  const currentSection = currentHeading.closest("section");
+  expect(currentSection).not.toBeNull();
+  const currentRow = within(currentSection!).getByText("web-current").closest("li");
+  expect(currentRow).not.toBeNull();
+  expect(within(currentRow!).getByText("当前")).toBeVisible();
+
+  const historyHeading = screen.getByRole("heading", { name: "历史运行" });
+  const historySection = historyHeading.closest("section");
+  expect(historySection).not.toBeNull();
+  const historyRow = within(historySection!).getByText("web-result").closest("li");
+  expect(historyRow).not.toBeNull();
+  expect(within(historyRow!).queryByText("当前")).not.toBeInTheDocument();
+  expect(within(currentSection!).getByText(/当前导出结果来自/)).toBeVisible();
+});
+
 it("does not render build Agent activity on task detail", async () => {
   stubFetch(
     detail({

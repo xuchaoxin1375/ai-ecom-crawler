@@ -2817,20 +2817,27 @@ export function WorkbenchPage() {
       build &&
       build.state === "FINISHED" &&
       build.outcome === "succeeded" &&
-      !ruleReady,
+      (ruleReady
+        ? build.rule_version && build.rule_version !== node.active_rule_version
+        : true),
     );
     const buildFailed = Boolean(
-      build &&
-      build.state === "FINISHED" &&
-      build.outcome !== "succeeded" &&
-      !ruleReady,
+      build && build.state === "FINISHED" && build.outcome !== "succeeded",
     );
     const needsOnboarding = !isGroup && !ruleReady;
     const canStart =
       !isGroup &&
+      !buildActive &&
       (ruleReady
         ? !run || (!isActiveState(runState) && runState !== null)
-        : !buildActive && !buildCandidate && !buildFailed);
+        : !buildCandidate && !buildFailed);
+    const buildStatusText = buildActive
+      ? "构建中"
+      : buildCandidate
+        ? "待激活"
+        : buildFailed
+          ? "构建失败"
+          : null;
     const dropPosition =
       dropTarget !== "root" && dropTarget?.nodeId === node.node_id
         ? dropTarget.position
@@ -3055,6 +3062,21 @@ export function WorkbenchPage() {
                         }`}
                       >
                         v{definition.rule_version}
+                      </span>
+                    ) : null}
+                    {build && buildStatusText ? (
+                      <span
+                        className={cn(
+                          "shrink-0 rounded bg-surface-sunken px-1 py-0.5 font-medium",
+                          buildFailed
+                            ? "text-danger"
+                            : buildActive
+                              ? "text-accent"
+                              : "text-warning",
+                        )}
+                        title={`查看构建 ${build.build_id}`}
+                      >
+                        {buildStatusText}
                       </span>
                     ) : null}
                     {node.needs_update ? (

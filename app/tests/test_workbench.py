@@ -528,6 +528,8 @@ class WorkbenchApiTests(unittest.TestCase):
             detail["latest_production_run"]["task_id"], production_id
         )
         self.assertEqual(detail["latest_sample_run"]["task_id"], sample_id)
+        self.assertEqual(detail["current_run"]["task_id"], production_id)
+        self.assertEqual(detail["current_result_run"]["task_id"], production_id)
         kinds = {run["task_id"]: run["run_kind"] for run in detail["runs"]}
         self.assertEqual(kinds[production_id], "production")
         self.assertEqual(kinds[sample_id], "sample")
@@ -544,6 +546,57 @@ class WorkbenchApiTests(unittest.TestCase):
         )
         self.assertTrue(production_run["is_delivery"])
         self.assertEqual(production_run["result_validity"], "CURRENT")
+
+    def test_task_detail_separates_current_run_from_current_result(self) -> None:
+        origin = "http://fixture.example"
+        (self.rules_dir / "fixture.yaml").write_text(
+            RULE_TEMPLATE.replace("__BASE__", origin), encoding="utf-8"
+        )
+        self.seed_active_rule("fixture.example")
+        _, node_id = self.create_task_node(input_url=f"{origin}/")
+
+        first = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(first.status_code, 202, first.text)
+        first_id = first.json()["task"]["task_id"]
+        self.store.update_task(
+            first_id,
+            state="FINISHED",
+            outcome="COMPLETED",
+            started_at="2026-11-30T00:00:00Z",
+        )
+
+        second = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(second.status_code, 202, second.text)
+        second_id = second.json()["task"]["task_id"]
+
+        detail = self.client.get(f"/api/workbench/tasks/{node_id}").json()
+        self.assertEqual(detail["current_run"]["task_id"], second_id)
+        self.assertEqual(detail["current_run"]["state"], "QUEUED")
+        self.assertEqual(detail["current_result_run"]["task_id"], first_id)
+        self.assertEqual(detail["actions"]["export_run_id"], first_id)
+        self.assertEqual(detail["latest_production_run"]["task_id"], second_id)
+
+    def test_start_blocks_when_site_has_active_build(self) -> None:
+        origin = "http://fixture.example"
+        (self.rules_dir / "fixture.yaml").write_text(
+            RULE_TEMPLATE.replace("__BASE__", origin), encoding="utf-8"
+        )
+        self.seed_active_rule("fixture.example")
+        _, node_id = self.create_task_node(input_url=f"{origin}/")
+        self.store.create_build(
+            BuildRecord(
+                build_id="build-active-start",
+                batch_id="b-active-start",
+                site_key="fixture.example",
+                state="RUNNING",
+            )
+        )
+
+        blocked = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        body = blocked.json()
+        self.assertEqual(body["error"]["code"], "BUILD_ACTIVE")
+        self.assertEqual(body["error"]["details"]["build_id"], "build-active-start")
 
     def test_feedback_rerun_keeps_workbench_ownership(self) -> None:
         batch_id = self.create_batch("feedback rerun ownership")
