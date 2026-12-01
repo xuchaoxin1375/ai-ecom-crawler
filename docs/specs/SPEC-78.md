@@ -2,7 +2,7 @@
 title: 构建预算与会话延续
 spec_id: SPEC-78
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 updated: 2026-12-01
 design_doc: ../78-构建预算与会话延续设计.md
@@ -70,6 +70,10 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 文档：链接 158 个文件／2008 条、示例检查和导出复核通过。
 - 截图在仓库外 `workbench/spec-78-budget-session-20261201/spec78-budget-continue-1280.png`。
 - 设计见[构建预算与会话延续设计](../78-构建预算与会话延续设计.md)。
+
+## 变更记录
+
+- 2026-12-01：预算超时改为 detach，继续会话追加至少 1200 秒；默认预算 1200 秒，重做／全量重写显式带 1200；后端、前端、8765 走查和文档检查通过。项目方验收通过，状态改为 `verified`。`build-fa7fddf9bd4a` 的旧会话在修复前已被删除，不复原；新构建视觉证据仍按 SPEC-76 后续跟踪。
 
 ## 停止条件
 
