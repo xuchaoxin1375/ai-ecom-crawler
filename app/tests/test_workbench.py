@@ -261,7 +261,11 @@ class WorkbenchApiTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def create_task_node(
-        self, *, input_url: str = "https://fixture.example/", proxy: str | None = None
+        self,
+        *,
+        input_url: str = "https://fixture.example/",
+        proxy: str | None = None,
+        attach_rule: bool = True,
     ) -> tuple[str, str]:
         group = self.client.post(
             "/api/workbench/groups",
@@ -292,7 +296,8 @@ class WorkbenchApiTests(unittest.TestCase):
         )
         self.assertEqual(created.status_code, 201, created.text)
         node_id = created.json()["node"]["node_id"]
-        self.attach_fixture_rule(node_id)
+        if attach_rule:
+            self.attach_fixture_rule(node_id)
         return group_id, node_id
 
     def attach_fixture_rule(
@@ -3527,6 +3532,121 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(
             switched.json()["error"]["code"], "INVALID_TASK_TYPE"
         )
+
+    def test_update_task_allows_name_url_and_parent_before_rule(self) -> None:
+        _, node_id = self.create_task_node(attach_rule=False)
+        new_group = self.create_group("新目录")
+        batch_id = self.create_batch()
+        self.store.update_workbench_task(node_id, utc_now(), batch_id=batch_id)
+
+        updated = self.client.patch(
+            f"/api/workbench/tasks/{node_id}",
+            json={
+                "name": "新站点",
+                "input_url": "https://new.example/shop/",
+                "parent_id": new_group,
+            },
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        body = updated.json()
+        self.assertTrue(body["url_changed"])
+        self.assertTrue(body["batch_detached"])
+        self.assertEqual(body["node"]["name"], "新站点")
+        self.assertEqual(body["node"]["parent_id"], new_group)
+        definition = body["definition"]
+        self.assertEqual(definition["input_url"], "https://new.example/shop/")
+        self.assertEqual(definition["domain"], "new.example")
+        self.assertEqual(definition["site_key"], "new.example")
+        self.assertIsNone(definition["batch_id"])
+
+        tree = {
+            node["node_id"]: node
+            for node in self.client.get("/api/workbench/tree").json()["nodes"]
+        }
+        self.assertEqual(tree[node_id]["name"], "新站点")
+        self.assertEqual(tree[node_id]["parent_id"], new_group)
+
+    def test_update_task_locks_url_after_rule_or_successful_build(self) -> None:
+        _, node_id = self.create_task_node()
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+
+        locked = self.client.patch(
+            f"/api/workbench/tasks/{node_id}",
+            json={"input_url": "https://other.example/"},
+        )
+        self.assertEqual(locked.status_code, 409, locked.text)
+        self.assertEqual(locked.json()["error"]["code"], "URL_LOCKED")
+
+        renamed = self.client.patch(
+            f"/api/workbench/tasks/{node_id}",
+            json={"name": "规则任务", "input_url": definition.input_url},
+        )
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        self.assertEqual(renamed.json()["node"]["name"], "规则任务")
+
+        _, candidate_node = self.create_task_node(
+            attach_rule=False, input_url="https://candidate.example/"
+        )
+        candidate_definition = self.store.get_workbench_task_def(candidate_node)
+        assert candidate_definition is not None
+        self.store.create_build(
+            BuildRecord(
+                build_id="build-url-candidate",
+                batch_id="b-test",
+                site_key=candidate_definition.site_key,
+                origin_task_id=candidate_node,
+                state="FINISHED",
+                outcome="succeeded",
+            )
+        )
+        candidate_locked = self.client.patch(
+            f"/api/workbench/tasks/{candidate_node}",
+            json={"input_url": "https://fixed.example/"},
+        )
+        self.assertEqual(candidate_locked.status_code, 409, candidate_locked.text)
+        self.assertEqual(candidate_locked.json()["error"]["code"], "URL_LOCKED")
+        tree = {
+            node["node_id"]: node
+            for node in self.client.get("/api/workbench/tree").json()["nodes"]
+        }
+        self.assertIn("候选", tree[candidate_node]["url_lock_reason"])
+
+    def test_update_task_allows_url_after_failed_build_and_hides_old_build(self) -> None:
+        _, node_id = self.create_task_node(
+            attach_rule=False, input_url="https://typo.example/"
+        )
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        self.store.create_build(
+            BuildRecord(
+                build_id="build-url-failed",
+                batch_id="b-test",
+                site_key=definition.site_key,
+                origin_task_id=node_id,
+                state="FINISHED",
+                outcome="failed",
+            )
+        )
+        tree_before = {
+            node["node_id"]: node
+            for node in self.client.get("/api/workbench/tree").json()["nodes"]
+        }
+        self.assertEqual(
+            tree_before[node_id]["build"]["build_id"], "build-url-failed"
+        )
+
+        fixed = self.client.patch(
+            f"/api/workbench/tasks/{node_id}",
+            json={"input_url": "https://fixed.example/"},
+        )
+        self.assertEqual(fixed.status_code, 200, fixed.text)
+        self.assertTrue(fixed.json()["url_changed"])
+        tree_after = {
+            node["node_id"]: node
+            for node in self.client.get("/api/workbench/tree").json()["nodes"]
+        }
+        self.assertIsNone(tree_after[node_id].get("build"))
 
     def test_import_batch_adds_definitions_and_skips_duplicates(self) -> None:
         group = self.client.post(

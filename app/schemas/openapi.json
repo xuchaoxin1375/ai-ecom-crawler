@@ -4223,6 +4223,19 @@
             ],
             "title": "Country"
           },
+          "input_url": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Url"
+          },
           "language": {
             "anyOf": [
               {
@@ -4257,6 +4270,19 @@
             ],
             "title": "Market"
           },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
           "note": {
             "anyOf": [
               {
@@ -4268,6 +4294,18 @@
               }
             ],
             "title": "Note"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
           },
           "proxy": {
             "anyOf": [

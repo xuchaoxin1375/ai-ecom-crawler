@@ -1457,7 +1457,7 @@ it("edits a task definition from the tree menu", async () => {
   fireEvent.contextMenu(await within(treePanel).findByText("fixture.example"));
   fireEvent.click(await screen.findByRole("menuitem", { name: "编辑任务" }));
   const dialog = await screen.findByRole("dialog", { name: "编辑任务" });
-  fireEvent.change(within(dialog).getByLabelText("市场"), {
+  fireEvent.change(within(dialog).getByLabelText(/市场/), {
     target: { value: "FR" },
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "保存任务" }));
@@ -1469,6 +1469,75 @@ it("edits a task definition from the tree menu", async () => {
       ),
     ).toBe(true),
   );
+});
+
+it("edits name, URL and parent from the task pencil", async () => {
+  const editableTree: WorkbenchTreePayload = {
+    nodes: [
+      nodes[0],
+      {
+        ...nodes[1],
+        definition: { ...definition, rule_version: "" },
+      },
+      {
+        node_id: "g-2",
+        node_type: "group",
+        parent_id: null,
+        name: "新目录",
+        sort_order: 1,
+        created_at: date,
+        updated_at: date,
+        task_count: 0,
+        running_count: 0,
+      },
+    ],
+  };
+  const fetchMock = stubFetch(false, recent, editableTree);
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "fixture.example 编辑基本信息",
+    }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "编辑任务" });
+  const urlInput = within(dialog).getByLabelText(/站点 URL/);
+  expect(urlInput).toBeEnabled();
+  fireEvent.change(within(dialog).getByLabelText(/显示名称/), {
+    target: { value: "新名称" },
+  });
+  fireEvent.change(urlInput, {
+    target: { value: "https://new.example/shop/" },
+  });
+  fireEvent.change(within(dialog).getByLabelText("目标目录"), {
+    target: { value: "" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "保存任务" }));
+  await waitFor(() => {
+    const call = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        String(url).includes("/api/workbench/tasks/n-1") && init?.method === "PATCH",
+    );
+    expect(call).toBeTruthy();
+    const body = JSON.parse(String(call?.[1]?.body));
+    expect(body.name).toBe("新名称");
+    expect(body.input_url).toBe("https://new.example/shop/");
+    expect(body.parent_id).toBeNull();
+  });
+});
+
+it("locks URL editing once a task has a rule", async () => {
+  stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: "fixture.example 编辑基本信息",
+    }),
+  );
+  const dialog = await screen.findByRole("dialog", { name: "编辑任务" });
+  expect(within(dialog).getByLabelText(/站点 URL/)).toBeDisabled();
+  expect(within(dialog).getByText(/URL 已锁定/)).toBeInTheDocument();
 });
 
 it("offers data cleanup from the tree task menu", async () => {

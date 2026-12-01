@@ -58,6 +58,9 @@ interface WorkbenchTaskDialogProps {
   mode?: "create" | "edit";
   definition?: WorkbenchDefinition | null;
   initialParentId?: string | null;
+  nodeName?: string;
+  nodeParentId?: string | null;
+  urlLockedReason?: string;
   busy?: boolean;
   error?: string;
   onOpenChange: (open: boolean) => void;
@@ -71,6 +74,9 @@ export function WorkbenchTaskDialog({
   mode = "create",
   definition = null,
   initialParentId = null,
+  nodeName = "",
+  nodeParentId = null,
+  urlLockedReason = "",
   busy = false,
   error = "",
   onOpenChange,
@@ -78,7 +84,7 @@ export function WorkbenchTaskDialog({
   onSubmitUpdate,
 }: WorkbenchTaskDialogProps) {
   const editing = mode === "edit" && definition !== null;
-  const [name, setName] = useState("");
+  const [name, setName] = useState(nodeName);
   const [inputUrl, setInputUrl] = useState(definition?.input_url ?? "");
   const [parentId, setParentId] = useState(initialParentId ?? "");
   const [nestedPathEnabled, setNestedPathEnabled] = useState(readNestedPathEnabled);
@@ -206,20 +212,29 @@ export function WorkbenchTaskDialog({
 
   function submit() {
     const url = inputUrl.trim();
-    if (!editing && !url) {
+    if (!url) {
       setLocalError("站点 URL 不能为空");
       return;
     }
-    if (!editing) {
-      const parsedUrl = (() => {
-        try {
-          return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `https://${url}`);
-        } catch {
-          return null;
-        }
-      })();
-      if (!parsedUrl || !/^https?:$/.test(parsedUrl.protocol)) {
-        setLocalError("请输入有效的 http(s) URL");
+    const parsedUrl = (() => {
+      try {
+        return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `https://${url}`);
+      } catch {
+        return null;
+      }
+    })();
+    if (!parsedUrl || !/^https?:$/.test(parsedUrl.protocol)) {
+      setLocalError("请输入有效的 http(s) URL");
+      return;
+    }
+    if (editing) {
+      const trimmed = name.trim();
+      if (!trimmed) {
+        setLocalError("任务名称不能为空");
+        return;
+      }
+      if (trimmed.length > MAX_TREE_NAME_LENGTH) {
+        setLocalError(`任务名称不能超过 ${MAX_TREE_NAME_LENGTH} 个字符`);
         return;
       }
     }
@@ -288,12 +303,19 @@ export function WorkbenchTaskDialog({
       task_type: taskType,
     };
     if (editing) {
-      onSubmitUpdate?.(update);
+      const next: WorkbenchTaskUpdateRequest = {
+        ...update,
+        name: name.trim(),
+      };
+      if (url !== (definition?.input_url ?? "")) {
+        next.input_url = parsedUrl.toString();
+      }
+      if ((parentId || null) !== (nodeParentId ?? null)) {
+        next.parent_id = parentId || null;
+      }
+      onSubmitUpdate?.(next);
       return;
     }
-    const parsedUrl = new URL(
-      /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `https://${url}`,
-    );
     onSubmit(
       {
         ...update,
@@ -389,15 +411,16 @@ export function WorkbenchTaskDialog({
                       id="workbench-task-url"
                       value={inputUrl}
                       placeholder="https://www.example.com/"
-                      disabled={editing}
+                      disabled={editing && Boolean(urlLockedReason)}
                       onChange={(event) => {
                         setInputUrl(event.target.value);
                         setLocalError("");
                       }}
                     />
                     {editing ? (
-                      <p className="mt-1 text-[11px] text-ink-3">
-                        站点身份只读；需要换站点时请新建任务。
+                      <p className="mt-1 text-[11px] leading-5 text-ink-3">
+                        {urlLockedReason ||
+                          "规则生成前可修改 URL；修改后会按新入口重新接入并脱离原分组，旧构建保留为历史。"}
                       </p>
                     ) : null}
                   </div>
@@ -410,93 +433,107 @@ export function WorkbenchTaskDialog({
                         </code>
                       </p>
                     </div>
-                  ) : (
-                    <>
-                      <div>
-                        <label
-                          className="mb-1 block text-xs font-medium text-ink-3"
-                          htmlFor="workbench-task-name"
-                        >
-                          显示名称
-                        </label>
-                        <Input
-                          id="workbench-task-name"
-                          value={name}
-                          maxLength={
-                            nestedPathEnabled
-                              ? MAX_CREATE_PATH_LENGTH
-                              : MAX_TREE_NAME_LENGTH
-                          }
-                          placeholder={
-                            nestedPathEnabled
-                              ? "默认使用域名；可用 / 指定目录"
-                              : "默认使用域名"
-                          }
-                          aria-invalid={hasPathError || undefined}
-                          aria-describedby={
-                            hasPathError || hasPathPreview
-                              ? "workbench-task-path-hint"
-                              : undefined
-                          }
-                          onChange={(event) => setName(event.target.value)}
+                  ) : null}
+                  <div>
+                    <label
+                      className="mb-1 block text-xs font-medium text-ink-3"
+                      htmlFor="workbench-task-name"
+                    >
+                      显示名称
+                      {editing ? <span className="text-danger"> *</span> : null}
+                    </label>
+                    <Input
+                      id="workbench-task-name"
+                      value={name}
+                      maxLength={
+                        editing
+                          ? MAX_TREE_NAME_LENGTH
+                          : nestedPathEnabled
+                            ? MAX_CREATE_PATH_LENGTH
+                            : MAX_TREE_NAME_LENGTH
+                      }
+                      placeholder={
+                        editing
+                          ? "任务显示名称"
+                          : nestedPathEnabled
+                            ? "默认使用域名；可用 / 指定目录"
+                            : "默认使用域名"
+                      }
+                      aria-invalid={!editing && hasPathError ? true : undefined}
+                      aria-describedby={
+                        !editing && (hasPathError || hasPathPreview)
+                          ? "workbench-task-path-hint"
+                          : undefined
+                      }
+                      onChange={(event) => {
+                        setName(event.target.value);
+                        setLocalError("");
+                      }}
+                    />
+                    {editing ? (
+                      <p className="mt-1 text-[11px] leading-5 text-ink-3">
+                        只改显示名称，不改任务 ID、规则或历史运行。
+                      </p>
+                    ) : null}
+                  </div>
+                  <div>
+                    <label
+                      className="mb-1 block text-xs font-medium text-ink-3"
+                      htmlFor="workbench-task-parent"
+                    >
+                      目标目录
+                    </label>
+                    <Select
+                      id="workbench-task-parent"
+                      value={parentId}
+                      onChange={(event) => setParentId(event.target.value)}
+                    >
+                      <option value="">根目录</option>
+                      {groups.map((group) => (
+                        <option key={group.node_id} value={group.node_id}>
+                          {paths.get(group.node_id) ?? group.name}
+                        </option>
+                      ))}
+                    </Select>
+                    {editing ? (
+                      <p className="mt-1 text-[11px] leading-5 text-ink-3">
+                        只改目录归属，不影响规则、运行或导出。
+                      </p>
+                    ) : null}
+                  </div>
+                  {!editing ? (
+                    <div className="sm:col-span-2">
+                      <div className="flex items-start gap-2 text-xs text-ink-2">
+                        <Checkbox
+                          id="workbench-task-nested-path"
+                          className="mt-0.5"
+                          checked={nestedPathEnabled}
+                          onChange={(event) => {
+                            setNestedPathEnabled(event.target.checked);
+                            persistNestedPathEnabled(event.target.checked);
+                            setLocalError("");
+                          }}
                         />
-                      </div>
-                      <div>
-                        <label
-                          className="mb-1 block text-xs font-medium text-ink-3"
-                          htmlFor="workbench-task-parent"
-                        >
-                          目标目录
+                        <label className="min-w-0" htmlFor="workbench-task-nested-path">
+                          使用 <code className="font-mono">/</code> 创建多级目录
+                          <span className="mt-0.5 block text-[11px] leading-5 text-ink-3">
+                            例如 法国 / 纺织 / fixture.example；最后一段作为任务名称。
+                          </span>
                         </label>
-                        <Select
-                          id="workbench-task-parent"
-                          value={parentId}
-                          onChange={(event) => setParentId(event.target.value)}
-                        >
-                          <option value="">根目录</option>
-                          {groups.map((group) => (
-                            <option key={group.node_id} value={group.node_id}>
-                              {paths.get(group.node_id) ?? group.name}
-                            </option>
-                          ))}
-                        </Select>
                       </div>
-                      <div className="sm:col-span-2">
-                        <div className="flex items-start gap-2 text-xs text-ink-2">
-                          <Checkbox
-                            id="workbench-task-nested-path"
-                            className="mt-0.5"
-                            checked={nestedPathEnabled}
-                            onChange={(event) => {
-                              setNestedPathEnabled(event.target.checked);
-                              persistNestedPathEnabled(event.target.checked);
-                              setLocalError("");
-                            }}
-                          />
-                          <label
-                            className="min-w-0"
-                            htmlFor="workbench-task-nested-path"
-                          >
-                            使用 <code className="font-mono">/</code> 创建多级目录
-                            <span className="mt-0.5 block text-[11px] leading-5 text-ink-3">
-                              例如 法国 / 纺织 / fixture.example；最后一段作为任务名称。
-                            </span>
-                          </label>
-                        </div>
-                        <div id="workbench-task-path-hint">
-                          {namePlan && !namePlan.ok ? (
-                            <p className="mt-1 text-xs text-danger">{namePlan.error}</p>
-                          ) : namePlan && namePlan.segments.length > 1 ? (
-                            <p className="mt-1 text-[11px] leading-5 text-ink-3">
-                              将创建：
-                              {parentPath ? `${parentPath} / ` : ""}
-                              {namePlan.segments.join(" / ")}（最后一段为任务名称）
-                            </p>
-                          ) : null}
-                        </div>
+                      <div id="workbench-task-path-hint">
+                        {namePlan && !namePlan.ok ? (
+                          <p className="mt-1 text-xs text-danger">{namePlan.error}</p>
+                        ) : namePlan && namePlan.segments.length > 1 ? (
+                          <p className="mt-1 text-[11px] leading-5 text-ink-3">
+                            将创建：
+                            {parentPath ? `${parentPath} / ` : ""}
+                            {namePlan.segments.join(" / ")}（最后一段为任务名称）
+                          </p>
+                        ) : null}
                       </div>
-                    </>
-                  )}
+                    </div>
+                  ) : null}
                   {editing ? (
                     <div>
                       <label
@@ -538,22 +575,6 @@ export function WorkbenchTaskDialog({
                   <div>
                     <label
                       className="mb-1 block text-xs font-medium text-ink-3"
-                      htmlFor="workbench-task-market"
-                    >
-                      市场
-                    </label>
-                    <Input
-                      id="workbench-task-market"
-                      value={market}
-                      maxLength={20}
-                      onChange={(event) => {
-                        setMarket(event.target.value);
-                      }}
-                    />
-                  </div>
-                  <div>
-                    <label
-                      className="mb-1 block text-xs font-medium text-ink-3"
                       htmlFor="workbench-task-country"
                     >
                       国家
@@ -562,7 +583,25 @@ export function WorkbenchTaskDialog({
                       id="workbench-task-country"
                       value={country}
                       maxLength={20}
+                      placeholder="例如 FR"
                       onChange={(event) => setCountry(event.target.value)}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      className="mb-1 block text-xs font-medium text-ink-3"
+                      htmlFor="workbench-task-market"
+                    >
+                      市场（可选）
+                    </label>
+                    <Input
+                      id="workbench-task-market"
+                      value={market}
+                      maxLength={20}
+                      placeholder="留空按站点判断"
+                      onChange={(event) => {
+                        setMarket(event.target.value);
+                      }}
                     />
                   </div>
                   <div>
@@ -570,15 +609,19 @@ export function WorkbenchTaskDialog({
                       className="mb-1 block text-xs font-medium text-ink-3"
                       htmlFor="workbench-task-language"
                     >
-                      语言
+                      语言（可选）
                     </label>
                     <Input
                       id="workbench-task-language"
                       value={language}
                       maxLength={20}
+                      placeholder="留空按站点判断"
                       onChange={(event) => setLanguage(event.target.value)}
                     />
                   </div>
+                  <p className="text-[11px] leading-5 text-ink-3 sm:col-span-2">
+                    通常只填国家即可；市场与语言可留空，构建时按站点实际语言和币种判断。
+                  </p>
                   <div className="sm:col-span-2">
                     <label
                       className="mb-1 block text-xs font-medium text-ink-3"

@@ -161,6 +161,7 @@ import { WorkbenchTaskRuns } from "./WorkbenchTaskRuns";
 import { WorkbenchTreeToggle } from "./WorkbenchTreeToggle";
 import { useWorkbenchTreeCollapsed } from "./workbenchTreeState";
 import { planWorkbenchPath } from "./workbenchTreePath";
+import { taskUrlLockReason } from "./workbenchTaskEdit";
 import {
   WorkbenchConfirmDialog,
   WorkbenchDefaultAttachDialog,
@@ -1401,10 +1402,14 @@ export function WorkbenchPage() {
     setFormBusy("edit-task");
     setDialogError("");
     try {
-      await updateWorkbenchTask(editNode.node_id, values);
+      const response = await updateWorkbenchTask(editNode.node_id, values);
+      const savedName = values.name?.trim() || editNode.name;
       setEditNode(null);
       await refreshWorkbench();
-      showToast("success", `任务「${editNode.name}」已保存；后续运行使用新属性。`);
+      const parts = [`任务「${savedName}」已保存`];
+      if (response.url_changed) parts.push("后续接入使用新 URL");
+      if (response.batch_detached) parts.push("已脱离原分组");
+      showToast("success", `${parts.join("；")}。`);
     } catch (error) {
       setDialogError(errorText(error));
     } finally {
@@ -3142,6 +3147,27 @@ export function WorkbenchPage() {
               )}
             </button>
           ) : null}
+          {!isGroup && !treeSelectionMode ? (
+            <button
+              type="button"
+              className={cn(
+                "flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-ink-3 transition-opacity hover:bg-surface-muted hover:text-accent focus-visible:opacity-100",
+                selected
+                  ? "opacity-100"
+                  : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100",
+              )}
+              aria-label={`${node.name} 编辑基本信息`}
+              title={readOnly ? "只读预览不能编辑" : "编辑基本信息"}
+              disabled={readOnly}
+              onClick={(event) => {
+                event.stopPropagation();
+                selectNode(node);
+                openEditTask(node);
+              }}
+            >
+              <Pencil size={13} aria-hidden="true" />
+            </button>
+          ) : null}
           <button
             type="button"
             className={cn(
@@ -3241,9 +3267,9 @@ export function WorkbenchPage() {
                 <h2 className="text-xs font-semibold text-ink">任务目录</h2>
                 <p
                   className="truncate text-[10.5px] text-ink-3"
-                  title="右键打开操作菜单，双击任务打开详情，拖拽调整归属"
+                  title="双击任务打开详情；铅笔或右键菜单编辑基本信息；拖拽调整归属"
                 >
-                  右键操作 · 双击详情
+                  双击详情 · 右键编辑
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-0.5">
@@ -4796,6 +4822,14 @@ export function WorkbenchPage() {
           mode="edit"
           definition={editNode.definition ?? null}
           nodes={nodes}
+          nodeName={editNode.name}
+          initialParentId={editNode.parent_id}
+          nodeParentId={editNode.parent_id}
+          urlLockedReason={taskUrlLockReason(
+            editNode.definition,
+            editNode.build,
+            editNode.url_lock_reason,
+          )}
           busy={formBusy === "edit-task"}
           error={dialogError}
           onOpenChange={(open) => {

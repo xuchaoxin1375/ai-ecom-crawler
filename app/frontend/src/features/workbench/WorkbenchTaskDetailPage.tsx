@@ -1,11 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Download,
-  ExternalLink,
   GitBranchPlus,
+  Pencil,
   Play,
   RefreshCw,
   ShieldCheck,
@@ -15,6 +15,8 @@ import {
   getBuilds,
   getSystemInfo,
   getWorkbenchTaskDetail,
+  getWorkbenchTree,
+  updateWorkbenchTask,
   workbenchTaskExportUrl,
   type BuildMessages,
   type BuildStatus,
@@ -22,6 +24,7 @@ import {
   type WorkbenchStartResponse,
   type WorkbenchTaskDetail,
   type WorkbenchTaskRun,
+  type WorkbenchTaskUpdateRequest,
 } from "../../lib/api";
 import {
   formatNumber,
@@ -42,6 +45,8 @@ import { RuleSourceViewer } from "../rules/RuleSourceViewer";
 import { useBuildStream } from "../sites/useBuildStream";
 import { taskTypeLabel } from "../tasks/task";
 import { WorkbenchStartDialog } from "./WorkbenchStartDialogs";
+import { WorkbenchTaskDialog } from "./WorkbenchTaskDialog";
+import { taskUrlLockReason } from "./workbenchTaskEdit";
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -348,11 +353,15 @@ function BuildActivityTab({
 export function WorkbenchTaskDetailPage() {
   const { nodeId = "" } = useParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeView = searchParams.get("view") === "agent" ? "agent" : "overview";
   const { toast, showToast, dismissToast } = useToast();
   const [busy, setBusy] = useState(false);
   const [startOpen, setStartOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState("");
 
   function selectView(view: "overview" | "agent") {
     const next = new URLSearchParams(searchParams);
@@ -364,6 +373,10 @@ export function WorkbenchTaskDetailPage() {
     queryKey: ["workbench-task-detail", nodeId],
     queryFn: ({ signal }) => getWorkbenchTaskDetail(nodeId, signal),
     enabled: Boolean(nodeId),
+  });
+  const treeQuery = useQuery({
+    queryKey: ["workbench-tree"],
+    queryFn: ({ signal }) => getWorkbenchTree(signal),
   });
   const systemQuery = useQuery({
     queryKey: ["system-info"],
@@ -394,6 +407,50 @@ export function WorkbenchTaskDetailPage() {
       : null);
   const currentResultId = currentResultRun?.task_id ?? exportRunId;
   const historyRuns = productionRuns.filter((run) => run.task_id !== currentRunId);
+  const treeNode =
+    treeQuery.data?.nodes.find((node) => node.node_id === nodeId) ?? null;
+  const editUrlLock = taskUrlLockReason(
+    definition,
+    detail?.build ?? treeNode?.build,
+    treeNode?.url_lock_reason,
+  );
+
+  async function openEditTask() {
+    if (!definition || readOnly) return;
+    setEditError("");
+    if (!treeQuery.data) {
+      const result = await treeQuery.refetch();
+      if (result.error || !result.data) {
+        showToast("error", "无法加载任务目录，暂时不能编辑任务。");
+        return;
+      }
+    }
+    setEditOpen(true);
+  }
+
+  async function submitTaskEdit(values: WorkbenchTaskUpdateRequest) {
+    if (!nodeId || readOnly || !detail) return;
+    setEditBusy(true);
+    setEditError("");
+    try {
+      const response = await updateWorkbenchTask(nodeId, values);
+      const savedName = values.name?.trim() || detail.node.name;
+      setEditOpen(false);
+      await Promise.all([
+        detailQuery.refetch(),
+        queryClient.invalidateQueries({ queryKey: ["workbench-tree"] }),
+        queryClient.invalidateQueries({ queryKey: ["workbench-recent"] }),
+      ]);
+      const parts = [`任务「${savedName}」已保存`];
+      if (response.url_changed) parts.push("后续接入使用新 URL");
+      if (response.batch_detached) parts.push("已脱离原分组");
+      showToast("success", `${parts.join("；")}。`);
+    } catch (error) {
+      setEditError(errorText(error));
+    } finally {
+      setEditBusy(false);
+    }
+  }
 
   async function handleStarted(response: WorkbenchStartResponse) {
     if (response.build?.build_id) {
@@ -502,6 +559,21 @@ export function WorkbenchTaskDetailPage() {
             >
               <Play size={14} aria-hidden="true" />
               {busy ? "处理中…" : startLabel}
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => void openEditTask()}
+              disabled={readOnly || !definition || editBusy || !nodeId}
+              title={
+                readOnly
+                  ? "只读服务不能编辑任务"
+                  : !definition
+                    ? "任务配置不完整，暂时不能编辑"
+                    : "编辑任务基本信息"
+              }
+            >
+              <Pencil size={14} aria-hidden="true" />
+              编辑任务
             </Button>
             <Button asChild variant="secondary">
               <Link to={`/workbench?node=${encodeURIComponent(nodeId)}&rule=1`}>
@@ -632,8 +704,8 @@ export function WorkbenchTaskDetailPage() {
                 {definition?.input_url || "—"}
               </Fact>
               <Fact label="任务类型">{taskTypeLabel(definition?.task_type)}</Fact>
-              <Fact label="市场 / 国家 / 语言">
-                {[definition?.market, definition?.country, definition?.language]
+              <Fact label="国家 / 市场 / 语言">
+                {[definition?.country, definition?.market, definition?.language]
                   .filter(Boolean)
                   .join(" · ") || "—"}
               </Fact>
@@ -785,12 +857,33 @@ export function WorkbenchTaskDetailPage() {
           </Section>
 
           <p className="text-xs text-ink-3">
-            双击任务进入 Agent
-            活动；运行行仍进入运行详情。需要修改任务配置时，回到任务树使用“编辑任务”。
-            <ExternalLink size={12} className="ml-1 inline" aria-hidden="true" />
+            任务配置可在页头「编辑任务」修改；双击任务树仍进入 Agent
+            活动，运行行进入运行详情。
           </p>
         </>
       )}
+
+      {definition ? (
+        <WorkbenchTaskDialog
+          key={`edit-${nodeId}`}
+          open={editOpen}
+          mode="edit"
+          definition={definition}
+          nodes={treeQuery.data?.nodes ?? []}
+          nodeName={detail.node.name}
+          initialParentId={detail.node.parent_id}
+          nodeParentId={detail.node.parent_id}
+          urlLockedReason={editUrlLock}
+          busy={editBusy}
+          error={editError}
+          onOpenChange={(open) => {
+            setEditOpen(open);
+            if (!open) setEditError("");
+          }}
+          onSubmit={() => undefined}
+          onSubmitUpdate={(values) => void submitTaskEdit(values)}
+        />
+      ) : null}
 
       <WorkbenchStartDialog
         open={startOpen}

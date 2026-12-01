@@ -295,6 +295,9 @@ class WorkbenchTaskCreateRequest(BaseModel):
 class WorkbenchTaskUpdateRequest(BaseModel):
     rule_id: str | None = Field(default=None, min_length=1, max_length=200)
     rule_version: str | None = Field(default=None, min_length=1, max_length=120)
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    input_url: str | None = Field(default=None, min_length=1, max_length=1000)
+    parent_id: str | None = Field(default=None, max_length=40)
     task_type: Literal["product", "discovery"] | None = None
     collection_mode: Literal["sample", "formal"] | None = None
     country: str | None = Field(default=None, max_length=80)
@@ -3001,6 +3004,28 @@ def _workbench_definition_payload(definition: WorkbenchTaskDef | None) -> dict[s
     }
 
 
+def _workbench_url_lock_reason(
+    definition: WorkbenchTaskDef, builds: list[BuildRecord]
+) -> str:
+    """Explain why a task URL can no longer be edited.
+
+    URL edits are only safe before any rule is written: a rule or a successful
+    candidate targets the old site identity, and an active build is still
+    reading the old entry URL. ``builds`` is scoped to the current site key so
+    historical builds from an old URL do not lock the new entry.
+    """
+    if definition.rule_version:
+        return "任务已生成规则，URL 已锁定；如需换站点请新建任务。"
+    if any(build.state in ACTIVE_BUILD_STATES for build in builds):
+        return "构建进行中，结束后可修改 URL。"
+    if any(
+        build.state == "FINISHED" and build.outcome == "succeeded"
+        for build in builds
+    ):
+        return "已生成候选规则，URL 已锁定；如需换站点请新建任务。"
+    return ""
+
+
 _RUN_DISCOVERY_DETAIL_MARKERS = (
     "max_sitemaps",
     "max_navigation",
@@ -3341,14 +3366,18 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
     definitions = {item.node_id: item for item in store.list_workbench_task_defs()}
     site_by_node: dict[str, Any] = {}
     build_by_node: dict[str, Any] = {}
+    url_lock_by_node: dict[str, str] = {}
     for node_id, definition in definitions.items():
         if definition.batch_id:
             site = store.get_batch_site(definition.batch_id, definition.site_key)
             if site is not None:
                 site_by_node[node_id] = site
-        builds = store.list_builds(origin_task_id=node_id, limit=1)
+        builds = store.list_builds(
+            origin_task_id=node_id, site_key=definition.site_key, limit=None
+        )
         if builds:
             build_by_node[node_id] = builds[0]
+        url_lock_by_node[node_id] = _workbench_url_lock_reason(definition, builds)
     runs = sorted(store.list_workbench_task_runs(), key=lambda item: item.created_at)
     production_by_node: dict[str, Task] = {}
     sample_by_node: dict[str, Task] = {}
@@ -3405,6 +3434,7 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
             site = site_by_node.get(node.node_id)
             build = build_by_node.get(node.node_id)
             payload["site_readiness"] = site.readiness if site is not None else None
+            payload["url_lock_reason"] = url_lock_by_node.get(node.node_id, "")
             payload["build"] = (
                 {
                     "build_id": build.build_id,
@@ -3514,7 +3544,9 @@ def _workbench_task_detail_payload(
         else None
     )
     batch = store.get_batch(definition.batch_id) if definition.batch_id else None
-    builds = store.list_builds(origin_task_id=node_id, limit=1)
+    builds = store.list_builds(
+        origin_task_id=node_id, site_key=definition.site_key, limit=1
+    )
     build = builds[0] if builds else None
     tasks: list[Task] = []
     for run in store.list_workbench_task_runs():
@@ -3740,7 +3772,9 @@ def _workbench_start_preview_payload(
         else None
     )
     batch = store.get_batch(definition.batch_id) if definition.batch_id else None
-    builds = store.list_builds(origin_task_id=node_id, limit=1)
+    builds = store.list_builds(
+        origin_task_id=node_id, site_key=definition.site_key, limit=1
+    )
     build = builds[0] if builds else None
     tasks: list[Task] = []
     for run in store.list_workbench_task_runs():
@@ -9850,6 +9884,9 @@ def create_app(
         definition = store.get_workbench_task_def(node_id)
         if definition is None:
             raise _error("NOT_FOUND", f"unknown workbench task: {node_id}", 404)
+        node = store.get_workbench_node(node_id)
+        if node is None:
+            raise _error("NOT_FOUND", f"unknown workbench node: {node_id}", 404)
         updates = payload.model_dump(exclude_unset=True)
         for key in ("country", "language", "market", "category", "proxy", "note"):
             if key in updates:
@@ -9876,15 +9913,99 @@ def create_app(
                 "已有规则的任务不能修改任务类型；请新建任务",
                 409,
             )
+        name = updates.pop("name", None)
+        if name is not None:
+            name = name.strip()
+            if not name or any(ord(char) < 32 for char in name):
+                raise _error("VALIDATION_ERROR", "任务名称不能为空", 422)
+            updates["name"] = name
+        input_url = updates.pop("input_url", None)
+        url_changed = False
+        batch_detached = False
+        batch = (
+            store.get_batch(definition.batch_id) if definition.batch_id else None
+        )
+        if input_url is not None:
+            input_url = input_url.strip()
+            if not input_url:
+                raise _error("INVALID_SITE", "站点 URL 不能为空", 422)
+            if input_url != definition.input_url:
+                builds = store.list_builds(
+                    origin_task_id=node_id,
+                    site_key=definition.site_key,
+                    limit=None,
+                )
+                lock_reason = _workbench_url_lock_reason(definition, builds)
+                if lock_reason:
+                    raise _error("URL_LOCKED", lock_reason, 409)
+                parsed = normalize_site(input_url)
+                if not parsed.valid or not (parsed.site_key or parsed.domain):
+                    raise _error(
+                        "INVALID_SITE",
+                        parsed.error or "站点 URL 无效",
+                        422,
+                    )
+                updates["input_url"] = input_url
+                updates["domain"] = parsed.domain
+                updates["site_key"] = parsed.site_key or parsed.domain
+                url_changed = True
+                if definition.batch_id:
+                    updates["batch_id"] = None
+                    batch_detached = bool(batch and not batch.hidden)
+        if "parent_id" in updates:
+            target_parent = updates["parent_id"]
+            if target_parent is not None:
+                parent = store.get_workbench_node(target_parent)
+                if parent is None:
+                    raise _error(
+                        "NOT_FOUND",
+                        f"unknown workbench parent: {target_parent}",
+                        404,
+                    )
+                if parent.node_type != "group":
+                    raise _error(
+                        "INVALID_PARENT",
+                        "parent must be a workbench group",
+                        409,
+                    )
         if "limits" in updates and updates["limits"] is None:
             updates.pop("limits")
+        if not updates:
+            return {
+                "definition": _workbench_definition_payload(definition),
+                "node": {
+                    "node_id": node.node_id,
+                    "node_type": node.node_type,
+                    "parent_id": node.parent_id,
+                    "name": node.name,
+                    "sort_order": node.sort_order,
+                },
+                "url_changed": False,
+                "batch_detached": False,
+            }
         try:
             updated = store.update_workbench_task(node_id, utc_now(), **updates)
         except KeyError as exc:
             raise _error("NOT_FOUND", str(exc), 404) from exc
         except ValueError as exc:
-            raise _error("INVALID_TASK", str(exc), 400) from exc
-        return {"definition": _workbench_definition_payload(updated)}
+            code = "INVALID_MOVE" if "parent_id" in updates else "INVALID_TASK"
+            status = 409 if "parent_id" in updates else 400
+            raise _error(code, str(exc), status) from exc
+        refreshed = store.get_workbench_node(node_id)
+        if refreshed is None:
+            raise _error("NOT_FOUND", f"unknown workbench node: {node_id}", 404)
+        return {
+            "definition": _workbench_definition_payload(updated),
+            "node": {
+                "node_id": refreshed.node_id,
+                "node_type": refreshed.node_type,
+                "parent_id": refreshed.parent_id,
+                "name": refreshed.name,
+                "sort_order": refreshed.sort_order,
+            },
+            "url_changed": url_changed,
+            "batch_detached": batch_detached,
+        }
 
     def _attach_run_to_workbench(
         task: Task,

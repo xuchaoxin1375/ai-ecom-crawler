@@ -2584,10 +2584,19 @@ class TaskStore:
             "limits",
             "proxy",
             "note",
+            "name",
+            "parent_id",
+            "input_url",
+            "domain",
+            "site_key",
         }
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"unknown workbench task fields: {sorted(unknown)}")
+        node_fields: dict[str, Any] = {}
+        for key in ("name", "parent_id"):
+            if key in fields:
+                node_fields[key] = fields.pop(key)
         assignments = [
             f"{'limits_json' if key == 'limits' else key} = ?" for key in fields
         ]
@@ -2595,21 +2604,54 @@ class TaskStore:
         for key, value in fields.items():
             values.append(json_dumps(value) if key == "limits" else value)
         with self._connect() as connection:
-            row = connection.execute(
-                "SELECT node_id FROM workbench_task_defs WHERE node_id = ?", (node_id,)
-            ).fetchone()
-            if row is None:
-                raise KeyError(f"unknown workbench task: {node_id}")
-            if assignments:
-                connection.execute(
-                    f"UPDATE workbench_task_defs SET {', '.join(assignments)}, "
-                    "updated_at = ? WHERE node_id = ?",
-                    [*values, updated_at, node_id],
-                )
-                connection.execute(
-                    "UPDATE workbench_nodes SET updated_at = ? WHERE node_id = ?",
-                    (updated_at, node_id),
-                )
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                node_row = connection.execute(
+                    "SELECT node_id, parent_id FROM workbench_nodes WHERE node_id = ?",
+                    (node_id,),
+                ).fetchone()
+                if node_row is None:
+                    raise KeyError(f"unknown workbench task: {node_id}")
+                definition_row = connection.execute(
+                    "SELECT node_id FROM workbench_task_defs WHERE node_id = ?",
+                    (node_id,),
+                ).fetchone()
+                if definition_row is None:
+                    raise KeyError(f"unknown workbench task: {node_id}")
+                if (
+                    "parent_id" in node_fields
+                    and node_fields["parent_id"] != node_row["parent_id"]
+                ):
+                    self._move_workbench_node_in_connection(
+                        connection,
+                        node_id,
+                        node_fields["parent_id"],
+                        updated_at,
+                    )
+                if "name" in node_fields:
+                    name = str(node_fields["name"] or "").strip()
+                    if not name or any(ord(char) < 32 for char in name):
+                        raise ValueError("name is invalid")
+                    connection.execute(
+                        "UPDATE workbench_nodes SET name = ?, updated_at = ? "
+                        "WHERE node_id = ?",
+                        (name, updated_at, node_id),
+                    )
+                if assignments:
+                    connection.execute(
+                        f"UPDATE workbench_task_defs SET {', '.join(assignments)}, "
+                        "updated_at = ? WHERE node_id = ?",
+                        [*values, updated_at, node_id],
+                    )
+                if assignments or "name" in node_fields:
+                    connection.execute(
+                        "UPDATE workbench_nodes SET updated_at = ? WHERE node_id = ?",
+                        (updated_at, node_id),
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
         updated = self.get_workbench_task_def(node_id)
         if updated is None:
             raise KeyError(f"unknown workbench task: {node_id}")
@@ -2662,6 +2704,79 @@ class TaskStore:
                 raise
         return True
 
+    def _move_workbench_node_in_connection(
+        self,
+        connection: sqlite3.Connection,
+        node_id: str,
+        parent_id: str | None,
+        updated_at: str,
+        *,
+        after_node_id: str | None = None,
+        before_node_id: str | None = None,
+    ) -> None:
+        if after_node_id is not None and before_node_id is not None:
+            raise ValueError("after_node_id and before_node_id are mutually exclusive")
+        node = connection.execute(
+            "SELECT node_id, node_type, parent_id FROM workbench_nodes "
+            "WHERE node_id = ?",
+            (node_id,),
+        ).fetchone()
+        if node is None:
+            raise KeyError(f"unknown workbench node: {node_id}")
+        if parent_id == node_id:
+            raise ValueError("a node cannot be moved into itself")
+        if parent_id is not None:
+            parent = connection.execute(
+                "SELECT node_id, node_type, parent_id FROM workbench_nodes "
+                "WHERE node_id = ?",
+                (parent_id,),
+            ).fetchone()
+            if parent is None:
+                raise ValueError(f"unknown workbench parent: {parent_id}")
+            if parent["node_type"] != "group":
+                raise ValueError("workbench parent must be a group")
+            cursor: str | None = parent_id
+            seen: set[str] = set()
+            while cursor is not None:
+                if cursor == node_id:
+                    raise ValueError("a node cannot be moved into its descendant")
+                if cursor in seen:
+                    break
+                seen.add(cursor)
+                row = connection.execute(
+                    "SELECT parent_id FROM workbench_nodes WHERE node_id = ?",
+                    (cursor,),
+                ).fetchone()
+                cursor = row["parent_id"] if row else None
+        sibling_rows = connection.execute(
+            "SELECT node_id FROM workbench_nodes "
+            "WHERE parent_id IS ? AND node_id != ? "
+            "ORDER BY sort_order, name COLLATE NOCASE, node_id",
+            (parent_id, node_id),
+        ).fetchall()
+        sibling_ids = [str(row["node_id"]) for row in sibling_rows]
+        if after_node_id is not None:
+            if after_node_id == node_id:
+                raise ValueError("after_node_id must not be the moved node")
+            if after_node_id not in sibling_ids:
+                raise ValueError("after_node_id must be a child of the target parent")
+            index = sibling_ids.index(after_node_id) + 1
+        elif before_node_id is not None:
+            if before_node_id == node_id:
+                raise ValueError("before_node_id must not be the moved node")
+            if before_node_id not in sibling_ids:
+                raise ValueError("before_node_id must be a child of the target parent")
+            index = sibling_ids.index(before_node_id)
+        else:
+            index = len(sibling_ids)
+        sibling_ids.insert(index, node_id)
+        for order, sibling_id in enumerate(sibling_ids):
+            connection.execute(
+                "UPDATE workbench_nodes SET parent_id = ?, sort_order = ?, "
+                "updated_at = ? WHERE node_id = ?",
+                (parent_id, order, updated_at, sibling_id),
+            )
+
     def move_workbench_node(
         self,
         node_id: str,
@@ -2670,75 +2785,17 @@ class TaskStore:
         updated_at: str,
         before_node_id: str | None = None,
     ) -> WorkbenchNode:
-        if after_node_id is not None and before_node_id is not None:
-            raise ValueError("after_node_id and before_node_id are mutually exclusive")
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                node = connection.execute(
-                    "SELECT node_id, node_type, parent_id FROM workbench_nodes "
-                    "WHERE node_id = ?",
-                    (node_id,),
-                ).fetchone()
-                if node is None:
-                    raise KeyError(f"unknown workbench node: {node_id}")
-                if parent_id == node_id:
-                    raise ValueError("a node cannot be moved into itself")
-                if parent_id is not None:
-                    parent = connection.execute(
-                        "SELECT node_id, node_type, parent_id FROM workbench_nodes "
-                        "WHERE node_id = ?",
-                        (parent_id,),
-                    ).fetchone()
-                    if parent is None:
-                        raise ValueError(f"unknown workbench parent: {parent_id}")
-                    if parent["node_type"] != "group":
-                        raise ValueError("workbench parent must be a group")
-                    cursor: str | None = parent_id
-                    seen: set[str] = set()
-                    while cursor is not None:
-                        if cursor == node_id:
-                            raise ValueError("a node cannot be moved into its descendant")
-                        if cursor in seen:
-                            break
-                        seen.add(cursor)
-                        row = connection.execute(
-                            "SELECT parent_id FROM workbench_nodes WHERE node_id = ?",
-                            (cursor,),
-                        ).fetchone()
-                        cursor = row["parent_id"] if row else None
-                sibling_rows = connection.execute(
-                    "SELECT node_id FROM workbench_nodes "
-                    "WHERE parent_id IS ? AND node_id != ? "
-                    "ORDER BY sort_order, name COLLATE NOCASE, node_id",
-                    (parent_id, node_id),
-                ).fetchall()
-                sibling_ids = [str(row["node_id"]) for row in sibling_rows]
-                if after_node_id is not None:
-                    if after_node_id == node_id:
-                        raise ValueError("after_node_id must not be the moved node")
-                    if after_node_id not in sibling_ids:
-                        raise ValueError(
-                            "after_node_id must be a child of the target parent"
-                        )
-                    index = sibling_ids.index(after_node_id) + 1
-                elif before_node_id is not None:
-                    if before_node_id == node_id:
-                        raise ValueError("before_node_id must not be the moved node")
-                    if before_node_id not in sibling_ids:
-                        raise ValueError(
-                            "before_node_id must be a child of the target parent"
-                        )
-                    index = sibling_ids.index(before_node_id)
-                else:
-                    index = len(sibling_ids)
-                sibling_ids.insert(index, node_id)
-                for order, sibling_id in enumerate(sibling_ids):
-                    connection.execute(
-                        "UPDATE workbench_nodes SET parent_id = ?, sort_order = ?, "
-                        "updated_at = ? WHERE node_id = ?",
-                        (parent_id, order, updated_at, sibling_id),
-                    )
+                self._move_workbench_node_in_connection(
+                    connection,
+                    node_id,
+                    parent_id,
+                    updated_at,
+                    after_node_id=after_node_id,
+                    before_node_id=before_node_id,
+                )
                 connection.commit()
             except Exception:
                 connection.rollback()

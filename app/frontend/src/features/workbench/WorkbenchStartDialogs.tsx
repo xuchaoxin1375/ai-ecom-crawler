@@ -213,9 +213,11 @@ export function WorkbenchStartDialog({
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-ink-3">市场 / 语言</dt>
+                    <dt className="text-ink-3">国家 / 市场 / 语言</dt>
                     <dd className="mt-0.5 text-ink">
-                      {preview.market || "未设置"} / {preview.language || "未设置"}
+                      {[preview.definition?.country, preview.market, preview.language]
+                        .filter(Boolean)
+                        .join(" / ") || "按站点判断"}
                     </dd>
                   </div>
                   <div>

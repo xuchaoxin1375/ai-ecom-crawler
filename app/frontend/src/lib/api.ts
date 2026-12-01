@@ -664,6 +664,7 @@ export interface WorkbenchNode {
   result_stale?: boolean;
   path?: string | null;
   site_readiness?: string | null;
+  url_lock_reason?: string | null;
   build?: WorkbenchNodeBuild | null;
 }
 
@@ -1274,6 +1275,9 @@ export interface WorkbenchTaskCreateRequest {
 }
 
 export interface WorkbenchTaskUpdateRequest {
+  name?: string | null;
+  input_url?: string | null;
+  parent_id?: string | null;
   task_type?: "product" | "discovery";
   collection_mode?: "sample" | "formal";
   country?: string | null;
@@ -2905,12 +2909,18 @@ export function createWorkbenchTask(
 export function updateWorkbenchTask(
   nodeId: string,
   body: WorkbenchTaskUpdateRequest,
-): Promise<{ definition: WorkbenchDefinition }> {
-  return sendJson<{ definition: WorkbenchDefinition }>(
-    `/api/workbench/tasks/${encodeURIComponent(nodeId)}`,
-    "PATCH",
-    body,
-  );
+): Promise<{
+  definition: WorkbenchDefinition;
+  node: WorkbenchNode;
+  url_changed: boolean;
+  batch_detached: boolean;
+}> {
+  return sendJson<{
+    definition: WorkbenchDefinition;
+    node: WorkbenchNode;
+    url_changed: boolean;
+    batch_detached: boolean;
+  }>(`/api/workbench/tasks/${encodeURIComponent(nodeId)}`, "PATCH", body);
 }
 
 export function getWorkbenchTaskRules(

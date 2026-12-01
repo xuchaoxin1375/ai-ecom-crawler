@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
+  WorkbenchNode,
   WorkbenchStartPreview,
   WorkbenchTaskDetail,
   WorkbenchTaskRun,
@@ -183,6 +184,36 @@ function stubFetch(
         runtime: { read_only: Boolean(options.readOnly) },
       });
     }
+    if (url.includes("/api/workbench/tree")) {
+      const node: WorkbenchNode = {
+        node_id: value.node.node_id,
+        node_type: "task",
+        parent_id: value.node.parent_id,
+        name: value.node.name,
+        sort_order: 0,
+        created_at: date,
+        updated_at: date,
+        definition: value.definition,
+        build: value.build,
+        url_lock_reason: "",
+      };
+      return json({
+        nodes: [
+          {
+            node_id: "g-1",
+            node_type: "group",
+            parent_id: null,
+            name: "英国",
+            sort_order: 0,
+            created_at: date,
+            updated_at: date,
+            task_count: 1,
+            running_count: 0,
+          },
+          node,
+        ],
+      });
+    }
     if (url.includes("/api/builds?") && init?.method !== "POST") {
       return json({
         builds: [
@@ -281,6 +312,23 @@ function stubFetch(
         },
       );
     }
+    if (
+      url.includes(`/api/workbench/tasks/${value.node.node_id}`) &&
+      init?.method === "PATCH"
+    ) {
+      return json({
+        definition: value.definition,
+        node: {
+          node_id: value.node.node_id,
+          node_type: "task",
+          parent_id: value.node.parent_id,
+          name: value.node.name,
+          sort_order: 0,
+        },
+        url_changed: false,
+        batch_detached: false,
+      });
+    }
     if (url.includes(`/api/workbench/tasks/${value.node.node_id}`)) {
       return json(value);
     }
@@ -322,6 +370,31 @@ it("renders task configuration, production history and samples", async () => {
       .getAllByRole("link", { name: "web-1" })
       .some((link) => link.getAttribute("href") === "/tasks/web-1"),
   ).toBe(true);
+});
+
+it("edits task basics from the detail header", async () => {
+  const fetchMock = stubFetch(detail());
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1" },
+    <WorkbenchTaskDetailPage />,
+    <Route path="/tasks/:taskId" element={<div>运行详情页</div>} />,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "编辑任务" }));
+  const dialog = await screen.findByRole("dialog", { name: "编辑任务" });
+  fireEvent.change(within(dialog).getByLabelText(/显示名称/), {
+    target: { value: "fixture.example 新" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "保存任务" }));
+  await waitFor(() => {
+    const call = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        String(url).includes("/api/workbench/tasks/n-1") && init?.method === "PATCH",
+    );
+    expect(call).toBeTruthy();
+    expect(JSON.parse(String(call?.[1]?.body)).name).toBe("fixture.example 新");
+  });
 });
 
 it("separates the current run from history and the current result", async () => {
