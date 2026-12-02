@@ -83,6 +83,37 @@ def export_description_status(value: Any) -> str:
     }.get(text, text)
 
 
+def normalize_quality_exception_statuses(result: dict[str, Any]) -> dict[str, Any]:
+    """Return a task-result copy using the D02 status vocabulary.
+
+    Runtime results written before the producer normalization may carry
+    lowercase ``description_status`` values. Normalizing at the export boundary
+    lets existing runs be re-exported and validated without rewriting stored run
+    data.
+    """
+    exceptions = result.get("quality_exceptions")
+    if not isinstance(exceptions, list) or not exceptions:
+        return result
+    normalized: list[Any] = []
+    changed = False
+    for item in exceptions:
+        if not isinstance(item, dict):
+            normalized.append(item)
+            continue
+        raw_status = item.get("description_status")
+        if not isinstance(raw_status, str) or not raw_status.strip():
+            normalized.append(item)
+            continue
+        status = export_description_status(raw_status)
+        if status != raw_status:
+            item = {**item, "description_status": status}
+            changed = True
+        normalized.append(item)
+    if not changed:
+        return result
+    return {**result, "quality_exceptions": normalized}
+
+
 def to_candidate(
     product: dict[str, Any],
     task: dict[str, Any],

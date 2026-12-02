@@ -5,7 +5,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ecom_crawler.bridge import convert_task_to_run_dir, export_description_status, to_candidate
+from ecom_crawler.bridge import (
+    convert_task_to_run_dir,
+    export_description_status,
+    normalize_quality_exception_statuses,
+    to_candidate,
+)
 
 TASK = {"market": "FR", "locale": "fr-FR", "finished_at": "2026-11-21T00:00:00Z"}
 PRODUCT = {
@@ -39,6 +44,44 @@ class BridgeStatusTests(unittest.TestCase):
         self.assertEqual(export_description_status("not_provided"), "NOT_PROVIDED")
         self.assertEqual(export_description_status("failed"), "FAILED")
         self.assertEqual(export_description_status("SUMMARY_FALLBACK"), "SUMMARY_FALLBACK")
+
+    def test_quality_exception_statuses_normalize_without_mutating_input(self) -> None:
+        result = {
+            "quality_exceptions": [
+                {
+                    "source_url": "https://example.test/p1.html",
+                    "description_status": "partial",
+                    "partial_reason": "blocks omitted",
+                    "missing_reasons": {},
+                },
+                {
+                    "source_url": "https://example.test/p2.html",
+                    "description_status": "not_provided",
+                    "partial_reason": None,
+                    "missing_reasons": {},
+                },
+                {
+                    "source_url": "https://example.test/p3.html",
+                    "description_status": "complete",
+                    "partial_reason": None,
+                    "missing_reasons": {},
+                },
+                {
+                    "source_url": "https://example.test/p4.html",
+                    "description_status": "PARTIAL",
+                    "partial_reason": "already normalized",
+                    "missing_reasons": {},
+                },
+            ]
+        }
+        normalized = normalize_quality_exception_statuses(result)
+        self.assertEqual(
+            [item["description_status"] for item in normalized["quality_exceptions"]],
+            ["PARTIAL", "NOT_PROVIDED", "COMPLETE", "PARTIAL"],
+        )
+        self.assertEqual(
+            result["quality_exceptions"][0]["description_status"], "partial"
+        )
 
     def test_converted_run_dir_uses_lf(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

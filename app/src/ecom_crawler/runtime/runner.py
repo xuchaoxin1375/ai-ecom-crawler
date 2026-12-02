@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
+from ecom_crawler.bridge import export_description_status
 from ecom_crawler.executor.extract import HtmlPage, extract_product
 from ecom_crawler.executor.normalize import csv_safe, format_price
 from ecom_crawler.executor.runner import (
@@ -2374,31 +2375,11 @@ class TaskRunner:
                 "declared-source product candidates",
                 notes=coverage_note,
             )
-        quality_exceptions = []
-        for product in self._products:
-            missing_reasons = product.get("missing_reasons") or {}
-            quality_missing = {
-                key: value
-                for key, value in missing_reasons.items()
-                if key not in OPTIONAL_QUALITY_FIELDS
-            }
-            brand_issue = brand_issue_reason(product.get("brand"))
-            field_issues = {"brand": brand_issue} if brand_issue else {}
-            if (
-                str(product.get("description_status") or "").lower() == "complete"
-                and not quality_missing
-                and not field_issues
-            ):
-                continue
-            exception = {
-                "source_url": product["source_url"],
-                "description_status": product.get("description_status", "complete"),
-                "partial_reason": product.get("partial_reason"),
-                "missing_reasons": quality_missing,
-            }
-            if field_issues:
-                exception["field_issues"] = field_issues
-            quality_exceptions.append(exception)
+        quality_exceptions = [
+            exception
+            for product in self._products
+            if (exception := quality_exception_payload(product)) is not None
+        ]
         engine_info = self._engine_info()
         browser_launched = bool(engine_info.get("browser_launched"))
         limitations = [
@@ -2608,6 +2589,35 @@ def recovery_takeover(task: Task) -> dict[str, int]:
         "reset": int(task.output.get("recovery_takeover_reset") or 0),
         "failed": int(task.output.get("recovery_takeover_failed") or 0),
     }
+
+
+def quality_exception_payload(product: dict[str, Any]) -> dict[str, Any] | None:
+    """Return a D02 quality exception for one product, or None when clean."""
+    missing_reasons = product.get("missing_reasons") or {}
+    quality_missing = {
+        key: value
+        for key, value in missing_reasons.items()
+        if key not in OPTIONAL_QUALITY_FIELDS
+    }
+    brand_issue = brand_issue_reason(product.get("brand"))
+    field_issues = {"brand": brand_issue} if brand_issue else {}
+    if (
+        str(product.get("description_status") or "").lower() == "complete"
+        and not quality_missing
+        and not field_issues
+    ):
+        return None
+    exception = {
+        "source_url": product["source_url"],
+        "description_status": export_description_status(
+            product.get("description_status") or "complete"
+        ),
+        "partial_reason": product.get("partial_reason"),
+        "missing_reasons": quality_missing,
+    }
+    if field_issues:
+        exception["field_issues"] = field_issues
+    return exception
 
 
 def task_counts(task: Task, items: list[WorkItem], products: list[dict[str, Any]]) -> dict[str, int]:

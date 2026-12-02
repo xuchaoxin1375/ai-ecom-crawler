@@ -3304,6 +3304,33 @@ class WorkbenchApiTests(unittest.TestCase):
             payload = json.loads(archive.read("export.json"))
         self.assertEqual(payload["selection"], "partial")
 
+    def test_workbench_export_normalizes_legacy_quality_status(self) -> None:
+        _, node_id = self.create_task_node()
+        task_id = self.start_finished_run(node_id)
+        run_dir = self.out_root / task_id
+        payload = json.loads(
+            (run_dir / "task-result.json").read_text(encoding="utf-8")
+        )
+        payload["quality_exceptions"] = [
+            {
+                "source_url": "https://fixture.example/p1.html",
+                "description_status": "partial",
+                "partial_reason": "blocks omitted",
+                "missing_reasons": {},
+            }
+        ]
+        (run_dir / "task-result.json").write_text(
+            json.dumps(payload), encoding="utf-8"
+        )
+
+        exported = self.client.get(f"/api/workbench/tasks/{node_id}/export")
+        self.assertEqual(exported.status_code, 200, exported.text)
+        with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+            normalized = json.loads(archive.read("task-result.json"))
+        self.assertEqual(
+            normalized["quality_exceptions"][0]["description_status"], "PARTIAL"
+        )
+
     def test_start_rejects_active_run(self) -> None:
         _, node_id = self.create_task_node()
         first = self.client.post(f"/api/workbench/tasks/{node_id}/start")

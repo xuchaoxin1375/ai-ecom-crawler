@@ -45,6 +45,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, Valida
 from starlette.middleware.gzip import GZipMiddleware
 
 from .. import __version__
+from ..bridge import normalize_quality_exception_statuses
 from ..build_models import ModelPoolError, discover_models, known_models
 from ..builds import (
     ACTIVE_BUILD_STATES,
@@ -2741,7 +2742,9 @@ def _summary(
         "limits": dict(task.limits),
         "counts": counts,
         "coverage": result.get("coverage") or {"status": "UNKNOWN"},
-        "quality_exceptions": result.get("quality_exceptions") or [],
+        "quality_exceptions": (
+            normalize_quality_exception_statuses(result).get("quality_exceptions") or []
+        ),
         "content_audit": result.get("content_audit") or {},
         "rule": {
             "rule_id": task.plan_id,
@@ -6624,7 +6627,19 @@ def create_app(
             export_payload.update(extra)
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
             for name, path in task_export_files(task_id):
-                archive.write(path, arcname=name)
+                if name == "task-result.json":
+                    try:
+                        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+                    except (OSError, json.JSONDecodeError):
+                        archive.write(path, arcname=name)
+                    else:
+                        payload = normalize_quality_exception_statuses(payload)
+                        archive.writestr(
+                            name,
+                            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                        )
+                else:
+                    archive.write(path, arcname=name)
                 written += 1
             archive.writestr(
                 "export.json",

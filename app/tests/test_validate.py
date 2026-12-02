@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from ecom_crawler.pipeline import export_candidates, export_run
+from ecom_crawler.runtime.runner import quality_exception_payload
 from ecom_crawler.validate import validate_run, validate_task_result
 from tests.support import base_task, candidate
 
@@ -35,6 +36,25 @@ class TaskResultValidationTests(unittest.TestCase):
         self.assertTrue(
             any("partial_description_products" in error for error in errors), errors
         )
+
+    def test_runtime_quality_exception_uses_export_status(self) -> None:
+        exception = quality_exception_payload(
+            {
+                "source_url": "https://shop.example/products/partial",
+                "description_status": "partial",
+                "partial_reason": "Description blocks were present but not merged.",
+                "missing_reasons": {"description_html": "DESCRIPTION_BLOCKS_MISSING"},
+            }
+        )
+        self.assertIsNotNone(exception)
+        assert exception is not None
+        self.assertEqual(exception["description_status"], "PARTIAL")
+
+        result = export_candidates(base_task(), [candidate()])
+        payload = json.loads(json.dumps(result.task_result))
+        payload["quality_exceptions"] = [exception]
+        payload["counts"]["partial_description_products"] = 1
+        self.assertEqual(validate_task_result(payload), [])
 
     def test_unknown_coverage_rejects_denominator(self) -> None:
         result = export_candidates(base_task(), [candidate()])
