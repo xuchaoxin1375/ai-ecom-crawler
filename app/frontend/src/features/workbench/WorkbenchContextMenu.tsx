@@ -17,6 +17,7 @@ export interface WorkbenchMenuItem {
   disabled?: boolean;
   danger?: boolean;
   hint?: string;
+  title?: string;
 }
 
 interface WorkbenchContextMenuProps {
@@ -146,6 +147,7 @@ export function WorkbenchContextMenu({
                   key={item.key}
                   type="button"
                   role="menuitem"
+                  title={item.title ?? item.hint ?? item.label}
                   disabled={busy || item.disabled}
                   className={cn(
                     "flex h-[30px] w-full items-center gap-2 rounded-control px-2 text-left text-xs transition-colors",

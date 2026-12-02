@@ -1387,7 +1387,7 @@ export function WorkbenchPage() {
 
   async function bulkImportToDirectory(values: WorkbenchBulkImportRequest) {
     if (readOnly) {
-      showToast("error", "只读预览不能批量导入。");
+      showToast("error", "只读预览不能批量创建。");
       return;
     }
     const plan = planWorkbenchPath(
@@ -1452,7 +1452,7 @@ export function WorkbenchPage() {
         failures.length ? "error" : "success",
         failures.length
           ? `目录「${plan.leafName}」已创建，${created} 个任务成功，${failures.length} 个失败。`
-          : `目录「${plan.leafName}」已创建并导入 ${created} 个任务。`,
+          : `目录「${plan.leafName}」已创建并添加 ${created} 个任务。`,
       );
     } catch (error) {
       if (!directoryId && createdIds.length) {
@@ -3166,7 +3166,7 @@ export function WorkbenchPage() {
                   disabled={readOnly || formBusy !== ""}
                   aria-haspopup="menu"
                   aria-expanded={treeMenu?.kind === "create"}
-                  title={readOnly ? "只读预览不能新建" : "新建或批量导入"}
+                  title={readOnly ? "只读预览不能新建" : "新建或批量创建"}
                 >
                   <Plus size={13} aria-hidden="true" />
                   新建
@@ -3305,7 +3305,7 @@ export function WorkbenchPage() {
             ) : rootNodes.length === 0 ? (
               <EmptyState
                 title="任务目录为空"
-                description="先新建目录、批量导入站点，或创建一个独立任务。"
+                description="先新建目录、批量创建同类任务，或创建一个独立任务。"
                 action={
                   <div className="flex flex-wrap justify-center gap-2">
                     <Button
@@ -3319,8 +3319,9 @@ export function WorkbenchPage() {
                       size="sm"
                       onClick={() => openBulkImportAt(null)}
                       disabled={readOnly}
+                      title="批量创建同类任务"
                     >
-                      批量导入到目录
+                      批量创建
                     </Button>
                     <Button
                       size="sm"
@@ -4255,12 +4256,12 @@ export function WorkbenchPage() {
         <WorkbenchContextMenu
           open
           position={{ x: treeMenu.x, y: treeMenu.y }}
-          label={treeMenu.kind === "create" ? "新建或批量导入" : "任务目录操作"}
+          label={treeMenu.kind === "create" ? "新建或批量创建" : "任务目录操作"}
           header={
             treeMenu.kind === "create"
               ? treeMenu.node
-                ? `在「${treeMenu.node.name}」新建或导入`
-                : "在根目录新建或导入"
+                ? `在「${treeMenu.node.name}」新建或批量创建`
+                : "在根目录新建或批量创建"
               : treeMenu.node?.name
           }
           groups={
@@ -4293,7 +4294,8 @@ export function WorkbenchPage() {
                     },
                     {
                       key: "create-bulk-import",
-                      label: "批量导入到目录",
+                      label: "批量创建",
+                      title: "批量创建同类任务",
                       icon: <ListPlus size={14} />,
                       disabled: readOnly || formBusy !== "",
                       onSelect: () =>
@@ -4324,7 +4326,8 @@ export function WorkbenchPage() {
                       },
                       {
                         key: "node-bulk-import",
-                        label: "批量导入到目录",
+                        label: "批量创建",
+                        title: "批量创建同类任务",
                         icon: <ListPlus size={14} />,
                         disabled: readOnly || formBusy !== "",
                         onSelect: () => openBulkImportAt(treeMenu.node!.node_id),

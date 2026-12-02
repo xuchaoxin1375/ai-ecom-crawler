@@ -180,7 +180,7 @@ function ResultBody({
     <>
       <div className="space-y-4 px-4 py-5 sm:px-6">
         <p className="text-sm leading-6 text-ink-2">
-          目录「{result.directory_name}」已创建，成功导入 {result.created} 个任务
+          目录「{result.directory_name}」已创建，成功创建 {result.created} 个任务
           {result.failures.length ? `，${result.failures.length} 个任务创建失败` : ""}
           。任务不会自动启动采集。
         </p>
@@ -271,8 +271,8 @@ export function WorkbenchBulkImportDialog({
       <DialogShell
         open={open}
         busy={busy}
-        title="批量导入结果"
-        description="目录和任务已创建；导入不会自动启动采集。"
+        title="批量创建结果"
+        description="目录和任务已创建；不会自动启动采集。"
         onOpenChange={onOpenChange}
       >
         <ResultBody result={result} busy={busy} onDone={onDone} />
@@ -314,8 +314,8 @@ export function WorkbenchBulkImportDialog({
     <DialogShell
       open={open}
       busy={busy}
-      title="批量导入到目录"
-      description="先创建任务树目录，再为每个有效 URL 创建一个任务；不会自动启动采集。"
+      title="批量创建同类任务"
+      description="先创建任务树目录，再为每个有效 URL 创建同类任务；不会自动启动采集。"
       onOpenChange={onOpenChange}
     >
       <form
@@ -326,7 +326,7 @@ export function WorkbenchBulkImportDialog({
         }}
       >
         <div className="space-y-4 px-4 py-5 sm:px-6">
-          {error ? <ErrorNotice title="未能批量导入" message={error} compact /> : null}
+          {error ? <ErrorNotice title="未能批量创建" message={error} compact /> : null}
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="sm:col-span-2">
               <label
@@ -464,7 +464,7 @@ export function WorkbenchBulkImportDialog({
             取消
           </Button>
           <Button type="submit" variant="primary" disabled={busy}>
-            {busy ? "创建中…" : "创建目录并导入"}
+            {busy ? "创建中…" : "创建目录并创建任务"}
           </Button>
         </footer>
       </form>

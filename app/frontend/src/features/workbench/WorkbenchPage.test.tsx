@@ -1226,9 +1226,9 @@ it("bulk imports tasks into a new directory without creating a batch", async () 
     screen.queryByRole("menuitem", { name: "添加已有分组" }),
   ).not.toBeInTheDocument();
   expect(screen.queryByRole("menuitem", { name: "新建分组" })).not.toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("menuitem", { name: "批量导入到目录" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "批量创建" }));
 
-  const dialog = await screen.findByRole("dialog", { name: "批量导入到目录" });
+  const dialog = await screen.findByRole("dialog", { name: "批量创建同类任务" });
   fireEvent.change(within(dialog).getByLabelText(/目录名称/), {
     target: { value: "202612 法国纺织" },
   });
@@ -1240,7 +1240,7 @@ it("bulk imports tasks into a new directory without creating a batch", async () 
       value: "https://one.example/\ntwo.example\nnot a url\none.example",
     },
   });
-  fireEvent.click(within(dialog).getByRole("button", { name: "创建目录并导入" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "创建目录并创建任务" }));
 
   await waitFor(() => {
     const groupCall = fetchMock.mock.calls.find(
@@ -1291,8 +1291,8 @@ it("bulk imports tasks into a new directory without creating a batch", async () 
     ),
   ).toBe(false);
 
-  const result = await screen.findByRole("dialog", { name: "批量导入结果" });
-  expect(within(result).getByText(/成功导入 2 个任务/)).toBeInTheDocument();
+  const result = await screen.findByRole("dialog", { name: "批量创建结果" });
+  expect(within(result).getByText(/成功创建 2 个任务/)).toBeInTheDocument();
   expect(within(result).getByText(/目录「202612 法国纺织」已创建/)).toBeInTheDocument();
 });
 
@@ -1301,15 +1301,15 @@ it("uses trial limits when bulk importing in sample mode", async () => {
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
   fireEvent.click(await screen.findByRole("button", { name: "新建" }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "批量导入到目录" }));
-  const dialog = await screen.findByRole("dialog", { name: "批量导入到目录" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "批量创建" }));
+  const dialog = await screen.findByRole("dialog", { name: "批量创建同类任务" });
   fireEvent.change(within(dialog).getByLabelText(/目录名称/), {
     target: { value: "试采目录" },
   });
   fireEvent.change(within(dialog).getByLabelText(/站点 URL/), {
     target: { value: "sample.example" },
   });
-  fireEvent.click(within(dialog).getByRole("button", { name: "创建目录并导入" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "创建目录并创建任务" }));
 
   await waitFor(() => {
     const call = fetchMock.mock.calls.find(

@@ -32,7 +32,7 @@ function renderDialog(onSubmit = vi.fn()) {
 
 it("submits only valid unique URLs to the directory import", async () => {
   const onSubmit = renderDialog();
-  const dialog = await screen.findByRole("dialog", { name: "批量导入到目录" });
+  const dialog = await screen.findByRole("dialog", { name: "批量创建同类任务" });
 
   fireEvent.change(within(dialog).getByLabelText(/目录名称/), {
     target: { value: "202612 法国纺织" },
@@ -49,7 +49,7 @@ it("submits only valid unique URLs to the directory import", async () => {
         "one.example\ntwo.example\nnot a url\none.example\nhttps://three.example/path",
     },
   });
-  fireEvent.click(within(dialog).getByRole("button", { name: "创建目录并导入" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "创建目录并创建任务" }));
 
   expect(onSubmit).toHaveBeenCalledWith({
     directory_name: "202612 法国纺织",
@@ -71,7 +71,7 @@ it("submits only valid unique URLs to the directory import", async () => {
 
 it("requires at least one valid site URL", async () => {
   const onSubmit = renderDialog();
-  const dialog = await screen.findByRole("dialog", { name: "批量导入到目录" });
+  const dialog = await screen.findByRole("dialog", { name: "批量创建同类任务" });
 
   fireEvent.change(within(dialog).getByLabelText(/目录名称/), {
     target: { value: "空目录" },
@@ -79,7 +79,7 @@ it("requires at least one valid site URL", async () => {
   fireEvent.change(within(dialog).getByLabelText(/站点 URL/), {
     target: { value: "not a url" },
   });
-  fireEvent.click(within(dialog).getByRole("button", { name: "创建目录并导入" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "创建目录并创建任务" }));
 
   expect(onSubmit).not.toHaveBeenCalled();
   expect(within(dialog).getByText("请至少填写一个有效站点 URL。")).toBeInTheDocument();
