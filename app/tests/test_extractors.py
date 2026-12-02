@@ -616,5 +616,69 @@ class XPathExtractorTests(unittest.TestCase):
         self.assertIn("M", hit.value)
 
 
+class CategoryFallbackTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.plan = {"site": {"name": "Example", "locale": "en-US"}}
+        self.field = {
+            "fallbacks": [
+                {
+                    "type": "breadcrumb",
+                    "selector": {
+                        "xpath": "//nav[contains(@class,'breadcrumb')]//a"
+                    },
+                    "drop_last": True,
+                },
+                {"type": "json_ld", "path": "category"},
+            ]
+        }
+
+    def test_category_falls_back_to_json_ld_when_breadcrumb_is_missing(self) -> None:
+        payload = json.dumps(
+            {
+                "@context": "https://schema.org",
+                "@type": "Product",
+                "name": "Widget",
+                "category": "JSON Toys",
+            }
+        )
+        page = HtmlPage(
+            "<html><head><script type='application/ld+json'>"
+            + payload
+            + "</script></head><body><h1>Widget</h1></body></html>",
+            "https://example.test/p",
+        )
+        hit = extract_field(page, "category", self.field, self.plan)
+        assert hit is not None
+        self.assertEqual(hit.value, "JSON Toys")
+
+    def test_category_breadcrumb_wins_when_both_sources_exist(self) -> None:
+        payload = json.dumps(
+            {
+                "@context": "https://schema.org",
+                "@type": "Product",
+                "name": "Widget",
+                "category": "JSON Toys",
+            }
+        )
+        page = HtmlPage(
+            "<html><head><script type='application/ld+json'>"
+            + payload
+            + "</script></head><body>"
+            '<nav class="breadcrumb"><a>Home</a><a>Toys</a>'
+            "<a>Widget</a></nav></body></html>",
+            "https://example.test/p",
+        )
+        hit = extract_field(page, "category", self.field, self.plan)
+        assert hit is not None
+        self.assertEqual(hit.value, "Toys")
+
+    def test_category_is_none_when_all_fallbacks_miss(self) -> None:
+        page = HtmlPage(
+            "<html><body><h1>Widget</h1></body></html>",
+            "https://example.test/p",
+        )
+        self.assertIsNone(extract_field(page, "category", self.field, self.plan))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -40,6 +40,7 @@ KNOWN_FIELDS = CORE_FIELDS | OPTIONAL_FIELDS
 DESCRIPTION_STATUSES = {"complete", "partial", "fallback", "not_provided", "failed"}
 TAKE_VALUES = {"first", "first_positive", "min_positive"}
 ASSERTION_OPS = {">", ">=", "<", "<=", "==", "matches"}
+BEST_EFFORT_FIELDS = {"category"}
 COMPOSE_PART_TYPES = {
     "json_ld",
     "css_text",
@@ -473,6 +474,13 @@ def _validate_validate(validate: dict[str, Any], fields: dict[str, Any]) -> None
     required = _require_list(validate.get("required_fields"), "validate.required_fields")
     if not required:
         raise PlanError("validate.required_fields must not be empty")
+    best_effort_required = BEST_EFFORT_FIELDS & {str(field) for field in required}
+    if best_effort_required:
+        raise PlanError(
+            "best-effort fields must not be in validate.required_fields: "
+            f"{sorted(best_effort_required)}; category is optional and may be absent "
+            "on some product pages"
+        )
     unknown = set(required) - set(fields)
     if unknown:
         raise PlanError(f"validate.required_fields not in extract.fields: {sorted(unknown)}")
@@ -481,7 +489,12 @@ def _validate_validate(validate: dict[str, Any], fields: dict[str, Any]) -> None
         raise PlanError("validate.assertions must be a list")
     for assertion in assertions:
         assertion = _require_mapping(assertion, "validate.assertions[]")
-        _require_string(assertion.get("field"), "validate.assertions[].field")
+        field = _require_string(assertion.get("field"), "validate.assertions[].field")
+        if field in BEST_EFFORT_FIELDS:
+            raise PlanError(
+                "best-effort fields must not be used in validate.assertions: "
+                f"{field!r}; category is optional and may be absent on some product pages"
+            )
         op = _require_string(assertion.get("op"), "validate.assertions[].op")
         if op not in ASSERTION_OPS:
             raise PlanError(f"unsupported assertion op: {op!r}")
