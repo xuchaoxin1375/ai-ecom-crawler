@@ -146,21 +146,43 @@ def rule_has_catalog_discovery(rule: RulePackage) -> bool:
     )
 
 
+def _entry_within(value: str, entry: str) -> bool:
+    """Return whether a source URL is the entry or one of its descendants."""
+
+    target = urlsplit(entry)
+    source = urlsplit(value)
+    if (
+        target.scheme.lower() != source.scheme.lower()
+        or target.netloc.lower() != source.netloc.lower()
+    ):
+        return False
+    base = target.path.rstrip("/") or "/"
+    path = source.path.rstrip("/") or "/"
+    return path == base or path.startswith(base.rstrip("/") + "/")
+
+
 def target_entry_mode(rule: RulePackage, entry: str | None) -> str | None:
     if entry is None:
         return "catalog"
     sources = rule.sources
-    exact_sources = (
-        not rule.product_source
-        and bool(sources)
-        and all(
-            source.get("type") in {"entry_links", "listing", "html_index"}
-            and target_entry(str(source.get("url") or source.get("seed") or rule.entry_url))
-            == entry
+    supported_sources = {"entry_links", "listing", "html_index"}
+    source_entries: list[str | None] = []
+    if sources and all(source.get("type") in supported_sources for source in sources):
+        source_entries = [
+            target_entry(
+                str(source.get("url") or source.get("seed") or rule.entry_url)
+            )
             for source in sources
-        )
+        ]
+    covered = any(item == entry for item in source_entries)
+    within_entry = covered and all(
+        item is not None and _entry_within(item, entry) for item in source_entries
     )
-    if exact_sources and any(source.get("type") != "entry_links" for source in sources):
+    if (
+        not rule.product_source
+        and within_entry
+        and any(source.get("type") != "entry_links" for source in sources)
+    ):
         return "catalog"
 
     url = urlsplit(entry)
@@ -177,7 +199,7 @@ def target_entry_mode(rule: RulePackage, entry: str | None) -> str | None:
         and any(re.search(pattern, url.path) for pattern in rule.discovery["product_url_patterns"])
     ):
         return "product"
-    return "catalog" if exact_sources else None
+    return "catalog" if within_entry else None
 
 
 def within_target_navigation(url: str, entry: str, *, page_param: str | None = None) -> bool:

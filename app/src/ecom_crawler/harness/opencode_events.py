@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from .models import HarnessEvent, utc_now
@@ -77,6 +78,71 @@ def _tool_input_value(data: dict[str, Any]) -> Any:
     return None
 
 
+def _tool_input_object(value: Any) -> dict[str, Any] | None:
+    """Parse a tool input that may arrive as a JSON string or a mapping."""
+    if isinstance(value, str):
+        text = value.strip()
+        if not text.startswith("{"):
+            return None
+        try:
+            value = json.loads(text)
+        except (TypeError, ValueError):
+            return None
+    return value if isinstance(value, dict) else None
+
+
+def _infer_tool_name(raw_input: Any) -> str | None:
+    """Infer the tool name from its input when the event only carries a call id.
+
+    OpenCode emits ``session.tool.input.started`` with the real tool name, then
+    later events with only the call id.  The live timeline sees the events in
+    that order, so the ended/finished payloads need a stable fallback.  These
+    shapes are the current tool contracts; an unknown shape stays unnamed rather
+    than being guessed.
+    """
+
+    data = _tool_input_object(raw_input)
+    if data is None:
+        return None
+    if "command" in data:
+        return "shell"
+    if (
+        "oldString" in data
+        or "old_string" in data
+        or "newString" in data
+        or "new_string" in data
+    ):
+        return "edit"
+    if "patchText" in data or "patch_text" in data:
+        return "patch"
+    if "pattern" in data:
+        return "grep"
+    if "glob" in data:
+        return "glob"
+    if "query" in data:
+        return "search"
+    path = data.get("path") or data.get("filePath") or data.get("file_path")
+    if path and "content" in data:
+        return "write"
+    if path:
+        return "read"
+    if "url" in data:
+        return "webfetch"
+    if set(data) <= {"id"}:
+        return "skill"
+    if "prompt" in data or "description" in data:
+        return "task"
+    return None
+
+
+def _effective_tool_name(data: dict[str, Any], raw_input: Any) -> str | None:
+    """Prefer the streamed name, then infer from the input shape."""
+    name = _tool_name(data)
+    if name and not name.startswith("call_"):
+        return name
+    return _infer_tool_name(raw_input) or name
+
+
 def _summary(raw_type: str, data: dict[str, Any]) -> dict[str, Any]:
     if raw_type == "server.connected":
         return {}
@@ -97,11 +163,11 @@ def _summary(raw_type: str, data: dict[str, Any]) -> dict[str, Any]:
                 summary[key] = value
         return summary
     if raw_type in {"session.tool.called", "session.tool.input.started"}:
-        name = _tool_name(data)
+        raw_input = _tool_input_value(data)
+        name = _effective_tool_name(data, raw_input)
         summary: dict[str, Any] = {"tool": name}
         if "id" in data:
             summary["call_id"] = data["id"]
-        raw_input = _tool_input_value(data)
         tool_input = summarize_tool_input(raw_input)
         if tool_input is not None:
             summary["input"] = tool_input
@@ -110,11 +176,11 @@ def _summary(raw_type: str, data: dict[str, Any]) -> dict[str, Any]:
             summary["change"] = change
         return summary
     if raw_type == "session.tool.input.ended":
-        name = _tool_name(data)
+        raw_input = _tool_input_value(data)
+        name = _effective_tool_name(data, raw_input)
         summary = {"tool": name}
         if "id" in data:
             summary["call_id"] = data["id"]
-        raw_input = _tool_input_value(data)
         tool_input = summarize_tool_input(raw_input)
         if tool_input is not None:
             summary["input"] = tool_input
@@ -123,7 +189,8 @@ def _summary(raw_type: str, data: dict[str, Any]) -> dict[str, Any]:
             summary["change"] = change
         return summary
     if raw_type in {"session.tool.success", "session.tool.failed"}:
-        name = _tool_name(data)
+        raw_input = _tool_input_value(data)
+        name = _effective_tool_name(data, raw_input)
         summary = {"tool": name}
         if "id" in data:
             summary["call_id"] = data["id"]
@@ -136,7 +203,7 @@ def _summary(raw_type: str, data: dict[str, Any]) -> dict[str, Any]:
         )
         if output:
             summary["output"] = output
-        change = summarize_tool_change(name, _tool_input_value(data))
+        change = summarize_tool_change(name, raw_input)
         if change is not None:
             summary["change"] = change
         return summary

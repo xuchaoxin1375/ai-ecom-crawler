@@ -391,6 +391,15 @@ def summarize_tool_change(
 - 真实入参回放：只读读取 `build-9ab87f718a95` 的 OpenCode 会话库，取 8 次 edit 的完整 `oldString`／`newString`（与 trace 中 `oldString_chars`／`newString_chars` 一一对应），经 `summarize_tool_change()` 生成 8 个有效 `change`；其中一次新增行 301 字符触发行长截断，失败状态的 edit 也能生成 diff。证据 `real-session-edits.json`。该回放只用于验证真实入参形状，未回填生产 trace。
 - 旧构建 `build-9ab87f718a95` 的真实 trace 只有 `oldString_chars`／`newString_chars`，页面按设计显示“未记录”，不回填。
 
+## 实时事件补齐（2026-12-02 修复）
+
+真实 OpenCode 事件顺序暴露了两个问题，均已修复：
+
+- `session.tool.input.started` 先到且带真实工具名，`session.tool.called`、`session.tool.input.ended`、`session.tool.success` 只带 `call_...`。`_live_timeline` 现在按 `call_id` 缓存先到的名字/输入/变更，`tool_started` 到达时合并；没有真实名字时按输入形状推断 `read`／`write`／`edit`／`shell` 等。
+- `session.tool.input.ended` 的输入可能已摘要为 `oldString_chars`／`newString_chars`，实时事件拿不到完整 diff。OpenCode adapter 在 `edit`／`patch` 的 `tool_finished` 后回查 session message part，取完整输入并补 `change`；回查失败只保留摘要，不阻塞构建，trace 仍是最终权威。
+
+测试覆盖真实事件顺序、摘要输入不覆盖已到达的真实名字，以及回查失败的非致命路径；`build` 188 项、`api` 257 项和 `ruff` 通过。
+
 ## 后续
 
 - 2026-12-02 项目方确认新版时间线验收通过后，[85](85-Agent时间线新版转正设计.md) 把新版设为默认并保留经典版切换；本页的实现和 AC 不变。

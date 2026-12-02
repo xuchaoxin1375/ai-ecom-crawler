@@ -17,10 +17,12 @@ from ecom_crawler.harness.adapter import (
     HarnessStateError,
     HarnessUnsupportedError,
     OpenCodeHttpAdapter,
+    attach_tool_change,
+    tool_change_from_messages,
 )
 from ecom_crawler.harness.contracts import SessionRef
 from ecom_crawler.harness.dependencies import DependencyPolicy
-from ecom_crawler.harness.models import BuildTask
+from ecom_crawler.harness.models import BuildTask, HarnessEvent
 from ecom_crawler.harness.opencode import (
     OpenCodeClient,
     OpenCodeServer,
@@ -484,6 +486,89 @@ class HarnessTests(unittest.TestCase):
         )
         self.assertEqual(output_event.type, "tool_finished")
         self.assertEqual(output_event.data["output"], "read ok")
+
+    def test_tool_change_from_messages_recovers_full_edit_input(self) -> None:
+        messages = [
+            {
+                "content": [
+                    {
+                        "type": "tool",
+                        "id": "call_edit",
+                        "name": "edit",
+                        "state": {
+                            "input": {
+                                "path": "out/plan/rule.yaml",
+                                "oldString": "alpha\nbeta",
+                                "newString": "alpha\nbeta changed",
+                            }
+                        },
+                    }
+                ]
+            }
+        ]
+        change = tool_change_from_messages(messages, "call_edit")
+        self.assertIsNotNone(change)
+        assert change is not None
+        self.assertEqual(change["additions"], 1)
+        self.assertEqual(change["deletions"], 1)
+        self.assertEqual(change["path"], "out/plan/rule.yaml")
+
+        event = HarnessEvent(
+            type="tool_finished",
+            source_type="session.tool.success",
+            session_id=SESSION_ID,
+            data={"tool": "call_edit", "call_id": "call_edit"},
+            created_at="2026-12-02T04:46:27Z",
+        )
+
+        class Client:
+            def messages(self, session_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
+                self.session_id = session_id
+                self.limit = limit
+                return messages
+
+        attach_tool_change(Client(), SESSION_ID, event, tool_name="edit")
+        self.assertEqual(event.data["change"]["additions"], 1)
+
+    def test_attach_tool_change_is_non_fatal_when_messages_fail(self) -> None:
+        event = HarnessEvent(
+            type="tool_finished",
+            source_type="session.tool.success",
+            session_id=SESSION_ID,
+            data={"tool": "edit", "call_id": "call_edit"},
+            created_at="2026-12-02T04:46:27Z",
+        )
+
+        class Client:
+            def messages(self, session_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
+                raise RuntimeError("unavailable")
+
+        attach_tool_change(Client(), SESSION_ID, event, tool_name="edit")
+        self.assertNotIn("change", event.data)
+
+    def test_tool_name_is_inferred_when_only_the_call_id_is_present(self) -> None:
+        cases = [
+            ("read", {"path": "work/AGENTS.md"}),
+            ("write", {"path": "work/fetch.py", "content": "print(1)"}),
+            ("shell", {"command": "python fetch.py"}),
+            ("edit", {"path": "out/plan/rule.yaml", "oldString": "a", "newString": "b"}),
+            ("skill", {"id": "product-crawl-workflow"}),
+        ]
+        for expected, raw_input in cases:
+            with self.subTest(expected=expected):
+                event = normalize_event(
+                    {
+                        "type": "session.tool.input.ended",
+                        "data": {
+                            "sessionID": SESSION_ID,
+                            "id": f"call_{expected}",
+                            "text": json.dumps(raw_input),
+                        },
+                    }
+                )
+                self.assertEqual(event.data["tool"], expected)
+                if expected == "edit":
+                    self.assertIsNotNone(event.data.get("change"))
 
         secret = normalize_event(
             {

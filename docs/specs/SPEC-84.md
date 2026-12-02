@@ -93,6 +93,7 @@ updated: 2026-12-02
 - 受控 fixture 走查证据在仓库外 `workbench/timeline-diff-20261202/`；fixture 复制自 `build-9ab87f718a95` 并补写合成 diff，不是生产数据。
 - 另用 `build-9ab87f718a95` 的 OpenCode 会话库只读回放 8 次真实 edit 入参，均生成有效 `change`，其中一条 301 字符行触发截断；证据 `real-session-edits.json`，未回填生产 trace。
 - 项目方确认单列行号 diff 视图通过；实现提交 `e163500`，已推送 `exp/framework-compare`。
+- 2026-12-02 修复实时事件：先到的 `tool_input.started` 名字按 `call_id` 缓存；`edit`／`patch` 完成后由 OpenCode adapter 回查 session message part 补全 `change`，回查失败不阻塞构建。
 - 旧构建没有 `change`，页面显示“历史构建未记录编辑内容”，不伪造 diff。
 
 ## 验证

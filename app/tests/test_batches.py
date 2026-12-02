@@ -15,7 +15,12 @@ from unittest.mock import patch
 import yaml
 from fastapi.testclient import TestClient
 
-from ecom_crawler.runtime.batch import parse_site_text, parse_sites, target_key
+from ecom_crawler.runtime.batch import (
+    parse_site_text,
+    parse_sites,
+    target_entry_mode,
+    target_key,
+)
 from ecom_crawler.runtime.models import (
     Batch,
     BatchSite,
@@ -28,7 +33,7 @@ from ecom_crawler.runtime.models import (
     WorkbenchTaskDef,
     utc_now,
 )
-from ecom_crawler.runtime.rule import load_rule
+from ecom_crawler.runtime.rule import RulePackage, load_rule
 from ecom_crawler.runtime.store import RuleVersionError, TaskStore
 from ecom_crawler.runtime.worker import Worker
 from ecom_crawler.web.app import create_app
@@ -71,6 +76,84 @@ class SiteParsingTests(unittest.TestCase):
         for raw in ("", "localhost", "127.0.0.1", "http://", "https://a..fr"):
             parsed = parse_sites([raw])
             self.assertFalse(parsed[0].valid, raw)
+
+
+class TargetEntryModeTests(unittest.TestCase):
+    def _rule(
+        self,
+        sources: list[dict[str, str]],
+        *,
+        entry_url: str = "https://www.example.fr/fr/",
+    ) -> RulePackage:
+        return RulePackage(
+            path=Path("rule.yaml"),
+            raw={
+                "rule_id": "rule",
+                "rule_version": "v1",
+                "kind": "declarative",
+                "site": {
+                    "entry_urls": [entry_url],
+                    "allowed_origins": ["https://www.example.fr"],
+                    "allowed_path_prefixes": ["/"],
+                },
+                "scope": {"include": [], "exclude": []},
+                "discovery": {
+                    "entry_url": entry_url,
+                    "product_url_patterns": [r"^/fr/[^/]+/\d+-[^/]+\.html$"],
+                    "sources": sources,
+                },
+                "fetch": {},
+                "capabilities": {},
+                "output": {},
+            },
+        )
+
+    def test_directory_entry_accepts_entry_and_descendant_sources(self) -> None:
+        entry = "https://www.example.fr/fr/"
+        rule = self._rule(
+            [
+                {"type": "listing", "url": entry},
+                {"type": "listing", "url": f"{entry}12-poussette"},
+            ]
+        )
+        self.assertEqual(target_entry_mode(rule, entry), "catalog")
+
+    def test_directory_entry_rejects_sources_outside_entry(self) -> None:
+        entry = "https://www.example.fr/fr/"
+        rule = self._rule(
+            [
+                {"type": "listing", "url": entry},
+                {"type": "listing", "url": "https://www.example.fr/en/shop"},
+            ]
+        )
+        self.assertIsNone(target_entry_mode(rule, entry))
+
+    def test_directory_entry_rejects_missing_entry_source(self) -> None:
+        entry = "https://www.example.fr/fr/"
+        rule = self._rule(
+            [{"type": "listing", "url": f"{entry}12-poussette"}]
+        )
+        self.assertIsNone(target_entry_mode(rule, entry))
+
+    def test_product_entry_still_resolves_to_product(self) -> None:
+        entry = "https://www.example.fr/fr/12-poussette/123-stroller.html"
+        rule = self._rule([{"type": "entry_links", "url": entry}], entry_url=entry)
+        self.assertEqual(target_entry_mode(rule, entry), "product")
+
+    def test_root_entry_is_catalog(self) -> None:
+        entry = "https://www.example.fr/fr/"
+        rule = self._rule([{"type": "listing", "url": entry}])
+        self.assertEqual(target_entry_mode(rule, None), "catalog")
+
+    def test_sitemap_source_is_not_treated_as_exact_coverage(self) -> None:
+        entry = "https://www.example.fr/fr/"
+        rule = self._rule(
+            [
+                {"type": "listing", "url": entry},
+                {"type": "sitemap", "url": f"{entry}sitemap.xml"},
+            ]
+        )
+        self.assertIsNone(target_entry_mode(rule, entry))
 
 
 class BatchStoreTests(unittest.TestCase):

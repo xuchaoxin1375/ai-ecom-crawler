@@ -22,6 +22,7 @@ from .opencode import (
     opencode_web_base_url,
 )
 from .opencode_events import normalize_event
+from .trace import summarize_tool_change
 from .workspace import BuildWorkspace
 
 ADAPTER_VERSION = "opencode-http/0.1"
@@ -43,6 +44,72 @@ OPENCODE_DESCRIPTOR = HarnessDescriptor(
 )
 TERMINAL_STATES = {"CANCELLED", "FINISHED"}
 logger = logging.getLogger(__name__)
+
+
+def tool_change_from_messages(
+    messages: list[dict[str, Any]],
+    call_id: str,
+    tool_name: str | None = None,
+) -> dict[str, Any] | None:
+    """Recover a full edit diff from persisted session messages.
+
+    The live ``session.tool.input.ended`` event only carries the summarized
+    input (``oldString_chars``/``newString_chars``), while the session part keeps
+    the full strings.  This helper reads the matching tool part and reuses the
+    same bounded diff builder as the trace.
+    """
+
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        parts = content if isinstance(content, list) else message.get("parts")
+        if not isinstance(parts, list):
+            continue
+        for part in parts:
+            if not isinstance(part, dict) or part.get("type") != "tool":
+                continue
+            part_id = str(
+                part.get("id")
+                or part.get("callID")
+                or part.get("call_id")
+                or ""
+            )
+            if part_id != call_id:
+                continue
+            state = part.get("state")
+            state = state if isinstance(state, dict) else {}
+            name = tool_name or str(part.get("name") or "")
+            return summarize_tool_change(name, state.get("input"))
+    return None
+
+
+def attach_tool_change(
+    client: Any,
+    session_id: str,
+    event: HarnessEvent,
+    *,
+    tool_name: str | None = None,
+    limit: int = 10,
+) -> None:
+    """Attach a full edit diff to a finished live tool event.
+
+    Failures are deliberately non-fatal: the live timeline keeps its summarized
+    row and the trace remains authoritative.
+    """
+
+    call_id = str(event.data.get("call_id") or "")
+    if not call_id:
+        return
+    try:
+        messages = client.messages(session_id, limit=limit)
+        change = tool_change_from_messages(messages, call_id, tool_name)
+    except Exception:
+        # Live enrichment must not break the build; the trace still has the diff.
+        logger.debug("could not enrich tool change for %s", call_id, exc_info=True)
+        return
+    if change is not None:
+        event.data["change"] = change
 
 
 def _same_directory(left: str | Path, right: str | Path) -> bool:
@@ -667,6 +734,7 @@ class OpenCodeHttpAdapter(HarnessAdapter):
         client = self._ensure_client()
         if session.session_id is None:
             raise HarnessStateError(f"build {build_id} has no session")
+        tool_names: dict[str, str] = {}
         for raw in client.events(timeout=self.event_timeout):
             event = normalize_event(
                 raw,
@@ -674,6 +742,21 @@ class OpenCodeHttpAdapter(HarnessAdapter):
             )
             if event.session_id and event.session_id != session.session_id:
                 continue
+            call_id = str(event.data.get("call_id") or "")
+            if call_id and event.type in {"tool_started", "tool_input"}:
+                name = str(event.data.get("tool") or "")
+                if name and not name.startswith("call_"):
+                    tool_names[call_id] = name
+            if event.type == "tool_finished" and call_id:
+                name = tool_names.get(call_id) or str(event.data.get("tool") or "")
+                if name in {"edit", "patch"}:
+                    attach_tool_change(
+                        client,
+                        session.session_id,
+                        event,
+                        tool_name=name,
+                    )
+                tool_names.pop(call_id, None)
             session.workspace.append_event(event)
             yield event
 

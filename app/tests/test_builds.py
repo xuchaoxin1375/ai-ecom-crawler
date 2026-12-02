@@ -5161,6 +5161,96 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertEqual(timeline[0]["status"], "success")
         self.assertEqual(timeline[0]["change"]["deletions"], 1)
 
+    def test_build_timeline_keeps_names_when_input_arrives_before_started(self) -> None:
+        from types import SimpleNamespace
+
+        events = [
+            SimpleNamespace(
+                type="tool_input",
+                data={"tool": "edit", "call_id": "call_1"},
+                created_at="2026-12-02T04:46:26Z",
+            ),
+            SimpleNamespace(
+                type="tool_input",
+                data={
+                    "tool": "call_1",
+                    "call_id": "call_1",
+                    "input": {"path": "out/plan/rule.yaml"},
+                    "change": {
+                        "path": "out/plan/rule.yaml",
+                        "additions": 1,
+                        "deletions": 1,
+                        "hunks": [],
+                        "truncated": False,
+                    },
+                },
+                created_at="2026-12-02T04:46:27Z",
+            ),
+            SimpleNamespace(
+                type="tool_started",
+                data={"tool": "call_1", "call_id": "call_1"},
+                created_at="2026-12-02T04:46:27Z",
+            ),
+            SimpleNamespace(
+                type="tool_finished",
+                data={
+                    "tool": "call_1",
+                    "call_id": "call_1",
+                    "status": "success",
+                    "output": "Edited ../out/plan/rule.yaml",
+                },
+                created_at="2026-12-02T04:46:27Z",
+            ),
+        ]
+        timeline, truncated = _live_timeline(events)
+        self.assertFalse(truncated)
+        self.assertEqual(len(timeline), 1)
+        self.assertEqual(timeline[0]["name"], "edit")
+        self.assertEqual(timeline[0]["input"], {"path": "out/plan/rule.yaml"})
+        self.assertEqual(timeline[0]["change"]["additions"], 1)
+        self.assertEqual(timeline[0]["status"], "success")
+
+    def test_build_timeline_keeps_authoritative_name_over_summarized_input(
+        self,
+    ) -> None:
+        from types import SimpleNamespace
+
+        events = [
+            SimpleNamespace(
+                type="tool_input",
+                data={"tool": "edit", "call_id": "call_1"},
+                created_at="2026-12-02T04:46:26Z",
+            ),
+            SimpleNamespace(
+                type="tool_input",
+                data={
+                    "tool": "call_1",
+                    "call_id": "call_1",
+                    "input": {
+                        "path": "out/plan/rule.yaml",
+                        "oldString_chars": 454,
+                        "newString_chars": 468,
+                    },
+                },
+                created_at="2026-12-02T04:46:27Z",
+            ),
+            SimpleNamespace(
+                type="tool_started",
+                data={"tool": "call_1", "call_id": "call_1"},
+                created_at="2026-12-02T04:46:27Z",
+            ),
+            SimpleNamespace(
+                type="tool_finished",
+                data={"tool": "call_1", "call_id": "call_1", "status": "success"},
+                created_at="2026-12-02T04:46:27Z",
+            ),
+        ]
+        timeline, truncated = _live_timeline(events)
+        self.assertFalse(truncated)
+        self.assertEqual(len(timeline), 1)
+        self.assertEqual(timeline[0]["name"], "edit")
+        self.assertEqual(timeline[0]["status"], "success")
+
     def test_change_budget_degrades_oldest_changes_first(self) -> None:
         def change(path: str, text: str) -> dict[str, Any]:
             return {

@@ -1168,6 +1168,7 @@ def _live_timeline(
 ) -> tuple[list[dict[str, Any]], bool]:
     """Build the same timeline shape from the in-memory event stream."""
     entries: list[dict[str, Any]] = []
+    pending_tools: dict[str, dict[str, Any]] = {}
     text_buffer: list[str] = []
     reasoning_buffer: list[str] = []
     text_started: str | None = None
@@ -1206,6 +1207,40 @@ def _live_timeline(
             return
         buffer.append(value[: cap - current])
 
+    def merge_pending(entry: dict[str, Any], call_id: str | None) -> None:
+        if not call_id:
+            return
+        pending = pending_tools.pop(call_id, None)
+        if not pending:
+            return
+        pending_name = str(pending.get("name") or "")
+        current_name = str(entry.get("name") or "")
+        if pending_name and not pending_name.startswith("call_") and (
+            not current_name
+            or current_name == "unknown"
+            or current_name.startswith("call_")
+        ):
+            entry["name"] = pending_name
+        if pending.get("input") is not None:
+            entry["input"] = pending["input"]
+        if pending.get("change") is not None:
+            entry["change"] = pending["change"]
+
+    def remember_pending(data: dict[str, Any]) -> None:
+        call_id = str(data.get("call_id") or "")
+        if not call_id:
+            return
+        pending = pending_tools.setdefault(call_id, {})
+        name = str(data.get("tool") or "")
+        # ``tool_input.started`` carries the authoritative name; later events
+        # may contain a summarized input and infer a weaker fallback name.
+        if name and not name.startswith("call_") and not pending.get("name"):
+            pending["name"] = name
+        if data.get("input") is not None:
+            pending["input"] = data["input"]
+        if data.get("change") is not None:
+            pending["change"] = data["change"]
+
     for event in events:
         event_type = getattr(event, "type", "")
         data = getattr(event, "data", {}) or {}
@@ -1233,20 +1268,22 @@ def _live_timeline(
         elif event_type == "tool_started":
             flush_text()
             flush_reasoning()
+            call_id = str(data.get("call_id") or "") or None
             entry = {
                 "kind": "tool",
                 "created_at": getattr(event, "created_at", None),
                 "name": str(data.get("tool") or "unknown"),
                 "status": "running",
-                "call_id": data.get("call_id"),
+                "call_id": call_id,
             }
             if data.get("input") is not None:
                 entry["input"] = data["input"]
             if data.get("change") is not None:
                 entry["change"] = data["change"]
+            merge_pending(entry, call_id)
             entries.append(entry)
         elif event_type == "tool_input":
-            call_id = data.get("call_id")
+            call_id = str(data.get("call_id") or "") or None
             target = None
             for entry in reversed(entries):
                 if entry.get("kind") != "tool" or entry.get("status") != "running":
@@ -1265,10 +1302,13 @@ def _live_timeline(
                     target.get("name") or ""
                 ).startswith("call_"):
                     target["name"] = name
+                merge_pending(target, call_id)
+            else:
+                remember_pending(data)
         elif event_type == "tool_finished":
             flush_text()
             flush_reasoning()
-            call_id = data.get("call_id")
+            call_id = str(data.get("call_id") or "") or None
             target = None
             for entry in reversed(entries):
                 if entry.get("kind") != "tool" or entry.get("status") != "running":
@@ -1282,8 +1322,12 @@ def _live_timeline(
                     "kind": "tool",
                     "created_at": getattr(event, "created_at", None),
                     "name": str(data.get("tool") or "unknown"),
+                    "call_id": call_id,
                 }
+                merge_pending(target, call_id)
                 entries.append(target)
+            else:
+                merge_pending(target, call_id)
             target["status"] = str(data.get("status") or "finished")
             if data.get("output"):
                 target["output"] = data["output"]
