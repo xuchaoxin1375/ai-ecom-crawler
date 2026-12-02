@@ -16,6 +16,7 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  Send,
   ShieldAlert,
 } from "lucide-react";
 import {
@@ -62,7 +63,7 @@ import {
   permissionItems,
   visibleBuildEvents,
 } from "../sites/build";
-import { BuildTimeline } from "../sites/BuildTimeline";
+import { AgentConversation } from "../activity/AgentConversation";
 import { useBuildStream } from "../sites/useBuildStream";
 import { RuleCandidateCard } from "../rules/RuleCandidateCard";
 import { RuleEvidence } from "../rules/RuleEvidence";
@@ -72,7 +73,7 @@ import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InlineNotice } from "../../components/ui/InlineNotice";
-import { Textarea } from "../../components/ui/Input";
+
 import { RowActionsMenu, type RowActionItem } from "../../components/ui/DropdownMenu";
 import { ConfirmBatchActionDialog } from "../batches/ConfirmBatchActionDialog";
 
@@ -705,7 +706,9 @@ export function BuildDetailPage() {
       setNotice(
         build.outcome === "interrupted"
           ? "已继续中断会话；后台会重新加载同一会话，模型响应和主机验证会写回本次构建。"
-          : "已继续失败会话；模型响应和主机验证会写回本次构建。",
+          : build.outcome === "failed"
+            ? "已继续失败会话；模型响应和主机验证会写回本次构建。"
+            : "已继续当前会话；新的模型轮次、验证和候选规则会写回本次构建。",
       );
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
@@ -719,9 +722,21 @@ export function BuildDetailPage() {
   const interrupted = build?.outcome === "interrupted";
   const canContinue =
     build?.state === "FINISHED" &&
-    (build.outcome === "failed" || build.outcome === "interrupted");
-  const continuations = build?.continuations ?? [];
+    Boolean(build.session_id) &&
+    Boolean(build.workspace);
+  const cancelled = build?.state === "CANCELLED";
   const continueDisabled = continueBusy || Boolean(configBlockReason);
+  const composerBlockReason =
+    configBlockReason ??
+    (!build
+      ? "正在读取构建…"
+      : buildIsActive(build)
+        ? "构建进行中；结束后可在同一会话继续。"
+        : build.state === "CANCELLED"
+          ? "这次构建已取消，原 OpenCode 会话已结束，不能继续输入；请重新构建。"
+          : !build.session_id || !build.workspace
+            ? "原会话或工作区不可用；请重新构建。"
+            : "");
   const canPause = build?.state === "RUNNING";
   const canResume = build?.state === "PAUSED";
   const permissions = permissionItems(build);
@@ -790,13 +805,13 @@ export function BuildDetailPage() {
         : canResume
           ? { kind: "resume" as const, label: "继续构建" }
           : canContinue
-            ? { kind: "continue" as const, label: "继续原会话" }
+            ? { kind: "continue" as const, label: "继续对话" }
             : null;
 
   function focusContinue() {
-    if (activeView !== "status") setView("status");
+    if (activeView !== "logs") setView("logs");
     window.setTimeout(() => {
-      const input = document.getElementById("build-continue");
+      const input = document.getElementById("build-conversation-input");
       input?.focus();
       input?.scrollIntoView({ block: "center" });
     }, 0);
@@ -838,11 +853,15 @@ export function BuildDetailPage() {
           </dd>
         </div>
         <div className="flex min-w-0 flex-wrap gap-x-2">
-          <dt className="font-semibold text-ink">耗时</dt>
+          <dt className="font-semibold text-ink">
+            {build.continuations.length ? "本轮耗时" : "耗时"}
+          </dt>
           <dd className="min-w-0 text-ink-2">
-            {build.elapsed_seconds !== null
-              ? `${Math.round(build.elapsed_seconds)} 秒`
-              : "—"}
+            {build.turn_elapsed_seconds != null
+              ? `${Math.round(build.turn_elapsed_seconds)} 秒`
+              : build.elapsed_seconds !== null
+                ? `${Math.round(build.elapsed_seconds)} 秒`
+                : "—"}
           </dd>
         </div>
         <div className="flex min-w-0 flex-wrap gap-x-2">
@@ -950,129 +969,66 @@ export function BuildDetailPage() {
   }
   moreGroups.push(utilityActions);
 
-  const continuePanel = canContinue ? (
-    <section
-      aria-label="继续构建会话"
-      className="rounded-panel border border-warning/25 bg-warning-soft px-4 py-4 sm:px-5"
-    >
-      <div className="border-b border-warning/20 pb-3">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-[17px] leading-6 font-semibold text-warning">
-              继续原会话
-            </h2>
-            <p className="mt-1 text-xs leading-5 text-ink-2">
-              沿用当前构建记录、会话和工作区，把补充指令发回同一模型会话，不产生新的
-              build。继续会追加当前默认预算（至少 1200 秒），不会沿用已耗尽的旧预算；
-              重新构建会创建新的构建记录，旧记录和证据保留。
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
+  const conversationPanel =
+    canContinue || cancelled || configBlockReason ? (
+      <section
+        aria-label={cancelled ? "构建已取消" : "继续对话"}
+        className={
+          cancelled
+            ? "rounded-panel border border-warning/25 bg-warning-soft px-4 py-4 sm:px-5"
+            : "rounded-panel border border-line bg-surface px-4 py-4 sm:px-5"
+        }
+      >
+        {cancelled ? (
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-[17px] leading-6 font-semibold text-warning">
+                构建已取消，不能继续输入
+              </h2>
+              <p className="mt-1 max-w-3xl text-xs leading-5 text-ink-2">
+                取消构建会结束原 OpenCode 会话，不能在这条构建记录里追加指令。
+                需要继续调整时，请重新构建并输入新的构建简报；旧记录和证据会保留。
+              </p>
+            </div>
             {!rebuildBlockedReason ? (
               <Button size="sm" onClick={openRebuild} disabled={rebuildBusy}>
                 <RotateCcw size={14} aria-hidden="true" />
                 重新构建…
               </Button>
             ) : null}
-            {!rewriteBlockedReason ? (
-              <Button size="sm" onClick={openRewrite} disabled={rewriteBusy}>
-                <RefreshCw size={14} aria-hidden="true" />
-                全量重写规则…
+          </div>
+        ) : canContinue ? (
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-[17px] leading-6 font-semibold text-ink">继续对话</h2>
+              <p className="mt-1 max-w-3xl text-xs leading-5 text-ink-2">
+                在「Agent
+                活动」里沿用当前构建记录、会话和工作区继续对话；主机重新验证后写回本次构建，不创建新的
+                build。
+              </p>
+            </div>
+            <Button size="sm" variant="primary" onClick={focusContinue}>
+              <Send size={14} aria-hidden="true" />
+              继续对话
+            </Button>
+          </div>
+        ) : null}
+        {configBlockReason ? (
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-control border border-warning/25 bg-warning-soft px-3 py-2 text-xs leading-5 text-warning">
+            <p>{configBlockReason}</p>
+            {configQuery.isError ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => void configQuery.refetch()}
+              >
+                重试读取配置
               </Button>
             ) : null}
           </div>
-        </div>
-      </div>
-      <div className="mt-3 space-y-3">
-        {canContinue ? (
-          <>
-            <label className="flex flex-col gap-1" htmlFor="build-continue">
-              <span className="text-xs font-medium text-ink-3">
-                给构建 Agent 的补充指令
-              </span>
-              <Textarea
-                id="build-continue"
-                rows={3}
-                maxLength={4000}
-                value={continueDraft}
-                placeholder={
-                  interrupted
-                    ? "留空会发送默认指令：检查工作区已有产物，从中断处继续，不重复已完成部分。"
-                    : "例如：上次失败在 discovery.sources，请检查列表入口并重新生成规则；保留已确认的选择器。"
-                }
-                onChange={(event) => setContinueDraft(event.target.value)}
-                disabled={continueDisabled}
-              />
-            </label>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="max-w-2xl text-[11px] leading-5 text-ink-3">
-                发送会继续调用模型并产生费用；主机只接受失败或中断构建的会话，不会创建新的构建记录。
-              </p>
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-[11px] text-ink-3">
-                  {continueDraft.length}/4000
-                </span>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => void runContinue()}
-                  disabled={continueDisabled || (!continueDraft.trim() && !interrupted)}
-                >
-                  {continueBusy ? "发送中…" : "发送并继续"}
-                </Button>
-              </div>
-            </div>
-            {configBlockReason ? (
-              <div className="flex flex-wrap items-center gap-2 rounded-control border border-warning/25 bg-warning-soft px-3 py-2 text-xs leading-5 text-warning">
-                <p>{configBlockReason}</p>
-                {configQuery.isError ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => void configQuery.refetch()}
-                  >
-                    重试读取配置
-                  </Button>
-                ) : null}
-              </div>
-            ) : null}
-          </>
-        ) : (
-          <p className="text-xs leading-5 text-ink-3">
-            本次构建已经继续过，当前状态为 {buildStateLabel(build.state)}。
-          </p>
-        )}
-        {continuations.length ? (
-          <div>
-            <p className="text-[11px] text-ink-3">继续记录</p>
-            <ul className="mt-1 space-y-1">
-              {continuations.map((item) => (
-                <li
-                  key={item.request_id}
-                  className="flex flex-wrap items-center gap-2 rounded-control border border-line bg-surface-muted px-3 py-2 text-xs text-ink-2"
-                >
-                  <Badge
-                    tone={item.state === "FAILED" ? "danger" : "neutral"}
-                    dot={false}
-                  >
-                    {item.state === "FAILED" ? "失败" : "已受理"}
-                  </Badge>
-                  <span>{formatTime(item.created_at)}</span>
-                  <span className="text-ink-3">{item.message_chars} 字</span>
-                  <span className="font-mono text-[10px] text-ink-3">
-                    {item.request_id}
-                  </span>
-                  {item.error ? (
-                    <span className="basis-full text-danger">{item.error}</span>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          </div>
         ) : null}
-      </div>
-    </section>
-  ) : null;
+      </section>
+    ) : null;
 
   const factsPanel = (
     <section className="rounded-panel border border-line bg-surface">
@@ -1171,7 +1127,7 @@ export function BuildDetailPage() {
 
   const statusContent = (
     <>
-      {continuePanel}
+      {conversationPanel}
       {!candidateRepairBlockedReason && candidateVersion ? (
         <section
           aria-label="基于候选继续修复"
@@ -1345,13 +1301,52 @@ export function BuildDetailPage() {
           ) : null}
         </div>
       </section>
-      <BuildTimeline
+      {cancelled ? (
+        <InlineNotice tone="warning" title="构建已取消，不能继续输入">
+          <p>
+            取消会结束原 OpenCode
+            会话，这条构建记录不能追加指令。需要继续调整时请重新构建；旧记录和证据保留。
+          </p>
+          {!rebuildBlockedReason ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="mt-2"
+              onClick={openRebuild}
+              disabled={rebuildBusy}
+            >
+              <RotateCcw size={14} aria-hidden="true" />
+              重新构建…
+            </Button>
+          ) : null}
+        </InlineNotice>
+      ) : null}
+      <AgentConversation
         build={build}
         messages={messages}
         live={active && !queued}
         connected={stream.connected}
         streamError={stream.error}
         ended={stream.ended}
+        autoFollow={false}
+        composer={{
+          value: continueDraft,
+          onChange: setContinueDraft,
+          onSend: () => void runContinue(),
+          busy: continueBusy,
+          disabled: Boolean(composerBlockReason),
+          disabledReason: composerBlockReason || undefined,
+          allowEmpty: interrupted,
+          onStop:
+            build.state === "RUNNING" ? () => void runControl("pause") : undefined,
+          stopBusy: busy === "pause",
+          stopLabel: "停止本轮",
+          stopReason: "暂停当前模型轮次；会话和工作区保留，可继续。",
+          placeholder: interrupted
+            ? "留空会发送默认指令：检查工作区已有产物，从中断处继续，不重复已完成部分。"
+            : "例如：把描述改成只保留 specifications 区块；其他字段和已确认的选择器不变。",
+          hint: "沿用当前构建记录、会话和工作区；主机重新验证后写回本次构建，不创建新 build。",
+        }}
       />
     </>
   );

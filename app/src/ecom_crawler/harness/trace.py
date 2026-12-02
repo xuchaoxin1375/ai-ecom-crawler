@@ -15,6 +15,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
+ANSI_RE = re.compile(r"\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 SECRET_RE = re.compile(
     r"(?i)(authorization|api[_-]?key|access[_-]?token|password|secret|bearer)"
     r"(\s*[:=]\s*|\s+)([^\s\"']+)"
@@ -44,9 +45,38 @@ def _truncate(value: Any, limit: int) -> str:
     return text[:limit] + f"\n… truncated ({len(text)} chars total)"
 
 
+def strip_ansi(value: Any) -> Any:
+    """Remove terminal SGR/control sequences from display-bound values.
+
+    Build agents run shell commands inside the workspace.  PowerShell writes
+    colour and formatting escapes to captured stdout/stderr, which otherwise
+    show up as ``□[31;1m`` in the timeline.  Strip them at the trace boundary
+    and again for values read from older trace files.
+    """
+    if isinstance(value, str):
+        return ANSI_RE.sub("", value)
+    if isinstance(value, list):
+        return [strip_ansi(item) for item in value]
+    if isinstance(value, dict):
+        return {key: strip_ansi(item) for key, item in value.items()}
+    return value
+
+
 def _redact(text: str) -> str:
+    text = ANSI_RE.sub("", text)
     text = BEARER_RE.sub("Bearer ***", text)
     return SECRET_RE.sub(lambda match: f"{match.group(1)}{match.group(2)}***", text)
+
+
+def sanitize_visible_text(value: Any, limit: int = MESSAGE_LIMIT) -> str:
+    """Redact and truncate text that is shown back to the operator.
+
+    Prompts and briefs are host-generated except for manual continuation
+    instructions, but they can still quote page text or credentials.  Keep the
+    same redaction boundary as the trace so the conversation view never stores
+    more than the existing review surface.
+    """
+    return _truncate(_redact(str(value or "")), limit)
 
 
 def _tool_input(input_value: Any) -> Any:

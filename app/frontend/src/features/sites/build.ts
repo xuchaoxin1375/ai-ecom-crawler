@@ -4,7 +4,7 @@ import type {
   BuildStatus,
   BuildTimelineItem,
 } from "../../lib/api";
-import { formatTime } from "../../lib/format";
+import { formatTime, stripAnsi } from "../../lib/format";
 
 const VISIBLE_EVENT_TYPES = new Set([
   "tool_started",
@@ -118,11 +118,11 @@ export function formatBytes(value: number | null | undefined): string {
 
 export function formatTimelineValue(value: unknown): string {
   if (value === null || value === undefined) return "";
-  if (typeof value === "string") return value;
+  if (typeof value === "string") return stripAnsi(value);
   try {
-    return JSON.stringify(value, null, 2);
+    return stripAnsi(JSON.stringify(value, null, 2));
   } catch {
-    return String(value);
+    return stripAnsi(String(value));
   }
 }
 

@@ -441,10 +441,12 @@ class FakeBuildAdapter:
     def close(self, build_id: str) -> BuildSession:
         self.closed.append(build_id)
         session = self.sessions[build_id]
+        was_terminal = session.state in {"CANCELLED", "FINISHED"}
         if session.state not in {"CANCELLED"}:
             session.state = "FINISHED"
-            session.outcome = "closed"
-        self.queues[build_id].put(None)
+            session.outcome = session.outcome or "closed"
+        if not was_terminal:
+            self.queues[build_id].put(None)
         return session
 
     def usage(self, build_id: str) -> dict[str, Any] | None:
@@ -3053,6 +3055,32 @@ class BuildWorkflowTests(unittest.TestCase):
                 [item["state"] for item in result["continuations"]],
                 ["ACCEPTED"],
             )
+            timeline = client.get(f"/api/builds/{build_id}/messages").json()[
+                "timeline"
+            ]
+            prompts = [
+                item
+                for item in timeline
+                if item.get("kind") == "text" and item.get("role") == "user"
+            ]
+            self.assertEqual(prompts[0]["prompt_kind"], "build")
+            self.assertEqual(prompts[0]["detail_label"], "build-brief.md")
+            self.assertIn("# Build brief: example.fr", prompts[0]["detail"])
+            self.assertTrue(
+                any(
+                    item.get("text") == "retry with a valid rule"
+                    and item.get("prompt_kind") == "continue"
+                    for item in prompts
+                )
+            )
+            first_continuation = manager.store.get_build_continuation(
+                "continue-1"
+            )
+            self.assertIsNotNone(first_continuation)
+            assert first_continuation is not None
+            self.assertEqual(
+                first_continuation.message_text, "retry with a valid rule"
+            )
 
             replay = client.post(
                 f"/api/builds/{build_id}/continue",
@@ -3073,18 +3101,120 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertEqual(conflict.status_code, 409, conflict.text)
             self.assertEqual(conflict.json()["error"]["code"], "CONFLICT")
 
-            not_failed = client.post(
+            successful = client.post(
                 f"/api/builds/{build_id}/continue",
                 json={
                     "request_id": "continue-2",
-                    "message": "another round",
+                    "message": "another round on the successful build",
                 },
                 headers=CLIENT_HEADERS,
             )
-            self.assertEqual(not_failed.status_code, 409, not_failed.text)
+            self.assertEqual(successful.status_code, 202, successful.text)
+            self.assertTrue(successful.json()["accepted"])
+            final = self._wait_ready(client, build_id)
+            self.assertEqual(final["outcome"], "succeeded", final)
+            self.assertEqual(len(adapter.continued), 2)
             self.assertEqual(
-                not_failed.json()["error"]["code"], "BUILD_NOT_CONTINUABLE"
+                final["turn_started_at"],
+                final["continuations"][0]["created_at"],
             )
+            self.assertLessEqual(
+                final["turn_elapsed_seconds"], final["elapsed_seconds"]
+            )
+            stored = manager.store.get_build_continuation("continue-2")
+            self.assertIsNotNone(stored)
+            assert stored is not None
+            self.assertEqual(
+                stored.message_text, "another round on the successful build"
+            )
+
+    def test_prompt_history_backfills_initial_prompt_for_old_build(self) -> None:
+        adapter = FakeBuildAdapter(self.root, write_rule=False, finish=True)
+        manager = self._manager(adapter, max_repair_rounds=0)
+        with self._client(manager) as client:
+            started = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(started.status_code, 202, started.text)
+            build_id = started.json()["build"]["build_id"]
+            self._wait_ready(client, build_id)
+            record = manager.store.get_build(build_id)
+            assert record is not None
+            assert record.workspace
+            prompt_path = Path(record.workspace) / "out" / "prompts.jsonl"
+            prompt_path.write_text(
+                json.dumps(
+                    {
+                        "id": "prompt-repair-auto-1",
+                        "kind": "repair",
+                        "label": "自动修复指令 · 第 1 轮",
+                        "created_at": record.finished_at or record.started_at,
+                        "text": "repair the existing rule",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            timeline = manager.messages(build_id)["timeline"]
+            prompts = [
+                item
+                for item in timeline
+                if item.get("kind") == "text" and item.get("role") == "user"
+            ]
+            self.assertEqual(prompts[0]["prompt_kind"], "build")
+            self.assertEqual(prompts[0]["label"], "构建指令")
+            self.assertIn("build-brief.md", prompts[0]["detail_label"])
+
+    def test_continue_returns_before_the_model_session_starts(self) -> None:
+        class GatedContinueAdapter(FakeBuildAdapter):
+            def __init__(self, root: Path) -> None:
+                super().__init__(root, write_rule=False, finish=True)
+                self.continue_started = threading.Event()
+                self.continue_release = threading.Event()
+
+            def continue_prompt(self, build_id: str, text: str) -> dict[str, Any]:
+                self.continue_started.set()
+                self.continue_release.wait(10)
+                return super().continue_prompt(build_id, text)
+
+        adapter = GatedContinueAdapter(self.root)
+        manager = self._manager(adapter, max_repair_rounds=0)
+        with self._client(manager) as client:
+            started = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(started.status_code, 202, started.text)
+            build_id = started.json()["build"]["build_id"]
+            failed = self._wait_ready(client, build_id)
+            self.assertEqual(failed["outcome"], "failed", failed)
+            deadline = time.monotonic() + 5
+            while build_id in manager._watchers and time.monotonic() < deadline:
+                time.sleep(0.05)
+
+            adapter.write_rule = True
+            begin = time.monotonic()
+            response = client.post(
+                f"/api/builds/{build_id}/continue",
+                json={
+                    "request_id": "continue-fast",
+                    "message": "continue after the acknowledgement",
+                },
+                headers=CLIENT_HEADERS,
+            )
+            elapsed = time.monotonic() - begin
+            self.assertEqual(response.status_code, 202, response.text)
+            self.assertLess(elapsed, 1.0, f"continue acknowledgement took {elapsed:.2f}s")
+            self.assertTrue(adapter.continue_started.wait(2))
+            running = client.get(f"/api/builds/{build_id}").json()["build"]
+            self.assertEqual(running["state"], "RUNNING")
+            adapter.continue_release.set()
+            final = self._wait_ready(client, build_id)
+            self.assertEqual(final["outcome"], "succeeded", final)
 
     def test_manual_continue_keeps_failed_auto_repair_unresolved(self) -> None:
         adapter = FakeBuildAdapter(

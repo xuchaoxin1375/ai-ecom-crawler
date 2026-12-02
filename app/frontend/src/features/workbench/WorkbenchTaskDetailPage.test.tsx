@@ -543,8 +543,7 @@ it("shows the agent activity timeline from task builds", async () => {
     <WorkbenchTaskDetailPage />,
   );
 
-  expect(await screen.findByText("Agent 活动时间线")).toBeVisible();
-  fireEvent.click(await screen.findByText("思考"));
+  expect(await screen.findByText("Agent 对话")).toBeVisible();
   expect(await screen.findByText("先检查首页和商品页")).toBeVisible();
   expect(screen.getAllByText(/规则 2026\.11\.21-1/).length).toBeGreaterThan(0);
   expect(screen.getAllByText(/规则 2026\.11\.20-1/).length).toBeGreaterThan(0);

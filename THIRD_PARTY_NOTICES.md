@@ -2,6 +2,14 @@
 
 本仓库包含以下第三方源代码的修改副本，按原许可使用。第三方依赖的许可信息仍以各自包内的 `LICENSE` 为准。
 
+## Streamdown 与 CJK 插件
+
+- 来源：<https://github.com/vercel/streamdown>
+- 使用方式：作为 `app/frontend` 的 npm 运行时依赖，不复制源码；通过 `AgentMarkdown` 包装调用。
+- 版本：`streamdown` 2.5.x、`@streamdown/cjk` 1.0.x
+- 许可：Apache-2.0
+- 说明：用于 Agent 输出的流式 Markdown、GFM 表格、代码块控制和 CJK 换行；未启用 `@streamdown/code` 的 Shiki 语法高亮。
+
 ## shadcn/ui Trace
 
 - 来源：<https://ui.shadcn.com/docs/components/base/trace>

@@ -2,6 +2,14 @@ import type { BatchStatus, Readiness } from "./api";
 
 export type Tone = "neutral" | "success" | "warning" | "danger" | "info";
 
+const ESC = String.fromCharCode(27);
+const ANSI_RE = new RegExp(`${ESC}(?:[@-Z\\\\-_]|\\[[0-?]*[ -/]*[@-~])`, "g");
+
+/** Remove terminal colour/control sequences before rendering text. */
+export function stripAnsi(value: string): string {
+  return value.replace(ANSI_RE, "");
+}
+
 export const BATCH_STATUS_LABELS: Record<BatchStatus, string> = {
   DRAFT: "草稿",
   PARTIAL_READY: "部分就绪",

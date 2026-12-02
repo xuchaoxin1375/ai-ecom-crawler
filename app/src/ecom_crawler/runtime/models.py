@@ -376,6 +376,7 @@ class BuildContinuation:
     build_id: str
     message_sha256: str
     message_chars: int
+    message_text: str = ""
     state: str = "ACCEPTED"
     error: str | None = None
     created_at: str = field(default_factory=utc_now)

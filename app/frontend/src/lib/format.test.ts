@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { formatClock, formatTime, taskStatusLabel, taskStatusTone } from "./format";
+import {
+  formatClock,
+  formatTime,
+  stripAnsi,
+  taskStatusLabel,
+  taskStatusTone,
+} from "./format";
 
 describe("taskStatusLabel", () => {
   it("uses the outcome once a task has ended", () => {
@@ -17,6 +23,14 @@ describe("taskStatusLabel", () => {
 
   it("falls back to the state when an ended task has no outcome", () => {
     expect(taskStatusLabel("FINISHED", null)).toBe("已结束");
+  });
+});
+
+describe("stripAnsi", () => {
+  it("removes terminal colour and control sequences", () => {
+    const esc = String.fromCharCode(27);
+    expect(stripAnsi(`${esc}[31;1mFullName${esc}[0m`)).toBe("FullName");
+    expect(stripAnsi(`plain ${esc}[36;1mtext${esc}[0m`)).toBe("plain text");
   });
 });
 

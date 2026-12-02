@@ -1913,6 +1913,8 @@ export interface BuildStatus {
   started_at: string | null;
   finished_at: string | null;
   elapsed_seconds: number | null;
+  turn_started_at?: string | null;
+  turn_elapsed_seconds?: number | null;
   events: BuildEvent[];
   pending_permissions: Array<Record<string, unknown>>;
   pending_dependencies: string[];
@@ -2030,6 +2032,12 @@ export interface BuildTimelineItem {
   created_at: string | null;
   role?: string;
   text?: string;
+  prompt_kind?: "build" | "repair" | "rebuild" | "continue" | string;
+  label?: string;
+  detail?: string | null;
+  detail_label?: string | null;
+  detail_truncated?: boolean;
+  unavailable?: boolean;
   name?: string;
   status?: string;
   input?: unknown;

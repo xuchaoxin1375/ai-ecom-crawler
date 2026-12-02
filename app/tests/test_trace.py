@@ -3,7 +3,11 @@ from __future__ import annotations
 import unittest
 
 from ecom_crawler.harness.events import normalize_event
-from ecom_crawler.harness.trace import build_trace, render_trace_markdown
+from ecom_crawler.harness.trace import (
+    build_trace,
+    render_trace_markdown,
+    strip_ansi,
+)
 
 
 def export_payload() -> dict:
@@ -90,6 +94,20 @@ class TraceTests(unittest.TestCase):
         output = trace["tools"][0]["output"]
         self.assertIn("HTML output suppressed", output)
         self.assertNotIn("<html", output)
+
+    def test_ansi_control_sequences_are_removed_from_tool_output(self) -> None:
+        payload = export_payload()
+        payload["messages"][1]["content"][1]["state"]["content"] = [
+            {
+                "type": "text",
+                "text": "\x1b[31;1mParserError:\x1b[0m\n\x1b[32;1mOK\x1b[0m",
+            }
+        ]
+        trace = build_trace(payload, build_id="build-1", model=None)
+        output = trace["tools"][0]["output"]
+        self.assertEqual(output, "ParserError:\nOK")
+        self.assertNotIn("\x1b", str(trace))
+        self.assertEqual(strip_ansi("\x1b[33;1mwarn\x1b[0m"), "warn")
 
     def test_usage_event_keeps_tokens_and_cost(self) -> None:
         event = normalize_event(

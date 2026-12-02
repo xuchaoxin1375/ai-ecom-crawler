@@ -65,6 +65,7 @@ from ..execution import build_task
 from ..executor.runner import CSV_COLUMNS
 from ..harness.adapter import HarnessStateError
 from ..harness.dependencies import DependencyPolicy
+from ..harness.trace import sanitize_visible_text
 from ..image_proxy import (
     IMAGE_PROXY_SETTING,
     ImageProxyConfigError,
@@ -15083,13 +15084,6 @@ def create_app(
                 f"build {build_id} is {record.state}; only finished builds can continue",
                 409,
             )
-        if record.outcome not in {"failed", "interrupted"}:
-            raise _error(
-                "BUILD_NOT_CONTINUABLE",
-                f"build {build_id} is {record.outcome or 'unfinished'}; "
-                "only failed or interrupted builds can continue",
-                409,
-            )
         try:
             store.create_build_continuation(
                 BuildContinuation(
@@ -15097,12 +15091,17 @@ def create_app(
                     build_id=build_id,
                     message_sha256=digest,
                     message_chars=len(payload.message),
+                    message_text=sanitize_visible_text(payload.message),
                 )
             )
         except BuildContinuationConflictError as exc:
             raise _error("CONFLICT", str(exc), 409) from exc
         try:
-            described = build_manager.continue_session(build_id, payload.message)
+            described = build_manager.continue_session_async(
+                build_id,
+                payload.message,
+                continuation_id=payload.request_id,
+            )
         except (BuildError, HarnessStateError, KeyError) as exc:
             store.update_build_continuation(
                 payload.request_id,

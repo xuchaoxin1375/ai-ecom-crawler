@@ -111,21 +111,17 @@ describe("AgentActivityTimeline", () => {
   it("renders reasoning, grouped tools, text and the final status", () => {
     renderTimeline();
 
-    expect(screen.getByText("Agent 活动时间线")).toBeInTheDocument();
+    expect(screen.getByText("Agent 对话")).toBeInTheDocument();
     expect(screen.getByText("思考")).toBeInTheDocument();
     expect(screen.getByText("工具活动")).toBeInTheDocument();
     expect(screen.getByText("正在生成候选规则。")).toBeInTheDocument();
     expect(screen.getByText("已完成，用时 1 分 5 秒")).toBeInTheDocument();
   });
 
-  it("expands reasoning and tool details", () => {
+  it("expands reasoning and tool details by default", () => {
     renderTimeline();
 
-    fireEvent.click(screen.getByRole("button", { name: /思考/ }));
     expect(screen.getByText("先检查站点结构和分页。")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /工具活动/ }));
-    fireEvent.click(screen.getByRole("button", { name: /抓取/ }));
     expect(screen.getAllByText("入参").length).toBeGreaterThan(0);
     expect(screen.getByText("HTTP 200")).toBeInTheDocument();
   });
@@ -133,8 +129,6 @@ describe("AgentActivityTimeline", () => {
   it("opens tool input in the shared source viewer", async () => {
     renderTimeline();
 
-    fireEvent.click(screen.getByRole("button", { name: /工具活动/ }));
-    fireEvent.click(screen.getByRole("button", { name: /抓取/ }));
     fireEvent.click(screen.getByRole("button", { name: "查看 webfetch 入参源码" }));
 
     const dialog = await screen.findByRole("dialog", { name: "工具源码" });
@@ -154,6 +148,53 @@ describe("AgentActivityTimeline", () => {
 
     expect(screen.getByRole("button", { name: /写入/ })).toBeInTheDocument();
     expect(screen.getByText("permission denied")).toBeInTheDocument();
+  });
+
+  it("shows the input prompt and brief expanded by default", () => {
+    render(
+      <AgentActivityTimeline
+        build={build()}
+        messages={messages({
+          timeline: [
+            {
+              kind: "text",
+              created_at: "2026-11-23T10:00:00Z",
+              role: "user",
+              prompt_kind: "build",
+              label: "构建指令",
+              text: "Read AGENTS.md and ../input/build-brief.md.",
+              detail: "# Build brief\n\n- Site: site.fr",
+              detail_label: "build-brief.md",
+            },
+            {
+              kind: "text",
+              created_at: "2026-11-23T10:00:01Z",
+              role: "assistant",
+              text: "先检查站点结构。",
+            },
+          ],
+        })}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    expect(screen.getByText("构建指令")).toBeInTheDocument();
+    expect(
+      screen.getByText("Read AGENTS.md and ../input/build-brief.md."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("build-brief.md")).toBeInTheDocument();
+    expect(screen.getByText(/Site: site\.fr/)).toBeInTheDocument();
+  });
+
+  it("toggles all expandable rows from the header", () => {
+    renderTimeline();
+
+    expect(screen.getByRole("button", { name: "收起全部活动" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "收起全部活动" }));
+    expect(screen.getByRole("button", { name: "展开全部活动" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "展开全部活动" }));
+    expect(screen.getByRole("button", { name: "收起全部活动" })).toBeInTheDocument();
   });
 
   it("has no axe violations", async () => {

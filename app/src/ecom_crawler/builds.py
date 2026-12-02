@@ -63,7 +63,12 @@ from .harness.dependencies import (
     verify_with_python,
 )
 from .harness.opencode import OpenCodeError
-from .harness.trace import build_trace, render_trace_markdown
+from .harness.trace import (
+    build_trace,
+    render_trace_markdown,
+    sanitize_visible_text,
+    strip_ansi,
+)
 from .rate_policy import load_policies, normalize_domain
 from .robots import extract_sitemaps, robots_url_for
 from .rule_diff import (
@@ -107,6 +112,8 @@ ACTIVE_BUILD_STATES = {
 # occupying it, so restart and shutdown must leave queued rows alone.
 RUNNING_BUILD_STATES = ACTIVE_BUILD_STATES - {"QUEUED"}
 TERMINAL_BUILD_STATES = {"CANCELLED", "FINISHED"}
+PROMPT_TEXT_LIMIT = 4000
+PROMPT_BRIEF_LIMIT = 40000
 SAFE_PERMISSIONS = {
     "bash",
     "browser",
@@ -2517,6 +2524,14 @@ class BuildManager:
                         )
                     ),
                 )
+                self._append_prompt(
+                    build_id,
+                    prompt_id="prompt-initial",
+                    kind=record.mode,
+                    label=self._prompt_label(record.mode),
+                    text=prompt,
+                    brief_path=self._prompt_brief_path(record.mode),
+                )
                 self._service_for(build_id).send_prompt(build_id, prompt)
                 self.store.update_build(build_id, state="RUNNING")
                 self._start_watcher(build_id)
@@ -2670,6 +2685,217 @@ class BuildManager:
             encoding="utf-8",
         )
         self._write_workspace_check(session.workspace)
+
+    @staticmethod
+    def _prompt_history_path(workspace: str | Path) -> Path:
+        return Path(workspace) / "out" / "prompts.jsonl"
+
+    def _append_prompt(
+        self,
+        build_id: str,
+        *,
+        prompt_id: str,
+        kind: str,
+        label: str,
+        text: str,
+        brief_path: str | None = None,
+        created_at: str | None = None,
+    ) -> None:
+        """Persist one input prompt next to the build trace.
+
+        The workspace is the build's existing evidence boundary: prompts are
+        outside the task ledger, survive server restarts with the workspace, and
+        disappear together with the trace when the operator cleans the build.
+        The text is redacted and bounded before it is written.
+        """
+        record = self.store.get_build(build_id)
+        if record is None or not record.workspace:
+            return
+        path = self._prompt_history_path(record.workspace)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        row: dict[str, Any] = {
+            "id": prompt_id,
+            "kind": kind,
+            "label": label,
+            "created_at": created_at or utc_now(),
+            "text": sanitize_visible_text(text, PROMPT_TEXT_LIMIT),
+        }
+        if brief_path:
+            row["brief_path"] = brief_path
+        try:
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except OSError:
+            logger.warning("could not persist prompt history for %s", build_id)
+
+    @staticmethod
+    def _prompt_label(mode: str) -> str:
+        if mode == "repair":
+            return "修复指令"
+        if mode == "rebuild":
+            return "重写指令"
+        return "构建指令"
+
+    @staticmethod
+    def _prompt_brief_path(mode: str) -> str:
+        if mode == "repair":
+            return "input/repair-brief.md"
+        if mode == "rebuild":
+            return "input/rebuild-brief.md"
+        return "input/build-brief.md"
+
+    def _read_prompt_history(self, record: BuildRecord) -> list[dict[str, Any]]:
+        """Read persisted prompts and backfill the initial prompt for old builds."""
+        rows: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        workspace = Path(record.workspace) if record.workspace else None
+        if workspace is not None:
+            path = self._prompt_history_path(workspace)
+            try:
+                lines = path.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                lines = []
+            for line in lines:
+                if not line.strip():
+                    continue
+                try:
+                    item = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(item, dict):
+                    continue
+                prompt_id = str(item.get("id") or "")
+                if not prompt_id or prompt_id in seen:
+                    continue
+                seen.add(prompt_id)
+                rows.append(item)
+        if not any(str(item.get("id") or "") == "prompt-initial" for item in rows):
+            mode = str(record.mode or "build")
+            started = record.started_at or record.created_at
+            text = (
+                f"Read AGENTS.md, ../input/repair-brief.md and "
+                f"../out/plan/rule.yaml, then repair the rule package for "
+                f"{record.site_key}."
+                if mode == "repair"
+                else (
+                    f"Read AGENTS.md, ../input/rebuild-brief.md and "
+                    f"../out/plan/rule.yaml, then rewrite the rule package for "
+                    f"{record.site_key}."
+                    if mode == "rebuild"
+                    else f"Read AGENTS.md and ../input/build-brief.md, then build "
+                    f"the rule package for {record.site_key} using the brief's "
+                    "scope, reference rule and output paths."
+                )
+            )
+            rows.append(
+                {
+                    "id": "prompt-initial",
+                    "kind": mode,
+                    "label": self._prompt_label(mode),
+                    "created_at": started,
+                    "text": text,
+                    "brief_path": self._prompt_brief_path(mode),
+                }
+            )
+        for continuation in reversed(
+            self.store.list_build_continuations(record.build_id, limit=100)
+        ):
+            prompt_id = f"continue:{continuation.request_id}"
+            if prompt_id in seen:
+                continue
+            seen.add(prompt_id)
+            text = continuation.message_text or ""
+            row: dict[str, Any] = {
+                "id": prompt_id,
+                "kind": "continue",
+                "label": "补充指令",
+                "created_at": continuation.created_at,
+                "text": text,
+            }
+            if not text:
+                row["unavailable"] = True
+            rows.append(row)
+        rows.sort(key=lambda item: str(item.get("created_at") or ""))
+        initial = next(
+            (item for item in rows if str(item.get("id") or "") == "prompt-initial"),
+            None,
+        )
+        if initial is not None:
+            rows.remove(initial)
+            rows.insert(0, initial)
+        return rows
+
+    def _prompt_brief(
+        self, record: BuildRecord, brief_path: str | None
+    ) -> tuple[str, bool]:
+        if not brief_path or not record.workspace:
+            return "", False
+        workspace = Path(record.workspace).resolve()
+        try:
+            path = (workspace / brief_path).resolve()
+            if not path.is_relative_to(workspace) or not path.is_file():
+                return "", False
+            raw = path.read_text(encoding="utf-8")
+        except OSError:
+            return "", False
+        text = sanitize_visible_text(raw, PROMPT_BRIEF_LIMIT)
+        return text, len(raw) > PROMPT_BRIEF_LIMIT
+
+    def _prompt_timeline(self, record: BuildRecord) -> list[dict[str, Any]]:
+        entries: list[dict[str, Any]] = []
+        for item in self._read_prompt_history(record):
+            brief_path = (
+                str(item.get("brief_path")) if item.get("brief_path") else None
+            )
+            detail, detail_truncated = self._prompt_brief(record, brief_path)
+            entries.append(
+                {
+                    "kind": "text",
+                    "role": "user",
+                    "created_at": item.get("created_at"),
+                    "text": str(item.get("text") or ""),
+                    "prompt_kind": str(item.get("kind") or "build"),
+                    "label": str(item.get("label") or "指令"),
+                    "detail": detail or None,
+                    "detail_label": (
+                        Path(brief_path).name if brief_path else None
+                    ),
+                    "detail_truncated": detail_truncated,
+                    "unavailable": bool(item.get("unavailable")),
+                }
+            )
+        return entries
+
+    @staticmethod
+    def _merge_prompt_timeline(
+        timeline: list[dict[str, Any]],
+        prompts: list[dict[str, Any]],
+        *,
+        limit: int = TIMELINE_LIMIT,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        if not prompts:
+            return timeline, False
+        # The trace may already contain raw OpenCode user messages.  The prompt
+        # history is richer (labels, brief, continuation records), so keep it as
+        # the single instruction surface and drop the duplicate user text rows.
+        base = [
+            item
+            for item in timeline
+            if not (item.get("kind") == "text" and item.get("role") == "user")
+        ]
+        combined = [*prompts, *base]
+        combined.sort(key=lambda item: str(item.get("created_at") or ""))
+        if len(combined) <= limit:
+            return combined, False
+        prompt_items = [item for item in combined if item.get("prompt_kind")]
+        rest = [item for item in combined if not item.get("prompt_kind")]
+        if len(prompt_items) >= limit:
+            return prompt_items[-limit:], True
+        return prompt_items + rest[-(limit - len(prompt_items)) :], True
+
+    @staticmethod
+    def _clean_display_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [strip_ansi(item) for item in items]
 
     @staticmethod
     def _write_workspace_check(workspace: BuildWorkspace) -> None:
@@ -5185,6 +5411,13 @@ correct the rule; a currency or market mismatch fails host validation.
         }
         rounds.append(entry)
         prompt = self._repair_prompt(round_number, limit, message, validation)
+        self._append_prompt(
+            build_id,
+            prompt_id=f"prompt-repair-auto-{round_number}",
+            kind="repair",
+            label=f"自动修复指令 · 第 {round_number} 轮",
+            text=prompt,
+        )
         self._repair_pending.add(build_id)
         try:
             self._service_for(build_id).continue_after_finish(build_id, prompt)
@@ -5845,6 +6078,17 @@ correct the rule; a currency or market mismatch fails host validation.
             # installing the rule.  Do not report a terminal build too early.
             state = "VALIDATING" if session.state == "FINISHED" else session.state
             outcome = None
+        continuations = self.store.list_build_continuations(build_id)
+        latest_continuation = continuations[0] if continuations else None
+        turn_started_at = (
+            latest_continuation.created_at
+            if latest_continuation is not None
+            else record.started_at
+        )
+        turn_elapsed_seconds = _seconds_since(
+            turn_started_at,
+            end=record.finished_at if record.state in TERMINAL_BUILD_STATES else None,
+        )
         queue_position: int | None = None
         if state == "QUEUED":
             queued = self.store.list_builds(
@@ -6007,7 +6251,7 @@ correct the rule; a currency or market mismatch fails host validation.
                     "error": item.error,
                     "created_at": item.created_at,
                 }
-                for item in self.store.list_build_continuations(build_id)
+                for item in continuations
             ],
             "created_at": record.created_at,
             "updated_at": record.updated_at,
@@ -6017,6 +6261,8 @@ correct the rule; a currency or market mismatch fails host validation.
                 record.started_at,
                 end=record.finished_at if record.state in TERMINAL_BUILD_STATES else None,
             ),
+            "turn_started_at": turn_started_at,
+            "turn_elapsed_seconds": turn_elapsed_seconds,
             "events": events,
             "pending_permissions": pending_permissions,
             "pending_dependencies": pending_dependencies,
@@ -6103,14 +6349,23 @@ correct the rule; a currency or market mismatch fails host validation.
                             for item in fallback_timeline
                             if item.get("kind") == "text" and item.get("text")
                         ]
+            prompts = self._prompt_timeline(record)
+            timeline, prompts_truncated = self._merge_prompt_timeline(
+                timeline, prompts
+            )
+            timeline_truncated = timeline_truncated or prompts_truncated
             return {
                 "build_id": build_id,
                 "state": record.state,
                 "live": False,
-                "messages": (trace.get("messages") or [])[-limit:],
-                "reasoning": (trace.get("reasoning") or [])[-limit:],
+                "messages": self._clean_display_items(
+                    (trace.get("messages") or [])[-limit:]
+                ),
+                "reasoning": self._clean_display_items(
+                    (trace.get("reasoning") or [])[-limit:]
+                ),
                 "reasoning_retained": bool(trace.get("reasoning_retained")),
-                "timeline": timeline,
+                "timeline": self._clean_display_items(timeline),
                 "timeline_truncated": timeline_truncated,
                 "truncated": False,
             }
@@ -6135,14 +6390,19 @@ correct the rule; a currency or market mismatch fails host validation.
                 if text:
                     reasoning.append({"created_at": event.created_at, "text": text})
         timeline, timeline_truncated = _live_timeline(events)
+        prompts = self._prompt_timeline(record)
+        timeline, prompts_truncated = self._merge_prompt_timeline(
+            timeline, prompts
+        )
+        timeline_truncated = timeline_truncated or prompts_truncated
         return {
             "build_id": build_id,
             "state": record.state,
             "live": record.state != "QUEUED",
-            "messages": messages[-limit:],
-            "reasoning": reasoning[-limit:],
+            "messages": self._clean_display_items(messages[-limit:]),
+            "reasoning": self._clean_display_items(reasoning[-limit:]),
             "reasoning_retained": bool(reasoning),
-            "timeline": timeline,
+            "timeline": self._clean_display_items(timeline),
             "timeline_truncated": timeline_truncated,
             "truncated": any(
                 bool((event.data or {}).get("truncated")) for event in events
@@ -6171,8 +6431,15 @@ correct the rule; a currency or market mismatch fails host validation.
         return rows[-limit:]
 
     # ---------------------------------------------------------------- control
-    def continue_session(self, build_id: str, message: str) -> dict[str, Any]:
-        """Continue one failed build session with a user instruction."""
+    def _prepare_continue(self, build_id: str) -> BuildRecord:
+        """Validate, reserve and mark one finished build as a running turn.
+
+        Session re-attachment and the model prompt can take seconds when an
+        OpenCode server has to start.  Keep that slow part out of the HTTP
+        acknowledgement so the composer does not stay in "sending" for the whole
+        startup; the background runner reports failures through build and
+        continuation state.
+        """
         record = self.store.get_build(build_id)
         if record is None:
             raise BuildError(f"unknown build: {build_id}")
@@ -6180,10 +6447,9 @@ correct the rule; a currency or market mismatch fails host validation.
             raise BuildError(
                 f"build {build_id} is {record.state}; only finished builds can continue"
             )
-        if record.outcome not in {"failed", "interrupted"}:
+        if not record.session_id or not record.workspace:
             raise BuildError(
-                f"build {build_id} is {record.outcome or 'unfinished'}; "
-                "only failed or interrupted builds can continue"
+                "build session is no longer available; start a new build instead"
             )
         if record.request:
             self._hydrate_request(record)
@@ -6204,6 +6470,15 @@ correct the rule; a currency or market mismatch fails host validation.
         if extended:
             record.request = request
             self.store.update_build(build_id, request=request)
+        # The finalizer releases the slot just after it writes FINISHED.  Give
+        # that hand-off a short, bounded window so a continue issued from the
+        # finished-state UI does not race the watcher.
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            with self._lock:
+                if build_id not in self._active:
+                    break
+            time.sleep(0.05)
         with self._lock:
             if build_id in self._active:
                 raise BuildError(f"build {build_id} already has an active watcher")
@@ -6224,17 +6499,6 @@ correct the rule; a currency or market mismatch fails host validation.
         if rounds:
             rounds[-1].setdefault("finished_at", utc_now())
             rounds[-1]["resolved"] = False
-        try:
-            session = self._ensure_build_session(record)
-            session.workspace.set_paused(False)
-            self._service_for(build_id).continue_after_finish(build_id, message)
-        except Exception as exc:
-            self._release_slot(build_id)
-            self._drain_queue()
-            raise BuildError(
-                "build session is no longer available; start a new build "
-                f"instead ({type(exc).__name__}: {exc})"
-            ) from exc
         self.store.update_build(
             build_id,
             state="RUNNING",
@@ -6246,8 +6510,90 @@ correct the rule; a currency or market mismatch fails host validation.
             change_summary={},
         )
         self._repair_limits.setdefault(build_id, self.max_repair_rounds)
+        return record
+
+    def _run_continue(
+        self,
+        record: BuildRecord,
+        message: str,
+        *,
+        continuation_id: str | None = None,
+    ) -> None:
+        build_id = record.build_id
+        try:
+            session = self._ensure_build_session(record)
+            session.workspace.set_paused(False)
+            self._service_for(build_id).continue_after_finish(build_id, message)
+        except Exception as exc:
+            self._release_slot(build_id)
+            self._drain_queue()
+            text = (
+                "build session is no longer available; start a new build "
+                f"instead ({type(exc).__name__}: {exc})"
+            )
+            self.store.update_build(
+                build_id,
+                state="FINISHED",
+                outcome="failed",
+                error=text,
+                error_class="session",
+                finished_at=utc_now(),
+            )
+            if continuation_id:
+                try:
+                    self.store.update_build_continuation(
+                        continuation_id, state="FAILED", error=text[:2000]
+                    )
+                except ValueError:
+                    logger.debug(
+                        "could not mark continuation failed: %s", continuation_id
+                    )
+            raise BuildError(text) from exc
         self._start_watcher(build_id)
+
+    def continue_session(self, build_id: str, message: str) -> dict[str, Any]:
+        """Continue a finished build session synchronously.
+
+        Used by direct callers and tests.  The Web API uses
+        :meth:`continue_session_async` so a slow server start does not block the
+        202 response.
+        """
+        record = self._prepare_continue(build_id)
+        self._run_continue(record, message)
         return self.describe(build_id)
+
+    def continue_session_async(
+        self,
+        build_id: str,
+        message: str,
+        *,
+        continuation_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Acknowledge a continuation quickly and attach in the background."""
+        record = self._prepare_continue(build_id)
+        described = self.describe(build_id)
+
+        def run() -> None:
+            try:
+                self._run_continue(
+                    record,
+                    message,
+                    continuation_id=continuation_id,
+                )
+            except Exception:
+                logger.warning(
+                    "background build continuation failed for %s",
+                    build_id,
+                    exc_info=True,
+                )
+
+        thread = threading.Thread(
+            target=run,
+            name=f"build-continue-{build_id}",
+            daemon=True,
+        )
+        thread.start()
+        return described
 
     def pause(self, build_id: str) -> dict[str, Any]:
         record = self.store.get_build(build_id)

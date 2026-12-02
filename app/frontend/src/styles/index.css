@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@source "../../node_modules/streamdown/dist/*.js";
+@source "../../node_modules/@streamdown/cjk/dist/*.js";
 
 @theme {
   --color-canvas: #f4f5f1;
@@ -22,6 +24,16 @@
   --color-info: #2c5c78;
   --color-info-soft: #e5eff5;
   --color-focus: #1f5c4a;
+
+  /* Streamdown/shadcn aliases use the project token names. */
+  --color-background: var(--color-surface);
+  --color-foreground: var(--color-ink);
+  --color-muted: var(--color-surface-muted);
+  --color-muted-foreground: var(--color-ink-3);
+  --color-border: var(--color-line);
+  --color-primary: var(--color-accent);
+  --color-primary-foreground: #ffffff;
+  --color-sidebar: var(--color-surface-muted);
 
   --radius-control: 0.25rem;
   --radius-panel: 0.5rem;
@@ -216,6 +228,181 @@
   --code-atom: #cf222e;
   --code-comment: #6e7781;
   --code-punctuation: #57606a;
+}
+
+@keyframes composer-denied {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgb(162 58 46 / 0%);
+  }
+  20% {
+    box-shadow: 0 0 0 3px rgb(162 58 46 / 30%);
+  }
+  55% {
+    box-shadow: 0 0 0 1px rgb(162 58 46 / 18%);
+  }
+}
+
+.composer-denied {
+  animation: composer-denied 520ms ease-out;
+}
+
+.composer-locked textarea,
+.composer-denied textarea {
+  border-color: var(--color-danger) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-denied {
+    animation: none;
+    outline: 2px solid var(--color-danger);
+    outline-offset: 1px;
+  }
+}
+
+.agent-markdown {
+  min-width: 0;
+  color: var(--color-ink-2);
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.agent-markdown > :first-child {
+  margin-top: 0;
+}
+
+.agent-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.agent-markdown h1,
+.agent-markdown h2,
+.agent-markdown h3,
+.agent-markdown h4,
+.agent-markdown h5,
+.agent-markdown h6 {
+  margin: 1em 0 0.35em;
+  color: var(--color-ink);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0;
+}
+
+.agent-markdown h1 {
+  font-size: 17px !important;
+}
+
+.agent-markdown h2 {
+  font-size: 16px !important;
+}
+
+.agent-markdown h3 {
+  font-size: 15px !important;
+}
+
+.agent-markdown h4,
+.agent-markdown h5,
+.agent-markdown h6 {
+  font-size: 14px !important;
+}
+
+.agent-markdown p {
+  margin: 0.55em 0;
+}
+
+.agent-markdown ul,
+.agent-markdown ol {
+  margin: 0.55em 0;
+  padding-left: 1.35rem;
+}
+
+.agent-markdown ul {
+  list-style: disc;
+}
+
+.agent-markdown ol {
+  list-style: decimal;
+}
+
+.agent-markdown li {
+  margin: 0.2em 0;
+}
+
+.agent-markdown li > p {
+  margin: 0.2em 0;
+}
+
+.agent-markdown blockquote {
+  margin: 0.75em 0;
+  border-left: 3px solid var(--color-line-strong);
+  padding-left: 12px;
+  color: var(--color-ink-3);
+}
+
+.agent-markdown hr {
+  margin: 1em 0;
+  border: 0;
+  border-top: 1px solid var(--color-line);
+}
+
+.agent-markdown a {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.agent-markdown table {
+  width: 100%;
+  margin: 0.65em 0;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.agent-markdown th,
+.agent-markdown td {
+  border: 1px solid var(--color-line);
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.agent-markdown thead th {
+  background: var(--color-surface-muted);
+  color: var(--color-ink);
+  font-weight: 600;
+}
+
+.agent-markdown tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--color-surface-muted) 45%, transparent);
+}
+
+.agent-markdown :not(pre) > code {
+  border-radius: 3px;
+  background: var(--color-surface-muted);
+  padding: 1px 4px;
+  color: var(--color-ink-2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.agent-markdown pre {
+  margin: 0.55em 0;
+}
+
+.agent-markdown img {
+  max-width: 100%;
+  height: auto;
+}
+
+.agent-markdown input[type="checkbox"] {
+  margin-right: 0.35em;
+}
+
+.agent-markdown-compact {
+  font-size: 12px;
+  line-height: 1.6;
 }
 
 .code-viewer[data-code-theme="contrast"] {

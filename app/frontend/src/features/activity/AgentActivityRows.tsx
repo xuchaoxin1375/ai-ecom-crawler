@@ -1,6 +1,4 @@
-import { createContext, memo, useContext, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { createContext, useContext, useState } from "react";
 import {
   Brain,
   Check,
@@ -35,8 +33,9 @@ import {
   type BuildTimelineEntry,
 } from "../sites/buildTimelineModel";
 import { formatTimelineValue, timelineTime } from "../sites/build";
+import { stripAnsi } from "../../lib/format";
 import { Button } from "../../components/ui/Button";
-import { cn } from "../../lib/cn";
+import { AgentMarkdown } from "./AgentMarkdown";
 
 export interface AgentSourceRequest {
   title: string;
@@ -121,56 +120,10 @@ function traceStatus(
   return undefined;
 }
 
-const AgentMarkdown = memo(function AgentMarkdown({ text }: { text: string }) {
-  return (
-    <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
-      components={{
-        p: ({ children }) => (
-          <p className="my-2 leading-6 first:mt-0 last:mb-0">{children}</p>
-        ),
-        ul: ({ children }) => (
-          <ul className="my-2 list-disc space-y-1 pl-5">{children}</ul>
-        ),
-        ol: ({ children }) => (
-          <ol className="my-2 list-decimal space-y-1 pl-5">{children}</ol>
-        ),
-        a: ({ children, href }) => (
-          <a
-            href={href}
-            target="_blank"
-            rel="noreferrer"
-            className="text-accent underline underline-offset-2"
-          >
-            {children}
-          </a>
-        ),
-        code: ({ children, className }) => (
-          <code
-            className={cn(
-              "rounded bg-surface-muted px-1 py-0.5 font-mono text-[12px] text-ink-2",
-              className,
-            )}
-          >
-            {children}
-          </code>
-        ),
-        pre: ({ children }) => (
-          <pre className="my-2 max-h-72 overflow-auto rounded bg-surface-muted p-2 font-mono text-[12px] leading-5 text-ink-2 [&>code]:bg-transparent [&>code]:p-0 [&>code]:text-inherit">
-            {children}
-          </pre>
-        ),
-      }}
-    >
-      {text}
-    </ReactMarkdown>
-  );
-});
-
 function ToolDetail({ item }: { item: BuildTimelineItem }) {
   const openSource = useContext(AgentSourceContext);
   const input = formatTimelineValue(item.input);
-  const output = item.output ?? "";
+  const output = item.output ? stripAnsi(item.output) : "";
   const running = item.status === "running";
 
   if (!input && !output) {
@@ -246,14 +199,16 @@ function ToolDetail({ item }: { item: BuildTimelineItem }) {
 export function AgentToolRow({
   item,
   compact = false,
+  expandAll = true,
 }: {
   item: BuildTimelineItem;
   compact?: boolean;
+  expandAll?: boolean;
 }) {
   const failed = statusKind(item.status) === "error";
   const hasDetail = Boolean(formatTimelineValue(item.input) || item.output);
-  const [open, setOpen] = useState(failed);
-  const subject = toolSubject(item);
+  const [open, setOpen] = useState(expandAll || failed);
+  const subject = stripAnsi(toolSubject(item));
   const title = `${toolVerb(item.name)} ${subject}`.trim();
 
   const line = compact ? (
@@ -299,10 +254,12 @@ export function AgentToolRow({
 
 export function AgentToolGroup({
   entry,
-  defaultOpen = false,
+  defaultOpen = true,
+  expandAll = true,
 }: {
   entry: ActivityEntry;
   defaultOpen?: boolean;
+  expandAll?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const tools = entry.items;
@@ -337,7 +294,11 @@ export function AgentToolGroup({
         <p className="mb-1 text-[11px] text-ink-3">{names.join(" · ")}</p>
         <Trace>
           {tools.map((item, index) => (
-            <AgentToolRow key={`${entry.id}:${index}`} item={item} />
+            <AgentToolRow
+              key={`${entry.id}:${index}`}
+              item={item}
+              expandAll={expandAll}
+            />
           ))}
         </Trace>
       </TraceCollapsibleContent>
@@ -348,7 +309,7 @@ export function AgentToolGroup({
 export function AgentReasoningRow({
   entry,
   live = false,
-  defaultOpen,
+  defaultOpen = true,
   compact = false,
 }: {
   entry: ReasoningEntry;
@@ -356,8 +317,8 @@ export function AgentReasoningRow({
   defaultOpen?: boolean;
   compact?: boolean;
 }) {
-  const [open, setOpen] = useState(defaultOpen ?? live);
-  const text = entry.item.text ?? "";
+  const [open, setOpen] = useState(defaultOpen || live);
+  const text = stripAnsi(entry.item.text ?? "");
   const visibleText = compact ? clipText(text, 600) : text;
 
   return (
@@ -386,22 +347,94 @@ export function AgentReasoningRow({
   );
 }
 
-export function AgentTextRow({ entry }: { entry: TextEntry }) {
-  if (entry.item.role === "user") {
-    return (
-      <div className="flex flex-col items-end gap-1 py-1">
-        <div className="max-w-[82%] rounded-control bg-accent-soft px-3 py-2 text-[14px] leading-6 text-ink">
-          <AgentMarkdown text={entry.item.text ?? ""} />
-        </div>
-        <span className="text-[11px] text-ink-3">
-          指令{timelineTime(entry.item) ? ` · ${timelineTime(entry.item)}` : ""}
+const PROMPT_KIND_LABEL: Record<string, string> = {
+  build: "构建指令",
+  repair: "修复指令",
+  rebuild: "重写指令",
+  continue: "补充指令",
+};
+
+export function AgentPromptRow({
+  entry,
+  defaultOpen = true,
+  compact = false,
+}: {
+  entry: TextEntry;
+  defaultOpen?: boolean;
+  compact?: boolean;
+}) {
+  const item = entry.item;
+  const [open, setOpen] = useState(defaultOpen);
+  const label = item.label || PROMPT_KIND_LABEL[item.prompt_kind ?? ""] || "指令";
+  const detail = stripAnsi(item.detail ?? "");
+  const text = stripAnsi(item.text ?? "");
+
+  return (
+    <article
+      aria-label={`${label}${timelineTime(item) ? ` · ${timelineTime(item)}` : ""}`}
+      className="my-2 min-w-0 overflow-hidden rounded-panel border border-accent/25 bg-accent-soft/35"
+    >
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-accent/15 px-3 py-2">
+        <span className="rounded bg-accent/10 px-1.5 py-0.5 text-[11px] font-semibold text-accent">
+          {label}
         </span>
+        {timelineTime(item) ? (
+          <span className="text-[11px] text-ink-3">{timelineTime(item)}</span>
+        ) : null}
+        <span className="ml-auto text-[11px] text-ink-3">{text.length} 字</span>
+      </header>
+      <div className="px-3 py-2">
+        {item.unavailable ? (
+          <p className="text-[12px] leading-5 text-ink-3">
+            历史补充指令的正文未保留；当时只记录了长度和哈希。
+          </p>
+        ) : text ? (
+          <div className="text-[13px] leading-6 text-ink">
+            <AgentMarkdown text={text} compact={compact} />
+          </div>
+        ) : null}
+        {!compact && detail ? (
+          <TraceCollapsible open={open} onOpenChange={setOpen}>
+            <TraceCollapsibleTrigger>
+              <TraceLine>
+                <TraceIcon>
+                  <FileText size={15} aria-hidden="true" />
+                </TraceIcon>
+                <TraceTitle>{item.detail_label || "构建简报"}</TraceTitle>
+                <TraceDescription>
+                  {detail.length} 字{item.detail_truncated ? " · 已截断" : ""}
+                </TraceDescription>
+              </TraceLine>
+            </TraceCollapsibleTrigger>
+            <TraceCollapsibleContent>
+              <div className="agent-markdown text-[13px] leading-6 text-ink-2">
+                <AgentMarkdown text={detail} />
+              </div>
+            </TraceCollapsibleContent>
+          </TraceCollapsible>
+        ) : null}
       </div>
-    );
+    </article>
+  );
+}
+
+export function AgentTextRow({
+  entry,
+  live = false,
+  defaultOpen = true,
+  compact = false,
+}: {
+  entry: TextEntry;
+  live?: boolean;
+  defaultOpen?: boolean;
+  compact?: boolean;
+}) {
+  if (entry.item.role === "user") {
+    return <AgentPromptRow entry={entry} defaultOpen={defaultOpen} compact={compact} />;
   }
   return (
     <div className="px-1 py-1 text-[14px] leading-6 text-ink-2">
-      <AgentMarkdown text={entry.item.text ?? ""} />
+      <AgentMarkdown text={entry.item.text ?? ""} live={live} compact={compact} />
     </div>
   );
 }
@@ -420,7 +453,9 @@ export function AgentStatusLine({
   const pending =
     (build?.pending_permissions?.length ?? 0) +
     (build?.pending_dependencies?.length ?? 0);
-  const elapsed = formatElapsedSeconds(build?.elapsed_seconds);
+  const elapsed = formatElapsedSeconds(
+    build?.turn_elapsed_seconds ?? build?.elapsed_seconds,
+  );
   const finished = build?.state === "FINISHED" || build?.state === "CANCELLED";
 
   if (finished) {
@@ -495,12 +530,16 @@ export function AgentActivityRows({
   messages,
   live = false,
   compact = false,
+  expandAll = true,
+  showStatus = true,
   emptyNote,
 }: {
   build: BuildStatus | null;
   messages: BuildMessages | null;
   live?: boolean;
   compact?: boolean;
+  expandAll?: boolean;
+  showStatus?: boolean;
   emptyNote?: string;
 }) {
   const entries = groupBuildTimeline(messages?.timeline ?? []);
@@ -519,16 +558,25 @@ export function AgentActivityRows({
         if (entry.kind === "reasoning") {
           return (
             <AgentReasoningRow
-              key={entry.id}
+              key={`${entry.id}:${expandAll ? "open" : "closed"}`}
               entry={entry}
               live={live && !compact}
-              defaultOpen={compact ? index === entries.length - 1 : undefined}
+              defaultOpen={compact ? index === entries.length - 1 : expandAll}
+              compact={compact}
             />
           );
         }
         if (entry.kind === "text") {
-          if (!entry.item.text?.trim()) return null;
-          return <AgentTextRow key={entry.id} entry={entry} />;
+          if (!entry.item.text?.trim() && !entry.item.detail) return null;
+          return (
+            <AgentTextRow
+              key={`${entry.id}:${expandAll ? "open" : "closed"}`}
+              entry={entry}
+              live={live && !compact}
+              defaultOpen={expandAll}
+              compact={compact}
+            />
+          );
         }
         if (compact) {
           return (
@@ -541,17 +589,26 @@ export function AgentActivityRows({
         }
         if (entry.items.length === 1) {
           const item = entry.items[0];
-          return item ? <AgentToolRow key={entry.id} item={item} /> : null;
+          return item ? (
+            <AgentToolRow
+              key={`${entry.id}:${expandAll ? "open" : "closed"}`}
+              item={item}
+              expandAll={expandAll}
+            />
+          ) : null;
         }
         return (
           <AgentToolGroup
-            key={entry.id}
+            key={`${entry.id}:${expandAll ? "open" : "closed"}`}
             entry={entry}
-            defaultOpen={live && entry.items.some((item) => item.status === "running")}
+            defaultOpen={expandAll}
+            expandAll={expandAll}
           />
         );
       })}
-      {!compact ? <AgentStatusLine build={build} entries={entries} /> : null}
+      {!compact && showStatus ? (
+        <AgentStatusLine build={build} entries={entries} />
+      ) : null}
     </Trace>
   );
 }

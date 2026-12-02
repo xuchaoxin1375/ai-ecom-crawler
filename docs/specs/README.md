@@ -34,6 +34,7 @@ updated: 2026-12-01
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [SPEC-83](SPEC-83.md) | Agent 对话时间线与输入提示词 | implemented | OpenCode | [83](../83-Agent对话时间线与输入提示词设计.md) | 按 spec 任务表 | 待用户验收；提示词、ANSI 清理、全部展开、Streamdown、继续先 202、当前轮计时和经典/新版切换已实现 | `workbench/agent-conversation-20261202/` |
 | [SPEC-82A](SPEC-82A.md) | 任务自带规则 P1a：任务独占规则与构建归属 | verified | OpenCode | [82](../82-任务自带规则P1a设计.md) | 已验收（2026-12-01）；旧内容已备份清空 | `workbench/p1a-task-rules-20261201/` |
 | [SPEC-81](SPEC-81.md) | 规则源码与空采集任务模板可见 | implemented | OpenCode | [80](../80-任务即规则与运行工作流重设计.md) | 按 spec 任务表 | 待用户验收；当前／候选规则源码、空模板和 CodeViewer 复用已实现；查看器内核已由 SPEC-82 替换 | `workbench/spec-81-rule-source-20261201/` |
 | [SPEC-65E](SPEC-65E.md) | 结果有效性与默认导出白名单 | implemented | OpenCode | [55](../55-数据清理与规则变更设计.md) | 按 spec 任务表 | 待用户验收；T-01～T-04 已实现 | `workbench/spec-65e-result-validity-20261129/` |

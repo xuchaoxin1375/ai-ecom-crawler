@@ -70,6 +70,12 @@ async function renderBuild(
     if (path === "/api/builds/build-1") return Response.json({ build });
     if (path === "/api/builds/build-1/messages")
       return Response.json(messagesFixture(build));
+    if (path === "/api/builds/build-1/pause" && init?.method === "POST") {
+      return Response.json({
+        accepted: true,
+        build: { ...build, state: "PAUSED" },
+      });
+    }
     if (
       (path === "/api/builds/build-1/rebuild" ||
         path === "/api/builds/build-1/rewrite" ||
@@ -216,6 +222,7 @@ it("blocks continuing an interrupted build when the service is unavailable", asy
     max_repair_rounds: 0,
   });
 
+  fireEvent.click(await screen.findByRole("tab", { name: /Agent 活动/ }));
   const button = await screen.findByRole("button", { name: "发送并继续" });
   expect(button).toBeDisabled();
   expect((await screen.findAllByText(/未配置构建 Agent/)).length).toBeGreaterThan(0);
@@ -231,6 +238,7 @@ it("shows a retry when build configuration cannot be read", async () => {
   expect(
     (await screen.findAllByRole("button", { name: "重试读取配置" })).length,
   ).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("tab", { name: /Agent 活动/ }));
   expect(screen.getByRole("button", { name: "发送并继续" })).toBeDisabled();
 });
 
@@ -282,9 +290,7 @@ it("switches between build status, evidence, repairs and logs", async () => {
   fireEvent.click(screen.getByRole("tab", { name: /修复轮次/ }));
   expect(await screen.findByRole("heading", { name: "自动修复轮次" })).toBeVisible();
   fireEvent.click(screen.getByRole("tab", { name: /Agent 活动/ }));
-  expect(
-    await screen.findByRole("heading", { name: "Agent 活动时间线" }),
-  ).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Agent 对话" })).toBeVisible();
   expect(
     within(screen.getByRole("tabpanel")).getByRole("button", {
       name: "下载构建过程",
@@ -317,11 +323,73 @@ it("keeps build list filters on the back link", async () => {
   expect(back).toHaveAttribute("href", "/builds?state=active&mode=repair");
 });
 
+it("explains why a cancelled build cannot receive another instruction", async () => {
+  const build = buildFixture({
+    state: "CANCELLED",
+    outcome: "cancelled",
+    session_id: "ses-fixture",
+    workspace: "C:/tmp/build-fixture",
+  });
+  await renderBuild(build, {
+    available: true,
+    reasoning_capture_enabled: false,
+    max_repair_rounds: 0,
+  });
+
+  expect(
+    await screen.findByRole("heading", { name: "构建已取消，不能继续输入" }),
+  ).toBeVisible();
+  fireEvent.click(screen.getByRole("tab", { name: /Agent 活动/ }));
+  expect(screen.getAllByText(/构建已取消，不能继续输入/).length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/原 OpenCode 会话已结束/).length).toBeGreaterThan(0);
+  expect(screen.getByRole("button", { name: "发送并继续" })).toBeDisabled();
+  const input = screen.getByLabelText("给 Agent 的补充指令");
+  expect(input).toBeDisabled();
+  expect(input).toHaveAttribute("tabindex", "-1");
+  expect(screen.getByTestId("agent-composer-input-shell")).toHaveClass(
+    "composer-locked",
+  );
+  fireEvent.pointerDown(screen.getByTestId("agent-composer-input-shell"));
+  expect(screen.getByTestId("agent-composer-input-shell")).toHaveAttribute(
+    "data-denied",
+    "true",
+  );
+  expect(input).not.toHaveFocus();
+});
+
+it("stops the current turn from the conversation composer", async () => {
+  const build = buildFixture({
+    state: "RUNNING",
+    outcome: null,
+    session_id: "ses-fixture",
+    workspace: "C:/tmp/build-fixture",
+  });
+  const fetchMock = await renderBuild(build, {
+    available: true,
+    reasoning_capture_enabled: false,
+    max_repair_rounds: 0,
+  });
+
+  fireEvent.click(await screen.findByRole("tab", { name: /Agent 活动/ }));
+  const stop = await screen.findByRole("button", { name: "停止本轮" });
+  expect(stop).toBeEnabled();
+  fireEvent.click(stop);
+
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/builds/build-1/pause",
+      expect.objectContaining({ method: "POST" }),
+    ),
+  );
+});
+
 it("keeps continuing the session separate from rebuilding", async () => {
   const build = buildFixture({
     state: "FINISHED",
     outcome: "failed",
     error: "价格选择器为空",
+    session_id: "ses-fixture",
+    workspace: "C:/tmp/build-fixture",
   });
   await renderBuild(build, {
     available: true,
@@ -329,9 +397,16 @@ it("keeps continuing the session separate from rebuilding", async () => {
     max_repair_rounds: 1,
   });
 
-  expect(await screen.findByRole("button", { name: "继续原会话" })).toBeVisible();
+  expect(
+    (await screen.findAllByRole("button", { name: "继续对话" })).length,
+  ).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("tab", { name: /Agent 活动/ }));
   expect(screen.getByRole("button", { name: "发送并继续" })).toBeVisible();
-  expect(screen.getByRole("button", { name: "重新构建…" })).toBeVisible();
+  fireEvent.click(screen.getByRole("tab", { name: "构建状态" }));
+  fireEvent.pointerDown(screen.getByRole("button", { name: "更多构建操作" }), {
+    button: 0,
+  });
+  expect(await screen.findByRole("menuitem", { name: /重新构建…/ })).toBeVisible();
 });
 
 it("rebuilds from the build detail and opens the new build", async () => {
@@ -346,7 +421,10 @@ it("rebuilds from the build detail and opens the new build", async () => {
     max_repair_rounds: 1,
   });
 
-  fireEvent.click(await screen.findByRole("button", { name: "重新构建…" }));
+  fireEvent.pointerDown(await screen.findByRole("button", { name: "更多构建操作" }), {
+    button: 0,
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: /重新构建…/ }));
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText(/站点已有生效规则时按规则修复处理/)).toBeVisible();
   expect(within(dialog).getByText(/模型按当前模型池重新选择/)).toBeVisible();
@@ -395,7 +473,10 @@ it("rewrites the rule from the build detail and opens the new build", async () =
     max_repair_rounds: 1,
   });
 
-  fireEvent.click(await screen.findByRole("button", { name: "全量重写规则…" }));
+  fireEvent.pointerDown(await screen.findByRole("button", { name: "更多构建操作" }), {
+    button: 0,
+  });
+  fireEvent.click(await screen.findByRole("menuitem", { name: /全量重写规则…/ }));
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText(/可能改变发现源和范围/)).toBeVisible();
   expect(within(dialog).getByText(/旧规则在候选激活前继续生效/)).toBeVisible();

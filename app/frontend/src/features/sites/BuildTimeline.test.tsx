@@ -87,16 +87,16 @@ describe("BuildTimeline", () => {
       />,
     );
 
-    expect(screen.getByText("Agent 活动时间线")).toBeInTheDocument();
+    expect(screen.getByText("Agent 对话")).toBeInTheDocument();
     expect(screen.getByText("先检查站点结构和分页。")).toBeInTheDocument();
     expect(screen.getByText(/^抓取 /)).toBeInTheDocument();
-    expect(screen.getByText(/https:\/\/site\.fr\//)).toBeInTheDocument();
+    expect(screen.getAllByText(/https:\/\/site\.fr\//).length).toBeGreaterThan(0);
     expect(screen.getByText("正在生成候选规则。")).toBeInTheDocument();
     expect(screen.getByText("实时")).toBeInTheDocument();
     expect(screen.getByText("思考仅实时展示，不写入 trace。")).toBeInTheDocument();
   });
 
-  it("groups consecutive tools and expands one tool's details", () => {
+  it("groups consecutive tools and shows tool details by default", () => {
     render(
       <BuildTimeline
         build={build()}
@@ -132,12 +132,13 @@ describe("BuildTimeline", () => {
 
     expect(screen.getByText("工具活动")).toBeInTheDocument();
     expect(screen.getByText(/2 次/)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /工具活动/ }));
-    fireEvent.click(screen.getByRole("button", { name: /抓取.*site\.fr/ }));
-
-    expect(screen.getByText("入参")).toBeInTheDocument();
+    expect(screen.getAllByText("入参").length).toBeGreaterThan(0);
     expect(screen.getByText("HTTP 200")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "收起全部活动" }));
+    expect(screen.getByRole("button", { name: "展开全部活动" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "展开全部活动" }));
+    expect(screen.getByRole("button", { name: "收起全部活动" })).toBeInTheDocument();
   });
 
   it("renders markdown text and fenced code blocks", () => {
@@ -150,7 +151,7 @@ describe("BuildTimeline", () => {
             {
               kind: "text",
               created_at: "2026-11-23T10:00:03Z",
-              text: "## 检查结果\n\n- 第一项\n- **重点**\n\n`code`\n\n```yaml\nstatus: ok\n```",
+              text: "## 检查结果\n\n- 第一项\n- **重点**\n\n| 字段 | 值 |\n| --- | --- |\n| Alpha | 100 |\n\n`code`\n\n```yaml\nstatus: ok\n```",
             },
           ],
         })}
@@ -164,6 +165,9 @@ describe("BuildTimeline", () => {
     expect(screen.getByRole("heading", { name: "检查结果" })).toBeInTheDocument();
     expect(screen.getByText("第一项")).toBeInTheDocument();
     expect(screen.getByText("重点")).toBeInTheDocument();
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(screen.getByText("Alpha")).toBeInTheDocument();
+    expect(screen.getByText("100")).toBeInTheDocument();
     expect(screen.getByText("status: ok")).toBeInTheDocument();
   });
 

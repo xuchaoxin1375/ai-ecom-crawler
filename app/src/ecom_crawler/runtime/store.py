@@ -250,6 +250,7 @@ CREATE TABLE IF NOT EXISTS build_continuations (
     build_id TEXT NOT NULL,
     message_sha256 TEXT NOT NULL,
     message_chars INTEGER NOT NULL,
+    message_text TEXT NOT NULL DEFAULT '',
     state TEXT NOT NULL,
     error TEXT,
     created_at TEXT NOT NULL
@@ -779,6 +780,15 @@ class TaskStore:
                 "CREATE INDEX IF NOT EXISTS idx_builds_feedback "
                 "ON builds(feedback_id, created_at DESC)"
             )
+            continuation_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(build_continuations)")
+            }
+            if "message_text" not in continuation_columns:
+                connection.execute(
+                    "ALTER TABLE build_continuations "
+                    "ADD COLUMN message_text TEXT NOT NULL DEFAULT ''"
+                )
             site_rule_columns = {
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(site_rules)")
@@ -5040,14 +5050,15 @@ class TaskStore:
                     """
                     INSERT INTO build_continuations (
                         request_id, build_id, message_sha256, message_chars,
-                        state, error, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        message_text, state, error, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         continuation.request_id,
                         continuation.build_id,
                         continuation.message_sha256,
                         continuation.message_chars,
+                        continuation.message_text,
                         continuation.state,
                         continuation.error,
                         continuation.created_at,
@@ -7354,6 +7365,7 @@ def _build_continuation_from_row(row: sqlite3.Row) -> BuildContinuation:
         build_id=row["build_id"],
         message_sha256=row["message_sha256"],
         message_chars=row["message_chars"],
+        message_text=row["message_text"] or "",
         state=row["state"],
         error=row["error"],
         created_at=row["created_at"],

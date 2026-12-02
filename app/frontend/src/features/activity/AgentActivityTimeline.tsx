@@ -1,16 +1,18 @@
-import * as Dialog from "@radix-ui/react-dialog";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowDown, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
 import type { BuildMessages, BuildStatus } from "../../lib/api";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { CodeViewer } from "../../components/ui/CodeViewer";
 import {
   AgentActivityRows,
   AgentSourceContext,
   type AgentSourceRequest,
 } from "./AgentActivityRows";
+import { AgentComposerForm, type AgentComposerProps } from "./AgentComposer";
+import { AgentSourceDialog } from "./AgentSourceDialog";
 import { formatTime } from "../../lib/format";
+
+export type { AgentComposerProps } from "./AgentComposer";
 
 export interface AgentActivityTimelineProps {
   build: BuildStatus | null;
@@ -21,6 +23,8 @@ export interface AgentActivityTimelineProps {
   ended?: boolean;
   autoFollow?: boolean;
   heading?: string;
+  composer?: AgentComposerProps;
+  versionSwitch?: ReactNode;
 }
 
 export function AgentActivityTimeline({
@@ -31,10 +35,13 @@ export function AgentActivityTimeline({
   streamError = "",
   ended = false,
   autoFollow = true,
-  heading = "Agent 活动时间线",
+  heading = "Agent 对话",
+  composer,
+  versionSwitch,
 }: AgentActivityTimelineProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [follow, setFollow] = useState(autoFollow);
+  const [expandAll, setExpandAll] = useState(true);
   const [source, setSource] = useState<AgentSourceRequest | null>(null);
   const queued = build?.state === "QUEUED";
   const finished = ended || build?.state === "FINISHED" || build?.state === "CANCELLED";
@@ -48,11 +55,10 @@ export function AgentActivityTimeline({
   );
 
   useEffect(() => {
-    if (!autoFollow) return;
     const element = scrollRef.current;
     if (!element || !follow) return;
     element.scrollTop = element.scrollHeight;
-  }, [messages?.timeline, follow, autoFollow]);
+  }, [messages?.timeline, follow]);
 
   function scrollToLatest() {
     const element = scrollRef.current;
@@ -94,7 +100,7 @@ export function AgentActivityTimeline({
               </Badge>
             ) : (
               <Badge tone="neutral" dot={false}>
-                已结束
+                {build?.state === "CANCELLED" ? "已取消" : "已结束"}
               </Badge>
             )}
           </div>
@@ -108,22 +114,38 @@ export function AgentActivityTimeline({
                 : "构建已结束，按 trace 复盘"}
           </p>
         </div>
-        {!follow && autoFollow ? (
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+          {versionSwitch}
           <Button
             size="sm"
             variant="ghost"
-            onClick={scrollToLatest}
-            className="shrink-0"
+            onClick={() => setExpandAll((value) => !value)}
+            aria-label={expandAll ? "收起全部活动" : "展开全部活动"}
           >
-            <ArrowDown size={13} aria-hidden="true" />
-            回到最新
+            {expandAll ? (
+              <ChevronsDownUp size={13} aria-hidden="true" />
+            ) : (
+              <ChevronsUpDown size={13} aria-hidden="true" />
+            )}
+            {expandAll ? "收起全部" : "展开全部"}
           </Button>
-        ) : null}
+          {!follow ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={scrollToLatest}
+              className="shrink-0"
+            >
+              <ArrowDown size={13} aria-hidden="true" />
+              回到最新
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       <div
         ref={scrollRef}
-        className="max-h-[560px] min-h-[180px] overflow-y-auto px-4 py-3 sm:px-5 sm:py-4"
+        className="max-h-[min(72vh,760px)] min-h-[360px] overflow-y-auto px-4 py-3 sm:px-5 sm:py-4"
         role="log"
         aria-label="Agent 活动时间线"
         onScroll={handleScroll}
@@ -134,6 +156,7 @@ export function AgentActivityTimeline({
               build={build}
               messages={messages}
               live={live && !finished}
+              expandAll={expandAll}
               emptyNote={
                 queued
                   ? "排队中的构建尚未创建会话；开始后会在这里显示模型输出和工具调用。"
@@ -161,6 +184,8 @@ export function AgentActivityTimeline({
         </p>
       ) : null}
 
+      {composer ? <AgentComposerForm {...composer} /> : null}
+
       <p className="border-t border-line px-4 py-3 text-xs leading-5 text-ink-3 sm:px-5">
         {reasoningNote}
         {build?.reasoning_retained ? (
@@ -170,46 +195,7 @@ export function AgentActivityTimeline({
         ) : null}
       </p>
 
-      <Dialog.Root
-        open={Boolean(source)}
-        onOpenChange={(open) => {
-          if (!open) setSource(null);
-        }}
-      >
-        <Dialog.Portal>
-          <Dialog.Overlay className="animate-overlay-in fixed inset-0 z-50 bg-ink/55" />
-          <Dialog.Content className="animate-dialog-in fixed left-1/2 top-1/2 z-50 flex max-h-[92vh] w-[min(900px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-overlay border border-line bg-surface shadow-overlay">
-            <div className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
-              <div>
-                <Dialog.Title className="text-sm font-semibold text-ink">
-                  工具源码
-                </Dialog.Title>
-                <Dialog.Description className="mt-0.5 text-[11px] text-ink-3">
-                  {source?.title ?? ""} · 只读
-                </Dialog.Description>
-              </div>
-              <Dialog.Close asChild>
-                <button
-                  type="button"
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-surface-muted hover:text-ink"
-                  aria-label="关闭工具源码"
-                >
-                  <X size={15} aria-hidden="true" />
-                </button>
-              </Dialog.Close>
-            </div>
-            <div className="min-h-0 flex-1 overflow-auto bg-surface-muted/50 p-3">
-              <CodeViewer
-                code={source?.code ?? ""}
-                language={source?.language ?? "text"}
-                fileName={source?.language === "json" ? "tool.json" : "tool.txt"}
-                ariaLabel="工具源码"
-                maxHeight="60vh"
-              />
-            </div>
-          </Dialog.Content>
-        </Dialog.Portal>
-      </Dialog.Root>
+      <AgentSourceDialog source={source} onClose={() => setSource(null)} />
     </section>
   );
 }

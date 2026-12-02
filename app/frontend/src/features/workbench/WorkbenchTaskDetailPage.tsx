@@ -11,6 +11,8 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import {
+  continueBuild,
+  pauseBuild,
   getBuildMessages,
   getBuilds,
   getSystemInfo,
@@ -37,10 +39,11 @@ import { cn } from "../../lib/cn";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
+import { InlineNotice } from "../../components/ui/InlineNotice";
 import { Select } from "../../components/ui/Input";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Toast, useToast } from "../../components/ui/Toast";
-import { AgentActivityTimeline } from "../activity/AgentActivityTimeline";
+import { AgentConversation } from "../activity/AgentConversation";
 import { RuleSourceViewer } from "../rules/RuleSourceViewer";
 import { useBuildStream } from "../sites/useBuildStream";
 import { taskTypeLabel } from "../tasks/task";
@@ -50,6 +53,14 @@ import { taskUrlLockReason } from "./workbenchTaskEdit";
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function newConversationRequest(prefix: string): string {
+  const random =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return `${prefix}-${random}`;
 }
 
 function Fact({
@@ -244,6 +255,69 @@ function BuildActivityTab({
     refetchInterval: active ? 5_000 : false,
   });
   const messages: BuildMessages | null = stream.messages ?? messagesQuery.data ?? null;
+  const queryClient = useQueryClient();
+  const [continueDraft, setContinueDraft] = useState("");
+  const [continueBusy, setContinueBusy] = useState(false);
+  const [continueError, setContinueError] = useState("");
+  const [continueNotice, setContinueNotice] = useState("");
+  const [stopBusy, setStopBusy] = useState(false);
+
+  const composerBlockReason = readOnly
+    ? "只读模式不能发送补充指令。"
+    : active
+      ? "构建进行中；结束后可在同一会话继续。"
+      : selected?.state === "CANCELLED"
+        ? "这次构建已取消，原 OpenCode 会话已结束，不能继续输入；请从构建详情重新构建。"
+        : !selected || selected.state !== "FINISHED"
+          ? "当前构建还没有结束，暂时不能继续。"
+          : !selected.session_id || !selected.workspace
+            ? "原会话或工作区不可用；请从构建详情重新构建。"
+            : "";
+
+  async function runContinue() {
+    if (!selected || !continueDraft.trim() || composerBlockReason) return;
+    setContinueBusy(true);
+    setContinueError("");
+    setContinueNotice("");
+    try {
+      await continueBuild(selected.build_id, {
+        request_id: newConversationRequest("build-continue"),
+        message: continueDraft.trim(),
+      });
+      setContinueDraft("");
+      setContinueNotice("已继续当前会话；新的模型轮次、验证和候选规则会写回本次构建。");
+      await Promise.all([
+        buildsQuery.refetch(),
+        queryClient.invalidateQueries({
+          queryKey: ["build-messages", selected.build_id],
+        }),
+      ]);
+    } catch (error) {
+      setContinueError(errorText(error));
+    } finally {
+      setContinueBusy(false);
+    }
+  }
+
+  async function stopTurn() {
+    if (!selected) return;
+    setStopBusy(true);
+    setContinueError("");
+    try {
+      await pauseBuild(selected.build_id);
+      setContinueNotice("已暂停当前模型轮次；会话和工作区保留，可继续。");
+      await Promise.all([
+        buildsQuery.refetch(),
+        queryClient.invalidateQueries({
+          queryKey: ["build-messages", selected.build_id],
+        }),
+      ]);
+    } catch (error) {
+      setContinueError(errorText(error));
+    } finally {
+      setStopBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (!active && selected) void messagesQuery.refetch();
@@ -337,15 +411,55 @@ function BuildActivityTab({
           ) : null}
         </div>
       </Section>
-      <AgentActivityTimeline
+      {selected?.state === "CANCELLED" ? (
+        <InlineNotice tone="warning" title="构建已取消，不能继续输入">
+          <p>
+            取消会结束原 OpenCode
+            会话，这条构建记录不能追加指令。请从构建详情重新构建，旧记录和证据保留。
+          </p>
+        </InlineNotice>
+      ) : null}
+      <AgentConversation
         build={selected}
         messages={messages}
         live={active}
         connected={stream.connected}
         streamError={stream.error}
         ended={stream.ended}
-        heading="Agent 活动时间线"
+        autoFollow={false}
+        heading="Agent 对话"
+        composer={{
+          value: continueDraft,
+          onChange: setContinueDraft,
+          onSend: () => void runContinue(),
+          busy: continueBusy,
+          disabled: Boolean(composerBlockReason),
+          disabledReason: composerBlockReason || undefined,
+          onStop: selected?.state === "RUNNING" ? () => void stopTurn() : undefined,
+          stopBusy,
+          stopLabel: "停止本轮",
+          stopReason: "暂停当前模型轮次；会话和工作区保留，可继续。",
+          placeholder:
+            "例如：把描述改成只保留 specifications 区块；其他字段和已确认的选择器不变。",
+          hint: "沿用当前构建的会话和工作区；主机重新验证后写回本次构建，不创建新 build。",
+        }}
       />
+      {continueError ? (
+        <p
+          className="rounded-panel border border-danger/25 bg-danger-soft px-4 py-2 text-xs text-danger"
+          role="alert"
+        >
+          {continueError}
+        </p>
+      ) : null}
+      {continueNotice ? (
+        <p
+          className="rounded-panel border border-success/25 bg-success-soft px-4 py-2 text-xs text-success"
+          role="status"
+        >
+          {continueNotice}
+        </p>
+      ) : null}
     </div>
   );
 }
