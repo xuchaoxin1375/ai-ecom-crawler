@@ -10,7 +10,7 @@ updated: 2026-12-02
 
 ## 状态与适用范围
 
-**Accepted**（2026-12-02，验证 partial）。项目方确认规则引擎的字段提取和网址发现都要支持 XPath，并选择统一 selector 值作为 YAML 表示法：字符串继续表示 CSS，XPath 写成 `{xpath: "..."}`。实现与后端回归已完成并全部通过；真实站点的 XPath 面包屑样本仍待验收。
+**Accepted**（2026-12-02，验证 partial）。项目方确认规则引擎的字段提取和网址发现都要支持 XPath，并选择统一 selector 值作为 YAML 表示法：字符串继续表示 CSS，XPath 写成 `{xpath: "..."}`。实现、后端回归和 3 个基准站的真实样本已完成；项目方验收待确认。
 
 适用于 `kind: declarative` 规则和 `kind: hybrid` 规则中由应用内置引擎执行的选择器，包括字段回退、选项组、价格对、排除项、描述审计块、`entry_links`／`listing`／`html_index` 的链接选择器、`next_link`、`load_more`、`infinite_scroll` 和 `item_selector`。不改变业务字段口径、任务状态、计数、规则包摘要或 `hybrid` adapter 的发现契约；adapter 内部的 `item_selector`／`container` 仍由 adapter 自己解释，不进入本 ADR 的统一选择器语义。
 
@@ -120,7 +120,7 @@ flowchart TD
 - 兼容覆盖：`1.5` 及以下旧规则加载和执行不变；使用 XPath 但声明 `1.5` 的规则被拒绝。
 - 文档检查：`python scripts/check_docs_links.py --require-tracked`、`check_examples.py` 和文档导出。
 
-实现与回归（2026-12-02）：`app/tests/test_extractors.py`、`test_preflight.py`、`test_rule_preflight.py`、`test_execution.py`、`test_browser_actions.py`、`test_rule_diff.py` 和 `test_schema.py` 覆盖上述场景；后端 `all -q` 四片共 862 项通过，`ruff`、文档链接、示例和导出复核通过。真实站点 XPath 面包屑样本和更新后的 8765 入口走查待项目方验收。
+实现与回归（2026-12-02）：`app/tests/test_extractors.py`、`test_preflight.py`、`test_rule_preflight.py`、`test_execution.py`、`test_browser_actions.py`、`test_rule_diff.py` 和 `test_schema.py` 覆盖上述场景；后端 `all -q` 四片共 862 项通过，`ruff`、文档链接、示例和导出复核通过。真实站点验证在 `familidoo.fr`、`ecolaines.com` 和 `mapetitemercerie.com` 各取 3 件商品，共 9／9 有效、0 失败；其中 `ecolaines.com` 同时验证了 XPath 面包屑和 XPath 列表发现，详细记录见[验收基准站点](../12-验收基准站点.md#2026-12-02-xpath-选择器真实站点验证)。8765 已重启并通过健康接口和首页检查；项目方验收待确认。
 
 ## 关联
 
