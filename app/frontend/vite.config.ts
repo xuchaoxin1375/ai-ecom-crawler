@@ -13,6 +13,22 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            // Streamdown's raw-HTML path pulls in parse5 and entities. Both
+            // are leaf vendor packages, so keeping them in a separate lazy
+            // chunk avoids a >500 kB Agent conversation chunk without
+            // creating a circular chunk graph.
+            {
+              name: "html-parser",
+              test: /node_modules[\\/](?:parse5|entities)(?:[\\/]|$)/,
+            },
+          ],
+        },
+      },
+    },
   },
   server: {
     host: "127.0.0.1",

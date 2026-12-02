@@ -43,7 +43,7 @@ import { InlineNotice } from "../../components/ui/InlineNotice";
 import { Select } from "../../components/ui/Input";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Toast, useToast } from "../../components/ui/Toast";
-import { AgentConversation } from "../activity/AgentConversation";
+import { LazyAgentConversation } from "../activity/LazyAgentConversation";
 import { RuleSourceViewer } from "../rules/RuleSourceViewer";
 import { useBuildStream } from "../sites/useBuildStream";
 import { taskTypeLabel } from "../tasks/task";
@@ -419,7 +419,7 @@ function BuildActivityTab({
           </p>
         </InlineNotice>
       ) : null}
-      <AgentConversation
+      <LazyAgentConversation
         build={selected}
         messages={messages}
         live={active}

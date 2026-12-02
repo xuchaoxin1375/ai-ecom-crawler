@@ -42,6 +42,7 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, ValidationError
+from starlette.middleware.gzip import GZipMiddleware
 
 from .. import __version__
 from ..build_models import ModelPoolError, discover_models, known_models
@@ -15261,4 +15262,8 @@ def create_app(
                 StaticFiles(directory=assets_dir),
                 name="assets",
             )
+    # Compress static assets, JSON and text exports. Starlette excludes
+    # text/event-stream and already-compressed media by default, so SSE build
+    # and task streams keep their flush behavior.
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
     return app

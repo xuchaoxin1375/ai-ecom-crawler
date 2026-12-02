@@ -66,7 +66,7 @@ import {
   permissionItems,
   visibleBuildEvents,
 } from "../sites/build";
-import { AgentConversation } from "../activity/AgentConversation";
+import { LazyAgentConversation } from "../activity/LazyAgentConversation";
 import { useBuildStream } from "../sites/useBuildStream";
 import { RuleCandidateCard } from "../rules/RuleCandidateCard";
 import { RuleEvidence } from "../rules/RuleEvidence";
@@ -1376,7 +1376,7 @@ export function BuildDetailPage() {
           ) : null}
         </InlineNotice>
       ) : null}
-      <AgentConversation
+      <LazyAgentConversation
         build={build}
         messages={messages}
         live={active && !queued}

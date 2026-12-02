@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import io
 import json
 import os
@@ -184,6 +185,40 @@ class WebApiTests(unittest.TestCase):
             index = self.client.get("/", follow_redirects=False)
             self.assertEqual(index.status_code, 503)
             self.assertEqual(index.json()["error"]["code"], "UI_NOT_BUILT")
+
+    def test_gzip_compresses_static_assets_and_json(self) -> None:
+        dist = self.root / "frontend-gzip"
+        (dist / "assets").mkdir(parents=True)
+        (dist / "index.html").write_text("<html>gzip fixture</html>", encoding="utf-8")
+        payload = "console.log('gzip fixture');\n" * 200
+        (dist / "assets" / "large.js").write_bytes(payload.encode("utf-8"))
+        gzip_headers = {**CLIENT_HEADERS, "Accept-Encoding": "gzip"}
+        with mock.patch("ecom_crawler.web.app.FRONTEND_DIST_DIR", dist), TestClient(
+            create_app(self.db_path, self.out_root, self.rules_dir),
+            headers=CLIENT_HEADERS,
+        ) as client:
+            with client.stream(
+                "GET", "/assets/large.js", headers=gzip_headers
+            ) as response:
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers.get("content-encoding"), "gzip")
+                self.assertIn(
+                    "accept-encoding", response.headers.get("vary", "").lower()
+                )
+                raw = b"".join(response.iter_raw())
+            self.assertEqual(gzip.decompress(raw).decode("utf-8"), payload)
+
+            plain = client.get(
+                "/assets/large.js",
+                headers={**CLIENT_HEADERS, "Accept-Encoding": "identity"},
+            )
+            self.assertEqual(plain.status_code, 200)
+            self.assertNotIn("content-encoding", plain.headers)
+            self.assertEqual(plain.text, payload)
+
+            api = client.get("/api/openapi.json", headers=gzip_headers)
+            self.assertEqual(api.status_code, 200)
+            self.assertEqual(api.headers.get("content-encoding"), "gzip")
 
     def test_health_frontend_identity_is_snapshot_at_startup(self) -> None:
         dist = self.root / "frontend-dist"
@@ -859,8 +894,13 @@ class WebApiTests(unittest.TestCase):
         task_id = self.client.post("/api/tasks", json=body).json()["task"]["task_id"]
         self.client.post(f"/api/tasks/{task_id}/cancel")
         lines: list[str] = []
-        with self.client.stream("GET", f"/api/tasks/{task_id}/events") as response:
+        with self.client.stream(
+            "GET",
+            f"/api/tasks/{task_id}/events",
+            headers={**CLIENT_HEADERS, "Accept-Encoding": "gzip"},
+        ) as response:
             self.assertEqual(response.status_code, 200)
+            self.assertNotEqual(response.headers.get("content-encoding"), "gzip")
             for line in response.iter_lines():
                 lines.append(line)
                 if line == "event: end":
