@@ -8,10 +8,12 @@ from pathlib import Path
 from ecom_crawler.runtime.request_log import (
     RequestFilter,
     RequestFilterError,
+    enrich_event_items,
     parse_request_filters,
     read_request_page,
     request_log_etag,
     request_log_fingerprint,
+    request_records_by_url,
 )
 
 
@@ -83,6 +85,122 @@ class RequestLogTests(unittest.TestCase):
         self.assertEqual([item["seq"] for item in oldest["items"]], [0])
         self.assertEqual(beyond["items"], [])
         self.assertEqual(beyond["total"], 5)
+
+    def test_ascending_pages_start_with_the_oldest_record(self) -> None:
+        write_jsonl(self.path, [request_row(second) for second in range(5)])
+
+        first = read_request_page(self.path, limit=2, order="asc")
+        middle = read_request_page(self.path, limit=2, offset=2, order="asc")
+        beyond = read_request_page(self.path, limit=2, offset=5, order="asc")
+
+        self.assertEqual(first["order"], "asc")
+        self.assertEqual([item["seq"] for item in first["items"]], [0, 1])
+        self.assertEqual([item["seq"] for item in middle["items"]], [2, 3])
+        self.assertEqual(beyond["items"], [])
+        self.assertEqual(middle["total"], 5)
+        self.assertEqual(
+            middle["quick_counts"],
+            {"errors": 0, "retry": 0, "rate_limited": 0},
+        )
+
+    def test_ascending_order_combines_with_filters(self) -> None:
+        write_jsonl(
+            self.path,
+            [
+                request_row(0, status=500),
+                request_row(1, status=200),
+                request_row(2, status=429),
+                request_row(3, status=200),
+            ],
+        )
+
+        page = read_request_page(self.path, limit=1, offset=1, level="errors", order="asc")
+
+        self.assertEqual(page["total"], 2)
+        self.assertEqual([item["seq"] for item in page["items"]], [2])
+        self.assertEqual(page["items"][0]["status"], 429)
+
+    def test_unknown_order_is_rejected(self) -> None:
+        with self.assertRaises(ValueError):
+            read_request_page(self.path, order="sideways")
+
+    def test_event_enrichment_matches_the_last_attempt_before_the_event(self) -> None:
+        write_jsonl(
+            self.path,
+            [
+                request_row(1, url="https://shop.test/p/1", status=500),
+                request_row(2, url="https://shop.test/p/1", status=200),
+                request_row(2, url="https://shop.test/p/2", status=429),
+            ],
+        )
+        events = [
+            {
+                "seq": 1,
+                "ts": "2026-11-29T08:00:01Z",
+                "event": "item_finished",
+                "url": "https://shop.test/p/1",
+                "state": "FAILED",
+            },
+            {
+                "seq": 2,
+                "ts": "2026-11-29T08:00:02Z",
+                "event": "item_finished",
+                "url": "https://shop.test/p/1",
+                "state": "DONE",
+            },
+            {
+                "seq": 3,
+                "ts": "2026-11-29T08:00:02Z",
+                "event": "item_finished",
+                "url": "https://shop.test/p/2",
+                "state": "FAILED",
+            },
+            {
+                "seq": 4,
+                "ts": "2026-11-29T08:00:02Z",
+                "event": "item_finished",
+                "url": "https://shop.test/missing",
+                "state": "DONE",
+            },
+            {
+                "seq": 5,
+                "ts": "2026-11-29T08:00:00Z",
+                "event": "task_started",
+            },
+        ]
+
+        enriched = enrich_event_items(self.path, events)
+
+        self.assertEqual(enriched[0]["http_status"], 500)
+        self.assertEqual(enriched[0]["engine"], "static")
+        self.assertEqual(enriched[0]["duration_ms"], 12.3)
+        self.assertEqual(enriched[1]["http_status"], 200)
+        self.assertEqual(enriched[2]["http_status"], 429)
+        self.assertNotIn("http_status", enriched[3])
+        self.assertNotIn("http_status", enriched[4])
+        self.assertNotIn("http_status", events[0])
+
+    def test_event_enrichment_keeps_new_fields_and_missing_files(self) -> None:
+        write_jsonl(self.path, [request_row(1, url="https://shop.test/p/1", status=500)])
+        new_event = {
+            "seq": 1,
+            "ts": "2026-11-29T08:00:01Z",
+            "event": "item_finished",
+            "url": "https://shop.test/p/1",
+            "state": "DONE",
+            "http_status": 200,
+            "engine": "stealth",
+            "duration_ms": 99.9,
+        }
+        self.assertEqual(enrich_event_items(self.path, [new_event])[0], new_event)
+
+        self.path.unlink()
+        self.assertEqual(request_records_by_url(self.path), {})
+        old_event = {**new_event}
+        old_event.pop("http_status")
+        old_event.pop("engine")
+        old_event.pop("duration_ms")
+        self.assertEqual(enrich_event_items(self.path, [old_event]), [old_event])
 
     def test_filters_and_search(self) -> None:
         write_jsonl(
@@ -398,6 +516,18 @@ class RequestLogTests(unittest.TestCase):
             updated_at="2026-11-29T08:01:00Z",
         )
         self.assertNotEqual(appended, filtered)
+
+        ascending = request_log_fingerprint(
+            self.path,
+            limit=50,
+            offset=0,
+            level="all",
+            query=None,
+            state="RUNNING",
+            updated_at="2026-11-29T08:00:00Z",
+            order="asc",
+        )
+        self.assertNotEqual(appended, ascending)
 
 
 if __name__ == "__main__":

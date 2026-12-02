@@ -9505,6 +9505,17 @@
               "title": "Match",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "desc",
+              "pattern": "^(desc|asc)$",
+              "title": "Order",
+              "type": "string"
+            }
           }
         ],
         "responses": {

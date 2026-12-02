@@ -141,6 +141,7 @@ class StealthFetcher:
 
     def get(self, url: str, *, item_type: str | None = None) -> FetchResult:
         last_error = ""
+        last_duration_ms = 0.0
         for attempt in range(1, self.max_attempts + 1):
             if self.limiter is not None:
                 self.limiter.wait(url)
@@ -152,8 +153,10 @@ class StealthFetcher:
                 if attempt > 1:
                     self.retries += 1
                 status, final_url, body, headers = self._fetch_once(url)
+                last_duration_ms = round((time.monotonic() - started) * 1000, 1)
             except Exception as exc:  # noqa: BLE001 - transport / browser / challenge
                 last_error = f"{type(exc).__name__}: {exc}"
+                last_duration_ms = round((time.monotonic() - started) * 1000, 1)
                 self._record_request(
                     started_at,
                     url,
@@ -166,7 +169,12 @@ class StealthFetcher:
                 if attempt < self.max_attempts:
                     self._sleep_backoff(attempt)
                     continue
-                return FetchResult(status=0, url=url, error=last_error)
+                return FetchResult(
+                    status=0,
+                    url=url,
+                    error=last_error,
+                    meta={"engine": "stealth", "duration_ms": last_duration_ms},
+                )
 
             content_type = ""
             try:
@@ -195,6 +203,8 @@ class StealthFetcher:
             meta: dict[str, Any] = {
                 "content_type": content_type,
                 "challenge_suspected": challenge,
+                "engine": "stealth",
+                "duration_ms": last_duration_ms,
             }
             if challenge:
                 meta["challenge_title"] = title[:200]
@@ -207,7 +217,12 @@ class StealthFetcher:
                 body=bytes(body),
                 meta=meta,
             )
-        return FetchResult(status=0, url=url, error=last_error)
+        return FetchResult(
+            status=0,
+            url=url,
+            error=last_error,
+            meta={"engine": "stealth", "duration_ms": last_duration_ms},
+        )
 
     def _record_request(
         self,

@@ -159,6 +159,7 @@ from ..runtime.models import (
 from ..runtime.request_log import (
     MAX_FILTER_BYTES,
     RequestFilterError,
+    enrich_event_items,
     parse_request_filters,
     read_request_page,
     request_log_etag,
@@ -7136,6 +7137,7 @@ def create_app(
         q: Annotated[str | None, Query(max_length=2048)] = None,
         filter: Annotated[str | None, Query(max_length=MAX_FILTER_BYTES)] = None,
         match: Annotated[str, Query(pattern="^(all|any)$")] = "all",
+        order: Annotated[str, Query(pattern="^(desc|asc)$")] = "desc",
     ) -> Response:
         task = require_task(task_id)
         try:
@@ -7152,6 +7154,7 @@ def create_app(
             query=q,
             filters=filters,
             match=match,
+            order=order,
         )
         if (
             page["reason"] == "legacy"
@@ -7167,6 +7170,7 @@ def create_app(
             query=q,
             filters=filter,
             match=match,
+            order=order,
             state=task.state,
             updated_at=task.updated_at,
         )
@@ -7524,6 +7528,7 @@ def create_app(
         async def stream() -> Any:
             yield _sse("snapshot", _summary(store, require_task(task_id), root))
             path = root / task_id / "events.ndjson"
+            request_path = root / task_id / "requests.ndjson"
             if cursor is None:
                 cursor_seq = _event_log_page(path, limit=1)["total"]
             else:
@@ -7535,7 +7540,7 @@ def create_app(
                     cursor_seq = 0
                     yield _sse("reset", {"reason": "events_reset"})
                     continue
-                for item in page["items"]:
+                for item in enrich_event_items(request_path, page["items"]):
                     yield _sse(
                         "update",
                         {key: value for key, value in item.items() if key != "seq"},
@@ -7548,7 +7553,7 @@ def create_app(
                     break
                 if current.state in {"FINISHED", "CANCELLED"}:
                     final = _event_log_page(path, after=cursor_seq, limit=500)
-                    for item in final["items"]:
+                    for item in enrich_event_items(request_path, final["items"]):
                         yield _sse(
                             "update",
                             {key: value for key, value in item.items() if key != "seq"},
@@ -7586,6 +7591,9 @@ def create_app(
             tail=tail,
             before=before,
             after=after,
+        )
+        page["items"] = enrich_event_items(
+            root / task_id / "requests.ndjson", page["items"]
         )
         return page
 

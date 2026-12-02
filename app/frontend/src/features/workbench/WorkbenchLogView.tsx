@@ -2,6 +2,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   ArrowDown,
+  ArrowUp,
   CheckCircle2,
   CircleAlert,
   Copy,
@@ -17,14 +18,22 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import type { TaskEventItem } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
 import { CodeViewer } from "../../components/ui/CodeViewer";
+import { ColumnResizeHandle } from "../../components/ui/ColumnResizeHandle";
+import {
+  useColumnWidths,
+  type ColumnWidthSpec,
+} from "../../components/ui/columnResize";
 import { PagePreviewLink } from "../preview/PagePreviewProvider";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { SearchInput } from "../../components/ui/SearchInput";
+import { Switch } from "../../components/ui/Switch";
 import type { ToastTone } from "../../components/ui/Toast";
 import { useTaskEventLog } from "./useTaskEventLog";
 import {
@@ -33,6 +42,9 @@ import {
   eventLevel,
   eventLevelMatches,
   eventMatchesQuery,
+  eventRequestStatusLabel,
+  eventRequestStatusTone,
+  eventRequestStatusTitle,
   eventResult,
   eventTarget,
   eventTime,
@@ -46,7 +58,120 @@ import {
 
 const DATE_KEY = "ecom.workbench.log-show-date.v1";
 const WRAP_KEY = "ecom.workbench.log-wrap.v1";
+const ORDER_KEY = "ecom.workbench.log-order.v1";
+const COLUMN_STORAGE_KEY = "ecom.table.workbench-log.columns.v1";
 const ROW_HEIGHT = 24;
+const AT_LATEST_THRESHOLD = 24;
+
+type LogOrder = "newest" | "oldest";
+
+interface LogColumnSpec extends ColumnWidthSpec {
+  label: string;
+  header: string;
+  align?: "right";
+}
+
+const LOG_COLUMNS: LogColumnSpec[] = [
+  {
+    key: "seq",
+    label: "#",
+    header: "#",
+    defaultWidth: 48,
+    minWidth: 40,
+    maxWidth: 80,
+    resizable: false,
+  },
+  {
+    key: "time",
+    label: "时间",
+    header: "时间",
+    defaultWidth: 76,
+    minWidth: 76,
+    maxWidth: 200,
+    resizable: true,
+  },
+  {
+    key: "level",
+    label: "级别",
+    header: "级别",
+    defaultWidth: 56,
+    minWidth: 48,
+    maxWidth: 90,
+    resizable: true,
+  },
+  {
+    key: "event",
+    label: "事件",
+    header: "事件",
+    defaultWidth: 118,
+    minWidth: 80,
+    maxWidth: 240,
+    resizable: true,
+  },
+  {
+    key: "target",
+    label: "对象／URL",
+    header: "对象／URL",
+    defaultWidth: 190,
+    minWidth: 120,
+    maxWidth: 720,
+    resizable: true,
+  },
+  {
+    key: "status",
+    label: "状态",
+    header: "状态",
+    defaultWidth: 64,
+    minWidth: 48,
+    maxWidth: 120,
+    resizable: true,
+  },
+  {
+    key: "result",
+    label: "结果",
+    header: "结果",
+    defaultWidth: 170,
+    minWidth: 120,
+    maxWidth: 400,
+    resizable: true,
+  },
+];
+
+const STATUS_TONE_CLASSES = {
+  ok: "bg-success-soft text-success",
+  warn: "bg-warning-soft text-warning",
+  error: "bg-danger-soft text-danger",
+  neutral: "bg-surface-muted text-ink-3",
+} as const;
+
+function readStoredOrder(): LogOrder {
+  try {
+    return window.localStorage.getItem(ORDER_KEY) === "oldest" ? "oldest" : "newest";
+  } catch {
+    return "newest";
+  }
+}
+
+function writeStoredOrder(value: LogOrder) {
+  try {
+    window.localStorage.setItem(ORDER_KEY, value);
+  } catch {
+    // Ignore storage quota/private browsing failures; the selection still works.
+  }
+}
+
+function isAtLatestPosition(element: HTMLDivElement, order: LogOrder): boolean {
+  if (element.scrollHeight <= element.clientHeight + AT_LATEST_THRESHOLD) {
+    return true;
+  }
+  if (order === "newest") {
+    return element.scrollTop <= AT_LATEST_THRESHOLD;
+  }
+  return (
+    element.scrollHeight - element.scrollTop - element.clientHeight <=
+    AT_LATEST_THRESHOLD
+  );
+}
 
 function useMediaFlag(query: string): boolean {
   const [matches, setMatches] = useState(() => {
@@ -126,11 +251,16 @@ interface WorkbenchLogViewProps {
 export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogViewProps) {
   const log = useTaskEventLog(taskId, active);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const headerViewportRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const pendingAnchor = useRef<number | null>(null);
+  const columnWidths = useColumnWidths(COLUMN_STORAGE_KEY, LOG_COLUMNS);
   const [showDate, setShowDate] = useState(() => readStoredFlag(DATE_KEY));
   const [wrap, setWrap] = useState(() => readStoredFlag(WRAP_KEY));
+  const [order, setOrder] = useState<LogOrder>(readStoredOrder);
   const [follow, setFollow] = useState(active);
-  const [unseenAfter, setUnseenAfter] = useState(0);
+  const [atLatest, setAtLatest] = useState(true);
+  const [unseenAfter, setUnseenAfter] = useState(-1);
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const [levelFilter, setLevelFilter] = useState<TaskLogLevelFilter>("all");
@@ -139,6 +269,53 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
   const compact = useMediaFlag("(max-width: 1023px)");
   const narrow = useMediaFlag("(max-width: 639px)");
   const newestSeq = log.items.at(-1)?.seq ?? 0;
+
+  const visibleColumns = useMemo(
+    () =>
+      LOG_COLUMNS.filter((column) => {
+        if (narrow) return ["time", "level", "target"].includes(column.key);
+        if (compact) {
+          return ["time", "level", "target", "status", "result"].includes(column.key);
+        }
+        return true;
+      }),
+    [compact, narrow],
+  );
+
+  function effectiveColumnWidth(column: LogColumnSpec): number {
+    const stored = columnWidths.widths[column.key] ?? column.defaultWidth;
+    if (column.key === "time" && stored === column.defaultWidth && showDate) {
+      return 138;
+    }
+    return stored;
+  }
+
+  const tableMinWidth = visibleColumns.reduce((sum, column) => {
+    if (narrow && column.key === "target") return sum;
+    return sum + effectiveColumnWidth(column);
+  }, 0);
+
+  const gridTemplateColumns = `${visibleColumns
+    .map((column) =>
+      narrow && column.key === "target"
+        ? "minmax(0,1fr)"
+        : `var(--log-col-${column.key})`,
+    )
+    .join(" ")}${narrow ? "" : " minmax(0,1fr)"}`;
+
+  const columnIndex = Object.fromEntries(
+    visibleColumns.map((column, index) => [column.key, index + 1]),
+  ) as Record<string, number>;
+
+  const columnVars = {
+    ...Object.fromEntries(
+      LOG_COLUMNS.map((column) => [
+        `--log-col-${column.key}`,
+        `${effectiveColumnWidth(column)}px`,
+      ]),
+    ),
+    "--log-table-min-width": `${tableMinWidth}px`,
+  } as CSSProperties;
 
   const typeOptions = useMemo(() => eventTypeOptions(log.items), [log.items]);
   const filtered = useMemo(
@@ -150,26 +327,20 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
       }),
     [deferredQuery, eventFilter, levelFilter, log.items],
   );
+  const ordered = useMemo(
+    () => (order === "newest" ? [...filtered].reverse() : filtered),
+    [filtered, order],
+  );
   const newCount =
-    follow || !active ? 0 : log.items.filter((event) => event.seq > unseenAfter).length;
-  const virtualized = filtered.length > 100;
-
-  const rowTemplate = narrow
-    ? showDate
-      ? "138px 52px minmax(0,1fr)"
-      : "76px 52px minmax(0,1fr)"
-    : compact
-      ? showDate
-        ? "138px 52px minmax(0,1fr) 118px"
-        : "76px 52px minmax(0,1fr) 118px"
-      : showDate
-        ? "48px 138px 52px 118px minmax(160px,1fr) 132px"
-        : "48px 76px 52px 118px minmax(160px,1fr) 132px";
+    follow || !active || unseenAfter < 0
+      ? 0
+      : log.items.filter((event) => event.seq > unseenAfter).length;
+  const virtualized = ordered.length > 100;
 
   // TanStack Virtual exposes imperative methods that React Compiler cannot memoize.
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
-    count: filtered.length,
+    count: ordered.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => (wrap ? 40 : ROW_HEIGHT),
     overscan: 20,
@@ -179,9 +350,15 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
   });
 
   useLayoutEffect(() => {
-    if (!follow || !filtered.length || !scrollRef.current) return;
-    scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [filtered.length, follow]);
+    const element = scrollRef.current;
+    if (!element) return;
+    if (follow) {
+      element.scrollTop = order === "newest" ? 0 : element.scrollHeight;
+      setAtLatest(true);
+      return;
+    }
+    setAtLatest(isAtLatestPosition(element, order));
+  }, [deferredQuery, eventFilter, follow, levelFilter, order, ordered.length]);
 
   useLayoutEffect(() => {
     const anchor = pendingAnchor.current;
@@ -193,21 +370,64 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
   function handleScroll() {
     const element = scrollRef.current;
     if (!element) return;
-    const atBottom =
-      element.scrollHeight - element.scrollTop - element.clientHeight < 24;
-    if (atBottom) {
-      if (!follow) setFollow(true);
-      return;
-    }
+    const header = headerViewportRef.current;
+    if (header) header.scrollLeft = element.scrollLeft;
+    const atLatestNow = isAtLatestPosition(element, order);
+    setAtLatest(atLatestNow);
+    if (atLatestNow) return;
     if (follow) {
       setFollow(false);
       setUnseenAfter(newestSeq);
     }
   }
 
+  function scrollToLatest() {
+    const element = scrollRef.current;
+    if (!element) return;
+    element.scrollTop = order === "newest" ? 0 : element.scrollHeight;
+    setAtLatest(true);
+  }
+
   function jumpToLatest() {
     setFollow(true);
     setUnseenAfter(newestSeq);
+    scrollToLatest();
+  }
+
+  function changeFollow(next: boolean) {
+    setFollow(next);
+    setUnseenAfter(newestSeq);
+    if (next) scrollToLatest();
+  }
+
+  function changeOrder(next: LogOrder) {
+    setOrder(next);
+    writeStoredOrder(next);
+    setUnseenAfter(newestSeq);
+    const element = scrollRef.current;
+    if (!element) return;
+    element.scrollTop = next === "newest" ? 0 : element.scrollHeight;
+    setAtLatest(true);
+  }
+
+  function previewColumn(key: string, width: number) {
+    const root = panelRef.current;
+    if (!root) return;
+    const total = visibleColumns.reduce((sum, column) => {
+      if (narrow && column.key === "target") return sum;
+      return sum + (column.key === key ? width : effectiveColumnWidth(column));
+    }, 0);
+    root.style.setProperty(`--log-col-${key}`, `${width}px`);
+    root.style.setProperty("--log-table-min-width", `${total}px`);
+  }
+
+  function resetColumn(key: string) {
+    const column = LOG_COLUMNS.find((item) => item.key === key);
+    if (!column) return;
+    columnWidths.commit(
+      key,
+      column.key === "time" && showDate ? 138 : column.defaultWidth,
+    );
   }
 
   async function loadOlder() {
@@ -216,8 +436,10 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
       setUnseenAfter(newestSeq);
     }
     const element = scrollRef.current;
-    if (element) {
+    if (element && order === "oldest") {
       pendingAnchor.current = element.scrollHeight - element.scrollTop;
+    } else {
+      pendingAnchor.current = null;
     }
     await log.loadOlder();
   }
@@ -256,8 +478,8 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
 
   function copyVisible() {
     void copy(
-      filtered.map(rawEventJson).join("\n"),
-      `已加载的 ${filtered.length} 行日志`,
+      ordered.map(rawEventJson).join("\n"),
+      `已加载的 ${ordered.length} 行日志`,
     );
   }
 
@@ -266,38 +488,59 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
     const target = eventTarget(event);
     const result = eventResult(event);
     const url = eventUrl(event);
+    const isRequest = event.event === "item_finished";
+    const status = eventRequestStatusLabel(event);
+    const statusTone = eventRequestStatusTone(event);
     return (
-      <button
+      <div
         key={event.seq}
-        type="button"
+        role="row"
+        aria-rowindex={index + 2}
         data-index={index}
         ref={top == null ? undefined : virtualizer.measureElement}
+        tabIndex={0}
         onClick={() => setDetail(event)}
+        onKeyDown={(keyboardEvent: ReactKeyboardEvent<HTMLDivElement>) => {
+          if (keyboardEvent.target !== keyboardEvent.currentTarget) return;
+          if (keyboardEvent.key !== "Enter" && keyboardEvent.key !== " ") return;
+          keyboardEvent.preventDefault();
+          setDetail(event);
+        }}
         className={cn(
-          "grid items-center gap-2 border-b border-line/50 px-2.5 text-left font-mono text-[11px] leading-5 text-ink-2 hover:bg-surface-muted focus-visible:bg-accent-soft focus-visible:outline-none",
-          top != null && "absolute left-0 top-0 w-full",
+          "grid w-full cursor-pointer items-center gap-2 border-b border-line/50 px-2.5 text-left font-mono text-[11px] leading-5 text-ink-2 hover:bg-surface-muted focus-visible:bg-accent-soft focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:outline-none",
+          top != null && "absolute left-0 top-0",
           wrap && "whitespace-pre-wrap break-all",
         )}
         style={{
-          gridTemplateColumns: rowTemplate,
+          gridTemplateColumns,
+          minWidth: "var(--log-table-min-width)",
           transform: top == null ? undefined : `translateY(${top}px)`,
           minHeight: wrap ? undefined : ROW_HEIGHT,
         }}
       >
         {!compact ? (
-          <span
+          <div
+            role="cell"
+            aria-colindex={columnIndex.seq}
             className={cn(
               "text-[10px] tabular text-ink-3",
               wrap ? "break-all" : "truncate",
             )}
           >
             {event.seq}
-          </span>
+          </div>
         ) : null}
-        <span className="truncate tabular text-ink-3" title={eventTitle(event)}>
+        <div
+          role="cell"
+          aria-colindex={columnIndex.time}
+          className="truncate tabular text-ink-3"
+          title={eventTitle(event)}
+        >
           {eventTime(event, showDate)}
-        </span>
-        <span
+        </div>
+        <div
+          role="cell"
+          aria-colindex={columnIndex.level}
           className={cn(
             "inline-flex items-center gap-1 font-semibold",
             TASK_LOG_LEVEL_CLASSES[level],
@@ -305,23 +548,71 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
         >
           <LevelIcon level={level} />
           {TASK_LOG_LEVEL_LABELS[level]}
-        </span>
+        </div>
         {!compact ? (
-          <span
+          <div
+            role="cell"
+            aria-colindex={columnIndex.event}
             className={cn(wrap ? "break-all" : "truncate")}
             title={eventType(event)}
           >
             {eventType(event)}
-          </span>
+          </div>
         ) : null}
-        <span
-          className={cn("min-w-0", wrap ? "whitespace-pre-wrap break-all" : "truncate")}
+        <div
+          role="cell"
+          aria-colindex={columnIndex.target}
+          className={cn(
+            "flex min-w-0 items-center gap-1",
+            wrap ? "whitespace-pre-wrap break-all" : "truncate",
+          )}
           title={url || target}
         >
-          <Highlight text={target} query={deferredQuery} />
-        </span>
-        {!narrow ? (
+          {narrow && isRequest ? (
+            <span
+              className={cn(
+                "shrink-0 rounded px-1 text-[10px] font-semibold",
+                STATUS_TONE_CLASSES[statusTone],
+              )}
+              title={eventRequestStatusTitle(event)}
+            >
+              {status}
+            </span>
+          ) : null}
           <span
+            className={cn(
+              "min-w-0",
+              wrap ? "whitespace-pre-wrap break-all" : "truncate",
+            )}
+          >
+            <Highlight text={target} query={deferredQuery} />
+          </span>
+        </div>
+        {!narrow ? (
+          <div
+            role="cell"
+            aria-colindex={columnIndex.status}
+            className="min-w-0"
+            title={eventRequestStatusTitle(event)}
+          >
+            {isRequest ? (
+              <span
+                className={cn(
+                  "inline-flex rounded px-1 text-[10px] font-semibold",
+                  STATUS_TONE_CLASSES[statusTone],
+                )}
+              >
+                {status}
+              </span>
+            ) : (
+              <span className="text-ink-3">—</span>
+            )}
+          </div>
+        ) : null}
+        {!narrow ? (
+          <div
+            role="cell"
+            aria-colindex={columnIndex.result}
             className={cn(
               "min-w-0",
               wrap ? "whitespace-pre-wrap break-all" : "truncate",
@@ -329,9 +620,9 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
             title={result}
           >
             <Highlight text={result} query={deferredQuery} />
-          </span>
+          </div>
         ) : null}
-      </button>
+      </div>
     );
   }
 
@@ -344,31 +635,47 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" role="tabpanel" aria-label="运行日志">
+    <div
+      ref={panelRef}
+      className="flex min-h-0 flex-1 flex-col"
+      role="tabpanel"
+      aria-label="运行日志"
+      style={columnVars}
+    >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-line px-2.5 py-1.5 text-[11px] text-ink-3">
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-6 px-2 text-[11px]"
-          onClick={() => {
-            if (follow) {
-              setFollow(false);
-              setUnseenAfter(newestSeq);
-            } else {
-              jumpToLatest();
-            }
-          }}
-        >
+        <span className="inline-flex items-center gap-1.5">
+          <Switch checked={follow} label="自动跟随" onChange={changeFollow} />
+          <span className="text-ink-2">自动跟随</span>
           <span
             className={cn(
-              "h-1.5 w-1.5 rounded-full",
-              follow ? "bg-success" : "bg-warning",
+              "inline-flex items-center gap-1",
+              follow ? "text-success" : "text-warning",
             )}
-            aria-hidden="true"
-          />
-          {follow ? "跟随最新" : "已暂停跟随"}
-        </Button>
+            role="status"
+          >
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                follow ? "bg-success" : "bg-warning",
+              )}
+              aria-hidden="true"
+            />
+            {follow ? "正在跟随" : "已暂停"}
+          </span>
+        </span>
         <label className="inline-flex items-center gap-1">
+          <span>排序</span>
+          <select
+            aria-label="日志排序"
+            className="h-6 rounded-control border border-line bg-surface px-1 text-[11px] text-ink-2"
+            value={order}
+            onChange={(event) => changeOrder(event.target.value as LogOrder)}
+          >
+            <option value="newest">最新在上</option>
+            <option value="oldest">最旧在上</option>
+          </select>
+        </label>
+        <label className="inline-flex cursor-pointer items-center gap-1 select-none">
           <input
             type="checkbox"
             className="h-3 w-3 accent-accent"
@@ -377,7 +684,7 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
           />
           显示日期
         </label>
-        <label className="inline-flex items-center gap-1">
+        <label className="inline-flex cursor-pointer items-center gap-1 select-none">
           <input
             type="checkbox"
             className="h-3 w-3 accent-accent"
@@ -417,7 +724,7 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
           density="sm"
           inputClassName="h-6 text-[11px]"
           value={query}
-          placeholder="搜索 URL、事件或错误"
+          placeholder="搜索 URL、状态码或错误"
           aria-label="搜索运行日志"
           onChange={(event) => setQuery(event.target.value)}
           onClear={() => setQuery("")}
@@ -425,10 +732,10 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
         />
         <Button
           size="sm"
-          variant="ghost"
+          variant="secondary"
           className="h-6 px-2 text-[11px]"
           onClick={copyVisible}
-          disabled={filtered.length === 0}
+          disabled={ordered.length === 0}
         >
           <Copy size={12} aria-hidden="true" />
           复制
@@ -436,60 +743,132 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
       </div>
 
       <div
-        className="grid shrink-0 items-center gap-2 border-b border-line bg-surface-muted px-2.5 py-1 text-[10px] font-medium text-ink-3"
-        style={{ gridTemplateColumns: rowTemplate }}
-      >
-        {!compact ? <span>#</span> : null}
-        <span>时间</span>
-        <span>级别</span>
-        {!compact ? <span>事件</span> : null}
-        <span>对象／URL</span>
-        {!narrow ? <span>结果</span> : null}
-      </div>
-
-      <div
-        ref={scrollRef}
-        role="log"
+        role="table"
         aria-label="运行日志"
-        className="min-h-0 flex-1 overflow-auto overscroll-contain"
-        onScroll={handleScroll}
+        aria-rowcount={ordered.length + 1}
+        aria-colcount={visibleColumns.length}
+        className="flex min-h-0 flex-1 flex-col"
       >
-        {log.loading ? (
-          <p className="px-2.5 py-4 text-xs text-ink-3" role="status">
-            正在读取运行日志…
-          </p>
-        ) : log.error && !log.items.length ? (
-          <div className="p-2">
-            <ErrorNotice
-              title="读取运行日志失败"
-              message={log.error}
-              onRetry={log.retry}
-              compact
-            />
-          </div>
-        ) : !log.items.length ? (
-          <p className="px-2.5 py-4 text-xs text-ink-3">
-            这次运行还没有事件；运行开始后会自动刷新。
-          </p>
-        ) : !filtered.length ? (
-          <p className="px-2.5 py-4 text-xs text-ink-3">
-            没有匹配的日志；清空搜索或调整筛选后再看。
-          </p>
-        ) : (
+        <div
+          ref={headerViewportRef}
+          role="rowgroup"
+          className="shrink-0 overflow-hidden border-b border-line bg-surface"
+        >
           <div
-            className={virtualized ? "relative w-full" : "w-full"}
-            style={virtualized ? { height: virtualizer.getTotalSize() } : undefined}
+            role="row"
+            aria-rowindex={1}
+            className="grid h-9 items-center gap-2 px-2.5 text-[10.5px] font-medium text-ink-3"
+            style={{
+              gridTemplateColumns,
+              minWidth: "var(--log-table-min-width)",
+            }}
           >
-            {virtualized
-              ? virtualizer.getVirtualItems().map((virtualRow) => {
-                  const event = filtered[virtualRow.index];
-                  return event
-                    ? renderRow(event, virtualRow.index, virtualRow.start)
-                    : null;
-                })
-              : filtered.map((event, index) => renderRow(event, index, null))}
+            {visibleColumns.map((column, index) => (
+              <div
+                key={column.key}
+                role="columnheader"
+                aria-colindex={index + 1}
+                className={cn(
+                  "relative flex h-full min-w-0 items-center",
+                  column.align === "right" && "justify-end",
+                )}
+                title={
+                  column.key === "status"
+                    ? "请求状态码"
+                    : column.key === "result"
+                      ? "状态、引擎与耗时"
+                      : column.label
+                }
+              >
+                <span className="truncate">{column.header}</span>
+                {!narrow && column.resizable ? (
+                  <ColumnResizeHandle
+                    label={column.label}
+                    width={effectiveColumnWidth(column)}
+                    minWidth={column.minWidth}
+                    maxWidth={column.maxWidth}
+                    showLine={index < visibleColumns.length - 1}
+                    onPreview={(width) => previewColumn(column.key, width)}
+                    onCommit={(width) => columnWidths.commit(column.key, width)}
+                    onReset={() => resetColumn(column.key)}
+                  />
+                ) : null}
+              </div>
+            ))}
+            {!narrow ? <div aria-hidden="true" /> : null}
           </div>
-        )}
+        </div>
+
+        <div className="relative min-h-0 flex-1" role="presentation">
+          <div
+            ref={scrollRef}
+            role="rowgroup"
+            aria-label="运行日志行"
+            className="h-full overflow-auto overscroll-contain"
+            onScroll={handleScroll}
+          >
+            {log.loading ? (
+              <p className="px-2.5 py-4 text-xs text-ink-3" role="status">
+                正在读取运行日志…
+              </p>
+            ) : log.error && !log.items.length ? (
+              <div className="p-2">
+                <ErrorNotice
+                  title="读取运行日志失败"
+                  message={log.error}
+                  onRetry={log.retry}
+                  compact
+                />
+              </div>
+            ) : !log.items.length ? (
+              <p className="px-2.5 py-4 text-xs text-ink-3">
+                这次运行还没有事件；运行开始后会自动刷新。
+              </p>
+            ) : !filtered.length ? (
+              <p className="px-2.5 py-4 text-xs text-ink-3">
+                没有匹配的日志；清空搜索或调整筛选后再看。
+              </p>
+            ) : (
+              <div
+                className={cn(
+                  virtualized ? "relative w-full" : "w-full",
+                  !virtualized && !atLatest && "pb-12",
+                )}
+                style={
+                  virtualized
+                    ? { height: virtualizer.getTotalSize() + (atLatest ? 0 : 48) }
+                    : undefined
+                }
+              >
+                {virtualized
+                  ? virtualizer.getVirtualItems().map((virtualRow) => {
+                      const event = ordered[virtualRow.index];
+                      return event
+                        ? renderRow(event, virtualRow.index, virtualRow.start)
+                        : null;
+                    })
+                  : ordered.map((event, index) => renderRow(event, index, null))}
+              </div>
+            )}
+          </div>
+          {!atLatest ? (
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex justify-end p-2.5">
+              <Button
+                size="sm"
+                variant="secondary"
+                className="pointer-events-auto h-8 gap-1.5 shadow-overlay"
+                onClick={jumpToLatest}
+              >
+                {order === "newest" ? (
+                  <ArrowUp size={13} aria-hidden="true" />
+                ) : (
+                  <ArrowDown size={13} aria-hidden="true" />
+                )}
+                {newCount > 0 ? `${newCount} 条新事件 · 跳到最新` : "跳到最新"}
+              </Button>
+            </div>
+          ) : null}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line bg-surface-muted px-2.5 py-1 text-[10.5px] text-ink-3">
@@ -516,8 +895,8 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
         {log.hasMore ? (
           <Button
             size="sm"
-            variant="ghost"
-            className="h-5 px-1.5 text-[10.5px]"
+            variant="secondary"
+            className="h-6 px-2 text-[10.5px]"
             onClick={() => void loadOlder()}
             disabled={log.loadingOlder || log.windowFull}
             title={log.windowFull ? "已到窗口上限" : "加载更早的 500 条"}
@@ -525,21 +904,16 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
             {log.loadingOlder ? "加载中…" : log.windowFull ? "窗口已满" : "加载更早"}
           </Button>
         ) : null}
-        {!follow && newCount > 0 ? (
-          <button
-            type="button"
-            className="ml-auto inline-flex items-center gap-1 text-accent hover:underline"
-            onClick={jumpToLatest}
-          >
-            <ArrowDown size={12} aria-hidden="true" />
-            {newCount} 条新事件 · 回到最新
-          </button>
-        ) : follow ? (
-          <span className="ml-auto inline-flex items-center gap-1">
-            <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
-            跟随最新
-          </span>
-        ) : null}
+        <span className="ml-auto inline-flex items-center gap-1">
+          <span
+            className={cn(
+              "h-1.5 w-1.5 rounded-full",
+              follow ? "bg-success" : "bg-warning",
+            )}
+            aria-hidden="true"
+          />
+          {follow ? "正在跟随" : "已暂停跟随"}
+        </span>
       </div>
 
       <Dialog.Root

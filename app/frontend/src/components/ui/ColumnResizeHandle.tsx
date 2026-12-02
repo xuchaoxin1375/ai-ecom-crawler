@@ -15,6 +15,8 @@ interface ColumnResizeHandleProps {
   width: number;
   minWidth: number;
   maxWidth: number;
+  /** Hide the visible hairline while keeping the resize hit area. */
+  showLine?: boolean;
   onPreview: (width: number) => void;
   onCommit: (width: number) => void;
   onReset: () => void;
@@ -35,6 +37,7 @@ export function ColumnResizeHandle({
   width,
   minWidth,
   maxWidth,
+  showLine = true,
   onPreview,
   onCommit,
   onReset,
@@ -150,6 +153,7 @@ export function ColumnResizeHandle({
           "group-hover/resizer:w-[3px] group-hover/resizer:bg-accent",
           "group-focus-visible/resizer:w-[3px] group-focus-visible/resizer:bg-accent",
           active && "w-[3px] bg-accent",
+          !showLine && "hidden",
         )}
       />
     </button>

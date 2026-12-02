@@ -116,6 +116,8 @@ class RequestRecorderTests(unittest.TestCase):
         try:
             result = fetcher.get("https://example.test/product", item_type="product")
             self.assertEqual(result.status, 200)
+            self.assertEqual(result.meta["engine"], "static")
+            self.assertIsInstance(result.meta["duration_ms"], float)
         finally:
             recorder.close()
         rows = read_lines(self.path)
@@ -151,6 +153,8 @@ class RequestRecorderTests(unittest.TestCase):
                     "https://example.test/product", item_type="product"
                 )
             self.assertEqual(result.status, 200)
+            self.assertEqual(result.meta["engine"], "browser")
+            self.assertIsInstance(result.meta["duration_ms"], float)
         finally:
             recorder.close()
         rows = read_lines(self.path)

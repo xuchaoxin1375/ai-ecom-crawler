@@ -116,8 +116,12 @@ export function eventResult(event: Record<string, unknown>): string {
   const state = event.state;
   const failure = event.failure_class;
   if (name === "item_finished") {
-    const status = state ? String(state) : "—";
-    return failure ? `${status} · ${String(failure)}` : status;
+    const parts: string[] = [state ? String(state) : "—"];
+    if (failure) parts.push(String(failure));
+    if (event.engine) parts.push(String(event.engine));
+    const duration = eventDurationLabel(event.duration_ms);
+    if (duration) parts.push(duration);
+    return parts.join(" · ");
   }
   if (name === "task_finished") {
     const outcome = event.outcome ? String(event.outcome) : "—";
@@ -134,6 +138,57 @@ export function eventResult(event: Record<string, unknown>): string {
   const status = event.status;
   if (status != null) return String(status);
   return "—";
+}
+
+export function eventRequestStatusLabel(event: Record<string, unknown>): string {
+  if (event.event !== "item_finished") return "—";
+  if (event.http_status == null || event.http_status === "") return "未知";
+  const status = Number(event.http_status);
+  if (!Number.isFinite(status)) return "未知";
+  return status === 0 ? "失败" : String(status);
+}
+
+export function eventRequestStatusTone(
+  event: Record<string, unknown>,
+): "ok" | "warn" | "error" | "neutral" {
+  if (event.event !== "item_finished") return "neutral";
+  return eventHttpStatusTone(event.http_status);
+}
+
+export function eventRequestStatusTitle(event: Record<string, unknown>): string {
+  if (event.event !== "item_finished") return "非请求事件";
+  if (event.http_status == null || event.http_status === "") {
+    return "没有匹配的请求记录";
+  }
+  const status = Number(event.http_status);
+  if (!Number.isFinite(status)) return "没有匹配的请求记录";
+  return status === 0 ? "传输失败" : `HTTP ${status}`;
+}
+
+export function eventHttpStatusLabel(value: unknown): string {
+  if (value == null || value === "") return "";
+  const status = Number(value);
+  if (!Number.isFinite(status)) return "";
+  return status === 0 ? "传输失败" : `HTTP ${status}`;
+}
+
+export function eventHttpStatusTone(
+  value: unknown,
+): "ok" | "warn" | "error" | "neutral" {
+  if (value == null || value === "") return "neutral";
+  const status = Number(value);
+  if (!Number.isFinite(status)) return "neutral";
+  if (status === 0 || status >= 500) return "error";
+  if (status >= 400) return "warn";
+  if (status >= 200 && status < 400) return "ok";
+  return "neutral";
+}
+
+export function eventDurationLabel(value: unknown): string {
+  if (value == null || value === "") return "";
+  const duration = Number(value);
+  if (!Number.isFinite(duration)) return "";
+  return `${duration.toFixed(1)} ms`;
 }
 
 export function eventFallback(event: Record<string, unknown>): string {

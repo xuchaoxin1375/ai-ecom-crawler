@@ -94,6 +94,29 @@ class TaskRequestsApiTests(unittest.TestCase):
                 },
             ],
         )
+        write_jsonl(
+            task_dir / "events.ndjson",
+            [
+                {
+                    "ts": "2026-11-29T08:00:01Z",
+                    "event": "item_finished",
+                    "url": "https://shop.test/item/1",
+                    "state": "DONE",
+                },
+                {
+                    "ts": "2026-11-29T08:00:03Z",
+                    "event": "item_finished",
+                    "url": "https://shop.test/item/2",
+                    "state": "FAILED",
+                },
+                {
+                    "ts": "2026-11-29T08:00:04Z",
+                    "event": "item_finished",
+                    "url": "https://shop.test/item/3",
+                    "state": "FAILED",
+                },
+            ],
+        )
         self.client = TestClient(
             create_app(self.db_path, self.out_root, None),
             headers=CLIENT_HEADERS,
@@ -128,6 +151,49 @@ class TaskRequestsApiTests(unittest.TestCase):
         self.assertEqual(payload["items"][2]["retry_after"], 3)
         self.assertTrue(response.headers["ETag"].startswith('"'))
         self.assertEqual(response.headers["Cache-Control"], "private, max-age=15")
+
+    def test_returns_oldest_first_page_in_ascending_order(self) -> None:
+        response = self.client.get(
+            "/api/tasks/task-1/requests",
+            params={"order": "asc", "limit": 2},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["order"], "asc")
+        self.assertEqual([item["seq"] for item in payload["items"]], [0, 1])
+        self.assertEqual(payload["total"], 4)
+
+        second = self.client.get(
+            "/api/tasks/task-1/requests",
+            params={"order": "asc", "limit": 2, "offset": 2},
+        ).json()
+        self.assertEqual([item["seq"] for item in second["items"]], [2, 3])
+
+        newest = self.client.get("/api/tasks/task-1/requests")
+        self.assertNotEqual(response.headers["ETag"], newest.headers["ETag"])
+
+        invalid = self.client.get(
+            "/api/tasks/task-1/requests",
+            params={"order": "sideways"},
+        )
+        self.assertEqual(invalid.status_code, 422)
+
+    def test_event_history_enriches_old_item_finished_events(self) -> None:
+        response = self.client.get("/api/tasks/task-1/events/history")
+
+        self.assertEqual(response.status_code, 200)
+        items = {item["url"]: item for item in response.json()["items"]}
+        first = items["https://shop.test/item/1"]
+        self.assertEqual(first["http_status"], 200)
+        self.assertEqual(first["engine"], "static")
+        self.assertEqual(first["duration_ms"], 120.5)
+        second = items["https://shop.test/item/2"]
+        self.assertEqual(second["http_status"], 500)
+        self.assertEqual(second["engine"], "stealth")
+        third = items["https://shop.test/item/3"]
+        self.assertEqual(third["http_status"], 0)
+        self.assertEqual(third["engine"], "static")
 
     def test_filters_pagination_and_search(self) -> None:
         errors = self.client.get(

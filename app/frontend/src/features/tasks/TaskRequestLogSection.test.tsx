@@ -74,10 +74,12 @@ function lastFilters(calls: string[]): TaskRequestFilter[] {
 
 beforeEach(() => {
   localStorage.removeItem("ecom.task-requests.refresh-seconds.v1");
+  localStorage.removeItem("ecom.task.requests.order.v1");
 });
 
 afterEach(() => {
   localStorage.removeItem("ecom.task-requests.refresh-seconds.v1");
+  localStorage.removeItem("ecom.task.requests.order.v1");
   vi.unstubAllGlobals();
 });
 
@@ -105,6 +107,42 @@ describe("TaskRequestLogSection", () => {
 
     expect(await screen.findByText("第 2 / 3 页")).toBeVisible();
     expect(calls.some((url) => url.includes("offset=50"))).toBe(true);
+  });
+
+  it("switches order and jumps back to the latest page", async () => {
+    const calls = stubFetch((url) => {
+      const params = new URL(url, "http://localhost").searchParams;
+      return Response.json(
+        page({
+          offset: Number(params.get("offset") ?? 0),
+          order: params.get("order") === "asc" ? "asc" : "desc",
+        }),
+      );
+    });
+
+    renderPage("*", "/", <TaskRequestLogSection taskId="web-1" taskState="FINISHED" />);
+    await screen.findByRole("table", { name: "请求日志" });
+    await screen.findByRole("button", { name: "错误(3)" });
+    expect(screen.getByText("第 1 / 3 页")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "跳到最新" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /下一页/ }));
+    await screen.findByText("第 2 / 3 页");
+    fireEvent.click(screen.getByRole("button", { name: "跳到最新" }));
+    await screen.findByText("第 1 / 3 页");
+
+    const order = screen.getByLabelText("请求日志排序");
+    expect(order).toHaveValue("desc");
+    fireEvent.change(order, { target: { value: "asc" } });
+
+    await waitFor(() => expect(lastParams(calls).get("order")).toBe("asc"));
+    expect(localStorage.getItem("ecom.task.requests.order.v1")).toBe("asc");
+    await screen.findByText("第 1 / 3 页");
+    expect(screen.getByRole("button", { name: "跳到最新" })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "跳到最新" }));
+    await screen.findByText("第 3 / 3 页");
+    expect(screen.queryByRole("button", { name: "跳到最新" })).not.toBeInTheDocument();
   });
 
   it("adds quick conditions as chips and keeps keyword search", async () => {

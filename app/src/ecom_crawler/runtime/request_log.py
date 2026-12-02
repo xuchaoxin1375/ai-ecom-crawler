@@ -1,9 +1,10 @@
 """Read-only pagination for the per-run request log.
 
 ``requests.ndjson`` is append-only request telemetry written by the runtime.
-This module turns it into the newest-first page the request-log tab shows.  It
-never mutates the file or task state and keeps memory bounded by the requested
-page, not by the file size.
+This module turns it into the page the request-log tab shows.  Pages are newest
+first by default and can be read oldest first with ``order="asc"``.  It never
+mutates the file or task state and keeps memory bounded by the requested page,
+not by the file size.
 
 The reader is deliberately independent from :mod:`analysis`: analysis buckets
 the same file for charts, while this module preserves individual attempts and
@@ -15,10 +16,12 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from bisect import bisect_right
 from collections import deque
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +30,7 @@ MAX_FILTERS = 12
 MAX_FILTER_BYTES = 4000
 LEVELS = frozenset({"all", "errors", "retry", "429"})
 FILTER_MATCHES = frozenset({"all", "any"})
+ORDERS = frozenset({"desc", "asc"})
 TRUNCATION_REASONS = frozenset({"records", "bytes"})
 
 STRING_OPERATORS = frozenset(
@@ -188,6 +192,90 @@ def _normalize(payload: dict[str, Any], seq: int) -> dict[str, Any] | None:
     }
 
 
+def _request_records_by_url(path: Path) -> dict[str, list[dict[str, Any]]]:
+    """Index request attempts by URL for read-time event enrichment.
+
+    The returned records stay read-only; callers must not mutate them.
+    """
+
+    stats: dict[str, Any] = {
+        "skipped_lines": 0,
+        "truncated": False,
+        "truncated_reason": None,
+        "valid_records": 0,
+        "quick_counts": {"errors": 0, "retry": 0, "rate_limited": 0},
+    }
+    by_url: dict[str, list[dict[str, Any]]] = {}
+    for record in _iter_records(path, stats):
+        by_url.setdefault(record["url"], []).append(record)
+    for records in by_url.values():
+        records.sort(key=lambda record: record["ts"])
+    return by_url
+
+
+@lru_cache(maxsize=8)
+def _cached_request_records_by_url(
+    path: str, mtime_ns: int, size: int
+) -> dict[str, list[dict[str, Any]]]:
+    return _request_records_by_url(Path(path))
+
+
+def request_records_by_url(path: str | Path) -> dict[str, list[dict[str, Any]]]:
+    """Return cached request attempts keyed by URL, or an empty index."""
+
+    path = Path(path)
+    try:
+        stat = path.stat()
+    except OSError:
+        return {}
+    return _cached_request_records_by_url(str(path), stat.st_mtime_ns, stat.st_size)
+
+
+def enrich_event_items(
+    path: str | Path, items: Sequence[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Attach final request fields to old ``item_finished`` events.
+
+    New events already carry ``http_status``; old events are matched by URL and
+    event time against ``requests.ndjson``.  Files are never rewritten.
+    """
+
+    if not any(
+        item.get("event") == "item_finished" and "http_status" not in item
+        for item in items
+    ):
+        return list(items)
+    records_by_url = request_records_by_url(path)
+    if not records_by_url:
+        return list(items)
+    enriched: list[dict[str, Any]] = []
+    for item in items:
+        if item.get("event") != "item_finished" or "http_status" in item:
+            enriched.append(item)
+            continue
+        url = str(item.get("url") or "")
+        event_ts = str(item.get("ts") or "")
+        records = records_by_url.get(url)
+        if not records or not event_ts:
+            enriched.append(item)
+            continue
+        timestamps = [record["ts"] for record in records]
+        index = bisect_right(timestamps, event_ts) - 1
+        if index < 0:
+            enriched.append(item)
+            continue
+        record = records[index]
+        enriched.append(
+            {
+                **item,
+                "http_status": record["status"],
+                "engine": record["engine"],
+                "duration_ms": record["duration_ms"],
+            }
+        )
+    return enriched
+
+
 def _iter_records(path: Path, stats: dict[str, Any]) -> Iterator[dict[str, Any]]:
     try:
         handle = path.open("r", encoding="utf-8", errors="replace")
@@ -308,13 +396,15 @@ def read_request_page(
     query: str | None = None,
     filters: Sequence[RequestFilter] = (),
     match: str = "all",
+    order: str = "desc",
 ) -> dict[str, Any]:
-    """Return one newest-first page of request records.
+    """Return one page of request records in the requested order.
 
     Filtering happens before pagination, so ``total`` is the number of matching
-    records.  The first page keeps only the last ``limit`` matches while
-    counting; deeper pages read the file a second time and collect just the
-    requested range.  Both paths keep memory bounded by the page depth.
+    records.  ``desc`` keeps the last ``limit`` matches for the first page and
+    reads the file a second time for deeper pages.  ``asc`` collects the target
+    range during the single counting pass.  Both paths keep memory bounded by
+    the requested page, not by the file size.
     """
 
     if limit < 1 or limit > MAX_LIMIT:
@@ -325,6 +415,8 @@ def read_request_page(
         raise ValueError(f"unknown request level: {level}")
     if match not in FILTER_MATCHES:
         raise ValueError(f"unknown filter match: {match}")
+    if order not in ORDERS:
+        raise ValueError(f"unknown request order: {order}")
 
     path = Path(path)
     needle = (query or "").strip().lower()
@@ -337,13 +429,20 @@ def read_request_page(
     }
     exists = path.is_file()
     total = 0
-    tail: deque[dict[str, Any]] | None = deque(maxlen=limit) if offset == 0 else None
+    tail: deque[dict[str, Any]] | None = (
+        deque(maxlen=limit) if order == "desc" and offset == 0 else None
+    )
+    head: list[dict[str, Any]] = []
+    head_end = offset + limit
     for record in _iter_records(path, stats):
         if not _matches(record, level, needle, filters, match):
             continue
+        index = total
         total += 1
         if tail is not None:
             tail.append(record)
+        elif order == "asc" and offset <= index < head_end:
+            head.append(record)
 
     if not exists:
         reason: str | None = "legacy"
@@ -354,7 +453,9 @@ def read_request_page(
     available = stats["valid_records"] > 0
 
     items: list[dict[str, Any]]
-    if offset == 0:
+    if order == "asc":
+        items = head
+    elif offset == 0:
         items = list(reversed(tail)) if tail is not None else []
     else:
         end = total - offset
@@ -392,6 +493,7 @@ def read_request_page(
         "total": total,
         "offset": offset,
         "limit": limit,
+        "order": order,
         "items": items,
     }
 
@@ -405,6 +507,7 @@ def request_log_fingerprint(
     query: str | None,
     filters: str | None = None,
     match: str = "all",
+    order: str = "desc",
     state: str,
     updated_at: str | None,
 ) -> str:
@@ -427,6 +530,7 @@ def request_log_fingerprint(
         "query": query or "",
         "filters": filters or "",
         "match": match,
+        "order": order,
         "state": state,
         "updated_at": updated_at,
     }

@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   eventLevel,
   eventLevelMatches,
+  eventRequestStatusLabel,
+  eventRequestStatusTitle,
+  eventRequestStatusTone,
   eventResult,
+  eventHttpStatusLabel,
+  eventHttpStatusTone,
+  eventDurationLabel,
   eventTarget,
   eventTime,
   eventTypeOptions,
@@ -76,6 +82,55 @@ describe("task log model", () => {
         failure_class: "permanent",
       }),
     ).toBe("FAILED · permanent");
+    expect(
+      eventResult({
+        event: "item_finished",
+        state: "DONE",
+        http_status: 200,
+        engine: "stealth",
+        duration_ms: 123.44,
+      }),
+    ).toBe("DONE · stealth · 123.4 ms");
+    expect(
+      eventResult({
+        event: "item_finished",
+        state: "FAILED",
+        failure_class: "transient",
+        http_status: 0,
+        engine: "browser",
+      }),
+    ).toBe("FAILED · transient · browser");
+    expect(eventRequestStatusLabel({ event: "item_finished", http_status: 200 })).toBe(
+      "200",
+    );
+    expect(eventRequestStatusLabel({ event: "item_finished", http_status: 429 })).toBe(
+      "429",
+    );
+    expect(eventRequestStatusLabel({ event: "item_finished", http_status: 0 })).toBe(
+      "失败",
+    );
+    expect(eventRequestStatusLabel({ event: "item_finished" })).toBe("未知");
+    expect(eventRequestStatusLabel({ event: "task_started" })).toBe("—");
+    expect(eventRequestStatusTone({ event: "item_finished", http_status: 429 })).toBe(
+      "warn",
+    );
+    expect(eventRequestStatusTone({ event: "item_finished" })).toBe("neutral");
+    expect(eventRequestStatusTitle({ event: "item_finished" })).toBe(
+      "没有匹配的请求记录",
+    );
+    expect(eventRequestStatusTitle({ event: "item_finished", http_status: 0 })).toBe(
+      "传输失败",
+    );
+    expect(eventHttpStatusLabel(0)).toBe("传输失败");
+    expect(eventHttpStatusLabel(429)).toBe("HTTP 429");
+    expect(eventHttpStatusLabel(null)).toBe("");
+    expect(eventHttpStatusTone(200)).toBe("ok");
+    expect(eventHttpStatusTone(403)).toBe("warn");
+    expect(eventHttpStatusTone(0)).toBe("error");
+    expect(eventHttpStatusTone(503)).toBe("error");
+    expect(eventHttpStatusTone(null)).toBe("neutral");
+    expect(eventDurationLabel(80)).toBe("80.0 ms");
+    expect(eventDurationLabel("oops")).toBe("");
     expect(
       eventTypeOptions([
         { seq: 1, event: "task_started" },

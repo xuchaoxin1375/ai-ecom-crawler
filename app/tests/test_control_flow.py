@@ -193,6 +193,15 @@ class StaticFetcher:
         return FetchResult(status=200, url=url, body=PRODUCT_HTML.encode("utf-8"))
 
 
+class MetaStaticFetcher(StaticFetcher):
+    """Static fixture that exposes the fetch metadata used by event fields."""
+
+    def get(self, url: str, *, item_type: str | None = None) -> FetchResult:
+        result = super().get(url, item_type=item_type)
+        result.meta.update({"engine": "static", "duration_ms": 12.5})
+        return result
+
+
 class Gate:
     def __init__(self) -> None:
         self.started = threading.Event()
@@ -493,6 +502,35 @@ class ControlFlowTests(unittest.TestCase):
         self.assertEqual(len(times), 2)
         self.assertGreaterEqual(abs(times[1] - times[0]), 0.15)
         self.assertGreaterEqual(limiter.waits, 1)
+
+    def test_item_finished_includes_fetch_status_engine_and_duration(self) -> None:
+        task = self._submit("event-fetch-fields")
+        store = TaskStore(self.db_path)
+        worker = Worker(
+            store,
+            out_root=self.out_root,
+            max_tasks=1,
+            per_domain_rps=50,
+            fetcher_factory=lambda context: MetaStaticFetcher(),
+        )
+        worker.run_once()
+        events_path = self.out_root / task.task_id / "events.ndjson"
+        events = [
+            json.loads(line)
+            for line in events_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        product_events = [
+            event
+            for event in events
+            if event.get("event") == "item_finished"
+            and str(event.get("url", "")).endswith("/p1.html")
+        ]
+        self.assertEqual(len(product_events), 1)
+        event = product_events[0]
+        self.assertEqual(event["http_status"], 200)
+        self.assertEqual(event["engine"], "static")
+        self.assertEqual(event["duration_ms"], 12.5)
 
     def test_cancel_rejects_late_result(self) -> None:
         task = self._submit("cancel-flow")

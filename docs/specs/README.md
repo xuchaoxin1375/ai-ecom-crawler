@@ -47,6 +47,7 @@ updated: 2026-12-02
 
 | 规格 | 标题 | 状态 | 验收日期 | 设计文档 | 证据 |
 | --- | --- | --- | --- | --- | --- |
+| [SPEC-88](SPEC-88.md) | 运行日志请求结果与阅读交互 | verified | 2026-12-02 | [88](../88-运行日志请求结果与阅读交互设计.md) | `workbench/log-reading-20261202/` |
 | [SPEC-87](SPEC-87.md) | Agent 时间线写入代码视图与滚动修复 | verified | 2026-12-02 | [87](../87-Agent时间线写入代码视图设计.md) | `workbench/timeline-diff-20261202/` |
 | [SPEC-85](SPEC-85.md) | Agent 时间线新版转正 | verified | 2026-12-02 | [85](../85-Agent时间线新版转正设计.md) | `workbench/timeline-promote-20261202/` |
 | [SPEC-84](SPEC-84.md) | Agent 时间线 Diff 与 Thinking 展示 | verified | 2026-12-02 | [84](../84-Agent时间线Diff与Thinking展示设计.md) | `workbench/timeline-diff-20261202/` |

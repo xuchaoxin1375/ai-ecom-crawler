@@ -1257,6 +1257,12 @@ it("shows live product data and runtime log lines", async () => {
     0,
   );
   expect(within(logPanel).getByText(/已加载/)).toHaveTextContent("1");
+  const followSwitch = within(logPanel).getByRole("switch", { name: "自动跟随" });
+  expect(followSwitch).toBeChecked();
+  const orderSelect = within(logPanel).getByLabelText("日志排序");
+  expect(orderSelect).toHaveValue("newest");
+  fireEvent.change(orderSelect, { target: { value: "oldest" } });
+  expect(window.localStorage.getItem("ecom.workbench.log-order.v1")).toBe("oldest");
   expect(within(logPanel).getByText(/^\d{2}:\d{2}:\d{2}$/)).toBeInTheDocument();
   const dateToggle = within(logPanel).getByRole("checkbox", {
     name: "显示日期",
@@ -1268,8 +1274,8 @@ it("shows live product data and runtime log lines", async () => {
   ).toBeInTheDocument();
 
   const eventRow = within(logPanel)
-    .getAllByRole("button")
-    .find((button) => button.textContent?.includes("task_started"));
+    .getAllByRole("row")
+    .find((row) => row.textContent?.includes("task_started"));
   expect(eventRow).toBeTruthy();
   fireEvent.click(eventRow!);
   const eventDialog = await screen.findByRole("dialog", { name: "事件详情" });

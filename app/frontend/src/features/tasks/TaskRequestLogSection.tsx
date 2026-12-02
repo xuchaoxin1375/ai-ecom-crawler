@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Plus, RefreshCw, X } from "lucide-react";
+import { ArrowDown, ChevronLeft, ChevronRight, Plus, RefreshCw, X } from "lucide-react";
 import {
   getTaskRequests,
   type TaskRequestFilter,
@@ -23,7 +23,9 @@ import { SearchInput } from "../../components/ui/SearchInput";
 const PAGE_SIZE = 50;
 const REFRESH_OPTIONS = [0, 5, 10, 30, 60] as const;
 const REFRESH_STORAGE_KEY = "ecom.task-requests.refresh-seconds.v1";
+const ORDER_STORAGE_KEY = "ecom.task.requests.order.v1";
 type RefreshSeconds = (typeof REFRESH_OPTIONS)[number];
+type RequestOrder = "desc" | "asc";
 
 function readRefreshSeconds(): RefreshSeconds {
   try {
@@ -35,6 +37,14 @@ function readRefreshSeconds(): RefreshSeconds {
       : 5;
   } catch {
     return 5;
+  }
+}
+
+function readRequestOrder(): RequestOrder {
+  try {
+    return localStorage.getItem(ORDER_STORAGE_KEY) === "asc" ? "asc" : "desc";
+  } catch {
+    return "desc";
   }
 }
 
@@ -225,6 +235,9 @@ export function TaskRequestLogSection({
   const [searchDraft, setSearchDraft] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
+  const [order, setOrder] = useState<RequestOrder>(readRequestOrder);
+  const sectionRef = useRef<HTMLElement>(null);
+  const [sectionVisible, setSectionVisible] = useState(false);
   const [refreshSeconds, setRefreshSeconds] =
     useState<RefreshSeconds>(readRefreshSeconds);
   const [builderOpen, setBuilderOpen] = useState(false);
@@ -233,6 +246,20 @@ export function TaskRequestLogSection({
   const [draftValue, setDraftValue] = useState("");
   const [draftError, setDraftError] = useState("");
   const filterId = useRef(0);
+
+  useEffect(() => {
+    const element = sectionRef.current;
+    if (!element || typeof IntersectionObserver === "undefined") {
+      setSectionVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => setSectionVisible(Boolean(entries[0]?.isIntersecting)),
+      { rootMargin: "0px 0px -80px 0px" },
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
 
   const polling = ["RUNNING", "PAUSING", "CANCELLING"].includes(taskState);
   const filterPayload: TaskRequestFilter[] = filters.map(
@@ -251,6 +278,7 @@ export function TaskRequestLogSection({
       match,
       query,
       page,
+      order,
       polling ? "live" : "final",
     ],
     queryFn: ({ signal }) =>
@@ -262,6 +290,7 @@ export function TaskRequestLogSection({
           filters: filterPayload,
           match,
           q: query || undefined,
+          order,
         },
         signal,
       ),
@@ -279,6 +308,9 @@ export function TaskRequestLogSection({
   const { refreshing, runRefresh } = useManualRefresh();
   const showUpdating = useDelayedFlag(requestsQuery.isFetching);
   const currentPage = Math.min(page, pageCount - 1);
+  const latestPage = order === "desc" ? 0 : Math.max(0, pageCount - 1);
+  const showJumpToLatest =
+    Boolean(data?.available) && currentPage !== latestPage && sectionVisible;
   const hasFilters = filters.length > 0;
   const hasQuery = Boolean(query);
   const draftConfig = FIELD_CONFIG[draftField];
@@ -292,6 +324,31 @@ export function TaskRequestLogSection({
   function changeFilters(update: (current: ActiveFilter[]) => ActiveFilter[]) {
     setFilters(update);
     setPage(0);
+  }
+
+  function changeOrder(next: RequestOrder) {
+    setOrder(next);
+    try {
+      localStorage.setItem(ORDER_STORAGE_KEY, next);
+    } catch {
+      // The session state still changes when storage is unavailable.
+    }
+    setPage(0);
+  }
+
+  function jumpToLatestPage() {
+    setPage(latestPage);
+    const element = sectionRef.current;
+    if (!element) return;
+    const reduceMotion =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (typeof element.scrollIntoView === "function") {
+      element.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "start",
+      });
+    }
   }
 
   function applySearch() {
@@ -483,7 +540,7 @@ export function TaskRequestLogSection({
     : "正在读取请求日志…";
 
   return (
-    <section className="rounded-panel border border-line bg-surface">
+    <section ref={sectionRef} className="rounded-panel border border-line bg-surface">
       <div className="flex flex-col gap-3 border-b border-line px-4 py-4 sm:px-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -493,6 +550,18 @@ export function TaskRequestLogSection({
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            <span className="flex items-center gap-1 text-[11px] text-ink-3">
+              <span className="hidden sm:inline">排序</span>
+              <Select
+                className="h-8 w-[104px] px-2 text-[11px]"
+                value={order}
+                onChange={(event) => changeOrder(event.target.value as RequestOrder)}
+                aria-label="请求日志排序"
+              >
+                <option value="desc">最新在上</option>
+                <option value="asc">最旧在上</option>
+              </Select>
+            </span>
             <label className="flex items-center gap-1 text-[11px] text-ink-3">
               <span className="hidden sm:inline">自动刷新</span>
               <Select
@@ -878,6 +947,19 @@ export function TaskRequestLogSection({
           </div>
         </>
       )}
+      {showJumpToLatest ? (
+        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-40 flex justify-end px-4">
+          <Button
+            size="sm"
+            variant="secondary"
+            className="pointer-events-auto h-9 gap-1.5 shadow-overlay"
+            onClick={jumpToLatestPage}
+          >
+            <ArrowDown size={13} aria-hidden="true" />
+            跳到最新
+          </Button>
+        </div>
+      ) : null}
     </section>
   );
 }

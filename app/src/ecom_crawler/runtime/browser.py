@@ -246,6 +246,7 @@ class BrowserFetcher:
     ) -> FetchResult:
         options = self._options_for(item_type)
         last_error = ""
+        last_duration_ms = 0.0
         for attempt in range(1, self.max_attempts + 1):
             if self.limiter is not None:
                 self.limiter.wait(url)
@@ -262,8 +263,12 @@ class BrowserFetcher:
                         advance=advance,
                         item_selector=item_selector,
                     )
+                last_duration_ms = round((time.monotonic() - started) * 1000, 1)
+                result.meta.setdefault("engine", "browser")
+                result.meta["duration_ms"] = last_duration_ms
             except Exception as exc:  # noqa: BLE001 - transport / browser boundary
                 last_error = f"{type(exc).__name__}: {exc}"
+                last_duration_ms = round((time.monotonic() - started) * 1000, 1)
                 self._record_request(
                     started_at,
                     url,
@@ -288,7 +293,12 @@ class BrowserFetcher:
                 error=result.error or "",
             )
             return result
-        return FetchResult(status=0, url=url, error=last_error)
+        return FetchResult(
+            status=0,
+            url=url,
+            error=last_error,
+            meta={"engine": "browser", "duration_ms": last_duration_ms},
+        )
 
     def _record_request(
         self,

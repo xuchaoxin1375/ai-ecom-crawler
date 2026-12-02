@@ -194,6 +194,7 @@ class ScraplingFetcher:
 
     def get(self, url: str, *, item_type: str | None = None) -> FetchResult:
         last_error = ""
+        last_duration_ms = 0.0
         for attempt in range(1, self.max_attempts + 1):
             if self.limiter is not None:
                 self.limiter.wait(url)
@@ -213,6 +214,7 @@ class ScraplingFetcher:
                 )
             except Exception as exc:  # noqa: BLE001 - transport / TLS / timeout
                 last_error = f"{type(exc).__name__}: {exc}"
+                last_duration_ms = round((time.monotonic() - started) * 1000, 1)
                 self._record_request(
                     started_at,
                     url,
@@ -225,9 +227,15 @@ class ScraplingFetcher:
                 if attempt < self.max_attempts:
                     self._sleep_backoff(attempt)
                     continue
-                return FetchResult(status=0, url=url, error=last_error)
+                return FetchResult(
+                    status=0,
+                    url=url,
+                    error=last_error,
+                    meta={"engine": "static", "duration_ms": last_duration_ms},
+                )
 
             status = int(getattr(response, "status", 0) or 0)
+            last_duration_ms = round((time.monotonic() - started) * 1000, 1)
             body = getattr(response, "body", b"") or b""
             if isinstance(body, str):
                 body = body.encode("utf-8")
@@ -283,9 +291,18 @@ class ScraplingFetcher:
                 status=status,
                 url=final_url,
                 body=bytes(body),
-                meta={"content_type": content_type},
+                meta={
+                    "content_type": content_type,
+                    "engine": "static",
+                    "duration_ms": last_duration_ms,
+                },
             )
-        return FetchResult(status=0, url=url, error=last_error)
+        return FetchResult(
+            status=0,
+            url=url,
+            error=last_error,
+            meta={"engine": "static", "duration_ms": last_duration_ms},
+        )
 
     def _record_request(
         self,

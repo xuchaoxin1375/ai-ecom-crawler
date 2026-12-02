@@ -1561,6 +1561,7 @@ export interface TaskRequestPage {
   total: number;
   offset: number;
   limit: number;
+  order?: "asc" | "desc";
   items: TaskRequestRecord[];
 }
 
@@ -2803,6 +2804,7 @@ export function getTaskRequests(
     q?: string;
     filters?: TaskRequestFilter[];
     match?: "all" | "any";
+    order?: "asc" | "desc";
   } = {},
   signal?: AbortSignal,
 ): Promise<TaskRequestPage> {
@@ -2816,6 +2818,7 @@ export function getTaskRequests(
       q: params.q?.trim() || undefined,
       filter: filters,
       match: filters ? (params.match ?? "all") : undefined,
+      order: params.order && params.order !== "desc" ? params.order : undefined,
     })}`,
     signal,
   );

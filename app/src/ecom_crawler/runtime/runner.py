@@ -195,6 +195,7 @@ class TaskRunner:
         self._stop_evidence: dict[str, Any] = {}
         self._language_checked_types: set[str] = set()
         self._language_check: dict[str, Any] | None = None
+        self._fetch_info: dict[str, dict[str, Any]] = {}
         target = task.input.get("target_entry")
         self._target_product = target if target_entry_mode(rule, target) == "product" else None
         if self._target_product:
@@ -473,6 +474,24 @@ class TaskRunner:
                 self._finish_item(item, state, result, accept=not reject)
             futures.pop(future, None)
 
+    def _remember_fetch(self, item: WorkItem, result: Any) -> None:
+        """Keep the final attempt summary for the item_finished event."""
+
+        info: dict[str, Any] = {}
+        status = getattr(result, "status", None)
+        if status is not None:
+            info["http_status"] = int(status or 0)
+        meta = getattr(result, "meta", None) or {}
+        if isinstance(meta, dict):
+            engine = str(meta.get("engine") or "").strip()
+            if engine:
+                info["engine"] = engine
+            duration = meta.get("duration_ms")
+            if isinstance(duration, (int, float)):
+                info["duration_ms"] = round(float(duration), 1)
+        if info:
+            self._fetch_info[item.item_id] = info
+
     def _process_item(self, item: WorkItem) -> tuple[str, dict[str, Any]]:
         prefetch = item.result.get("shopify_prefetch")
         if not isinstance(prefetch, dict):
@@ -512,6 +531,7 @@ class TaskRunner:
             )
         except ArchiveMissError as exc:
             raise StopTask("ARCHIVE_MISS", str(exc)) from exc
+        self._remember_fetch(item, result)
         if prefetch is not None and item.item_type == "product":
             if result.meta.get("challenge_suspected"):
                 return self._finish_shopify_prefetch(
@@ -1862,13 +1882,16 @@ class TaskRunner:
                 "result": result,
             },
         )
-        self._event(
-            "item_finished",
-            item_type=item.item_type,
-            url=item.url,
-            state=state,
-            failure_class=failure_class,
-        )
+        fetch_info = self._fetch_info.pop(item.item_id, None)
+        event_payload: dict[str, Any] = {
+            "item_type": item.item_type,
+            "url": item.url,
+            "state": state,
+            "failure_class": failure_class,
+        }
+        if fetch_info:
+            event_payload.update(fetch_info)
+        self._event("item_finished", **event_payload)
 
     def _stop_result(self, exc: StopTask) -> dict[str, Any]:
         result: dict[str, Any] = {
