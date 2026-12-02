@@ -228,6 +228,44 @@
   --code-atom: #cf222e;
   --code-comment: #6e7781;
   --code-punctuation: #57606a;
+  --code-surface: var(--color-surface);
+  --code-surface-muted: var(--color-surface-muted);
+  --code-ink: var(--color-ink);
+  --code-ink-2: var(--color-ink-2);
+  --code-ink-3: var(--color-ink-3);
+  --code-line: var(--color-line);
+  --code-line-strong: var(--color-line-strong);
+  --code-selection: var(--color-accent-soft);
+  --code-warning: var(--color-warning);
+  --code-warning-soft: var(--color-warning-soft);
+  --code-fold-surface: var(--color-surface-muted);
+  --code-fold-border: var(--color-line);
+  --code-fold-ink: var(--color-ink-3);
+}
+
+.code-viewer-surface {
+  background-color: var(--code-surface);
+}
+
+.code-viewer-plain {
+  background-color: var(--code-surface);
+  color: var(--code-ink-2);
+}
+
+.code-viewer-gutter {
+  border-color: var(--code-line);
+  background-color: var(--code-surface-muted);
+  color: var(--code-ink-3);
+}
+
+/*
+ * CodeMirror keeps the widest line as the content flex-basis so the horizontal
+ * scrollbar does not jump while scrolling vertically. Folding that line leaves
+ * the scrollbar over empty space, so folded editors size from visible lines.
+ */
+.code-viewer .cm-editor[data-folded="true"] .cm-content {
+  flex-basis: auto !important;
+  width: max-content;
 }
 
 @keyframes composer-denied {
@@ -406,10 +444,27 @@
 }
 
 .code-viewer[data-code-theme="contrast"] {
-  --code-key: #0b5d2e;
-  --code-string: #003a8c;
-  --code-number: #003d9b;
-  --code-atom: #a4001c;
-  --code-comment: #3f4954;
-  --code-punctuation: #24292f;
+  --code-key: #7ee787;
+  --code-string: #a5d6ff;
+  --code-number: #79c0ff;
+  --code-atom: #ff7b72;
+  --code-comment: #8b949e;
+  --code-punctuation: #c9d1d9;
+  --code-surface: #0d1117;
+  --code-surface-muted: #161b22;
+  --code-ink: #f0f6fc;
+  --code-ink-2: #e6edf3;
+  --code-ink-3: #8b949e;
+  --code-line: #30363d;
+  --code-line-strong: #484f58;
+  --code-selection: #264f78;
+  --code-warning: #d29922;
+  --code-warning-soft: #4a3600;
+  --code-fold-surface: #21262d;
+  --code-fold-border: #30363d;
+  --code-fold-ink: #c9d1d9;
+}
+
+.code-viewer[data-code-theme="contrast"] .code-viewer-surface {
+  color-scheme: dark;
 }

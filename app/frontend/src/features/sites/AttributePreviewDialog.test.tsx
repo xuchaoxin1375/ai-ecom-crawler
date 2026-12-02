@@ -31,7 +31,7 @@ describe("AttributePreviewDialog", () => {
     const code = within(dialog).getByRole("region", { name: "属性 JSON 代码" });
     expect(code).toHaveTextContent('"name": "Taille"');
     expect(code).toHaveTextContent('"values": [');
-    expect(within(dialog).getByText("JSON · 只读")).toBeInTheDocument();
+    expect(within(dialog).getByText("JSON · 只读 · 美化视图")).toBeInTheDocument();
     expect(within(dialog).getByRole("link", { name: /打开来源页/ })).toHaveAttribute(
       "href",
       "https://example.test/robe",

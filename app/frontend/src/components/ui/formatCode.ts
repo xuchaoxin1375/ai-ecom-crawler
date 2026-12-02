@@ -147,9 +147,10 @@ function formatHtml(code: string): string {
 }
 
 /**
- * Returns the formatted view for languages with a safe formatter. JSON is
- * re-serialized; HTML is rebuilt as a readable fragment. YAML is left to the
- * generator because reformatting can reorder keys or drop comments.
+ * Returns the formatted view for languages with a synchronous formatter. JSON
+ * is re-serialized; HTML is rebuilt as a readable fragment. YAML uses the
+ * separately loaded `formatYaml` document round-trip so this module does not
+ * pay for the YAML serializer.
  */
 export function formatCode(
   code: string,

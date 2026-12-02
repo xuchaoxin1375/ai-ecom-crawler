@@ -4,6 +4,7 @@ import {
   HighlightStyle,
   foldGutter,
   foldKeymap,
+  foldedRanges,
   syntaxHighlighting,
 } from "@codemirror/language";
 import { defaultKeymap } from "@codemirror/commands";
@@ -80,8 +81,8 @@ const highlightStyle = HighlightStyle.define([
 
 const editorTheme = EditorView.theme({
   "&": {
-    backgroundColor: "var(--color-surface)",
-    color: "var(--color-ink-2)",
+    backgroundColor: "var(--code-surface)",
+    color: "var(--code-ink-2)",
     fontSize: "12px",
   },
   "&.cm-focused": {
@@ -101,55 +102,73 @@ const editorTheme = EditorView.theme({
     padding: "0 12px",
   },
   ".cm-gutters": {
-    backgroundColor: "var(--color-surface-muted)",
-    color: "var(--color-ink-3)",
-    borderRight: "1px solid var(--color-line)",
+    backgroundColor: "var(--code-surface-muted)",
+    color: "var(--code-ink-3)",
+    borderRight: "1px solid var(--code-line)",
   },
   ".cm-lineNumbers .cm-gutterElement": {
     minWidth: "3ch",
     padding: "0 8px 0 12px",
   },
   ".cm-foldGutter .cm-gutterElement": {
-    color: "var(--color-ink-3)",
+    color: "var(--code-ink-3)",
     padding: "0 4px",
+  },
+  ".cm-foldPlaceholder": {
+    backgroundColor: "var(--code-fold-surface)",
+    border: "1px solid var(--code-fold-border)",
+    borderRadius: "var(--radius-control)",
+    color: "var(--code-fold-ink)",
+    margin: "0 2px",
+    padding: "0 2px",
   },
   ".cm-activeLine, .cm-activeLineGutter": {
     backgroundColor: "transparent",
   },
   ".cm-selectionBackground, ::selection": {
-    backgroundColor: "var(--color-accent-soft)",
+    backgroundColor: "var(--code-selection)",
   },
   ".cm-searchMatch": {
-    backgroundColor: "var(--color-warning-soft)",
-    outline: "1px solid var(--color-warning)",
+    backgroundColor: "var(--code-warning-soft)",
+    outline: "1px solid var(--code-warning)",
   },
   ".cm-searchMatch.cm-searchMatch-selected": {
-    backgroundColor: "var(--color-warning)",
-    color: "var(--color-surface)",
+    backgroundColor: "var(--code-warning)",
+    color: "var(--code-surface)",
   },
   ".cm-panels": {
-    backgroundColor: "var(--color-surface-muted)",
-    color: "var(--color-ink)",
+    backgroundColor: "var(--code-surface-muted)",
+    color: "var(--code-ink)",
   },
   ".cm-panels.cm-panels-top": {
-    borderBottom: "1px solid var(--color-line)",
+    borderBottom: "1px solid var(--code-line)",
   },
   ".cm-panel.cm-search": {
     padding: "4px 6px 6px",
+    fontSize: "12px",
+  },
+  ".cm-panel.cm-search label": {
+    fontSize: "12px",
   },
   ".cm-textfield": {
-    backgroundColor: "var(--color-surface)",
-    border: "1px solid var(--color-line-strong)",
+    backgroundColor: "var(--code-surface)",
+    border: "1px solid var(--code-line-strong)",
     borderRadius: "var(--radius-control)",
-    color: "var(--color-ink)",
+    color: "var(--code-ink)",
+    fontSize: "12px",
     padding: "2px 6px",
   },
   ".cm-button": {
-    backgroundColor: "var(--color-surface)",
-    border: "1px solid var(--color-line-strong)",
+    backgroundColor: "var(--code-surface)",
+    backgroundImage: "none",
+    border: "1px solid var(--code-line-strong)",
     borderRadius: "var(--radius-control)",
-    color: "var(--color-ink-2)",
+    color: "var(--code-ink-2)",
+    fontSize: "12px",
     padding: "1px 6px",
+  },
+  ".cm-button:active": {
+    backgroundImage: "none",
   },
 });
 
@@ -173,6 +192,11 @@ const phrases = EditorState.phrases.of({
 function languageExtension(language: CodeMirrorLanguage) {
   if (language === "text" || language === "html") return [];
   return language === "json" ? json() : yaml();
+}
+
+function syncFoldAttribute(view: EditorView) {
+  const next = foldedRanges(view.state).size > 0 ? "true" : "false";
+  if (view.dom.dataset.folded !== next) view.dom.dataset.folded = next;
 }
 
 export function mountReadOnlyEditor(
@@ -201,6 +225,7 @@ export function mountReadOnlyEditor(
       wrapping.of(options.wrap ? EditorView.lineWrapping : []),
       search({ top: true }),
       keymap.of([...searchKeymap, ...foldKeymap, ...defaultKeymap]),
+      EditorView.updateListener.of((update) => syncFoldAttribute(update.view)),
       editorTheme,
     ],
   });
@@ -209,6 +234,7 @@ export function mountReadOnlyEditor(
   // is the only editor on the page, so keep one explicit tab stop for keyboard
   // scrolling and selection.
   view.contentDOM.tabIndex = 0;
+  syncFoldAttribute(view);
 
   return {
     setDoc(next) {

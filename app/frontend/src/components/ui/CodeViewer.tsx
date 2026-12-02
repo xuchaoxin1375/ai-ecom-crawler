@@ -57,7 +57,7 @@ function PlainCode({
         tabIndex={0}
         aria-label={`${ariaLabel}（纯文本）`}
         className={cn(
-          "min-h-32 overflow-auto bg-surface px-3 py-2 font-mono text-[12px] leading-5 text-ink-2",
+          "code-viewer-plain min-h-32 overflow-auto px-3 py-2 font-mono text-[12px] leading-5",
           wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre",
         )}
         style={{
@@ -77,21 +77,21 @@ function PlainCode({
     <div
       tabIndex={0}
       aria-label={`${ariaLabel}（纯文本）`}
-      className="min-h-32 overflow-auto bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40"
+      className="code-viewer-plain min-h-32 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40"
       style={{ maxHeight: "var(--code-viewer-max-height, 42vh)" }}
     >
       <div className={cn("py-2", wrap ? "w-full" : "min-w-max")}>
         {lines.map((line, index) => (
           <div key={index} className="grid" style={lineStyle}>
             <span
-              className="sticky left-0 z-10 select-none border-r border-line bg-surface-muted px-2 text-right font-mono text-[11px] leading-5 text-ink-3 tabular"
+              className="code-viewer-gutter sticky left-0 z-10 select-none border-r px-2 text-right font-mono text-[11px] leading-5 tabular"
               aria-hidden="true"
             >
               {index + 1}
             </span>
             <code
               className={cn(
-                "block px-3 font-mono text-[12px] leading-5 text-ink-2",
+                "block px-3 font-mono text-[12px] leading-5",
                 wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre",
               )}
               style={{ tabSize: 2 }}
@@ -127,13 +127,41 @@ export function CodeViewer({
     () => formatCode(normalized, language),
     [language, normalized],
   );
-  const canFormat = format !== null;
   const [formatted, setFormatted] = useState(true);
-  const displayCode = formatted && format ? format : normalized;
+  const isYaml = language === "yaml";
+  const [yamlFormat, setYamlFormat] = useState<{
+    source: string;
+    code: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!isYaml) return;
+    let cancelled = false;
+    void import("./formatYaml")
+      .then(({ formatYaml }) => {
+        if (!cancelled) {
+          setYamlFormat({ source: normalized, code: formatYaml(normalized) });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setYamlFormat({ source: normalized, code: null });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isYaml, normalized]);
+
+  const yamlResult = isYaml && yamlFormat?.source === normalized ? yamlFormat : null;
+  const canFormat = isYaml ? Boolean(yamlResult?.code) : format !== null;
+  const formattedCode = isYaml ? (yamlResult?.code ?? null) : format;
+  const displayCode = formatted && formattedCode ? formattedCode : normalized;
+  const showingFormatted = Boolean(formatted && formattedCode);
   const lines = useMemo(() => displayCode.split("\n"), [displayCode]);
   const isLarge = displayCode.length > MAX_EDITOR_CHARS;
   const theme = useCodeTheme();
-  const themeLabel = theme === "light" ? "阅读浅色" : "高对比";
+  const themeLabel = theme === "light" ? "阅读浅色" : "深色高对比";
   const nextTheme = theme === "light" ? "contrast" : "light";
   const compactToolbar = useMediaQuery("(max-width: 639px)");
 
@@ -240,7 +268,9 @@ export function CodeViewer({
   }
 
   const showFallback = !ready || isLarge || loadError;
-  const statusLabel = `${badge} · 只读`;
+  const statusLabel = `${badge} · 只读${
+    canFormat ? ` · ${showingFormatted ? "美化视图" : "源码"}` : ""
+  }`;
   const viewerStyle = {
     "--code-viewer-max-height": maxHeight,
   } as CSSProperties;
@@ -251,7 +281,7 @@ export function CodeViewer({
   if (canFormat) {
     moreItems.push({
       key: "format",
-      label: formatted ? "显示原始源码" : "显示格式化视图",
+      label: formatted ? "查看源码" : "查看美化视图",
       icon: <AlignLeft size={14} aria-hidden="true" />,
       onSelect: () => setFormatted((value) => !value),
     });
@@ -259,8 +289,9 @@ export function CodeViewer({
   moreItems.push(
     {
       key: "theme",
-      label: theme === "light" ? "切换到高对比" : "切换到阅读浅色",
+      label: theme === "light" ? "切换到深色高对比" : "切换到阅读浅色",
       icon: <Palette size={14} aria-hidden="true" />,
+      hint: theme === "contrast" ? "已开启" : undefined,
       onSelect: () => setCodeTheme(nextTheme),
     },
     // The callback is invoked by the menu after render; it does not read the
@@ -341,21 +372,30 @@ export function CodeViewer({
                 <button
                   type="button"
                   className={cn(
-                    "flex h-7 min-w-7 items-center justify-center rounded-control px-1.5 text-ink-2 hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40",
+                    "flex h-7 items-center justify-center gap-1 rounded-control px-2 text-[11px] text-ink-2 hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40",
                     formatted && "bg-surface text-accent",
                   )}
-                  aria-label="格式化源码"
+                  aria-label={formatted ? "当前显示美化视图" : "当前显示源码"}
                   aria-pressed={formatted}
-                  title={formatted ? "显示原始源码" : "显示格式化视图"}
+                  title={
+                    formatted
+                      ? "查看源码（实际保存内容）"
+                      : "查看美化视图（仅显示，不改源文件）"
+                  }
                   onClick={() => setFormatted((value) => !value)}
                 >
                   <AlignLeft size={14} aria-hidden="true" />
+                  {formatted ? "美化" : "源码"}
                 </button>
               ) : null}
               <button
                 type="button"
-                className="flex h-7 min-w-7 items-center justify-center rounded-control px-1.5 text-ink-2 hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                className={cn(
+                  "flex h-7 min-w-7 items-center justify-center rounded-control px-1.5 text-ink-2 hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40",
+                  theme === "contrast" && "bg-surface text-accent",
+                )}
                 aria-label={`切换代码高亮主题（当前：${themeLabel}）`}
+                aria-pressed={theme === "contrast"}
                 title={`代码高亮主题：${themeLabel}；点击切换`}
                 onClick={() => setCodeTheme(nextTheme)}
               >
@@ -424,7 +464,7 @@ export function CodeViewer({
         role="region"
         aria-label={ariaLabel}
         aria-busy={!ready && !isLarge && !loadError}
-        className="relative min-h-32 overflow-hidden bg-surface focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent/40"
+        className="code-viewer-surface relative overflow-hidden focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent/40"
       >
         {!isLarge ? <div ref={hostRef} /> : null}
         {showFallback ? (
