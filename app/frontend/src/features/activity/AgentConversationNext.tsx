@@ -160,7 +160,7 @@ export function AgentConversationNext({
 
       <div
         ref={scrollRef}
-        className="min-h-0 flex-1 overflow-y-auto"
+        className="relative min-h-0 flex-1 overflow-y-auto"
         role="log"
         aria-label="Agent 对话"
         onScroll={handleScroll}

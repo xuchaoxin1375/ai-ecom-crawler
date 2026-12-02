@@ -65,6 +65,11 @@ export function isEditDiffTool(name: string | undefined): boolean {
   return value.includes("edit") || value.includes("patch");
 }
 
+export function isWriteTool(name: string | undefined): boolean {
+  const value = (name || "").toLowerCase();
+  return value.includes("write") && !value.includes("edit") && !value.includes("patch");
+}
+
 export function isSmallChange(change: ToolChange | undefined): boolean {
   if (!change) return false;
   return change.additions + change.deletions <= 20 && change.hunks.length <= 2;

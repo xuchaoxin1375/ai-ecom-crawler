@@ -217,6 +217,67 @@ describe("AgentConversationNext smart expansion", () => {
     expect(screen.getByText("思考")).toBeInTheDocument();
   });
 
+  it("renders a bounded code view for write actions", () => {
+    render(
+      <AgentConversationNext
+        build={build()}
+        messages={{
+          ...messages(),
+          timeline: [
+            {
+              kind: "tool",
+              created_at: "2026-12-02T10:00:00Z",
+              name: "write",
+              status: "success",
+              duration_ms: 12,
+              input: { path: "work/fetch.py", content_chars: 29 },
+              write: {
+                path: "work/fetch.py",
+                content: "import requests\nprint('ok')\n",
+                line_count: 2,
+                truncated: false,
+              },
+            },
+          ],
+        }}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    expect(screen.getByText("写入")).toBeInTheDocument();
+    expect(screen.getByText("fetch.py")).toBeInTheDocument();
+    expect(screen.getAllByText("2 行").length).toBeGreaterThan(0);
+    expect(screen.getByText("import requests")).toBeInTheDocument();
+    expect(screen.getByText("print('ok')")).toBeInTheDocument();
+  });
+
+  it("explains a write without a recorded preview", () => {
+    render(
+      <AgentConversationNext
+        build={build()}
+        messages={{
+          ...messages(),
+          timeline: [
+            {
+              kind: "tool",
+              created_at: "2026-12-02T10:00:00Z",
+              name: "write",
+              status: "success",
+              input: { path: "work/fetch.py", content_chars: 29 },
+            },
+          ],
+        }}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    fireEvent.click(screen.getByText("写入"));
+    expect(screen.getByText(/写入内容未记录/)).toBeInTheDocument();
+    expect(screen.queryByText(/历史构建未记录编辑内容/)).not.toBeInTheDocument();
+  });
+
   it("renders thinking as Markdown inside a height-limited scroller", () => {
     render(
       <AgentConversationNext

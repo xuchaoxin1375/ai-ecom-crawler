@@ -9,6 +9,7 @@ from ecom_crawler.harness.trace import (
     render_trace_markdown,
     strip_ansi,
     summarize_tool_change,
+    summarize_tool_write,
 )
 
 
@@ -265,6 +266,59 @@ class TraceTests(unittest.TestCase):
         )
         self.assertLessEqual(len(added["text"]), 301)
         self.assertTrue(added["text"].endswith("…"))
+
+    def test_summarize_tool_write_builds_bounded_preview(self) -> None:
+        write = summarize_tool_write(
+            "write",
+            {
+                "path": "work/fetch.py",
+                "content": "\x1b[31mprint(1)\x1b[0m\n" + "x" * 500,
+            },
+        )
+        self.assertIsNotNone(write)
+        assert write is not None
+        self.assertEqual(write["path"], "work/fetch.py")
+        self.assertEqual(write["line_count"], 2)
+        self.assertTrue(write["truncated"])
+        self.assertNotIn("\x1b", write["content"])
+        self.assertLessEqual(len(write["content"].splitlines()[1]), 301)
+
+    def test_summarize_tool_write_ignores_other_tools_and_missing_content(self) -> None:
+        self.assertIsNone(
+            summarize_tool_write(
+                "edit",
+                {"path": "out/plan/rule.yaml", "content": "x"},
+            )
+        )
+        self.assertIsNone(
+            summarize_tool_write("write", {"path": "work/fetch.py"})
+        )
+
+    def test_build_trace_keeps_write_preview_separate_from_input_summary(self) -> None:
+        payload = export_payload()
+        payload["messages"][1]["content"].append(
+            {
+                "type": "tool",
+                "name": "write",
+                "time": {"created": 1795377285300, "completed": 1795377285400},
+                "state": {
+                    "status": "completed",
+                    "input": {
+                        "path": "work/fetch.py",
+                        "content": "import requests\nprint('ok')\n",
+                    },
+                    "content": [{"type": "text", "text": "Created file"}],
+                },
+            }
+        )
+        trace = build_trace(payload, build_id="build-1", model=None)
+        write = next(tool for tool in trace["tools"] if tool["name"] == "write")
+        self.assertEqual(write["write"]["path"], "work/fetch.py")
+        self.assertIn("import requests", write["write"]["content"])
+        self.assertEqual(
+            write["input"]["content_chars"],
+            len("import requests\nprint('ok')\n"),
+        )
 
     def test_build_trace_keeps_edit_change_separate_from_input_summary(self) -> None:
         payload = export_payload()

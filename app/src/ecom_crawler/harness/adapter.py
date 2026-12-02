@@ -22,7 +22,7 @@ from .opencode import (
     opencode_web_base_url,
 )
 from .opencode_events import normalize_event
-from .trace import summarize_tool_change
+from .trace import summarize_tool_change, summarize_tool_write
 from .workspace import BuildWorkspace
 
 ADAPTER_VERSION = "opencode-http/0.1"
@@ -46,19 +46,9 @@ TERMINAL_STATES = {"CANCELLED", "FINISHED"}
 logger = logging.getLogger(__name__)
 
 
-def tool_change_from_messages(
-    messages: list[dict[str, Any]],
-    call_id: str,
-    tool_name: str | None = None,
-) -> dict[str, Any] | None:
-    """Recover a full edit diff from persisted session messages.
-
-    The live ``session.tool.input.ended`` event only carries the summarized
-    input (``oldString_chars``/``newString_chars``), while the session part keeps
-    the full strings.  This helper reads the matching tool part and reuses the
-    same bounded diff builder as the trace.
-    """
-
+def _tool_part_input(
+    messages: list[dict[str, Any]], call_id: str
+) -> tuple[str, Any] | None:
     for message in messages:
         if not isinstance(message, dict):
             continue
@@ -79,9 +69,42 @@ def tool_change_from_messages(
                 continue
             state = part.get("state")
             state = state if isinstance(state, dict) else {}
-            name = tool_name or str(part.get("name") or "")
-            return summarize_tool_change(name, state.get("input"))
+            return str(part.get("name") or ""), state.get("input")
     return None
+
+
+def tool_change_from_messages(
+    messages: list[dict[str, Any]],
+    call_id: str,
+    tool_name: str | None = None,
+) -> dict[str, Any] | None:
+    """Recover a full edit diff from persisted session messages.
+
+    The live ``session.tool.input.ended`` event only carries the summarized
+    input (``oldString_chars``/``newString_chars``), while the session part keeps
+    the full strings.  This helper reads the matching tool part and reuses the
+    same bounded diff builder as the trace.
+    """
+
+    found = _tool_part_input(messages, call_id)
+    if found is None:
+        return None
+    part_name, input_value = found
+    return summarize_tool_change(tool_name or part_name, input_value)
+
+
+def tool_write_from_messages(
+    messages: list[dict[str, Any]],
+    call_id: str,
+    tool_name: str | None = None,
+) -> dict[str, Any] | None:
+    """Recover a bounded write preview from persisted session messages."""
+
+    found = _tool_part_input(messages, call_id)
+    if found is None:
+        return None
+    part_name, input_value = found
+    return summarize_tool_write(tool_name or part_name, input_value)
 
 
 def attach_tool_change(
@@ -110,6 +133,30 @@ def attach_tool_change(
         return
     if change is not None:
         event.data["change"] = change
+
+
+def attach_tool_write(
+    client: Any,
+    session_id: str,
+    event: HarnessEvent,
+    *,
+    tool_name: str | None = None,
+    limit: int = 10,
+) -> None:
+    """Attach a bounded write preview to a finished live tool event."""
+
+    call_id = str(event.data.get("call_id") or "")
+    if not call_id:
+        return
+    try:
+        messages = client.messages(session_id, limit=limit)
+        write = tool_write_from_messages(messages, call_id, tool_name)
+    except Exception:
+        # Live enrichment must not break the build; the trace still has it.
+        logger.debug("could not enrich tool write for %s", call_id, exc_info=True)
+        return
+    if write is not None:
+        event.data["write"] = write
 
 
 def _same_directory(left: str | Path, right: str | Path) -> bool:
@@ -749,8 +796,15 @@ class OpenCodeHttpAdapter(HarnessAdapter):
                     tool_names[call_id] = name
             if event.type == "tool_finished" and call_id:
                 name = tool_names.get(call_id) or str(event.data.get("tool") or "")
-                if name in {"edit", "patch"}:
+                if name in {"edit", "patch"} and event.data.get("change") is None:
                     attach_tool_change(
+                        client,
+                        session.session_id,
+                        event,
+                        tool_name=name,
+                    )
+                elif name == "write" and event.data.get("write") is None:
+                    attach_tool_write(
                         client,
                         session.session_id,
                         event,

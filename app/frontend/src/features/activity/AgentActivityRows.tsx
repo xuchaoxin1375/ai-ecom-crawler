@@ -1,4 +1,4 @@
-import { createContext, useContext, useState } from "react";
+import { createContext, Fragment, useContext, useState } from "react";
 import {
   Brain,
   Check,
@@ -20,6 +20,7 @@ import type {
   BuildStatus,
   BuildTimelineItem,
   ToolChange,
+  ToolWrite,
 } from "../../lib/api";
 import {
   Trace,
@@ -37,6 +38,7 @@ import {
   groupBuildTimeline,
   isEditDiffTool,
   isSmallChange,
+  isWriteTool,
   toolSubject,
   toolVerb,
   type BuildTimelineEntry,
@@ -355,6 +357,91 @@ export function AgentChangeRow({
           <div className="space-y-2">
             <p className="text-[12px] leading-5 text-ink-3">
               历史构建未记录编辑内容，仅保留字符数和工具输出。
+            </p>
+            <ToolDetail item={item} />
+          </div>
+        )}
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
+  );
+}
+
+export function AgentWriteView({ write }: { write: ToolWrite }) {
+  const lines = write.content ? write.content.split("\n") : [""];
+  return (
+    <div className="overflow-hidden rounded-md border border-line bg-surface-muted">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-1.5">
+        <span className="text-[11px] font-medium text-ink-2">代码</span>
+        <span className="text-[10px] text-ink-3">
+          {write.line_count} 行{write.truncated ? "（已截断）" : ""}
+        </span>
+      </div>
+      <div className="max-h-[360px] overflow-auto">
+        <div className="grid min-w-max grid-cols-[3rem_1fr] font-mono text-[11px] leading-5">
+          {lines.map((line, index) => (
+            <Fragment key={`${index}:${line}`}>
+              <span
+                aria-hidden="true"
+                className="select-none border-r border-line/70 bg-surface px-1 text-right text-[10px] text-ink-3/70"
+              >
+                {index + 1}
+              </span>
+              <span className="whitespace-pre px-2 text-ink-2">{line || " "}</span>
+            </Fragment>
+          ))}
+        </div>
+      </div>
+      {write.truncated ? (
+        <p className="border-t border-line px-3 py-1 text-[10px] text-ink-3">
+          代码预览已截断；完整内容未写入时间线。
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function AgentWriteRow({
+  item,
+  defaultOpen = false,
+}: {
+  item: BuildTimelineItem;
+  defaultOpen?: boolean;
+}) {
+  const write = item.write;
+  const failed = statusKind(item.status) === "error";
+  const [open, setOpen] = useState(defaultOpen || failed);
+  const subject = stripAnsi(write?.path || toolSubject(item));
+  const name = fileName(subject);
+
+  return (
+    <TraceCollapsible open={open} onOpenChange={setOpen}>
+      <TraceCollapsibleTrigger>
+        <TraceLine status={traceStatus(item.status)}>
+          <TraceIcon>{toolIcon(item.name)}</TraceIcon>
+          <TraceTitle className="shrink-0">写入</TraceTitle>
+          <TraceTitle className="flex-1 text-ink-3" title={subject}>
+            {name}
+          </TraceTitle>
+          <TraceDescription>
+            {write ? (write.omitted ? "已省略" : `${write.line_count} 行`) : "未记录"}
+          </TraceDescription>
+          <TraceDescription>
+            {formatTimelineDuration(item.duration_ms) || "—"}
+          </TraceDescription>
+          <TraceIcon>
+            <AgentStatusIcon status={item.status} />
+          </TraceIcon>
+        </TraceLine>
+      </TraceCollapsibleTrigger>
+      <TraceCollapsibleContent>
+        {write && !write.omitted ? (
+          <AgentWriteView write={write} />
+        ) : (
+          <div className="space-y-2">
+            <p className="text-[12px] leading-5 text-ink-3">
+              {write?.omitted
+                ? "写入内容已省略（时间线预算）；工具输出和字符数仍保留。"
+                : "写入内容未记录，仅保留字符数和工具输出。"}
             </p>
             <ToolDetail item={item} />
           </div>
@@ -738,6 +825,14 @@ export function AgentActivityRows({
     if (running || failed) return true;
     if (entry.items.length === 1) {
       const item = entry.items[0];
+      if (item && isWriteTool(item.name)) {
+        return Boolean(
+          item.write &&
+          !item.write.truncated &&
+          !item.write.omitted &&
+          item.write.content.length <= 1200,
+        );
+      }
       return Boolean(item && isEditDiffTool(item.name) && isSmallChange(item.change));
     }
     return false;
@@ -791,6 +886,15 @@ export function AgentActivityRows({
         if (entry.items.length === 1) {
           const item = entry.items[0];
           if (!item) return null;
+          if (isWriteTool(item.name)) {
+            return (
+              <AgentWriteRow
+                key={`${entry.id}:${mode}`}
+                item={item}
+                defaultOpen={defaultOpenFor(entry, index)}
+              />
+            );
+          }
           if (isEditDiffTool(item.name)) {
             return (
               <AgentChangeRow

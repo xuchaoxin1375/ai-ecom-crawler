@@ -2077,6 +2077,14 @@ export interface ToolChange {
   truncated: boolean;
 }
 
+export interface ToolWrite {
+  path: string;
+  content: string;
+  line_count: number;
+  truncated: boolean;
+  omitted?: boolean;
+}
+
 export interface BuildTimelineItem {
   kind: "text" | "reasoning" | "tool";
   created_at: string | null;
@@ -2094,6 +2102,7 @@ export interface BuildTimelineItem {
   output?: string | null;
   duration_ms?: number | null;
   change?: ToolChange;
+  write?: ToolWrite;
 }
 
 export interface BuildMessages {

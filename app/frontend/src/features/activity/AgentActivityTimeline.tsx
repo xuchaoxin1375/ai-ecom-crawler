@@ -145,7 +145,7 @@ export function AgentActivityTimeline({
 
       <div
         ref={scrollRef}
-        className="max-h-[min(72vh,760px)] min-h-[360px] overflow-y-auto px-4 py-3 sm:px-5 sm:py-4"
+        className="relative max-h-[min(72vh,760px)] min-h-[360px] overflow-y-auto px-4 py-3 sm:px-5 sm:py-4"
         role="log"
         aria-label="Agent 活动时间线"
         onScroll={handleScroll}

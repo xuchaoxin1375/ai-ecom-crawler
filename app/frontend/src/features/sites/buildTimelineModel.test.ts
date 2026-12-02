@@ -7,6 +7,7 @@ import {
   isEditDiffTool,
   isFileEditTool,
   isSmallChange,
+  isWriteTool,
   toolSubject,
   toolVerb,
 } from "./buildTimelineModel";
@@ -122,6 +123,9 @@ describe("tool labels and durations", () => {
     expect(toolVerb("webfetch")).toBe("抓取");
     expect(toolVerb("read")).toBe("读取");
     expect(toolVerb("write")).toBe("写入");
+    expect(isWriteTool("write")).toBe(true);
+    expect(isWriteTool("edit")).toBe(false);
+    expect(isWriteTool("read")).toBe(false);
     expect(toolVerb("edit")).toBe("编辑");
     expect(toolVerb("patch")).toBe("编辑");
     expect(toolVerb("grep")).toBe("搜索");

@@ -18,7 +18,9 @@ from ecom_crawler.harness.adapter import (
     HarnessUnsupportedError,
     OpenCodeHttpAdapter,
     attach_tool_change,
+    attach_tool_write,
     tool_change_from_messages,
+    tool_write_from_messages,
 )
 from ecom_crawler.harness.contracts import SessionRef
 from ecom_crawler.harness.dependencies import DependencyPolicy
@@ -530,6 +532,61 @@ class HarnessTests(unittest.TestCase):
         attach_tool_change(Client(), SESSION_ID, event, tool_name="edit")
         self.assertEqual(event.data["change"]["additions"], 1)
 
+    def test_tool_write_from_messages_recovers_code_preview(self) -> None:
+        messages = [
+            {
+                "content": [
+                    {
+                        "type": "tool",
+                        "id": "call_write",
+                        "name": "write",
+                        "state": {
+                            "input": {
+                                "path": "work/fetch.py",
+                                "content": "import requests\nprint('ok')\n",
+                            }
+                        },
+                    }
+                ]
+            }
+        ]
+        write = tool_write_from_messages(messages, "call_write")
+        self.assertIsNotNone(write)
+        assert write is not None
+        self.assertEqual(write["path"], "work/fetch.py")
+        self.assertIn("import requests", write["content"])
+
+        event = HarnessEvent(
+            type="tool_finished",
+            source_type="session.tool.success",
+            session_id=SESSION_ID,
+            data={"tool": "call_write", "call_id": "call_write"},
+            created_at="2026-12-02T04:46:27Z",
+        )
+
+        class Client:
+            def messages(self, session_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
+                return messages
+
+        attach_tool_write(Client(), SESSION_ID, event, tool_name="write")
+        self.assertEqual(event.data["write"]["path"], "work/fetch.py")
+
+    def test_attach_tool_write_is_non_fatal_when_messages_fail(self) -> None:
+        event = HarnessEvent(
+            type="tool_finished",
+            source_type="session.tool.success",
+            session_id=SESSION_ID,
+            data={"tool": "write", "call_id": "call_write"},
+            created_at="2026-12-02T04:46:27Z",
+        )
+
+        class Client:
+            def messages(self, session_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
+                raise RuntimeError("unavailable")
+
+        attach_tool_write(Client(), SESSION_ID, event, tool_name="write")
+        self.assertNotIn("write", event.data)
+
     def test_attach_tool_change_is_non_fatal_when_messages_fail(self) -> None:
         event = HarnessEvent(
             type="tool_finished",
@@ -569,6 +626,24 @@ class HarnessTests(unittest.TestCase):
                 self.assertEqual(event.data["tool"], expected)
                 if expected == "edit":
                     self.assertIsNotNone(event.data.get("change"))
+
+        write_event = normalize_event(
+            {
+                "type": "session.tool.input.ended",
+                "data": {
+                    "sessionID": SESSION_ID,
+                    "id": "call_write",
+                    "text": json.dumps(
+                        {
+                            "path": "work/fetch.py",
+                            "content": "import requests\nprint('ok')\n",
+                        }
+                    ),
+                },
+            }
+        )
+        self.assertEqual(write_event.data["tool"], "write")
+        self.assertEqual(write_event.data["write"]["path"], "work/fetch.py")
 
         secret = normalize_event(
             {

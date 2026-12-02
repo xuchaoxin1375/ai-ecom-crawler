@@ -6,7 +6,12 @@ import json
 from typing import Any
 
 from .models import HarnessEvent, utc_now
-from .trace import summarize_tool_change, summarize_tool_input, summarize_tool_output
+from .trace import (
+    summarize_tool_change,
+    summarize_tool_input,
+    summarize_tool_output,
+    summarize_tool_write,
+)
 
 # OpenCode event names are experimental; keep the mapping in one place so an
 # upstream rename fails tests instead of leaking into the build UI.
@@ -174,6 +179,9 @@ def _summary(raw_type: str, data: dict[str, Any]) -> dict[str, Any]:
         change = summarize_tool_change(name, raw_input)
         if change is not None:
             summary["change"] = change
+        write = summarize_tool_write(name, raw_input)
+        if write is not None:
+            summary["write"] = write
         return summary
     if raw_type == "session.tool.input.ended":
         raw_input = _tool_input_value(data)
@@ -187,6 +195,9 @@ def _summary(raw_type: str, data: dict[str, Any]) -> dict[str, Any]:
         change = summarize_tool_change(name, raw_input)
         if change is not None:
             summary["change"] = change
+        write = summarize_tool_write(name, raw_input)
+        if write is not None:
+            summary["write"] = write
         return summary
     if raw_type in {"session.tool.success", "session.tool.failed"}:
         raw_input = _tool_input_value(data)
@@ -206,6 +217,9 @@ def _summary(raw_type: str, data: dict[str, Any]) -> dict[str, Any]:
         change = summarize_tool_change(name, raw_input)
         if change is not None:
             summary["change"] = change
+        write = summarize_tool_write(name, raw_input)
+        if write is not None:
+            summary["write"] = write
         return summary
     if raw_type == "session.text.delta":
         delta = str(data.get("delta") or "")

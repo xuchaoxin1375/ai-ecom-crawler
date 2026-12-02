@@ -148,6 +148,7 @@ MARKET_CURRENCY = {
 RULE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 TIMELINE_LIMIT = 200
 TIMELINE_CHANGE_BUDGET = 96_000
+TIMELINE_WRITE_BUDGET = 48_000
 BUILD_SESSION_TITLE_LIMIT = 90
 BUILD_SESSION_TITLE_LABELS = {
     "build": "构建规则",
@@ -1033,6 +1034,36 @@ def _change_size(change: Any) -> int:
     return len(json.dumps(change, ensure_ascii=False, separators=(",", ":")))
 
 
+def _write_size(write: Any) -> int:
+    if not isinstance(write, dict):
+        return 0
+    return len(json.dumps(write, ensure_ascii=False, separators=(",", ":")))
+
+
+def _apply_write_budget(
+    entries: list[dict[str, Any]], *, budget: int = TIMELINE_WRITE_BUDGET
+) -> list[dict[str, Any]]:
+    """Keep the newest write previews when the timeline payload is too large."""
+
+    total = sum(_write_size(entry.get("write")) for entry in entries)
+    if total <= budget:
+        return entries
+    for entry in entries:
+        if total <= budget:
+            break
+        write = entry.get("write")
+        if not isinstance(write, dict) or write.get("omitted"):
+            continue
+        total -= _write_size(write)
+        entry["write"] = {
+            **write,
+            "content": "",
+            "truncated": True,
+            "omitted": True,
+        }
+    return entries
+
+
 def _apply_change_budget(
     entries: list[dict[str, Any]], *, budget: int = TIMELINE_CHANGE_BUDGET
 ) -> list[dict[str, Any]]:
@@ -1110,6 +1141,8 @@ def _trace_timeline(
         }
         if item.get("change") is not None:
             entry["change"] = item["change"]
+        if item.get("write") is not None:
+            entry["write"] = item["write"]
         entries.append(entry)
     entries.sort(
         key=lambda item: (
@@ -1118,7 +1151,7 @@ def _trace_timeline(
         )
     )
     truncated = len(entries) > limit
-    return _apply_change_budget(entries[-limit:]), truncated
+    return _apply_write_budget(_apply_change_budget(entries[-limit:])), truncated
 
 
 def _merge_reasoning_timeline(
@@ -1225,6 +1258,8 @@ def _live_timeline(
             entry["input"] = pending["input"]
         if pending.get("change") is not None:
             entry["change"] = pending["change"]
+        if pending.get("write") is not None:
+            entry["write"] = pending["write"]
 
     def remember_pending(data: dict[str, Any]) -> None:
         call_id = str(data.get("call_id") or "")
@@ -1240,6 +1275,8 @@ def _live_timeline(
             pending["input"] = data["input"]
         if data.get("change") is not None:
             pending["change"] = data["change"]
+        if data.get("write") is not None:
+            pending["write"] = data["write"]
 
     for event in events:
         event_type = getattr(event, "type", "")
@@ -1280,6 +1317,8 @@ def _live_timeline(
                 entry["input"] = data["input"]
             if data.get("change") is not None:
                 entry["change"] = data["change"]
+            if data.get("write") is not None:
+                entry["write"] = data["write"]
             merge_pending(entry, call_id)
             entries.append(entry)
         elif event_type == "tool_input":
@@ -1297,6 +1336,8 @@ def _live_timeline(
                     target["input"] = data["input"]
                 if data.get("change") is not None:
                     target["change"] = data["change"]
+                if data.get("write") is not None:
+                    target["write"] = data["write"]
                 name = str(data.get("tool") or "")
                 if name and not name.startswith("call_") and str(
                     target.get("name") or ""
@@ -1335,6 +1376,8 @@ def _live_timeline(
                 target["input"] = data["input"]
             if data.get("change") is not None:
                 target["change"] = data["change"]
+            if data.get("write") is not None:
+                target["write"] = data["write"]
             name = str(data.get("tool") or "")
             if name and not name.startswith("call_") and str(
                 target.get("name") or ""
@@ -1343,7 +1386,7 @@ def _live_timeline(
     flush_text()
     flush_reasoning()
     truncated = len(entries) > limit
-    return _apply_change_budget(entries[-limit:]), truncated
+    return _apply_write_budget(_apply_change_budget(entries[-limit:])), truncated
 
 
 

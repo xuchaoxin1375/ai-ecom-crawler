@@ -32,6 +32,9 @@ CHANGE_MAX_CHARS = 16000
 CHANGE_MAX_HUNKS = 6
 CHANGE_MAX_LINE_CHARS = 300
 CHANGE_CONTEXT_LINES = 3
+WRITE_MAX_LINES = 160
+WRITE_MAX_CHARS = 6000
+WRITE_MAX_LINE_CHARS = 300
 HUNK_HEADER_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -303,6 +306,43 @@ def summarize_tool_change(tool_name: Any, input_value: Any) -> dict[str, Any] | 
     }
 
 
+def summarize_tool_write(tool_name: Any, input_value: Any) -> dict[str, Any] | None:
+    """Return a bounded code preview for a ``write`` tool input.
+
+    The trace otherwise keeps only ``content_chars`` for file writes.  This
+    preview exists so the operator can inspect the written code; it is capped
+    by both line and character limits and never reconstructed from disk.
+    """
+
+    name = str(tool_name or "").lower()
+    if "write" not in name or "edit" in name or "patch" in name:
+        return None
+    data = _change_input(input_value)
+    if data is None:
+        return None
+    path = _change_path(data)
+    if path is None or "content" not in data:
+        return None
+    text = strip_ansi(str(data.get("content") or ""))
+    lines = text.splitlines()
+    bounded: list[str] = []
+    truncated = len(lines) > WRITE_MAX_LINES
+    for line in lines[:WRITE_MAX_LINES]:
+        clipped, line_truncated = _change_line(line)
+        truncated = truncated or line_truncated
+        bounded.append(clipped)
+    content = "\n".join(bounded)
+    if len(content) > WRITE_MAX_CHARS:
+        content = content[:WRITE_MAX_CHARS] + "…"
+        truncated = True
+    return {
+        "path": path,
+        "content": content,
+        "line_count": len(lines),
+        "truncated": truncated,
+    }
+
+
 def summarize_tool_output(value: Any) -> str:
     """Return a safe, bounded tool-output summary for live timeline events."""
     if value is None:
@@ -348,6 +388,9 @@ def _tool_trace(part: dict[str, Any]) -> dict[str, Any]:
     change = summarize_tool_change(name, state.get("input"))
     if change is not None:
         result["change"] = change
+    write = summarize_tool_write(name, state.get("input"))
+    if write is not None:
+        result["write"] = write
     return result
 
 

@@ -27,6 +27,7 @@ from ecom_crawler.builds import (
     BuildManager,
     _agent_egress_choice,
     _apply_change_budget,
+    _apply_write_budget,
     _change_size,
     _duplicate_product_sample_error,
     _live_timeline,
@@ -35,6 +36,7 @@ from ecom_crawler.builds import (
     _rule_needs_browser,
     _seconds_since,
     _trace_timeline,
+    _write_size,
     build_session_title,
     default_permissions,
     default_validator,
@@ -5253,6 +5255,80 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertEqual(len(timeline), 1)
         self.assertEqual(timeline[0]["name"], "edit")
         self.assertEqual(timeline[0]["status"], "success")
+
+    def test_build_timeline_keeps_write_preview_from_early_input(self) -> None:
+        from types import SimpleNamespace
+
+        write = {
+            "path": "work/fetch.py",
+            "content": "import requests\nprint('ok')\n",
+            "line_count": 2,
+            "truncated": False,
+        }
+        events = [
+            SimpleNamespace(
+                type="tool_input",
+                data={"tool": "write", "call_id": "call_1"},
+                created_at="2026-12-02T04:46:26Z",
+            ),
+            SimpleNamespace(
+                type="tool_input",
+                data={
+                    "tool": "call_1",
+                    "call_id": "call_1",
+                    "input": {"path": "work/fetch.py", "content_chars": 29},
+                    "write": write,
+                },
+                created_at="2026-12-02T04:46:27Z",
+            ),
+            SimpleNamespace(
+                type="tool_started",
+                data={"tool": "call_1", "call_id": "call_1"},
+                created_at="2026-12-02T04:46:27Z",
+            ),
+            SimpleNamespace(
+                type="tool_finished",
+                data={
+                    "tool": "call_1",
+                    "call_id": "call_1",
+                    "status": "success",
+                },
+                created_at="2026-12-02T04:46:27Z",
+            ),
+        ]
+        timeline, truncated = _live_timeline(events)
+        self.assertFalse(truncated)
+        self.assertEqual(len(timeline), 1)
+        self.assertEqual(timeline[0]["name"], "write")
+        self.assertEqual(timeline[0]["write"]["path"], "work/fetch.py")
+        self.assertIn("import requests", timeline[0]["write"]["content"])
+
+    def test_write_budget_omits_oldest_previews(self) -> None:
+        def write(path: str, text: str) -> dict[str, Any]:
+            return {
+                "path": path,
+                "content": text,
+                "line_count": 1,
+                "truncated": False,
+            }
+
+        entries = [
+            {"kind": "tool", "write": write("old.py", "x" * 400)},
+            {"kind": "tool", "write": write("new.py", "y" * 400)},
+        ]
+        budget = _write_size(entries[0]["write"]) + _write_size(entries[1]["write"])
+        _apply_write_budget(entries, budget=budget)
+        self.assertFalse(entries[0]["write"].get("omitted"))
+        self.assertFalse(entries[1]["write"].get("omitted"))
+
+        _apply_write_budget(entries, budget=_write_size(entries[1]["write"]))
+        self.assertTrue(entries[0]["write"]["omitted"])
+        self.assertEqual(entries[0]["write"]["content"], "")
+        self.assertFalse(entries[1]["write"].get("omitted"))
+
+        _apply_write_budget(entries, budget=0)
+        self.assertTrue(entries[0]["write"]["omitted"])
+        self.assertTrue(entries[1]["write"]["omitted"])
 
     def test_change_budget_degrades_oldest_changes_first(self) -> None:
         def change(path: str, text: str) -> dict[str, Any]:
