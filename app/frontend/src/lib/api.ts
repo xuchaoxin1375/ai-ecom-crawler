@@ -1289,94 +1289,6 @@ export interface WorkbenchTaskUpdateRequest {
   note?: string | null;
 }
 
-export interface WorkbenchBatchImportTarget {
-  node_id: string | null;
-  name: string | null;
-  missing: boolean;
-}
-
-export interface WorkbenchBatchImportSkipped {
-  site_key: string;
-  domain: string;
-  reason: string;
-  category: "added" | "pending" | "existing" | "duplicate" | "invalid" | "failed";
-  existing_node_id?: string;
-}
-
-export interface WorkbenchBatchImportCounts {
-  total: number;
-  added: number;
-  pending: number;
-  existing: number;
-  duplicate: number;
-  invalid: number;
-  failed: number;
-}
-
-export interface WorkbenchBatchImportResponse {
-  batch_id: string;
-  target: WorkbenchBatchImportTarget;
-  added: Array<{
-    node_id: string;
-    name: string;
-    site_key: string;
-    task_id: string | null;
-    attached: boolean;
-  }>;
-  skipped: WorkbenchBatchImportSkipped[];
-  counts: WorkbenchBatchImportCounts;
-}
-
-export interface WorkbenchPendingSiteIdentity {
-  domain: string;
-  entry: string | null;
-  market: string;
-}
-
-export interface WorkbenchPendingSite {
-  site_key: string;
-  domain: string;
-  input_value: string;
-  identity: WorkbenchPendingSiteIdentity;
-  readiness: string;
-  in_workbench: boolean;
-  action: "build" | "open_build" | "import" | "none";
-  reason: string;
-  active_rule: { rule_id: string; rule_version: string } | null;
-  build_id: string | null;
-  build_state: string | null;
-  build_outcome: string | null;
-}
-
-export interface WorkbenchPendingBatch {
-  batch_id: string;
-  name: string;
-  market: string | null;
-  created_at: string;
-  target: WorkbenchBatchImportTarget;
-  attempted_at: string | null;
-  last_error: string | null;
-  counts: {
-    sites: number;
-    in_workbench: number;
-    needs_onboarding: number;
-    building: number;
-    ready: number;
-    invalid: number;
-    duplicate: number;
-  };
-  truncated: boolean;
-  sites: WorkbenchPendingSite[];
-}
-
-export interface WorkbenchPendingTargets {
-  total_batches: number;
-  total_pending: number;
-  onboarding_available: boolean;
-  onboarding_unavailable_reason: string | null;
-  batches: WorkbenchPendingBatch[];
-}
-
 export interface WorkbenchRunAttachResponse {
   task_id: string;
   node_id: string;
@@ -2118,24 +2030,6 @@ export interface BuildMessages {
   truncated: boolean;
 }
 
-export interface BuildStartOptions {
-  mode?: "build" | "repair";
-  model_ref?: string;
-  reason?: string;
-  origin_task_id?: string;
-  max_products?: number;
-  max_seconds?: number;
-  proxy?: string;
-  capture_reasoning?: boolean;
-  repair_rounds?: number;
-  archive_mode?: "off" | "sample" | "full";
-  archive_root?: string;
-  archive_sample_limit?: number;
-  archive_max_bytes?: number;
-  catalog_scope?: "sample" | "full";
-  catalog_products?: number;
-}
-
 export interface BatchSite {
   site_key: string;
   domain: string;
@@ -2181,74 +2075,6 @@ export interface SiteRatePolicyResponse {
   policy: Partial<SiteRatePolicy>;
   defaults: SiteRatePolicy;
   effective: SiteRatePolicy;
-}
-
-export interface ImportItem {
-  input_value: string;
-  domain: string;
-  site_key: string | null;
-  readiness: Readiness;
-  reason: string;
-  stored: boolean;
-}
-
-export interface ImportSummary {
-  total: number;
-  ready: number;
-  needs_onboarding: number;
-  duplicate: number;
-  invalid: number;
-  accepted: number;
-  stored: number;
-}
-
-export interface ImportReport {
-  summary: ImportSummary;
-  items: ImportItem[];
-}
-
-export interface BatchDraftRequest {
-  name: string;
-  collection_mode?: "sample" | "formal";
-  country?: string | null;
-  market?: string | null;
-  language?: string | null;
-  category?: string | null;
-  note?: string | null;
-  folder_id?: string | null;
-  workbench_parent_id?: string | null;
-  sites?: string[];
-  sites_text?: string;
-}
-
-export interface BatchPreviewResponse {
-  created: false;
-  preview: {
-    name: string;
-    country: string | null;
-    market: string | null;
-    language: string | null;
-    category: string | null;
-    import: ImportReport;
-  };
-}
-
-export interface BatchCreateResponse {
-  created: true;
-  batch: BatchSummary;
-  import: ImportReport;
-}
-
-export interface BatchImportRequest {
-  name?: string;
-  sites?: string[];
-  sites_text?: string;
-}
-
-export interface BatchImportResponse {
-  batch_id: string;
-  import: ImportReport;
-  batch: BatchDetail;
 }
 
 export interface BatchActionAccepted {
@@ -2617,28 +2443,6 @@ async function sendJson<T>(
     throw new ApiError(await errorMessage(response), response.status);
   }
   return (await response.json()) as T;
-}
-
-export function previewBatch(body: BatchDraftRequest): Promise<BatchPreviewResponse> {
-  return sendJson<BatchPreviewResponse>("/api/batches", "POST", {
-    ...body,
-    preview: true,
-  });
-}
-
-export function createBatch(body: BatchDraftRequest): Promise<BatchCreateResponse> {
-  return sendJson<BatchCreateResponse>("/api/batches", "POST", body);
-}
-
-export function importBatch(
-  batchId: string,
-  body: BatchImportRequest,
-): Promise<BatchImportResponse> {
-  return sendJson<BatchImportResponse>(
-    `/api/batches/${encodeURIComponent(batchId)}/import`,
-    "POST",
-    body,
-  );
 }
 
 export interface BatchStartOptions {
@@ -3045,33 +2849,6 @@ export function cloneWorkbenchTask(
     `/api/workbench/tasks/${encodeURIComponent(nodeId)}/clone`,
     "POST",
     body,
-  );
-}
-
-export function importWorkbenchBatch(body: {
-  batch_id: string;
-  parent_id?: string | null;
-}): Promise<WorkbenchBatchImportResponse> {
-  return sendJson<WorkbenchBatchImportResponse>(
-    "/api/workbench/import-batch",
-    "POST",
-    body,
-  );
-}
-
-export function getWorkbenchPendingTargets(
-  signal?: AbortSignal,
-): Promise<WorkbenchPendingTargets> {
-  return getJson<WorkbenchPendingTargets>("/api/workbench/pending-targets", signal);
-}
-
-export function dismissWorkbenchPendingTarget(
-  batchId: string,
-): Promise<{ batch_id: string; dismissed: boolean }> {
-  return sendJson<{ batch_id: string; dismissed: boolean }>(
-    `/api/workbench/pending-targets/${encodeURIComponent(batchId)}/dismiss`,
-    "POST",
-    {},
   );
 }
 
@@ -3760,20 +3537,6 @@ export function workbenchTaskExportUrl(nodeId: string, partial = false): string 
   return `/api/workbench/tasks/${encodeURIComponent(nodeId)}/export${
     partial ? "?partial=true" : ""
   }`;
-}
-
-export function startSiteBuild(
-  batchId: string,
-  siteKey: string,
-  body: BuildStartOptions = {},
-): Promise<BuildResponse> {
-  return sendJson<BuildResponse>(
-    `/api/batches/${encodeURIComponent(batchId)}/sites/${encodeURIComponent(
-      siteKey,
-    )}/build`,
-    "POST",
-    body,
-  );
 }
 
 export const DEFAULT_BUILD_SECONDS = 1200;

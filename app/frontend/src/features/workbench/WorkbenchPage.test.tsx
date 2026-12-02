@@ -6,7 +6,6 @@ import type {
   SystemInfo,
   TaskSummary,
   WorkbenchNode,
-  WorkbenchPendingTargets,
   WorkbenchRecentPage,
   WorkbenchRunConfig,
   WorkbenchStartPreview,
@@ -350,43 +349,6 @@ const rules: RuleCatalog = {
   ],
 };
 
-const batch = {
-  batch_id: "b-1",
-  name: "Fixture batch",
-  country: "GB",
-  market: "GB",
-  language: "en-GB",
-  category: "toy",
-  collection_mode: "formal",
-  folder_id: null,
-  note: null,
-  status: "READY",
-  archived_at: null,
-  created_at: date,
-  updated_at: date,
-  counts: {
-    sites: 1,
-    ready: 1,
-    needs_onboarding: 0,
-    building: 0,
-    invalid: 0,
-    duplicate: 0,
-    startable: 1,
-    tasks: 0,
-    task_runs: 0,
-    draft: 0,
-    queued: 0,
-    running: 0,
-    paused: 0,
-    finished: 0,
-    cancelled: 0,
-    failed: 0,
-    partial_tasks: 0,
-  },
-  valid_products: 0,
-  failed_products: 0,
-};
-
 const productItem = {
   item_id: "item-1",
   item_type: "product",
@@ -447,6 +409,40 @@ it("selects tasks in the tree for batch actions", async () => {
   expect(screen.getByRole("button", { name: "退出选择模式" })).toBeInTheDocument();
 });
 
+it("promotes selected tasks to formal collection without starting a run", async () => {
+  const fetchMock = stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "选择任务" }));
+  fireEvent.click(
+    await screen.findByRole("checkbox", { name: "选择任务 fixture.example" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "转为正式采集" }));
+
+  await waitFor(() => {
+    const call = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        String(url).endsWith("/api/workbench/tasks/n-1") && init?.method === "PATCH",
+    );
+    expect(call).toBeTruthy();
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+      collection_mode: "formal",
+      limits: {
+        max_urls: null,
+        max_products: null,
+        max_seconds: null,
+      },
+    });
+  });
+  expect(
+    fetchMock.mock.calls.some(
+      ([url, init]) =>
+        String(url).endsWith("/api/workbench/tasks/n-1/start") &&
+        init?.method === "POST",
+    ),
+  ).toBe(false);
+});
+
 it("shows build status for a task that already has a rule", async () => {
   const treeWithBuild: WorkbenchTreePayload = {
     nodes: nodes.map((node) =>
@@ -501,89 +497,10 @@ it("offers batch cleanup from the recent runs selection bar", async () => {
   expect(screen.getByRole("button", { name: "清理所选…" })).toBeEnabled();
 });
 
-const emptyPending: WorkbenchPendingTargets = {
-  total_batches: 0,
-  total_pending: 0,
-  onboarding_available: true,
-  onboarding_unavailable_reason: null,
-  batches: [],
-};
-
-const pendingWithBatch: WorkbenchPendingTargets = {
-  total_batches: 1,
-  total_pending: 1,
-  onboarding_available: true,
-  onboarding_unavailable_reason: null,
-  batches: [
-    {
-      batch_id: "b-pending",
-      name: "Fixture pending batch",
-      market: "GB",
-      created_at: date,
-      target: { node_id: null, name: "根目录", missing: false },
-      attempted_at: null,
-      last_error: null,
-      counts: {
-        sites: 1,
-        in_workbench: 0,
-        needs_onboarding: 0,
-        building: 0,
-        ready: 1,
-        invalid: 0,
-        duplicate: 0,
-      },
-      truncated: false,
-      sites: [
-        {
-          site_key: "fixture.example",
-          domain: "fixture.example",
-          input_value: "https://fixture.example/",
-          identity: { domain: "fixture.example", entry: null, market: "GB" },
-          readiness: "ready",
-          in_workbench: false,
-          action: "import",
-          reason: "生效版本 fixture-local@2026.11.21-1",
-          active_rule: {
-            rule_id: "fixture-local",
-            rule_version: "2026.11.21-1",
-          },
-          build_id: null,
-          build_state: null,
-          build_outcome: null,
-        },
-      ],
-    },
-  ],
-};
-
-const pendingWithBuild: WorkbenchPendingTargets = {
-  ...pendingWithBatch,
-  batches: [
-    {
-      ...pendingWithBatch.batches[0],
-      counts: {
-        ...pendingWithBatch.batches[0].counts,
-        needs_onboarding: 1,
-        ready: 0,
-      },
-      sites: [
-        {
-          ...pendingWithBatch.batches[0].sites[0],
-          readiness: "needs_onboarding",
-          action: "build",
-          reason: "未匹配受管规则包",
-          active_rule: null,
-        },
-      ],
-    },
-  ],
-};
-
 function stubFetch(
   systemReadOnly = false,
   recentPage: WorkbenchRecentPage = recent,
   treePage: WorkbenchTreePayload = tree,
-  pendingPage: WorkbenchPendingTargets = emptyPending,
   doneItems: Array<typeof productItem> = [productItem],
   previewOverrides: Partial<WorkbenchStartPreview> = {},
 ) {
@@ -592,9 +509,6 @@ function stubFetch(
     const url = String(input);
     const path = url.split("?")[0];
     if (path === "/api/workbench/tree") return Response.json(treePage);
-    if (path === "/api/workbench/pending-targets") {
-      return Response.json(pendingPage);
-    }
     if (path === "/api/rules") return Response.json(rules);
     if (path === "/api/system") {
       return Response.json(systemInfo(systemReadOnly));
@@ -619,28 +533,6 @@ function stubFetch(
       return Response.json({
         total: doneItems.length,
         items: doneItems.slice(offset, offset + limit),
-      });
-    }
-    if (path === "/api/batches" && init?.method !== "POST") {
-      return Response.json({ total: 1, items: [batch] });
-    }
-    if (path === "/api/batches" && init?.method === "POST") {
-      return Response.json({
-        created: true,
-        batch,
-        import: { summary: { ready: 1 } },
-      });
-    }
-    if (path === "/api/batches/b-1") {
-      return Response.json({
-        ...batch,
-        sites: [
-          {
-            site_key: "fixture.example",
-            domain: "fixture.example",
-            readiness: "ready",
-          },
-        ],
       });
     }
     if (
@@ -700,40 +592,6 @@ function stubFetch(
           updated_at: date,
         },
         definition: { ...definition, ...body },
-      });
-    }
-    if (
-      path === "/api/batches/b-pending/sites/fixture.example/build" &&
-      init?.method === "POST"
-    ) {
-      return Response.json({
-        accepted: true,
-        build: { build_id: "build-pending", state: "QUEUED" },
-      });
-    }
-    if (path === "/api/workbench/import-batch" && init?.method === "POST") {
-      return Response.json({
-        batch_id: "b-1",
-        target: { node_id: null, name: "根目录", missing: false },
-        added: [
-          {
-            node_id: "n-imported",
-            name: "fixture.example",
-            site_key: "fixture.example",
-            task_id: null,
-            attached: false,
-          },
-        ],
-        skipped: [],
-        counts: {
-          total: 1,
-          added: 1,
-          pending: 0,
-          existing: 0,
-          duplicate: 0,
-          invalid: 0,
-          failed: 0,
-        },
       });
     }
     if (path === "/api/workbench/tasks/n-1" && init?.method === "PATCH") {
@@ -1140,7 +998,7 @@ it("loads older products on wheel and returns to the live tail", async () => {
       },
     },
   }));
-  const fetchMock = stubFetch(false, recent, tree, emptyPending, doneItems);
+  const fetchMock = stubFetch(false, recent, tree, doneItems);
   renderPage(
     "/workbench",
     { pathname: "/workbench" },
@@ -1321,7 +1179,7 @@ it("runs header bulk actions and exports the selected run", async () => {
 });
 
 it("requires bulk confirmation before starting an unlimited formal task", async () => {
-  const fetchMock = stubFetch(false, recent, tree, emptyPending, [productItem], {
+  const fetchMock = stubFetch(false, recent, tree, [productItem], {
     warnings: [
       {
         code: "FORMAL_UNLIMITED",
@@ -1364,95 +1222,116 @@ it("requires bulk confirmation before starting an unlimited formal task", async 
   });
 });
 
-it("opens the import and new batch dialogs from the tree", async () => {
+it("bulk imports tasks into a new directory without creating a batch", async () => {
   const fetchMock = stubFetch();
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
   fireEvent.click(await screen.findByRole("button", { name: "新建" }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "添加已有分组" }));
-  const importDialog = await screen.findByRole("dialog", { name: "添加已有分组" });
   expect(
-    await within(importDialog).findByRole("option", { name: /Fixture batch/ }),
-  ).toBeInTheDocument();
-  fireEvent.click(within(importDialog).getByRole("button", { name: "添加任务" }));
-  await waitFor(() =>
-    expect(
-      fetchMock.mock.calls.some(([url]) =>
-        String(url).includes("/api/workbench/import-batch"),
-      ),
-    ).toBe(true),
-  );
+    screen.queryByRole("menuitem", { name: "添加已有分组" }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: "新建分组" })).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("menuitem", { name: "批量导入到目录" }));
 
-  fireEvent.click(screen.getByRole("button", { name: "新建" }));
-  fireEvent.click(await screen.findByRole("menuitem", { name: "新建分组" }));
-  const newBatchDialog = await screen.findByRole("dialog", { name: "新建分组" });
-  fireEvent.change(within(newBatchDialog).getByLabelText(/分组名称/), {
+  const dialog = await screen.findByRole("dialog", { name: "批量导入到目录" });
+  fireEvent.change(within(dialog).getByLabelText(/目录名称/), {
     target: { value: "202612 法国纺织" },
   });
-  fireEvent.change(within(newBatchDialog).getByLabelText(/站点 URL/), {
-    target: { value: "https://fixture.example/" },
+  fireEvent.change(within(dialog).getByLabelText(/采集模式/), {
+    target: { value: "formal" },
   });
-  fireEvent.click(
-    within(newBatchDialog).getByRole("button", { name: "创建分组并添加" }),
-  );
-  await waitFor(() =>
-    expect(
-      fetchMock.mock.calls.some(
-        ([url, init]) =>
-          String(url).endsWith("/api/batches") && init?.method === "POST",
-      ),
-    ).toBe(true),
-  );
-  await waitFor(() =>
-    expect(
-      fetchMock.mock.calls.some(
-        ([url, init]) =>
-          String(url).endsWith("/api/workbench/import-batch") &&
-          init?.method === "POST",
-      ),
-    ).toBe(true),
-  );
+  fireEvent.change(within(dialog).getByLabelText(/站点 URL/), {
+    target: {
+      value: "https://one.example/\ntwo.example\nnot a url\none.example",
+    },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "创建目录并导入" }));
+
+  await waitFor(() => {
+    const groupCall = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        String(url).endsWith("/api/workbench/groups") && init?.method === "POST",
+    );
+    expect(groupCall).toBeTruthy();
+    expect(JSON.parse(String(groupCall?.[1]?.body))).toEqual({
+      name: "202612 法国纺织",
+      parent_id: null,
+    });
+  });
+
+  await waitFor(() => {
+    const taskCalls = fetchMock.mock.calls.filter(
+      ([url, init]) =>
+        String(url).endsWith("/api/workbench/tasks") && init?.method === "POST",
+    );
+    expect(taskCalls).toHaveLength(2);
+    expect(taskCalls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      expect.objectContaining({
+        input_url: "https://one.example/",
+        parent_id: "g-created-1",
+        collection_mode: "formal",
+        country: "FR",
+        language: "fr",
+        market: "FR",
+        category: "纺织",
+        limits: {
+          max_urls: null,
+          max_products: null,
+          max_seconds: null,
+        },
+      }),
+      expect.objectContaining({
+        input_url: "https://two.example/",
+        parent_id: "g-created-1",
+      }),
+    ]);
+  });
+
   expect(
-    await screen.findByRole("dialog", { name: "分组加入结果" }),
-  ).toBeInTheDocument();
+    fetchMock.mock.calls.some(([url]) => String(url).includes("/api/batches")),
+  ).toBe(false);
+  expect(
+    fetchMock.mock.calls.some(([url]) =>
+      String(url).includes("/api/workbench/import-batch"),
+    ),
+  ).toBe(false);
+
+  const result = await screen.findByRole("dialog", { name: "批量导入结果" });
+  expect(within(result).getByText(/成功导入 2 个任务/)).toBeInTheDocument();
+  expect(within(result).getByText(/目录「202612 法国纺织」已创建/)).toBeInTheDocument();
 });
 
-it("retries a pending target batch from the tree header", async () => {
-  const fetchMock = stubFetch(false, recent, tree, pendingWithBatch);
+it("uses trial limits when bulk importing in sample mode", async () => {
+  const fetchMock = stubFetch();
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
-  fireEvent.click(await screen.findByRole("button", { name: "待接入目标 1" }));
-  const dialog = await screen.findByRole("dialog", { name: "待接入目标" });
-  expect(within(dialog).getByText("Fixture pending batch")).toBeInTheDocument();
-  fireEvent.click(within(dialog).getByRole("button", { name: "重试加入" }));
-  await waitFor(() =>
-    expect(
-      fetchMock.mock.calls.some(
-        ([url, init]) =>
-          String(url).endsWith("/api/workbench/import-batch") &&
-          init?.method === "POST" &&
-          String(init.body).includes("b-pending"),
-      ),
-    ).toBe(true),
-  );
-});
+  fireEvent.click(await screen.findByRole("button", { name: "新建" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "批量导入到目录" }));
+  const dialog = await screen.findByRole("dialog", { name: "批量导入到目录" });
+  fireEvent.change(within(dialog).getByLabelText(/目录名称/), {
+    target: { value: "试采目录" },
+  });
+  fireEvent.change(within(dialog).getByLabelText(/站点 URL/), {
+    target: { value: "sample.example" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "创建目录并导入" }));
 
-it("starts an onboarding build from a pending target", async () => {
-  const fetchMock = stubFetch(false, recent, tree, pendingWithBuild);
-  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
-
-  fireEvent.click(await screen.findByRole("button", { name: "待接入目标 1" }));
-  const dialog = await screen.findByRole("dialog", { name: "待接入目标" });
-  fireEvent.click(within(dialog).getByRole("button", { name: "接入" }));
-  await waitFor(() =>
-    expect(
-      fetchMock.mock.calls.some(
-        ([url, init]) =>
-          String(url).endsWith("/api/batches/b-pending/sites/fixture.example/build") &&
-          init?.method === "POST",
-      ),
-    ).toBe(true),
-  );
+  await waitFor(() => {
+    const call = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        String(url).endsWith("/api/workbench/tasks") && init?.method === "POST",
+    );
+    expect(call).toBeTruthy();
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+      input_url: "https://sample.example/",
+      collection_mode: "sample",
+      limits: {
+        max_urls: 100,
+        max_products: 20,
+        max_seconds: 180,
+      },
+    });
+  });
 });
 
 it("edits a task definition from the tree menu", async () => {

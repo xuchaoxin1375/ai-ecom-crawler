@@ -27,7 +27,6 @@ import {
   FolderInput,
   FolderPlus,
   GitBranchPlus,
-  Layers,
   ListChecks,
   ListPlus,
   Maximize2,
@@ -49,35 +48,27 @@ import {
   attachUnassignedWorkbenchRuns,
   attachWorkbenchRun,
   cancelTask,
-  createBatch,
   createWorkbenchGroup,
   createWorkbenchTask,
-  dismissWorkbenchPendingTarget,
   dismissWorkbenchRecent,
   dismissWorkbenchRecentBatch,
   dissolveWorkbenchGroup,
   getSystemInfo,
-  getWorkbenchPendingTargets,
   getWorkbenchRecent,
   getWorkbenchStartPreview,
   getWorkbenchTree,
-  importWorkbenchBatch,
   moveWorkbenchNode,
   pauseTask,
   renameWorkbenchNode,
   restoreWorkbenchRecent,
   resumeTask,
-  startSiteBuild,
   startWorkbenchTask,
   taskExportUrl,
   workbenchTaskExportUrl,
   updateWorkbenchTask,
-  type BatchDraftRequest,
   type TaskItem,
   type WorkbenchAttachUnassignedResult,
   type WorkbenchNode,
-  type WorkbenchPendingBatch,
-  type WorkbenchPendingSite,
   type WorkbenchRecentItem,
   type WorkbenchRunConfigResult,
   type WorkbenchStartPreview,
@@ -142,11 +133,10 @@ import {
   type WorkbenchCloneTarget,
 } from "./WorkbenchCloneDialog";
 import {
-  WorkbenchImportBatchDialog,
-  WorkbenchNewBatchDialog,
-  WorkbenchPendingTargetsDialog,
-  type WorkbenchBatchAddResult,
-} from "./WorkbenchBatchDialogs";
+  WorkbenchBulkImportDialog,
+  type WorkbenchBulkImportRequest,
+  type WorkbenchBulkImportResult,
+} from "./WorkbenchBulkImportDialog";
 import { WorkbenchGroupDialog } from "./WorkbenchGroupDialog";
 import { WorkbenchLogView } from "./WorkbenchLogView";
 import { useRealtimeProductList } from "./useRealtimeProductList";
@@ -160,7 +150,7 @@ import {
 import { WorkbenchTaskRuns } from "./WorkbenchTaskRuns";
 import { WorkbenchTreeToggle } from "./WorkbenchTreeToggle";
 import { useWorkbenchTreeCollapsed } from "./workbenchTreeState";
-import { planWorkbenchPath } from "./workbenchTreePath";
+import { planWorkbenchPath, readNestedPathEnabled } from "./workbenchTreePath";
 import { taskUrlLockReason } from "./workbenchTaskEdit";
 import {
   WorkbenchConfirmDialog,
@@ -398,19 +388,13 @@ export function WorkbenchPage() {
   );
   const [groupDialogOpen, setGroupDialogOpen] = useState(false);
   const [taskDialogOpen, setTaskDialogOpen] = useState(false);
-  const [importBatchDialogOpen, setImportBatchDialogOpen] = useState(false);
-  const [newBatchDialogOpen, setNewBatchDialogOpen] = useState(false);
-  const [batchResult, setBatchResult] = useState<WorkbenchBatchAddResult | null>(null);
-  const [pendingDialogOpen, setPendingDialogOpen] = useState(false);
-  const [pendingBusy, setPendingBusy] = useState("");
-  const [pendingError, setPendingError] = useState("");
-  const [dismissPendingTarget, setDismissPendingTarget] =
-    useState<WorkbenchPendingBatch | null>(null);
-  const [dismissPendingBusy, setDismissPendingBusy] = useState(false);
+  const [bulkImportDialogOpen, setBulkImportDialogOpen] = useState(false);
+  const [bulkImportResult, setBulkImportResult] =
+    useState<WorkbenchBulkImportResult | null>(null);
   const [dialogParentId, setDialogParentId] = useState<string | null>(null);
   const [dialogError, setDialogError] = useState("");
   const [formBusy, setFormBusy] = useState<
-    "group" | "task" | "import-batch" | "new-batch" | "edit-task" | "attach" | ""
+    "group" | "task" | "bulk-import" | "edit-task" | "attach" | ""
   >("");
   const [actionBusy, setActionBusy] = useState<BusyKey>("");
   const [startTarget, setStartTarget] = useState<WorkbenchNode | null>(null);
@@ -537,14 +521,6 @@ export function WorkbenchPage() {
     },
     placeholderData: (previous) => previous,
   });
-  const pendingQuery = useQuery({
-    queryKey: ["workbench-pending-targets"],
-    queryFn: ({ signal }) => getWorkbenchPendingTargets(signal),
-    refetchInterval: 10000,
-  });
-  const pendingTargets = pendingQuery.data ?? null;
-  const pendingTotal = pendingTargets?.total_pending ?? 0;
-  const pendingQueryError = pendingQuery.isError ? errorText(pendingQuery.error) : "";
   const nodes = useMemo(() => treeQuery.data?.nodes ?? [], [treeQuery.data]);
   const requestedNodeHandled = useRef(false);
 
@@ -895,17 +871,11 @@ export function WorkbenchPage() {
     setTaskDialogOpen(true);
   }
 
-  function openImportBatchAt(parentId: string | null) {
+  function openBulkImportAt(parentId: string | null) {
     setDialogParentId(parentId ?? defaultGroupId);
     setDialogError("");
-    setImportBatchDialogOpen(true);
-  }
-
-  function openNewBatchAt(parentId: string | null) {
-    setDialogParentId(parentId ?? defaultGroupId);
-    setDialogError("");
-    setBatchResult(null);
-    setNewBatchDialogOpen(true);
+    setBulkImportResult(null);
+    setBulkImportDialogOpen(true);
   }
 
   function openEditTask(node: WorkbenchNode) {
@@ -1290,7 +1260,6 @@ export function WorkbenchPage() {
       queryClient.invalidateQueries({ queryKey: ["workbench-tree"] }),
       queryClient.invalidateQueries({ queryKey: ["workbench-recent"] }),
       queryClient.invalidateQueries({ queryKey: ["workbench-task-runs"] }),
-      queryClient.invalidateQueries({ queryKey: ["workbench-pending-targets"] }),
     ]);
   }
 
@@ -1408,7 +1377,7 @@ export function WorkbenchPage() {
       await refreshWorkbench();
       const parts = [`任务「${savedName}」已保存`];
       if (response.url_changed) parts.push("后续接入使用新 URL");
-      if (response.batch_detached) parts.push("已脱离原分组");
+      if (response.batch_detached) parts.push("已解除旧导入记录关联");
       showToast("success", `${parts.join("；")}。`);
     } catch (error) {
       setDialogError(errorText(error));
@@ -1417,223 +1386,93 @@ export function WorkbenchPage() {
     }
   }
 
-  async function importBatch(values: { batch_id: string; parent_id: string | null }) {
-    if (readOnly) return;
-    setFormBusy("import-batch");
+  async function bulkImportToDirectory(values: WorkbenchBulkImportRequest) {
+    if (readOnly) {
+      showToast("error", "只读预览不能批量导入。");
+      return;
+    }
+    const plan = planWorkbenchPath(
+      nodes,
+      values.directory_name,
+      values.parent_id,
+      readNestedPathEnabled(),
+    );
+    if (!plan.ok) {
+      setDialogError(plan.error);
+      return;
+    }
+    setFormBusy("bulk-import");
     setDialogError("");
+    setBulkImportResult(null);
+    const createdIds: string[] = [];
+    let directoryId: string | null = null;
     try {
-      const response = await importWorkbenchBatch(values);
-      setImportBatchDialogOpen(false);
-      setPendingError("");
-      await refreshWorkbench();
-      const pending = response.counts.pending + response.counts.failed;
-      const changed = response.added.length > 0;
-      showToast(
-        changed ? "success" : "info",
-        changed
-          ? `已加入 ${response.added.length} 个任务${pending ? `，${pending} 个目标待接入` : ""}。`
-          : pending
-            ? `没有新增任务，${pending} 个目标待接入或加入失败。`
-            : "没有新增任务；站点已存在或规则不可用。",
+      const parentId = await createPathGroups(
+        plan.missingGroups,
+        plan.parentId,
+        createdIds,
       );
-      if (pending > 0) {
-        setPendingDialogOpen(true);
+      const directory = await createWorkbenchGroup({
+        name: plan.leafName,
+        parent_id: parentId,
+      });
+      directoryId = directory.node.node_id;
+      const limits =
+        values.collection_mode === "sample"
+          ? { max_urls: 100, max_products: 20, max_seconds: 180 }
+          : { max_urls: null, max_products: null, max_seconds: null };
+      const failures: WorkbenchBulkImportResult["failures"] = [];
+      for (const url of values.urls) {
+        try {
+          await createWorkbenchTask({
+            input_url: url,
+            parent_id: directoryId,
+            collection_mode: values.collection_mode,
+            country: values.country,
+            language: values.language,
+            market: values.market,
+            category: values.category,
+            limits,
+          });
+        } catch (error) {
+          failures.push({ url, error: errorText(error) });
+        }
       }
+      setSelectedNodeId(directoryId);
+      const created = values.urls.length - failures.length;
+      setBulkImportResult({
+        directory_name: plan.leafName,
+        created,
+        total: values.urls.length,
+        skipped_invalid: values.skipped_invalid,
+        skipped_duplicate: values.skipped_duplicate,
+        failures,
+      });
+      await refreshWorkbench().catch(() => undefined);
+      showToast(
+        failures.length ? "error" : "success",
+        failures.length
+          ? `目录「${plan.leafName}」已创建，${created} 个任务成功，${failures.length} 个失败。`
+          : `目录「${plan.leafName}」已创建并导入 ${created} 个任务。`,
+      );
     } catch (error) {
+      if (!directoryId && createdIds.length) {
+        await removeCreatedPathGroups(createdIds);
+      }
+      if (createdIds.length) {
+        await refreshWorkbench().catch(() => undefined);
+      }
       setDialogError(errorText(error));
     } finally {
       setFormBusy("");
     }
   }
 
-  async function createBatchAndImport(
-    values: BatchDraftRequest & { workbench_parent_id: string | null },
-  ) {
-    if (readOnly) return;
-    setFormBusy("new-batch");
-    setDialogError("");
-    setBatchResult(null);
-    const { workbench_parent_id, ...batchBody } = values;
-    try {
-      const created = await createBatch({
-        ...batchBody,
-        workbench_parent_id,
-      });
-      const batchId = created.batch.batch_id;
-      let counts: WorkbenchBatchAddResult["counts"] = {
-        total: 0,
-        added: 0,
-        pending: 0,
-        existing: 0,
-        duplicate: 0,
-        invalid: 0,
-        failed: 0,
-      };
-      let skipped: WorkbenchBatchAddResult["skipped"] = [];
-      let joinError = "";
-      try {
-        const imported = await importWorkbenchBatch({
-          batch_id: batchId,
-          parent_id: workbench_parent_id,
-        });
-        counts = imported.counts;
-        skipped = imported.skipped;
-      } catch (error) {
-        joinError = errorText(error);
-      }
-      setBatchResult({
-        batchId,
-        batchName: created.batch.name,
-        parentId: workbench_parent_id,
-        added: counts.added,
-        counts,
-        skipped,
-        error: joinError || undefined,
-      });
-      await refreshWorkbench();
-      if (joinError) {
-        showToast(
-          "error",
-          `分组「${created.batch.name}」已创建，但加入任务树失败：${joinError}`,
-        );
-      } else {
-        showToast(
-          counts.added ? "success" : "info",
-          counts.added
-            ? `分组「${created.batch.name}」已创建，并加入 ${counts.added} 个任务。`
-            : `分组「${created.batch.name}」已创建，但没有匹配到可加入的任务。`,
-        );
-      }
-    } catch (error) {
-      setDialogError(errorText(error));
-    } finally {
-      setFormBusy("");
-    }
-  }
-
-  async function retryBatchResult() {
-    if (!batchResult || readOnly) return;
-    setFormBusy("new-batch");
-    setDialogError("");
-    try {
-      const imported = await importWorkbenchBatch({
-        batch_id: batchResult.batchId,
-        parent_id: batchResult.parentId,
-      });
-      setBatchResult({
-        ...batchResult,
-        added: imported.counts.added,
-        counts: imported.counts,
-        skipped: imported.skipped,
-        error: undefined,
-      });
-      await refreshWorkbench();
-      showToast(
-        imported.counts.added ? "success" : "info",
-        imported.counts.added
-          ? `已补加 ${imported.counts.added} 个任务。`
-          : "没有可补加的任务；待接入目标仍保留在清单中。",
-      );
-    } catch (error) {
-      setBatchResult({
-        ...batchResult,
-        error: errorText(error),
-      });
-    } finally {
-      setFormBusy("");
-    }
-  }
-
-  function closeBatchResult() {
-    setNewBatchDialogOpen(false);
-    setBatchResult(null);
+  function closeBulkImportResult() {
+    setBulkImportDialogOpen(false);
+    setBulkImportResult(null);
     setDialogError("");
     void refreshWorkbench();
-  }
-
-  function viewPendingFromResult() {
-    setNewBatchDialogOpen(false);
-    setBatchResult(null);
-    setDialogError("");
-    setPendingError("");
-    setPendingDialogOpen(true);
-  }
-
-  function openPendingDialog() {
-    setPendingError("");
-    setPendingDialogOpen(true);
-  }
-
-  async function retryPendingBatch(
-    batch: WorkbenchPendingBatch,
-    targetId: string | null,
-  ) {
-    if (readOnly) return;
-    setPendingBusy(`batch:${batch.batch_id}`);
-    setPendingError("");
-    try {
-      const imported = await importWorkbenchBatch({
-        batch_id: batch.batch_id,
-        parent_id: targetId,
-      });
-      await refreshWorkbench();
-      const pending = imported.counts.pending + imported.counts.failed;
-      showToast(
-        imported.counts.added ? "success" : "info",
-        imported.counts.added
-          ? `已补加 ${imported.counts.added} 个任务${pending ? `，${pending} 个目标仍待处理` : ""}。`
-          : pending
-            ? `没有新增任务，${pending} 个目标仍待处理。`
-            : "分组目标已全部加入任务树。",
-      );
-    } catch (error) {
-      setPendingError(errorText(error));
-    } finally {
-      setPendingBusy("");
-    }
-  }
-
-  async function buildPendingSite(
-    batch: WorkbenchPendingBatch,
-    site: WorkbenchPendingSite,
-  ) {
-    if (readOnly) return;
-    setPendingBusy(`site:${batch.batch_id}:${site.site_key}`);
-    setPendingError("");
-    try {
-      const response = await startSiteBuild(batch.batch_id, site.site_key);
-      await refreshWorkbench();
-      showToast(
-        "success",
-        `已启动 ${site.domain || site.site_key} 的接入构建 ${response.build.build_id}。`,
-      );
-    } catch (error) {
-      setPendingError(errorText(error));
-    } finally {
-      setPendingBusy("");
-    }
-  }
-
-  function askDismissPendingBatch(batch: WorkbenchPendingBatch) {
-    if (readOnly) return;
-    setPendingError("");
-    setDismissPendingTarget(batch);
-  }
-
-  async function confirmDismissPendingBatch() {
-    if (!dismissPendingTarget) return;
-    setDismissPendingBusy(true);
-    setPendingError("");
-    try {
-      await dismissWorkbenchPendingTarget(dismissPendingTarget.batch_id);
-      setDismissPendingTarget(null);
-      await refreshWorkbench();
-      showToast("success", "已忽略该分组的待接入提醒；构建和任务不受影响。");
-    } catch (error) {
-      setPendingError(errorText(error));
-    } finally {
-      setDismissPendingBusy(false);
-    }
   }
 
   async function attachExistingRun(values: {
@@ -1977,6 +1816,47 @@ export function WorkbenchPage() {
       nodeIds: [...selectedNodeIds],
       name: `${selectedNodeIds.size} 个任务`,
     });
+  }
+
+  async function promoteSelectedToFormal() {
+    if (readOnly || selectedNodeIds.size === 0) return;
+    const nodeIds = [...selectedNodeIds];
+    setActionBusy("promote:bulk");
+    let failed = 0;
+    let firstError = "";
+    for (const nodeId of nodeIds) {
+      const node = nodes.find((item) => item.node_id === nodeId);
+      try {
+        await updateWorkbenchTask(nodeId, {
+          collection_mode: "formal",
+          limits: {
+            ...(node?.definition?.limits ?? {}),
+            max_urls: null,
+            max_products: null,
+            max_seconds: null,
+          },
+        });
+      } catch (error) {
+        failed += 1;
+        if (!firstError) {
+          firstError = `${node?.name ?? nodeId}：${errorText(error)}`;
+        }
+      }
+    }
+    await refreshWorkbench().catch(() => undefined);
+    if (failed) {
+      showToast(
+        "error",
+        `已转为正式采集 ${nodeIds.length - failed} 个任务，${failed} 个失败：${firstError}`,
+      );
+    } else {
+      setSelectedNodeIds(new Set());
+      showToast(
+        "success",
+        `已把 ${nodeIds.length} 个任务转为正式采集；不会自动启动运行。`,
+      );
+    }
+    setActionBusy("");
   }
 
   async function pauseSelected() {
@@ -3273,20 +3153,6 @@ export function WorkbenchPage() {
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-0.5">
-                {pendingTotal > 0 ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="h-8 gap-1 px-2 text-[11px]"
-                    onClick={openPendingDialog}
-                    aria-label={`待接入目标 ${pendingTotal}`}
-                    title="待接入目标"
-                  >
-                    <ListPlus size={13} aria-hidden="true" />
-                    <span>待接入</span>
-                    <span>{pendingTotal}</span>
-                  </Button>
-                ) : null}
                 <Button
                   size="sm"
                   variant="primary"
@@ -3301,7 +3167,7 @@ export function WorkbenchPage() {
                   disabled={readOnly || formBusy !== ""}
                   aria-haspopup="menu"
                   aria-expanded={treeMenu?.kind === "create"}
-                  title={readOnly ? "只读预览不能新建" : "新建目录或任务"}
+                  title={readOnly ? "只读预览不能新建" : "新建或批量导入"}
                 >
                   <Plus size={13} aria-hidden="true" />
                   新建
@@ -3312,8 +3178,8 @@ export function WorkbenchPage() {
                   className="h-7 w-7 shrink-0 px-0"
                   onClick={toggleCollapseAll}
                   disabled={groupIds.length === 0}
-                  aria-label={allCollapsed ? "展开全部分组" : "折叠全部分组"}
-                  title={allCollapsed ? "展开全部分组" : "折叠全部分组"}
+                  aria-label={allCollapsed ? "展开全部目录" : "折叠全部目录"}
+                  title={allCollapsed ? "展开全部目录" : "折叠全部目录"}
                 >
                   {allCollapsed ? (
                     <ChevronsUpDown size={13} aria-hidden="true" />
@@ -3388,6 +3254,14 @@ export function WorkbenchPage() {
               >
                 清理数据…
               </Button>
+              <Button
+                size="sm"
+                className="h-6 px-2 text-[11px]"
+                onClick={() => void promoteSelectedToFormal()}
+                disabled={readOnly || selectedNodeIds.size === 0 || actionBusy !== ""}
+              >
+                {actionBusy === "promote:bulk" ? "转换中…" : "转为正式采集"}
+              </Button>
               <button
                 type="button"
                 className="ml-auto rounded-control px-2 py-1 text-ink-3 hover:bg-surface-muted hover:text-ink"
@@ -3432,22 +3306,22 @@ export function WorkbenchPage() {
             ) : rootNodes.length === 0 ? (
               <EmptyState
                 title="任务目录为空"
-                description="先新建目录、添加已有分组，或创建一个独立任务。"
+                description="先新建目录、批量导入站点，或创建一个独立任务。"
                 action={
                   <div className="flex flex-wrap justify-center gap-2">
                     <Button
                       size="sm"
-                      onClick={() => openImportBatchAt(null)}
+                      onClick={() => openGroupDialogAt(null)}
                       disabled={readOnly}
                     >
-                      添加已有分组
+                      新建目录
                     </Button>
                     <Button
                       size="sm"
-                      onClick={() => openNewBatchAt(null)}
+                      onClick={() => openBulkImportAt(null)}
                       disabled={readOnly}
                     >
-                      新建分组
+                      批量导入到目录
                     </Button>
                     <Button
                       size="sm"
@@ -3492,7 +3366,7 @@ export function WorkbenchPage() {
           </div>
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-t border-line bg-surface-muted px-2.5 py-1.5 text-[10.5px] text-ink-3">
             <span>
-              {taskNodeCount} 个任务 · {groupIds.length} 个分组
+              {taskNodeCount} 个任务 · {groupIds.length} 个目录
             </span>
             <span>
               {searchNeedle ? (
@@ -4358,7 +4232,7 @@ export function WorkbenchPage() {
                     </a>
                     <p className="text-[11px] leading-5 text-ink-3">
                       导出包包含 products.csv、task-result.json、records.jsonl 和
-                      diagnostics；分组 ZIP 导出已随分组页面退役。
+                      diagnostics；旧版批量 ZIP 导出已随对应页面退役。
                     </p>
                     {selectedTaskUrl ? (
                       <Link
@@ -4382,12 +4256,12 @@ export function WorkbenchPage() {
         <WorkbenchContextMenu
           open
           position={{ x: treeMenu.x, y: treeMenu.y }}
-          label={treeMenu.kind === "create" ? "新建目录或任务" : "任务目录操作"}
+          label={treeMenu.kind === "create" ? "新建或批量导入" : "任务目录操作"}
           header={
             treeMenu.kind === "create"
               ? treeMenu.node
-                ? `在「${treeMenu.node.name}」新建`
-                : "在根目录新建"
+                ? `在「${treeMenu.node.name}」新建或导入`
+                : "在根目录新建或导入"
               : treeMenu.node?.name
           }
           groups={
@@ -4419,24 +4293,12 @@ export function WorkbenchPage() {
                         ),
                     },
                     {
-                      key: "create-import-batch",
-                      label: "添加已有分组",
+                      key: "create-bulk-import",
+                      label: "批量导入到目录",
                       icon: <ListPlus size={14} />,
                       disabled: readOnly || formBusy !== "",
                       onSelect: () =>
-                        openImportBatchAt(
-                          treeMenu.node?.node_type === "group"
-                            ? treeMenu.node.node_id
-                            : null,
-                        ),
-                    },
-                    {
-                      key: "create-new-batch",
-                      label: "新建分组",
-                      icon: <Layers size={14} />,
-                      disabled: readOnly || formBusy !== "",
-                      onSelect: () =>
-                        openNewBatchAt(
+                        openBulkImportAt(
                           treeMenu.node?.node_type === "group"
                             ? treeMenu.node.node_id
                             : null,
@@ -4462,18 +4324,11 @@ export function WorkbenchPage() {
                         onSelect: () => openTaskDialogAt(treeMenu.node!.node_id),
                       },
                       {
-                        key: "node-import-batch",
-                        label: "添加已有分组",
+                        key: "node-bulk-import",
+                        label: "批量导入到目录",
                         icon: <ListPlus size={14} />,
                         disabled: readOnly || formBusy !== "",
-                        onSelect: () => openImportBatchAt(treeMenu.node!.node_id),
-                      },
-                      {
-                        key: "node-new-batch",
-                        label: "新建分组",
-                        icon: <Layers size={14} />,
-                        disabled: readOnly || formBusy !== "",
-                        onSelect: () => openNewBatchAt(treeMenu.node!.node_id),
+                        onSelect: () => openBulkImportAt(treeMenu.node!.node_id),
                       },
                     ],
                     [
@@ -4842,76 +4697,25 @@ export function WorkbenchPage() {
           onSubmitUpdate={(values) => void updateTaskDefinition(values)}
         />
       ) : null}
-      {importBatchDialogOpen ? (
-        <WorkbenchImportBatchDialog
+      {bulkImportDialogOpen ? (
+        <WorkbenchBulkImportDialog
           open
           nodes={nodes}
           initialParentId={dialogParentId}
-          busy={formBusy === "import-batch"}
+          busy={formBusy === "bulk-import"}
           error={dialogError}
+          result={bulkImportResult}
           onOpenChange={(open) => {
-            setImportBatchDialogOpen(open);
-            if (!open) setDialogError("");
-          }}
-          onSubmit={(values) => void importBatch(values)}
-        />
-      ) : null}
-      {newBatchDialogOpen ? (
-        <WorkbenchNewBatchDialog
-          open
-          nodes={nodes}
-          initialParentId={dialogParentId}
-          busy={formBusy === "new-batch"}
-          error={dialogError}
-          result={batchResult}
-          onOpenChange={(open) => {
-            setNewBatchDialogOpen(open);
+            setBulkImportDialogOpen(open);
             if (!open) {
               setDialogError("");
-              setBatchResult(null);
+              setBulkImportResult(null);
             }
           }}
-          onSubmit={(values) => void createBatchAndImport(values)}
-          onRetry={() => void retryBatchResult()}
-          onViewPending={viewPendingFromResult}
-          onDone={closeBatchResult}
+          onSubmit={(values) => void bulkImportToDirectory(values)}
+          onDone={closeBulkImportResult}
         />
       ) : null}
-      <WorkbenchPendingTargetsDialog
-        open={pendingDialogOpen}
-        data={pendingTargets}
-        nodes={nodes}
-        busy={pendingBusy}
-        error={pendingError || pendingQueryError}
-        readOnly={readOnly}
-        onOpenChange={(open) => {
-          setPendingDialogOpen(open);
-          if (!open) setPendingError("");
-        }}
-        onRetry={(batch, targetId) => void retryPendingBatch(batch, targetId)}
-        onBuild={(batch, site) => void buildPendingSite(batch, site)}
-        onDismiss={askDismissPendingBatch}
-      />
-      <WorkbenchConfirmDialog
-        open={Boolean(dismissPendingTarget)}
-        title="忽略待接入提醒"
-        description={
-          dismissPendingTarget
-            ? `不再在待接入清单显示「${dismissPendingTarget.name}」的剩余目标。`
-            : ""
-        }
-        detail="只隐藏提醒，不取消正在进行的构建，不删除分组、任务或运行；再次添加同一分组会重新出现。"
-        confirmLabel="忽略此分组"
-        busy={dismissPendingBusy}
-        error={pendingError}
-        onOpenChange={(open) => {
-          if (!open) {
-            setDismissPendingTarget(null);
-            setPendingError("");
-          }
-        }}
-        onConfirm={() => void confirmDismissPendingBatch()}
-      />
       {attachRun ? (
         <WorkbenchAttachDialog
           open
