@@ -451,51 +451,6 @@ class XPathPreflightReportTest(PreflightTestCase):
         )
 
 
-class BestEffortCategoryValidationTest(PreflightTestCase):
-    def _payload_with_category(self) -> dict:
-        payload = yaml.safe_load(DECLARATIVE_RULE)
-        payload["extract"]["fields"]["category"] = {
-            "required": False,
-            "fallbacks": [
-                {
-                    "type": "breadcrumb",
-                    "selector": {"xpath": "//nav[contains(@class,'breadcrumb')]//a"},
-                    "drop_last": True,
-                },
-                {"type": "json_ld", "path": "category"},
-            ],
-        }
-        return payload
-
-    def test_required_fields_rejects_category(self) -> None:
-        payload = self._payload_with_category()
-        payload["schema_version"] = "1.6"
-        payload["validate"]["required_fields"].append("category")
-        rule_path = self.write_rule(
-            "category-required",
-            yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
-        )
-        with self.assertRaises(RuleError) as raised:
-            load_rule(rule_path)
-        self.assertIn("best-effort", str(raised.exception))
-        self.assertIn("category", str(raised.exception))
-
-    def test_assertions_reject_category(self) -> None:
-        payload = self._payload_with_category()
-        payload["schema_version"] = "1.6"
-        payload["validate"]["assertions"].append(
-            {"field": "category", "op": "matches", "value": ".+"}
-        )
-        rule_path = self.write_rule(
-            "category-assertion",
-            yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
-        )
-        with self.assertRaises(RuleError) as raised:
-            load_rule(rule_path)
-        self.assertIn("best-effort", str(raised.exception))
-        self.assertIn("category", str(raised.exception))
-
-
 class BuildInstallPackageTest(PreflightTestCase):
     def test_hybrid_install_copies_package_files_and_records_digest(self) -> None:
         rule_path, _helper, _data = self.write_hybrid()

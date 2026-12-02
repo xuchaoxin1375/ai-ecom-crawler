@@ -4198,6 +4198,10 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   absent, the runtime uses the page URL. `css_*` types require a CSS string;
   use `xpath_*` when the field needs XPath. For breadcrumbs, keep
   `type: breadcrumb` and pass `{{xpath: ...}}` as its `selector`.
+- Fallbacks are evaluated in order for every field. An empty value, a missing
+  target or a value rejected by `transforms` continues to the next fallback;
+  `preset` only expands to a list of candidates. This is the same mechanism for
+  images, names, descriptions, categories and every other field.
 - For `options`, first inventory every attribute-like control in the buy box,
   not just `#options`: native selects, radios, swatches, and separate
   `#additions`/paid-upgrade containers. Use the visible label and container
@@ -4245,8 +4249,9 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   `category`, use ordered fallbacks such as breadcrumb, JSON-LD `category` and a
   site-specific container; different product pages on the same site may hit
   different sources or none. `category` is never required: never add it to
-  `validate.required_fields` or `validate.assertions`, and never fail a product
-  for missing category.
+  `validate.required_fields` or `validate.assertions`, never set
+  `extract.fields.category.required: true`, and never fail a product for missing
+  category.
   For `options`, keep only purchasable configuration values. `Select`,
   `Select First:`, `Please select`, `Choose...`, `value=NULL_`, and disabled or
   hidden options are UI prompts, not product specs.

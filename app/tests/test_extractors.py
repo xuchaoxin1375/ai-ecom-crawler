@@ -680,5 +680,43 @@ class CategoryFallbackTests(unittest.TestCase):
         self.assertIsNone(extract_field(page, "category", self.field, self.plan))
 
 
+class FieldFallbackTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.plan = {"site": {"name": "Example", "locale": "en-US"}}
+
+    def test_empty_image_source_falls_back_to_next_rule(self) -> None:
+        payload = json.dumps(
+            {
+                "@context": "https://schema.org",
+                "@type": "Product",
+                "name": "Widget",
+                "image": "https://cdn.example.test/widget.jpg",
+            }
+        )
+        page = HtmlPage(
+            '<html><head><meta property="og:image" content="">'
+            "<script type='application/ld+json'>"
+            + payload
+            + "</script></head><body><h1>Widget</h1></body></html>",
+            "https://example.test/p",
+        )
+        field = {
+            "fallbacks": [
+                {
+                    "type": "css_attr",
+                    "selector": 'meta[property="og:image"]',
+                    "attr": "content",
+                    "absolute": True,
+                    "label": "og_image",
+                },
+                {"type": "json_ld", "path": "image", "label": "json_ld_image"},
+            ]
+        }
+        hit = extract_field(page, "primary_image_url", field, self.plan)
+        assert hit is not None
+        self.assertEqual(hit.value, "https://cdn.example.test/widget.jpg")
+        self.assertEqual(hit.source, "json_ld_image")
+
+
 if __name__ == "__main__":
     unittest.main()
