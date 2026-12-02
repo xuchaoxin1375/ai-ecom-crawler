@@ -35,8 +35,8 @@
 - `task_resources` 资源登记：登记子进程 PID 和 profile／临时目录；任务结束、取消或过期接管时按租约令牌回收，避免误删新持有者的资源。
 - 构建 harness 适配器：`harness/` 提供 `HarnessAdapter`、`OpenCodeHttpAdapter`、`OpenCodeServer`、构建工作区、HTTP/SSE 客户端和事件归一化；真实 `opencode serve` 的 session／事件／权限探针已跑通。
 - 构建期依赖请求桥：每个工作区写入 `request-dependency` 插件，Agent 调用 `request_dependency` 后写 `control/dependencies/requests/<id>.json`；`DependencyBridge` 在 host 侧按 `DependencyPolicy` 返回基线／allowlist 结果、安装 allowlist 包、挂起一次性审批或取消未决请求，再写 `responses/<id>.json`。安装支持 build 解释器的 `pip` 和 `uv pip --python`，安装后用 `importlib.metadata` 验证版本。
-- 批次目录树（P1）：批次页使用左侧目录树 + 右侧批次表／任务文件面板；新增 `GET /api/batch-tree`、`POST/PATCH/DELETE /api/batch-folders...`、`PATCH /api/batches/{batch_id}`、`POST /api/batches/move` 和 `folder_id`／`unfiled`／`archived_only` 筛选。分组只改变展示位置，批次不嵌套、任务不跨批次移动，解散分组不删除批次；设计与验收见 `docs/48`。
-- 前端：`frontend/` 是唯一 React 前端，覆盖任务工作台（任务树、最近任务、运行信息、新建/添加批次动作、目标目录）、任务列表／详情、构建记录／详情、模型配置和系统设置；批次列表、批次详情、站点详情和站点级构建入口已退役，批次只保留批量创建动作。
+- 批次目录树已退役（2026-12-02）：`batch_folders` 表、`batches.folder_id`、`GET /api/batch-tree`、`/api/batch-folders...`、`POST /api/batches/move` 和目录筛选已从生产代码删除；旧库首次以可写模式打开时直接删除旧表和列。工作台用目录组织任务，批次只保留启动、隐藏接入和 `batch_id` 等尚未拆完的路径；设计与历史验收见 `docs/48`。
+- 前端：`frontend/` 是唯一 React 前端，覆盖任务工作台（任务树、最近任务、运行信息、目录批量导入）、任务列表／详情、构建记录／详情、模型配置和系统设置；批次列表、批次详情、站点详情、批次目录树和批次导入弹窗已退役，批次只保留启动、隐藏接入和 `batch_id` 等未拆路径。
 - 站点构建入口：`needs_onboarding` 站点可在站点详情启动构建 Agent；站点进入 `building`，主机验证通过后规则以 `candidate` 安装并自动激活、站点变为 `ready`，失败则回到 `needs_onboarding`；已可采站点的定向修复默认只产生候选，需在站点详情人工激活。已 `ready` 的站点可在同一面板使用“重新验证／修复规则”：构建 Agent 读取已安装规则、当前任务结果和样例页，修复描述块／字段缺口后重新验证；失败时保留原规则和已有采集数据。修复 brief 自动带当前任务的计数、覆盖、内容审计、前 10 条质量异常和最多 8 个样本 URL。站点详情提供 SSE 构建时间线（思考、工具调用、可见文本按时间合并；思考默认展开并实时追加）、“验证失败后自动修复 1 轮”、“全量目录”和“归档样例页面”；本地试点默认开启实时思考并写入 trace，`ECOM_BUILD_CAPTURE_REASONING=0`／`ECOM_BUILD_PERSIST_REASONING=0` 可关闭；构建启动前 host 机会式探测 robots.txt，只把 `Sitemap:` URL 注入 brief，失败不阻塞，不读整份、不按 disallow 拦截；构建 workspace 写入 `work/AGENTS.md` 固定阅读顺序和“不要读 robots 全文”的规则；全量目录只提高规则目标商品数，验证仍用少量商品，通过后从批次详情启动全量采集，不设商品数或时长上限。
 - 描述块合成与审计：规则可用 `compose` 按 DOM 顺序合并叙事正文、`ul.feature-list`、规格标签页等多个块，块级去重并支持 `exclude_selectors` 排除促销角标；`extract.fields.description_html.audit.blocks` 声明必须进入最终描述的页面块。主机验证会检查 `content_audit.description_gaps`，有缺口时触发自动修复；任务结果的 `content_audit` 记录审计商品数和缺口样例，任务详情显示“内容完整度”。
 - 已采数据预览：站点详情在任务运行中每 3 秒刷新最近有效商品，展示图片、名称、价格、品牌／分类和来源链接；任务结束后保留最近 10 条预览。下方“CSV 表格预览”按导出 9 列结构分页展示（运行中读 `products.jsonl`，结束后读 `products.csv`）；点击主图在弹窗内查看大图并支持缩放、复制 URL、下载和打开原图，点击“查看全文”在弹窗内查看完整描述并支持复制文本／HTML 和在应用内预览来源页。
@@ -58,7 +58,7 @@
 - `src/ecom_crawler/`：应用代码。
 - `src/ecom_crawler/runtime/`、`executor/`：从 R06 抽取的静态运行时和提取器；`runtime/browser.py` 是 Patchright CDP 浏览器 fetcher。
 - `src/ecom_crawler/web/`：本地 FastAPI 应用。
-- `frontend/`：React 19 + TypeScript + Vite + Tailwind v4 的唯一前端（任务工作台 + 任务列表／详情 + 构建记录 + 模型配置 + 系统设置）；批次只保留新建／添加动作；构建产物挂在 `/`；设计依据见 `docs/35` 和 ADR 0012。
+- `frontend/`：React 19 + TypeScript + Vite + Tailwind v4 的唯一前端（任务工作台 + 任务列表／详情 + 构建记录 + 模型配置 + 系统设置）；批次管理面已退役，批次只保留启动、隐藏接入和 `batch_id` 等未拆路径；构建产物挂在 `/`；设计依据见 `docs/35` 和 ADR 0012。
 - `src/ecom_crawler/execution.py`、`bridge.py`：执行入口与 R06→D02 转换。
 - `schemas/`：候选输入、内部商品记录和任务结果的 JSON Schema。
 - `tests/`：T1 契约／单元测试和本地 fixture 集成测试，无外部网络。

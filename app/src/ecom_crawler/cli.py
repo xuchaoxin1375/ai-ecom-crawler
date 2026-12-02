@@ -813,7 +813,7 @@ def _reset_content(args: argparse.Namespace) -> int:
     for table, count in counts.items():
         print(f"  {table}: {count}")
     print(f"  total rows: {sum(counts.values())}")
-    print("will keep: app_settings, batch_folders, batches, batch_sites (pointers reset)")
+    print("will keep: app_settings, batches, batch_sites (pointers reset)")
     if not args.yes:
         print("dry-run only; pass --yes to execute")
         return 0

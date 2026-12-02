@@ -222,14 +222,63 @@ class BatchStoreTests(unittest.TestCase):
             build_columns = {
                 row[1] for row in connection.execute("PRAGMA table_info(builds)")
             }
+            batch_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(batches)")
+            }
         finally:
             connection.close()
         self.assertIn("batches", tables)
         self.assertIn("batch_sites", tables)
         self.assertIn("builds", tables)
+        self.assertNotIn("batch_folders", tables)
         self.assertIn("batch_id", task_columns)
+        self.assertNotIn("folder_id", batch_columns)
         self.assertIn("proxy", site_columns)
         self.assertIn("proxy", build_columns)
+
+    def test_old_batch_folder_schema_is_removed_on_open(self) -> None:
+        self.store.create_batch(Batch(batch_id="b-legacy", name="Legacy"))
+        with closing(sqlite3.connect(self.root / "tasks.db")) as connection:
+            connection.execute("ALTER TABLE batches ADD COLUMN folder_id TEXT")
+            connection.execute(
+                "UPDATE batches SET folder_id = 'f-legacy' WHERE batch_id = 'b-legacy'"
+            )
+            connection.execute(
+                "CREATE INDEX idx_batches_folder ON batches(folder_id)"
+            )
+            connection.execute(
+                """
+                CREATE TABLE batch_folders (
+                    folder_id TEXT PRIMARY KEY,
+                    parent_id TEXT,
+                    name TEXT NOT NULL,
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                "INSERT INTO batch_folders (folder_id, name, created_at, updated_at) "
+                "VALUES ('f-legacy', 'Legacy folder', 'now', 'now')"
+            )
+            connection.commit()
+        reopened = TaskStore(self.root / "tasks.db")
+        batch = reopened.get_batch("b-legacy")
+        self.assertIsNotNone(batch)
+        self.assertEqual(batch.name, "Legacy")
+        with closing(sqlite3.connect(self.root / "tasks.db")) as connection:
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'"
+                )
+            }
+            batch_columns = {
+                row[1] for row in connection.execute("PRAGMA table_info(batches)")
+            }
+        self.assertNotIn("batch_folders", tables)
+        self.assertNotIn("folder_id", batch_columns)
 
     def test_batch_crud_and_site_link(self) -> None:
         batch = Batch(batch_id="b-1", name="France", country="FR", market="FR")

@@ -6,7 +6,6 @@ import {
   feedbackNeedsSamples,
   feedbackStatusLabel,
   feedbackStatusTone,
-  siteTaskHref,
   summarizeTasks,
   taskMatchesQuery,
   taskNeedsAttention,
@@ -136,11 +135,5 @@ describe("task helpers", () => {
     expect(taskRuleIsStale(item, { rule_id: "other", rule_version: "1.0.0" })).toBe(
       true,
     );
-  });
-
-  it("builds site deep links only with both ids", () => {
-    expect(siteTaskHref(task())).toBe("/batches/b-1/sites/example.fr");
-    expect(siteTaskHref(task({ batch_id: null }))).toBeNull();
-    expect(siteTaskHref(task({ site_key: null }))).toBeNull();
   });
 });

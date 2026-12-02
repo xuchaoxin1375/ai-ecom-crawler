@@ -173,15 +173,3 @@ export function taskRuleIsStale(
     siteRule.rule_id !== task.plan_id || siteRule.rule_version !== task.plan_version
   );
 }
-
-export function siteTaskHref(task: TaskSummary): string | null {
-  if (!task.batch_id || !task.site_key) return null;
-  return `/batches/${encodeURIComponent(task.batch_id)}/sites/${encodeURIComponent(
-    task.site_key,
-  )}`;
-}
-
-export function batchHref(task: TaskSummary): string | null {
-  if (!task.batch_id) return null;
-  return `/batches/${encodeURIComponent(task.batch_id)}`;
-}

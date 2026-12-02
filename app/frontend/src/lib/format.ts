@@ -1,5 +1,3 @@
-import type { BatchStatus, Readiness } from "./api";
-
 export type Tone = "neutral" | "success" | "warning" | "danger" | "info";
 
 const ESC = String.fromCharCode(27);
@@ -8,38 +6,6 @@ const ANSI_RE = new RegExp(`${ESC}(?:[@-Z\\\\-_]|\\[[0-?]*[ -/]*[@-~])`, "g");
 /** Remove terminal colour/control sequences before rendering text. */
 export function stripAnsi(value: string): string {
   return value.replace(ANSI_RE, "");
-}
-
-export const BATCH_STATUS_LABELS: Record<BatchStatus, string> = {
-  DRAFT: "草稿",
-  PARTIAL_READY: "部分就绪",
-  RUNNING: "运行中",
-  PARTIAL: "部分完成",
-  FINISHED: "已完成",
-  ARCHIVED: "已归档",
-};
-
-export const READINESS_LABELS: Record<Readiness, string> = {
-  ready: "可采",
-  needs_onboarding: "待接入",
-  building: "构建中",
-  invalid: "无效",
-  duplicate: "重复",
-};
-
-export function batchStatusTone(status: BatchStatus): Tone {
-  if (status === "FINISHED") return "success";
-  if (status === "RUNNING") return "info";
-  if (status === "PARTIAL_READY" || status === "PARTIAL") return "warning";
-  return "neutral";
-}
-
-export function readinessTone(readiness: Readiness): Tone {
-  if (readiness === "ready") return "success";
-  if (readiness === "needs_onboarding" || readiness === "building") {
-    return "warning";
-  }
-  return "danger";
 }
 
 const TASK_STATE_LABELS: Record<string, string> = {
@@ -149,15 +115,6 @@ export function taskStatusTone(
   if (outcome === "FAILED") return "danger";
   if (outcome === "CANCELLED") return "neutral";
   return taskStateTone(state);
-}
-
-export function siteStatusText(
-  readiness: Readiness,
-  taskState: string | null | undefined,
-): string {
-  if (readiness === "ready" && !taskState) return "未开始";
-  if (readiness === "ready" && taskState) return "已创建任务";
-  return "";
 }
 
 export function formatTime(

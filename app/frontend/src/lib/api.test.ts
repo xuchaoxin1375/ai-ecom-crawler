@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { getPagePreview, pauseTask, resumeBatch, startTask } from "./api";
+import { getPagePreview, pauseTask, startTask } from "./api";
 
 function jsonResponse(body: unknown, status = 200) {
   return {
@@ -45,15 +45,6 @@ describe("task control API", () => {
     await expect(startTask("task-1")).resolves.toEqual(task);
     expect(fetchMock.mock.calls[0][0]).toBe("/api/tasks/task-1/start");
     expect(fetchMock.mock.calls[1][0]).toBe("/api/tasks/task-1");
-  });
-
-  it("resumes a batch through the batch resume endpoint", async () => {
-    const response = { accepted: [], skipped: [], batch: { batch_id: "b-1" } };
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(response, 202));
-    vi.stubGlobal("fetch", fetchMock);
-
-    await expect(resumeBatch("b-1")).resolves.toEqual(response);
-    expect(fetchMock.mock.calls[0][0]).toBe("/api/batches/b-1/resume");
   });
 
   it("requests the page preview with task and source", async () => {

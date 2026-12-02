@@ -82,7 +82,6 @@ _MODULE_SECONDS = {
     "tests.test_test_runner": 5,
     "tests.test_shopify": 3,
     "tests.test_stop_evidence": 3,
-    "tests.test_batch_folders": 3,
     "tests.test_run_config": 3,
     "tests.test_feedback": 3,
     "tests.test_resources": 2,

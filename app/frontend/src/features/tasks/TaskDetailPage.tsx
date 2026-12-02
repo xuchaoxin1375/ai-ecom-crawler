@@ -33,7 +33,6 @@ import {
   ApiError,
   archiveTask,
   cancelTask,
-  getBatch,
   getBuilds,
   getSystemInfo,
   getTask,
@@ -79,7 +78,7 @@ import { FeedbackPanel } from "./FeedbackPanel";
 import { QualityExceptionsSection } from "./QualityExceptionsSection";
 import { TaskItemsSection } from "./TaskItemsSection";
 import { TaskRequestLogSection } from "./TaskRequestLogSection";
-import { taskRuleIsStale, taskTypeLabel } from "./task";
+import { taskTypeLabel } from "./task";
 import { useTaskStream } from "./useTaskStream";
 import { TaskNextActions } from "./TaskNextActions";
 import {
@@ -342,27 +341,17 @@ export function TaskDetailPage() {
     setSearchParams(params, { replace: true, state: location.state });
   }, [searchParams, setSearchParams, location.state]);
 
-  const batchQuery = useQuery({
-    queryKey: ["batch", taskQuery.data?.batch_id],
-    queryFn: ({ signal }) => getBatch(taskQuery.data?.batch_id ?? "", signal),
-    enabled: Boolean(taskQuery.data?.batch_id),
-    staleTime: 30_000,
-  });
-
   const task: TaskSummary | undefined = taskQuery.data;
   const active = taskIsActive(task);
   const siteLabel = task?.workbench?.name || task?.site_key || task?.plan_id || "";
   const detailsCleared = Boolean(task?.cleanup?.details_cleared_at);
   const resultsCleared = Boolean(task?.cleanup?.results_cleared_at);
   const quality = task?.quality_exceptions ?? [];
-  const site = batchQuery.data?.sites.find((item) => item.site_key === task?.site_key);
-  const siteRule = site?.rule ?? null;
-  const stale = task ? (task.rule?.stale ?? taskRuleIsStale(task, siteRule)) : false;
+  const stale = task ? (task.rule?.stale ?? false) : false;
   const evidenceText = task ? stopEvidenceText(task) : "";
   const stopDetailText =
     task?.stop_detail_code === "language_mismatch" ? "" : task?.stop_detail;
-  const activeVersion = task?.rule?.active_version ?? siteRule?.rule_version;
-  const exportTaskId = site?.export_task_id ?? null;
+  const activeVersion = task?.rule?.active_version ?? null;
   const canStopRewrite = Boolean(task && STOP_REWRITE_TASK_STATES.has(task.state));
   const buildsQuery = useQuery({
     queryKey: ["builds", "task", task?.workbench?.node_id],
@@ -462,19 +451,9 @@ export function TaskDetailPage() {
           : !rewriteSourceBuild
             ? "无已结束构建"
             : null;
-  const currentDelivery = Boolean(
-    task && exportTaskId && exportTaskId === task.task_id,
-  );
-  const supersededDelivery = Boolean(
-    task && exportTaskId && exportTaskId !== task.task_id,
-  );
-
   function applyTask(next: TaskSummary) {
     queryClient.setQueryData(["task", taskId], next);
     void queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    if (next.batch_id) {
-      void queryClient.invalidateQueries({ queryKey: ["batch", next.batch_id] });
-    }
   }
 
   function refresh() {
@@ -666,11 +645,6 @@ export function TaskDetailPage() {
       void queryClient.invalidateQueries({ queryKey: ["builds"] });
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
       void queryClient.invalidateQueries({ queryKey: ["workbench"] });
-      if (task.batch_id) {
-        void queryClient.invalidateQueries({
-          queryKey: ["batch", task.batch_id],
-        });
-      }
       navigate(`/builds/${encodeURIComponent(response.build.build_id)}`);
     } catch (exc) {
       if (token !== stopRewriteToken.current) return;
@@ -958,37 +932,6 @@ export function TaskDetailPage() {
       ),
     });
   }
-  if (supersededDelivery && exportTaskId) {
-    noticeItems.push({
-      key: "superseded-delivery",
-      tone: "info",
-      content: (
-        <>
-          分组当前交付已切换到{" "}
-          <Link
-            className="font-medium text-accent underline"
-            to={`/tasks/${encodeURIComponent(exportTaskId)}`}
-          >
-            {exportTaskId}
-          </Link>
-          {site?.delivery_task ? (
-            <>
-              {" "}
-              ·{" "}
-              <code className="font-mono text-xs">
-                {site.delivery_task.plan_id}@{site.delivery_task.plan_version}
-              </code>
-              <span className="text-ink-3">
-                {" "}
-                · 结束 {formatTime(site.delivery_task.finished_at)}
-              </span>
-            </>
-          ) : null}
-          。此页保留旧运行和证据，不影响历史回查。
-        </>
-      ),
-    });
-  }
   const primaryNotice = noticeItems[0] ?? null;
   const secondaryNotices = noticeItems.slice(1);
 
@@ -1015,7 +958,7 @@ export function TaskDetailPage() {
       <FeedbackPanel
         key={newFeedback ? "new" : "list"}
         task={task}
-        deliveryTaskId={site?.delivery_task_id ?? null}
+        deliveryTaskId={task.result_exportable ? task.task_id : null}
         initialOpen={newFeedback}
       />
       {isDiscovery ? (
@@ -1260,16 +1203,6 @@ export function TaskDetailPage() {
               {task.archived_at ? (
                 <Badge tone="neutral" dot={false}>
                   已归档
-                </Badge>
-              ) : null}
-              {currentDelivery ? (
-                <Badge tone="success" dot={false}>
-                  当前交付
-                </Badge>
-              ) : null}
-              {supersededDelivery ? (
-                <Badge tone="neutral" dot={false}>
-                  非当前交付
                 </Badge>
               ) : null}
               {stale && activeVersion ? (
