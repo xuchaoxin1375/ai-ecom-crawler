@@ -3675,6 +3675,10 @@ Read first, in this order:
   rendered page after a challenge) as `samples/<slug>.html`. Add
   `<slug>.url` with the page URL only when the HTML has no canonical link.
   The checker audits `samples/` against `audit.blocks`.
+- Work from saved pages: one entry page, one listing page and one product page
+  are enough for the first candidate. Reuse them; do not write a new probe
+  script for each selector question. Put selectors in `rule.yaml` and let
+  `check_rule.py` drive any additional inspection.
 - After writing `../out/plan/rule.yaml` and after every rule edit, run
   `python check_rule.py` from `work/`. Fix every `ERROR` line and run it
   again.
@@ -3905,6 +3909,11 @@ candidate; the host validates and installs it.
                 "`html_index` or `sitemap`.\n"
             )
         catalog_lines += (
+            "- Entry coverage: if a directory/homepage needs multiple discovery sources, "
+            "include the exact entry URL as the first listing source and keep every "
+            "source under that path; a source outside the entry or a `sitemap` source "
+            "fails the host's exact-entry check. A single `entry_links` sample needs no "
+            "`discovery.sources`.\n"
             f"- Host validation budget: up to {task.limits.get('max_products')} products, "
             f"{self.validation_seconds}s; browser rules get at least "
             f"{self.browser_validation_seconds}s.\n"
@@ -4000,7 +4009,9 @@ checks. Start with the reference manifest. Read schema or skill sections only
 when a field or access problem calls for them. Once the core fields are proven,
 write the candidate and notes, collect one set of visual evidence, and return.
 The host runs the validation; do not run a second catalog or repeat checks
-that the recorded sample already answers.
+that the recorded sample already answers. Prefer one saved entry/listing/product
+set and at most two small local probe scripts; put selectors in `rule.yaml` and
+use `check_rule.py` instead of writing a new script for each selector question.
 {discovery_instruction}
 {resource_section}
 ## Required output
