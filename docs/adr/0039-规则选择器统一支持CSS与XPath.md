@@ -60,7 +60,7 @@ extract:
 - `xpath_attr`：取第一个非空属性值，支持 `absolute` 和 `srcset` 语义。
 - `xpath_html`：取第一个元素的 inner HTML，支持 `exclude_selectors`。
 
-`compose` 的 `parts` 同样支持这三种类型；`breadcrumb` 继续使用语义化的 `drop_last`／`exclude`，只把 `selector` 换成统一值。
+`compose` 的 `parts` 同样支持这三种类型；`breadcrumb` 继续使用语义化的 `drop_last`／`exclude`，只把 `selector` 换成统一值。`category`／`breadcrumb` 仍是可选字段：同一站点的部分商品可能没有面包屑或分类标记，缺失时保持空值并记录原因，不加入 `validate.required_fields`，也不因此判商品失败。
 
 ### 校验与预检
 

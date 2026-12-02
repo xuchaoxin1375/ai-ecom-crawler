@@ -4241,7 +4241,10 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   empty or rendered only by JavaScript, do not declare it; a single narrative
   block is valid when that is all the static page provides. Optional fields
   (`category`, `brand`, `options`) may be omitted when the page has no reliable
-  static source; do not invent a fallback type or a value for them.
+  static source; do not invent a fallback type or a value for them. `category`
+  is never required: some products on the same site may lack breadcrumbs or
+  category markup, so never add it to `validate.required_fields` and never fail
+  a product for missing category.
   For `options`, keep only purchasable configuration values. `Select`,
   `Select First:`, `Please select`, `Choose...`, `value=NULL_`, and disabled or
   hidden options are UI prompts, not product specs.

@@ -554,6 +554,46 @@ class ExecutionTests(unittest.TestCase):
             }
             self.assertNotIn(f"{base}/p3.html", product_urls)
 
+    def test_optional_category_missing_is_not_failure_or_quality_exception(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary, fixture_server() as base:
+            root = Path(temporary)
+            rule = root / "rule.yaml"
+            text = RULE_TEMPLATE.replace("__BASE__", base)
+            text = text.replace(
+                "    category:\n"
+                "      required: false\n"
+                "      fallbacks:\n"
+                '        - {type: constant, value: "Fixtures", label: "category"}\n',
+                "",
+            )
+            rule.write_text(text, encoding="utf-8")
+            result = run_and_export(
+                rule_path=rule,
+                db_path=root / "tasks.db",
+                out_root=root / "tasks",
+                task_id="fixture-no-category",
+                task_type="product",
+                max_products=2,
+                max_seconds=30,
+                max_attempts=1,
+                per_domain_rps=50,
+            )
+            self.assertEqual(result.task_result["counts"]["valid_products"], 2)
+            self.assertEqual(result.task_result["counts"]["failed_products"], 0)
+            self.assertEqual(result.task_result["quality_exceptions"], [])
+            assert result.export_dir is not None
+            records = [
+                json.loads(line)
+                for line in (result.export_dir / "records.jsonl")
+                .read_text(encoding="utf-8")
+                .splitlines()
+                if line.strip()
+            ]
+            self.assertEqual(len(records), 2)
+            for record in records:
+                self.assertEqual(record["category"], "")
+                self.assertEqual(record["missing_reasons"]["category"], "NOT_FOUND")
+
     def test_optional_brand_missing_is_not_quality_exception(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, fixture_server() as base:
             root = Path(temporary)
