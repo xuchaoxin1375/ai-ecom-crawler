@@ -2055,6 +2055,28 @@ export interface BuildMessage {
   role?: string;
 }
 
+export type DiffLineType = "context" | "add" | "remove";
+
+export interface DiffLine {
+  type: DiffLineType;
+  old_line: number | null;
+  new_line: number | null;
+  text: string;
+}
+
+export interface DiffHunk {
+  header: string;
+  lines: DiffLine[];
+}
+
+export interface ToolChange {
+  path: string;
+  additions: number;
+  deletions: number;
+  hunks: DiffHunk[];
+  truncated: boolean;
+}
+
 export interface BuildTimelineItem {
   kind: "text" | "reasoning" | "tool";
   created_at: string | null;
@@ -2071,6 +2093,7 @@ export interface BuildTimelineItem {
   input?: unknown;
   output?: string | null;
   duration_ms?: number | null;
+  change?: ToolChange;
 }
 
 export interface BuildMessages {

@@ -147,6 +147,7 @@ MARKET_CURRENCY = {
 }
 RULE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 TIMELINE_LIMIT = 200
+TIMELINE_CHANGE_BUDGET = 96_000
 BUILD_SESSION_TITLE_LIMIT = 90
 BUILD_SESSION_TITLE_LABELS = {
     "build": "构建规则",
@@ -1026,6 +1027,49 @@ def _validation_error_message(
     return ", ".join(parts)
 
 
+def _change_size(change: Any) -> int:
+    if not isinstance(change, dict):
+        return 0
+    return len(json.dumps(change, ensure_ascii=False, separators=(",", ":")))
+
+
+def _apply_change_budget(
+    entries: list[dict[str, Any]], *, budget: int = TIMELINE_CHANGE_BUDGET
+) -> list[dict[str, Any]]:
+    """Keep the newest diffs when the timeline payload exceeds its budget.
+
+    Each change is already individually bounded.  A timeline can still contain
+    many edits, so degrade the oldest changes first: first keep only the
+    path/count summary, then drop the change entirely.  Recent work keeps its
+    full hunks.  The degradation is deliberately deterministic so tests and
+    clients see stable payloads.
+    """
+    total = sum(_change_size(entry.get("change")) for entry in entries)
+    if total <= budget:
+        return entries
+
+    for entry in entries:
+        if total <= budget:
+            break
+        change = entry.get("change")
+        if not isinstance(change, dict) or not change.get("hunks"):
+            continue
+        summary = {**change, "hunks": [], "truncated": True}
+        total -= _change_size(change) - _change_size(summary)
+        entry["change"] = summary
+
+    for entry in entries:
+        if total <= budget:
+            break
+        change = entry.get("change")
+        if not isinstance(change, dict):
+            continue
+        total -= _change_size(change)
+        entry.pop("change", None)
+
+    return entries
+
+
 def _trace_timeline(
     trace: dict[str, Any], *, limit: int = TIMELINE_LIMIT
 ) -> tuple[list[dict[str, Any]], bool]:
@@ -1055,17 +1099,18 @@ def _trace_timeline(
     for item in trace.get("tools") or []:
         if not isinstance(item, dict):
             continue
-        entries.append(
-            {
-                "kind": "tool",
-                "created_at": item.get("created_at"),
-                "name": str(item.get("name") or "unknown"),
-                "status": str(item.get("status") or ""),
-                "input": item.get("input"),
-                "output": item.get("output"),
-                "duration_ms": item.get("duration_ms"),
-            }
-        )
+        entry = {
+            "kind": "tool",
+            "created_at": item.get("created_at"),
+            "name": str(item.get("name") or "unknown"),
+            "status": str(item.get("status") or ""),
+            "input": item.get("input"),
+            "output": item.get("output"),
+            "duration_ms": item.get("duration_ms"),
+        }
+        if item.get("change") is not None:
+            entry["change"] = item["change"]
+        entries.append(entry)
     entries.sort(
         key=lambda item: (
             item.get("created_at") is None,
@@ -1073,7 +1118,7 @@ def _trace_timeline(
         )
     )
     truncated = len(entries) > limit
-    return entries[-limit:], truncated
+    return _apply_change_budget(entries[-limit:]), truncated
 
 
 def _merge_reasoning_timeline(
@@ -1197,6 +1242,8 @@ def _live_timeline(
             }
             if data.get("input") is not None:
                 entry["input"] = data["input"]
+            if data.get("change") is not None:
+                entry["change"] = data["change"]
             entries.append(entry)
         elif event_type == "tool_input":
             call_id = data.get("call_id")
@@ -1211,6 +1258,8 @@ def _live_timeline(
             if target is not None:
                 if data.get("input") is not None:
                     target["input"] = data["input"]
+                if data.get("change") is not None:
+                    target["change"] = data["change"]
                 name = str(data.get("tool") or "")
                 if name and not name.startswith("call_") and str(
                     target.get("name") or ""
@@ -1240,6 +1289,8 @@ def _live_timeline(
                 target["output"] = data["output"]
             if data.get("input") is not None and target.get("input") is None:
                 target["input"] = data["input"]
+            if data.get("change") is not None:
+                target["change"] = data["change"]
             name = str(data.get("tool") or "")
             if name and not name.startswith("call_") and str(
                 target.get("name") or ""
@@ -1248,7 +1299,7 @@ def _live_timeline(
     flush_text()
     flush_reasoning()
     truncated = len(entries) > limit
-    return entries[-limit:], truncated
+    return _apply_change_budget(entries[-limit:]), truncated
 
 
 

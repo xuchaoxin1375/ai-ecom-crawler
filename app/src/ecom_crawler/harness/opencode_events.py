@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from .models import HarnessEvent, utc_now
-from .trace import summarize_tool_input, summarize_tool_output
+from .trace import summarize_tool_change, summarize_tool_input, summarize_tool_output
 
 # OpenCode event names are experimental; keep the mapping in one place so an
 # upstream rename fails tests instead of leaking into the build UI.
@@ -68,6 +68,15 @@ def _tool_name(data: dict[str, Any]) -> str | None:
     return None
 
 
+def _tool_input_value(data: dict[str, Any]) -> Any:
+    """Return the raw input payload from either parsed or streamed shape."""
+    for key in ("input", "text", "args"):
+        value = data.get(key)
+        if value not in (None, ""):
+            return value
+    return None
+
+
 def _summary(raw_type: str, data: dict[str, Any]) -> dict[str, Any]:
     if raw_type == "server.connected":
         return {}
@@ -88,25 +97,34 @@ def _summary(raw_type: str, data: dict[str, Any]) -> dict[str, Any]:
                 summary[key] = value
         return summary
     if raw_type in {"session.tool.called", "session.tool.input.started"}:
-        summary: dict[str, Any] = {"tool": _tool_name(data)}
+        name = _tool_name(data)
+        summary: dict[str, Any] = {"tool": name}
         if "id" in data:
             summary["call_id"] = data["id"]
-        tool_input = summarize_tool_input(data.get("input"))
+        raw_input = _tool_input_value(data)
+        tool_input = summarize_tool_input(raw_input)
         if tool_input is not None:
             summary["input"] = tool_input
+        change = summarize_tool_change(name, raw_input)
+        if change is not None:
+            summary["change"] = change
         return summary
     if raw_type == "session.tool.input.ended":
-        summary = {"tool": _tool_name(data)}
+        name = _tool_name(data)
+        summary = {"tool": name}
         if "id" in data:
             summary["call_id"] = data["id"]
-        tool_input = summarize_tool_input(
-            data.get("text") or data.get("input") or data.get("args")
-        )
+        raw_input = _tool_input_value(data)
+        tool_input = summarize_tool_input(raw_input)
         if tool_input is not None:
             summary["input"] = tool_input
+        change = summarize_tool_change(name, raw_input)
+        if change is not None:
+            summary["change"] = change
         return summary
     if raw_type in {"session.tool.success", "session.tool.failed"}:
-        summary = {"tool": _tool_name(data)}
+        name = _tool_name(data)
+        summary = {"tool": name}
         if "id" in data:
             summary["call_id"] = data["id"]
         output = summarize_tool_output(
@@ -118,6 +136,9 @@ def _summary(raw_type: str, data: dict[str, Any]) -> dict[str, Any]:
         )
         if output:
             summary["output"] = output
+        change = summarize_tool_change(name, _tool_input_value(data))
+        if change is not None:
+            summary["change"] = change
         return summary
     if raw_type == "session.text.delta":
         delta = str(data.get("delta") or "")

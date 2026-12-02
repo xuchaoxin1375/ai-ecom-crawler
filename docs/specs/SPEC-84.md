@@ -2,7 +2,7 @@
 title: Agent 时间线 Diff 与 Thinking 展示
 spec_id: SPEC-84
 document_type: spec
-status: draft
+status: implemented
 owner: OpenCode
 design: ../84-Agent时间线Diff与Thinking展示设计.md
 updated: 2026-12-02
@@ -48,7 +48,7 @@ updated: 2026-12-02
 | AC-01 | MUST | edit/patch 的 `change.path`、`additions`、`deletions`、`hunks`、`truncated` 正确；增删计数是完整 diff 的计数。 |
 | AC-02 | MUST | 缺少 old/new、旧 trace、非编辑工具不生成 `change`；旧构建页面显示“历史构建未记录编辑内容”，不伪造 diff。 |
 | AC-03 | MUST | 新版时间线中 edit/patch 独立成行，显示 basename、`+N -N`、状态和耗时；read/grep/glob/shell/webfetch 仍分组。 |
-| AC-04 | MUST | Diff 显示旧/新行号、`+`／`-`／上下文和截断提示；长行和长 diff 在容器内滚动，不造成页面级横向溢出。 |
+| AC-04 | MUST | Diff 显示单列行号（删除用旧行号，新增/上下文用新行号）、`+`／`-`／上下文和截断提示；长行和长 diff 在容器内滚动，不造成页面级横向溢出。 |
 | AC-05 | MUST | 新版时间线最新 Thinking 展开、旧 Thinking 收起；小 diff 展开、大 diff 收起；失败和运行中展开；经典版保持原行为。 |
 | AC-06 | MUST | Thinking 使用 Markdown 渲染，正文限高滚动；行内代码和代码块可读。 |
 | AC-07 | MUST | 现有 `_redact` 对工具输出和消息的行为不变；diff 只做 ANSI 清理和大小截断；文档写明本切片取舍。 |
@@ -83,6 +83,15 @@ updated: 2026-12-02
 - 新字段全部可选；旧前端忽略 `change`。
 - 旧构建无 diff，显示明确空态。
 - 回滚删除 `change` 字段和 diff 组件即可；不需要数据库迁移。
+
+## 实现状态
+
+2026-12-02：T-01～T-05 已实现，待用户验收。
+
+- 后端 `summarize_tool_change()`、事件 `change`、trace／live timeline 投影和总预算降级已完成。
+- 前端 `ToolChange` 类型、编辑拆组、`AgentChangeRow`／`AgentDiff`、Thinking Markdown 限高、新版智能展开已完成；经典版未改变。
+- 受控 fixture 走查证据在仓库外 `workbench/timeline-diff-20261202/`；fixture 复制自 `build-9ab87f718a95` 并补写合成 diff，不是生产数据。
+- 旧构建没有 `change`，页面显示“历史构建未记录编辑内容”，不伪造 diff。
 
 ## 验证
 

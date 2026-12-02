@@ -4,6 +4,9 @@ import {
   formatElapsedSeconds,
   formatTimelineDuration,
   groupBuildTimeline,
+  isEditDiffTool,
+  isFileEditTool,
+  isSmallChange,
   toolSubject,
   toolVerb,
 } from "./buildTimelineModel";
@@ -52,6 +55,26 @@ describe("groupBuildTimeline", () => {
       "activity",
     ]);
   });
+
+  it("pulls file edits out of grouped tool activity", () => {
+    const entries = groupBuildTimeline([
+      tool({ name: "read", input: { path: "brief.md" } }),
+      tool({ name: "edit", input: { path: "out/plan/rule.yaml" } }),
+      tool({ name: "write", input: { path: "out/plan/rule.yaml" } }),
+      tool({ name: "shell" }),
+    ]);
+
+    expect(entries.map((entry) => entry.kind)).toEqual([
+      "activity",
+      "activity",
+      "activity",
+      "activity",
+    ]);
+    expect(
+      entries.map((entry) => (entry.kind === "activity" ? entry.items.length : 0)),
+    ).toEqual([1, 1, 1, 1]);
+    expect(entries[1]?.kind === "activity" && entries[1].items[0]?.name).toBe("edit");
+  });
 });
 
 describe("toolSubject", () => {
@@ -69,6 +92,24 @@ describe("toolSubject", () => {
     expect(toolSubject(tool({ name: "fetch_page", input: null }))).toBe("fetch_page");
     expect(toolSubject(tool({ name: "call_123", input: null }))).toBe("工具调用");
   });
+
+  it("prefers the change path for edit rows", () => {
+    expect(
+      toolSubject(
+        tool({
+          name: "edit",
+          input: null,
+          change: {
+            path: "out/plan/rule.yaml",
+            additions: 1,
+            deletions: 1,
+            hunks: [],
+            truncated: false,
+          },
+        }),
+      ),
+    ).toBe("out/plan/rule.yaml");
+  });
 });
 
 describe("tool labels and durations", () => {
@@ -77,7 +118,28 @@ describe("tool labels and durations", () => {
     expect(toolVerb("webfetch")).toBe("抓取");
     expect(toolVerb("read")).toBe("读取");
     expect(toolVerb("write")).toBe("写入");
+    expect(toolVerb("edit")).toBe("编辑");
+    expect(toolVerb("patch")).toBe("编辑");
     expect(toolVerb("grep")).toBe("搜索");
+  });
+
+  it("separates file edit tools and identifies small diffs", () => {
+    expect(isFileEditTool("edit")).toBe(true);
+    expect(isFileEditTool("patch")).toBe(true);
+    expect(isFileEditTool("write")).toBe(true);
+    expect(isFileEditTool("read")).toBe(false);
+    expect(isEditDiffTool("edit")).toBe(true);
+    expect(isEditDiffTool("write")).toBe(false);
+    const change = {
+      path: "out/plan/rule.yaml",
+      additions: 2,
+      deletions: 1,
+      hunks: [],
+      truncated: false,
+    };
+    expect(isSmallChange(change)).toBe(true);
+    expect(isSmallChange({ ...change, additions: 21 })).toBe(false);
+    expect(isSmallChange(undefined)).toBe(false);
   });
 
   it("formats short and long durations", () => {

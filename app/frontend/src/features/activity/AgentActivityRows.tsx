@@ -4,6 +4,7 @@ import {
   Check,
   CircleAlert,
   CircleSlash,
+  Copy,
   FileText,
   Globe,
   Loader2,
@@ -13,7 +14,12 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import type { BuildMessages, BuildStatus, BuildTimelineItem } from "../../lib/api";
+import type {
+  BuildMessages,
+  BuildStatus,
+  BuildTimelineItem,
+  ToolChange,
+} from "../../lib/api";
 import {
   Trace,
   TraceCollapsible,
@@ -28,9 +34,12 @@ import {
   formatElapsedSeconds,
   formatTimelineDuration,
   groupBuildTimeline,
+  isEditDiffTool,
+  isSmallChange,
   toolSubject,
   toolVerb,
   type BuildTimelineEntry,
+  type TimelineExpandMode,
 } from "../sites/buildTimelineModel";
 import { formatTimelineValue, timelineTime } from "../sites/build";
 import { stripAnsi } from "../../lib/format";
@@ -108,6 +117,11 @@ export function AgentStatusIcon({ status }: { status: string | undefined }) {
 
 function clipText(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
+function fileName(path: string): string {
+  const normalized = path.replace(/\\/g, "/");
+  return normalized.split("/").filter(Boolean).pop() || path;
 }
 
 function traceStatus(
@@ -196,18 +210,168 @@ function ToolDetail({ item }: { item: BuildTimelineItem }) {
   );
 }
 
+export function AgentDiff({ change }: { change: ToolChange }) {
+  const name = fileName(change.path);
+
+  return (
+    <div
+      role="group"
+      aria-label={`${name} 的变更，新增 ${change.additions} 行，删除 ${change.deletions} 行`}
+      className="min-w-0 overflow-hidden rounded-control border border-line bg-surface-muted/50"
+    >
+      <div className="flex min-w-0 items-center justify-between gap-2 border-b border-line px-2 py-1">
+        <span
+          className="min-w-0 truncate font-mono text-[10px] text-ink-3"
+          title={change.path}
+        >
+          {change.path}
+        </span>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-6 shrink-0 px-1.5 text-[10px] text-accent max-sm:h-10"
+          aria-label={`复制 ${name} 的完整路径`}
+          onClick={() => void navigator.clipboard.writeText(change.path)}
+        >
+          <Copy size={12} aria-hidden="true" />
+          复制路径
+        </Button>
+      </div>
+
+      <div className="max-h-80 overflow-auto font-mono text-[11px] leading-5">
+        {change.hunks.length ? (
+          change.hunks.map((hunk, hunkIndex) => (
+            <div key={`${hunk.header}:${hunkIndex}`} className="min-w-max">
+              <div className="border-b border-line bg-surface px-2 py-0.5 text-[10px] text-ink-3">
+                {hunk.header}
+              </div>
+              {hunk.lines.map((line, lineIndex) => {
+                const prefix =
+                  line.type === "add" ? "+" : line.type === "remove" ? "−" : " ";
+                const tone =
+                  line.type === "add"
+                    ? "bg-success-soft/70"
+                    : line.type === "remove"
+                      ? "bg-danger-soft/70"
+                      : "";
+                return (
+                  <div
+                    key={`${line.old_line}:${line.new_line}:${lineIndex}`}
+                    className={`grid grid-cols-[3rem_1.25rem_auto] items-start ${tone}`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="select-none border-r border-line/70 pr-1 text-right text-[10px] text-ink-3/70"
+                    >
+                      {line.type === "remove" ? line.old_line : line.new_line}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="select-none text-center text-ink-3"
+                    >
+                      {prefix}
+                    </span>
+                    <span className="whitespace-pre pr-2">
+                      <span className="sr-only">
+                        {line.type === "add"
+                          ? "新增行："
+                          : line.type === "remove"
+                            ? "删除行："
+                            : "上下文："}
+                      </span>
+                      {line.text || " "}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          ))
+        ) : (
+          <p className="px-2 py-2 text-[12px] text-ink-3">
+            {change.truncated
+              ? "diff 已截断，仅保留新增和删除计数。"
+              : "这次编辑没有行级变更。"}
+          </p>
+        )}
+      </div>
+
+      {change.truncated && change.hunks.length ? (
+        <p className="border-t border-line px-2 py-1 text-[10px] text-ink-3">
+          diff 已截断，仅显示前 {change.hunks.length} 个
+          hunk；新增和删除计数仍为完整值。
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export function AgentChangeRow({
+  item,
+  defaultOpen = true,
+}: {
+  item: BuildTimelineItem;
+  defaultOpen?: boolean;
+}) {
+  const change = item.change;
+  const failed = statusKind(item.status) === "error";
+  const [open, setOpen] = useState(defaultOpen || failed);
+  const subject = stripAnsi(change?.path || toolSubject(item));
+  const name = fileName(subject);
+  const verb = isEditDiffTool(item.name) ? "编辑" : toolVerb(item.name);
+
+  return (
+    <TraceCollapsible open={open} onOpenChange={setOpen}>
+      <TraceCollapsibleTrigger>
+        <TraceLine status={traceStatus(item.status)}>
+          <TraceIcon>{toolIcon(item.name)}</TraceIcon>
+          <TraceTitle className="shrink-0">{verb}</TraceTitle>
+          <TraceTitle className="flex-1 text-ink-3" title={subject}>
+            {name}
+          </TraceTitle>
+          {change ? (
+            <TraceDescription className="flex items-center gap-1">
+              <span className="text-success">+{change.additions}</span>
+              <span className="text-danger">−{change.deletions}</span>
+            </TraceDescription>
+          ) : (
+            <TraceDescription>未记录</TraceDescription>
+          )}
+          <TraceDescription>
+            {formatTimelineDuration(item.duration_ms) || "—"}
+          </TraceDescription>
+          <TraceIcon>
+            <AgentStatusIcon status={item.status} />
+          </TraceIcon>
+        </TraceLine>
+      </TraceCollapsibleTrigger>
+      <TraceCollapsibleContent>
+        {change ? (
+          <AgentDiff change={change} />
+        ) : (
+          <div className="space-y-2">
+            <p className="text-[12px] leading-5 text-ink-3">
+              历史构建未记录编辑内容，仅保留字符数和工具输出。
+            </p>
+            <ToolDetail item={item} />
+          </div>
+        )}
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
+  );
+}
+
 export function AgentToolRow({
   item,
   compact = false,
-  expandAll = true,
+  defaultOpen = true,
 }: {
   item: BuildTimelineItem;
   compact?: boolean;
-  expandAll?: boolean;
+  defaultOpen?: boolean;
 }) {
   const failed = statusKind(item.status) === "error";
   const hasDetail = Boolean(formatTimelineValue(item.input) || item.output);
-  const [open, setOpen] = useState(expandAll || failed);
+  const [open, setOpen] = useState(defaultOpen || failed);
   const subject = stripAnsi(toolSubject(item));
   const title = `${toolVerb(item.name)} ${subject}`.trim();
 
@@ -255,11 +419,11 @@ export function AgentToolRow({
 export function AgentToolGroup({
   entry,
   defaultOpen = true,
-  expandAll = true,
+  childDefaultOpen = true,
 }: {
   entry: ActivityEntry;
   defaultOpen?: boolean;
-  expandAll?: boolean;
+  childDefaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const tools = entry.items;
@@ -297,7 +461,7 @@ export function AgentToolGroup({
             <AgentToolRow
               key={`${entry.id}:${index}`}
               item={item}
-              expandAll={expandAll}
+              defaultOpen={childDefaultOpen}
             />
           ))}
         </Trace>
@@ -317,7 +481,7 @@ export function AgentReasoningRow({
   defaultOpen?: boolean;
   compact?: boolean;
 }) {
-  const [open, setOpen] = useState(defaultOpen || live);
+  const [open, setOpen] = useState(defaultOpen);
   const text = stripAnsi(entry.item.text ?? "");
   const visibleText = compact ? clipText(text, 600) : text;
 
@@ -340,8 +504,14 @@ export function AgentReasoningRow({
           </TraceDescription>
         </TraceLine>
       </TraceCollapsibleTrigger>
-      <TraceCollapsibleContent className="whitespace-pre-wrap text-[13px] leading-5">
-        {visibleText || "正在等待第一个词…"}
+      <TraceCollapsibleContent>
+        {visibleText ? (
+          <div className="agent-markdown max-h-[360px] overflow-auto text-[13px] leading-5 text-ink-3">
+            <AgentMarkdown text={visibleText} live={live} />
+          </div>
+        ) : (
+          <p className="text-[13px] leading-5 text-ink-3">正在等待第一个词…</p>
+        )}
       </TraceCollapsibleContent>
     </TraceCollapsible>
   );
@@ -531,6 +701,7 @@ export function AgentActivityRows({
   live = false,
   compact = false,
   expandAll = true,
+  expandMode,
   showStatus = true,
   emptyNote,
 }: {
@@ -539,10 +710,34 @@ export function AgentActivityRows({
   live?: boolean;
   compact?: boolean;
   expandAll?: boolean;
+  expandMode?: TimelineExpandMode;
   showStatus?: boolean;
   emptyNote?: string;
 }) {
+  const mode: TimelineExpandMode = expandMode ?? (expandAll ? "all" : "none");
   const entries = groupBuildTimeline(messages?.timeline ?? []);
+  let lastReasoningIndex = -1;
+  entries.forEach((entry, index) => {
+    if (entry.kind === "reasoning") lastReasoningIndex = index;
+  });
+
+  function defaultOpenFor(entry: BuildTimelineEntry, index: number): boolean {
+    if (mode === "all") return true;
+    if (mode === "none") return false;
+    if (entry.kind === "reasoning") return index === lastReasoningIndex;
+    if (entry.kind === "text") {
+      if (entry.item.role !== "user") return true;
+      return entry.item.prompt_kind !== "build";
+    }
+    const running = entry.items.some((item) => statusKind(item.status) === "running");
+    const failed = entry.items.some((item) => statusKind(item.status) === "error");
+    if (running || failed) return true;
+    if (entry.items.length === 1) {
+      const item = entry.items[0];
+      return Boolean(item && isEditDiffTool(item.name) && isSmallChange(item.change));
+    }
+    return false;
+  }
 
   if (!entries.length) {
     return (
@@ -558,10 +753,12 @@ export function AgentActivityRows({
         if (entry.kind === "reasoning") {
           return (
             <AgentReasoningRow
-              key={`${entry.id}:${expandAll ? "open" : "closed"}`}
+              key={`${entry.id}:${mode}`}
               entry={entry}
-              live={live && !compact}
-              defaultOpen={compact ? index === entries.length - 1 : expandAll}
+              live={live && !compact && index === lastReasoningIndex}
+              defaultOpen={
+                compact ? index === entries.length - 1 : defaultOpenFor(entry, index)
+              }
               compact={compact}
             />
           );
@@ -570,10 +767,10 @@ export function AgentActivityRows({
           if (!entry.item.text?.trim() && !entry.item.detail) return null;
           return (
             <AgentTextRow
-              key={`${entry.id}:${expandAll ? "open" : "closed"}`}
+              key={`${entry.id}:${mode}`}
               entry={entry}
               live={live && !compact}
-              defaultOpen={expandAll}
+              defaultOpen={defaultOpenFor(entry, index)}
               compact={compact}
             />
           );
@@ -589,20 +786,30 @@ export function AgentActivityRows({
         }
         if (entry.items.length === 1) {
           const item = entry.items[0];
-          return item ? (
+          if (!item) return null;
+          if (isEditDiffTool(item.name)) {
+            return (
+              <AgentChangeRow
+                key={`${entry.id}:${mode}`}
+                item={item}
+                defaultOpen={defaultOpenFor(entry, index)}
+              />
+            );
+          }
+          return (
             <AgentToolRow
-              key={`${entry.id}:${expandAll ? "open" : "closed"}`}
+              key={`${entry.id}:${mode}`}
               item={item}
-              expandAll={expandAll}
+              defaultOpen={defaultOpenFor(entry, index)}
             />
-          ) : null;
+          );
         }
         return (
           <AgentToolGroup
-            key={`${entry.id}:${expandAll ? "open" : "closed"}`}
+            key={`${entry.id}:${mode}`}
             entry={entry}
-            defaultOpen={expandAll}
-            expandAll={expandAll}
+            defaultOpen={defaultOpenFor(entry, index)}
+            childDefaultOpen={mode === "all"}
           />
         );
       })}

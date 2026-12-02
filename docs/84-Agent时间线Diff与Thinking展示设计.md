@@ -1,7 +1,7 @@
 ---
 title: Agent 时间线 Diff 与 Thinking 展示设计
 document_type: design
-status: draft
+status: implemented
 updated: 2026-12-02
 ---
 
@@ -204,7 +204,9 @@ sequenceDiagram
 在 `app/src/ecom_crawler/harness/trace.py` 增加：
 
 ```python
-def summarize_tool_change(input_value: Any) -> dict[str, Any] | None:
+def summarize_tool_change(
+    tool_name: Any, input_value: Any
+) -> dict[str, Any] | None:
     """Return a bounded line diff for edit/patch tool input."""
 ```
 
@@ -226,12 +228,12 @@ def summarize_tool_change(input_value: Any) -> dict[str, Any] | None:
   - `session.tool.called`、`session.tool.input.started`、`session.tool.input.ended` 的 `_summary()` 增加 `change`。
   - 继续保留 `summarize_tool_input()` 的现有脱敏／字符数输出；`change` 是新增字段，不替换 `input`。
 - `app/src/ecom_crawler/harness/trace.py`：
-  - `_tool_trace()` 增加 `"change": summarize_tool_change(state.get("input"))`。
+  - `_tool_trace()` 增加 `"change": summarize_tool_change(name, state.get("input"))`。
   - `out/trace.json` 的工具条目因此可在构建结束后继续显示 diff。
 - `app/src/ecom_crawler/builds.py`：
   - `_trace_timeline()` 把 `item.get("change")` 复制到 timeline entry。
   - `_live_timeline()` 在 `tool_started`、`tool_input`、`tool_finished` 合并 `data["change"]`。
-  - 现有 `TIMELINE_LIMIT=200` 不变。
+  - `_apply_change_budget()` 从最旧的 change 开始降级：先清空 `hunks` 并标记 `truncated`，仍超预算时移除 `change`；`TIMELINE_CHANGE_BUDGET=96_000`，现有 `TIMELINE_LIMIT=200` 不变。
 
 ### 安全与隐私决定
 
@@ -266,7 +268,7 @@ def summarize_tool_change(input_value: Any) -> dict[str, Any] | None:
 
 - 外层 `max-h-80 overflow-auto`，支持横向滚动，不让页面横向溢出。
 - 每个 hunk 显示 `@@ ... @@` 头。
-- 每行两列行号（旧／新），再显示 `+`／`−`／空格和文本。
+- 每行单列行号：删除行显示旧行号，新增和上下文行显示新行号；再显示 `+`／`−`／空格和文本。
 - `add` 使用 `bg-success-soft` + `text-success`；`remove` 使用 `bg-danger-soft` + `text-danger`；`context` 使用 muted。
 - 行文本 `whitespace-pre`，长行在 diff 容器内横向滚动。
 - `truncated=true` 时在底部显示“diff 已截断，仅显示前 N 行／hunk”。
@@ -349,11 +351,10 @@ def summarize_tool_change(input_value: Any) -> dict[str, Any] | None:
 
 前端：
 
-- `buildTimelineModel.test.ts`：编辑拆组、动词、摘要。
-- `AgentChangeRow.test.tsx`：标题、增删数、行号、截断、失败展开、无 change 回退。
-- `AgentActivityTimeline.test.tsx`：经典版仍全部展开。
-- `AgentConversationNext.test.tsx`：智能展开、手动展开保持、Thinking Markdown 限高。
-- `BuildDetailPage.test.tsx`：真实构建详情中 Agent 活动入口和 diff 行可见。
+- `buildTimelineModel.test.ts`：编辑拆组、动词、小 diff 判定、change 路径。
+- `AgentConversationNext.test.tsx`：智能展开、手动展开保持、失败自动展开、Edit 行号／截断、Thinking Markdown 限高和 live 状态。
+- `AgentActivityTimeline.test.tsx`：经典版仍全部展开；旧构建无 change 时显示“未记录”回退。
+- 真实构建详情入口由 8765 走查覆盖；不新增仅重复入口断言的组件测试。
 
 8765：
 
@@ -377,6 +378,17 @@ def summarize_tool_change(input_value: Any) -> dict[str, Any] | None:
 - **diff 可读性**：超长行、压缩代码和 JSON 单行可能难读；用横向滚动、行长截断和 hunk 折叠处理。
 - **旧构建体验**：旧 trace 无 diff，用户可能误以为功能坏了；空态文案必须明确“历史构建未记录”。
 - **智能展开争议**：如果用户仍希望默认全部展开，保留 `expandAll` 覆盖并提供设置入口；不强制改变经典版。
+
+## 实现记录
+
+2026-12-02 已按本页实现，待用户验收：
+
+- 宿主：`trace.summarize_tool_change()` 生成有界行级 diff；`opencode_events` 的 tool 事件携带 `change`；`trace._tool_trace()`、`_trace_timeline()`、`_live_timeline()` 保留 `change`；timeline 总预算按最旧优先降级。
+- 前端：`BuildTimelineItem.change` 类型；`edit`／`patch`／`write` 从工具组拆出；`AgentChangeRow` + `AgentDiff` 显示文件名、`+N −N`、单列行号、`+`／`−`、截断提示和复制路径；无 `change` 的旧构建显示“历史构建未记录编辑内容”。
+- 体验：新版 `AgentConversationNext` 默认智能展开（最新思考、小 diff、失败和运行中展开；旧思考、大 diff、低信号工具组收起），顶部“展开全部／收起全部”仍可覆盖；经典版保持全部展开；Thinking 使用 `AgentMarkdown` 并限高 `360px`。
+- 校验：后端 `build` 183 项、`api` 251 项、ruff 通过；前端 416 项测试、lint、typecheck、format、build 通过。
+- 受控 fixture 走查：`C:\repos\ai-ecom-crawler-evidence\workbench\timeline-diff-20261202\`，包含 API 响应、桌面小 diff／大 diff、长行横向滚动、390 窄屏截图。最小演示构建 `build-timeline-diff-demo` 只含一条指令、两条思考、一次读取和两次 edit，便于直接看 diff；另一份 fixture 复制自 `build-9ab87f718a95` 并补写合成 `change`，不是生产数据。
+- 旧构建 `build-9ab87f718a95` 的真实 trace 只有 `oldString_chars`／`newString_chars`，页面按设计显示“未记录”，不回填。
 
 ## 参考
 

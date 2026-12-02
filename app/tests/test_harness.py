@@ -446,6 +446,30 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(input_event.type, "tool_input")
         self.assertEqual(input_event.data["input"], {"path": "work/AGENTS.md"})
 
+        edit_event = normalize_event(
+            {
+                "type": "session.tool.input.ended",
+                "data": {
+                    "sessionID": SESSION_ID,
+                    "id": "call_edit",
+                    "name": "edit",
+                    "text": json.dumps(
+                        {
+                            "path": "out/plan/rule.yaml",
+                            "oldString": "alpha\nbeta",
+                            "newString": "alpha\nbeta changed",
+                        }
+                    ),
+                },
+            }
+        )
+        self.assertEqual(edit_event.type, "tool_input")
+        self.assertEqual(edit_event.data["change"]["additions"], 1)
+        self.assertEqual(edit_event.data["change"]["deletions"], 1)
+        self.assertEqual(
+            edit_event.data["change"]["path"], "out/plan/rule.yaml"
+        )
+
         output_event = normalize_event(
             {
                 "type": "session.tool.success",

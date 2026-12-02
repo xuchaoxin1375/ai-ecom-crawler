@@ -9,6 +9,7 @@ values.  Raw exports are never written to the repository by default.
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 from collections import Counter
@@ -26,6 +27,12 @@ MESSAGE_LIMIT = 4000
 COMMAND_LIMIT = 2000
 REASONING_LIMIT = 4000
 REASONING_TOTAL_LIMIT = 20000
+CHANGE_MAX_LINES = 120
+CHANGE_MAX_CHARS = 16000
+CHANGE_MAX_HUNKS = 6
+CHANGE_MAX_LINE_CHARS = 300
+CHANGE_CONTEXT_LINES = 3
+HUNK_HEADER_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 
 def _iso(value: Any) -> str | None:
@@ -145,6 +152,157 @@ def summarize_tool_input(value: Any) -> Any:
     return _tool_input(value)
 
 
+def _change_input(input_value: Any) -> dict[str, Any] | None:
+    """Accept parsed or JSON-string tool input for diff extraction."""
+    if isinstance(input_value, str):
+        text = input_value.strip()
+        if not text.startswith("{"):
+            return None
+        try:
+            input_value = json.loads(text)
+        except (TypeError, ValueError):
+            return None
+    return input_value if isinstance(input_value, dict) else None
+
+
+def _change_path(input_value: dict[str, Any]) -> str | None:
+    for key in ("filePath", "path", "file_path"):
+        value = input_value.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _change_line(value: str) -> tuple[str, bool]:
+    text = strip_ansi(value)
+    if len(text) <= CHANGE_MAX_LINE_CHARS:
+        return text, False
+    return text[:CHANGE_MAX_LINE_CHARS] + "…", True
+
+
+def summarize_tool_change(tool_name: Any, input_value: Any) -> dict[str, Any] | None:
+    """Return a bounded line diff for edit/patch tool input.
+
+    OpenCode sends the full ``oldString``/``newString`` on the tool part, while
+    live events may send the same payload as JSON text.  The trace's existing
+    ``_tool_input`` keeps only character counts, so this function runs before
+    that summary and emits a separate, display-oriented ``change`` object.
+
+    Only edit/patch tools are considered.  The function never reads workspace
+    files and never reconstructs old content from the final file.  Additions and
+    deletions are counted from the complete diff; hunks and line text are then
+    truncated to keep the timeline payload bounded.
+    """
+    name = str(tool_name or "").lower()
+    if "edit" not in name and "patch" not in name:
+        return None
+    data = _change_input(input_value)
+    if data is None:
+        return None
+    path = _change_path(data)
+    if path is None:
+        return None
+    old_value = data.get("oldString", data.get("old_string"))
+    new_value = data.get("newString", data.get("new_string"))
+    if old_value is None or new_value is None:
+        return None
+
+    diff = list(
+        difflib.unified_diff(
+            str(old_value).splitlines(),
+            str(new_value).splitlines(),
+            fromfile="",
+            tofile="",
+            n=CHANGE_CONTEXT_LINES,
+            lineterm="",
+        )
+    )
+    additions = sum(
+        1 for line in diff if line.startswith("+") and not line.startswith("+++")
+    )
+    deletions = sum(
+        1 for line in diff if line.startswith("-") and not line.startswith("---")
+    )
+
+    hunks: list[dict[str, Any]] = []
+    truncated = False
+    total_chars = 0
+    total_lines = 0
+    current: dict[str, Any] | None = None
+    old_line = 0
+    new_line = 0
+
+    for line in diff:
+        header_match = HUNK_HEADER_RE.match(line)
+        if header_match:
+            if len(hunks) >= CHANGE_MAX_HUNKS:
+                truncated = True
+                break
+            old_line = int(header_match.group(1))
+            new_line = int(header_match.group(3))
+            header = strip_ansi(line.strip())
+            if total_chars + len(header) > CHANGE_MAX_CHARS:
+                truncated = True
+                break
+            current = {"header": header, "lines": []}
+            hunks.append(current)
+            total_chars += len(header)
+            continue
+        if current is None:
+            continue
+        if line.startswith(("---", "+++")):
+            continue
+        if line.startswith("+"):
+            kind = "add"
+            old_number = None
+            new_number = new_line
+            new_line += 1
+            text_value = line[1:]
+        elif line.startswith("-"):
+            kind = "remove"
+            old_number = old_line
+            new_number = None
+            old_line += 1
+            text_value = line[1:]
+        elif line.startswith(" "):
+            kind = "context"
+            old_number = old_line
+            new_number = new_line
+            old_line += 1
+            new_line += 1
+            text_value = line[1:]
+        else:
+            continue
+
+        text_value, clipped = _change_line(text_value)
+        if clipped:
+            truncated = True
+        if (
+            total_lines >= CHANGE_MAX_LINES
+            or total_chars + len(text_value) > CHANGE_MAX_CHARS
+        ):
+            truncated = True
+            break
+        current["lines"].append(
+            {
+                "type": kind,
+                "old_line": old_number,
+                "new_line": new_number,
+                "text": text_value,
+            }
+        )
+        total_chars += len(text_value)
+        total_lines += 1
+
+    return {
+        "path": path,
+        "additions": additions,
+        "deletions": deletions,
+        "hunks": hunks,
+        "truncated": truncated,
+    }
+
+
 def summarize_tool_output(value: Any) -> str:
     """Return a safe, bounded tool-output summary for live timeline events."""
     if value is None:
@@ -175,8 +333,9 @@ def _tool_trace(part: dict[str, Any]) -> dict[str, Any]:
     if isinstance(created, (int, float)) and isinstance(completed, (int, float)):
         duration_ms = max(0, int(completed - created))
     metadata = state.get("metadata") if isinstance(state.get("metadata"), dict) else {}
-    return {
-        "name": str(part.get("name") or "unknown"),
+    name = str(part.get("name") or "unknown")
+    result: dict[str, Any] = {
+        "name": name,
         "status": str(state.get("status") or ""),
         "input": _tool_input(state.get("input")),
         "output": _tool_output(state),
@@ -186,6 +345,10 @@ def _tool_trace(part: dict[str, Any]) -> dict[str, Any]:
         "completed_at": _iso(completed),
         "duration_ms": duration_ms,
     }
+    change = summarize_tool_change(name, state.get("input"))
+    if change is not None:
+        result["change"] = change
+    return result
 
 
 def _message_trace(message: dict[str, Any]) -> dict[str, Any] | None:

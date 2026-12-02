@@ -11,6 +11,7 @@ import {
 import { AgentComposerForm, type AgentComposerProps } from "./AgentComposer";
 import { AgentSourceDialog } from "./AgentSourceDialog";
 import { timelineTime } from "../sites/build";
+import type { TimelineExpandMode } from "../sites/buildTimelineModel";
 
 interface Turn {
   id: string;
@@ -86,8 +87,9 @@ export function AgentConversationNext({
 }: AgentConversationNextProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [follow, setFollow] = useState(autoFollow);
-  const [expandAll, setExpandAll] = useState(true);
+  const [expandMode, setExpandMode] = useState<TimelineExpandMode>("smart");
   const [source, setSource] = useState<AgentSourceRequest | null>(null);
+  const fullyExpanded = expandMode === "all";
   const finished = ended || build?.state === "FINISHED" || build?.state === "CANCELLED";
   const turns = useMemo(
     () => splitTurns(messages?.timeline ?? []),
@@ -132,7 +134,7 @@ export function AgentConversationNext({
             )}
           </div>
           <p className="mt-0.5 text-xs leading-5 text-ink-3">
-            按轮次分组；输入框固定在底部。切换回经典版不会丢失构建数据。
+            按轮次分组；默认智能展开，输入框固定在底部。切换回经典版不会丢失构建数据。
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
@@ -140,15 +142,15 @@ export function AgentConversationNext({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => setExpandAll((value) => !value)}
-            aria-label={expandAll ? "收起全部活动" : "展开全部活动"}
+            onClick={() => setExpandMode(fullyExpanded ? "none" : "all")}
+            aria-label={fullyExpanded ? "收起全部活动" : "展开全部活动"}
           >
-            {expandAll ? (
+            {fullyExpanded ? (
               <ChevronsDownUp size={13} aria-hidden="true" />
             ) : (
               <ChevronsUpDown size={13} aria-hidden="true" />
             )}
-            {expandAll ? "收起全部" : "展开全部"}
+            {fullyExpanded ? "收起全部" : "展开全部"}
           </Button>
           {!follow ? (
             <Button size="sm" variant="ghost" onClick={scrollToLatest}>
@@ -227,7 +229,7 @@ export function AgentConversationNext({
                     build={build}
                     messages={turnMessages}
                     live={current && !finished}
-                    expandAll={expandAll}
+                    expandMode={expandMode}
                     showStatus={false}
                   />
                 </AgentSourceContext.Provider>

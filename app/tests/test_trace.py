@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import unittest
 
 from ecom_crawler.harness.opencode_events import normalize_event
@@ -7,6 +8,7 @@ from ecom_crawler.harness.trace import (
     build_trace,
     render_trace_markdown,
     strip_ansi,
+    summarize_tool_change,
 )
 
 
@@ -166,6 +168,130 @@ class TraceTests(unittest.TestCase):
         markdown = render_trace_markdown(trace)
         self.assertIn("Automatic repair rounds", markdown)
         self.assertIn("Round 1 (resolved", markdown)
+
+    def test_summarize_tool_change_builds_line_hunks(self) -> None:
+        change = summarize_tool_change(
+            "edit",
+            {
+                "filePath": "out/plan/rule.yaml",
+                "oldString": "alpha\nbeta\ngamma\ndelta\n",
+                "newString": "alpha\nbeta changed\ngamma\ndelta\n",
+            },
+        )
+        self.assertIsNotNone(change)
+        assert change is not None
+        self.assertEqual(change["path"], "out/plan/rule.yaml")
+        self.assertEqual(change["additions"], 1)
+        self.assertEqual(change["deletions"], 1)
+        self.assertFalse(change["truncated"])
+        self.assertEqual(len(change["hunks"]), 1)
+        lines = change["hunks"][0]["lines"]
+        removed = next(line for line in lines if line["type"] == "remove")
+        added = next(line for line in lines if line["type"] == "add")
+        self.assertEqual(removed["old_line"], 2)
+        self.assertIsNone(removed["new_line"])
+        self.assertEqual(added["new_line"], 2)
+        self.assertIsNone(added["old_line"])
+        self.assertEqual(removed["text"], "beta")
+
+    def test_summarize_tool_change_accepts_json_and_snake_case(self) -> None:
+        change = summarize_tool_change(
+            "apply_patch",
+            json.dumps(
+                {
+                    "path": "out/plan/rule.yaml",
+                    "old_string": "\x1b[31mold\x1b[0m\nsame",
+                    "new_string": "new\nsame",
+                }
+            ),
+        )
+        self.assertIsNotNone(change)
+        assert change is not None
+        self.assertEqual(change["additions"], 1)
+        self.assertEqual(change["deletions"], 1)
+        self.assertNotIn("\x1b", json.dumps(change))
+
+    def test_summarize_tool_change_ignores_other_tools_and_missing_fields(self) -> None:
+        self.assertIsNone(
+            summarize_tool_change(
+                "write",
+                {"path": "out/plan/rule.yaml", "oldString": "a", "newString": "b"},
+            )
+        )
+        self.assertIsNone(summarize_tool_change("edit", {"path": "out/plan/rule.yaml"}))
+        self.assertIsNone(
+            summarize_tool_change("edit", {"oldString": "a", "newString": "b"})
+        )
+
+    def test_summarize_tool_change_truncates_large_diffs(self) -> None:
+        old = "\n".join(f"line {index}" for index in range(240))
+        new = "\n".join(f"changed {index}" for index in range(240))
+        change = summarize_tool_change(
+            "edit",
+            {
+                "path": "out/plan/rule.yaml",
+                "oldString": old,
+                "newString": new,
+                "padding": "x" * 1000,
+            },
+        )
+        self.assertIsNotNone(change)
+        assert change is not None
+        self.assertEqual(change["additions"], 240)
+        self.assertEqual(change["deletions"], 240)
+        self.assertTrue(change["truncated"])
+        self.assertLessEqual(len(change["hunks"]), 6)
+        self.assertLessEqual(
+            sum(len(hunk["lines"]) for hunk in change["hunks"]), 120
+        )
+
+    def test_summarize_tool_change_truncates_long_lines(self) -> None:
+        change = summarize_tool_change(
+            "edit",
+            {
+                "path": "out/plan/rule.yaml",
+                "oldString": "short",
+                "newString": "x" * 900,
+            },
+        )
+        self.assertIsNotNone(change)
+        assert change is not None
+        self.assertTrue(change["truncated"])
+        added = next(
+            line
+            for hunk in change["hunks"]
+            for line in hunk["lines"]
+            if line["type"] == "add"
+        )
+        self.assertLessEqual(len(added["text"]), 301)
+        self.assertTrue(added["text"].endswith("…"))
+
+    def test_build_trace_keeps_edit_change_separate_from_input_summary(self) -> None:
+        payload = export_payload()
+        payload["messages"][1]["content"].append(
+            {
+                "type": "tool",
+                "name": "edit",
+                "time": {"created": 1795377285300, "completed": 1795377285400},
+                "state": {
+                    "status": "completed",
+                    "input": {
+                        "path": "out/plan/rule.yaml",
+                        "oldString": "old body",
+                        "newString": "new body",
+                    },
+                    "content": [{"type": "text", "text": "Edited"}],
+                },
+            }
+        )
+        trace = build_trace(payload, build_id="build-1", model=None)
+        edit = next(tool for tool in trace["tools"] if tool["name"] == "edit")
+        self.assertEqual(edit["change"]["path"], "out/plan/rule.yaml")
+        self.assertEqual(edit["change"]["additions"], 1)
+        self.assertEqual(edit["change"]["deletions"], 1)
+        self.assertEqual(edit["input"]["newString_chars"], len("new body"))
+        self.assertNotIn("old body", json.dumps(edit["input"]))
+        self.assertNotIn("change", trace["tools"][0])
 
 
 if __name__ == "__main__":

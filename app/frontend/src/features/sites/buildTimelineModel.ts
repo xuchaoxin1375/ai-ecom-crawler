@@ -1,4 +1,6 @@
-import type { BuildTimelineItem } from "../../lib/api";
+import type { BuildTimelineItem, ToolChange } from "../../lib/api";
+
+export type TimelineExpandMode = "smart" | "all" | "none";
 
 export type BuildTimelineEntry =
   | { kind: "text"; id: string; index: number; item: BuildTimelineItem }
@@ -24,6 +26,18 @@ export function groupBuildTimeline(items: BuildTimelineItem[]): BuildTimelineEnt
 
   items.forEach((item, index) => {
     if (item.kind === "tool") {
+      if (isFileEditTool(item.name)) {
+        // File edits are high-signal rows: keep each one readable instead of
+        // burying it among reads and shell calls.
+        flush();
+        entries.push({
+          kind: "activity",
+          id: `activity:${index}:${item.created_at ?? ""}:${item.name ?? ""}`,
+          index,
+          items: [item],
+        });
+        return;
+      }
       if (!group.length) groupStart = index;
       group.push(item);
       return;
@@ -41,7 +55,23 @@ export function groupBuildTimeline(items: BuildTimelineItem[]): BuildTimelineEnt
   return entries;
 }
 
+export function isFileEditTool(name: string | undefined): boolean {
+  const value = (name || "").toLowerCase();
+  return value.includes("edit") || value.includes("patch") || value.includes("write");
+}
+
+export function isEditDiffTool(name: string | undefined): boolean {
+  const value = (name || "").toLowerCase();
+  return value.includes("edit") || value.includes("patch");
+}
+
+export function isSmallChange(change: ToolChange | undefined): boolean {
+  if (!change) return false;
+  return change.additions + change.deletions <= 20 && change.hunks.length <= 2;
+}
+
 export function toolSubject(item: BuildTimelineItem): string {
+  if (item.change?.path) return item.change.path;
   const input = item.input;
   if (input && typeof input === "object" && !Array.isArray(input)) {
     const record = input as Record<string, unknown>;
@@ -70,8 +100,8 @@ export function toolVerb(name: string | undefined): string {
   if (value.includes("fetch") || value.includes("browser") || value.includes("http"))
     return "抓取";
   if (value.includes("read")) return "读取";
-  if (value.includes("write") || value.includes("edit") || value.includes("patch"))
-    return "写入";
+  if (value.includes("write")) return "写入";
+  if (value.includes("edit") || value.includes("patch")) return "编辑";
   if (value.includes("grep") || value.includes("glob") || value.includes("search"))
     return "搜索";
   if (value.includes("dependency")) return "依赖";

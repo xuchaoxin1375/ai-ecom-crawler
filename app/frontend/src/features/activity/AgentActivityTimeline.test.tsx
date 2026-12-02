@@ -150,6 +150,39 @@ describe("AgentActivityTimeline", () => {
     expect(screen.getByText("permission denied")).toBeInTheDocument();
   });
 
+  it("shows a historical edit without fabricating a diff", () => {
+    render(
+      <AgentActivityTimeline
+        build={build()}
+        messages={messages({
+          timeline: [
+            {
+              kind: "tool",
+              created_at: "2026-11-23T10:00:02Z",
+              name: "edit",
+              status: "completed",
+              input: {
+                path: "out/plan/rule.yaml",
+                oldString_chars: 21,
+                newString_chars: 21,
+              },
+              output: "Edited out/plan/rule.yaml",
+              duration_ms: 15,
+            },
+          ],
+        })}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: /编辑/ })).toBeInTheDocument();
+    expect(screen.getByText("未记录")).toBeInTheDocument();
+    expect(
+      screen.getByText("历史构建未记录编辑内容，仅保留字符数和工具输出。"),
+    ).toBeInTheDocument();
+  });
+
   it("shows the input prompt and brief expanded by default", () => {
     render(
       <AgentActivityTimeline

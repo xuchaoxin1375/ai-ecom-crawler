@@ -26,6 +26,8 @@ from ecom_crawler.builds import (
     BuildError,
     BuildManager,
     _agent_egress_choice,
+    _apply_change_budget,
+    _change_size,
     _duplicate_product_sample_error,
     _live_timeline,
     _merge_reasoning_timeline,
@@ -5019,6 +5021,13 @@ class BuildWorkflowTests(unittest.TestCase):
                     "input": {"path": "brief.md"},
                     "output": "ok",
                     "duration_ms": 12,
+                    "change": {
+                        "path": "brief.md",
+                        "additions": 1,
+                        "deletions": 0,
+                        "hunks": [],
+                        "truncated": False,
+                    },
                 }
             ],
         }
@@ -5028,6 +5037,7 @@ class BuildWorkflowTests(unittest.TestCase):
             [item["kind"] for item in timeline],
             ["reasoning", "tool", "text"],
         )
+        self.assertEqual(timeline[1]["change"]["additions"], 1)
 
     def test_merge_reasoning_timeline_keeps_live_reasoning(self) -> None:
         trace_timeline = [
@@ -5121,6 +5131,13 @@ class BuildWorkflowTests(unittest.TestCase):
                     "tool": "read",
                     "call_id": "call_1",
                     "input": {"path": "work/AGENTS.md"},
+                    "change": {
+                        "path": "work/AGENTS.md",
+                        "additions": 0,
+                        "deletions": 1,
+                        "hunks": [],
+                        "truncated": False,
+                    },
                 },
                 created_at="2026-11-27T04:00:02Z",
             ),
@@ -5142,6 +5159,45 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertEqual(timeline[0]["input"], {"path": "work/AGENTS.md"})
         self.assertEqual(timeline[0]["output"], "read ok")
         self.assertEqual(timeline[0]["status"], "success")
+        self.assertEqual(timeline[0]["change"]["deletions"], 1)
+
+    def test_change_budget_degrades_oldest_changes_first(self) -> None:
+        def change(path: str, text: str) -> dict[str, Any]:
+            return {
+                "path": path,
+                "additions": 1,
+                "deletions": 1,
+                "hunks": [
+                    {
+                        "header": "@@ -1 +1 @@",
+                        "lines": [
+                            {
+                                "type": "add",
+                                "old_line": None,
+                                "new_line": 1,
+                                "text": text,
+                            }
+                        ],
+                    }
+                ],
+                "truncated": False,
+            }
+
+        entries = [
+            {"kind": "tool", "change": change("old.yaml", "x" * 400)},
+            {"kind": "tool", "change": change("new.yaml", "y" * 400)},
+        ]
+        old_summary = {**entries[0]["change"], "hunks": [], "truncated": True}
+        budget = _change_size(old_summary) + _change_size(entries[1]["change"])
+        _apply_change_budget(entries, budget=budget)
+        self.assertEqual(entries[0]["change"]["hunks"], [])
+        self.assertTrue(entries[0]["change"]["truncated"])
+        self.assertEqual(entries[0]["change"]["additions"], 1)
+        self.assertEqual(len(entries[1]["change"]["hunks"]), 1)
+
+        _apply_change_budget(entries, budget=0)
+        self.assertNotIn("change", entries[0])
+        self.assertNotIn("change", entries[1])
 
     def test_build_timeline_deduplicates_final_reasoning_event(self) -> None:
         from types import SimpleNamespace
