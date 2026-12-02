@@ -388,6 +388,7 @@ def summarize_tool_change(
 - 体验：新版 `AgentConversationNext` 默认智能展开（最新思考、小 diff、失败和运行中展开；旧思考、大 diff、低信号工具组收起），顶部“展开全部／收起全部”仍可覆盖；经典版保持全部展开；Thinking 使用 `AgentMarkdown` 并限高 `360px`。
 - 校验：后端 `build` 183 项、`api` 251 项、ruff 通过；前端 416 项测试、lint、typecheck、format、build 通过。
 - 受控 fixture 走查：`C:\repos\ai-ecom-crawler-evidence\workbench\timeline-diff-20261202\`，包含 API 响应、桌面小 diff／大 diff、长行横向滚动、390 窄屏截图。最小演示构建 `build-timeline-diff-demo` 只含一条指令、两条思考、一次读取和两次 edit，便于直接看 diff；另一份 fixture 复制自 `build-9ab87f718a95` 并补写合成 `change`，不是生产数据。
+- 真实入参回放：只读读取 `build-9ab87f718a95` 的 OpenCode 会话库，取 8 次 edit 的完整 `oldString`／`newString`（与 trace 中 `oldString_chars`／`newString_chars` 一一对应），经 `summarize_tool_change()` 生成 8 个有效 `change`；其中一次新增行 301 字符触发行长截断，失败状态的 edit 也能生成 diff。证据 `real-session-edits.json`。该回放只用于验证真实入参形状，未回填生产 trace。
 - 旧构建 `build-9ab87f718a95` 的真实 trace 只有 `oldString_chars`／`newString_chars`，页面按设计显示“未记录”，不回填。
 
 ## 参考

@@ -91,6 +91,7 @@ updated: 2026-12-02
 - 后端 `summarize_tool_change()`、事件 `change`、trace／live timeline 投影和总预算降级已完成。
 - 前端 `ToolChange` 类型、编辑拆组、`AgentChangeRow`／`AgentDiff`、Thinking Markdown 限高、新版智能展开已完成；经典版未改变。
 - 受控 fixture 走查证据在仓库外 `workbench/timeline-diff-20261202/`；fixture 复制自 `build-9ab87f718a95` 并补写合成 diff，不是生产数据。
+- 另用 `build-9ab87f718a95` 的 OpenCode 会话库只读回放 8 次真实 edit 入参，均生成有效 `change`，其中一条 301 字符行触发截断；证据 `real-session-edits.json`，未回填生产 trace。
 - 项目方确认单列行号 diff 视图通过；实现提交 `e163500`，已推送 `exp/framework-compare`。
 - 旧构建没有 `change`，页面显示“历史构建未记录编辑内容”，不伪造 diff。
 
