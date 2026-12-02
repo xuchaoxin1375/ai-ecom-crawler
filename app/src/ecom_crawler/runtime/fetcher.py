@@ -341,7 +341,7 @@ class ScraplingFetcher:
         url: str,
         *,
         advance: dict[str, Any],
-        item_selector: str | None = None,
+        item_selector: Any | None = None,
         item_type: str | None = None,
     ) -> FetchResult:
         raise UnsupportedAdvanceError(
@@ -446,7 +446,7 @@ class HybridFetcher:
         url: str,
         *,
         advance: dict[str, Any],
-        item_selector: str | None = None,
+        item_selector: Any | None = None,
         item_type: str | None = None,
     ) -> FetchResult:
         engine = self._engine_for(item_type)

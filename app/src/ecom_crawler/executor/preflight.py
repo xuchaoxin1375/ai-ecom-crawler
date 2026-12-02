@@ -18,32 +18,71 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from lxml import etree
 from lxml.cssselect import CSSSelector
 
+from ecom_crawler.executor.errors import PlanError
+from ecom_crawler.executor.selector import parse_selector
 from ecom_crawler.runtime.rule import RuleError, RulePackage, load_rule
 
 # ``wait_selector`` is interpreted by Playwright, which supports a wider
 # selector syntax than lxml; it must not be checked with the static extractor.
 SKIP_SELECTOR_KEYS = {"wait_selector", "wait_selector_state"}
-
+SELECTOR_LIST_KEYS = {"exclude_selectors"}
+EXTRA_SELECTOR_KEYS = {"container"}
 SUPPORTED_ENGINES = {"static", "browser", "stealth"}
+
+
+def _selector_entries(value: Any, path: str) -> Iterator[tuple[str, str, str, str]]:
+    """Yield ``(path, syntax, expression, error)`` for one selector value."""
+    if isinstance(value, str):
+        if value.strip():
+            yield path, "css", value, ""
+        else:
+            yield path, "invalid", str(value), "selector must not be empty"
+        return
+    if isinstance(value, dict):
+        try:
+            syntax, expression = parse_selector(value, path)
+        except PlanError as exc:
+            yield path, "invalid", str(value), str(exc)
+            return
+        yield path, syntax, expression, ""
+        return
+    yield path, "invalid", str(value), "selector must be a string or {xpath: '...'}"
 
 
 def iter_selectors(
     value: Any, path: str = ""
-) -> Iterator[tuple[str, str]]:
-    """Yield ``(path, selector)`` for every lxml-oriented selector in a rule."""
+) -> Iterator[tuple[str, str, str, str]]:
+    """Yield every CSS/XPath selector in a rule with its syntax and path."""
     if isinstance(value, dict):
         for key, item in value.items():
             key_text = str(key)
             next_path = f"{path}.{key_text}" if path else key_text
+            if key_text in SKIP_SELECTOR_KEYS:
+                continue
+            if key_text == "xpath":
+                if isinstance(item, str) and item.strip():
+                    yield next_path, "xpath", item, ""
+                elif item is not None:
+                    yield next_path, "invalid", str(item), "xpath must be a non-empty string"
+                continue
             if (
-                isinstance(item, str)
-                and item.strip()
-                and key_text not in SKIP_SELECTOR_KEYS
-                and (key_text == "selector" or key_text.endswith("_selector"))
+                key_text == "selector"
+                or key_text.endswith("_selector")
+                or key_text in EXTRA_SELECTOR_KEYS
             ):
-                yield next_path, item
+                yield from _selector_entries(item, next_path)
+                continue
+            if key_text in SELECTOR_LIST_KEYS:
+                if isinstance(item, list):
+                    for index, selector in enumerate(item):
+                        yield from _selector_entries(
+                            selector, f"{next_path}[{index}]"
+                        )
+                elif item is not None:
+                    yield next_path, "invalid", str(item), "expected a list of selectors"
                 continue
             yield from iter_selectors(item, next_path)
     elif isinstance(value, list):
@@ -73,16 +112,30 @@ def iter_selector_skips(
 
 
 def check_rule_selectors(rule: dict[str, Any]) -> list[dict[str, str]]:
-    """Return every selector that lxml/cssselect cannot compile."""
+    """Return every CSS/XPath selector that lxml cannot compile."""
     errors: list[dict[str, str]] = []
-    for path, selector in iter_selectors(rule):
+    for path, syntax, expression, error in iter_selectors(rule):
+        if error:
+            errors.append(
+                {
+                    "path": path,
+                    "syntax": syntax,
+                    "selector": expression,
+                    "error": error,
+                }
+            )
+            continue
         try:
-            CSSSelector(selector)
+            if syntax == "css":
+                CSSSelector(expression)
+            else:
+                etree.XPath(expression)
         except Exception as exc:  # noqa: BLE001 - cssselect/lxml error boundary
             errors.append(
                 {
                     "path": path,
-                    "selector": selector,
+                    "syntax": syntax,
+                    "selector": expression,
                     "error": f"{type(exc).__name__}: {exc}",
                 }
             )
@@ -95,11 +148,13 @@ def format_selector_errors(
     """Format selector errors for a build record and a repair prompt."""
     parts = [
         f"{item.get('path') or 'selector'} = {item.get('selector')!r} "
-        f"({item.get('error')})"
+        f"({item.get('syntax', 'css')}: {item.get('error')})"
         for item in errors[:limit]
     ]
     suffix = f"; {len(errors) - limit} more" if len(errors) > limit else ""
-    return "invalid CSS selector(s): " + "; ".join(parts) + suffix
+    has_non_css = any(item.get("syntax", "css") != "css" for item in errors)
+    label = "invalid selector(s)" if has_non_css else "invalid CSS selector(s)"
+    return f"{label}: " + "; ".join(parts) + suffix
 
 
 def _normalize_engine(value: Any) -> str:
@@ -219,6 +274,7 @@ def preflight_rule(
             {
                 "code": "SELECTOR_INVALID",
                 "path": item["path"],
+                "syntax": item.get("syntax", "css"),
                 "message": f"{item['selector']!r}: {item['error']}",
             }
         )
@@ -281,7 +337,11 @@ def format_preflight_errors(report: dict[str, Any], *, limit: int = 5) -> str:
 
     groups: list[str] = []
     if selector_errors:
-        groups.append(f"invalid CSS selector(s): {describe(selector_errors)}")
+        has_non_css = any(
+            item.get("syntax", "css") != "css" for item in selector_errors
+        )
+        label = "invalid selector(s)" if has_non_css else "invalid CSS selector(s)"
+        groups.append(f"{label}: {describe(selector_errors)}")
     if other_errors:
         groups.append(f"rule error(s): {describe(other_errors)}")
     return "; ".join(groups)

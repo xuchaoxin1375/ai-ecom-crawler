@@ -228,7 +228,7 @@ def discover_urls(
     plan: dict[str, Any],
     *,
     limit: int,
-    selector: str | None = None,
+    selector: Any = None,
 ) -> list[str]:
     discovery = plan["discovery"]
     site = plan["site"]
@@ -243,7 +243,7 @@ def discover_urls(
     selector = selector or discovery.get("link_selector", "")
     if not selector:
         raise PlanError("discovery.link_selector is required to discover product links")
-    for element in page.css(selector):
+    for element in page.select(selector, "discovery.link_selector"):
         href = element.get("href")
         if not href:
             continue

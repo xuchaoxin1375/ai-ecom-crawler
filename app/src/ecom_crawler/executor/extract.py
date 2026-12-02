@@ -28,6 +28,7 @@ from .normalize import (
     text_to_html,
 )
 from .presets import expand_fallback
+from .selector import select_elements, select_values, xpath_values
 from .transforms import apply_transforms
 
 JSON_LD_TYPE_XPATH = (
@@ -77,7 +78,7 @@ class ExtractedProduct:
 
 
 class HtmlPage:
-    """Small wrapper around lxml with CSS selectors and JSON-LD helpers."""
+    """Small wrapper around lxml with CSS/XPath selectors and JSON-LD helpers."""
 
     def __init__(self, body: bytes | str, url: str) -> None:
         self.url = url
@@ -112,9 +113,21 @@ class HtmlPage:
         except Exception as exc:  # lxml/cssselect raises several parser errors
             raise PlanError(f"invalid CSS selector {selector!r}: {exc}") from exc
 
-    def first(self, selector: str) -> etree._Element | None:
-        elements = self.css(selector)
+    def select(self, selector: Any, path: str = "selector") -> list[etree._Element]:
+        """Run a CSS or XPath selector value against this page."""
+        return select_elements(self.tree, selector, path)
+
+    def first(self, selector: Any, path: str = "selector") -> etree._Element | None:
+        elements = self.select(selector, path)
         return elements[0] if elements else None
+
+    def values(self, selector: Any, path: str = "selector") -> list[str]:
+        """Return text values for a CSS or XPath selector value."""
+        return select_values(self.tree, selector, path)
+
+    def xpath_values(self, expression: str, path: str = "xpath") -> list[Any]:
+        """Evaluate one XPath expression against the document."""
+        return xpath_values(self.tree, expression, path)
 
     def json_ld_product(self) -> dict[str, Any] | None:
         if self._json_ld_product is not False:
@@ -344,6 +357,12 @@ def _run_extractor(
         return _extract_css_attr(page, fallback, label)
     if extractor_type == "css_html":
         return _extract_css_html(page, fallback, label)
+    if extractor_type == "xpath_text":
+        return _extract_xpath_text(page, field_name, fallback, plan, label)
+    if extractor_type == "xpath_attr":
+        return _extract_xpath_attr(page, fallback, label)
+    if extractor_type == "xpath_html":
+        return _extract_xpath_html(page, fallback, label)
     if extractor_type == "compose":
         return _extract_compose(page, field_name, fallback, plan, label)
     if extractor_type == "title":
@@ -353,7 +372,7 @@ def _run_extractor(
         text = strip_site_suffix(clean_text(title.text_content()), _site_names(page, plan))
         return FieldHit(text, label) if text else None
     if extractor_type == "breadcrumb":
-        return _extract_breadcrumb(page, fallback, label)
+        return _extract_breadcrumb(page, field_name, fallback, label)
     if extractor_type == "option_groups":
         return _extract_option_groups(page, fallback, label, plan)
     if extractor_type == "price_pair":
@@ -472,7 +491,105 @@ def _extract_css_html(
     if excluded:
         element = deepcopy(element)
         for selector in excluded:
-            for child in element.cssselect(selector):
+            for child in select_elements(
+                element, selector, "extract.fields.css_html.exclude_selectors"
+            ):
+                child.drop_tree()
+    raw = inner_html(element)
+    if not raw.strip():
+        return None
+    return FieldHit(
+        raw,
+        label,
+        {"description_status": fallback.get("description_status", "complete")},
+    )
+
+
+def _extract_xpath_text(
+    page: HtmlPage,
+    field_name: str,
+    fallback: dict[str, Any],
+    plan: dict[str, Any],
+    label: str,
+) -> FieldHit | None:
+    expression = str(fallback["xpath"])
+    values = page.xpath_values(
+        expression, f"extract.fields.{field_name}.fallbacks.xpath"
+    )
+    for item in values:
+        if isinstance(item, etree._Element):
+            text = clean_text(item.text_content())
+        elif isinstance(item, str):
+            text = clean_text(item)
+        elif isinstance(item, bool):
+            continue
+        elif isinstance(item, (int, float)):
+            text = str(item)
+        else:
+            continue
+        if not text:
+            continue
+        if fallback.get("strip_site_suffix"):
+            text = strip_site_suffix(text, _site_names(page, plan))
+        extra: dict[str, Any] = {"machine": False}
+        if field_name == "description_html":
+            extra["description_status"] = fallback.get(
+                "description_status", "complete"
+            )
+        return FieldHit(text, label, extra)
+    return None
+
+
+def _extract_xpath_attr(
+    page: HtmlPage,
+    fallback: dict[str, Any],
+    label: str,
+) -> FieldHit | None:
+    expression = str(fallback["xpath"])
+    attr = str(fallback["attr"])
+    values = page.xpath_values(expression, "extract.fields.xpath_attr")
+    for item in values:
+        if isinstance(item, etree._Element):
+            value = item.get(attr)
+        elif isinstance(item, str):
+            value = item
+        else:
+            continue
+        value = clean_text(value)
+        if not value:
+            continue
+        if attr in {"srcset", "data-srcset"}:
+            value = first_srcset_url(value)
+            if not value:
+                continue
+        if fallback.get("absolute") or attr in {
+            "href",
+            "src",
+            "srcset",
+            "data-srcset",
+        }:
+            value = urljoin(page.base_url, value)
+        return FieldHit(value, label, {"machine": True})
+    return None
+
+
+def _extract_xpath_html(
+    page: HtmlPage,
+    fallback: dict[str, Any],
+    label: str,
+) -> FieldHit | None:
+    elements = page.select(
+        {"xpath": str(fallback["xpath"])}, "extract.fields.xpath_html"
+    )
+    if not elements:
+        return None
+    element = deepcopy(elements[0])
+    excluded = fallback.get("exclude_selectors") or []
+    if excluded:
+        for selector in excluded:
+            for child in select_elements(
+                element, selector, "extract.fields.xpath_html.exclude_selectors"
+            ):
                 child.drop_tree()
     raw = inner_html(element)
     if not raw.strip():
@@ -495,7 +612,13 @@ def _extract_compose(
     shared_excludes = list(fallback.get("exclude_selectors") or [])
     for part in fallback.get("parts") or []:
         part_spec = dict(part)
-        part_spec.setdefault("type", "css_html" if part.get("selector") else "")
+        if part_spec.get("type") in (None, ""):
+            if part_spec.get("selector") is not None:
+                part_spec["type"] = "css_html"
+            elif part_spec.get("xpath") is not None:
+                part_spec["type"] = "xpath_html"
+            else:
+                part_spec["type"] = ""
         if shared_excludes:
             part_spec["exclude_selectors"] = [
                 *list(part.get("exclude_selectors") or []),
@@ -507,7 +630,7 @@ def _extract_compose(
         value = hit.value
         if not isinstance(value, str) or not value.strip():
             continue
-        if part_spec["type"] in {"css_html", "json_ld"}:
+        if part_spec["type"] in {"css_html", "xpath_html", "json_ld"}:
             blocks.append(value)
         else:
             blocks.append(text_to_html(value))
@@ -623,11 +746,18 @@ def audit_description_blocks(
     for index, block_spec in enumerate(audit.get("blocks") or []):
         if not isinstance(block_spec, dict):
             continue
-        selector = str(block_spec.get("selector") or "")
-        label = str(block_spec.get("label") or selector or f"block_{index}")
+        selector = block_spec.get("selector") or ""
+        label = str(
+            block_spec.get("label")
+            or (selector if isinstance(selector, str) else "")
+            or f"block_{index}"
+        )
         min_chars = int(block_spec.get("min_chars", default_min))
         try:
-            elements = page.css(selector)
+            elements = page.select(
+                selector,
+                f"extract.fields.description_html.audit.blocks[{index}].selector",
+            )
         except PlanError:
             blocks.append(
                 {
@@ -644,7 +774,12 @@ def audit_description_blocks(
             if excluded:
                 element = deepcopy(element)
                 for exclude_selector in excluded:
-                    for child in element.cssselect(exclude_selector):
+                    for child in select_elements(
+                        element,
+                        exclude_selector,
+                        f"extract.fields.description_html.audit.blocks[{index}]"
+                        ".exclude_selectors",
+                    ):
                         child.drop_tree()
             for text in _block_texts(element):
                 if len(text) < min_chars:
@@ -671,10 +806,17 @@ def audit_description_blocks(
 
 def _extract_breadcrumb(
     page: HtmlPage,
+    field_name: str,
     fallback: dict[str, Any],
     label: str,
 ) -> FieldHit | None:
-    texts = [clean_text(element.text_content()) for element in page.css(fallback["selector"])]
+    texts = [
+        clean_text(text)
+        for text in page.values(
+            fallback["selector"],
+            f"extract.fields.{field_name}.fallbacks.breadcrumb",
+        )
+    ]
     texts = [text for text in texts if text]
     if fallback.get("drop_last"):
         texts = texts[:-1]
@@ -702,13 +844,23 @@ def _extract_option_groups(
         placeholder_texts = []
 
     groups: list[tuple[str, list[str]]] = []
-    for group in page.css(fallback["group_selector"]):
-        label_element = group.cssselect(fallback.get("label_selector", "label"))
+    for group in page.select(
+        fallback["group_selector"], "extract.fields.options.group_selector"
+    ):
+        label_element = select_elements(
+            group,
+            fallback.get("label_selector", "label"),
+            "extract.fields.options.label_selector",
+        )
         name = clean_text(label_element[0].text_content()) if label_element else ""
         if not name:
             name = clean_text(group.get("data-name"))
         values: list[str] = []
-        for option in group.cssselect(fallback.get("option_selector", "select option")):
+        for option in select_elements(
+            group,
+            fallback.get("option_selector", "select option"),
+            "extract.fields.options.option_selector",
+        ):
             if option.get("disabled") is not None or option.get("hidden") is not None:
                 continue
             text = clean_text(option.text_content())
@@ -722,8 +874,10 @@ def _extract_option_groups(
             if text and text not in {"--", "-", "—"}:
                 values.append(text)
         if not values:
-            for radio in group.cssselect(
-                fallback.get("radio_selector", 'input[type="radio"]')
+            for radio in select_elements(
+                group,
+                fallback.get("radio_selector", 'input[type="radio"]'),
+                "extract.fields.options.radio_selector",
             ):
                 value = clean_text(radio.get("value") or radio.get("aria-label"))
                 if exclude_placeholders and is_placeholder_option(

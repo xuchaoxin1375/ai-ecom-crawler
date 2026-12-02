@@ -79,7 +79,9 @@ def _collect_selectors(
     if isinstance(node, dict):
         for key, value in node.items():
             child_path = f"{path}.{key}" if path else str(key)
-            if isinstance(value, str) and "selector" in str(key).lower():
+            if isinstance(value, str) and (
+                "selector" in str(key).lower() or "xpath" in str(key).lower()
+            ):
                 selectors[child_path] = value
             else:
                 _collect_selectors(value, child_path, selectors)

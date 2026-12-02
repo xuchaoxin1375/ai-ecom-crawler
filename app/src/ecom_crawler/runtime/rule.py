@@ -14,10 +14,11 @@ from urllib.parse import urlparse
 import yaml
 
 from ecom_crawler.executor.manifest import validate_plan
+from ecom_crawler.executor.selector import parse_selector
 
 from .models import TASK_TYPES, utc_now
 
-SCHEMA_VERSIONS = {"1.0", "1.1", "1.2", "1.3", "1.4", "1.5"}
+SCHEMA_VERSIONS = {"1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6"}
 RULE_STATUSES = {"candidate", "verified", "deprecated"}
 SUPPORTED_KINDS = {"declarative", "hybrid"}
 SUPPORTED_DISCOVERY = {"entry_links"}
@@ -502,6 +503,18 @@ def _uses_15_features(extract: Any) -> bool:
     return False
 
 
+def _uses_16_features(value: Any) -> bool:
+    if isinstance(value, dict):
+        if set(value) == {"xpath"} and isinstance(value.get("xpath"), str):
+            return True
+        if str(value.get("type") or "").startswith("xpath_"):
+            return True
+        return any(_uses_16_features(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_uses_16_features(item) for item in value)
+    return False
+
+
 def _validate_common(data: dict[str, Any]) -> None:
     unknown = set(data) - REQUIRED_TOP_LEVEL - OPTIONAL_TOP_LEVEL
     if unknown:
@@ -515,10 +528,18 @@ def _validate_common(data: dict[str, Any]) -> None:
     if _uses_14_features(data.get("extract")) and data["schema_version"] not in {
         "1.4",
         "1.5",
+        "1.6",
     }:
-        raise RuleError("extract transforms/presets require schema_version 1.4 or 1.5")
-    if _uses_15_features(data.get("extract")) and data["schema_version"] != "1.5":
-        raise RuleError("option_groups.json_ld requires schema_version 1.5")
+        raise RuleError(
+            "extract transforms/presets require schema_version 1.4, 1.5 or 1.6"
+        )
+    if _uses_15_features(data.get("extract")) and data["schema_version"] not in {
+        "1.5",
+        "1.6",
+    }:
+        raise RuleError("option_groups.json_ld requires schema_version 1.5 or 1.6")
+    if _uses_16_features(data) and data["schema_version"] != "1.6":
+        raise RuleError("XPath selectors/extractors require schema_version 1.6")
     rule_id = _require_string(data["rule_id"], "rule_id")
     if not RULE_ID_RE.fullmatch(rule_id):
         raise RuleError("rule_id must be lowercase letters, digits and hyphens")
@@ -584,7 +605,7 @@ def _validate_common(data: dict[str, Any]) -> None:
                 f"unsupported: {sorted(unsupported)}"
             )
         if "entry_links" in strategies:
-            _require_string(discovery.get("link_selector"), "discovery.link_selector")
+            _require_selector(discovery.get("link_selector"), "discovery.link_selector")
     adapter_sources = [
         source
         for source in (sources if isinstance(sources, list) else [])
@@ -649,9 +670,9 @@ def _validate_common(data: dict[str, Any]) -> None:
                 "set fetch.default_engine=browser or "
                 "fetch.per_url_type.navigation.engine=browser"
             )
-        if data["schema_version"] not in {"1.2", "1.3", "1.4", "1.5"}:
+        if data["schema_version"] not in {"1.2", "1.3", "1.4", "1.5", "1.6"}:
             raise RuleError(
-                "load_more/infinite_scroll require schema_version 1.2, 1.3, 1.4 or 1.5"
+                "load_more/infinite_scroll require schema_version 1.2, 1.3, 1.4, 1.5 or 1.6"
             )
 
     output = _require_mapping(data["output"], "output")
@@ -869,12 +890,14 @@ def _validate_sources(value: Any, discovery: dict[str, Any]) -> None:
             if "url" in source:
                 _require_string(source.get("url"), f"{path}.url")
             if "link_selector" in source or not discovery.get("link_selector"):
-                _require_string(source.get("link_selector"), f"{path}.link_selector")
+                _require_selector(
+                    source.get("link_selector"), f"{path}.link_selector"
+                )
         if source_type == "listing":
             has_listing = True
             _require_string(source.get("url") or source.get("seed"), f"{path}.url")
             if "product_link_selector" in source:
-                _require_string(
+                _require_selector(
                     source.get("product_link_selector"),
                     f"{path}.product_link_selector",
                 )
@@ -883,7 +906,9 @@ def _validate_sources(value: Any, discovery: dict[str, Any]) -> None:
             has_html_index = True
             _require_string(source.get("url") or source.get("seed"), f"{path}.url")
             if "link_selector" in source:
-                _require_string(source.get("link_selector"), f"{path}.link_selector")
+                _require_selector(
+                    source.get("link_selector"), f"{path}.link_selector"
+                )
             if "category_patterns" in source:
                 patterns = _require_list(
                     source.get("category_patterns"), f"{path}.category_patterns"
@@ -991,9 +1016,9 @@ def _validate_advance(value: Any, path: str) -> None:
     if advance_type == "page_param":
         _require_string(advance.get("param", "page"), f"{path}.advance.param")
     if advance_type == "next_link" and "selector" in advance:
-        _require_string(advance.get("selector"), f"{path}.advance.selector")
+        _require_selector(advance.get("selector"), f"{path}.advance.selector")
     if advance_type == "load_more":
-        _require_string(
+        _require_selector(
             advance.get("button_selector"), f"{path}.advance.button_selector"
         )
         _validate_positive_int(advance.get("max_clicks", 10), f"{path}.advance.max_clicks")
@@ -1008,9 +1033,11 @@ def _validate_advance(value: Any, path: str) -> None:
             advance.get("max_scrolls", 10), f"{path}.advance.max_scrolls"
         )
     if "container" in advance and advance["container"] is not None:
-        _require_string(advance.get("container"), f"{path}.advance.container")
+        _require_selector(advance.get("container"), f"{path}.advance.container")
     if "item_selector" in advance and advance["item_selector"] is not None:
-        _require_string(advance.get("item_selector"), f"{path}.advance.item_selector")
+        _require_selector(
+            advance.get("item_selector"), f"{path}.advance.item_selector"
+        )
     if "settle_ms" in advance and (
         isinstance(advance["settle_ms"], bool)
         or not isinstance(advance["settle_ms"], int)
@@ -1101,8 +1128,8 @@ def _validate_public_json_source(source: dict[str, Any], path: str) -> None:
 
 def _validate_product_source(data: dict[str, Any], fetch: dict[str, Any]) -> None:
     raw = _require_mapping(data.get("product_source"), "product_source")
-    if data["schema_version"] not in {"1.3", "1.4", "1.5"}:
-        raise RuleError("product_source requires schema_version 1.3, 1.4 or 1.5")
+    if data["schema_version"] not in {"1.3", "1.4", "1.5", "1.6"}:
+        raise RuleError("product_source requires schema_version 1.3, 1.4, 1.5 or 1.6")
     if not data["capabilities"].get("product"):
         raise RuleError("product_source requires capabilities.product=true")
     unknown = set(raw) - {
@@ -1304,6 +1331,14 @@ def _require_string(value: Any, name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise RuleError(f"{name} must be a non-empty string")
     return value.strip()
+
+
+def _require_selector(value: Any, name: str) -> Any:
+    try:
+        parse_selector(value, name)
+    except Exception as exc:  # PlanError from the shared selector parser
+        raise RuleError(str(exc)) from exc
+    return value
 
 
 def _require_list(value: Any, name: str) -> list[Any]:

@@ -322,7 +322,14 @@ BROWSER_AVAILABLE = _browser_available()
 @unittest.skipUnless(BROWSER_AVAILABLE, "Patchright Chromium is not installed")
 class BrowserListingActionTests(unittest.TestCase):
     def _run(
-        self, root: Path, base: str, html_name: str, advance: str, *, shopify: bool = False
+        self,
+        root: Path,
+        base: str,
+        html_name: str,
+        advance: str,
+        *,
+        shopify: bool = False,
+        schema_version: str = "1.2",
     ) -> Any:
         # The fixture attaches its scroll/click handlers at the end of the
         # document.  A 50-100 ms settle can observe a scroll before the
@@ -331,6 +338,9 @@ class BrowserListingActionTests(unittest.TestCase):
         # list advancement instead of browser startup timing.
         rule = root / "rule.yaml"
         text = RULE_TEMPLATE.replace("__BASE__", base)
+        text = text.replace(
+            'schema_version: "1.2"', f'schema_version: "{schema_version}"', 1
+        )
         text = text.replace("/listing-more.html", f"/{html_name}").replace(
             """      advance:
         type: load_more
@@ -422,6 +432,32 @@ product_source:
             self.assertGreaterEqual(advance["url_changes"], 1)
             self.assertIn("?page=", advance["final_url"])
             self.assertTrue(advance["urls"])
+
+    def test_load_more_accepts_xpath_button_selector(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary, fixture_server() as base:
+            root = Path(temporary)
+            result = self._run(
+                root,
+                base,
+                "listing-more.html",
+                "type: load_more\n"
+                "        button_selector:\n"
+                "          xpath: \"//button[@id='more']\"\n"
+                "        max_clicks: 5\n"
+                "        settle_ms: 500\n"
+                "        no_new_stop: 2",
+                schema_version="1.6",
+            )
+            self._assert_valid_products(result, root)
+            listing = next(
+                item
+                for item in TaskStore(root / "tasks.db").items(
+                    "browser-listing", "navigation"
+                )
+                if item.discovered_from == "listing"
+            )
+            self.assertEqual(listing.result["advance"]["type"], "load_more")
+            self.assertGreaterEqual(listing.result["advance"]["items"], 6)
 
     def test_shopify_json_and_browser_listing_share_one_rule(self) -> None:
         for products in ([product_entry(7)], None):

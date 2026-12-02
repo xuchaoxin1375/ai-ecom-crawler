@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from ecom_crawler.cli import main
 from ecom_crawler.execution import build_task, run_and_export, run_task
+from ecom_crawler.executor.extract import HtmlPage
 from ecom_crawler.runtime.runner import UNLIMITED_ITEMS, TaskRunner
 from ecom_crawler.runtime.store import TaskStore
 from ecom_crawler.runtime.worker import Worker
@@ -454,6 +455,61 @@ class ExecutionTests(unittest.TestCase):
                     f"{base}/p3.html": f"{base}/list?p=3",
                 },
             )
+
+    def test_entry_links_accept_xpath_selector(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary, fixture_server() as base:
+            root = Path(temporary)
+            text = RULE_TEMPLATE.replace("__BASE__", base)
+            text = text.replace('schema_version: "1.1"', 'schema_version: "1.6"', 1)
+            text = text.replace(
+                '  link_selector: "a.product"',
+                '  link_selector:\n'
+                '    xpath: "//a[contains(@class, \'product\')]"',
+                1,
+            )
+            rule = root / "rule.yaml"
+            rule.write_text(text, encoding="utf-8")
+            db_path = root / "tasks.db"
+            result, _ = run_task(
+                rule_path=rule,
+                db_path=db_path,
+                out_root=root / "tasks",
+                task_id="entry-xpath",
+                task_type="discovery",
+                max_urls=10,
+                max_products=10,
+                max_seconds=30,
+                max_attempts=1,
+                per_domain_rps=50,
+            )
+            self.assertEqual(result["counts"]["valid_urls"], 2)
+            self.assertEqual(
+                {
+                    item.url
+                    for item in TaskStore(db_path).items("entry-xpath", "product")
+                },
+                {f"{base}/p1.html", f"{base}/p2.html"},
+            )
+
+    def test_next_listing_url_accepts_xpath_selector(self) -> None:
+        page = HtmlPage(
+            '<a rel="next" href="/list?p=2">Next</a>',
+            "https://example.test/list",
+        )
+        item = types.SimpleNamespace(
+            result={"page": 1}, url="https://example.test/list"
+        )
+        runner = object.__new__(TaskRunner)
+        next_url = TaskRunner._next_listing_url(
+            runner,
+            item,
+            page,
+            {
+                "type": "next_link",
+                "selector": {"xpath": "//a[@rel='next']"},
+            },
+        )
+        self.assertEqual(next_url, "https://example.test/list?p=2")
 
     def test_listing_source_max_pages_is_respected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, fixture_server() as base:

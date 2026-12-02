@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 
 from ecom_crawler.rule_diff import (
+    changed_selectors,
     compare_product_samples,
     normalize_validation,
 )
@@ -160,6 +161,45 @@ class NormalizeValidationTests(unittest.TestCase):
             if item["sample"] == "https://example.fr/p/9"
         )
         self.assertFalse(check["passed"])
+
+
+class ChangedSelectorTests(unittest.TestCase):
+    def test_xpath_selector_change_is_reported(self) -> None:
+        old = {
+            "discovery": {"link_selector": "a.product"},
+            "extract": {
+                "fields": {
+                    "category": {
+                        "fallbacks": [
+                            {
+                                "type": "breadcrumb",
+                                "selector": {"xpath": "//nav//a"},
+                            }
+                        ]
+                    }
+                }
+            },
+        }
+        new = {
+            "discovery": {
+                "link_selector": {"xpath": "//a[contains(@class,'product')]"}
+            },
+            "extract": {
+                "fields": {
+                    "category": {
+                        "fallbacks": [
+                            {
+                                "type": "breadcrumb",
+                                "selector": {"xpath": "//nav//span"},
+                            }
+                        ]
+                    }
+                }
+            },
+        }
+        changed = changed_selectors(old, new)
+        self.assertIn("discovery.link_selector", changed)
+        self.assertIn("extract.fields.category", changed)
 
 
 if __name__ == "__main__":

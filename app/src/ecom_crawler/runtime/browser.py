@@ -37,6 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Self
 
+from ..executor.selector import to_playwright_selector
 from .fetcher import DomainLimiter
 from .models import FetchResult
 from .resources import register_path, register_process, terminate_process
@@ -226,7 +227,7 @@ class BrowserFetcher:
         url: str,
         *,
         advance: dict[str, Any],
-        item_selector: str | None = None,
+        item_selector: Any | None = None,
         item_type: str | None = None,
     ) -> FetchResult:
         return self._fetch(
@@ -242,7 +243,7 @@ class BrowserFetcher:
         *,
         item_type: str | None = None,
         advance: dict[str, Any] | None = None,
-        item_selector: str | None = None,
+        item_selector: Any | None = None,
     ) -> FetchResult:
         options = self._options_for(item_type)
         last_error = ""
@@ -367,7 +368,7 @@ class BrowserFetcher:
         options: PageOptions,
         *,
         advance: dict[str, Any] | None = None,
-        item_selector: str | None = None,
+        item_selector: Any | None = None,
     ) -> FetchResult:
         page = self._ensure_page(options)
         self._apply_resource_policy(page, options)
@@ -448,7 +449,7 @@ class BrowserFetcher:
         self,
         page: Any,
         advance: dict[str, Any],
-        item_selector: str | None,
+        item_selector: Any | None,
     ) -> dict[str, Any]:
         """Click or scroll a listing a bounded number of times.
 
@@ -457,7 +458,11 @@ class BrowserFetcher:
         lists that discard earlier rows are intentionally out of scope.
         """
         advance_type = str(advance.get("type", ""))
-        selector = str(item_selector or advance.get("item_selector") or "").strip()
+        selector_value = (
+            item_selector
+            if item_selector not in (None, "")
+            else advance.get("item_selector")
+        )
         settle_ms = _non_negative_int(advance.get("settle_ms"), 1000)
         no_new_stop = max(1, _positive_int(advance.get("no_new_stop"), 2))
         if advance_type == "load_more":
@@ -475,8 +480,16 @@ class BrowserFetcher:
             "url_changes": 0,
             "urls": [],
         }
-        if not selector:
+        if not selector_value:
             stats["stop"] = "MISSING_ITEM_SELECTOR"
+            return stats
+        try:
+            selector = to_playwright_selector(
+                selector_value, "discovery.sources[].advance.item_selector"
+            )
+        except Exception as exc:  # noqa: BLE001 - selector contract boundary
+            stats["stop"] = "INVALID_ITEM_SELECTOR"
+            stats["detail"] = f"{type(exc).__name__}: {exc}"
             return stats
         try:
             previous = int(page.locator(selector).count())
@@ -545,9 +558,12 @@ class BrowserFetcher:
             stats["url_changes"] = len(urls)
 
     def _click_load_more(self, page: Any, advance: dict[str, Any]) -> bool:
-        selector = str(advance.get("button_selector") or "").strip()
-        if not selector:
+        selector_value = advance.get("button_selector")
+        if not selector_value:
             return False
+        selector = to_playwright_selector(
+            selector_value, "discovery.sources[].advance.button_selector"
+        )
         locator = page.locator(selector)
         if locator.count() == 0:
             return False
@@ -561,8 +577,11 @@ class BrowserFetcher:
         mode = str(advance.get("mode", "auto")).strip().lower()
         if mode not in {"auto", "scroll", "wheel"}:
             mode = "auto"
-        container = str(advance.get("container") or "").strip()
-        if container:
+        container_value = advance.get("container")
+        if container_value:
+            container = to_playwright_selector(
+                container_value, "discovery.sources[].advance.container"
+            )
             locator = page.locator(container)
             if locator.count() == 0:
                 return False

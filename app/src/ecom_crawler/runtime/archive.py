@@ -307,7 +307,7 @@ class ArchiveFetcher:
         url: str,
         *,
         advance: dict[str, Any],
-        item_selector: str | None = None,
+        item_selector: Any | None = None,
         item_type: str | None = None,
     ) -> FetchResult:
         cached = self.store.lookup(url) if (self.offline or self.reuse) else None

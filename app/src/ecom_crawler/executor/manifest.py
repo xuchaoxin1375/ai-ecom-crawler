@@ -11,6 +11,7 @@ import yaml
 
 from .errors import PlanError
 from .presets import FALLBACK_PRESETS
+from .selector import parse_selector
 from .transforms import validate_field_transforms
 
 SCHEMA_VERSIONS = {"1.0"}
@@ -22,6 +23,9 @@ SUPPORTED_EXTRACTORS = {
     "css_text",
     "css_attr",
     "css_html",
+    "xpath_text",
+    "xpath_attr",
+    "xpath_html",
     "compose",
     "title",
     "breadcrumb",
@@ -36,7 +40,15 @@ KNOWN_FIELDS = CORE_FIELDS | OPTIONAL_FIELDS
 DESCRIPTION_STATUSES = {"complete", "partial", "fallback", "not_provided", "failed"}
 TAKE_VALUES = {"first", "first_positive", "min_positive"}
 ASSERTION_OPS = {">", ">=", "<", "<=", "==", "matches"}
-COMPOSE_PART_TYPES = {"json_ld", "css_text", "css_attr", "css_html"}
+COMPOSE_PART_TYPES = {
+    "json_ld",
+    "css_text",
+    "css_attr",
+    "css_html",
+    "xpath_text",
+    "xpath_attr",
+    "xpath_html",
+}
 PLAN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,80}$")
 
 REQUIRED_TOP_LEVEL = {
@@ -183,7 +195,7 @@ def _validate_discovery(discovery: dict[str, Any]) -> None:
             f"{sorted(SUPPORTED_DISCOVERY)}; unsupported: {sorted(unsupported)}"
         )
     if "entry_links" in strategies:
-        _require_string(discovery.get("link_selector"), "discovery.link_selector")
+        _require_selector(discovery.get("link_selector"), "discovery.link_selector")
         patterns = _require_list(
             discovery.get("product_url_patterns"), "discovery.product_url_patterns"
         )
@@ -263,7 +275,7 @@ def _validate_description_audit(value: Any) -> None:
     for index, block in enumerate(blocks):
         path = f"extract.fields.description_html.audit.blocks[{index}]"
         block = _require_mapping(block, path)
-        _require_string(block.get("selector"), f"{path}.selector")
+        _require_selector(block.get("selector"), f"{path}.selector")
         label = block.get("label")
         if label is not None:
             _require_string(label, f"{path}.label")
@@ -271,10 +283,10 @@ def _validate_description_audit(value: Any) -> None:
         if not isinstance(min_chars, int) or isinstance(min_chars, bool) or min_chars < 1:
             raise PlanError(f"{path}.min_chars must be a positive integer")
         exclude = block.get("exclude_selectors", [])
-        if not isinstance(exclude, list) or not all(
-            isinstance(item, str) and item.strip() for item in exclude
-        ):
+        if not isinstance(exclude, list):
             raise PlanError(f"{path}.exclude_selectors must be a list of selectors")
+        for exclude_index, selector in enumerate(exclude):
+            _require_selector(selector, f"{path}.exclude_selectors[{exclude_index}]")
     min_chars = audit.get("min_chars", 20)
     if not isinstance(min_chars, int) or isinstance(min_chars, bool) or min_chars < 1:
         raise PlanError(
@@ -318,6 +330,9 @@ def _validate_fallback(field_name: str, index: int, fallback: Any) -> None:
         "css_text": ("selector",),
         "css_attr": ("selector", "attr"),
         "css_html": ("selector",),
+        "xpath_text": ("xpath",),
+        "xpath_attr": ("xpath", "attr"),
+        "xpath_html": ("xpath",),
         "compose": ("parts",),
         "breadcrumb": ("selector",),
         "option_groups": ("group_selector",),
@@ -329,19 +344,29 @@ def _validate_fallback(field_name: str, index: int, fallback: Any) -> None:
     for key in required_keys:
         if fallback.get(key) in (None, ""):
             raise PlanError(f"{path}.{key} is required for {extractor_type}")
+    if extractor_type in {"css_text", "css_attr", "css_html"}:
+        _require_string(fallback.get("selector"), f"{path}.selector")
+    if extractor_type in {"xpath_text", "xpath_attr", "xpath_html"}:
+        _require_string(fallback.get("xpath"), f"{path}.xpath")
+    if extractor_type == "breadcrumb":
+        _require_selector(fallback.get("selector"), f"{path}.selector")
     if "json_ld" in fallback and extractor_type != "option_groups":
         raise PlanError(f"{path}.json_ld is only supported for option_groups")
     if extractor_type == "option_groups":
         json_ld = fallback.get("json_ld", False)
         if not isinstance(json_ld, bool):
             raise PlanError(f"{path}.json_ld must be a boolean")
+        _require_selector(fallback.get("group_selector"), f"{path}.group_selector")
+        for key in ("label_selector", "option_selector", "radio_selector"):
+            if fallback.get(key) is not None:
+                _require_selector(fallback.get(key), f"{path}.{key}")
     if extractor_type == "compose":
         _validate_compose_parts(fallback.get("parts"), path)
         exclude = fallback.get("exclude_selectors", [])
-        if not isinstance(exclude, list) or not all(
-            isinstance(item, str) and item.strip() for item in exclude
-        ):
+        if not isinstance(exclude, list):
             raise PlanError(f"{path}.exclude_selectors must be a list of selectors")
+        for exclude_index, selector in enumerate(exclude):
+            _require_selector(selector, f"{path}.exclude_selectors[{exclude_index}]")
         max_chars = fallback.get("max_chars", 50000)
         if not isinstance(max_chars, int) or isinstance(max_chars, bool) or max_chars < 1:
             raise PlanError(f"{path}.max_chars must be a positive integer")
@@ -351,7 +376,7 @@ def _validate_fallback(field_name: str, index: int, fallback: Any) -> None:
     if extractor_type == "price_pair":
         for side in ("gross", "pretax"):
             side_spec = _require_mapping(fallback.get(side), f"{path}.{side}")
-            _require_string(side_spec.get("selector"), f"{path}.{side}.selector")
+            _require_selector(side_spec.get("selector"), f"{path}.{side}.selector")
             _require_string(side_spec.get("attr"), f"{path}.{side}.attr")
     take = fallback.get("take", "first")
     if take not in TAKE_VALUES:
@@ -375,13 +400,21 @@ def _validate_compose_parts(value: Any, parent_path: str) -> None:
         "css_text": ("selector",),
         "css_attr": ("selector", "attr"),
         "css_html": ("selector",),
+        "xpath_text": ("xpath",),
+        "xpath_attr": ("xpath", "attr"),
+        "xpath_html": ("xpath",),
     }
     for index, part in enumerate(parts):
         path = f"{parent_path}.parts[{index}]"
         part = _require_mapping(part, path)
         extractor_type = part.get("type")
         if extractor_type in (None, ""):
-            extractor_type = "css_html" if part.get("selector") else None
+            if part.get("selector") is not None:
+                extractor_type = "css_html"
+            elif part.get("xpath") is not None:
+                extractor_type = "xpath_html"
+            else:
+                extractor_type = None
         if extractor_type not in COMPOSE_PART_TYPES:
             raise PlanError(
                 f"unsupported compose part type {extractor_type!r} at {path}; "
@@ -390,11 +423,15 @@ def _validate_compose_parts(value: Any, parent_path: str) -> None:
         for key in required_keys[extractor_type]:
             if part.get(key) in (None, ""):
                 raise PlanError(f"{path}.{key} is required for {extractor_type}")
+        if extractor_type in {"css_text", "css_attr", "css_html"}:
+            _require_string(part.get("selector"), f"{path}.selector")
+        if extractor_type in {"xpath_text", "xpath_attr", "xpath_html"}:
+            _require_string(part.get("xpath"), f"{path}.xpath")
         exclude = part.get("exclude_selectors", [])
-        if not isinstance(exclude, list) or not all(
-            isinstance(item, str) and item.strip() for item in exclude
-        ):
+        if not isinstance(exclude, list):
             raise PlanError(f"{path}.exclude_selectors must be a list of selectors")
+        for exclude_index, selector in enumerate(exclude):
+            _require_selector(selector, f"{path}.exclude_selectors[{exclude_index}]")
         status = part.get("description_status")
         if status is not None and status not in DESCRIPTION_STATUSES:
             raise PlanError(f"unsupported description_status={status!r} at {path}")
@@ -469,6 +506,11 @@ def _require_string(value: Any, name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise PlanError(f"{name} must be a non-empty string")
     return value.strip()
+
+
+def _require_selector(value: Any, name: str) -> Any:
+    parse_selector(value, name)
+    return value
 
 
 def _require_list(value: Any, name: str) -> list[Any]:

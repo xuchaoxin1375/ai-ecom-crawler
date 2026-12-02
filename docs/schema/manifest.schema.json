@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "采集方案 manifest v1.0～v1.5",
-  "description": "校验运行时规则包（rule_*）与对外方案包（plan_*）两种投影。两种投影共享 site/scope/discovery/fetch/extract 语义；跨字段约束仍由执行器校验。",
+  "title": "采集方案 manifest v1.0～v1.6",
+  "description": "校验运行时规则包（rule_*）与对外方案包（plan_*）两种投影。两种投影共享 site/scope/discovery/fetch/extract 语义；选择器值为 CSS 字符串或 {xpath: \"...\"} 映射；跨字段约束仍由执行器校验。",
   "oneOf": [
     {
       "$ref": "#/$defs/rulePackage"
@@ -11,6 +11,26 @@
     }
   ],
   "$defs": {
+    "selector": {
+      "description": "CSS selector string or explicit XPath expression.",
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "required": ["xpath"],
+          "additionalProperties": false,
+          "properties": {
+            "xpath": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      ]
+    },
     "transforms": {
       "type": "array",
       "maxItems": 20,
@@ -176,8 +196,7 @@
                     "format": "uri"
                   },
                   "link_selector": {
-                    "type": "string",
-                    "minLength": 1
+                    "$ref": "#/$defs/selector"
                   }
                 },
                 "additionalProperties": false
@@ -225,8 +244,7 @@
                     "format": "uri"
                   },
                   "product_link_selector": {
-                    "type": "string",
-                    "minLength": 1
+                    "$ref": "#/$defs/selector"
                   },
                   "advance": {
                     "type": "object",
@@ -246,20 +264,16 @@
                         "minLength": 1
                       },
                       "selector": {
-                        "type": "string",
-                        "minLength": 1
+                        "$ref": "#/$defs/selector"
                       },
                       "button_selector": {
-                        "type": "string",
-                        "minLength": 1
+                        "$ref": "#/$defs/selector"
                       },
                       "container": {
-                        "type": "string",
-                        "minLength": 1
+                        "$ref": "#/$defs/selector"
                       },
                       "item_selector": {
-                        "type": "string",
-                        "minLength": 1
+                        "$ref": "#/$defs/selector"
                       },
                       "mode": {
                         "enum": ["auto", "scroll", "wheel"]
@@ -305,8 +319,7 @@
                     "format": "uri"
                   },
                   "link_selector": {
-                    "type": "string",
-                    "minLength": 1
+                    "$ref": "#/$defs/selector"
                   },
                   "category_patterns": {
                     "type": "array",
@@ -492,8 +505,7 @@
           "format": "uri"
         },
         "link_selector": {
-          "type": "string",
-          "minLength": 1
+          "$ref": "#/$defs/selector"
         },
         "product_url_patterns": {
           "type": "array",
@@ -694,6 +706,9 @@
                   "css_text",
                   "css_attr",
                   "css_html",
+                  "xpath_text",
+                  "xpath_attr",
+                  "xpath_html",
                   "title",
                   "breadcrumb",
                   "option_groups",
@@ -701,6 +716,19 @@
                   "canonical",
                   "constant"
                 ]
+              },
+              "selector": {
+                "$ref": "#/$defs/selector"
+              },
+              "xpath": {
+                "type": "string",
+                "minLength": 1
+              },
+              "exclude_selectors": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/selector"
+                }
               },
               "transforms": {
                 "$ref": "#/$defs/transforms"
@@ -764,7 +792,7 @@
       ],
       "properties": {
         "schema_version": {
-          "enum": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5"]
+          "enum": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6"]
         },
         "rule_id": {
           "type": "string",
@@ -1124,7 +1152,7 @@
           },
           "then": {
             "properties": {
-              "schema_version": {"enum": ["1.2", "1.3", "1.4", "1.5"]},
+              "schema_version": {"enum": ["1.2", "1.3", "1.4", "1.5", "1.6"]},
               "fetch": {
                 "if": {
                   "required": ["per_url_type"],
@@ -1156,7 +1184,7 @@
           "then": {
             "properties": {
               "schema_version": {
-                "enum": ["1.3", "1.4", "1.5"]
+                "enum": ["1.3", "1.4", "1.5", "1.6"]
               },
               "capabilities": {
                 "required": ["product"],

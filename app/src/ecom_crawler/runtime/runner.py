@@ -990,7 +990,7 @@ class TaskRunner:
         self, item: WorkItem, result: Any
     ) -> tuple[str, dict[str, Any]]:
         page = HtmlPage(result.body, result.url)
-        selector = str(
+        selector = (
             item.result.get("link_selector")
             or self.rule.discovery.get("link_selector", "")
         )
@@ -1003,7 +1003,7 @@ class TaskRunner:
         products = 0
         categories = 0
         links = 0
-        for element in page.css(selector):
+        for element in page.select(selector, "discovery.html_index.link_selector"):
             href = element.get("href")
             if not href:
                 continue
@@ -1053,14 +1053,14 @@ class TaskRunner:
                     return dict(source_advance)
         return {}
 
-    def _listing_selector(self, item: WorkItem) -> str:
+    def _listing_selector(self, item: WorkItem) -> Any:
         """Return the listing link selector from the item or its source.
 
         Re-seeded or restored navigation items may not carry
         ``link_selector`` in ``item.result``; fall back to the matching rule
         source instead of requiring a top-level discovery selector.
         """
-        selector = str(item.result.get("link_selector") or "")
+        selector = item.result.get("link_selector")
         if selector:
             return selector
         for source in self.rule.sources:
@@ -1068,10 +1068,10 @@ class TaskRunner:
                 continue
             source_url = str(source.get("url") or source.get("seed") or "")
             if source_url and _normalize_url(source_url) == item.normalized_url:
-                selector = str(source.get("product_link_selector") or "")
+                selector = source.get("product_link_selector")
                 if selector:
                     return selector
-        return str(self.rule.discovery.get("link_selector") or "")
+        return self.rule.discovery.get("link_selector") or ""
 
     def _process_listing(
         self, item: WorkItem, result: Any
@@ -1129,8 +1129,8 @@ class TaskRunner:
         if advance_type == "page_param":
             param = str(advance.get("param", "page"))
             return _with_query(page.url or item.url, {param: current + 1})
-        selector = str(advance.get("selector") or "a[rel=next]")
-        elements = page.css(selector)
+        selector = advance.get("selector") or "a[rel=next]"
+        elements = page.select(selector, "discovery.sources[].advance.selector")
         if not elements:
             return None
         href = elements[0].get("href")

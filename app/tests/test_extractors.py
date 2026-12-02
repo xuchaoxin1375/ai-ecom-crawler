@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from ecom_crawler.executor.extract import HtmlPage, extract_product
+from ecom_crawler.executor.extract import HtmlPage, extract_field, extract_product
 
 
 def _page(offers: list[float]) -> HtmlPage:
@@ -469,6 +469,151 @@ class ComposeDescriptionTests(unittest.TestCase):
             "specs",
             product.extras["description_html"]["audit"]["missing_blocks"],
         )
+
+
+class XPathExtractorTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.plan = {"site": {"name": "Example", "locale": "en-US"}}
+
+    def test_breadcrumb_uses_xpath_union_and_excludes_home(self) -> None:
+        page = HtmlPage(
+            '<nav class="breadcrumb">'
+            "<a>Home</a><a>Toys</a><span>Outdoor</span><span>Product</span>"
+            "</nav>",
+            "https://example.test/p",
+        )
+        field = {
+            "fallbacks": [
+                {
+                    "type": "breadcrumb",
+                    "selector": {
+                        "xpath": (
+                            "//nav[contains(@class,'breadcrumb')]//a"
+                            " | //nav[contains(@class,'breadcrumb')]//span"
+                        )
+                    },
+                    "drop_last": True,
+                    "exclude": ["Home"],
+                }
+            ]
+        }
+        hit = extract_field(page, "category", field, self.plan)
+        assert hit is not None
+        self.assertEqual(hit.value, "Outdoor")
+
+    def test_xpath_text_strips_site_suffix(self) -> None:
+        page = HtmlPage("<h1>Widget - Example</h1>", "https://example.test/p")
+        field = {
+            "fallbacks": [
+                {
+                    "type": "xpath_text",
+                    "xpath": "//h1",
+                    "strip_site_suffix": True,
+                }
+            ]
+        }
+        hit = extract_field(page, "name", field, self.plan)
+        assert hit is not None
+        self.assertEqual(hit.value, "Widget")
+
+    def test_xpath_text_accepts_string_result(self) -> None:
+        page = HtmlPage("<h1>Widget</h1>", "https://example.test/p")
+        field = {
+            "fallbacks": [
+                {
+                    "type": "xpath_text",
+                    "xpath": "string(//h1)",
+                }
+            ]
+        }
+        hit = extract_field(page, "name", field, self.plan)
+        assert hit is not None
+        self.assertEqual(hit.value, "Widget")
+
+    def test_xpath_attr_resolves_absolute_url(self) -> None:
+        page = HtmlPage(
+            '<meta property="og:image" content="/img/a.jpg">',
+            "https://example.test/p/1",
+        )
+        field = {
+            "fallbacks": [
+                {
+                    "type": "xpath_attr",
+                    "xpath": '//meta[@property="og:image"]',
+                    "attr": "content",
+                    "absolute": True,
+                }
+            ]
+        }
+        hit = extract_field(page, "primary_image_url", field, self.plan)
+        assert hit is not None
+        self.assertEqual(hit.value, "https://example.test/img/a.jpg")
+
+    def test_xpath_html_applies_xpath_excludes(self) -> None:
+        page = HtmlPage(
+            '<div id="desc"><p>Hello</p><span class="promo">Sale</span></div>',
+            "https://example.test/p",
+        )
+        field = {
+            "fallbacks": [
+                {
+                    "type": "xpath_html",
+                    "xpath": '//div[@id="desc"]',
+                    "exclude_selectors": [
+                        {"xpath": './/span[contains(@class,"promo")]'}
+                    ],
+                }
+            ]
+        }
+        hit = extract_field(page, "description_html", field, self.plan)
+        assert hit is not None
+        self.assertIn("Hello", hit.value)
+        self.assertNotIn("Sale", hit.value)
+
+    def test_compose_part_accepts_xpath_html(self) -> None:
+        page = HtmlPage(
+            '<div id="narrative"><p>Main copy</p></div>'
+            '<div id="specs"><table><tr><td>500g</td></tr></table></div>',
+            "https://example.test/p",
+        )
+        field = {
+            "fallbacks": [
+                {
+                    "type": "compose",
+                    "parts": [
+                        {"type": "xpath_html", "xpath": '//div[@id="narrative"]'},
+                        {"type": "xpath_html", "xpath": '//div[@id="specs"]'},
+                    ],
+                }
+            ]
+        }
+        hit = extract_field(page, "description_html", field, self.plan)
+        assert hit is not None
+        self.assertIn("Main copy", hit.value)
+        self.assertIn("500g", hit.value)
+
+    def test_option_groups_accept_xpath_selectors(self) -> None:
+        page = HtmlPage(
+            '<div class="option"><label>Size</label>'
+            "<select><option>S</option><option>M</option></select></div>",
+            "https://example.test/p",
+        )
+        field = {
+            "fallbacks": [
+                {
+                    "type": "option_groups",
+                    "group_selector": {
+                        "xpath": "//div[contains(@class,'option')]"
+                    },
+                    "label_selector": {"xpath": "./label"},
+                    "option_selector": {"xpath": "./select/option"},
+                }
+            ]
+        }
+        hit = extract_field(page, "options", field, self.plan)
+        assert hit is not None
+        self.assertIn("Size", hit.value)
+        self.assertIn("M", hit.value)
 
 
 if __name__ == "__main__":

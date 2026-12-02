@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import jsonschema
 import yaml
 
 from ecom_crawler.builds import BuildManager
@@ -322,6 +323,131 @@ class PreflightReportTest(PreflightTestCase):
         self.assertEqual(
             {item["path"] for item in report["package"]["files"]},
             {"rule.yaml", "adapter.py", "helper.py", "data.json"},
+        )
+
+
+class XPathPreflightReportTest(PreflightTestCase):
+    def _xpath_payload(self) -> dict:
+        payload = yaml.safe_load(DECLARATIVE_RULE)
+        payload["schema_version"] = "1.6"
+        payload["discovery"]["sources"][0]["link_selector"] = {
+            "xpath": "//a[contains(@class,'product')]"
+        }
+        payload["extract"]["fields"]["name"]["fallbacks"] = [
+            {"type": "xpath_text", "xpath": "//h1", "label": "h1"}
+        ]
+        return payload
+
+    def test_accepts_xpath_rule_with_schema_16(self) -> None:
+        payload = self._xpath_payload()
+        schema_path = (
+            Path(__file__).resolve().parents[2] / "docs/schema/manifest.schema.json"
+        )
+        schema = yaml.safe_load(schema_path.read_text(encoding="utf-8"))
+        validator = jsonschema.Draft202012Validator(
+            {"$ref": "#/$defs/rulePackage", "$defs": schema["$defs"]}
+        )
+        self.assertEqual(
+            list(validator.iter_errors(payload)),
+            [],
+            [error.message for error in validator.iter_errors(payload)],
+        )
+        rule_path = self.write_rule(
+            "xpath", yaml.safe_dump(payload, allow_unicode=True, sort_keys=False)
+        )
+        report = preflight_rule(rule_path)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertEqual(report["schema_version"], "1.6")
+        self.assertEqual(report["selectors"]["errors"], [])
+
+    def test_accepts_xpath_selectors_in_options_compose_and_breadcrumb(self) -> None:
+        payload = self._xpath_payload()
+        fields = payload["extract"]["fields"]
+        fields["category"] = {
+            "fallbacks": [
+                {
+                    "type": "breadcrumb",
+                    "selector": {"xpath": "//nav[@class='breadcrumb']//a"},
+                    "drop_last": True,
+                }
+            ]
+        }
+        fields["options"] = {
+            "fallbacks": [
+                {
+                    "type": "option_groups",
+                    "group_selector": {"xpath": "//div[@class='option']"},
+                    "label_selector": {"xpath": "./label"},
+                    "option_selector": {"xpath": "./select/option"},
+                }
+            ]
+        }
+        fields["description_html"] = {
+            "fallbacks": [
+                {
+                    "type": "compose",
+                    "parts": [
+                        {
+                            "type": "xpath_html",
+                            "xpath": "//div[@id='description']",
+                        }
+                    ],
+                    "exclude_selectors": [
+                        {"xpath": ".//span[@class='promo']"}
+                    ],
+                }
+            ]
+        }
+        fields["price.amount"]["fallbacks"].append(
+            {
+                "type": "price_pair",
+                "gross": {
+                    "selector": {"xpath": "//meta[@property='product:price:amount']"},
+                    "attr": "content",
+                },
+                "pretax": {
+                    "selector": {
+                        "xpath": "//meta[@property='product:pretax_price:amount']"
+                    },
+                    "attr": "content",
+                },
+            }
+        )
+        rule_path = self.write_rule(
+            "xpath-fields",
+            yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
+        )
+        report = preflight_rule(rule_path)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertEqual(report["selectors"]["errors"], [])
+
+    def test_rejects_xpath_under_schema_15(self) -> None:
+        payload = self._xpath_payload()
+        payload["schema_version"] = "1.5"
+        rule_path = self.write_rule(
+            "xpath-old", yaml.safe_dump(payload, allow_unicode=True, sort_keys=False)
+        )
+        report = preflight_rule(rule_path)
+        self.assertFalse(report["ok"])
+        messages = [item.get("message") or "" for item in report["errors"]]
+        self.assertTrue(any("XPath" in message for message in messages), messages)
+
+    def test_rejects_invalid_xpath_before_network(self) -> None:
+        payload = self._xpath_payload()
+        payload["discovery"]["sources"][0]["link_selector"] = {"xpath": "//a["}
+        rule_path = self.write_rule(
+            "xpath-invalid",
+            yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
+        )
+        report = preflight_rule(rule_path)
+        self.assertFalse(report["ok"])
+        self.assertTrue(
+            any(
+                item["code"] == "SELECTOR_INVALID"
+                and item.get("syntax") == "xpath"
+                for item in report["errors"]
+            ),
+            report["errors"],
         )
 
 

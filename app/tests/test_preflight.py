@@ -4,6 +4,7 @@ import unittest
 from typing import Any
 
 from ecom_crawler.executor.preflight import check_rule_selectors, format_selector_errors
+from ecom_crawler.executor.selector import to_playwright_selector
 
 
 def rule(selector: str) -> dict[str, Any]:
@@ -43,6 +44,32 @@ class PreflightTests(unittest.TestCase):
         payload["fetch"]["browser"]["wait_selector"] = "a:not(:first-of-type)"
         errors = check_rule_selectors(payload)
         self.assertEqual(errors, [])
+
+    def test_accepts_xpath_selector_value(self) -> None:
+        payload = rule("a.product")
+        payload["discovery"]["link_selector"] = {
+            "xpath": "//a[contains(@class, 'product')]"
+        }
+        errors = check_rule_selectors(payload)
+        self.assertEqual(errors, [])
+
+    def test_rejects_invalid_xpath_with_syntax(self) -> None:
+        payload = rule("a.product")
+        payload["discovery"]["link_selector"] = {"xpath": "//a["}
+        errors = check_rule_selectors(payload)
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0]["syntax"], "xpath")
+        self.assertIn("discovery.link_selector", errors[0]["path"])
+        message = format_selector_errors(errors)
+        self.assertIn("invalid selector(s)", message)
+        self.assertIn("xpath:", message)
+
+    def test_xpath_selector_converts_to_playwright_syntax(self) -> None:
+        self.assertEqual(to_playwright_selector("a.product"), "a.product")
+        self.assertEqual(
+            to_playwright_selector({"xpath": "//a[@rel='next']"}),
+            "xpath=//a[@rel='next']",
+        )
 
     def test_reports_multiple_errors_with_limit(self) -> None:
         errors = [
