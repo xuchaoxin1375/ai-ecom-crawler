@@ -1,7 +1,7 @@
 ---
 title: Agent 时间线写入代码视图与滚动修复设计
 document_type: design
-status: implemented
+status: verified
 updated: 2026-12-02
 ---
 
@@ -101,7 +101,7 @@ flowchart TD
 
 ## 实现记录
 
-2026-12-02 已实现，待用户验收：
+2026-12-02 已实现，项目方验收通过：
 
 - 宿主新增 `summarize_tool_write()`、trace/live `write` 投影、OpenCode adapter 回查和 48k 总量预算。
 - 前端新增 `AgentWriteRow`／`AgentWriteView`，write 行显示行数并可展开带行号代码；旧写入和预算省略有明确空态。

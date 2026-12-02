@@ -89,12 +89,12 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
   - 构建在宿主目录入口覆盖校验失败（`rule must cover the requested product or directory entry`），记录里没有 `validation.visual_evidence`；原因是 `target_entry_mode` 要求所有 source 都等于 `/fr/` 入口，而规则同时使用了入口页和其子路径分类列表。
   - 已修正为允许入口本身加其子路径的多个 discovery source，入口外和非精确 source 仍拒绝；真实规则现在返回 `catalog`。
   - 第二次 `build-4712f36458c2`：`FINISHED/succeeded`、`PASSED`、有效 6、失败 0、排除 0、描述缺口 0，`validation.visual_evidence.status=complete`；耗时 468 秒，工具调用 76 次，`write` 7 次（上一轮 24 次），trace 14 个 edit diff。
-  - 结论：新构建的 `visual_evidence.status != missing` 已达成；`product-viewport.png` 显示名称、`799,00 € TTC`、主图和面包屑，`review_status=pending_manual`，待项目方查看截图和商品图后验收。
+  - 结论：新构建的 `visual_evidence.status != missing` 已达成；`product-viewport.png` 显示名称、`799,00 € TTC`、主图和面包屑，`review_status=pending_manual`；项目方查看截图和商品图后验收通过（2026-12-02）。
 - 文档：链接 155 个文件／1983 条、示例检查、导出文件和复核通过。
 
 ## 变更记录
 
-- 2026-12-02：第一次 familidoo 构建视觉证据文件已 `complete`，但目录入口覆盖校验失败；修正 `target_entry_mode` 允许入口本身加子路径 source，并收敛构建 brief 的 probe 指导。第二次构建 `PASSED`、6/6、`visual_evidence=complete`，待用户查看截图后验收。
+- 2026-12-02：第一次 familidoo 构建视觉证据文件已 `complete`，但目录入口覆盖校验失败；修正 `target_entry_mode` 允许入口本身加子路径 source，并收敛构建 brief 的 probe 指导。第二次构建 `PASSED`、6/6、`visual_evidence=complete`；项目方查看截图后验收通过。
 - 2026-12-01：实现视觉证据字段契约、旧构建兼容和 `capture.blocker`；新增启动预览 API、旧规则/正式空限额确认和批量确认；完成后端、前端、文档检查和 8765 只读走查，状态改为 `implemented`。项目方验收代码切片并两次授权真实构建；两次尝试分别因修复简报缺视觉要求和 600 秒预算耗尽失败。SPEC-76 的 AC 均已通过，状态改为 `verified`；新构建的 `visual_evidence.status != missing` 作为 [75 的 P0 待办](../75-新站任务与Agent活动时间线设计.md#待办2026-12-01)继续跟踪，不写成已通过。
 
 ## 停止条件

@@ -2,7 +2,7 @@
 title: Agent 时间线写入代码视图与滚动修复
 spec_id: SPEC-87
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../87-Agent时间线写入代码视图设计.md
 updated: 2026-12-02
@@ -76,7 +76,7 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 
 ## 实现状态
 
-2026-12-02：T-01～T-05 已实现，待用户验收。
+2026-12-02：T-01～T-05 已实现，项目方验收通过。
 
 - 宿主 `summarize_tool_write()`、trace/live 投影、OpenCode adapter 回查和 48k 预算已完成。
 - 前端 write 行、代码视图、旧写入空态和日志 `relative` 修复已完成。
@@ -87,6 +87,7 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 
 - 受控 fixture：`workbench/timeline-diff-20261202/`，使用真实 `fetch.py` 内容生成 `write` 预览；不启动模型。
 - 截图：`write-demo-code.png`（代码视图）、`timeline-layout-fixed.png`（页面空白修复）。
+- 项目方验收通过（2026-12-02）；确认空白、滚动和写入代码视图可用，live 构建保持“初始顶部、点回到最新后跟随”。
 - 8765 走查：写代码视图展开、行号、长行/长代码滚动、旧写入空态、时间线页面高度和“回到最新”。
 - 真实第二次构建 `build-4712f36458c2` 的 trace 产生于本切片之前，没有 `write` 字段；不回填，由受控 fixture 覆盖新视图。
 

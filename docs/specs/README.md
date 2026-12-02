@@ -34,7 +34,6 @@ updated: 2026-12-02
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [SPEC-87](SPEC-87.md) | Agent 时间线写入代码视图与滚动修复 | implemented | OpenCode | [87](../87-Agent时间线写入代码视图设计.md) | 按 spec 任务表 | 待用户验收；写入代码视图、页面空白和回到最新已修复 | `workbench/timeline-diff-20261202/` |
 | [SPEC-83](SPEC-83.md) | Agent 对话时间线与输入提示词 | implemented | OpenCode | [83](../83-Agent对话时间线与输入提示词设计.md) | 按 spec 任务表 | 待用户验收；提示词、ANSI 清理、全部展开、Streamdown、继续先 202、当前轮计时和经典/新版切换已实现 | `workbench/agent-conversation-20261202/` |
 | [SPEC-HARNESS-01](SPEC-HARNESS-01.md) | Harness 中立层 P0：descriptor、capabilities 与会话链接 | implemented | OpenCode | [ADR 0037](../adr/0037-构建Harness中立层与CLI接入.md) | 按 spec 任务表 | 待用户验收；OpenCode 仍为默认，pi／CLI 未接入 | `workbench/harness-p0-20261202/` |
 | [SPEC-82A](SPEC-82A.md) | 任务自带规则 P1a：任务独占规则与构建归属 | verified | OpenCode | [82](../82-任务自带规则P1a设计.md) | 已验收（2026-12-01）；旧内容已备份清空 | `workbench/p1a-task-rules-20261201/` |
@@ -48,6 +47,7 @@ updated: 2026-12-02
 
 | 规格 | 标题 | 状态 | 验收日期 | 设计文档 | 证据 |
 | --- | --- | --- | --- | --- | --- |
+| [SPEC-87](SPEC-87.md) | Agent 时间线写入代码视图与滚动修复 | verified | 2026-12-02 | [87](../87-Agent时间线写入代码视图设计.md) | `workbench/timeline-diff-20261202/` |
 | [SPEC-85](SPEC-85.md) | Agent 时间线新版转正 | verified | 2026-12-02 | [85](../85-Agent时间线新版转正设计.md) | `workbench/timeline-promote-20261202/` |
 | [SPEC-84](SPEC-84.md) | Agent 时间线 Diff 与 Thinking 展示 | verified | 2026-12-02 | [84](../84-Agent时间线Diff与Thinking展示设计.md) | `workbench/timeline-diff-20261202/` |
 | [SPEC-82](SPEC-82.md) | 只读源码查看器切换 CodeMirror 6 | verified | 2026-12-01 | [81](../81-源码工作区设计参考.md) | `workbench/spec-82-code-viewer-20261201/` |
