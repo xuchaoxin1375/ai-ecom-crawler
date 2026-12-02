@@ -391,6 +391,10 @@ def summarize_tool_change(
 - 真实入参回放：只读读取 `build-9ab87f718a95` 的 OpenCode 会话库，取 8 次 edit 的完整 `oldString`／`newString`（与 trace 中 `oldString_chars`／`newString_chars` 一一对应），经 `summarize_tool_change()` 生成 8 个有效 `change`；其中一次新增行 301 字符触发行长截断，失败状态的 edit 也能生成 diff。证据 `real-session-edits.json`。该回放只用于验证真实入参形状，未回填生产 trace。
 - 旧构建 `build-9ab87f718a95` 的真实 trace 只有 `oldString_chars`／`newString_chars`，页面按设计显示“未记录”，不回填。
 
+## 后续
+
+- 2026-12-02 项目方确认新版时间线验收通过后，[85](85-Agent时间线新版转正设计.md) 把新版设为默认并保留经典版切换；本页的实现和 AC 不变。
+
 ## 参考
 
 - [46 构建会话时间线设计](46-构建会话时间线设计.md)

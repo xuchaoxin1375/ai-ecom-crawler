@@ -47,6 +47,7 @@ updated: 2026-12-02
 
 | 规格 | 标题 | 状态 | 验收日期 | 设计文档 | 证据 |
 | --- | --- | --- | --- | --- | --- |
+| [SPEC-85](SPEC-85.md) | Agent 时间线新版转正 | verified | 2026-12-02 | [85](../85-Agent时间线新版转正设计.md) | `workbench/timeline-promote-20261202/` |
 | [SPEC-84](SPEC-84.md) | Agent 时间线 Diff 与 Thinking 展示 | verified | 2026-12-02 | [84](../84-Agent时间线Diff与Thinking展示设计.md) | `workbench/timeline-diff-20261202/` |
 | [SPEC-82](SPEC-82.md) | 只读源码查看器切换 CodeMirror 6 | verified | 2026-12-01 | [81](../81-源码工作区设计参考.md) | `workbench/spec-82-code-viewer-20261201/` |
 | [SPEC-80](SPEC-80.md) | 任务即规则 P0：当前运行主视图与构建状态 | verified | 2026-12-01 | [80](../80-任务即规则与运行工作流重设计.md) | `workbench/spec-80-current-run-20261201/` |

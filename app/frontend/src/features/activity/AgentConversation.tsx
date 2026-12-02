@@ -13,9 +13,9 @@ const STORAGE_KEY = "ecom.agentTimeline.version";
 
 function readVersion(): AgentTimelineVersion {
   try {
-    return window.localStorage.getItem(STORAGE_KEY) === "next" ? "next" : "classic";
+    return window.localStorage.getItem(STORAGE_KEY) === "classic" ? "classic" : "next";
   } catch {
-    return "classic";
+    return "next";
   }
 }
 
@@ -35,19 +35,15 @@ export function AgentConversation(props: AgentActivityTimelineProps) {
       size="sm"
       variant="ghost"
       onClick={() => setVersion((current) => (current === "next" ? "classic" : "next"))}
-      aria-label={version === "next" ? "返回经典版 Agent 对话" : "试用新版 Agent 对话"}
-      title={
-        version === "next"
-          ? "返回经典版；构建数据不变"
-          : "试用按轮次分组、固定输入框的新版；构建数据不变"
-      }
+      aria-label={version === "next" ? "返回经典版 Agent 对话" : "返回新版 Agent 对话"}
+      title={version === "next" ? "返回经典版；构建数据不变" : "返回新版；构建数据不变"}
     >
       {version === "next" ? (
         <Undo2 size={13} aria-hidden="true" />
       ) : (
         <Sparkles size={13} aria-hidden="true" />
       )}
-      {version === "next" ? "返回经典版" : "试用新版"}
+      {version === "next" ? "返回经典版" : "返回新版"}
     </Button>
   );
 

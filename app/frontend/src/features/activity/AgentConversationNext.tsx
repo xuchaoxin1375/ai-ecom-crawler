@@ -66,7 +66,7 @@ export interface AgentConversationNextProps {
 }
 
 /**
- * Experimental conversation layout.
+ * Default conversation layout.
  *
  * Keeps the same build data and Trace rows as the classic timeline, but groups
  * events by instruction/turn and keeps the composer at the bottom of a
@@ -120,9 +120,6 @@ export function AgentConversationNext({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-[17px] font-semibold leading-6 text-ink">{heading}</h2>
-            <Badge tone="info" dot={false}>
-              新版预览
-            </Badge>
             {live ? (
               <Badge tone={connected ? "info" : "warning"} dot>
                 {connected ? "实时" : ended ? "已结束" : "轮询回退"}
@@ -134,7 +131,7 @@ export function AgentConversationNext({
             )}
           </div>
           <p className="mt-0.5 text-xs leading-5 text-ink-3">
-            按轮次分组；默认智能展开，输入框固定在底部。切换回经典版不会丢失构建数据。
+            按轮次分组，智能展开；输入框固定在底部。切换到经典版不会丢失构建数据。
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
@@ -165,7 +162,7 @@ export function AgentConversationNext({
         ref={scrollRef}
         className="min-h-0 flex-1 overflow-y-auto"
         role="log"
-        aria-label="Agent 对话（新版）"
+        aria-label="Agent 对话"
         onScroll={handleScroll}
       >
         {!turns.length ? (
