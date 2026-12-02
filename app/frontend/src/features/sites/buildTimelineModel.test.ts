@@ -91,6 +91,9 @@ describe("toolSubject", () => {
   it("falls back to the tool name and hides call ids", () => {
     expect(toolSubject(tool({ name: "fetch_page", input: null }))).toBe("fetch_page");
     expect(toolSubject(tool({ name: "call_123", input: null }))).toBe("工具调用");
+    expect(toolSubject(tool({ name: "execute", input: { code: "return 1" } }))).toBe(
+      "Code Mode",
+    );
   });
 
   it("prefers the change path for edit rows", () => {
@@ -115,6 +118,7 @@ describe("toolSubject", () => {
 describe("tool labels and durations", () => {
   it("maps common tool names to short verbs", () => {
     expect(toolVerb("shell")).toBe("命令");
+    expect(toolVerb("execute")).toBe("执行");
     expect(toolVerb("webfetch")).toBe("抓取");
     expect(toolVerb("read")).toBe("读取");
     expect(toolVerb("write")).toBe("写入");

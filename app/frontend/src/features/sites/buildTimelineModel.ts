@@ -72,6 +72,7 @@ export function isSmallChange(change: ToolChange | undefined): boolean {
 
 export function toolSubject(item: BuildTimelineItem): string {
   if (item.change?.path) return item.change.path;
+  if ((item.name || "").toLowerCase().includes("execute")) return "Code Mode";
   const input = item.input;
   if (input && typeof input === "object" && !Array.isArray(input)) {
     const record = input as Record<string, unknown>;
@@ -95,6 +96,7 @@ export function toolSubject(item: BuildTimelineItem): string {
 export function toolVerb(name: string | undefined): string {
   const value = (name || "").toLowerCase();
   if (!value || value.startsWith("call_")) return "工具";
+  if (value.includes("execute")) return "执行";
   if (value.includes("shell") || value.includes("bash") || value.includes("terminal"))
     return "命令";
   if (value.includes("fetch") || value.includes("browser") || value.includes("http"))

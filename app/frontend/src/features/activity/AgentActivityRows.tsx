@@ -4,6 +4,7 @@ import {
   Check,
   CircleAlert,
   CircleSlash,
+  Code2,
   Copy,
   FileText,
   Globe,
@@ -76,6 +77,9 @@ type ActivityEntry = Extract<BuildTimelineEntry, { kind: "activity" }>;
 function toolIcon(name?: string) {
   const value = (name || "").toLowerCase();
   const props = { size: 15, strokeWidth: 1.75 } as const;
+  if (value.includes("execute")) {
+    return <Code2 {...props} />;
+  }
   if (value.includes("shell") || value.includes("bash") || value.includes("terminal")) {
     return <Terminal {...props} />;
   }
