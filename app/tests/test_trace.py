@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from ecom_crawler.harness.events import normalize_event
+from ecom_crawler.harness.opencode_events import normalize_event
 from ecom_crawler.harness.trace import (
     build_trace,
     render_trace_markdown,

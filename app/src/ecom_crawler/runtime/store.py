@@ -223,6 +223,7 @@ CREATE TABLE IF NOT EXISTS builds (
     rule_version TEXT,
     rule_path TEXT,
     mode TEXT NOT NULL DEFAULT 'build',
+    harness_id TEXT NOT NULL DEFAULT 'opencode',
     feedback_id TEXT,
     feedback_ids_json TEXT NOT NULL DEFAULT '[]',
     parent_build_id TEXT,
@@ -744,6 +745,11 @@ class TaskStore:
             if "mode" not in build_columns:
                 connection.execute(
                     "ALTER TABLE builds ADD COLUMN mode TEXT NOT NULL DEFAULT 'build'"
+                )
+            if "harness_id" not in build_columns:
+                connection.execute(
+                    "ALTER TABLE builds ADD COLUMN harness_id TEXT NOT NULL "
+                    "DEFAULT 'opencode'"
                 )
             for column in (
                 "origin_task_id",
@@ -4937,7 +4943,7 @@ class TaskStore:
                     INSERT INTO builds (
                         build_id, batch_id, site_key, origin_task_id, state, outcome,
                         workspace, session_id, model_json, proxy, error, rule_id,
-                        rule_version, rule_path, mode, feedback_id,
+                        rule_version, rule_path, mode, harness_id, feedback_id,
                         feedback_ids_json, parent_build_id, request_id,
                         request_json, source_rule_version, source_rule_sha256,
                         target_rule_version, target_rule_sha256, error_class,
@@ -4945,7 +4951,7 @@ class TaskStore:
                         created_at, updated_at, started_at, finished_at
                     ) VALUES (
                         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                     )
                     """,
                     (
@@ -4964,6 +4970,7 @@ class TaskStore:
                         build.rule_version,
                         build.rule_path,
                         build.mode,
+                        build.harness_id,
                         build.feedback_id,
                         json_dumps(build.feedback_ids or []),
                         build.parent_build_id,
@@ -7335,6 +7342,7 @@ def _build_from_row(row: sqlite3.Row) -> BuildRecord:
         rule_version=row["rule_version"],
         rule_path=row["rule_path"],
         mode=row["mode"],
+        harness_id=dict(row).get("harness_id") or "opencode",
         feedback_id=row["feedback_id"],
         feedback_ids=[
             str(value)

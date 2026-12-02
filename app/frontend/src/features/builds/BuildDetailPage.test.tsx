@@ -14,6 +14,19 @@ function buildFixture(overrides: Partial<BuildStatus> = {}): BuildStatus {
     state: "RUNNING",
     outcome: null,
     mode: "build",
+    harness: { id: "opencode", label: "OpenCode", version: null },
+    capabilities: {
+      pause_mode: "tool_boundary",
+      permissions: "native_ask",
+      dependency_requests: true,
+      continue_session: true,
+      fork_session: true,
+      adopt_session: true,
+      model_discovery: true,
+      model_probe: true,
+      session_link: true,
+      usage: true,
+    },
     workspace: null,
     session_id: null,
     model: null,
@@ -70,6 +83,21 @@ async function renderBuild(
     if (path === "/api/builds/build-1") return Response.json({ build });
     if (path === "/api/builds/build-1/messages")
       return Response.json(messagesFixture(build));
+    if (path === "/api/builds/build-1/session-link") {
+      const available = Boolean(build.session_id) && build.state !== "CANCELLED";
+      return Response.json({
+        session_id: build.session_id,
+        url: available
+          ? `http://127.0.0.1:49376/server/aHR0cDovLzEyNy4wLjAuMTo0OTM3Ng/session/${build.session_id}`
+          : null,
+        available,
+        reason: !build.session_id
+          ? "NO_SESSION"
+          : build.state === "CANCELLED"
+            ? "SESSION_DELETED"
+            : null,
+      });
+    }
     if (path === "/api/builds/build-1/pause" && init?.method === "POST") {
       return Response.json({
         accepted: true,
@@ -321,6 +349,46 @@ it("keeps build list filters on the back link", async () => {
 
   const back = await screen.findByRole("link", { name: "返回构建记录" });
   expect(back).toHaveAttribute("href", "/builds?state=active&mode=repair");
+});
+
+it("opens the build session in OpenCode Web when available", async () => {
+  const build = buildFixture({
+    state: "FINISHED",
+    outcome: "succeeded",
+    session_id: "ses-fixture",
+  });
+  await renderBuild(build, {
+    available: true,
+    reasoning_capture_enabled: false,
+    max_repair_rounds: 0,
+  });
+
+  const link = await screen.findByRole("link", {
+    name: /在 OpenCode 中打开/,
+  });
+  expect(link).toHaveAttribute(
+    "href",
+    "http://127.0.0.1:49376/server/aHR0cDovLzEyNy4wLjAuMTo0OTM3Ng/session/ses-fixture",
+  );
+  expect(link).toHaveAttribute("target", "_blank");
+  expect(screen.getByRole("button", { name: "复制 OpenCode 会话 ID" })).toBeVisible();
+});
+
+it("uses the harness label for session actions", async () => {
+  const build = buildFixture({
+    state: "FINISHED",
+    outcome: "succeeded",
+    session_id: "ses-fixture",
+    harness: { id: "pi", label: "Pi Agent", version: "1.0" },
+  });
+  await renderBuild(build, {
+    available: true,
+    reasoning_capture_enabled: false,
+    max_repair_rounds: 0,
+  });
+
+  expect(await screen.findByRole("link", { name: /在 Pi Agent 中打开/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: "复制 Pi Agent 会话 ID" })).toBeVisible();
 });
 
 it("explains why a cancelled build cannot receive another instruction", async () => {

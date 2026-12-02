@@ -33,6 +33,7 @@ from ecom_crawler.builds import (
     _rule_needs_browser,
     _seconds_since,
     _trace_timeline,
+    build_session_title,
     default_permissions,
     default_validator,
     dependency_policy_from_env,
@@ -40,6 +41,7 @@ from ecom_crawler.builds import (
 )
 from ecom_crawler.execution import run_task
 from ecom_crawler.harness.adapter import BuildSession
+from ecom_crawler.harness.contracts import HarnessCapabilities, HarnessDescriptor
 from ecom_crawler.harness.dependencies import DependencyPolicy
 from ecom_crawler.harness.models import BuildTask, HarnessEvent, utc_now
 from ecom_crawler.harness.workspace import BuildWorkspace
@@ -215,6 +217,19 @@ def shopify_rule_payload(site_key: str = "example.fr") -> dict[str, Any]:
 
 
 class FakeBuildAdapter:
+    descriptor = HarnessDescriptor(
+        id="fake",
+        label="Fake Harness",
+        capabilities=HarnessCapabilities(session_link=True),
+    )
+
+    def session_link(self, build_id: str) -> str | None:
+        return (
+            "http://127.0.0.1:49376/server/"
+            "aHR0cDovLzEyNy4wLjAuMTo0OTM3Ng/session/"
+            f"ses_{build_id}"
+        )
+
     def __init__(
         self,
         root: Path,
@@ -1176,6 +1191,70 @@ class BuildWorkflowTests(unittest.TestCase):
                 permissions,
             )
 
+    def test_build_manager_defaults_to_registered_harness(self) -> None:
+        manager = BuildManager(
+            self.store,
+            self.root / "out-provider",
+            self.rules,
+        )
+        self.addCleanup(manager.shutdown)
+        self.assertEqual(manager.harness_id, "opencode")
+        self.assertEqual(manager._harness_descriptor.label, "OpenCode")
+        with (
+            mock.patch.dict(os.environ, {"ECOM_BUILD_HARNESS": "missing"}),
+            self.assertRaises(ValueError),
+        ):
+            BuildManager(self.store, self.root / "out-missing", self.rules)
+
+    def test_build_session_title_is_human_readable(self) -> None:
+        self.assertEqual(
+            build_session_title(
+                "repair", node_name="法国站", site_key="example.fr"
+            ),
+            "修复规则 · 法国站（example.fr）",
+        )
+        self.assertEqual(
+            build_session_title("build", node_name="example.fr", site_key="example.fr"),
+            "构建规则 · example.fr",
+        )
+        self.assertEqual(
+            build_session_title("rebuild", node_name="", site_key="example.fr"),
+            "重写规则 · example.fr",
+        )
+
+    def test_build_exposes_session_link(self) -> None:
+        adapter = FakeBuildAdapter(self.root)
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            response = client.post(
+                "/api/batches/b-1/sites/example.fr/build",
+                json={},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            build_id = response.json()["build"]["build_id"]
+            result = self._wait_ready(client, build_id)
+            self.assertEqual(result["outcome"], "succeeded", result.get("error"))
+            self.assertEqual(result["harness"]["id"], "fake")
+            self.assertTrue(result["capabilities"]["session_link"])
+            with mock.patch.dict(
+                os.environ, {"ECOM_OPENCODE_WEB_URL": "http://127.0.0.1:49376"}
+            ):
+                link = client.get(f"/api/builds/{build_id}/session-link")
+                compat = client.get(f"/api/builds/{build_id}/opencode-session")
+        self.assertEqual(link.status_code, 200, link.text)
+        self.assertEqual(compat.status_code, 200, compat.text)
+        self.assertEqual(compat.json(), link.json())
+        payload = link.json()
+        self.assertTrue(payload["available"])
+        self.assertEqual(payload["session_id"], f"ses_{build_id}")
+        self.assertEqual(
+            payload["url"],
+            "http://127.0.0.1:49376/server/"
+            "aHR0cDovLzEyNy4wLjAuMTo0OTM3Ng/session/"
+            f"ses_{build_id}",
+        )
+
     def test_build_task_exposes_proxy_registry(self) -> None:
         registry = self.root / "proxy-resources.json"
         registry.write_text(
@@ -1209,6 +1288,7 @@ class BuildWorkflowTests(unittest.TestCase):
             task_payload = json.loads(
                 (workspace / "input" / "build-task.json").read_text(encoding="utf-8")
             )
+        self.assertEqual(task_payload["session_title"], "构建规则 · example.fr")
         resources = task_payload["resources"]
         self.assertEqual(
             resources["proxy_registry"],

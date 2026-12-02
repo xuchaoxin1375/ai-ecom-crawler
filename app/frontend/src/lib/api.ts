@@ -1870,6 +1870,25 @@ export interface BuildDependencyRequest {
   fallback: string | null;
 }
 
+export interface HarnessCapabilities {
+  pause_mode: "tool_boundary" | "abort_only" | "none";
+  permissions: "native_ask" | "host_policy" | "none";
+  dependency_requests: boolean;
+  continue_session: boolean;
+  fork_session: boolean;
+  adopt_session: boolean;
+  model_discovery: boolean;
+  model_probe: boolean;
+  session_link: boolean;
+  usage: boolean;
+}
+
+export interface HarnessInfo {
+  id: string;
+  label: string;
+  version: string | null;
+}
+
 export interface BuildStatus {
   build_id: string;
   batch_id: string;
@@ -1880,6 +1899,8 @@ export interface BuildStatus {
   outcome: string | null;
   queue_position?: number | null;
   mode: "build" | "repair" | "rebuild";
+  harness?: HarnessInfo;
+  capabilities?: HarnessCapabilities;
   workspace: string | null;
   session_id: string | null;
   recoverable?: boolean;
@@ -1942,6 +1963,13 @@ export interface BuildResponse {
 
 export interface BuildListResponse {
   builds: BuildStatus[];
+}
+
+export interface SessionLink {
+  session_id: string | null;
+  url: string | null;
+  available: boolean;
+  reason: "NO_SESSION" | "SESSION_DELETED" | "WEB_UNAVAILABLE" | "UNSUPPORTED" | null;
 }
 
 export type BuildModelPoolSource = "settings" | "env" | "none";
@@ -3767,6 +3795,16 @@ export function getBuild(
   signal?: AbortSignal,
 ): Promise<BuildResponse> {
   return getJson<BuildResponse>(`/api/builds/${encodeURIComponent(buildId)}`, signal);
+}
+
+export function getBuildSessionLink(
+  buildId: string,
+  signal?: AbortSignal,
+): Promise<SessionLink> {
+  return getJson<SessionLink>(
+    `/api/builds/${encodeURIComponent(buildId)}/session-link`,
+    signal,
+  );
 }
 
 export function getBuilds(

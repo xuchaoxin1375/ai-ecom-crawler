@@ -1,4 +1,4 @@
-"""Batch-site build workflow around the OpenCode harness.
+"""Batch-site build workflow around a pluggable agent harness.
 
 The workflow is deliberately narrow:
 
@@ -52,17 +52,23 @@ from .harness import (
     BuildTask,
     BuildWorkspace,
     HarnessEvent,
-    OpenCodeHttpAdapter,
-    OpenCodeServer,
 )
-from .harness.adapter import BuildSession, HarnessStateError
+from .harness.adapter import BuildSession
+from .harness.contracts import HarnessDescriptor, SessionRef
 from .harness.dependencies import (
     DependencyPolicy,
     install_with_pip,
     install_with_uv,
     verify_with_python,
 )
-from .harness.opencode import OpenCodeError
+from .harness.provider import (
+    HarnessConfig,
+    HarnessProviderError,
+    default_harness_id,
+    find_harness_provider,
+    get_harness_provider,
+    harness_descriptor,
+)
 from .harness.trace import (
     build_trace,
     render_trace_markdown,
@@ -141,6 +147,12 @@ MARKET_CURRENCY = {
 }
 RULE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 TIMELINE_LIMIT = 200
+BUILD_SESSION_TITLE_LIMIT = 90
+BUILD_SESSION_TITLE_LABELS = {
+    "build": "构建规则",
+    "repair": "修复规则",
+    "rebuild": "重写规则",
+}
 REPLAY_MAX_BYTES = 64 * 1024
 REPLAY_FILE_BYTES = 16 * 1024
 _REPLAY_SECRET_PATTERNS = (
@@ -163,6 +175,27 @@ def _redact_replay_text(text: str, limit: int = REPLAY_FILE_BYTES) -> str:
     if len(redacted) > limit:
         redacted = redacted[: max(0, limit - 40)] + "\n[truncated by host]"
     return redacted
+
+
+def build_session_title(
+    mode: str,
+    *,
+    node_name: str | None,
+    site_key: str | None,
+) -> str:
+    """Return the human-readable agent session title for one build."""
+    label = BUILD_SESSION_TITLE_LABELS.get(mode, "构建规则")
+    name = " ".join((node_name or "").split())
+    key = " ".join((site_key or "").split())
+    if name and key and name != key:
+        title = f"{label} · {name}（{key}）"
+    elif name or key:
+        title = f"{label} · {name or key}"
+    else:
+        title = label
+    return title[:BUILD_SESSION_TITLE_LIMIT]
+
+
 ROBOTS_USER_AGENT = "ecom-crawler-build/0.1"
 ROBOTS_TIMEOUT_SECONDS = 10.0
 MODEL_POOL_SETTING = "build_model_pool"
@@ -1249,6 +1282,7 @@ class BuildManager:
         *,
         adapter: Any | None = None,
         adapter_factory: Callable[[], Any] | None = None,
+        harness_id: str | None = None,
         max_concurrent: int = 1,
         model: dict[str, Any] | None = None,
         validator: Validator | None = None,
@@ -1449,23 +1483,45 @@ class BuildManager:
         if adapter is not None and (adapter_factory is not None or max_concurrent != 1):
             raise ValueError("a shared adapter requires a single build slot")
 
-        def default_adapter() -> OpenCodeHttpAdapter:
-            return OpenCodeHttpAdapter(
-                self.workspace_root,
-                model=self.model,
-                permissions=default_permissions(),
-                dependency_policy=self.dependency_policy,
-                event_timeout=event_timeout,
-                capture_reasoning=self.reasoning_capture_enabled,
-                server=(
-                    OpenCodeServer(
-                        cwd=self.workspace_root,
-                        inherit_env=False,
-                    )
-                    if self.isolate_env
-                    else None
-                ),
+        supplied_descriptor = (
+            getattr(adapter, "descriptor", None) if adapter is not None else None
+        )
+        if adapter is not None or adapter_factory is not None:
+            self.harness_id = (
+                (harness_id or "").strip()
+                or getattr(supplied_descriptor, "id", "")
+                or "custom"
             )
+            self._provider = None
+            self._harness_descriptor = (
+                supplied_descriptor or harness_descriptor(self.harness_id)
+            )
+        else:
+            self.harness_id = (harness_id or "").strip() or default_harness_id()
+            try:
+                self._provider = get_harness_provider(self.harness_id)
+            except HarnessProviderError as exc:
+                raise ValueError(str(exc)) from exc
+            self._harness_descriptor = self._provider.descriptor
+        self.harness_id = self._harness_descriptor.id
+
+        def default_adapter() -> Any:
+            if self._provider is None:
+                raise HarnessProviderError(
+                    f"no provider is configured for harness: {self.harness_id}"
+                )
+            return self._provider.create_adapter(
+                HarnessConfig(
+                    workspace_root=self.workspace_root,
+                    model=self.model,
+                    permissions=default_permissions(),
+                    dependency_policy=self.dependency_policy,
+                    event_timeout=event_timeout,
+                    capture_reasoning=self.reasoning_capture_enabled,
+                    isolate_env=self.isolate_env,
+                )
+            )
+
         self.adapter = adapter
         self._shared_service = BuildService(adapter) if adapter is not None else None
         self._adapter_factory = adapter_factory or default_adapter
@@ -2005,6 +2061,7 @@ class BuildManager:
                 proxy=resolved_proxy,
                 workspace=str(self.workspace_root / build_id),
                 mode="rebuild" if rebuild else ("repair" if repair else "build"),
+                harness_id=self.harness_id,
                 feedback_id=feedback_id or (linked_feedback_ids[0] if linked_feedback_ids else None),
                 feedback_ids=linked_feedback_ids,
                 parent_build_id=parent_build_id,
@@ -2362,6 +2419,19 @@ class BuildManager:
             if isinstance(record.origin_task_id, str) and record.origin_task_id
             else None
         )
+        workbench_node_id = str(
+            record.request.get("workbench_node_id") or record.origin_task_id or ""
+        ).strip()
+        workbench_node = (
+            self.store.get_workbench_node(workbench_node_id)
+            if workbench_node_id
+            else None
+        )
+        session_title = build_session_title(
+            record.mode,
+            node_name=workbench_node.name if workbench_node else None,
+            site_key=site.site_key or record.site_key,
+        )
         return BuildTask(
             build_id=record.build_id,
             site={
@@ -2395,6 +2465,7 @@ class BuildManager:
             extra={
                 **({"proxy": record.proxy} if record.proxy else {}),
                 "task_rule_id": origin_task.rule_id if origin_task else "",
+                "session_title": session_title,
                 "permissions": permissions,
                 "skills": skill_manifest,
                 "resources": {
@@ -4113,7 +4184,7 @@ correct the rule; a currency or market mismatch fails host validation.
                 if record.request.get("batch_cancel_requested") and record.state != "VALIDATING":
                     try:
                         self.cancel(build_id)
-                    except (HarnessStateError, OpenCodeError, OSError):
+                    except Exception:
                         logger.warning("could not stop cancelled onboarding %s", build_id, exc_info=True)
                     else:
                         return
@@ -4262,10 +4333,10 @@ correct the rule; a currency or market mismatch fails host validation.
             session_id=record.session_id,
             model=record.model,
             harness={
-                "name": "opencode",
+                "name": self.harness_id,
                 "version": None,
-                "adapter_version": "opencode-http/0.1",
-                "transport": "http+sse",
+                "adapter_version": "restored",
+                "transport": "unknown",
                 "restored": True,
             },
             outcome=outcome,
@@ -6062,6 +6133,71 @@ correct the rule; a currency or market mismatch fails host validation.
             and self.dependency_policy.installers
         )
 
+    def _descriptor_for(self, harness_id: str | None) -> HarnessDescriptor:
+        if harness_id and harness_id == self.harness_id:
+            return self._harness_descriptor
+        return harness_descriptor(harness_id)
+
+    def session_link(self, build_id: str) -> dict[str, Any]:
+        record = self.store.get_build(build_id)
+        if record is None:
+            raise KeyError(f"unknown build: {build_id}")
+        session_id = record.session_id
+        if not session_id:
+            return {
+                "session_id": None,
+                "url": None,
+                "available": False,
+                "reason": "NO_SESSION",
+            }
+        if record.state == "CANCELLED":
+            return {
+                "session_id": session_id,
+                "url": None,
+                "available": False,
+                "reason": "SESSION_DELETED",
+            }
+        descriptor = self._descriptor_for(record.harness_id)
+        if not descriptor.capabilities.session_link:
+            return {
+                "session_id": session_id,
+                "url": None,
+                "available": False,
+                "reason": "UNSUPPORTED",
+            }
+        provider = find_harness_provider(record.harness_id)
+        url = (
+            provider.session_link(
+                SessionRef(
+                    harness_id=record.harness_id,
+                    session_id=session_id,
+                )
+            )
+            if provider is not None
+            else None
+        )
+        if not url:
+            try:
+                adapter = self._service_for(build_id).adapter
+            except KeyError:
+                adapter = None
+            link = getattr(adapter, "session_link", None) if adapter else None
+            if callable(link):
+                url = link(build_id)
+        if not url:
+            return {
+                "session_id": session_id,
+                "url": None,
+                "available": False,
+                "reason": "WEB_UNAVAILABLE",
+            }
+        return {
+            "session_id": session_id,
+            "url": url,
+            "available": True,
+            "reason": None,
+        }
+
     def describe(self, build_id: str, *, event_limit: int = 30) -> dict[str, Any]:
         record = self.store.get_build(build_id)
         if record is None:
@@ -6159,6 +6295,10 @@ correct the rule; a currency or market mismatch fails host validation.
             "outcome": outcome,
             "queue_position": queue_position,
             "mode": record.mode,
+            "harness": self._descriptor_for(record.harness_id).to_dict(),
+            "capabilities": self._descriptor_for(
+                record.harness_id
+            ).capabilities.to_dict(),
             "workspace": record.workspace,
             "session_id": record.session_id,
             "recoverable": bool(

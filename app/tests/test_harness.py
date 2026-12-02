@@ -18,13 +18,19 @@ from ecom_crawler.harness.adapter import (
     HarnessUnsupportedError,
     OpenCodeHttpAdapter,
 )
+from ecom_crawler.harness.contracts import SessionRef
 from ecom_crawler.harness.dependencies import DependencyPolicy
-from ecom_crawler.harness.events import normalize_event
 from ecom_crawler.harness.models import BuildTask
 from ecom_crawler.harness.opencode import (
     OpenCodeClient,
     OpenCodeServer,
     child_environment,
+)
+from ecom_crawler.harness.opencode_events import normalize_event
+from ecom_crawler.harness.provider import (
+    HarnessProviderError,
+    OpenCodeProvider,
+    get_harness_provider,
 )
 from ecom_crawler.harness.workspace import BuildWorkspace
 from tests.support import serve_http_fixture
@@ -43,6 +49,8 @@ class FakeState:
         self.move_dirs: list[str] = []
         self.fork_model: dict[str, Any] | None = None
         self.fork_permissions: list[dict[str, Any]] = []
+        self.fork_title: str | None = None
+        self.session_titles: list[tuple[str, str]] = []
         self.fork_session: dict[str, Any] | None = None
         self.permissions: list[dict[str, Any]] = []
         self.decisions: list[tuple[str, str]] = []
@@ -221,11 +229,20 @@ class FakeHandler(BaseHTTPRequestHandler):
         if not self._authorized():
             self._json(401, {"_tag": "UnauthorizedError", "message": "auth"})
             return
-        if self.path == f"/api/session/{FORK_ID}":
+        if self.path in {f"/api/session/{SESSION_ID}", f"/api/session/{FORK_ID}"}:
             body = self._body()
-            self.state.fork_permissions = list(body.get("permissions") or [])
-            if self.state.fork_session is not None:
-                self.state.fork_session["permissions"] = self.state.fork_permissions
+            session_id = self.path.rsplit("/", 1)[-1]
+            if "title" in body:
+                title = str(body.get("title") or "")
+                self.state.session_titles.append((session_id, title))
+                if session_id == FORK_ID:
+                    self.state.fork_title = title
+                if self.state.fork_session is not None and session_id == FORK_ID:
+                    self.state.fork_session["title"] = title
+            if "permissions" in body and session_id == FORK_ID:
+                self.state.fork_permissions = list(body.get("permissions") or [])
+                if self.state.fork_session is not None:
+                    self.state.fork_session["permissions"] = self.state.fork_permissions
             self.send_response(204)
             self.end_headers()
             return
@@ -456,6 +473,26 @@ class HarnessTests(unittest.TestCase):
         )
         self.assertNotIn("supersecret", json.dumps(secret.to_dict()))
 
+    def test_opencode_provider_descriptor_and_session_link(self) -> None:
+        provider = OpenCodeProvider()
+        self.assertEqual(provider.descriptor.id, "opencode")
+        self.assertTrue(provider.descriptor.capabilities.session_link)
+        with mock.patch.dict(
+            os.environ, {"ECOM_OPENCODE_WEB_URL": "http://127.0.0.1:49376"}
+        ):
+            url = provider.session_link(
+                SessionRef(harness_id="opencode", session_id="ses_test")
+            )
+        self.assertEqual(
+            url,
+            "http://127.0.0.1:49376/server/"
+            "aHR0cDovLzEyNy4wLjAuMTo0OTM3Ng/session/ses_test",
+        )
+
+    def test_unknown_harness_is_rejected(self) -> None:
+        with self.assertRaises(HarnessProviderError):
+            get_harness_provider("missing-harness")
+
     def test_adapter_build_lifecycle(self) -> None:
         adapter = OpenCodeHttpAdapter(
             self.root / "sessions",
@@ -471,6 +508,7 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(session.state, "CREATED")
         self.assertEqual(session.session_id, SESSION_ID)
         self.assertEqual(session.model, task.model)
+        self.assertEqual(FakeHandler.state.session["title"], "Build build-1")
         self.assertEqual(FakeHandler.state.session["model"], task.model)
         self.assertTrue((session.workspace.work_dir).is_dir())
         self.assertTrue(session.workspace.task_path.is_file())
@@ -535,6 +573,16 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(result["state"], "CANCELLED")
         self.assertTrue(result["artifacts"])
 
+    def test_adapter_uses_task_session_title(self) -> None:
+        adapter = OpenCodeHttpAdapter(self.root / "sessions", client=self.client)
+        task = self._task("build-title")
+        task.extra["session_title"] = "修复规则 · 示例站（example.fr）"
+        adapter.start_build(task)
+        self.assertEqual(
+            FakeHandler.state.session["title"],
+            "修复规则 · 示例站（example.fr）",
+        )
+
     def test_adapter_starts_build_from_fork(self) -> None:
         adapter = OpenCodeHttpAdapter(
             self.root / "sessions",
@@ -542,6 +590,7 @@ class HarnessTests(unittest.TestCase):
         )
         task = self._task("build-fork")
         task.model = {"providerID": "opencode-go", "modelID": "test-model"}
+        task.extra["session_title"] = "重写规则 · 示例站（example.fr）"
         permissions = [{"action": "*", "resource": "*", "effect": "deny"}]
         task.extra["permissions"] = permissions
         session = adapter.start_build_from_fork(
@@ -557,6 +606,10 @@ class HarnessTests(unittest.TestCase):
         )
         self.assertEqual(FakeHandler.state.fork_model, task.model)
         self.assertEqual(FakeHandler.state.fork_permissions, permissions)
+        self.assertEqual(
+            FakeHandler.state.fork_title,
+            "重写规则 · 示例站（example.fr）",
+        )
 
     def test_adapter_adopts_persisted_session_and_detaches_without_delete(self) -> None:
         adapter = OpenCodeHttpAdapter(

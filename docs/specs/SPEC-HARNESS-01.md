@@ -2,7 +2,7 @@
 title: Harness 中立层 P0：descriptor、capabilities 与会话链接
 spec_id: SPEC-HARNESS-01
 document_type: spec
-status: draft
+status: implemented
 owner: OpenCode
 design: ../adr/0037-构建Harness中立层与CLI接入.md
 updated: 2026-12-02
@@ -40,7 +40,7 @@ updated: 2026-12-02
 | T-02 Provider 与工厂 | OpenCode | `app/src/ecom_crawler/harness/provider.py`、`app/src/ecom_crawler/builds.py`、`app/tests/test_builds.py` | OpenCode 适配器内部协议 | T-01 | 默认仍为 OpenCode；`BuildManager` 不再直接 import `OpenCodeHttpAdapter`／`OpenCodeServer`；未配置的 Harness 返回明确错误 |
 | T-03 账本与 API | OpenCode | `app/src/ecom_crawler/runtime/models.py`、`app/src/ecom_crawler/runtime/store.py`、`app/src/ecom_crawler/web/app.py`、`app/tests/test_builds.py` | 采集任务和导出字段 | T-01、T-02 | 新增 `builds.harness_id` 迁移；旧记录默认 `opencode`；构建详情返回 `harness` 和 `capabilities`；旧 API 字段保持兼容 |
 | T-04 会话链接 | OpenCode | `app/src/ecom_crawler/harness/opencode.py`、`app/src/ecom_crawler/web/app.py`、`app/frontend/src/lib/api.ts`、`app/frontend/src/features/builds/BuildDetailPage.tsx`、对应测试 | 旧 `opencode-session` 响应字段可保留兼容 | T-01～T-03 | API 通过中立 `session_link` 生成链接；无会话、已取消、Web 未运行分别有明确 reason；前端文案使用 `harness.label`，不硬编码 OpenCode |
-| T-05 事件与依赖桥 | OpenCode | `app/src/ecom_crawler/harness/events.py`、`app/src/ecom_crawler/harness/opencode/events.py`、`app/src/ecom_crawler/harness/service.py`、`app/tests/test_harness.py`、`app/tests/test_service.py` | 现有 trace 和消息格式 | T-01 | OpenCode 事件映射只出现在 OpenCode 适配器；公共 `HarnessEvent` 不变；依赖桥只在 capability 允许时启动；无能力时明确跳过 |
+| T-05 事件与依赖桥 | OpenCode | `app/src/ecom_crawler/harness/events.py`、`app/src/ecom_crawler/harness/opencode_events.py`、`app/src/ecom_crawler/harness/service.py`、`app/tests/test_harness.py`、`app/tests/test_service.py` | 现有 trace 和消息格式 | T-01 | OpenCode 事件映射只出现在 OpenCode 适配器；`events.py` 只保留兼容 re-export；公共 `HarnessEvent` 不变；依赖桥只在 capability 允许时启动；无能力时明确跳过 |
 | T-06 回归与证据 | OpenCode | `app/tests/`、`app/frontend/src/`、`docs/specs/`、`docs/15-交接.md` | 真实模型调用 | T-01～T-05 | 后端 `build`／`api` 分组、`ruff`、前端测试/lint/typecheck/format/build、8765 走查和文档检查通过 |
 
 共享文件只由协调者更新；不修改 `docs/specs/README.md` 以外的索引结构，不新增第二套 Harness 插件目录。
@@ -130,6 +130,17 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 证据记录在仓库外 `workbench/harness-p0-20261202/`；至少包含 API 响应、前端截图、8765 走查记录和测试命令输出摘要。
 - 回滚以代码回退为主：`harness_id` 只加列，旧代码可忽略；不删除旧 `session_id` 和 `opencode-session` 响应字段。
 - 本切片不切换 Harness；出现 OpenCode 行为回归时直接回退 Provider 工厂，保留旧适配器路径。
+
+## 实现记录（2026-12-02）
+
+- 已新增 `harness/contracts.py`、`harness/provider.py`；OpenCode 仍是唯一注册的 Provider，`BuildManager` 通过 Provider 创建适配器。
+- `builds.harness_id` 只加列并兼容读取；旧构建默认 `opencode`。构建详情返回 `harness` 和 `capabilities`。
+- 会话链接改为 `/api/builds/{build_id}/session-link`，旧 `/opencode-session` 保留兼容；链接由 `HarnessProvider.session_link()` 或适配器提供。
+- OpenCode 事件映射移到 `harness/opencode_events.py`；`harness/events.py` 只保留兼容 re-export。`BuildService` 按 `dependency_requests` capability 决定是否启动依赖桥。
+- 前端使用 `harness.label` 生成会话文案，取消构建不生成失效链接。
+- 后端 `build` 分组 176 项、`api` 分组 251 项、`ruff` 通过；前端 407 项测试、lint、typecheck、format:check、build 通过；OpenAPI 快照已更新。
+- 8765 走查构建 `build-9ab87f718a95`：构建详情显示 OpenCode 标签和复制会话 ID；`GET /api/builds/{id}` 返回 `harness`／`capabilities`，`GET /session-link` 对已取消构建返回 `SESSION_DELETED`，不显示失效链接。
+- 未执行：真实活跃会话的“在 OpenCode 中打开”点击；没有启动真实模型构建。该路径由 Provider 和组件测试覆盖，真实会话链接需在下一次有效构建后走查。
 
 ## 后续切片
 

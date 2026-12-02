@@ -9,7 +9,9 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  Copy,
   Download,
+  ExternalLink,
   FileText,
   MoreHorizontal,
   Pause,
@@ -25,6 +27,7 @@ import {
   getBuild,
   getBuildConfig,
   getBuildMessages,
+  getBuildSessionLink,
   pauseBuild,
   replyBuildDependency,
   replyBuildPermission,
@@ -374,6 +377,15 @@ export function BuildDetailPage() {
     },
   });
   const build: BuildStatus | null = buildQuery.data?.build ?? null;
+  const harnessLabel = build?.harness?.label || "Agent Harness";
+  const sessionLinkQuery = useQuery({
+    queryKey: ["build-session-link", buildId, build?.session_id],
+    queryFn: ({ signal }) => getBuildSessionLink(buildId, signal),
+    enabled: Boolean(build?.session_id),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const sessionLink = sessionLinkQuery.data ?? null;
   const awaitingFeedbackCount =
     build?.feedbacks?.filter((item) => item.status === "AWAITING_RERUN").length ?? 0;
 
@@ -1030,6 +1042,19 @@ export function BuildDetailPage() {
       </section>
     ) : null;
 
+  async function copySessionId() {
+    if (!build?.session_id) return;
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("浏览器不支持复制操作");
+      }
+      await navigator.clipboard.writeText(build.session_id);
+      setNotice(`${harnessLabel} 会话 ID 已复制。`);
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : String(exc));
+    }
+  }
+
   const factsPanel = (
     <section className="rounded-panel border border-line bg-surface">
       <div className="border-b border-line px-4 py-4 sm:px-5">
@@ -1047,7 +1072,37 @@ export function BuildDetailPage() {
           {build.started_at ? formatTime(build.started_at) : "—"}
         </BuildFact>
         <BuildFact label="会话">
-          <span className="font-mono text-[11px]">{build.session_id || "—"}</span>
+          {build.session_id ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="font-mono text-[11px]">{build.session_id}</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 w-7 px-0"
+                title={`复制 ${harnessLabel} 会话 ID`}
+                aria-label={`复制 ${harnessLabel} 会话 ID`}
+                onClick={() => void copySessionId()}
+              >
+                <Copy size={13} aria-hidden="true" />
+              </Button>
+              {sessionLink?.available && sessionLink.url ? (
+                <a
+                  className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
+                  href={sessionLink.url}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  <ExternalLink size={13} aria-hidden="true" />在 {harnessLabel} 中打开
+                </a>
+              ) : sessionLink?.reason === "WEB_UNAVAILABLE" ? (
+                <span className="text-[11px] text-ink-3">
+                  {harnessLabel} 会话不可用
+                </span>
+              ) : null}
+            </div>
+          ) : (
+            "—"
+          )}
         </BuildFact>
         <BuildFact label="来源规则">{build.source_rule?.rule_version || "—"}</BuildFact>
         <BuildFact label="目标规则">

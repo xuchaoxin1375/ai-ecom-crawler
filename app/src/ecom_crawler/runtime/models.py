@@ -296,6 +296,7 @@ class BuildRecord:
     rule_version: str | None = None
     rule_path: str | None = None
     mode: str = "build"
+    harness_id: str = "opencode"
     feedback_id: str | None = None
     feedback_ids: list[str] = field(default_factory=list)
     parent_build_id: str | None = None

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from ecom_crawler.harness.adapter import BuildSession, HarnessStateError
+from ecom_crawler.harness.contracts import HarnessCapabilities, HarnessDescriptor
 from ecom_crawler.harness.models import BuildTask, HarnessEvent, utc_now
 from ecom_crawler.harness.service import BuildService
 from ecom_crawler.harness.workspace import BuildWorkspace
@@ -133,6 +134,14 @@ class FakeAdapter:
         )
 
 
+class NoDependencyAdapter(FakeAdapter):
+    descriptor = HarnessDescriptor(
+        id="no-dependency",
+        label="No dependency bridge",
+        capabilities=HarnessCapabilities(dependency_requests=False),
+    )
+
+
 class BuildServiceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -222,6 +231,15 @@ class BuildServiceTests(unittest.TestCase):
         self.service.start_build(second)
         self.service.close(second.build_id)
         self.assertEqual(self.adapter.closed, [second.build_id])
+
+    def test_dependency_bridge_skipped_when_unsupported(self) -> None:
+        adapter = NoDependencyAdapter(self.root)
+        self.addCleanup(lambda: adapter.queue.put(None))
+        service = BuildService(adapter)
+        task = self._task("build-no-deps")
+        service.start_build(task)
+        self.assertNotIn(task.build_id, service.bridges)
+        service.close(task.build_id)
 
     def test_dependency_delegation(self) -> None:
         task = self._task("build-deps")

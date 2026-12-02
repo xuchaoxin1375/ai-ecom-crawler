@@ -155,6 +155,49 @@ def find_free_port(host: str = "127.0.0.1") -> int:
         return int(sock.getsockname()[1])
 
 
+def opencode_web_base_url() -> str | None:
+    """Return the local OpenCode web base URL, if one is available.
+
+    ``opencode service status`` prints the URL of the background server.  An
+    explicit ``ECOM_OPENCODE_WEB_URL`` wins so a user can point at a remote or
+    non-default instance without this process guessing.
+    """
+    configured = os.environ.get("ECOM_OPENCODE_WEB_URL", "").strip()
+    if configured:
+        return configured.rstrip("/")
+    try:
+        command = resolve_opencode_command()
+        completed = subprocess.run(
+            [*command, "service", "status"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=3,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError, OpenCodeServerError):
+        return None
+    if completed.returncode != 0:
+        return None
+    for line in completed.stdout.splitlines():
+        value = line.strip()
+        if value.startswith(("http://", "https://")):
+            return value.rstrip("/")
+    return None
+
+
+def opencode_session_url(base_url: str, session_id: str) -> str:
+    """Build the current OpenCode web route for one session."""
+    server_key = (
+        base64.urlsafe_b64encode(base_url.encode("utf-8"))
+        .decode("ascii")
+        .rstrip("=")
+    )
+    quoted_session = urllib.parse.quote(session_id, safe="")
+    return f"{base_url.rstrip('/')}/server/{server_key}/session/{quoted_session}"
+
+
 def _basic_auth(password: str) -> str:
     token = base64.b64encode(
         f"{OPENCODE_USERNAME}:{password}".encode()
@@ -322,9 +365,12 @@ class OpenCodeClient:
         self,
         session_id: str,
         *,
+        title: str | None = None,
         permissions: list[dict[str, Any]] | None = None,
     ) -> None:
         payload: dict[str, Any] = {}
+        if title is not None:
+            payload["title"] = title
         if permissions is not None:
             payload["permissions"] = permissions
         if payload:

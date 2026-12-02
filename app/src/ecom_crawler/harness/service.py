@@ -122,6 +122,10 @@ class BuildService:
         thread.start()
 
     def _start_bridge(self, build_id: str) -> None:
+        descriptor = getattr(self.adapter, "descriptor", None)
+        capabilities = getattr(descriptor, "capabilities", None)
+        if capabilities is not None and not capabilities.dependency_requests:
+            return
         session = self._require(build_id)
         bridge = DependencyBridge(
             session,

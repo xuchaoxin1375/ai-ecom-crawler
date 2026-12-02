@@ -6054,6 +6054,47 @@
         "summary": "Get Build Messages"
       }
     },
+    "/api/builds/{build_id}/opencode-session": {
+      "get": {
+        "operationId": "get_build_opencode_session_compat_api_builds__build_id__opencode_session_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "build_id",
+            "required": true,
+            "schema": {
+              "title": "Build Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Build Opencode Session Compat Api Builds  Build Id  Opencode Session Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Build Opencode Session Compat"
+      }
+    },
     "/api/builds/{build_id}/pause": {
       "post": {
         "operationId": "pause_build_api_builds__build_id__pause_post",
@@ -6368,6 +6409,47 @@
           }
         },
         "summary": "Rewrite Build"
+      }
+    },
+    "/api/builds/{build_id}/session-link": {
+      "get": {
+        "operationId": "get_build_session_link_api_builds__build_id__session_link_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "build_id",
+            "required": true,
+            "schema": {
+              "title": "Build Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Build Session Link Api Builds  Build Id  Session Link Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Build Session Link"
       }
     },
     "/api/builds/{build_id}/trace": {

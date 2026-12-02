@@ -1,7 +1,8 @@
 ---
 title: 构建 Harness 中立层与 CLI 接入
 document_type: adr
-status: Proposed
+status: Accepted
+validation: partial
 updated: 2026-12-02
 ---
 
@@ -9,7 +10,7 @@ updated: 2026-12-02
 
 ## 状态与适用范围
 
-**Proposed**（2026-12-02）。本 ADR 决定构建 Harness 的中立契约、能力声明、Provider／Adapter 分层，以及 CLI 类 Harness 的接入边界。它只覆盖构建期 Agent；采集运行、规则 schema、任务状态机、导出契约和运行期执行器不变。
+**Accepted**（2026-12-02，验证 partial）。本 ADR 决定构建 Harness 的中立契约、能力声明、Provider／Adapter 分层，以及 CLI 类 Harness 的接入边界。它只覆盖构建期 Agent；采集运行、规则 schema、任务状态机、导出契约和运行期执行器不变。P0 中立层已由 [SPEC-HARNESS-01](../specs/SPEC-HARNESS-01.md) 实现；pi、CLI 适配器和模型目录抽离尚未实现。
 
 本 ADR 只定接口和迁移顺序，不授权切换到 pi 或其他 Harness 进入生产。真正切换前，必须按“能力矩阵”和“验证”章节逐项取证；缺少审批、暂停或沙箱能力的 Harness 只能作为受控试验，不能伪装成 OpenCode 的对等替代。
 

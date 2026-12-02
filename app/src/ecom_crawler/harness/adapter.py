@@ -11,13 +11,36 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .contracts import HarnessCapabilities, HarnessDescriptor
 from .dependencies import DependencyPolicy, DependencyRequest
-from .events import normalize_event
 from .models import BuildTask, HarnessEvent, utc_now
-from .opencode import OpenCodeClient, OpenCodeHttpError, OpenCodeServer
+from .opencode import (
+    OpenCodeClient,
+    OpenCodeHttpError,
+    OpenCodeServer,
+    opencode_session_url,
+    opencode_web_base_url,
+)
+from .opencode_events import normalize_event
 from .workspace import BuildWorkspace
 
 ADAPTER_VERSION = "opencode-http/0.1"
+OPENCODE_DESCRIPTOR = HarnessDescriptor(
+    id="opencode",
+    label="OpenCode",
+    capabilities=HarnessCapabilities(
+        pause_mode="tool_boundary",
+        permissions="native_ask",
+        dependency_requests=True,
+        continue_session=True,
+        fork_session=True,
+        adopt_session=True,
+        model_discovery=True,
+        model_probe=True,
+        session_link=True,
+        usage=True,
+    ),
+)
 TERMINAL_STATES = {"CANCELLED", "FINISHED"}
 logger = logging.getLogger(__name__)
 
@@ -30,6 +53,14 @@ def _same_directory(left: str | Path, right: str | Path) -> bool:
         left_path = Path(os.path.abspath(str(left)))
         right_path = Path(os.path.abspath(str(right)))
     return os.path.normcase(str(left_path)) == os.path.normcase(str(right_path))
+
+
+def _session_title(task: BuildTask) -> str:
+    """Prefer the host-provided human title, keeping the old fallback."""
+    title = task.extra.get("session_title")
+    if isinstance(title, str) and title.strip():
+        return title.strip()[:120]
+    return f"Build {task.build_id}"
 
 
 class HarnessStateError(ValueError):
@@ -74,6 +105,15 @@ class BuildSession:
 
 class HarnessAdapter(ABC):
     """BuildService's only harness dependency (ADR 0005/0006)."""
+
+    @property
+    def descriptor(self) -> HarnessDescriptor:
+        """Capabilities visible to orchestration and the UI."""
+        return HarnessDescriptor(id="unknown", label="Agent Harness")
+
+    def session_link(self, build_id: str) -> str | None:
+        """Return an external session URL when the harness exposes one."""
+        return None
 
     @abstractmethod
     def start_build(self, task: BuildTask) -> BuildSession:
@@ -178,6 +218,17 @@ class HarnessAdapter(ABC):
 
 class OpenCodeHttpAdapter(HarnessAdapter):
     """v1 adapter: one ``opencode serve`` process per adapter instance."""
+
+    descriptor = OPENCODE_DESCRIPTOR
+
+    def session_link(self, build_id: str) -> str | None:
+        session = self.sessions.get(build_id)
+        if session is None or not session.session_id:
+            return None
+        base_url = opencode_web_base_url()
+        if not base_url:
+            return None
+        return opencode_session_url(base_url, session.session_id)
 
     def __init__(
         self,
@@ -290,7 +341,7 @@ class OpenCodeHttpAdapter(HarnessAdapter):
             try:
                 created = client.create_session(
                     directory=str(workspace.work_dir),
-                    title=f"Build {task.build_id}",
+                    title=_session_title(task),
                     model=task.model or self.model,
                     permissions=permissions,
                 )
@@ -364,8 +415,11 @@ class OpenCodeHttpAdapter(HarnessAdapter):
                 model = task.model or self.model
                 if model:
                     client.switch_model(fork_id, model)
-                if permissions:
-                    client.update_session(fork_id, permissions=permissions)
+                client.update_session(
+                    fork_id,
+                    title=_session_title(task),
+                    permissions=permissions,
+                )
             except Exception as exc:
                 if fork_id:
                     try:
