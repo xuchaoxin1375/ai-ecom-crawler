@@ -78,7 +78,7 @@ import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InlineNotice } from "../../components/ui/InlineNotice";
 
 import { RowActionsMenu, type RowActionItem } from "../../components/ui/DropdownMenu";
-import { ConfirmBatchActionDialog } from "../batches/ConfirmBatchActionDialog";
+import { ConfirmActionDialog } from "../../components/ui/ConfirmActionDialog";
 
 const INTERRUPTED_CONTINUE_MESSAGE =
   "服务重启后继续：请先检查工作区和已有产物，从中断处完成剩余工作；不要重复已完成的抓取或覆盖已写好的规则。";
@@ -1123,7 +1123,7 @@ export function BuildDetailPage() {
         <BuildFact label="目录">
           {build.catalog?.catalog_scope === "full"
             ? `全量目标 ${build.catalog.catalog_products ?? "—"}`
-            : build.catalog?.catalog_scope === "batch"
+            : build.catalog?.catalog_scope === "catalog"
               ? "目标范围"
               : "样例"}
         </BuildFact>
@@ -1761,7 +1761,7 @@ export function BuildDetailPage() {
         </section>
       ))}
 
-      <ConfirmBatchActionDialog
+      <ConfirmActionDialog
         open={confirmRebuild}
         title="重新构建规则？"
         description="会按当前默认 1200 秒预算、这次构建的存档、出口和当前模型池新建一次构建；站点已有生效规则时按规则修复处理。旧构建、会话和证据保留。"
@@ -1776,7 +1776,7 @@ export function BuildDetailPage() {
         onConfirm={() => void runRebuild()}
       />
 
-      <ConfirmBatchActionDialog
+      <ConfirmActionDialog
         open={confirmRewrite}
         title="全量重写规则？"
         description="会按当前默认 1200 秒预算、这次构建的存档和出口新建一次重写构建；Agent 从站点入口重新分析，可能改变发现源和范围。市场和币种保持不变。旧规则在候选激活前继续生效，旧构建、会话和运行保留。"
@@ -1791,7 +1791,7 @@ export function BuildDetailPage() {
         onConfirm={() => void runRewrite()}
       />
 
-      <ConfirmBatchActionDialog
+      <ConfirmActionDialog
         open={confirmCandidateRepair}
         title="基于这次候选继续修复？"
         description="会以这次构建的失败候选为起点新建一次修复构建；会沿用上次构建的规则、验证结论和脱敏摘要，回归基线仍是任务当前规则。旧构建、候选、会话和运行保留；新候选激活前旧规则继续生效。"
@@ -1806,7 +1806,7 @@ export function BuildDetailPage() {
         onConfirm={() => void runCandidateRepair()}
       />
 
-      <ConfirmBatchActionDialog
+      <ConfirmActionDialog
         open={confirmForkRepair}
         title="沿用旧模型会话继续修复？"
         description="会基于这次构建的旧模型会话创建 fork，并把会话移动到新构建工作区；旧构建、旧会话和旧工作区不被追加。回归基线仍是任务当前规则，新候选激活前旧规则继续生效。"
@@ -1821,7 +1821,7 @@ export function BuildDetailPage() {
         onConfirm={() => void runForkRepair()}
       />
 
-      <ConfirmBatchActionDialog
+      <ConfirmActionDialog
         open={confirmCancel}
         title="取消这次构建？"
         description="构建会停止，任务回到待接入；已经生成的中间文件和原因会保留。"
@@ -1836,7 +1836,7 @@ export function BuildDetailPage() {
         onConfirm={() => void runControl("cancel")}
       />
 
-      <ConfirmBatchActionDialog
+      <ConfirmActionDialog
         open={confirmRerun}
         title="创建复跑运行？"
         description={`会新建一个采集运行，使用当前生效规则，覆盖本次修复关联的 ${awaitingFeedbackCount} 条反馈。`}

@@ -13,7 +13,6 @@ function makeTask(
     plan_version: "1",
     site_key: "fixture.test",
     domain_key: "fixture.test",
-    batch_id: null,
     market: "GB",
     state: "FINISHED",
     outcome: "COMPLETED",

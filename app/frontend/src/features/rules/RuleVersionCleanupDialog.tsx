@@ -37,7 +37,6 @@ function referenceRows(preview: RuleVersionCleanupPreview): Array<[string, numbe
     ],
     ["反馈", preview.references.feedback],
     ["旧站点指针", preview.references.site_rules],
-    ["旧分组指针", preview.references.batch_sites],
     ["任务", preview.references.workbench_defs],
     ["审计", preview.references.activations],
     ["子版本", preview.references.child_versions],

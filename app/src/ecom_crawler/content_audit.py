@@ -1,6 +1,6 @@
 """Sampled content audit: compare rendered product text with rule extraction.
 
-This is a diagnostic tool, not the batch extractor.  It renders a handful of
+This is a diagnostic tool, not the collection runner.  It renders a handful of
 product pages, saves screenshots for human review, and reports visible blocks
 that are not represented in the extracted description or other fields.
 """

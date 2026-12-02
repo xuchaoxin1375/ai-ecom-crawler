@@ -33,7 +33,7 @@ import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InlineNotice } from "../../components/ui/InlineNotice";
-import { ConfirmBatchActionDialog } from "../batches/ConfirmBatchActionDialog";
+import { ConfirmActionDialog } from "../../components/ui/ConfirmActionDialog";
 import { RuleVersionCleanupDialog } from "./RuleVersionCleanupDialog";
 
 interface RuleCandidateCardProps {
@@ -441,7 +441,7 @@ export function RuleCandidateCard({
         <ErrorNotice title="规则操作失败" message={error} compact />
       ) : null}
 
-      <ConfirmBatchActionDialog
+      <ConfirmActionDialog
         open={pending !== null}
         title={
           pending === "activate"

@@ -36,7 +36,6 @@ from ecom_crawler.robots import extract_sitemaps, robots_url_for
 
 from .archive import ArchiveMissError
 from .atomic import append_jsonl, write_json, write_text
-from .batch import target_entry_mode, within_target_navigation
 from .fetcher import UnsupportedAdvanceError
 from .models import Lease, Task, WorkItem, utc_now
 from .resources import register_path, register_process
@@ -47,6 +46,7 @@ from .shopify import (
     parse_products_payload,
 )
 from .store import LeaseLostError, TaskStore
+from .target import target_entry_mode, within_target_navigation
 
 logger = logging.getLogger(__name__)
 
@@ -254,16 +254,6 @@ class TaskRunner:
             self._stop_reason = "ENVIRONMENT_ERROR"
             self._stop_detail = f"缺少 {self._missing_products} 条已接纳商品明细，无法完整恢复结果"
             return self._settle()
-        if self.task.batch_id and self.task.site_key:
-            try:
-                self.store.update_batch_site(
-                    self.task.batch_id,
-                    self.task.site_key,
-                    readiness="ready",
-                    note=f"执行中：{self.task.task_id}",
-                )
-            except Exception:
-                logger.debug("batch site note update failed", exc_info=True)
         self._event("task_reconciled", **self._recovery)
         self._event(
             "task_started", task_type=self.task.task_type, plan_id=self.task.plan_id
@@ -2323,10 +2313,6 @@ class TaskRunner:
             self.out_dir.mkdir(parents=True, exist_ok=True)
             write_task_csvs(self.out_dir, completed_items, self._products, lock=self._write_lock)
             _write_json(self.task_result_path, task_result)
-        can_adopt = state == "FINISHED" and outcome == "COMPLETED" and (
-            self.task.input.get("collection_mode") != "formal"
-            or task_result["counts"].get("valid_products", 0) > 0
-        )
         counters = dict(task_result["counts"])
         counters["run_seconds"] = round(self._elapsed_run_seconds(), 3)
         if "discovery_limit" in self.task.counters:
@@ -2334,7 +2320,6 @@ class TaskRunner:
         if not self.store.update_task(
             self.task.task_id,
             lease=self.lease,
-            delivery=self.task if can_adopt else None,
             expected_state=expected_state,
             publish=publish,
             state=state,
@@ -2344,24 +2329,6 @@ class TaskRunner:
             finished_at=finished_at,
         ):
             return False
-        if self.task.batch_id and self.task.site_key:
-            counts = task_result.get("counts") or {}
-            valid = int(counts.get("valid_products") or 0)
-            failed = int(counts.get("failed_products") or 0)
-            prefix = "执行完成" if outcome == "COMPLETED" else "执行结束"
-            try:
-                self.store.update_batch_site(
-                    self.task.batch_id,
-                    self.task.site_key,
-                    readiness="ready",
-                    note=(
-                        f"{prefix}：{self.task.task_id}，{valid} 有效、"
-                        f"{failed} 失败"
-                        + ("" if outcome == "COMPLETED" else f"，{outcome}")
-                    ),
-                )
-            except Exception:
-                logger.debug("batch site note update failed", exc_info=True)
         self._event("task_finished", state=state, outcome=outcome, stop_reason=stop_reason)
         return True
 

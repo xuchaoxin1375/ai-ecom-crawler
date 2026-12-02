@@ -28,7 +28,6 @@ def make_task(task_id: str, state: str = "FINISHED") -> Task:
         outcome="COMPLETED" if state == "FINISHED" else None,
         stop_reason="NATURAL_END" if state == "FINISHED" else None,
         site_key="example.fr",
-        batch_id="b-1",
     )
 
 
@@ -162,7 +161,7 @@ class FeedbackApiTests(unittest.TestCase):
             "fb-list-2",
             category="BUSINESS_EXPECTATION",
             samples=[],
-            expectation="这个范围不适合本批次",
+            expectation="这个范围不适合当前任务",
         )["feedback"]
 
         listing = self.client.get("/api/tasks/task-1/feedback")
@@ -178,8 +177,6 @@ class FeedbackApiTests(unittest.TestCase):
 
         by_site = self.client.get("/api/feedback?site_key=example.fr")
         self.assertEqual(by_site.json()["total"], 2)
-        by_batch = self.client.get("/api/feedback?batch_id=b-1")
-        self.assertEqual(by_batch.json()["total"], 2)
         missing = self.client.get("/api/feedback?site_key=missing.fr")
         self.assertEqual(missing.json()["total"], 0)
 

@@ -1,11 +1,11 @@
-"""Batch-site build workflow around a pluggable agent harness.
+"""Task-owned build workflow around a pluggable agent harness.
 
 The workflow is deliberately narrow:
 
-1. a batch site without a rule becomes ``building``;
+1. a task without a rule becomes ``needs_onboarding``;
 2. the build agent receives a workspace brief and writes ``out/plan/rule.yaml``;
 3. the host validates the rule in a bounded run and installs it as a candidate;
-4. the site becomes ``ready`` and can be started from the normal batch flow.
+4. the task becomes rule-ready and can be started from the normal workbench flow.
 
 The harness session itself remains an internal object; the API exposes only a
 small build record, events and pending approvals.  This is the first vertical
@@ -84,24 +84,23 @@ from .rule_diff import (
     normalize_validation,
 )
 from .runtime.archive import prefetch_rule_samples
-from .runtime.batch import (
-    BATCH_COLLECTION_LIMITS,
+from .runtime.models import (
+    BuildRecord,
+    BuildTarget,
+    RuleVersion,
+    SiteRule,
+    utc_now,
+)
+from .runtime.rule import RuleError, load_rule
+from .runtime.store import RequestConflictError, RuleVersionError, TaskStore
+from .runtime.target import (
+    TARGET_COLLECTION_LIMITS,
     normalize_site,
     rule_domains,
     rule_has_catalog_discovery,
     target_entry,
     target_entry_mode,
 )
-from .runtime.models import (
-    Batch,
-    BatchSite,
-    BuildRecord,
-    RuleVersion,
-    SiteRule,
-    utc_now,
-)
-from .runtime.rule import RuleError, load_rule
-from .runtime.store import BatchNotFoundError, RuleVersionError, TaskStore
 
 ACTIVE_TASK_STATES = {"DRAFT", "QUEUED", "RUNNING", "PAUSING", "PAUSED"}
 
@@ -862,7 +861,7 @@ def _workspace_events(workspace: BuildWorkspace) -> list[HarnessEvent]:
     return events
 
 
-def _entry_url(site: BatchSite) -> str:
+def _entry_url(site: BuildTarget) -> str:
     parsed = normalize_site(site.input_value)
     if parsed.error or not parsed.site_key:
         raise BuildError(f"site URL is not usable: {parsed.error or site.input_value}")
@@ -1674,7 +1673,7 @@ class BuildManager:
         self._handled_permissions: dict[str, set[str]] = {}
         self._stopping = threading.Event()
         # Optional hook used by the web app to bind a newly ready site to an
-        # existing workbench draft.  The callback receives (batch_id, site_key)
+        # existing workbench draft.  The callback receives (site_key, build_id)
         # and must not raise into the build finalizer.
         self.on_site_ready: Callable[[str, str], None] | None = None
 
@@ -1781,8 +1780,8 @@ class BuildManager:
             self._model_pool_override = False
 
     # ------------------------------------------------------------------ start
-    def _ensure_site_rule(self, site: BatchSite) -> SiteRule | None:
-        """Seed the v2 site pointer from a legacy batch-site rule once."""
+    def _ensure_site_rule(self, site: BuildTarget) -> SiteRule | None:
+        """Seed the v2 site pointer from a legacy site rule once."""
         current = self.store.get_site_rule(site.site_key)
         if current is not None:
             return current
@@ -1812,18 +1811,45 @@ class BuildManager:
         )
 
     def ensure_site_rule(self, site_key: str) -> SiteRule | None:
-        current = self.store.get_site_rule(site_key)
-        if current is not None or self.read_only:
-            return current
-        site = self.store.latest_batch_site_rule(site_key)
-        if site is None:
-            return None
-        return self._ensure_site_rule(site)
+        return self.store.get_site_rule(site_key)
+
+    def target_for_record(self, record: BuildRecord) -> BuildTarget:
+        """Rebuild the in-memory build target from its task or request."""
+        if isinstance(record.origin_task_id, str) and record.origin_task_id:
+            definition = self.store.get_workbench_task_def(record.origin_task_id)
+            if definition is not None:
+                node = self.store.get_workbench_node(definition.node_id)
+                return BuildTarget.from_workbench_definition(
+                    definition, name=node.name if node else None
+                )
+        raw = record.request.get("target") if isinstance(record.request, dict) else None
+        if isinstance(raw, dict):
+            allowed = {
+                "name",
+                "input_url",
+                "site_key",
+                "domain",
+                "country",
+                "language",
+                "market",
+                "category",
+                "proxy",
+                "note",
+                "workbench_node_id",
+                "collection_mode",
+                "rule_id",
+                "rule_version",
+                "rule_path",
+                "readiness",
+            }
+            values = {key: raw.get(key) for key in allowed}
+            if values.get("input_url") and values.get("site_key") and values.get("domain"):
+                return BuildTarget(**values)
+        raise BuildError("build target is no longer available")
 
     def start(
         self,
-        batch: Batch,
-        site: BatchSite,
+        target: BuildTarget,
         *,
         max_products: int | None = None,
         max_seconds: int | None = None,
@@ -1857,6 +1883,7 @@ class BuildManager:
         origin_task_id: str | None = None,
         promote_trial: bool = False,
     ) -> BuildRecord:
+        site = target
         if self.read_only:
             raise BuildError("build manager is read-only")
         resolved_context_mode = str(context_mode or "none").strip().lower()
@@ -1872,17 +1899,15 @@ class BuildManager:
             raise BuildError("context fork requires a source session id")
         if site.readiness in {"invalid", "duplicate"}:
             raise BuildError("invalid or duplicate sites cannot be built")
+        origin_task_id = origin_task_id or site.workbench_node_id
         task_definition = None
         if origin_task_id:
             task_definition = self.store.get_workbench_task_def(origin_task_id)
             if task_definition is None:
                 raise BuildError(f"unknown workbench task: {origin_task_id}")
-            if (
-                task_definition.site_key != site.site_key
-                or task_definition.batch_id != site.batch_id
-            ):
+            if task_definition.site_key != site.site_key:
                 raise BuildError(
-                    "build origin task does not belong to this batch site"
+                    "build origin task does not belong to this build target"
                 )
             if not repair and not rebuild and task_definition.rule_version:
                 raise BuildError(
@@ -1922,20 +1947,13 @@ class BuildManager:
             else:
                 active_rule = self._ensure_site_rule(site)
                 if active_rule is not None and not site.rule_path:
-                    # Older batch sites can lose the denormalized rule fields while
+                    # Older site rows can lose the denormalized rule fields while
                     # the site_rules pointer is still active.  Repair must follow
                     # the active pointer instead of rejecting the site.
                     site = copy.copy(site)
                     site.rule_id = active_rule.rule_id
                     site.rule_version = active_rule.rule_version
                     site.rule_path = active_rule.path
-                    self.store.update_batch_site(
-                        site.batch_id,
-                        site.site_key,
-                        rule_id=site.rule_id,
-                        rule_version=site.rule_version,
-                        rule_path=site.rule_path,
-                    )
                 if site.readiness != "ready" or not site.rule_path:
                     raise BuildError(
                         "only a ready site with an installed rule can be repaired or rebuilt"
@@ -2105,12 +2123,12 @@ class BuildManager:
             if resolved_catalog_scope not in {"sample", "target", "full"}:
                 resolved_catalog_scope = "sample"
             if (
-                batch.collection_mode
+                target.collection_mode
                 and not repair
                 and not rebuild
                 and resolved_catalog_scope == "sample"
             ):
-                resolved_catalog_scope = "batch"
+                resolved_catalog_scope = "catalog"
             self._archive_configs[build_id] = {
                 "mode": resolved_archive_mode,
                 "root": str(
@@ -2180,6 +2198,24 @@ class BuildManager:
                 "auto_collect": auto_collect,
                 "workbench_node_id": workbench_node_id or "",
                 "origin_task_id": origin_task_id or "",
+                "target": {
+                    "name": target.name,
+                    "input_url": target.input_url,
+                    "site_key": target.site_key,
+                    "domain": target.domain,
+                    "country": target.country,
+                    "language": target.language,
+                    "market": target.market,
+                    "category": target.category,
+                    "proxy": target.proxy,
+                    "note": target.note,
+                    "workbench_node_id": target.workbench_node_id,
+                    "collection_mode": target.collection_mode,
+                    "rule_id": target.rule_id,
+                    "rule_version": target.rule_version,
+                    "rule_path": target.rule_path,
+                    "readiness": target.readiness,
+                },
             }
             linked_feedback_ids = list(
                 dict.fromkeys(
@@ -2191,7 +2227,6 @@ class BuildManager:
             )
             record = BuildRecord(
                 build_id=build_id,
-                batch_id=batch.batch_id,
                 site_key=site.site_key,
                 origin_task_id=origin_task_id,
                 state="QUEUED",
@@ -2213,29 +2248,15 @@ class BuildManager:
                 source_rule_sha256=source_rule_sha256,
             )
             try:
-                self.store.create_build(
-                    record,
-                    promote_trial=promote_trial,
-                    queued_site_note=(
-                        "规则重写排队中："
-                        if rebuild
-                        else (
-                            "候选继续修复排队中："
-                            if base_rule
-                            else f"{'规则修复' if repair else '构建'}排队中："
-                        )
-                    )
-                    + build_id,
-                )
-            except BatchNotFoundError as exc:
+                self.store.create_build(record)
+            except ValueError as exc:
                 raise BuildError(str(exc)) from exc
         self._drain_queue()
         return self.store.get_build(build_id) or record
 
     def repair(
         self,
-        batch: Batch,
-        site: BatchSite,
+        target: BuildTarget,
         *,
         reason: str | None = None,
         max_products: int | None = None,
@@ -2258,8 +2279,7 @@ class BuildManager:
     ) -> BuildRecord:
         """Revalidate and repair an installed rule without clearing task data."""
         return self.start(
-            batch,
-            site,
+            target,
             max_products=max_products,
             max_seconds=max_seconds,
             max_total_seconds=max_total_seconds,
@@ -2284,8 +2304,7 @@ class BuildManager:
 
     def repair_candidate(
         self,
-        batch: Batch,
-        site: BatchSite,
+        target: BuildTarget,
         *,
         base_rule: RuleVersion,
         parent_build_id: str,
@@ -2310,8 +2329,7 @@ class BuildManager:
     ) -> BuildRecord:
         """Continue from a failed candidate instead of the active rule."""
         return self.start(
-            batch,
-            site,
+            target,
             max_products=max_products,
             max_seconds=max_seconds,
             max_total_seconds=max_total_seconds,
@@ -2339,8 +2357,7 @@ class BuildManager:
 
     def rebuild(
         self,
-        batch: Batch,
-        site: BatchSite,
+        target: BuildTarget,
         *,
         reason: str | None = None,
         max_products: int | None = None,
@@ -2363,8 +2380,7 @@ class BuildManager:
     ) -> BuildRecord:
         """Rewrite an installed rule from scratch, preserving the old rule."""
         return self.start(
-            batch,
-            site,
+            target,
             max_products=max_products,
             max_seconds=max_seconds,
             max_total_seconds=max_total_seconds,
@@ -2409,7 +2425,7 @@ class BuildManager:
         return request
 
     def _queue_precondition_error(
-        self, record: BuildRecord, site: BatchSite
+        self, record: BuildRecord, site: BuildTarget
     ) -> str | None:
         if isinstance(record.origin_task_id, str) and record.origin_task_id:
             definition = self.store.get_workbench_task_def(record.origin_task_id)
@@ -2515,8 +2531,8 @@ class BuildManager:
         return None
 
     def _source_site(
-        self, site: BatchSite, request: dict[str, Any]
-    ) -> BatchSite:
+        self, site: BuildTarget, request: dict[str, Any]
+    ) -> BuildTarget:
         """Return the rule source for the brief without changing the site pointer."""
         base_path = str(request.get("base_rule_path") or "")
         if not base_path:
@@ -2530,8 +2546,7 @@ class BuildManager:
     def _build_task(
         self,
         record: BuildRecord,
-        batch: Batch,
-        site: BatchSite,
+        site: BuildTarget,
         request: dict[str, Any],
     ) -> BuildTask:
         entry_url = _entry_url(site)
@@ -2577,16 +2592,16 @@ class BuildManager:
                 "entry_urls": [entry_url],
                 "allowed_origins": [_origin(entry_url)],
                 "allowed_path_prefixes": ["/"],
-                "market": batch.market or "UNKNOWN",
-                "locale": batch.language or "en-US",
-                "currency": MARKET_CURRENCY.get((batch.market or "").upper(), ""),
+                "market": site.market or "UNKNOWN",
+                "locale": site.language or "en-US",
+                "currency": MARKET_CURRENCY.get((site.market or "").upper(), ""),
             },
             scope={
                 "max_products": product_budget,
                 "max_seconds": second_budget,
             },
-            market=batch.market,
-            locale=batch.language,
+            market=site.market,
+            locale=site.language,
             limits={
                 "max_products": product_budget,
                 "max_seconds": second_budget,
@@ -2597,7 +2612,7 @@ class BuildManager:
             workspace=str(workspace_path),
             output_dir=str(workspace_path / "out" / "plan"),
             notes=(
-                "Build a declarative product rule from the batch site entry "
+                "Build a declarative product rule from the task site entry "
                 "and install it only after host validation."
             ),
             extra={
@@ -2628,35 +2643,16 @@ class BuildManager:
         record = self.store.claim_queued_build(build_id)
         if record is None:
             return False
-        batch = self.store.get_batch(record.batch_id)
-        site = self.store.get_batch_site(record.batch_id, record.site_key)
-        if batch is None or site is None:
-            message = "队列中的构建找不到批次或站点"
-            self._release_site(record.batch_id, record.site_key, build_id, message)
-            self._record_failure(build_id, message)
-            return False
+        target = self.target_for_record(record)
         request = self._hydrate_request(record)
-        precondition = self._queue_precondition_error(record, site)
+        precondition = self._queue_precondition_error(record, target)
         if precondition:
-            self._release_site(
-                record.batch_id,
-                record.site_key,
-                build_id,
-                f"构建启动失败：{precondition}",
-            )
             self._record_failure(build_id, precondition)
-            return False
-        current = self.store.get_build(build_id)
-        if current and current.request.get("batch_cancel_requested"):
-            self.store.update_build(
-                build_id, state="CANCELLED", outcome="cancelled", finished_at=utc_now(),
-            )
-            self._release_site(record.batch_id, record.site_key, build_id, "接入已取消，可重新开始")
             return False
         session: BuildSession | None = None
         try:
-            source_site = self._source_site(site, request)
-            task = self._build_task(record, batch, source_site, request)
+            source_site = self._source_site(target, request)
+            task = self._build_task(record, source_site, request)
             service = self._service_for(build_id)
             if str(request.get("context_mode") or "") == "fork":
                 session = service.start_build_from_fork(
@@ -2667,11 +2663,10 @@ class BuildManager:
                 )
             else:
                 session = service.start_build(task)
-            self._write_inputs(session, batch, source_site, task)
+            self._write_inputs(session, source_site, task)
             if record.mode == "repair":
                 self._write_repair_inputs(
                     session,
-                    batch,
                     source_site,
                     task,
                     str(request.get("repair_reason") or ""),
@@ -2682,8 +2677,7 @@ class BuildManager:
             elif record.mode == "rebuild":
                 self._write_rebuild_inputs(
                     session,
-                    batch,
-                    site,
+                    source_site,
                     task,
                     str(request.get("rebuild_reason") or ""),
                     previous_readiness=str(request.get("previous_readiness") or ""),
@@ -2718,21 +2712,6 @@ class BuildManager:
                     state=session.state,
                     started_at=utc_now(),
                 )
-                self.store.update_batch_site(
-                    record.batch_id,
-                    record.site_key,
-                    readiness="building",
-                    build_id=build_id,
-                    note=(
-                        f"规则修复中：{build_id}"
-                        if record.mode == "repair"
-                        else (
-                            f"规则重写中：{build_id}"
-                            if record.mode == "rebuild"
-                            else f"构建中：{build_id}"
-                        )
-                    ),
-                )
                 self._append_prompt(
                     build_id,
                     prompt_id="prompt-initial",
@@ -2748,12 +2727,6 @@ class BuildManager:
         except Exception as exc:  # noqa: BLE001 - queued start boundary
             message = f"{type(exc).__name__}: {exc}"
             logger.warning("queued build %s failed to start: %s", build_id, message)
-            self._release_site(
-                record.batch_id,
-                record.site_key,
-                build_id,
-                f"构建启动失败：{message}",
-            )
             self._record_failure(build_id, message)
             if session is not None:
                 try:
@@ -2792,12 +2765,6 @@ class BuildManager:
                     launched = self._launch_queued(record.build_id)
             except Exception as exc:
                 logger.exception("queue dispatch failed for %s", record.build_id)
-                self._release_site(
-                    record.batch_id,
-                    record.site_key,
-                    record.build_id,
-                    "构建启动失败：队列调度异常",
-                )
                 self._record_failure(
                     record.build_id,
                     f"队列调度失败：{type(exc).__name__}: {exc}",
@@ -2875,8 +2842,7 @@ class BuildManager:
     def _write_inputs(
         self,
         session: BuildSession,
-        batch: Batch,
-        site: BatchSite,
+        site: BuildTarget,
         task: BuildTask,
     ) -> None:
         input_dir = session.workspace.input_dir
@@ -2886,7 +2852,7 @@ class BuildManager:
             target = input_dir / "reference-rule.yaml"
             target.write_text(reference.read_text(encoding="utf-8"), encoding="utf-8")
         (input_dir / "build-brief.md").write_text(
-            self._brief(batch, site, task),
+            self._brief(site, task),
             encoding="utf-8",
         )
         (session.workspace.work_dir / "AGENTS.md").write_text(
@@ -3149,8 +3115,7 @@ raise SystemExit(
     def _write_repair_inputs(
         self,
         session: BuildSession,
-        batch: Batch,
-        site: BatchSite,
+        site: BuildTarget,
         task: BuildTask,
         reason: str,
         *,
@@ -3180,7 +3145,6 @@ raise SystemExit(
         )
         (input_dir / "repair-brief.md").write_text(
             self._repair_brief(
-                batch,
                 site,
                 task,
                 reason,
@@ -3197,8 +3161,7 @@ raise SystemExit(
     def _write_rebuild_inputs(
         self,
         session: BuildSession,
-        batch: Batch,
-        site: BatchSite,
+        site: BuildTarget,
         task: BuildTask,
         reason: str,
         *,
@@ -3216,8 +3179,8 @@ raise SystemExit(
             "previous_rule_version": site.rule_version,
             "previous_rule_path": site.rule_path,
             "existing_rule_versions": existing_versions,
-            "market": batch.market,
-            "language": batch.language,
+            "market": site.market,
+            "language": site.language,
             "reason": reason,
             "runtime_task": runtime_task,
         }
@@ -3227,7 +3190,6 @@ raise SystemExit(
         )
         (input_dir / "rebuild-brief.md").write_text(
             self._rebuild_brief(
-                batch,
                 site,
                 task,
                 reason,
@@ -3363,7 +3325,7 @@ raise SystemExit(
             versions.update(item.rule_version for item in items)
         return sorted(versions, reverse=True)
 
-    def _runtime_task_evidence(self, site: BatchSite) -> dict[str, Any]:
+    def _runtime_task_evidence(self, site: BuildTarget) -> dict[str, Any]:
         """Summarize the site's current run so repair starts from real gaps."""
         if not site.task_id:
             return {}
@@ -3418,8 +3380,7 @@ raise SystemExit(
 
     def _repair_brief(
         self,
-        batch: Batch,
-        site: BatchSite,
+        site: BuildTarget,
         task: BuildTask,
         reason: str,
         runtime_task: dict[str, Any] | None = None,
@@ -3471,7 +3432,7 @@ from scratch. The previous rule is available at
 
 - Site key: `{site.site_key}`
 - Entry URL: `{task.site["entry_urls"][0]}`
-- Market / locale: `{batch.market or "unknown"}` / `{batch.language or "unknown"}`
+- Market / locale: `{site.market or "unknown"}` / `{site.language or "unknown"}`
 - Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
 - Previous rule: `{site.rule_id or "?"}@{site.rule_version or "?"}`
@@ -3550,7 +3511,7 @@ Sitemap URLs from robots.txt:
 Use these URLs only if relevant to the repair.
 """
 
-    def _repair_run_prompt(self, site: BatchSite) -> str:
+    def _repair_run_prompt(self, site: BuildTarget) -> str:
         return (
             "Read AGENTS.md, ../input/repair-brief.md and "
             "../input/existing-rule.yaml, then "
@@ -3560,8 +3521,7 @@ Use these URLs only if relevant to the repair.
 
     def _rebuild_brief(
         self,
-        batch: Batch,
-        site: BatchSite,
+        site: BuildTarget,
         task: BuildTask,
         reason: str,
         runtime_task: dict[str, Any] | None = None,
@@ -3612,7 +3572,7 @@ prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
 
 - Site key: `{site.site_key}`
 - Entry URL: `{task.site["entry_urls"][0]}`
-- Market / locale: `{batch.market or "unknown"}` / `{batch.language or "unknown"}`
+- Market / locale: `{site.market or "unknown"}` / `{site.language or "unknown"}`
 - Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
 - Previous rule: `{site.rule_id or "?"}@{site.rule_version or "?"}`
@@ -3690,7 +3650,7 @@ Sitemap URLs from robots.txt:
 Use these URLs only if relevant to the rebuild.
 """
 
-    def _rebuild_run_prompt(self, site: BatchSite) -> str:
+    def _rebuild_run_prompt(self, site: BuildTarget) -> str:
         return (
             "Read AGENTS.md, ../input/rebuild-brief.md and "
             "../input/existing-rule.yaml, then rewrite the rule for "
@@ -3869,14 +3829,14 @@ candidate; the host validates and installs it.
   protocol and allowed proxies.
 """
 
-    def _brief(self, batch: Batch, site: BatchSite, task: BuildTask) -> str:
+    def _brief(self, site: BuildTarget, task: BuildTask) -> str:
         entry = task.site["entry_urls"][0]
         origin = task.site["allowed_origins"][0]
         catalog_scope = str(task.extra.get("catalog_scope") or "sample").strip().lower()
         catalog_products = int(
             task.extra.get("catalog_products") or task.limits.get("max_products") or 1
         )
-        if catalog_scope == "batch":
+        if catalog_scope == "catalog":
             catalog_lines = (
                 f"- Catalog scope: the submitted entry `{task.site['entry_urls'][0]}`\n"
                 "- Plan discovery for the requested range. The host only tests a small sample.\n"
@@ -4001,9 +3961,9 @@ candidate; the host validates and installs it.
             "```\n"
         )
         robots_note = str(task.extra.get("robots_note") or "robots.txt not probed")
-        expected_currency = MARKET_CURRENCY.get((batch.market or "").upper(), "")
+        expected_currency = MARKET_CURRENCY.get((site.market or "").upper(), "")
         expected_currency_line = (
-            f"- Expected currency for market `{batch.market}`: `{expected_currency}` "
+            f"- Expected currency for market `{site.market}`: `{expected_currency}` "
             "(verify on a static product page; the host rejects a mismatch)\n"
             if expected_currency
             else "- Expected currency: determine it from the site's static product page.\n"
@@ -4028,15 +3988,15 @@ candidate; the host validates and installs it.
 
 Write a **declarative** candidate rule for this public e-commerce target.
 The host validates and installs the rule. A passing initial build is activated
-by the host and can automatically queue collection for the batch.
+by the host and can automatically queue collection for the site.
 
 ## Target
 
 - Site key: `{site.site_key}`
 - Entry URL: `{entry}`
 - Allowed origin: `{origin}`
-- Batch market: `{batch.market or "unknown"}`
-- Batch language: `{batch.language or "unknown"}`
+- Task market: `{site.market or "unknown"}`
+- Task language: `{site.language or "unknown"}`
 {expected_currency_line}- Stock／availability is not a required business field for this build;
   do not spend budget verifying it or reject a product only because it is out
   of stock. Price and currency must match; minor price differences between
@@ -4098,8 +4058,8 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
 {rule_id_line}- `rule_version`: `YYYY.MM.DD-1`.
 - `site`: `name`, `entry_urls`, `allowed_origins`, `allowed_path_prefixes`,
   `market`, `locale`, `currency`. Determine the currency from the site; it must
-  be a 3-letter code. Use `{batch.market or "the batch market"}` as the market
-  hint and `{batch.language or "the page language"}` as the locale hint.
+  be a 3-letter code. Use `{site.market or "the task market"}` as the market
+  hint and `{site.language or "the page language"}` as the locale hint.
 - `scope`: `include`, `exclude` (Python regex on URL path/full URL),
   `max_products`, `max_seconds`, `notes`. `scope.max_products`/`max_seconds`
   declare the build's coverage target; they are not production runtime caps.
@@ -4304,7 +4264,7 @@ target, record just the submitted URL. Record any sample limitations.
 ## Market and currency check
 
 The host uses the engine declared in `fetch` with a separate session. Use the
-declared engine and market-localized URL to check currency. Match the batch
+declared engine and market-localized URL to check currency. Match the task
 market and the currency the host sees.
 If they differ, use a market-localized URL (country/locale path or query) or
 correct the rule; a currency or market mismatch fails host validation.
@@ -4314,7 +4274,7 @@ correct the rule; a currency or market mismatch fails host validation.
 {stealth_instruction}
 """
 
-    def _prompt(self, site: BatchSite) -> str:
+    def _prompt(self, site: BuildTarget) -> str:
         return (
             "Read AGENTS.md and ../input/build-brief.md, "
             f"then build the rule package for {site.site_key} using the brief's "
@@ -4364,13 +4324,9 @@ correct the rule; a currency or market mismatch fails host validation.
                 if session is None:
                     self._finalize(build_id, error="build session is no longer available")
                     return
-                if record.request.get("batch_cancel_requested") and record.state != "VALIDATING":
-                    try:
-                        self.cancel(build_id)
-                    except Exception:
-                        logger.warning("could not stop cancelled onboarding %s", build_id, exc_info=True)
-                    else:
-                        return
+                if record.state == "CANCELLING":
+                    self._cancel_record(record)
+                    return
                 now = time.monotonic()
                 if total_deadline is not None and now >= total_deadline:
                     self._cancel_for_budget(
@@ -4650,16 +4606,11 @@ correct the rule; a currency or market mismatch fails host validation.
             record = self.store.get_build(build_id)
             if record is None:
                 return None
+            target = self.target_for_record(record)
             session = self._session(build_id)
             if session is None:
                 message = error or "build session disappeared"
                 self._mark_repair_finished(build_id, resolved=False)
-                self._release_site(
-                    record.batch_id,
-                    record.site_key,
-                    build_id,
-                    f"构建失败：{message}",
-                )
                 self._record_failure(build_id, message, error_class=error_class)
                 return None
             try:
@@ -4680,12 +4631,6 @@ correct the rule; a currency or market mismatch fails host validation.
             if error is not None:
                 self._mark_repair_finished(build_id, resolved=False)
                 self._write_trace(build_id, session, error=error)
-                self._release_site(
-                    record.batch_id,
-                    record.site_key,
-                    build_id,
-                    f"构建失败：{error}",
-                )
                 self._record_failure(build_id, error, error_class=error_class)
                 # Keep the failed session available for a user-triggered
                 # manual continue; manager shutdown closes it.
@@ -4738,14 +4683,16 @@ correct the rule; a currency or market mismatch fails host validation.
                     )
                 archive = self._archive_configs.get(build_id, {})
                 domains = rule_domains(rule.site)
-                target = self.store.get_batch_site(record.batch_id, record.site_key)
-                if target is None or normalize_site(target.input_value).site_key not in domains:
+                if normalize_site(target.input_value).site_key not in domains:
                     raise BuildError(
                         "rule domains do not include the target site: "
                         f"{sorted(domains)}"
                     )
-                batch = self.store.get_batch(record.batch_id)
-                entry = target_entry(target.input_value) if batch and batch.collection_mode else None
+                entry = (
+                    target_entry(target.input_value)
+                    if target.collection_mode
+                    else None
+                )
                 entry_mode = target_entry_mode(rule, entry)
                 if entry_mode is None:
                     raise BuildError("rule must cover the requested product or directory entry")
@@ -4760,19 +4707,6 @@ correct the rule; a currency or market mismatch fails host validation.
                         )
                         self._archive_stats[build_id] = archive_stats
                 self.store.update_build(build_id, state="VALIDATING")
-                validating_site = self.store.get_batch_site(
-                    record.batch_id, record.site_key
-                )
-                if (
-                    validating_site is not None
-                    and validating_site.build_id == build_id
-                ):
-                    self.store.update_batch_site(
-                        record.batch_id,
-                        record.site_key,
-                        readiness="building",
-                        note=f"验证中：{build_id}",
-                    )
                 work_dir = Path(session.workspace.root) / "validation"
                 feedbacks = self._linked_feedbacks(record)
                 feedback_samples = list(
@@ -4868,20 +4802,19 @@ correct the rule; a currency or market mismatch fails host validation.
                         f"description_html; merge the declared blocks with compose "
                         f"or adjust audit.blocks. {sample_text}"
                     )
-                batch = self.store.get_batch(record.batch_id)
-                batch_market = (batch.market or "").strip().upper() if batch else ""
+                target_market = (target.market or "").strip().upper()
                 rule_market = str(rule.site.get("market") or "").strip().upper()
-                if batch_market and rule_market and batch_market != rule_market:
+                if target_market and rule_market and target_market != rule_market:
                     raise BuildError(
-                        f"rule market {rule_market} does not match batch market "
-                        f"{batch_market}; fix the rule or the batch before retrying"
+                        f"rule market {rule_market} does not match task market "
+                        f"{target_market}; fix the rule or the task before retrying"
                     )
                 rule_currency = str(rule.site.get("currency") or "").strip().upper()
-                expected_currency = MARKET_CURRENCY.get(batch_market)
+                expected_currency = MARKET_CURRENCY.get(target_market)
                 if expected_currency and rule_currency != expected_currency:
                     raise BuildError(
                         f"rule currency {rule_currency or 'missing'} does not match "
-                        f"batch market {batch_market} (expected {expected_currency})"
+                        f"task market {target_market} (expected {expected_currency})"
                     )
                 currencies = task_result.get("currencies") or {}
                 currencies = {
@@ -4904,7 +4837,7 @@ correct the rule; a currency or market mismatch fails host validation.
                         f"{duplicate_error}; check the product JSON-LD or selector "
                         "source before retrying"
                     )
-                site = self.store.get_batch_site(record.batch_id, record.site_key)
+                site = target
                 parent_rule = self.store.get_site_rule(record.site_key)
                 activation = self.store.get_activation_by_request(f"{build_id}-activate")
                 # An interrupted build from before validation was checkpointed
@@ -4990,12 +4923,6 @@ correct the rule; a currency or market mismatch fails host validation.
                                 status="TRIAGED",
                                 triage_note=message[:2000],
                             )
-                self._release_site(
-                    record.batch_id,
-                    record.site_key,
-                    build_id,
-                    f"构建失败：{message}",
-                )
                 self._record_failure(build_id, message)
                 # Keep the failed session for manual continue.
                 return None
@@ -5007,7 +4934,7 @@ correct the rule; a currency or market mismatch fails host validation.
                     "rule_path": rule_name,
                     "rule_sha256": rule_sha256,
                     "rule_package_sha256": rule_package_sha256,
-                    "batch_market": batch_market or None,
+                    "market": target_market or None,
                 }
             )
             validation = normalize_validation(validation, change_summary)
@@ -5031,6 +4958,7 @@ correct the rule; a currency or market mismatch fails host validation.
         if record.state != "VALIDATING":
             return
         build_id = record.build_id
+        target = self.target_for_record(record)
         validation = record.validation
         rule_id = validation["rule_id"]
         rule_version = validation["rule_version"]
@@ -5059,37 +4987,24 @@ correct the rule; a currency or market mismatch fails host validation.
         ):
             message = f"已验证规则文件缺失或哈希不匹配：{rule_name}"
             self._write_trace(build_id, session, validation=validation, error=message)
-            self._release_site(record.batch_id, record.site_key, build_id, message)
             self._record_failure(build_id, message, error_class="rule_integrity")
             return
 
-        batch = self.store.get_batch(record.batch_id)
-        site = self.store.get_batch_site(record.batch_id, record.site_key)
         visual_evidence = validation["visual_evidence"]
         valid = validation["valid_products"]
         failed = validation["failed_products"]
         validation_status = str(validation.get("status") or "FAILED")
-        current_site_rule = self.store.get_site_rule(record.site_key)
         task_definition = (
             self.store.get_workbench_task_def(record.origin_task_id)
             if isinstance(record.origin_task_id, str) and record.origin_task_id
             else None
         )
-        if task_definition is not None:
-            auto_activate = (
-                record.mode == "build"
-                and validation_status == "PASSED"
-            )
-        else:
-            auto_activate = (
-                record.mode != "rebuild"
-                and (record.mode == "build" or self.activation_mode == "legacy")
-                and validation_status == "PASSED"
-                and not (
-                    current_site_rule is not None
-                    and current_site_rule.retired_at is not None
-                )
-            )
+        if task_definition is None:
+            message = "构建缺少任务归属，无法安装规则"
+            self._write_trace(build_id, session, validation=validation, error=message)
+            self._record_failure(build_id, message)
+            return
+        auto_activate = record.mode == "build" and validation_status == "PASSED"
         note_prefix = "已激活方案" if auto_activate else "候选方案"
         reasons = [
             str(reason)
@@ -5161,12 +5076,7 @@ correct the rule; a currency or market mismatch fails host validation.
                         self._write_trace(
                             build_id, session, validation=validation, error=message
                         )
-                        self._release_site(
-                            record.batch_id, record.site_key, build_id, message
-                        )
-                        self._record_failure(
-                            build_id, message, error_class="rule_activation"
-                        )
+                        self._record_failure(build_id, message)
                         return
                 self.store.update_workbench_task(
                     str(record.origin_task_id),
@@ -5175,77 +5085,6 @@ correct the rule; a currency or market mismatch fails host validation.
                     rule_path=rule_name,
                     note=note,
                 )
-        else:
-            activation = (
-                self.store.get_activation_by_request(f"{build_id}-activate")
-                if auto_activate
-                else None
-            )
-            current = current_site_rule if auto_activate else None
-            activation_matches = activation is None or (
-                current is not None
-                and (current.rule_id, current.rule_version, current.sha256)
-                == (rule_id, rule_version, rule_sha256)
-                and (activation.site_key, activation.rule_id, activation.to_version, activation.to_sha256)
-                == (record.site_key, rule_id, rule_version, rule_sha256)
-            )
-            if auto_activate and activation_matches:
-                if activation is None:
-                    try:
-                        self.store.activate_rule(
-                            site_key=record.site_key,
-                            rule_id=rule_id,
-                            rule_version=rule_version,
-                            sha256=rule_sha256,
-                            package_sha256=rule_package_sha256,
-                            expected_active_version=current.rule_version if current else None,
-                            expected_active_sha256=current.sha256 if current else None,
-                            feedback_id=record.feedback_id,
-                            feedback_ids=record.feedback_ids,
-                            request_id=f"{build_id}-activate",
-                            reason="host validation passed",
-                            actor="build" if record.mode == "build" else "legacy-build",
-                            action="activate",
-                        )
-                    except RuleVersionError as exc:
-                        message = f"无法激活已验证规则：{exc}"
-                        self._write_trace(
-                            build_id, session, validation=validation, error=message
-                        )
-                        self._release_site(
-                            record.batch_id, record.site_key, build_id, message
-                        )
-                        self._record_failure(
-                            build_id, message, error_class="rule_activation"
-                        )
-                        return
-                if site is not None and site.build_id == build_id:
-                    self.store.update_batch_site(
-                        record.batch_id,
-                        record.site_key,
-                        readiness="ready",
-                        proxy=record.proxy,
-                        note=note,
-                    )
-                    workbench_node_id = str(
-                        record.request.get("workbench_node_id") or ""
-                    ).strip()
-                    if workbench_node_id:
-                        definition = self.store.get_workbench_task_def(
-                            workbench_node_id
-                        )
-                        if definition is not None and not definition.rule_version:
-                            self.store.update_workbench_task(
-                                workbench_node_id,
-                                utc_now(),
-                                rule_version=rule_version,
-                                rule_path=(
-                                    str(validation.get("rule_path") or "")
-                                    or record.rule_path
-                                    or rule_name
-                                ),
-                                note=note,
-                            )
         if record.feedback_id or record.feedback_ids:
             for feedback in self._linked_feedbacks(record):
                 if feedback.status == "REPAIRING":
@@ -5254,33 +5093,34 @@ correct the rule; a currency or market mismatch fails host validation.
                         status="AWAITING_RERUN",
                         repair_build_id=build_id,
                     )
-        if record.request.get("auto_collect") and batch is not None and site is not None:
-            mode = batch.collection_mode
-            if task_definition is not None:
-                current_rule = self.store.get_rule_version(rule_id, rule_version)
-            else:
-                current_rule = self.store.get_site_rule(record.site_key)
+        if record.request.get("auto_collect"):
+            mode = target.collection_mode
+            workbench_node_id = (
+                str(record.request.get("workbench_node_id") or "")
+                or record.origin_task_id
+                or ""
+            ).strip()
+            current_rule = self.store.get_rule_version(rule_id, rule_version)
             if (
-                current_rule is not None
-                and getattr(current_rule, "retired_at", None) is not None
+                not workbench_node_id
+                or current_rule is None
+                or getattr(current_rule, "retired_at", None) is not None
             ):
                 logger.info(
-                    "skipping automatic collection for retired rule %s",
+                    "skipping automatic collection for %s",
                     record.site_key,
                 )
-            elif mode in BATCH_COLLECTION_LIMITS and (
-                task_definition is not None or site.build_id == build_id
-            ):
+            elif mode in TARGET_COLLECTION_LIMITS:
                 collection_policy = load_collection_policy(self.store)
                 limits = (
                     formal_collection_limits(collection_policy)
                     if mode == "formal"
-                    else BATCH_COLLECTION_LIMITS[mode]
+                    else TARGET_COLLECTION_LIMITS[mode]
                 )
                 rate_policy = {
                     **default_rate_overrides(collection_policy),
                     **load_policies(self.store).get(
-                        normalize_domain(site.domain),
+                        normalize_domain(target.domain),
                         {},
                     ),
                 }
@@ -5294,43 +5134,50 @@ correct the rule; a currency or market mismatch fails host validation.
                         else 2
                     ),
                     proxy=record.proxy,
-                    target_entry=target_entry(site.input_value),
+                    target_entry=target_entry(target.input_value),
                     concurrency=rate_policy.get("concurrency"),
                     delay_ms=rate_policy.get("delay_ms"),
                     retry_backoff_ms=rate_policy.get("backoff_ms"),
                     rate_policy=rate_policy,
                     **limits,
                 )
-                task.batch_id = batch.batch_id
-                task.site_key = site.site_key
-                task.domain_key = normalize_site(site.input_value).site_key or site.domain
-                task.market = batch.market or task.market
+                task.site_key = target.site_key
+                task.domain_key = normalize_site(target.input_value).site_key or target.domain
+                task.market = target.market or task.market
                 task.rule_sha256 = rule_sha256
                 task.rule_package_sha256 = rule_package_sha256
                 task.input["collection_mode"] = mode
-                workbench_node_id = (
-                    str(record.request.get("workbench_node_id") or "")
-                    or record.origin_task_id
-                    or None
-                )
-                if workbench_node_id:
-                    task.input["workbench_node_id"] = workbench_node_id
+                task.input["workbench_node_id"] = workbench_node_id
                 task.state = "QUEUED"
+                request_id = f"auto-{build_id}"
+                request_json = json.dumps(
+                    {
+                        "node_id": workbench_node_id,
+                        "rule_id": rule_id,
+                        "rule_version": rule_version,
+                        "limits": limits,
+                        "auto_collect": True,
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
                 try:
-                    created = self.store.create_task_for_site(
+                    _, created = self.store.create_workbench_run(
                         task,
-                        site_key=site.site_key,
-                        onboarding_build_id=build_id,
-                        workbench_node_id=workbench_node_id,
+                        node_id=workbench_node_id,
+                        request_id=request_id,
+                        request_json=request_json,
                     )
-                except BatchNotFoundError:
+                except (ValueError, RequestConflictError) as exc:
                     logger.info(
-                        "skipping automatic collection for unavailable batch target %s",
-                        site.site_key,
+                        "skipping automatic collection for %s: %s",
+                        target.site_key,
+                        exc,
                     )
                     validation["auto_collect"] = {
                         "status": "skipped",
-                        "reason": "batch target unavailable",
+                        "reason": "task target unavailable",
                         "node_id": workbench_node_id,
                     }
                 else:
@@ -5342,43 +5189,32 @@ correct the rule; a currency or market mismatch fails host validation.
                         }
                     else:
                         logger.info(
-                            "skipping automatic collection for %s/%s: task or site is busy",
-                            site.batch_id,
-                            site.site_key,
+                            "skipping automatic collection for %s: task target is busy",
+                            target.site_key,
                         )
                         validation["auto_collect"] = {
                             "status": "skipped",
-                            "reason": "task or site is busy",
+                            "reason": "task target is busy",
                             "node_id": workbench_node_id,
                         }
-        if not auto_activate and site is not None and site.build_id == build_id:
-            self.store.update_batch_site(
-                record.batch_id,
-                record.site_key,
-                readiness="ready",
-                proxy=record.proxy,
-                note=note,
-            )
-            if record.feedback_id or record.feedback_ids:
-                for feedback in self._linked_feedbacks(record):
-                    if validation_status == "PASSED":
-                        self.store.update_feedback(
-                            feedback.feedback_id,
-                            status="AWAITING_ACTIVATION",
-                            repair_build_id=build_id,
-                        )
-                    else:
-                        self.store.update_feedback(
-                            feedback.feedback_id,
-                            status="TRIAGED",
-                            repair_build_id=build_id,
-                            triage_note=(
-                                f"候选验证{validation_status}，未进入待激活："
-                                + ("；".join(reasons[:2]) or "缺少验证证据")
-                            )[:2000],
-                        )
-        if auto_activate and activation_matches and site is not None:
-            self._notify_site_ready(record.batch_id, record.site_key)
+        if not auto_activate and (record.feedback_id or record.feedback_ids):
+            for feedback in self._linked_feedbacks(record):
+                if validation_status == "PASSED":
+                    self.store.update_feedback(
+                        feedback.feedback_id,
+                        status="AWAITING_ACTIVATION",
+                        repair_build_id=build_id,
+                    )
+                else:
+                    self.store.update_feedback(
+                        feedback.feedback_id,
+                        status="TRIAGED",
+                        repair_build_id=build_id,
+                        triage_note=(
+                            f"候选验证{validation_status}，未进入待激活："
+                            + ("；".join(reasons[:2]) or "缺少验证证据")
+                        )[:2000],
+                    )
         self._mark_repair_finished(
             build_id, resolved=validation_status == "PASSED"
         )
@@ -5407,7 +5243,7 @@ correct the rule; a currency or market mismatch fails host validation.
     def _source_rule_path(
         self,
         record: BuildRecord,
-        site: BatchSite | None,
+        site: BuildTarget | None,
         *,
         has_parent: bool = False,
     ) -> Path | None:
@@ -5437,7 +5273,7 @@ correct the rule; a currency or market mismatch fails host validation.
     def _rule_file_matches(
         self,
         record: BuildRecord,
-        site: BatchSite | None,
+        site: BuildTarget | None,
         path: Path,
     ) -> bool:
         if not path.is_file():
@@ -5462,7 +5298,7 @@ correct the rule; a currency or market mismatch fails host validation.
     def _run_regression(
         self,
         record: BuildRecord,
-        site: BatchSite | None,
+        site: BuildTarget | None,
         new_samples: list[dict[str, Any]],
         work_dir: Path,
         proxy: str | None,
@@ -5612,14 +5448,14 @@ correct the rule; a currency or market mismatch fails host validation.
     def _assert_catalog_rule(self, build_id: str, rule: Any) -> None:
         catalog = self._catalog_configs.get(build_id, {})
         catalog_scope = str(catalog.get("catalog_scope"))
-        if catalog_scope not in {"batch", "full", "target"}:
+        if catalog_scope not in {"catalog", "full", "target"}:
             return
         if not rule_has_catalog_discovery(rule):
             raise BuildError(
                 f"{catalog_scope} catalog build requires a catalog discovery source; "
                 "entry_links alone only validates an entry sample"
             )
-        if catalog_scope == "batch":
+        if catalog_scope == "catalog":
             return
         target = int(
             catalog.get("catalog_products")
@@ -5646,8 +5482,6 @@ correct the rule; a currency or market mismatch fails host validation.
         with self._install_lock:
             record = self.store.get_build(build_id)
             if record is None or record.state in TERMINAL_BUILD_STATES:
-                return False
-            if record.request.get("batch_cancel_requested"):
                 return False
         rounds = self._repairs.setdefault(build_id, [])
         limit = self._repair_limits.get(build_id, 0)
@@ -5693,7 +5527,6 @@ correct the rule; a currency or market mismatch fails host validation.
             if (
                 current is None
                 or current.state in TERMINAL_BUILD_STATES
-                or current.request.get("batch_cancel_requested")
             ):
                 self._repair_pending.discard(build_id)
                 entry.update(
@@ -5780,17 +5613,6 @@ correct the rule; a currency or market mismatch fails host validation.
             ]
         )
         return "\n".join(lines)
-
-    def _notify_site_ready(self, batch_id: str, site_key: str) -> None:
-        callback = self.on_site_ready
-        if callback is None:
-            return
-        try:
-            callback(batch_id, site_key)
-        except Exception:
-            logger.exception(
-                "workbench auto-import failed for %s/%s", batch_id, site_key
-            )
 
     def _mark_repair_finished(self, build_id: str, *, resolved: bool) -> None:
         rounds = self._repairs.get(build_id) or []
@@ -6056,7 +5878,7 @@ correct the rule; a currency or market mismatch fails host validation.
         previous = (
             task_definition
             if task_definition is not None
-            else self.store.get_batch_site(record.batch_id, record.site_key)
+            else self.target_for_record(record)
         )
         existing = self.store.get_rule_version(rule_id, rule_version)
         if record.mode in {"repair", "rebuild"} and previous is not None and previous.rule_id:
@@ -6255,46 +6077,6 @@ correct the rule; a currency or market mismatch fails host validation.
                 feedbacks.append(feedback)
         return feedbacks
 
-    def _release_site(
-        self,
-        batch_id: str,
-        site_key: str,
-        build_id: str,
-        note: str,
-    ) -> None:
-        site = self.store.get_batch_site(batch_id, site_key)
-        if site is None or site.build_id != build_id:
-            return
-        if site.readiness != "building":
-            return
-        context = self._repair_context(build_id)
-        if context and context.get("previous_readiness") == "ready":
-            self.store.update_batch_site(
-                batch_id,
-                site_key,
-                readiness="ready",
-                rule_id=context.get("previous_rule_id"),
-                rule_version=context.get("previous_rule_version"),
-                rule_path=context.get("previous_rule_path"),
-                note=f"规则修复失败，保留原规则：{note}",
-            )
-            return
-        record = self.store.get_build(build_id)
-        if record is not None and record.mode == "repair":
-            self.store.update_batch_site(
-                batch_id,
-                site_key,
-                readiness="ready",
-                note=f"规则修复失败，保留原规则：{note}",
-            )
-            return
-        self.store.update_batch_site(
-            batch_id,
-            site_key,
-            readiness="needs_onboarding",
-            note=note,
-        )
-
     def _repair_context(self, build_id: str) -> dict[str, Any] | None:
         record = self.store.get_build(build_id)
         if record is None or not record.workspace:
@@ -6465,7 +6247,6 @@ correct the rule; a currency or market mismatch fails host validation.
             repairs = list(trace_meta.get("repairs") or [])
         return {
             "build_id": record.build_id,
-            "batch_id": record.batch_id,
             "site_key": record.site_key,
             "origin_task_id": record.origin_task_id,
             "origin_task": (
@@ -7019,7 +6800,7 @@ correct the rule; a currency or market mismatch fails host validation.
             return []
         interrupted: list[str] = []
         for record in self.store.list_builds(states=RUNNING_BUILD_STATES, limit=None, oldest_first=True):
-            if record.state == "CANCELLING" or record.request.get("batch_cancel_requested"):
+            if record.state == "CANCELLING":
                 self._cancel_record(record)
                 interrupted.append(record.build_id)
                 continue
@@ -7059,32 +6840,8 @@ correct the rule; a currency or market mismatch fails host validation.
                 error_class="service_restart",
                 finished_at=utc_now(),
             )
-            self._release_site(
-                record.batch_id,
-                record.site_key,
-                record.build_id,
-                (
-                    f"构建已中断：{message}"
-                    if outcome == "interrupted"
-                    else f"构建失败：{message}"
-                ),
-            )
             self._release_feedback(record.build_id, message)
             interrupted.append(record.build_id)
-        for batch in self.store.list_batches(include_archived=True):
-            for site in self.store.list_batch_sites(batch.batch_id):
-                if site.readiness != "building":
-                    continue
-                if site.build_id:
-                    build = self.store.get_build(site.build_id)
-                    if build is not None and build.state in ACTIVE_BUILD_STATES:
-                        continue
-                self.store.update_batch_site(
-                    batch.batch_id,
-                    site.site_key,
-                    readiness="needs_onboarding",
-                    note="构建状态已失效：可重新开始",
-                )
         for record in self.store.list_builds(
             states={"QUEUED"}, limit=500, oldest_first=True
         ):
@@ -7096,9 +6853,6 @@ correct the rule; a currency or market mismatch fails host validation.
         build_id = record.build_id
         current = self.store.get_build(build_id)
         if current is None or current.state in TERMINAL_BUILD_STATES:
-            return False
-        if current.request.get("batch_cancel_requested"):
-            self._cancel_record(current)
             return False
         if self._restore_local_session(current) is None:
             raise BuildError("构建工作区不可用，无法恢复验证")
@@ -7115,9 +6869,6 @@ correct the rule; a currency or market mismatch fails host validation.
         self.store.update_build(
             record.build_id, state="CANCELLED", outcome="cancelled",
             error=None, finished_at=utc_now(),
-        )
-        self._release_site(
-            record.batch_id, record.site_key, record.build_id, "构建已取消：可重新开始",
         )
         self._release_feedback(record.build_id, "构建已取消：未安装候选规则")
 
@@ -7142,12 +6893,6 @@ correct the rule; a currency or market mismatch fails host validation.
                     self._service_for(build_id).cancel(build_id)
                 except Exception:
                     logger.debug("build cancel on shutdown failed", exc_info=True)
-                self._release_site(
-                    record.batch_id,
-                    record.site_key,
-                    build_id,
-                    "构建已取消：可重新开始",
-                )
                 self.store.update_build(
                     build_id,
                     state="CANCELLED",
@@ -7163,12 +6908,6 @@ correct the rule; a currency or market mismatch fails host validation.
                 self._service_for(build_id).detach(build_id)
             except Exception:
                 logger.debug("build detach on shutdown failed", exc_info=True)
-            self._release_site(
-                record.batch_id,
-                record.site_key,
-                build_id,
-                f"构建已中断：{message}",
-            )
             self.store.update_build(
                 build_id,
                 state="FINISHED",

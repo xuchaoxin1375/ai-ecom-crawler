@@ -51,7 +51,7 @@ import {
   createWorkbenchGroup,
   createWorkbenchTask,
   dismissWorkbenchRecent,
-  dismissWorkbenchRecentBatch,
+  dismissWorkbenchRecentBulk,
   dissolveWorkbenchGroup,
   getSystemInfo,
   getWorkbenchRecent,
@@ -1377,7 +1377,6 @@ export function WorkbenchPage() {
       await refreshWorkbench();
       const parts = [`任务「${savedName}」已保存`];
       if (response.url_changed) parts.push("后续接入使用新 URL");
-      if (response.batch_detached) parts.push("已解除旧导入记录关联");
       showToast("success", `${parts.join("；")}。`);
     } catch (error) {
       setDialogError(errorText(error));
@@ -1809,7 +1808,7 @@ export function WorkbenchPage() {
     setSelectedNodeIds(new Set(ids));
   }
 
-  function openTreeBatchCleanup() {
+  function openTreeBulkCleanup() {
     if (selectedNodeIds.size === 0) return;
     setCleanupTarget({
       kind: "tasks",
@@ -1882,7 +1881,7 @@ export function WorkbenchPage() {
     const taskIds = visibleSelected.map((item) => item.task_id);
     setActionBusy("dismiss:bulk");
     try {
-      await dismissWorkbenchRecentBatch(taskIds);
+      await dismissWorkbenchRecentBulk(taskIds);
       setSelectedTaskIds(new Set());
       if (selectedTaskId && taskIds.includes(selectedTaskId)) {
         setSelectedTaskId(null);
@@ -3249,7 +3248,7 @@ export function WorkbenchPage() {
               <Button
                 size="sm"
                 className="h-6 px-2 text-[11px]"
-                onClick={openTreeBatchCleanup}
+                onClick={openTreeBulkCleanup}
                 disabled={selectedNodeIds.size === 0}
               >
                 清理数据…

@@ -12,7 +12,6 @@ CREATE TABLE IF NOT EXISTS quality_feedback (
     feedback_id TEXT PRIMARY KEY,
     request_id TEXT NOT NULL UNIQUE,
     task_id TEXT NOT NULL,
-    batch_id TEXT,
     site_key TEXT,
     rule_id TEXT,
     rule_version TEXT,

@@ -10,7 +10,13 @@ from typing import Any
 import yaml
 
 from ecom_crawler.migrate_rules import migrate
-from ecom_crawler.runtime.models import Batch, BatchSite, BuildRecord, Task, utc_now
+from ecom_crawler.runtime.models import (
+    BuildRecord,
+    Task,
+    WorkbenchNode,
+    WorkbenchTaskDef,
+    utc_now,
+)
 from ecom_crawler.runtime.store import TaskStore
 
 
@@ -49,34 +55,14 @@ class MigrateRulesTests(unittest.TestCase):
         self.rules = self.root / "rules"
         self.rules.mkdir()
         self.store = TaskStore(self.db)
-        for batch_id in ("b-1", "b-2"):
-            self.store.create_batch(
-                Batch(batch_id=batch_id, name=batch_id, market="FR", language="fr-FR")
-            )
-        self.store.add_batch_sites(
-            [
-                BatchSite(
-                    batch_id="b-1",
-                    site_key="example.fr",
-                    domain="example.fr",
-                    input_value="https://example.fr/",
-                    readiness="ready",
-                ),
-                BatchSite(
-                    batch_id="b-2",
-                    site_key="example.fr",
-                    domain="example.fr",
-                    input_value="https://example.fr/",
-                    readiness="ready",
-                ),
-                BatchSite(
-                    batch_id="b-1",
-                    site_key="kept.fr",
-                    domain="kept.fr",
-                    input_value="https://kept.fr/",
-                    readiness="ready",
-                ),
-            ]
+        self._create_definition(
+            "n-example-v1", "example.fr", "https://example.fr/", "example", "2026.11.23-1"
+        )
+        self._create_definition(
+            "n-example-v2", "example.fr", "https://example.fr/", "example", "2026.11.23-2"
+        )
+        self._create_definition(
+            "n-kept", "kept.fr", "https://kept.fr/", "kept", "2026.11.22-1"
         )
         self.v1 = write_rule(
             self.rules,
@@ -131,24 +117,21 @@ class MigrateRulesTests(unittest.TestCase):
             rule_version="2026.11.22-1",
         )
         self._set_site_pointer(
-            "b-1",
-            "example.fr",
+            "n-example-v1",
             "example",
             "2026.11.23-1",
             self.v1.name,
             "2026-11-22T00:00:00Z",
         )
         self._set_site_pointer(
-            "b-2",
-            "example.fr",
+            "n-example-v2",
             "example",
             "2026.11.23-2",
             self.v2.name,
             "2026-11-23T00:00:00Z",
         )
         self._set_site_pointer(
-            "b-1",
-            "kept.fr",
+            "n-kept",
             "kept",
             "2026.11.22-1",
             self.v1.name,
@@ -193,16 +176,46 @@ class MigrateRulesTests(unittest.TestCase):
         self.store.create_build(
             BuildRecord(
                 build_id="build-1",
-                batch_id="b-1",
                 site_key="example.fr",
                 rule_version="2026.11.23-1",
             )
         )
 
+    def _create_definition(
+        self,
+        node_id: str,
+        site_key: str,
+        input_url: str,
+        rule_id: str,
+        rule_version: str,
+    ) -> None:
+        now = utc_now()
+        self.store.create_workbench_task(
+            WorkbenchNode(
+                node_id=node_id,
+                node_type="task",
+                name=node_id,
+                created_at=now,
+                updated_at=now,
+            ),
+            WorkbenchTaskDef(
+                node_id=node_id,
+                input_url=input_url,
+                domain=site_key,
+                site_key=site_key,
+                task_type="product",
+                collection_mode="formal",
+                rule_id=rule_id,
+                rule_version=rule_version,
+                rule_path="",
+                created_at=now,
+                updated_at=now,
+            ),
+        )
+
     def _set_site_pointer(
         self,
-        batch_id: str,
-        site_key: str,
+        node_id: str,
         rule_id: str,
         rule_version: str,
         rule_path: str,
@@ -212,17 +225,16 @@ class MigrateRulesTests(unittest.TestCase):
         with closing(sqlite3.connect(self.db)) as connection, connection:
             connection.execute(
                 """
-                UPDATE batch_sites
+                UPDATE workbench_task_defs
                 SET rule_id = ?, rule_version = ?, rule_path = ?, updated_at = ?
-                WHERE batch_id = ? AND site_key = ?
+                WHERE node_id = ?
                 """,
                 (
                     rule_id,
                     rule_version,
                     rule_path,
                     updated_at or utc_now(),
-                    batch_id,
-                    site_key,
+                    node_id,
                 ),
             )
 

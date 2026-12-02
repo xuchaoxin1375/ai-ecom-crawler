@@ -7,7 +7,7 @@ export interface ListReturn {
   focusKey?: string;
 }
 
-const INTERNAL_HREF = /^\/(?:tasks|builds|batches)(?:\?|$|\/)/;
+const INTERNAL_HREF = /^\/(?:tasks|builds)(?:\?|$|\/)/;
 const MAX_LABEL = 40;
 const MAX_FOCUS_KEY = 200;
 

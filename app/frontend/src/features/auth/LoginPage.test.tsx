@@ -9,7 +9,7 @@ function renderLogin(initialEntry: string) {
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/settings" element={<p>设置页</p>} />
-        <Route path="/batches" element={<p>批次页</p>} />
+        <Route path="/workbench" element={<p>工作台页</p>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -110,7 +110,7 @@ describe("login page", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "进入" }));
 
-    expect(await screen.findByText("批次页")).toBeVisible();
+    expect(await screen.findByText("工作台页")).toBeVisible();
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
   });
 });

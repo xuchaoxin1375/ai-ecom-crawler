@@ -71,15 +71,6 @@ export const router = createHashRouter([
           ),
         ),
       },
-      { path: "batches", element: <Navigate to="/workbench" replace /> },
-      {
-        path: "batches/:batchId",
-        element: <Navigate to="/workbench" replace />,
-      },
-      {
-        path: "batches/:batchId/sites/:siteKey",
-        element: <Navigate to="/workbench" replace />,
-      },
       {
         path: "tasks",
         element: lazyPage(() =>

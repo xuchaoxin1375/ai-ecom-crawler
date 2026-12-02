@@ -1,7 +1,7 @@
 """capacity_drill.py - 本地单槽／双槽容量手动演练。
 
 使用两个本地夹具域、三个目标（同域两个、异域一个），分别以 1 槽和 2 槽运行
-同一批次；记录整批耗时、同域请求间隔、同时运行任务峰值、导出内容和取消隔离。
+同一轮任务；记录整体耗时、同域请求间隔、同时运行任务峰值、导出内容和取消隔离。
 
 这是手动演练，不进入默认 unittest 发现。证据写入 --root 指定的仓库外目录。
 
@@ -33,10 +33,16 @@ from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ecom_crawler.runtime.batch import BATCH_COLLECTION_LIMITS, normalize_site, target_key
 from ecom_crawler.runtime.fetcher import DomainLimiter
-from ecom_crawler.runtime.models import RuleVersion, SiteRule, utc_now
+from ecom_crawler.runtime.models import (
+    RuleVersion,
+    SiteRule,
+    WorkbenchNode,
+    WorkbenchTaskDef,
+    utc_now,
+)
 from ecom_crawler.runtime.store import TaskStore
+from ecom_crawler.runtime.target import normalize_site, target_key
 from ecom_crawler.web.app import create_app
 from tests.test_execution import RULE_TEMPLATE, fixture_server
 
@@ -107,6 +113,7 @@ def run_round(
     rules = case_root / "rules"
     rules.mkdir()
     store = TaskStore(case_root / "ledger.db")
+    nodes: list[tuple[str, str, str | None]] = []
     urls: list[str] = []
     for index, rule in enumerate(payloads):
         entry = rule["site"]["entry_urls"][0]
@@ -115,7 +122,9 @@ def run_round(
         path = rules / name
         path.write_text(yaml.safe_dump(rule, sort_keys=False), encoding="utf-8")
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        identity = target_key(normalize_site(entry).site_key, entry, rule["site"]["market"])
+        identity = target_key(
+            normalize_site(entry).site_key, entry, rule["site"]["market"]
+        )
         rule_id = rule["rule_id"]
         version = rule["rule_version"]
         store.create_rule_version(
@@ -137,6 +146,40 @@ def run_round(
                 updated_at=utc_now(),
             )
         )
+        node_id = f"n-capacity-{index}"
+        now = utc_now()
+        host = urlsplit(entry).hostname or ""
+        store.create_workbench_task(
+            WorkbenchNode(
+                node_id=node_id,
+                node_type="task",
+                name=identity,
+                created_at=now,
+                updated_at=now,
+            ),
+            WorkbenchTaskDef(
+                node_id=node_id,
+                input_url=entry,
+                domain=host or identity,
+                site_key=identity,
+                rule_id=rule_id,
+                rule_version=version,
+                rule_path=name,
+                task_type="product",
+                collection_mode="sample",
+                market=rule["site"].get("market"),
+                language=rule["site"].get("locale"),
+                limits={
+                    "max_urls": 12,
+                    "max_products": 3,
+                    "max_seconds": 28,
+                },
+                proxy=proxies.get(host),
+                created_at=now,
+                updated_at=now,
+            ),
+        )
+        nodes.append((node_id, entry, identity))
 
     marks: defaultdict[str, list[float]] = defaultdict(list)
 
@@ -156,31 +199,18 @@ def run_round(
         ),
         headers=HEADERS,
     ) as client:
-        response = client.post(
-            "/api/batches",
-            json={
-                "name": label,
-                "market": payloads[0]["site"]["market"],
-                "collection_mode": "sample",
-                "sites": urls,
-            },
-        )
-        assert response.status_code == 201, response.text
-        batch = response.json()["batch"]
-        batch_id = batch["batch_id"]
-        for site in batch["sites"]:
-            proxy = proxies.get(urlsplit(site["input_value"]).hostname or "")
-            if proxy:
-                store.update_batch_site(batch_id, site["site_key"], proxy=proxy)
         started = time.monotonic()
-        response = client.post(f"/api/batches/{batch_id}/start", json={})
-        assert response.status_code == 202 and len(response.json()["accepted"]) == len(urls), response.text
+        task_ids: list[str] = []
+        for node_id, _entry, _identity in nodes:
+            response = client.post(f"/api/workbench/tasks/{node_id}/start", json={})
+            assert response.status_code == 202, response.text
+            task_ids.append(response.json()["task"]["task_id"])
 
         peak = 0
         cancel_id: str | None = None
         tasks = []
         while time.monotonic() - started < 42:
-            tasks = store.list_batch_tasks(batch_id)
+            tasks = [task for task in (store.get_task(tid) for tid in task_ids) if task]
             active = [task for task in tasks if task.state == "RUNNING"]
             peak = max(peak, len(active))
             if cancel and cancel_id is None and len(active) == 2:
@@ -194,36 +224,48 @@ def run_round(
             time.sleep(0.03)
         elapsed = round(time.monotonic() - started, 3)
 
-        tracemalloc.start()
-        try:
-            response = client.get(f"/api/batches/{batch_id}/export")
-            export_peak = tracemalloc.get_traced_memory()[1]
-        finally:
-            tracemalloc.stop()
-        assert response.status_code == 200, response.text
-        (case_root / "delivery.zip").write_bytes(response.content)
-
-    checks: dict[str, dict] = {}
-    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
-        manifest = json.loads(archive.read("batch.json"))
-        by_id = {task.task_id: task for task in tasks}
-        assert len(manifest["sites"]) == len(urls)
-        for item in manifest["sites"]:
-            task = by_id[item["task_id"]]
-            assert item["site_key"] == task.site_key
-            path = f"sites/{item['site_key']}/products.csv"
-            products = (
-                list(csv.DictReader(io.StringIO(archive.read(path).decode("utf-8-sig"))))
-                if path in archive.namelist()
-                else []
+        checks: dict[str, dict] = {}
+        export_peak = 0
+        for index, ((node_id, entry, identity), task_id) in enumerate(
+            zip(nodes, task_ids)
+        ):
+            tracemalloc.start()
+            try:
+                response = client.get(
+                    f"/api/workbench/tasks/{node_id}/export?run_id={task_id}"
+                )
+                export_peak = max(export_peak, tracemalloc.get_traced_memory()[1])
+            finally:
+                tracemalloc.stop()
+            assert response.status_code == 200, response.text
+            export_path = case_root / f"delivery-{index}.zip"
+            export_path.write_bytes(response.content)
+            with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                products = (
+                    list(
+                        csv.DictReader(
+                            io.StringIO(
+                                archive.read("products.csv").decode("utf-8-sig")
+                            )
+                        )
+                    )
+                    if "products.csv" in archive.namelist()
+                    else []
+                )
+            task = store.get_task(task_id)
+            assert task is not None
+            host = urlsplit(entry).hostname
+            assert all(
+                urlsplit(product["source_url"]).hostname == host
+                for product in products
             )
-            host = urlsplit(item["input_value"]).hostname
-            assert all(urlsplit(product["source_url"]).hostname == host for product in products)
-            checks[item["input_value"]] = {
+            checks[entry] = {
                 "state": task.state,
                 "outcome": task.outcome,
                 "stop": task.stop_reason,
                 "products": sorted(product["source_url"] for product in products),
+                "node_id": node_id,
+                "site_key": identity,
                 "created": task.created_at,
                 "started": task.started_at,
                 "finished": task.finished_at,
@@ -233,7 +275,11 @@ def run_round(
         domain: {
             "requests": len(times),
             "minimum_gap_ms": round(
-                1000 * min((b - a for a, b in zip(sorted(times), sorted(times)[1:])), default=0)
+                1000
+                * min(
+                    (b - a for a, b in zip(sorted(times), sorted(times)[1:])),
+                    default=0,
+                )
             ),
         }
         for domain, times in marks.items()
@@ -265,7 +311,7 @@ def run_round(
     assert peak == slots, result
     assert all(task.state in {"FINISHED", "CANCELLED"} for task in tasks), result
     if cancel:
-        assert cancel_id and by_id[cancel_id].state == "CANCELLED", result
+        assert cancel_id and store.get_task(cancel_id).state == "CANCELLED", result
         assert sum(bool(item["products"]) for item in checks.values()) >= 2, result
     else:
         assert all(item["products"] for item in checks.values()), result
@@ -286,8 +332,6 @@ def main() -> int:
     except FileExistsError:
         logger.error("证据目录已存在: %s", root)
         return 2
-    original_limits = dict(BATCH_COLLECTION_LIMITS["sample"])
-    BATCH_COLLECTION_LIMITS["sample"] = {"max_urls": 12, "max_products": 3, "max_seconds": 28}
     try:
         with ExitStack() as stack:
             proxies: dict[str, str] = {}
@@ -319,8 +363,6 @@ def main() -> int:
     except Exception:
         logger.exception("容量演练失败: %s", root)
         return 1
-    finally:
-        BATCH_COLLECTION_LIMITS["sample"] = original_limits
 
 
 if __name__ == "__main__":

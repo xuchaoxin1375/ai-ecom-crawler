@@ -44,8 +44,8 @@ describe("listReturn", () => {
   });
 
   it("keeps independent positions for a nested back chain", () => {
-    const first = { ...position, href: "/batches?status=FINISHED", label: "采集批次" };
-    const second = { ...position, href: "/batches/b-1", label: "批次详情" };
+    const first = { ...position, href: "/tasks?state=FINISHED", label: "运行记录" };
+    const second = { ...position, href: "/tasks/t-1", label: "运行详情" };
     rememberListReturn("loc-a", first);
     rememberListReturn("loc-b", second);
     expect(takeListDeparture("loc-a")).toEqual(first);

@@ -18,7 +18,6 @@ const task: TaskSummary = {
   plan_version: "1",
   site_key: "fixture.test",
   domain_key: "fixture.test",
-  batch_id: null,
   market: "GB",
   state: "RUNNING",
   outcome: null,
@@ -33,7 +32,6 @@ const task: TaskSummary = {
 
 const finishedBuild = {
   build_id: "build-1",
-  batch_id: "b-1",
   site_key: "fixture.test",
   state: "FINISHED",
   outcome: "succeeded",
@@ -60,7 +58,6 @@ const startPreview: WorkbenchStartPreview = {
     input_url: "https://fixture.test/",
     domain: "fixture.test",
     site_key: "fixture.test",
-    batch_id: null,
     country: "GB",
     language: "en-GB",
     market: "GB",
@@ -912,28 +909,6 @@ describe("task detail recovery", () => {
     }
   });
 
-  it("returns to the site page when opened from a site", async () => {
-    const { unmount } = openTaskPage(finishedTask, {
-      pathname: "/tasks/web-1",
-      state: {
-        listReturn: {
-          href: "/batches/b-1/sites/fixture.test?view=history",
-          label: "站点详情",
-          scrollTop: 120,
-        },
-      },
-    });
-    try {
-      const back = await screen.findByRole("link", { name: /返回站点详情/ });
-      expect(back).toHaveAttribute(
-        "href",
-        "/batches/b-1/sites/fixture.test?view=history",
-      );
-    } finally {
-      unmount();
-    }
-  });
-
   it("shows language mismatch marker and evidence", async () => {
     const mismatch: TaskSummary = {
       ...finishedTask,
@@ -965,7 +940,7 @@ describe("task detail recovery", () => {
         "href",
         "https://fixture.test/en/",
       );
-      expect(screen.getByRole("button", { name: /记录语言或分组问题/ })).toBeVisible();
+      expect(screen.getByRole("button", { name: /记录语言或市场问题/ })).toBeVisible();
     } finally {
       unmount();
     }

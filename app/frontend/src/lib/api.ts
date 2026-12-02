@@ -281,7 +281,6 @@ export interface TaskSummary {
   plan_version: string;
   site_key: string | null;
   domain_key: string | null;
-  batch_id: string | null;
   market: string | null;
   state: string;
   outcome: string | null;
@@ -472,9 +471,9 @@ export interface TaskPage {
   items: TaskSummary[];
 }
 
-export type BatchTaskControlAction = "pause" | "resume" | "cancel";
+export type BulkTaskControlAction = "pause" | "resume" | "cancel";
 
-export interface BatchTaskControlItem {
+export interface BulkTaskControlItem {
   task_id: string;
   ok: boolean;
   state?: string;
@@ -485,9 +484,9 @@ export interface BatchTaskControlItem {
   message?: string;
 }
 
-export interface BatchTaskControlResult {
-  action: BatchTaskControlAction;
-  items: BatchTaskControlItem[];
+export interface BulkTaskControlResult {
+  action: BulkTaskControlAction;
+  items: BulkTaskControlItem[];
   succeeded: number;
   skipped: number;
   failed: number;
@@ -512,7 +511,6 @@ export interface WorkbenchDefinition {
   input_url: string;
   domain: string;
   site_key: string;
-  batch_id: string | null;
   country: string | null;
   language: string | null;
   market: string | null;
@@ -622,15 +620,6 @@ export interface WorkbenchTaskDetail {
     updated_at: string;
   };
   definition: WorkbenchDefinition;
-  batch: { batch_id: string; name: string } | null;
-  site: {
-    site_key: string;
-    domain: string;
-    readiness: string;
-    note: string | null;
-    task_id: string | null;
-    delivery_task_id: string | null;
-  } | null;
   build: WorkbenchNodeBuild | null;
   rule: {
     rule_id: string;
@@ -647,7 +636,7 @@ export interface WorkbenchTaskDetail {
     blocked_reason: string | null;
     can_edit: boolean;
     export_run_id: string | null;
-    export_source: "batch_delivery" | "latest_production" | null;
+    export_source: "latest_production" | null;
   };
   runs: WorkbenchTaskRun[];
   run_total: number;
@@ -664,7 +653,6 @@ export interface WorkbenchRecentItem extends TaskSummary {
   path: string | null;
   definition_name: string | null;
   definition: WorkbenchDefinition | null;
-  batch_name: string | null;
   dismissed: boolean;
   can_dismiss: boolean;
 }
@@ -679,14 +667,6 @@ export interface WorkbenchRecentPage {
     removed: number;
   };
   unassigned_total?: number;
-}
-
-export interface WorkbenchCleanupBatchLink {
-  batch_id: string;
-  batch_name?: string | null;
-  site_key: string;
-  task_id: string;
-  field: "task_id" | "delivery_task_id";
 }
 
 export type WorkbenchCleanupLevel =
@@ -782,7 +762,6 @@ export interface WorkbenchRunCleanupPreview extends WorkbenchCleanupStats {
   cleared_components?: Record<string, string>;
   feedback_ids: string[];
   feedback_count: number;
-  batch_links: WorkbenchCleanupBatchLink[];
   can_purge: boolean;
   blockers: string[];
   cleanup?: TaskCleanupState | null;
@@ -806,7 +785,6 @@ export interface WorkbenchDefinitionCleanupRun {
   cleared_components?: Record<string, string>;
   feedback_count: number;
   can_continue?: boolean;
-  current_delivery?: boolean;
   bytes: number;
   files: number;
   bytes_by_category?: Record<string, number>;
@@ -821,7 +799,6 @@ export interface WorkbenchDefinitionCleanupPreview extends WorkbenchCleanupStats
   active_count: number;
   feedback_ids: string[];
   feedback_count: number;
-  batch_links: WorkbenchCleanupBatchLink[];
   can_remove_task?: boolean;
   can_delete: boolean;
   can_purge_runs: boolean;
@@ -833,7 +810,7 @@ export interface WorkbenchGroupCleanupPreview extends WorkbenchDefinitionCleanup
   task_count: number;
 }
 
-export interface WorkbenchBatchCleanupNode {
+export interface WorkbenchBulkCleanupNode {
   node_id: string;
   name: string | null;
   task_ids: string[];
@@ -842,14 +819,14 @@ export interface WorkbenchBatchCleanupNode {
   blockers: string[];
 }
 
-export type WorkbenchBatchCleanupPreview = Omit<
+export type WorkbenchBulkCleanupPreview = Omit<
   WorkbenchDefinitionCleanupPreview,
   "node_id"
 > & {
   node_id?: string;
   target_type: "runs" | "tasks";
   node_ids: string[];
-  nodes: WorkbenchBatchCleanupNode[];
+  nodes: WorkbenchBulkCleanupNode[];
 };
 
 export interface WorkbenchCleanupActionRequest {
@@ -860,8 +837,6 @@ export interface WorkbenchCleanupActionRequest {
   task_ids?: string[];
   node_ids?: string[];
   purge_feedback?: boolean;
-  detach_batch?: boolean;
-  accept_delivery_impact?: boolean;
   accept_no_continue?: boolean;
   accept_feedback_impact?: boolean;
   accept_unrecoverable?: boolean;
@@ -907,7 +882,6 @@ export interface WorkbenchCleanupResult {
   task_id?: string;
   task_ids?: string[];
   feedback_count?: number;
-  batch_links?: WorkbenchCleanupBatchLink[];
   deleted_directories?: number;
   trash_id?: string;
   trash_ids?: string[];
@@ -1203,7 +1177,6 @@ export interface WorkbenchRunAttachResponse {
 export interface TaskListParams {
   state?: string;
   taskType?: string;
-  batchId?: string;
   siteKey?: string;
   q?: string;
   includeArchived?: boolean;
@@ -1239,7 +1212,6 @@ export type FeedbackResolution = "RESOLVED" | "WONTFIX" | "DUPLICATE";
 export interface FeedbackRecord {
   feedback_id: string;
   task_id: string;
-  batch_id: string | null;
   site_key: string | null;
   category: FeedbackCategory;
   samples: string[];
@@ -1575,7 +1547,6 @@ export interface RuleCleanupReferences {
   builds_active: number;
   feedback: number;
   site_rules: number;
-  batch_sites: number;
   workbench_defs: number;
   activations: number;
   child_versions: number;
@@ -1708,7 +1679,6 @@ export interface HarnessInfo {
 
 export interface BuildStatus {
   build_id: string;
-  batch_id: string;
   site_key: string;
   origin_task_id?: string | null;
   origin_task?: { node_id: string; name: string } | null;
@@ -1987,7 +1957,7 @@ async function errorMessage(response: Response): Promise<string> {
 
 function redirectToLogin(): void {
   if (typeof window === "undefined") return;
-  const current = window.location.hash || "#/batches";
+  const current = window.location.hash || "#/workbench";
   if (current.startsWith("#/login")) return;
   window.location.hash = `#/login?next=${encodeURIComponent(current)}`;
 }
@@ -2144,7 +2114,6 @@ export function getTasks(
     `/api/tasks${query({
       state: params.state,
       task_type: params.taskType,
-      batch_id: params.batchId,
       site_key: params.siteKey,
       q: params.q,
       include_archived: params.includeArchived,
@@ -2285,11 +2254,11 @@ export function restoreTask(taskId: string): Promise<TaskSummary> {
   return controlTask(taskId, "restore");
 }
 
-export function batchControlTasks(
-  action: BatchTaskControlAction,
+export function bulkControlTasks(
+  action: BulkTaskControlAction,
   taskIds: string[],
-): Promise<BatchTaskControlResult> {
-  return sendJson<BatchTaskControlResult>("/api/tasks/batch/control", "POST", {
+): Promise<BulkTaskControlResult> {
+  return sendJson<BulkTaskControlResult>("/api/tasks/bulk/control", "POST", {
     action,
     task_ids: taskIds,
   });
@@ -2408,13 +2377,11 @@ export function updateWorkbenchTask(
   definition: WorkbenchDefinition;
   node: WorkbenchNode;
   url_changed: boolean;
-  batch_detached: boolean;
 }> {
   return sendJson<{
     definition: WorkbenchDefinition;
     node: WorkbenchNode;
     url_changed: boolean;
-    batch_detached: boolean;
   }>(`/api/workbench/tasks/${encodeURIComponent(nodeId)}`, "PATCH", body);
 }
 
@@ -2635,7 +2602,7 @@ export function dismissWorkbenchRecent(
   );
 }
 
-export function dismissWorkbenchRecentBatch(
+export function dismissWorkbenchRecentBulk(
   taskIds: string[],
 ): Promise<{ task_ids: string[]; dismissed: boolean }> {
   return sendJson<{ task_ids: string[]; dismissed: boolean }>(
@@ -2718,41 +2685,41 @@ export function cleanupTask(
   );
 }
 
-export function getBatchRunCleanupPreview(
+export function getBulkRunCleanupPreview(
   taskIds: string[],
-): Promise<WorkbenchBatchCleanupPreview> {
-  return sendJson<WorkbenchBatchCleanupPreview>(
-    "/api/tasks/batch/cleanup-preview",
+): Promise<WorkbenchBulkCleanupPreview> {
+  return sendJson<WorkbenchBulkCleanupPreview>(
+    "/api/tasks/bulk/cleanup-preview",
     "POST",
     { task_ids: taskIds },
   );
 }
 
-export function cleanupBatchRuns(
+export function cleanupBulkRuns(
   taskIds: string[],
   body: WorkbenchCleanupActionRequest,
 ): Promise<WorkbenchCleanupResult> {
-  return sendJson<WorkbenchCleanupResult>("/api/tasks/batch/cleanup", "POST", {
+  return sendJson<WorkbenchCleanupResult>("/api/tasks/bulk/cleanup", "POST", {
     ...body,
     task_ids: taskIds,
   });
 }
 
-export function getBatchTaskCleanupPreview(
+export function getBulkTaskCleanupPreview(
   nodeIds: string[],
-): Promise<WorkbenchBatchCleanupPreview> {
-  return sendJson<WorkbenchBatchCleanupPreview>(
-    "/api/workbench/batch/cleanup-preview",
+): Promise<WorkbenchBulkCleanupPreview> {
+  return sendJson<WorkbenchBulkCleanupPreview>(
+    "/api/workbench/bulk/cleanup-preview",
     "POST",
     { node_ids: nodeIds },
   );
 }
 
-export function cleanupBatchTasks(
+export function cleanupBulkTasks(
   nodeIds: string[],
   body: WorkbenchCleanupActionRequest,
 ): Promise<WorkbenchCleanupResult> {
-  return sendJson<WorkbenchCleanupResult>("/api/workbench/batch/cleanup", "POST", {
+  return sendJson<WorkbenchCleanupResult>("/api/workbench/bulk/cleanup", "POST", {
     ...body,
     node_ids: nodeIds,
   });
@@ -2856,7 +2823,6 @@ export function getTaskFeedback(
 export function getFeedbackList(
   filters: {
     task_id?: string;
-    batch_id?: string;
     site_key?: string;
     status?: string;
     limit?: number;
@@ -2920,7 +2886,6 @@ export function repairFeedback(
 export interface FeedbackBundleResponse {
   can_repair: boolean;
   site_key: string | null;
-  batch_id: string | null;
   rule: { rule_id: string; rule_version: string | null; sha256: string | null } | null;
   items: FeedbackRecord[];
   blockers: { feedback_id: string; reason: string }[];
@@ -3227,7 +3192,6 @@ export function getBuildSessionLink(
 
 export function getBuilds(
   params: {
-    batchId?: string;
     siteKey?: string;
     originTaskId?: string;
     state?: string;
@@ -3236,7 +3200,6 @@ export function getBuilds(
   signal?: AbortSignal,
 ): Promise<BuildListResponse> {
   const search = new URLSearchParams();
-  if (params.batchId) search.set("batch_id", params.batchId);
   if (params.siteKey) search.set("site_key", params.siteKey);
   if (params.originTaskId) search.set("origin_task_id", params.originTaskId);
   if (params.state) search.set("state", params.state);

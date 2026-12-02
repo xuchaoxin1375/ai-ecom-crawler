@@ -193,14 +193,15 @@ def _migrate_site_rules(
     rows = connection.execute(
         """
         SELECT site_key, rule_id, rule_version, rule_path, updated_at
-        FROM batch_sites
+        FROM workbench_task_defs
         WHERE rule_id IS NOT NULL AND rule_version IS NOT NULL
+          AND rule_path IS NOT NULL
         ORDER BY site_key, updated_at DESC
         """
     ).fetchall()
     grouped: dict[str, list[sqlite3.Row]] = {}
     for row in rows:
-        report["counts"]["batch_sites_scanned"] += 1
+        report["counts"]["workbench_defs_scanned"] += 1
         grouped.setdefault(row["site_key"], []).append(row)
 
     existing = {
@@ -219,7 +220,7 @@ def _migrate_site_rules(
             if path is None or not path.is_file():
                 _append_missing(
                     report,
-                    "batch_site",
+                    "workbench_task",
                     f"{site_key}:{row['rule_id']}",
                     row["rule_path"],
                     rules_dir,
@@ -450,7 +451,7 @@ def migrate(
         "db": db_path.name,
         "rules_dir": rules_dir.name,
         "counts": {
-            "batch_sites_scanned": 0,
+            "workbench_defs_scanned": 0,
             "sites_seen": 0,
             "site_rules_written": 0,
             "site_rules_skipped": 0,
@@ -522,7 +523,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="python -m ecom_crawler.migrate_rules",
         description=(
             "Backfill site_rules, rule_versions, task rule hashes and build "
-            "target versions from batch_sites and the rules directory."
+            "target versions from workbench task definitions and the rules directory."
         ),
         epilog=(
             "Run while the web service and worker are stopped. Existing site "

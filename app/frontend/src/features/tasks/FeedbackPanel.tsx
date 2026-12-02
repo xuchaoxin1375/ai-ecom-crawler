@@ -133,10 +133,6 @@ function FeedbackCard({
     void queryClient.invalidateQueries({
       queryKey: ["site-rule", feedback.site_key],
     });
-    if (feedback.batch_id) {
-      void queryClient.invalidateQueries({ queryKey: ["batch", feedback.batch_id] });
-      void queryClient.invalidateQueries({ queryKey: ["batches"] });
-    }
     onChanged();
   }
 
@@ -197,8 +193,8 @@ function FeedbackCard({
           ? "反馈已标记为不处理。"
           : rerunId
             ? rerunAdopted
-              ? "这条反馈已关闭；当前分组继续使用这次复跑结果。"
-              : "已采用复跑结果并关闭反馈；分组交付和站点下载已切换到这次复跑。"
+              ? "这条反馈已关闭；复跑运行仍保留为历史证据。"
+              : "已采用复跑结果并关闭反馈；复跑运行仍保留为历史证据。"
             : "反馈已标记为已解决。",
       );
       refresh();
@@ -315,11 +311,11 @@ function FeedbackCard({
             <span className="text-xs font-semibold text-ink">结果对照</span>
             {rerunAdopted ? (
               <Badge tone="success" dot={false}>
-                已用于当前交付
+                已采用
               </Badge>
             ) : rerunClosed ? (
               <Badge tone="neutral" dot={false}>
-                非当前交付
+                已关闭
               </Badge>
             ) : rerunReady ? (
               <Badge tone="info" dot={false}>
@@ -370,18 +366,18 @@ function FeedbackCard({
               结果：{outcomeLabel(rerun.data.outcome)} ·{" "}
               {stopReasonLabel(rerun.data.stop_reason)} · 有效{" "}
               {rerun.data.counts.valid_products ?? 0} 件、失败{" "}
-              {rerun.data.counts.failed_products ?? 0} 件。旧交付未被替换。
+              {rerun.data.counts.failed_products ?? 0} 件。旧运行仍保留为历史证据。
             </p>
           ) : null}
           <p className="mt-1.5 text-[11px] leading-5 text-ink-3">
             {rerunAdopted
-              ? "这次复跑已是分组当前交付；其他关联反馈可继续逐条确认。"
+              ? "这次复跑已采用；其他关联反馈可继续逐条确认。"
               : rerunClosed
-                ? "这条反馈已关闭；这次复跑不是当前分组交付。"
+                ? "这条反馈已关闭。"
                 : rerunReady
-                  ? "采用后分组导出和站点下载切换到这次复跑；旧运行仍保留为历史证据。"
+                  ? "采用后仅关闭该反馈；任务运行和导出仍按原记录保留。"
                   : rerunFailed
-                    ? "可以重新创建复跑，或保留旧交付并关闭这条反馈；未采用的复跑也不会覆盖分组导出。"
+                    ? "可以重新创建复跑，或保留现有运行并关闭这条反馈。"
                     : "复跑使用当前生效规则；成功完成后才可逐条采用。"}
           </p>
         </div>
@@ -508,10 +504,10 @@ function FeedbackCard({
           {rerunFailed ? (
             <Button
               size="sm"
-              onClick={() => void close("WONTFIX", "复跑未通过，保留旧交付")}
+              onClick={() => void close("WONTFIX", "复跑未通过，保留现有运行")}
               disabled={Boolean(actionBusy)}
             >
-              {actionBusy === "WONTFIX" ? "提交中…" : "保留旧交付并关闭"}
+              {actionBusy === "WONTFIX" ? "提交中…" : "保留现有运行并关闭"}
             </Button>
           ) : !["RESOLVED", "WONTFIX"].includes(feedback.status) ? (
             <Button

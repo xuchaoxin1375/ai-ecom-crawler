@@ -11,7 +11,6 @@ const task: TaskSummary = {
   plan_version: "1",
   site_key: "fixture.test",
   domain_key: "fixture.test",
-  batch_id: null,
   market: "GB",
   state: "FINISHED",
   outcome: "COMPLETED",
@@ -54,7 +53,7 @@ it("turns a language mismatch into executable next steps", () => {
     "https://fixture.test/en/",
   );
   expect(screen.getByRole("button", { name: "复制建议入口" })).toBeVisible();
-  expect(screen.getByRole("button", { name: /记录语言或分组问题/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /记录语言或市场问题/ })).toBeVisible();
   expect(screen.getByRole("link", { name: "查看运行日志" })).toHaveAttribute(
     "href",
     "/workbench?task=web-1",

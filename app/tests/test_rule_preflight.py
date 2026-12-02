@@ -15,7 +15,7 @@ from ecom_crawler.builds import BuildManager
 from ecom_crawler.cli import main
 from ecom_crawler.execution import build_task
 from ecom_crawler.executor.preflight import preflight_rule
-from ecom_crawler.runtime.models import Batch, BatchSite, BuildRecord, RuleVersion
+from ecom_crawler.runtime.models import BuildRecord, RuleVersion
 from ecom_crawler.runtime.rule import RuleError, load_rule
 from ecom_crawler.runtime.store import RuleVersionError, TaskStore
 from ecom_crawler.runtime.worker import Worker
@@ -455,25 +455,19 @@ class BuildInstallPackageTest(PreflightTestCase):
     def test_hybrid_install_copies_package_files_and_records_digest(self) -> None:
         rule_path, _helper, _data = self.write_hybrid()
         store = TaskStore(self.root / "tasks.db")
-        batch = Batch(batch_id="b-1", name="France", market="FR", language="fr-FR")
-        store.create_batch(batch)
-        store.add_batch_sites(
-            [
-                BatchSite(
-                    batch_id="b-1",
-                    site_key="example.test",
-                    domain="example.test",
-                    input_value="http://example.test/",
-                    readiness="building",
-                )
-            ]
-        )
         record = BuildRecord(
             build_id="build-hybrid",
-            batch_id="b-1",
             site_key="example.test",
             state="VALIDATING",
             mode="build",
+            request={
+                "target": {
+                    "name": "example.test",
+                    "input_url": "https://example.test/",
+                    "site_key": "example.test",
+                    "domain": "example.test",
+                }
+            },
         )
         store.create_build(record)
         rules = self.root / "rules"

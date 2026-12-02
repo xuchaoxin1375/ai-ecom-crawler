@@ -6,11 +6,11 @@ import { Input } from "../../components/ui/Input";
 import { loginWithKey } from "../../lib/api";
 
 function safeNext(raw: string | null): string {
-  if (!raw) return "/batches";
+  if (!raw) return "/workbench";
   let value = raw.trim();
   if (value.startsWith("/next/")) value = value.slice("/next/".length);
   if (value.startsWith("#")) value = value.slice(1);
-  if (!value.startsWith("/") || value.startsWith("//")) return "/batches";
+  if (!value.startsWith("/") || value.startsWith("//")) return "/workbench";
   return value;
 }
 

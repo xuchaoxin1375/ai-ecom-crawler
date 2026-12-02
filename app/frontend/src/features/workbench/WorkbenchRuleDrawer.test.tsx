@@ -28,7 +28,6 @@ function node(ruleVersion = "2026.11.28-1"): WorkbenchNode {
       input_url: "https://example.com/",
       domain: "example.com",
       site_key: SITE_KEY,
-      batch_id: null,
       country: "GB",
       language: "en-GB",
       market: "GB",
@@ -155,7 +154,6 @@ function ruleVersions(): {
 function build(overrides: Partial<BuildStatus> = {}): BuildStatus {
   return {
     build_id: "build-1",
-    batch_id: "b-1",
     site_key: SITE_KEY,
     state: "FINISHED",
     outcome: "succeeded",

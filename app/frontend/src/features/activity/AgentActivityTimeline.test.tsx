@@ -7,7 +7,6 @@ import { AgentActivityTimeline } from "./AgentActivityTimeline";
 function build(overrides: Partial<BuildStatus> = {}): BuildStatus {
   return {
     build_id: "build-1",
-    batch_id: "b-1",
     site_key: "site.fr",
     state: "FINISHED",
     outcome: "succeeded",

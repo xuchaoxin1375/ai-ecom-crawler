@@ -4,7 +4,7 @@ import { Button } from "../../components/ui/Button";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { cn } from "../../lib/cn";
 
-interface ConfirmBatchActionDialogProps {
+interface ConfirmActionDialogProps {
   open: boolean;
   title: string;
   description: string;
@@ -18,7 +18,7 @@ interface ConfirmBatchActionDialogProps {
   onCloseFocus?: () => void;
 }
 
-export function ConfirmBatchActionDialog({
+export function ConfirmActionDialog({
   open,
   title,
   description,
@@ -30,7 +30,7 @@ export function ConfirmBatchActionDialog({
   onOpenChange,
   onConfirm,
   onCloseFocus,
-}: ConfirmBatchActionDialogProps) {
+}: ConfirmActionDialogProps) {
   return (
     <Dialog.Root open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       <Dialog.Portal>
@@ -39,7 +39,7 @@ export function ConfirmBatchActionDialog({
           className="animate-dialog-in fixed left-1/2 top-1/2 z-50 max-h-[92vh] w-[min(520px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-overlay border border-line bg-surface shadow-overlay"
           onOpenAutoFocus={(event) => {
             event.preventDefault();
-            document.getElementById("confirm-batch-cancel")?.focus();
+            document.getElementById("confirm-action-cancel")?.focus();
           }}
           onCloseAutoFocus={(event) => {
             if (!onCloseFocus) return;
@@ -90,7 +90,7 @@ export function ConfirmBatchActionDialog({
 
           <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-4 sm:px-6">
             <Button
-              id="confirm-batch-cancel"
+              id="confirm-action-cancel"
               variant="ghost"
               onClick={() => onOpenChange(false)}
               disabled={busy}

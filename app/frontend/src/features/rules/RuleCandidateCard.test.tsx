@@ -97,7 +97,6 @@ function cleanupPreview(
       builds_active: 0,
       feedback: 0,
       site_rules: 0,
-      batch_sites: 0,
       workbench_defs: 0,
       activations: 0,
       child_versions: 0,

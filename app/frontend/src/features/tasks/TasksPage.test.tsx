@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { TaskSummary, WorkbenchBatchCleanupPreview } from "../../lib/api";
+import type { TaskSummary, WorkbenchBulkCleanupPreview } from "../../lib/api";
 import { renderPage } from "../../test/renderPage";
 import { TasksPage } from "./TasksPage";
 
@@ -16,7 +16,6 @@ function makeTask(
     plan_version: "1",
     site_key: "fixture.test",
     domain_key: "fixture.test",
-    batch_id: "b-1",
     market: "GB",
     state,
     outcome: state === "FINISHED" ? "COMPLETED" : null,
@@ -36,7 +35,7 @@ function makeTask(
   };
 }
 
-const cleanupPreview: WorkbenchBatchCleanupPreview = {
+const cleanupPreview: WorkbenchBulkCleanupPreview = {
   name: "所选 1 个运行",
   task_ids: ["web-1"],
   runs: [
@@ -62,7 +61,6 @@ const cleanupPreview: WorkbenchBatchCleanupPreview = {
   active_count: 0,
   feedback_ids: [],
   feedback_count: 0,
-  batch_links: [],
   can_delete: true,
   can_purge_runs: true,
   blockers: [],
@@ -110,7 +108,7 @@ function installFetch(tasks: TaskSummary[]) {
     if (path === "/api/tasks" && (!init?.method || init.method === "GET")) {
       return Response.json({ total: tasks.length, items: tasks });
     }
-    if (path === "/api/tasks/batch/control" && init?.method === "POST") {
+    if (path === "/api/tasks/bulk/control" && init?.method === "POST") {
       const body = JSON.parse(String(init.body)) as {
         action: "pause" | "resume" | "cancel";
         task_ids: string[];
@@ -135,7 +133,7 @@ function installFetch(tasks: TaskSummary[]) {
         failed: 0,
       });
     }
-    if (path === "/api/tasks/batch/cleanup-preview" && init?.method === "POST") {
+    if (path === "/api/tasks/bulk/cleanup-preview" && init?.method === "POST") {
       return Response.json(cleanupPreview);
     }
     throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
@@ -206,7 +204,7 @@ describe("Agent 运行记录", () => {
 
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([url]) =>
-        String(url).includes("/api/tasks/batch/control"),
+        String(url).includes("/api/tasks/bulk/control"),
       );
       expect(call).toBeTruthy();
       expect(bodyOf(call!)).toEqual({
@@ -232,7 +230,7 @@ describe("Agent 运行记录", () => {
       "已选 1 个运行",
     );
 
-    const search = screen.getByLabelText("搜索站点、运行编号或分组");
+    const search = screen.getByLabelText("搜索站点、运行编号或任务");
     fireEvent.change(search, { target: { value: "fixture" } });
     fireEvent.keyDown(search, { key: "Enter" });
 
@@ -243,7 +241,7 @@ describe("Agent 运行记录", () => {
     });
   });
 
-  it("confirms a batch cancel and reports the result", async () => {
+  it("confirms a bulk cancel and reports the result", async () => {
     const fetchMock = installFetch([
       makeTask("web-1", "QUEUED"),
       makeTask("web-2", "PAUSED"),
@@ -260,7 +258,7 @@ describe("Agent 运行记录", () => {
 
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([url]) =>
-        String(url).includes("/api/tasks/batch/control"),
+        String(url).includes("/api/tasks/bulk/control"),
       );
       expect(bodyOf(call!)).toEqual({
         action: "cancel",
@@ -287,7 +285,7 @@ describe("Agent 运行记录", () => {
       }),
     ).toBeVisible();
     const call = fetchMock.mock.calls.find(([url]) =>
-      String(url).includes("/api/tasks/batch/cleanup-preview"),
+      String(url).includes("/api/tasks/bulk/cleanup-preview"),
     );
     expect(bodyOf(call!)).toEqual({ task_ids: ["web-1"] });
   });

@@ -9,7 +9,6 @@ const date = "2026-11-24T10:00:00Z";
 function buildFixture(overrides: Partial<BuildStatus> = {}): BuildStatus {
   return {
     build_id: "build-1",
-    batch_id: "b-fixture",
     site_key: "fixture.test",
     state: "RUNNING",
     outcome: null,

@@ -13,10 +13,7 @@ from typing import Any
 
 from .cleanup import COMPONENTS, PROCESS_COMPONENTS, RESULT_COMPONENTS, level_components
 from .models import (
-    SAMPLE_COLLECTION_LIMITS,
     TERMINAL_TASK_STATES,
-    Batch,
-    BatchSite,
     BuildContinuation,
     BuildRecord,
     Lease,
@@ -26,7 +23,6 @@ from .models import (
     SiteRule,
     Task,
     TaskRuleActivation,
-    WorkbenchBatchImport,
     WorkbenchNode,
     WorkbenchRun,
     WorkbenchTaskDef,
@@ -46,7 +42,6 @@ CONTENT_RESET_TABLES = (
     "workbench_task_defs",
     "workbench_nodes",
     "workbench_recent_dismissals",
-    "workbench_batch_imports",
     "build_continuations",
     "builds",
     "quality_feedback",
@@ -75,7 +70,6 @@ CREATE TABLE IF NOT EXISTS tasks (
     rule_sha256 TEXT,
     rule_package_sha256 TEXT,
     archived_at TEXT,
-    batch_id TEXT,
     details_cleared_at TEXT,
     results_cleared_at TEXT,
     cleared_components_json TEXT NOT NULL DEFAULT '{}',
@@ -92,43 +86,6 @@ CREATE TABLE IF NOT EXISTS tasks (
     started_at TEXT,
     finished_at TEXT
 );
-
-CREATE TABLE IF NOT EXISTS batches (
-    batch_id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    country TEXT,
-    market TEXT,
-    language TEXT,
-    category TEXT,
-    note TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    archived_at TEXT,
-    collection_mode TEXT,
-    hidden INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE IF NOT EXISTS batch_sites (
-    batch_id TEXT NOT NULL,
-    site_key TEXT NOT NULL,
-    domain TEXT NOT NULL,
-    input_value TEXT NOT NULL,
-    readiness TEXT NOT NULL,
-    rule_id TEXT,
-    rule_version TEXT,
-    rule_path TEXT,
-    task_id TEXT,
-    delivery_task_id TEXT,
-    build_id TEXT,
-    proxy TEXT,
-    note TEXT,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (batch_id, site_key)
-);
-
-CREATE INDEX IF NOT EXISTS idx_batch_sites_task
-    ON batch_sites(task_id);
 
 CREATE TABLE IF NOT EXISTS workbench_nodes (
     node_id TEXT PRIMARY KEY,
@@ -148,7 +105,6 @@ CREATE TABLE IF NOT EXISTS workbench_task_defs (
     input_url TEXT NOT NULL,
     domain TEXT NOT NULL,
     site_key TEXT NOT NULL,
-    batch_id TEXT,
     country TEXT,
     language TEXT,
     market TEXT,
@@ -164,9 +120,6 @@ CREATE TABLE IF NOT EXISTS workbench_task_defs (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
-
-CREATE INDEX IF NOT EXISTS idx_workbench_task_defs_batch
-    ON workbench_task_defs(batch_id, site_key);
 
 CREATE TABLE IF NOT EXISTS workbench_task_runs (
     node_id TEXT NOT NULL,
@@ -184,18 +137,8 @@ CREATE TABLE IF NOT EXISTS workbench_recent_dismissals (
     dismissed_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS workbench_batch_imports (
-    batch_id TEXT PRIMARY KEY,
-    parent_id TEXT,
-    requested_at TEXT NOT NULL,
-    attempted_at TEXT,
-    last_error TEXT,
-    dismissed_at TEXT
-);
-
 CREATE TABLE IF NOT EXISTS builds (
     build_id TEXT PRIMARY KEY,
-    batch_id TEXT NOT NULL,
     site_key TEXT NOT NULL,
     origin_task_id TEXT,
     state TEXT NOT NULL,
@@ -229,9 +172,6 @@ CREATE TABLE IF NOT EXISTS builds (
     finished_at TEXT
 );
 
-CREATE INDEX IF NOT EXISTS idx_builds_batch_site
-    ON builds(batch_id, site_key, created_at);
-
 CREATE TABLE IF NOT EXISTS build_continuations (
     request_id TEXT PRIMARY KEY,
     build_id TEXT NOT NULL,
@@ -250,7 +190,6 @@ CREATE TABLE IF NOT EXISTS quality_feedback (
     feedback_id TEXT PRIMARY KEY,
     request_id TEXT NOT NULL UNIQUE,
     task_id TEXT NOT NULL,
-    batch_id TEXT,
     site_key TEXT,
     rule_id TEXT,
     rule_version TEXT,
@@ -501,7 +440,6 @@ TASK_COLUMNS = {
     "rule_sha256",
     "rule_package_sha256",
     "archived_at",
-    "batch_id",
     "updated_at",
 }
 
@@ -530,14 +468,6 @@ class RequestConflictError(ValueError):
 
 class LeaseLostError(ValueError):
     """Raised when a worker tries to write after its task lease expired or moved."""
-
-
-class BatchNotFoundError(ValueError):
-    """Raised when a batch command targets an unknown batch."""
-
-
-class BatchTransitionError(ValueError):
-    """Raised when a batch command is invalid for the batch's current members."""
 
 
 class FeedbackNotFoundError(ValueError):
@@ -655,7 +585,6 @@ class TaskStore:
                 "rule_sha256",
                 "rule_package_sha256",
                 "archived_at",
-                "batch_id",
                 "details_cleared_at",
                 "results_cleared_at",
                 "cleared_components_json",
@@ -689,39 +618,31 @@ class TaskStore:
                         "UPDATE tasks SET cleared_components_json = ? WHERE task_id = ?",
                         (json_dumps(mapping), row["task_id"]),
                     )
-            batch_site_columns = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(batch_sites)")
-            }
-            if "build_id" not in batch_site_columns:
-                connection.execute("ALTER TABLE batch_sites ADD COLUMN build_id TEXT")
-            if "proxy" not in batch_site_columns:
-                connection.execute("ALTER TABLE batch_sites ADD COLUMN proxy TEXT")
-            if "delivery_task_id" not in batch_site_columns:
-                connection.execute("ALTER TABLE batch_sites ADD COLUMN delivery_task_id TEXT")
-                connection.execute(
-                    "UPDATE batch_sites SET delivery_task_id = task_id WHERE task_id IN "
-                    "(SELECT t.task_id FROM tasks t WHERE t.state = 'FINISHED' AND t.outcome = 'COMPLETED' "
-                    "AND NOT EXISTS (SELECT 1 FROM quality_feedback f WHERE f.rerun_task_id = t.task_id "
-                    "AND f.status != 'RESOLVED'))"
-                )
-            batch_columns = {
-                row["name"] for row in connection.execute("PRAGMA table_info(batches)")
-            }
-            if "collection_mode" not in batch_columns:
-                connection.execute("ALTER TABLE batches ADD COLUMN collection_mode TEXT")
-            if "hidden" not in batch_columns:
-                connection.execute(
-                    "ALTER TABLE batches ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0"
-                )
-            if "folder_id" in batch_columns:
-                connection.execute("DROP INDEX IF EXISTS idx_batches_folder")
-                connection.execute("ALTER TABLE batches DROP COLUMN folder_id")
+            connection.execute("DROP TABLE IF EXISTS batch_sites")
+            connection.execute("DROP TABLE IF EXISTS batches")
             connection.execute("DROP TABLE IF EXISTS batch_folders")
+            connection.execute("DROP TABLE IF EXISTS workbench_batch_imports")
+            connection.execute("DROP INDEX IF EXISTS idx_tasks_batch")
+            if "batch_id" in task_columns:
+                connection.execute("ALTER TABLE tasks DROP COLUMN batch_id")
+            workbench_def_columns = {
+                row["name"]
+                for row in connection.execute(
+                    "PRAGMA table_info(workbench_task_defs)"
+                )
+            }
+            if "batch_id" in workbench_def_columns:
+                connection.execute("DROP INDEX IF EXISTS idx_workbench_task_defs_batch")
+                connection.execute(
+                    "ALTER TABLE workbench_task_defs DROP COLUMN batch_id"
+                )
             build_columns = {
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(builds)")
             }
+            if "batch_id" in build_columns:
+                connection.execute("DROP INDEX IF EXISTS idx_builds_batch_site")
+                connection.execute("ALTER TABLE builds DROP COLUMN batch_id")
             if "proxy" not in build_columns:
                 connection.execute("ALTER TABLE builds ADD COLUMN proxy TEXT")
             if "mode" not in build_columns:
@@ -798,6 +719,10 @@ class TaskStore:
                 row["name"]
                 for row in connection.execute("PRAGMA table_info(quality_feedback)")
             }
+            if "batch_id" in feedback_columns:
+                connection.execute(
+                    "ALTER TABLE quality_feedback DROP COLUMN batch_id"
+                )
             if "applies_to" not in feedback_columns:
                 connection.execute(
                     "ALTER TABLE quality_feedback "
@@ -824,9 +749,6 @@ class TaskStore:
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_tasks_lease "
                 "ON tasks(state, lease_expires_at)"
-            )
-            connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_tasks_batch ON tasks(batch_id)"
             )
             item_columns = {
                 row["name"]
@@ -891,10 +813,10 @@ class TaskStore:
             INSERT INTO tasks (
                 task_id, plan_id, plan_version, task_type, state, outcome,
                 stop_reason, site_key, domain_key, market, rule_path, rule_sha256,
-                rule_package_sha256, archived_at, batch_id, input_json, limits_json,
+                rule_package_sha256, archived_at, input_json, limits_json,
                 output_json, counters_json, created_at, updated_at, started_at,
                 finished_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 task.task_id,
@@ -911,7 +833,6 @@ class TaskStore:
                 task.rule_sha256,
                 task.rule_package_sha256,
                 task.archived_at,
-                task.batch_id,
                 json_dumps(task.input),
                 json_dumps(task.limits),
                 json_dumps(task.output),
@@ -988,20 +909,6 @@ class TaskStore:
                             raise FeedbackTransitionError(
                                 "feedback no longer awaits a rerun"
                             )
-                    linked = connection.execute(
-                        "UPDATE batch_sites SET delivery_task_id = COALESCE(delivery_task_id, "
-                        "(SELECT t.task_id FROM tasks t WHERE t.task_id = batch_sites.task_id "
-                        "AND t.state = 'FINISHED' AND t.outcome = 'COMPLETED' "
-                        "AND NOT EXISTS (SELECT 1 FROM quality_feedback f WHERE f.rerun_task_id = t.task_id))), "
-                        "task_id = ?, updated_at = ? "
-                        "WHERE batch_id = ? AND site_key = ? "
-                        "AND EXISTS (SELECT 1 FROM batches WHERE batch_id = ? AND archived_at IS NULL) "
-                        "AND (task_id IS NULL OR task_id IN "
-                        "(SELECT task_id FROM tasks WHERE state IN ('FINISHED', 'CANCELLED')))",
-                        (task.task_id, utc_now(), task.batch_id, task.site_key, task.batch_id),
-                    )
-                    if linked.rowcount != 1:
-                        raise FeedbackTransitionError("batch target is unavailable or busy")
                 connection.execute(
                     """
                     INSERT INTO task_requests (request_id, task_id, request_json, created_at)
@@ -1054,7 +961,6 @@ class TaskStore:
         task_id: str,
         *,
         lease: Lease | None = None,
-        delivery: Task | None = None,
         expected_state: str | None = None,
         publish: Callable[[], None] | None = None,
         **fields: Any,
@@ -1092,15 +998,6 @@ class TaskStore:
                     return False
                 if publish is not None:
                     publish()
-                if delivery is not None and delivery.batch_id and delivery.site_key:
-                    connection.execute(
-                        "UPDATE batch_sites SET delivery_task_id = ?, updated_at = ? "
-                        "WHERE batch_id = ? AND site_key = ? AND task_id = ? "
-                        "AND NOT EXISTS (SELECT 1 FROM quality_feedback WHERE rerun_task_id = ?) "
-                        "AND (? = 1 OR delivery_task_id IS NULL)",
-                        (task_id, utc_now(), delivery.batch_id, delivery.site_key, task_id,
-                         task_id, int(delivery.input.get("collection_mode") != "sample")),
-                    )
                 connection.commit()
                 return True
             except Exception:
@@ -1996,107 +1893,6 @@ class TaskStore:
                 "DELETE FROM task_resources WHERE task_id = ?", (task_id,)
             )
 
-    def create_batch(self, batch: Batch) -> None:
-        with self._connect() as connection:
-            try:
-                _insert_batch(connection, batch)
-            except sqlite3.IntegrityError as exc:
-                raise ValueError(f"batch already exists: {batch.batch_id}") from exc
-
-    def create_batch_with_workbench_import(
-        self, batch: Batch, *, parent_id: str | None
-    ) -> None:
-        """Create a batch and its workbench import intent atomically."""
-        now = utc_now()
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            try:
-                _insert_batch(connection, batch)
-                connection.execute(
-                    """
-                    INSERT INTO workbench_batch_imports (
-                        batch_id, parent_id, requested_at, attempted_at,
-                        last_error, dismissed_at
-                    ) VALUES (?, ?, ?, NULL, NULL, NULL)
-                    ON CONFLICT(batch_id) DO UPDATE SET
-                        parent_id = excluded.parent_id,
-                        requested_at = excluded.requested_at,
-                        dismissed_at = NULL
-                    """,
-                    (batch.batch_id, parent_id, now),
-                )
-                connection.commit()
-            except sqlite3.IntegrityError as exc:
-                connection.rollback()
-                raise ValueError(f"batch already exists: {batch.batch_id}") from exc
-            except Exception:
-                connection.rollback()
-                raise
-
-    def get_batch(self, batch_id: str) -> Batch | None:
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT * FROM batches WHERE batch_id = ?", (batch_id,)
-            ).fetchone()
-        return _batch_from_row(row) if row else None
-
-    @staticmethod
-    def _promote_batch_collection(connection: sqlite3.Connection, batch_id: str) -> None:
-        cursor = connection.execute(
-            "UPDATE batches SET collection_mode = 'formal', updated_at = ? "
-            "WHERE batch_id = ? AND archived_at IS NULL AND collection_mode = 'sample' "
-            "AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.batch_id = batches.batch_id "
-            "AND t.state NOT IN ('FINISHED', 'CANCELLED')) "
-            "AND NOT EXISTS (SELECT 1 FROM builds b WHERE b.batch_id = batches.batch_id "
-            "AND b.state NOT IN ('FINISHED', 'CANCELLED', 'INTERRUPTED')) "
-            "AND NOT EXISTS (SELECT 1 FROM batch_sites s WHERE s.batch_id = batches.batch_id "
-            "AND s.readiness = 'building')",
-            (utc_now(), batch_id),
-        )
-        if cursor.rowcount != 1:
-            raise BatchTransitionError("only idle trial batches can start formal collection")
-
-    def list_batches(
-        self,
-        *,
-        include_archived: bool = False,
-        include_hidden: bool = False,
-    ) -> list[Batch]:
-        clauses: list[str] = []
-        if not include_archived:
-            clauses.append("archived_at IS NULL")
-        if not include_hidden:
-            clauses.append("hidden = 0")
-        query = "SELECT * FROM batches"
-        if clauses:
-            query += " WHERE " + " AND ".join(clauses)
-        query += " ORDER BY created_at DESC, batch_id DESC"
-        with self._connect() as connection:
-            rows = connection.execute(query).fetchall()
-        return [_batch_from_row(row) for row in rows]
-
-    def update_batch(self, batch_id: str, **fields: Any) -> Batch:
-        allowed = {"name", "country", "market", "language", "category", "note"}
-        unknown = set(fields) - allowed
-        if unknown:
-            raise ValueError(f"unknown batch fields: {sorted(unknown)}")
-        assignments = [f"{key} = ?" for key in fields]
-        values = list(fields.values())
-        assignments.append("updated_at = ?")
-        values.append(utc_now())
-        values.append(batch_id)
-        with self._connect() as connection:
-            cursor = connection.execute(
-                f"UPDATE batches SET {', '.join(assignments)} WHERE batch_id = ?",
-                values,
-            )
-            if cursor.rowcount != 1:
-                raise BatchNotFoundError(f"unknown batch: {batch_id}")
-        batch = self.get_batch(batch_id)
-        if batch is None:
-            raise BatchNotFoundError(f"unknown batch: {batch_id}")
-        return batch
-
     def list_workbench_nodes(self) -> list[WorkbenchNode]:
         with self._connect() as connection:
             rows = connection.execute(
@@ -2161,18 +1957,17 @@ class TaskStore:
                 connection.execute(
                     """
                     INSERT INTO workbench_task_defs (
-                        node_id, input_url, domain, site_key, batch_id,
+                        node_id, input_url, domain, site_key,
                         country, language, market, category, task_type,
                         collection_mode, rule_id, rule_version, rule_path,
                         limits_json, proxy, note, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         definition.node_id,
                         definition.input_url,
                         definition.domain,
                         definition.site_key,
-                        definition.batch_id,
                         definition.country,
                         definition.language,
                         definition.market,
@@ -2213,7 +2008,7 @@ class TaskStore:
         """Create a task definition clone and optionally a copied historical run.
 
         The copied run is a data snapshot: task rows and work items are copied,
-        while requests, leases, batch pointers and feedback references are not.
+        while requests, leases and feedback references are not.
         Files are copied by the service layer before this transaction, so a
         failure here leaves no ledger-visible clone.
         """
@@ -2241,18 +2036,17 @@ class TaskStore:
                 connection.execute(
                     """
                     INSERT INTO workbench_task_defs (
-                        node_id, input_url, domain, site_key, batch_id,
+                        node_id, input_url, domain, site_key,
                         country, language, market, category, task_type,
                         collection_mode, rule_id, rule_version, rule_path,
                         limits_json, proxy, note, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         definition.node_id,
                         definition.input_url,
                         definition.domain,
                         definition.site_key,
-                        definition.batch_id,
                         definition.country,
                         definition.language,
                         definition.market,
@@ -2361,7 +2155,6 @@ class TaskStore:
             "category",
             "task_type",
             "collection_mode",
-            "batch_id",
             "rule_id",
             "rule_version",
             "rule_path",
@@ -2645,10 +2438,10 @@ class TaskStore:
         self,
         connection: sqlite3.Connection,
         task_ids: list[str],
-    ) -> tuple[list[str], list[dict[str, str]]]:
+    ) -> list[str]:
         unique_ids = sorted({str(task_id) for task_id in task_ids if task_id})
         if not unique_ids:
-            return [], []
+            return []
         placeholders = ", ".join("?" for _ in unique_ids)
         feedback_rows = connection.execute(
             f"SELECT feedback_id FROM quality_feedback "
@@ -2656,33 +2449,7 @@ class TaskStore:
             f"OR rerun_task_id IN ({placeholders})",
             [*unique_ids, *unique_ids],
         ).fetchall()
-        link_rows = connection.execute(
-            f"SELECT bs.batch_id, bs.site_key, bs.task_id, bs.delivery_task_id, "
-            f"b.name AS batch_name FROM batch_sites bs "
-            f"LEFT JOIN batches b ON b.batch_id = bs.batch_id "
-            f"WHERE bs.task_id IN ({placeholders}) "
-            f"OR bs.delivery_task_id IN ({placeholders})",
-            [*unique_ids, *unique_ids],
-        ).fetchall()
-        links: list[dict[str, str]] = []
-        for row in link_rows:
-            for field in ("task_id", "delivery_task_id"):
-                if row[field] in unique_ids:
-                    links.append(
-                        {
-                            "batch_id": str(row["batch_id"]),
-                            "batch_name": (
-                                str(row["batch_name"]) if row["batch_name"] else None
-                            ),
-                            "site_key": str(row["site_key"]),
-                            "task_id": str(row[field]),
-                            "field": field,
-                        }
-                    )
-        return (
-            [str(row["feedback_id"]) for row in feedback_rows],
-            links,
-        )
+        return [str(row["feedback_id"]) for row in feedback_rows]
 
     def _cleanup_active_builds(
         self,
@@ -2718,9 +2485,7 @@ class TaskStore:
         if task is None:
             raise TaskNotFoundError(f"unknown task: {task_id}")
         with self._connect() as connection:
-            feedback_ids, batch_links = self._cleanup_references(
-                connection, [task_id]
-            )
+            feedback_ids = self._cleanup_references(connection, [task_id])
             active_builds = self._cleanup_active_builds(connection, feedback_ids)
         blockers: list[str] = []
         if task.state not in TERMINAL_TASK_STATES:
@@ -2753,7 +2518,6 @@ class TaskStore:
             "cleared_components": task.cleared_components,
             "feedback_ids": feedback_ids,
             "feedback_count": len(feedback_ids),
-            "batch_links": batch_links,
             "active_builds": active_builds,
             "blockers": blockers,
             "details_blockers": details_blockers,
@@ -2777,9 +2541,7 @@ class TaskStore:
                 (node_id,),
             ).fetchall()
             task_ids = [str(row["task_id"]) for row in run_rows]
-            feedback_ids, batch_links = self._cleanup_references(
-                connection, task_ids
-            )
+            feedback_ids = self._cleanup_references(connection, task_ids)
             active_builds = self._cleanup_active_builds(connection, feedback_ids)
         runs: list[dict[str, Any]] = []
         active: list[str] = []
@@ -2788,7 +2550,7 @@ class TaskStore:
             if task is None:
                 continue
             with self._connect() as connection:
-                run_feedback, _ = self._cleanup_references(connection, [task_id])
+                run_feedback = self._cleanup_references(connection, [task_id])
             if task.state not in TERMINAL_TASK_STATES:
                 active.append(task_id)
             runs.append(
@@ -2832,7 +2594,6 @@ class TaskStore:
             "active_count": len(active),
             "feedback_ids": feedback_ids,
             "feedback_count": len(feedback_ids),
-            "batch_links": batch_links,
             "active_builds": active_builds,
             "blockers": blockers,
             "details_blockers": details_blockers,
@@ -2910,9 +2671,7 @@ class TaskStore:
                     for key in (row["task_id"], row["rerun_task_id"]):
                         if key in feedback_by_task:
                             feedback_by_task[str(key)].add(feedback_id)
-            feedback_ids, batch_links = self._cleanup_references(
-                connection, task_ids
-            )
+            feedback_ids = self._cleanup_references(connection, task_ids)
             active_builds = self._cleanup_active_builds(connection, feedback_ids)
         names = dict(task_nodes)
         runs: list[dict[str, Any]] = []
@@ -2972,7 +2731,6 @@ class TaskStore:
             "active_count": len(active),
             "feedback_ids": feedback_ids,
             "feedback_count": len(feedback_ids),
-            "batch_links": batch_links,
             "active_builds": active_builds,
             "blockers": blockers,
             "details_blockers": details_blockers,
@@ -3038,7 +2796,6 @@ class TaskStore:
         task_id: str,
         *,
         purge_feedback: bool,
-        detach_batch: bool = True,
     ) -> dict[str, Any]:
         return_row = connection.execute(
             "SELECT * FROM tasks WHERE task_id = ?", (task_id,)
@@ -3050,7 +2807,7 @@ class TaskStore:
             raise CleanupError(
                 f"run {task_id} is {task.state}; only terminal runs can be removed"
             )
-        feedback_ids, batch_links = self._cleanup_references(connection, [task_id])
+        feedback_ids = self._cleanup_references(connection, [task_id])
         active_builds = self._cleanup_active_builds(connection, feedback_ids)
         if active_builds:
             raise CleanupError(
@@ -3062,11 +2819,6 @@ class TaskStore:
                 f"run {task_id} still has {len(feedback_ids)} feedback record(s); "
                 "confirm purging them first"
             )
-        if batch_links and not detach_batch:
-            raise CleanupError(
-                f"run {task_id} is still referenced by {len(batch_links)} batch link(s); "
-                "confirm detaching them first"
-            )
         summary = {
             "task_id": task.task_id,
             "state": task.state,
@@ -3077,16 +2829,6 @@ class TaskStore:
             "started_at": task.started_at,
             "finished_at": task.finished_at,
         }
-        now = utc_now()
-        connection.execute(
-            "UPDATE batch_sites SET task_id = NULL, updated_at = ? WHERE task_id = ?",
-            (now, task_id),
-        )
-        connection.execute(
-            "UPDATE batch_sites SET delivery_task_id = NULL, updated_at = ? "
-            "WHERE delivery_task_id = ?",
-            (now, task_id),
-        )
         if feedback_ids:
             self._detach_feedback_from_builds(connection, feedback_ids)
             placeholders = ", ".join("?" for _ in feedback_ids)
@@ -3108,7 +2850,6 @@ class TaskStore:
         return {
             "task_id": task_id,
             "feedback_deleted": len(feedback_ids),
-            "batch_links": batch_links,
             "summary": summary,
         }
 
@@ -3117,7 +2858,6 @@ class TaskStore:
         task_id: str,
         *,
         purge_feedback: bool = False,
-        detach_batch: bool = True,
     ) -> dict[str, Any]:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -3126,7 +2866,6 @@ class TaskStore:
                     connection,
                     task_id,
                     purge_feedback=purge_feedback,
-                    detach_batch=detach_batch,
                 )
                 connection.commit()
             except Exception:
@@ -3141,7 +2880,6 @@ class TaskStore:
         *,
         purge_runs: bool,
         purge_feedback: bool = False,
-        detach_batch: bool = True,
     ) -> dict[str, Any]:
         unique_node_ids = list(dict.fromkeys(node_ids))
         if not unique_node_ids:
@@ -3149,7 +2887,6 @@ class TaskStore:
                 "task_ids": [],
                 "purged": [],
                 "feedback_count": 0,
-                "batch_links": [],
             }
         placeholders = ", ".join("?" for _ in unique_node_ids)
         run_rows = connection.execute(
@@ -3178,9 +2915,7 @@ class TaskStore:
             raise CleanupError(
                 "task still has active runs: " + ", ".join(active)
             )
-        feedback_ids, batch_links = self._cleanup_references(
-            connection, task_ids
-        )
+        feedback_ids = self._cleanup_references(connection, task_ids)
         if purge_runs:
             active_builds = self._cleanup_active_builds(
                 connection, feedback_ids
@@ -3189,11 +2924,6 @@ class TaskStore:
                 raise CleanupError(
                     "task still has active build references: "
                     + ", ".join(item["build_id"] for item in active_builds)
-                )
-            if batch_links and not detach_batch:
-                raise CleanupError(
-                    "task runs are still referenced by batch links; "
-                    "confirm detaching them first"
                 )
         if purge_runs and feedback_ids and not purge_feedback:
             raise CleanupError(
@@ -3208,7 +2938,6 @@ class TaskStore:
                         connection,
                         task.task_id,
                         purge_feedback=purge_feedback,
-                        detach_batch=detach_batch,
                     )
                 )
         connection.execute(
@@ -3227,7 +2956,6 @@ class TaskStore:
             "task_ids": task_ids,
             "purged": purged,
             "feedback_count": len(feedback_ids),
-            "batch_links": batch_links,
         }
 
     def delete_workbench_task_definition(
@@ -3236,7 +2964,6 @@ class TaskStore:
         *,
         purge_runs: bool,
         purge_feedback: bool = False,
-        detach_batch: bool = True,
     ) -> dict[str, Any]:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -3253,7 +2980,6 @@ class TaskStore:
                     [node_id],
                     purge_runs=purge_runs,
                     purge_feedback=purge_feedback,
-                    detach_batch=detach_batch,
                 )
                 connection.commit()
             except Exception:
@@ -3267,7 +2993,6 @@ class TaskStore:
         *,
         purge_runs: bool,
         purge_feedback: bool = False,
-        detach_batch: bool = True,
     ) -> dict[str, Any]:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -3288,7 +3013,6 @@ class TaskStore:
                     node_ids,
                     purge_runs=purge_runs,
                     purge_feedback=purge_feedback,
-                    detach_batch=detach_batch,
                 )
                 connection.commit()
             except Exception:
@@ -3356,7 +3080,7 @@ class TaskStore:
                                 (task_id,),
                             )
                         elif component == "feedback":
-                            feedback_ids, _ = self._cleanup_references(
+                            feedback_ids = self._cleanup_references(
                                 connection, [task_id]
                             )
                             active_builds = self._cleanup_active_builds(
@@ -3381,17 +3105,6 @@ class TaskStore:
                                     f"WHERE feedback_id IN ({feedback_placeholders})",
                                     feedback_ids,
                                 )
-                        elif component == "batch_links":
-                            connection.execute(
-                                "UPDATE batch_sites SET task_id = NULL, "
-                                "updated_at = ? WHERE task_id = ?",
-                                (now, task_id),
-                            )
-                            connection.execute(
-                                "UPDATE batch_sites SET delivery_task_id = NULL, "
-                                "updated_at = ? WHERE delivery_task_id = ?",
-                                (now, task_id),
-                            )
                     if process_touched:
                         connection.execute(
                             "DELETE FROM task_resources WHERE task_id = ?",
@@ -4113,76 +3826,6 @@ class TaskStore:
             ).fetchone()
         return _workbench_task_def_from_row(row) if row else None
 
-    def get_workbench_batch_import(self, batch_id: str) -> WorkbenchBatchImport | None:
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT * FROM workbench_batch_imports WHERE batch_id = ?",
-                (batch_id,),
-            ).fetchone()
-        return _workbench_batch_import_from_row(row) if row else None
-
-    def list_workbench_batch_imports(
-        self, *, include_dismissed: bool = False
-    ) -> list[WorkbenchBatchImport]:
-        query = "SELECT * FROM workbench_batch_imports"
-        if not include_dismissed:
-            query += " WHERE dismissed_at IS NULL"
-        query += " ORDER BY requested_at DESC, batch_id"
-        with self._connect() as connection:
-            rows = connection.execute(query).fetchall()
-        return [_workbench_batch_import_from_row(row) for row in rows]
-
-    def upsert_workbench_batch_import(
-        self, batch_id: str, *, parent_id: str | None
-    ) -> WorkbenchBatchImport:
-        now = utc_now()
-        with self._connect() as connection:
-            connection.execute(
-                """
-                INSERT INTO workbench_batch_imports (
-                    batch_id, parent_id, requested_at, attempted_at,
-                    last_error, dismissed_at
-                ) VALUES (?, ?, ?, NULL, NULL, NULL)
-                ON CONFLICT(batch_id) DO UPDATE SET
-                    parent_id = excluded.parent_id,
-                    dismissed_at = NULL
-                """,
-                (batch_id, parent_id, now),
-            )
-            row = connection.execute(
-                "SELECT * FROM workbench_batch_imports WHERE batch_id = ?",
-                (batch_id,),
-            ).fetchone()
-        if row is None:
-            raise KeyError(f"unknown workbench batch import: {batch_id}")
-        return _workbench_batch_import_from_row(row)
-
-    def mark_workbench_batch_import_attempt(
-        self, batch_id: str, *, error: str | None = None
-    ) -> bool:
-        with self._connect() as connection:
-            cursor = connection.execute(
-                """
-                UPDATE workbench_batch_imports
-                SET attempted_at = ?, last_error = ?
-                WHERE batch_id = ?
-                """,
-                (utc_now(), error, batch_id),
-            )
-        return cursor.rowcount == 1
-
-    def dismiss_workbench_batch_import(self, batch_id: str) -> bool:
-        with self._connect() as connection:
-            cursor = connection.execute(
-                """
-                UPDATE workbench_batch_imports
-                SET dismissed_at = COALESCE(dismissed_at, ?)
-                WHERE batch_id = ?
-                """,
-                (utc_now(), batch_id),
-            )
-        return cursor.rowcount == 1
-
     def list_workbench_task_runs(self) -> list[WorkbenchRun]:
         with self._connect() as connection:
             rows = connection.execute(
@@ -4250,7 +3893,6 @@ class TaskStore:
         node_id: str,
         request_id: str,
         request_json: str,
-        link_batch: bool = True,
     ) -> tuple[Task, bool]:
         """Insert a task run and its workbench definition mapping atomically."""
         with self._connect() as connection:
@@ -4281,23 +3923,6 @@ class TaskStore:
                     "VALUES (?, ?, ?)",
                     (node_id, task.task_id, utc_now()),
                 )
-                if link_batch and task.batch_id and task.site_key:
-                    site = connection.execute(
-                        "SELECT 1 FROM batch_sites WHERE batch_id = ? AND site_key = ?",
-                        (task.batch_id, task.site_key),
-                    ).fetchone()
-                    if site is not None:
-                        linked = connection.execute(
-                            "UPDATE batch_sites SET task_id = ?, updated_at = ? "
-                            "WHERE batch_id = ? AND site_key = ? AND "
-                            "(task_id IS NULL OR task_id IN "
-                            "(SELECT task_id FROM tasks WHERE state IN ('FINISHED', 'CANCELLED')))",
-                            (task.task_id, utc_now(), task.batch_id, task.site_key),
-                        )
-                        if linked.rowcount != 1:
-                            raise BatchTransitionError(
-                                "batch target is unavailable or busy"
-                            )
                 connection.commit()
             except sqlite3.IntegrityError as exc:
                 connection.rollback()
@@ -4346,323 +3971,6 @@ class TaskStore:
             )
         return cursor.rowcount
 
-    def add_batch_sites(self, sites: list[BatchSite]) -> int:
-        """Insert site rows, skipping keys that already exist in the batch."""
-        inserted = 0
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            try:
-                for site in sites:
-                    cursor = connection.execute(
-                        """
-                        INSERT OR IGNORE INTO batch_sites (
-                            batch_id, site_key, domain, input_value, readiness,
-                            rule_id, rule_version, rule_path, task_id, build_id,
-                            proxy, note, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            site.batch_id,
-                            site.site_key,
-                            site.domain,
-                            site.input_value,
-                            site.readiness,
-                            site.rule_id,
-                            site.rule_version,
-                            site.rule_path,
-                            site.task_id,
-                            site.build_id,
-                            site.proxy,
-                            site.note,
-                            site.created_at,
-                            site.updated_at,
-                        ),
-                    )
-                    inserted += cursor.rowcount
-                if inserted:
-                    batch_ids = {site.batch_id for site in sites}
-                    for batch_id in batch_ids:
-                        connection.execute(
-                            "UPDATE batches SET updated_at = ? WHERE batch_id = ?",
-                            (utc_now(), batch_id),
-                        )
-                connection.commit()
-            except Exception:
-                connection.rollback()
-                raise
-        return inserted
-
-    def list_batch_sites(self, batch_id: str) -> list[BatchSite]:
-        with self._connect() as connection:
-            rows = connection.execute(
-                "SELECT * FROM batch_sites WHERE batch_id = ? "
-                "ORDER BY created_at, rowid",
-                (batch_id,),
-            ).fetchall()
-        return [_batch_site_from_row(row) for row in rows]
-
-    def get_batch_site(self, batch_id: str, site_key: str) -> BatchSite | None:
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT * FROM batch_sites WHERE batch_id = ? AND site_key = ?",
-                (batch_id, site_key),
-            ).fetchone()
-        return _batch_site_from_row(row) if row else None
-
-    def update_batch_site(
-        self, batch_id: str, site_key: str, **fields: Any
-    ) -> BatchSite:
-        allowed = {
-            "domain",
-            "input_value",
-            "readiness",
-            "rule_id",
-            "rule_version",
-            "rule_path",
-            "task_id",
-            "build_id",
-            "proxy",
-            "note",
-        }
-        unknown = set(fields) - allowed
-        if unknown:
-            raise ValueError(f"unknown batch site fields: {sorted(unknown)}")
-        assignments = [f"{key} = ?" for key in fields]
-        values = list(fields.values())
-        assignments.append("updated_at = ?")
-        values.append(utc_now())
-        values.extend([batch_id, site_key])
-        with self._connect() as connection:
-            cursor = connection.execute(
-                f"UPDATE batch_sites SET {', '.join(assignments)} "
-                "WHERE batch_id = ? AND site_key = ?",
-                values,
-            )
-            if cursor.rowcount != 1:
-                raise BatchNotFoundError(
-                    f"unknown batch site: {batch_id}/{site_key}"
-                )
-        site = self.get_batch_site(batch_id, site_key)
-        if site is None:
-            raise BatchNotFoundError(f"unknown batch site: {batch_id}/{site_key}")
-        return site
-
-    def create_task_for_site(
-        self,
-        task: Task,
-        *,
-        site_key: str,
-        expected_task_id: str | None = None,
-        promote_trial: bool = False,
-        onboarding_build_id: str | None = None,
-        workbench_node_id: str | None = None,
-        promote_workbench_mode: str | None = None,
-        materialize_limits: dict[str, Any] | None = None,
-    ) -> bool:
-        """Create a task and link it to a batch site in one transaction.
-
-        Returns ``False`` when the site already has a task, which makes a
-        repeated batch start idempotent even with concurrent callers. Pass
-        ``expected_task_id`` to replace that specific terminal task link.
-
-        ``workbench_node_id`` attaches the run to a workbench task in the same
-        transaction. When set, the task definition's mode and limits are
-        authoritative; the batch collection mode is only a grouping default.
-        ``promote_workbench_mode`` and ``materialize_limits`` update the task
-        definition alongside the new run so the task stays self-contained.
-        """
-        if not task.batch_id:
-            raise ValueError("task.batch_id is required for batch starts")
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            try:
-                if promote_trial:
-                    self._promote_batch_collection(connection, task.batch_id)
-                row = connection.execute(
-                    "SELECT bs.task_id, t.state, b.collection_mode FROM batch_sites bs "
-                    "JOIN batches b ON b.batch_id = bs.batch_id AND b.archived_at IS NULL "
-                    "LEFT JOIN tasks t ON t.task_id = bs.task_id "
-                    "WHERE bs.batch_id = ? AND bs.site_key = ?",
-                    (task.batch_id, site_key),
-                ).fetchone()
-                if row is None:
-                    raise BatchNotFoundError(
-                        f"unknown batch site: {task.batch_id}/{site_key}"
-                    )
-                if workbench_node_id is None and row["collection_mode"] != task.input.get(
-                    "collection_mode"
-                ):
-                    connection.rollback()
-                    return False
-                if row["task_id"] != expected_task_id or row["state"] not in {
-                    "FINISHED", "CANCELLED", None,
-                }:
-                    connection.rollback()
-                    return False
-                if onboarding_build_id:
-                    onboarding_ok = connection.execute(
-                        "SELECT 1 FROM batch_sites s JOIN builds b ON b.build_id = s.build_id "
-                        "AND b.batch_id = s.batch_id AND b.site_key = s.site_key "
-                        "JOIN site_rules r ON r.site_key = s.site_key "
-                        "WHERE s.batch_id = ? AND s.site_key = ? AND b.build_id = ? "
-                        "AND b.state = 'VALIDATING' "
-                        "AND r.rule_id = ? AND r.rule_version = ? AND r.sha256 = ? "
-                        "AND json_extract(b.request_json, '$.auto_collect') = 1 "
-                        "AND COALESCE(json_extract(b.request_json, '$.batch_cancel_requested'), 0) = 0",
-                        (task.batch_id, site_key, onboarding_build_id,
-                         task.plan_id, task.plan_version, task.rule_sha256),
-                    ).fetchone() is not None
-                    task_ok = workbench_node_id is not None and connection.execute(
-                        "SELECT 1 FROM batch_sites s "
-                        "JOIN builds b ON b.build_id = s.build_id "
-                        "AND b.batch_id = s.batch_id AND b.site_key = s.site_key "
-                        "JOIN workbench_task_defs d ON d.node_id = ? "
-                        "WHERE s.batch_id = ? AND s.site_key = ? AND b.build_id = ? "
-                        "AND b.state = 'VALIDATING' "
-                        "AND d.rule_id = ? AND d.rule_version = ? "
-                        "AND json_extract(b.request_json, '$.auto_collect') = 1 "
-                        "AND COALESCE(json_extract(b.request_json, '$.batch_cancel_requested'), 0) = 0",
-                        (workbench_node_id, task.batch_id, site_key,
-                         onboarding_build_id, task.plan_id, task.plan_version),
-                    ).fetchone() is not None
-                    if not (onboarding_ok or task_ok):
-                        connection.rollback()
-                        return False
-                if workbench_node_id is not None:
-                    definition = connection.execute(
-                        "SELECT batch_id, site_key FROM workbench_task_defs "
-                        "WHERE node_id = ?",
-                        (workbench_node_id,),
-                    ).fetchone()
-                    if (
-                        definition is None
-                        or definition["batch_id"] != task.batch_id
-                        or definition["site_key"] != site_key
-                    ):
-                        connection.rollback()
-                        return False
-                    if promote_workbench_mode is not None:
-                        assignments = ["collection_mode = ?"]
-                        values: list[Any] = [promote_workbench_mode]
-                        if promote_workbench_mode == "formal":
-                            current_limits = connection.execute(
-                                "SELECT limits_json FROM workbench_task_defs "
-                                "WHERE node_id = ?",
-                                (workbench_node_id,),
-                            ).fetchone()
-                            limits = json_loads(
-                                current_limits["limits_json"]
-                                if current_limits is not None
-                                else None,
-                                {},
-                            )
-                            if isinstance(limits, dict):
-                                # Trial budgets do not carry into formal mode;
-                                # rate and retry settings still do.
-                                for key in SAMPLE_COLLECTION_LIMITS:
-                                    limits.pop(key, None)
-                                assignments.append("limits_json = ?")
-                                values.append(json_dumps(limits))
-                        values.extend([utc_now(), workbench_node_id])
-                        connection.execute(
-                            "UPDATE workbench_task_defs SET "
-                            + ", ".join(assignments + ["updated_at = ?"])
-                            + " WHERE node_id = ?",
-                            values,
-                        )
-                    if materialize_limits is not None:
-                        connection.execute(
-                            "UPDATE workbench_task_defs SET limits_json = ?, "
-                            "updated_at = ? WHERE node_id = ?",
-                            (
-                                json_dumps(materialize_limits),
-                                utc_now(),
-                                workbench_node_id,
-                            ),
-                        )
-                self._insert_task(connection, task)
-                connection.execute(
-                    "UPDATE batch_sites SET task_id = ?, updated_at = ? "
-                    "WHERE batch_id = ? AND site_key = ?",
-                    (task.task_id, utc_now(), task.batch_id, site_key),
-                )
-                connection.execute(
-                    "UPDATE batches SET updated_at = ? WHERE batch_id = ?",
-                    (utc_now(), task.batch_id),
-                )
-                if workbench_node_id is not None:
-                    connection.execute(
-                        "INSERT INTO workbench_task_runs (node_id, task_id, created_at) "
-                        "VALUES (?, ?, ?)",
-                        (workbench_node_id, task.task_id, utc_now()),
-                    )
-                connection.commit()
-            except Exception:
-                connection.rollback()
-                raise
-        return True
-
-    def list_batch_tasks(self, batch_id: str) -> list[Task]:
-        with self._connect() as connection:
-            rows = connection.execute(
-                "SELECT * FROM tasks WHERE batch_id = ? ORDER BY created_at, task_id",
-                (batch_id,),
-            ).fetchall()
-        return [_task_from_row(row) for row in rows]
-
-    def read_batch_snapshot(self, batch_id: str) -> tuple[Batch, list[BatchSite], list[Task]]:
-        with self._connect() as connection:
-            connection.execute("BEGIN")
-            batch = connection.execute(
-                "SELECT * FROM batches WHERE batch_id = ?", (batch_id,)
-            ).fetchone()
-            if batch is None:
-                raise BatchNotFoundError(f"unknown batch: {batch_id}")
-            sites = connection.execute(
-                "SELECT * FROM batch_sites WHERE batch_id = ? ORDER BY created_at, rowid",
-                (batch_id,),
-            ).fetchall()
-            tasks = connection.execute(
-                "SELECT * FROM tasks WHERE batch_id = ? ORDER BY created_at, task_id",
-                (batch_id,),
-            ).fetchall()
-        return _batch_from_row(batch), list(map(_batch_site_from_row, sites)), list(map(_task_from_row, tasks))
-
-    def request_cancel_batch_onboarding(self, batch_id: str) -> list[str]:
-        """Fence automatic collection and cancel all queued onboarding together."""
-        now = utc_now()
-        with self._connect() as connection, connection:
-            connection.execute("BEGIN IMMEDIATE")
-            builds = connection.execute(
-                """
-                UPDATE builds
-                SET request_json = json_set(request_json, '$.batch_cancel_requested', json('true')),
-                    outcome = CASE WHEN state = 'QUEUED' THEN 'cancelled' ELSE outcome END,
-                    finished_at = CASE WHEN state = 'QUEUED' THEN ? ELSE finished_at END,
-                    state = CASE WHEN state = 'QUEUED' THEN 'CANCELLED' ELSE state END,
-                    updated_at = ?
-                WHERE batch_id = ? AND state NOT IN ('FINISHED', 'CANCELLED')
-                    AND json_extract(request_json, '$.auto_collect') = 1
-                    AND COALESCE(json_extract(request_json, '$.batch_cancel_requested'), 0) = 0
-                    AND EXISTS (
-                        SELECT 1 FROM batches WHERE batch_id = builds.batch_id AND archived_at IS NULL
-                    )
-                RETURNING build_id, site_key, state
-                """,
-                (now, now, batch_id),
-            ).fetchall()
-            connection.executemany(
-                """
-                UPDATE batch_sites SET readiness = 'needs_onboarding', note = ?, updated_at = ?
-                WHERE batch_id = ? AND site_key = ? AND build_id = ? AND readiness = 'building'
-                """,
-                [
-                    ("接入已取消，可重新开始", now, batch_id, row["site_key"], row["build_id"])
-                    for row in builds if row["state"] == "CANCELLED"
-                ],
-            )
-        return [row["build_id"] for row in builds]
-
     def claim_queued_build(self, build_id: str) -> BuildRecord | None:
         with self._connect() as connection:
             row = connection.execute(
@@ -4678,26 +3986,18 @@ class TaskStore:
                 """
                 UPDATE builds SET state = 'VALIDATING', updated_at = ?
                 WHERE build_id = ? AND state IN ('CREATED', 'RUNNING', 'PAUSING', 'PAUSED')
-                    AND COALESCE(json_extract(request_json, '$.batch_cancel_requested'), 0) = 0
                 """,
                 (utc_now(), build_id),
             )
         return updated.rowcount == 1
 
-    def create_build(
-        self, build: BuildRecord, *, promote_trial: bool = False,
-        queued_site_note: str | None = None,
-    ) -> None:
+    def create_build(self, build: BuildRecord) -> None:
         with self._connect() as connection, connection:
             try:
-                if promote_trial or queued_site_note is not None:
-                    connection.execute("BEGIN IMMEDIATE")
-                if promote_trial:
-                    self._promote_batch_collection(connection, build.batch_id)
                 connection.execute(
                     """
                     INSERT INTO builds (
-                        build_id, batch_id, site_key, origin_task_id, state, outcome,
+                        build_id, site_key, origin_task_id, state, outcome,
                         workspace, session_id, model_json, proxy, error, rule_id,
                         rule_version, rule_path, mode, harness_id, feedback_id,
                         feedback_ids_json, parent_build_id, request_id,
@@ -4706,13 +4006,12 @@ class TaskStore:
                         change_summary_json, validation_json, evidence_sha256,
                         created_at, updated_at, started_at, finished_at
                     ) VALUES (
-                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                     )
                     """,
                     (
                         build.build_id,
-                        build.batch_id,
                         build.site_key,
                         build.origin_task_id,
                         build.state,
@@ -4746,22 +4045,6 @@ class TaskStore:
                         build.finished_at,
                     ),
                 )
-                if queued_site_note is not None:
-                    linked = connection.execute(
-                        """
-                        UPDATE batch_sites SET readiness = 'building', build_id = ?,
-                            proxy = ?, note = ?, updated_at = ?
-                        WHERE batch_id = ? AND site_key = ?
-                            AND EXISTS (SELECT 1 FROM batches WHERE batch_id = ?
-                                AND archived_at IS NULL)
-                        """,
-                        (
-                            build.build_id, build.proxy, queued_site_note, utc_now(),
-                            build.batch_id, build.site_key, build.batch_id,
-                        ),
-                    )
-                    if linked.rowcount != 1:
-                        raise BatchNotFoundError(f"batch target is unavailable: {build.site_key}")
             except sqlite3.IntegrityError as exc:
                 raise ValueError(f"build already exists: {build.build_id}") from exc
 
@@ -4873,7 +4156,6 @@ class TaskStore:
     def list_builds(
         self,
         *,
-        batch_id: str | None = None,
         site_key: str | None = None,
         origin_task_id: str | None = None,
         feedback_id: str | None = None,
@@ -4884,9 +4166,6 @@ class TaskStore:
         query = "SELECT * FROM builds"
         clauses: list[str] = []
         values: list[Any] = []
-        if batch_id is not None:
-            clauses.append("batch_id = ?")
-            values.append(batch_id)
         if site_key is not None:
             clauses.append("site_key = ?")
             values.append(site_key)
@@ -4935,10 +4214,9 @@ class TaskStore:
             }
 
     def reset_content(self) -> dict[str, Any]:
-        """Remove tasks, builds, rules and trash while keeping settings and batches."""
+        """Remove tasks, builds, rules and trash while keeping settings."""
         if self.read_only:
             raise RuntimeError("task ledger is read-only")
-        now = utc_now()
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
@@ -4952,21 +4230,6 @@ class TaskStore:
                 }
                 for table in CONTENT_RESET_TABLES:
                     connection.execute(f"DELETE FROM {table}")
-                batch_sites = connection.execute(
-                    """
-                    UPDATE batch_sites
-                    SET task_id = NULL,
-                        delivery_task_id = NULL,
-                        rule_id = NULL,
-                        rule_version = NULL,
-                        rule_path = NULL,
-                        build_id = NULL,
-                        readiness = 'needs_onboarding',
-                        note = NULL,
-                        updated_at = ?
-                    """,
-                    (now,),
-                ).rowcount
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -4974,7 +4237,6 @@ class TaskStore:
         return {
             "deleted": deleted,
             "deleted_total": sum(deleted.values()),
-            "batch_sites_reset": max(0, int(batch_sites)),
         }
 
     def get_setting(self, key: str) -> str | None:
@@ -5007,17 +4269,6 @@ class TaskStore:
             raise RuntimeError("task ledger is read-only")
         with self._connect() as connection:
             connection.execute("DELETE FROM app_settings WHERE key = ?", (key,))
-
-    def latest_build_for_site(
-        self, batch_id: str, site_key: str
-    ) -> BuildRecord | None:
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT * FROM builds WHERE batch_id = ? AND site_key = ? "
-                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
-                (batch_id, site_key),
-            ).fetchone()
-        return _build_from_row(row) if row else None
 
     def update_build(self, build_id: str, **fields: Any) -> BuildRecord:
         allowed = {
@@ -5078,55 +4329,6 @@ class TaskStore:
             raise ValueError(f"unknown build: {build_id}")
         return build
 
-    def request_archive_batch(self, batch_id: str) -> Batch:
-        """Hide a terminal batch; running members must finish or cancel first."""
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            try:
-                row = connection.execute(
-                    "SELECT archived_at FROM batches WHERE batch_id = ?",
-                    (batch_id,),
-                ).fetchone()
-                if row is None:
-                    raise BatchNotFoundError(f"unknown batch: {batch_id}")
-                active = connection.execute(
-                    "SELECT 1 FROM batch_sites bs JOIN tasks t ON t.task_id = bs.task_id "
-                    "WHERE bs.batch_id = ? AND t.state NOT IN ('FINISHED', 'CANCELLED') "
-                    "LIMIT 1",
-                    (batch_id,),
-                ).fetchone()
-                if active is not None:
-                    raise BatchTransitionError(
-                        f"cannot archive batch {batch_id} while a member task is active"
-                    )
-                if row["archived_at"] is None:
-                    connection.execute(
-                        "UPDATE batches SET archived_at = ?, updated_at = ? "
-                        "WHERE batch_id = ?",
-                        (utc_now(), utc_now(), batch_id),
-                    )
-                connection.commit()
-            except Exception:
-                connection.rollback()
-                raise
-        batch = self.get_batch(batch_id)
-        if batch is None:
-            raise BatchNotFoundError(f"unknown batch: {batch_id}")
-        return batch
-
-    def request_restore_batch(self, batch_id: str) -> Batch:
-        with self._connect() as connection:
-            cursor = connection.execute(
-                "UPDATE batches SET archived_at = NULL, updated_at = ? WHERE batch_id = ?",
-                (utc_now(), batch_id),
-            )
-            if cursor.rowcount != 1:
-                raise BatchNotFoundError(f"unknown batch: {batch_id}")
-        batch = self.get_batch(batch_id)
-        if batch is None:
-            raise BatchNotFoundError(f"unknown batch: {batch_id}")
-        return batch
-
     def create_feedback(
         self, feedback: QualityFeedback
     ) -> tuple[QualityFeedback, bool]:
@@ -5136,14 +4338,14 @@ class TaskStore:
                 connection.execute(
                     """
                     INSERT INTO quality_feedback (
-                        feedback_id, request_id, task_id, batch_id, site_key,
+                        feedback_id, request_id, task_id, site_key,
                         rule_id, rule_version, rule_sha256, category, samples_json,
                         expectation, note, scope, applies_to, status, triage,
                         triage_note, triage_source, duplicate_of, repair_build_id,
                         rerun_task_id, resolution, resolution_note, created_by,
                         resolved_by, created_at, updated_at, closed_at, request_json
                     ) VALUES (
-                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                     )
                     """,
@@ -5151,7 +4353,6 @@ class TaskStore:
                         feedback.feedback_id,
                         feedback.request_id,
                         feedback.task_id,
-                        feedback.batch_id,
                         feedback.site_key,
                         feedback.rule_id,
                         feedback.rule_version,
@@ -5206,7 +4407,6 @@ class TaskStore:
         self,
         *,
         task_id: str | None = None,
-        batch_id: str | None = None,
         site_key: str | None = None,
         status: str | None = None,
         limit: int = 50,
@@ -5216,7 +4416,6 @@ class TaskStore:
         values: list[Any] = []
         for column, value in (
             ("task_id", task_id),
-            ("batch_id", batch_id),
             ("site_key", site_key),
             ("status", status),
         ):
@@ -5454,26 +4653,6 @@ class TaskStore:
         if stored is None:
             raise RuleVersionError("site rule pointer was not written")
         return stored
-
-    def latest_batch_site_rule(self, site_key: str) -> BatchSite | None:
-        with self._connect() as connection:
-            row = connection.execute(
-                """
-                SELECT * FROM batch_sites
-                WHERE site_key = ? AND rule_id IS NOT NULL AND rule_version IS NOT NULL
-                ORDER BY updated_at DESC, batch_id DESC LIMIT 1
-                """,
-                (site_key,),
-            ).fetchone()
-        return _batch_site_from_row(row) if row else None
-
-    def list_site_batch_sites(self, site_key: str) -> list[BatchSite]:
-        with self._connect() as connection:
-            rows = connection.execute(
-                "SELECT * FROM batch_sites WHERE site_key = ? ORDER BY updated_at DESC",
-                (site_key,),
-            ).fetchall()
-        return [_batch_site_from_row(row) for row in rows]
 
     def list_candidate_rules(self, rule_id: str, site_key: str) -> list[RuleVersion]:
         with self._connect() as connection:
@@ -5915,29 +5094,6 @@ class TaskStore:
                     """,
                     (site_key, rule_id, rule_version, sha256, target.path, now),
                 )
-                connection.execute(
-                    """
-                    UPDATE batch_sites
-                    SET rule_id = ?, rule_version = ?, rule_path = ?,
-                        note = CASE
-                            WHEN note LIKE '候选方案：%'
-                              OR note LIKE '已激活方案：%' THEN ?
-                            ELSE note END,
-                        readiness = CASE
-                            WHEN readiness IN ('needs_onboarding', 'building')
-                            THEN 'ready' ELSE readiness END,
-                        updated_at = ?
-                    WHERE site_key = ?
-                    """,
-                    (
-                        rule_id,
-                        rule_version,
-                        target.path,
-                        f"已激活方案：{rule_id}@{rule_version}",
-                        now,
-                        site_key,
-                    ),
-                )
                 linked_feedback: list[str] = []
                 if action == "activate":
                     for candidate in [
@@ -6353,10 +5509,6 @@ class TaskStore:
             "(rule_version = ? OR sha256 = ?)",
             (rule_id, rule_version, sha256),
         )
-        batch_sites = count(
-            "SELECT COUNT(*) FROM batch_sites WHERE rule_id = ? AND rule_version = ?",
-            (rule_id, rule_version),
-        )
         workbench_defs = count(
             "SELECT COUNT(*) FROM workbench_task_defs WHERE rule_id = ? "
             "AND rule_version = ?",
@@ -6406,14 +5558,6 @@ class TaskStore:
                     (rule_id, rule_version, sha256),
                 )
             ],
-            "batch_sites": [
-                dict(row)
-                for row in connection.execute(
-                    "SELECT batch_id, site_key FROM batch_sites WHERE "
-                    "rule_id = ? AND rule_version = ? LIMIT 5",
-                    (rule_id, rule_version),
-                )
-            ],
             "workbench_defs": [
                 dict(row)
                 for row in connection.execute(
@@ -6447,7 +5591,6 @@ class TaskStore:
             "builds_active": builds_active,
             "feedback": feedback,
             "site_rules": site_rules,
-            "batch_sites": batch_sites,
             "workbench_defs": workbench_defs,
             "activations": activations,
             "child_versions": child_versions,
@@ -6659,22 +5802,13 @@ class TaskStore:
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             task = connection.execute(
-                "SELECT state, outcome FROM tasks t WHERE task_id = ? AND batch_id = ? AND site_key = ? "
+                "SELECT state, outcome FROM tasks t WHERE task_id = ? AND site_key = ? "
                 "AND NOT EXISTS (SELECT 1 FROM site_rules s WHERE s.site_key = t.site_key "
                 "AND (s.rule_id != t.plan_id OR s.rule_version != t.plan_version OR s.sha256 != t.rule_sha256))",
-                (feedback.rerun_task_id, feedback.batch_id, feedback.site_key),
+                (feedback.rerun_task_id, feedback.site_key),
             ).fetchone()
             if task is None or task["state"] != "FINISHED" or task["outcome"] != "COMPLETED":
                 raise FeedbackTransitionError("rerun must complete successfully before adoption")
-            adopted = connection.execute(
-                "UPDATE batch_sites SET delivery_task_id = ?, updated_at = ? "
-                "WHERE batch_id = ? AND site_key = ? AND task_id = ? "
-                "AND EXISTS (SELECT 1 FROM batches WHERE batch_id = ? AND archived_at IS NULL)",
-                (feedback.rerun_task_id, now, feedback.batch_id, feedback.site_key,
-                 feedback.rerun_task_id, feedback.batch_id),
-            )
-            if adopted.rowcount != 1:
-                raise FeedbackTransitionError("rerun is no longer the current batch target task")
             closed = connection.execute(
                 "UPDATE quality_feedback SET status = 'RESOLVED', resolution = 'RESOLVED', "
                 "resolution_note = ?, resolved_by = ?, closed_at = ?, updated_at = ? "
@@ -6755,7 +5889,6 @@ def _feedback_from_row(row: sqlite3.Row) -> QualityFeedback:
         feedback_id=row["feedback_id"],
         request_id=row["request_id"],
         task_id=row["task_id"],
-        batch_id=row["batch_id"],
         site_key=row["site_key"],
         rule_id=row["rule_id"],
         rule_version=row["rule_version"],
@@ -6904,7 +6037,6 @@ def _workbench_task_def_from_row(row: sqlite3.Row) -> WorkbenchTaskDef:
         input_url=row["input_url"],
         domain=row["domain"],
         site_key=row["site_key"],
-        batch_id=row["batch_id"],
         country=row["country"],
         language=row["language"],
         market=row["market"],
@@ -6922,84 +6054,9 @@ def _workbench_task_def_from_row(row: sqlite3.Row) -> WorkbenchTaskDef:
     )
 
 
-def _insert_batch(connection: sqlite3.Connection, batch: Batch) -> None:
-    connection.execute(
-        """
-        INSERT INTO batches (
-            batch_id, name, country, market, language, category,
-            note, created_at, updated_at, archived_at, collection_mode,
-            hidden
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            batch.batch_id,
-            batch.name,
-            batch.country,
-            batch.market,
-            batch.language,
-            batch.category,
-            batch.note,
-            batch.created_at,
-            batch.updated_at,
-            batch.archived_at,
-            batch.collection_mode,
-            int(batch.hidden),
-        ),
-    )
-
-
-def _workbench_batch_import_from_row(row: sqlite3.Row) -> WorkbenchBatchImport:
-    return WorkbenchBatchImport(
-        batch_id=row["batch_id"],
-        parent_id=row["parent_id"],
-        requested_at=row["requested_at"],
-        attempted_at=row["attempted_at"],
-        last_error=row["last_error"],
-        dismissed_at=row["dismissed_at"],
-    )
-
-
-def _batch_from_row(row: sqlite3.Row) -> Batch:
-    return Batch(
-        batch_id=row["batch_id"],
-        name=row["name"],
-        country=row["country"],
-        market=row["market"],
-        language=row["language"],
-        category=row["category"],
-        note=row["note"],
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
-        archived_at=row["archived_at"],
-        collection_mode=dict(row).get("collection_mode"),
-        hidden=bool(dict(row).get("hidden", 0)),
-    )
-
-
-def _batch_site_from_row(row: sqlite3.Row) -> BatchSite:
-    return BatchSite(
-        batch_id=row["batch_id"],
-        site_key=row["site_key"],
-        domain=row["domain"],
-        input_value=row["input_value"],
-        readiness=row["readiness"],
-        rule_id=row["rule_id"],
-        rule_version=row["rule_version"],
-        rule_path=row["rule_path"],
-        task_id=row["task_id"],
-        delivery_task_id=dict(row).get("delivery_task_id"),
-        build_id=row["build_id"],
-        proxy=row["proxy"],
-        note=row["note"],
-        created_at=row["created_at"],
-        updated_at=row["updated_at"],
-    )
-
-
 def _build_from_row(row: sqlite3.Row) -> BuildRecord:
     return BuildRecord(
         build_id=row["build_id"],
-        batch_id=row["batch_id"],
         site_key=row["site_key"],
         origin_task_id=dict(row).get("origin_task_id"),
         state=row["state"],
@@ -7135,7 +6192,6 @@ def _task_from_row(row: sqlite3.Row) -> Task:
         rule_sha256=row["rule_sha256"],
         rule_package_sha256=row["rule_package_sha256"],
         archived_at=row["archived_at"],
-        batch_id=row["batch_id"],
         details_cleared_at=optional("details_cleared_at"),
         results_cleared_at=optional("results_cleared_at"),
         cleared_components=json_loads(optional("cleared_components_json"), {}) or {},
@@ -7176,8 +6232,6 @@ def _rule_cleanup_blockers(references: dict[str, Any]) -> list[str]:
         blockers.append(f"仍有 {references['feedback']} 条反馈引用")
     if references.get("site_rules"):
         blockers.append(f"仍是 {references['site_rules']} 个站点的当前规则")
-    if references.get("batch_sites"):
-        blockers.append(f"仍有 {references['batch_sites']} 个批次站点指向")
     if references.get("workbench_defs"):
         blockers.append(f"仍有 {references['workbench_defs']} 个任务定义指向")
     if references.get("child_versions"):

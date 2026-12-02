@@ -11,7 +11,6 @@ const task: TaskSummary = {
   plan_version: "1",
   site_key: "fixture.test",
   domain_key: "fixture.test",
-  batch_id: null,
   market: "GB",
   state: "FINISHED",
   outcome: "COMPLETED",
@@ -27,7 +26,6 @@ const task: TaskSummary = {
 const feedback: FeedbackRecord = {
   feedback_id: "fb-1",
   task_id: "web-1",
-  batch_id: null,
   site_key: "fixture.test",
   category: "DESCRIPTION",
   samples: ["https://fixture.test/products/1"],
@@ -137,7 +135,6 @@ it("merges site feedback into one repair build", async () => {
         return Response.json({
           can_repair: true,
           site_key: "fixture.test",
-          batch_id: null,
           rule: openFeedback.rule,
           items: [openFeedback, second],
           blockers: [],
@@ -272,7 +269,7 @@ it("shows the old and rerun rule versions and adopts the rerun result", async ()
   );
 });
 
-it("shows a failed rerun and offers retry or keeping the old delivery", async () => {
+it("shows a failed rerun and offers retry or keeping the current run", async () => {
   const rerunFeedback: FeedbackRecord = {
     ...feedback,
     feedback_id: "fb-failed",
@@ -322,7 +319,7 @@ it("shows a failed rerun and offers retry or keeping the old delivery", async ()
   renderPage("*", "/tasks/web-1", <FeedbackPanel task={task} />);
 
   expect(await screen.findByText("复跑未通过")).toBeVisible();
-  expect(screen.getByText(/旧交付未被替换/)).toBeVisible();
+  expect(screen.getByText(/旧运行仍保留为历史证据/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "重新创建复跑" }));
 
   await waitFor(() =>
@@ -335,7 +332,7 @@ it("shows a failed rerun and offers retry or keeping the old delivery", async ()
     ).toBe(true),
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "保留旧交付并关闭" }));
+  fireEvent.click(screen.getByRole("button", { name: "保留现有运行并关闭" }));
 
   await waitFor(() =>
     expect(
@@ -344,13 +341,13 @@ it("shows a failed rerun and offers retry or keeping the old delivery", async ()
           String(url).endsWith("/api/feedback/fb-failed/resolve") &&
           init?.method === "POST" &&
           String(init.body).includes("WONTFIX") &&
-          String(init.body).includes("保留旧交付"),
+          String(init.body).includes("保留现有运行"),
       ),
     ).toBe(true),
   );
 });
 
-it("marks a rerun as already adopted when it is the batch delivery", async () => {
+it("marks a rerun as already adopted", async () => {
   const rerunFeedback: FeedbackRecord = {
     ...feedback,
     feedback_id: "fb-adopted",
@@ -385,7 +382,7 @@ it("marks a rerun as already adopted when it is the batch delivery", async () =>
     <FeedbackPanel task={task} deliveryTaskId="web-rerun" />,
   );
 
-  expect(await screen.findByText("已用于当前交付")).toBeVisible();
+  expect(await screen.findByText("已采用")).toBeVisible();
   expect(await screen.findByRole("button", { name: "确认并关闭反馈" })).toBeVisible();
 });
 
@@ -426,7 +423,7 @@ it("keeps the rerun comparison visible after adoption", async () => {
   );
 
   expect(await screen.findByText("结果对照")).toBeVisible();
-  expect(await screen.findByText("已用于当前交付")).toBeVisible();
+  expect(await screen.findByText("已采用")).toBeVisible();
   expect(
     screen.queryByRole("button", { name: "确认并关闭反馈" }),
   ).not.toBeInTheDocument();

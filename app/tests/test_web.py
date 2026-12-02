@@ -51,7 +51,6 @@ def make_task(
     state: str = "FINISHED",
     task_type: str = "product",
     site_key: str | None = None,
-    batch_id: str | None = None,
 ) -> Task:
     return Task(
         task_id=task_id,
@@ -62,7 +61,6 @@ def make_task(
         outcome="COMPLETED" if state == "FINISHED" else None,
         stop_reason="NATURAL_END" if state == "FINISHED" else None,
         site_key=site_key,
-        batch_id=batch_id,
     )
 
 
@@ -279,20 +277,14 @@ class WebApiTests(unittest.TestCase):
             self.assertEqual(
                 build_config.json()["unavailable_reason"], "read_only"
             )
-            self.assertEqual(client.get("/api/batches").status_code, 200)
             self.assertEqual(client.get("/api/builds").status_code, 200)
             created = client.post(
-                "/api/batches",
-                json={"name": "blocked", "market": "FR"},
+                "/api/workbench/tasks",
+                json={"name": "blocked", "input_url": "https://blocked.example/"},
                 headers=CLIENT_HEADERS,
             )
             self.assertEqual(created.status_code, 403, created.text)
             self.assertEqual(created.json()["error"]["code"], "READ_ONLY")
-            paused = client.post(
-                "/api/batches/b-1/pause",
-                headers=CLIENT_HEADERS,
-            )
-            self.assertEqual(paused.status_code, 403, paused.text)
         store = TaskStore(self.db_path, read_only=True)
         with self.assertRaises(sqlite3.OperationalError):
             store.update_task("task-1", state="PAUSED")
@@ -531,40 +523,24 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(discovery["excluded_urls"], 1)
         self.assertEqual(discovery["failed_urls"], 1)
 
-    def test_list_filters_by_batch_and_site(self) -> None:
+    def test_list_filters_by_site(self) -> None:
         self.store.create_task(
-            make_task(
-                "task-batch-a",
-                site_key="alpha.test",
-                batch_id="batch-a",
-            )
+            make_task("task-site-a", site_key="alpha.test")
         )
         self.store.create_task(
-            make_task(
-                "task-batch-b",
-                site_key="beta.test",
-                batch_id="batch-b",
-                state="RUNNING",
-            )
+            make_task("task-site-b", site_key="beta.test", state="RUNNING")
         )
-
-        by_batch = self.client.get("/api/tasks?batch_id=batch-a").json()
-        self.assertEqual([item["task_id"] for item in by_batch["items"]], ["task-batch-a"])
 
         by_site = self.client.get("/api/tasks?site_key=beta.test").json()
-        self.assertEqual([item["task_id"] for item in by_site["items"]], ["task-batch-b"])
+        self.assertEqual([item["task_id"] for item in by_site["items"]], ["task-site-b"])
 
         # Tasks created before site_key existed fall back to plan_id.
         fallback = self.client.get("/api/tasks?site_key=fixture-web").json()
         self.assertEqual([item["task_id"] for item in fallback["items"]], ["task-1"])
 
-        self.assertEqual(
-            self.client.get("/api/tasks?batch_id=missing").json()["total"], 0
-        )
-
-    def test_list_searches_site_task_and_batch(self) -> None:
+    def test_list_searches_site_and_task(self) -> None:
         self.store.create_task(
-            make_task("task-search", site_key="search.test", batch_id="batch-search")
+            make_task("task-search", site_key="search.test")
         )
 
         by_site = self.client.get("/api/tasks?q=search.test").json()
@@ -572,9 +548,6 @@ class WebApiTests(unittest.TestCase):
 
         by_task = self.client.get("/api/tasks?q=task-search").json()
         self.assertEqual([item["task_id"] for item in by_task["items"]], ["task-search"])
-
-        by_batch = self.client.get("/api/tasks?q=batch-search").json()
-        self.assertEqual([item["task_id"] for item in by_batch["items"]], ["task-search"])
 
         self.assertEqual(self.client.get("/api/tasks?q=missing").json()["total"], 0)
         self.assertEqual(
@@ -809,14 +782,14 @@ class WebApiTests(unittest.TestCase):
         default_list = self.client.get("/api/tasks").json()
         self.assertIn(task_id, [item["task_id"] for item in default_list["items"]])
 
-    def test_batch_control_returns_per_item_results(self) -> None:
-        self.store.create_task(make_task("task-batch-pause", state="QUEUED"))
+    def test_bulk_control_returns_per_item_results(self) -> None:
+        self.store.create_task(make_task("task-bulk-pause", state="QUEUED"))
 
         paused = self.client.post(
-            "/api/tasks/batch/control",
+            "/api/tasks/bulk/control",
             json={
                 "action": "pause",
-                "task_ids": ["task-batch-pause", "task-1", "missing-task", "task-batch-pause"],
+                "task_ids": ["task-bulk-pause", "task-1", "missing-task", "task-bulk-pause"],
             },
         )
         self.assertEqual(paused.status_code, 202, paused.text)
@@ -827,44 +800,44 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(payload["failed"], 1)
         self.assertEqual(len(payload["items"]), 3)
         by_id = {item["task_id"]: item for item in payload["items"]}
-        self.assertTrue(by_id["task-batch-pause"]["ok"])
-        self.assertEqual(by_id["task-batch-pause"]["state"], "PAUSED")
+        self.assertTrue(by_id["task-bulk-pause"]["ok"])
+        self.assertEqual(by_id["task-bulk-pause"]["state"], "PAUSED")
         self.assertFalse(by_id["task-1"]["ok"])
         self.assertEqual(by_id["task-1"]["code"], "INVALID_STATE")
         self.assertEqual(by_id["missing-task"]["code"], "NOT_FOUND")
 
         resumed = self.client.post(
-            "/api/tasks/batch/control",
-            json={"action": "resume", "task_ids": ["task-batch-pause"]},
+            "/api/tasks/bulk/control",
+            json={"action": "resume", "task_ids": ["task-bulk-pause"]},
         )
         self.assertEqual(resumed.status_code, 202, resumed.text)
         self.assertEqual(resumed.json()["items"][0]["state"], "QUEUED")
 
         cancelled = self.client.post(
-            "/api/tasks/batch/control",
-            json={"action": "cancel", "task_ids": ["task-batch-pause"]},
+            "/api/tasks/bulk/control",
+            json={"action": "cancel", "task_ids": ["task-bulk-pause"]},
         )
         self.assertEqual(cancelled.status_code, 202, cancelled.text)
         self.assertEqual(cancelled.json()["items"][0]["state"], "CANCELLED")
 
-    def test_batch_control_validates_action_and_ids(self) -> None:
+    def test_bulk_control_validates_action_and_ids(self) -> None:
         self.assertEqual(
             self.client.post(
-                "/api/tasks/batch/control",
+                "/api/tasks/bulk/control",
                 json={"action": "pause", "task_ids": []},
             ).status_code,
             422,
         )
         self.assertEqual(
             self.client.post(
-                "/api/tasks/batch/control",
+                "/api/tasks/bulk/control",
                 json={"action": "archive", "task_ids": ["task-1"]},
             ).status_code,
             422,
         )
         self.assertEqual(
             self.client.post(
-                "/api/tasks/batch/control",
+                "/api/tasks/bulk/control",
                 json={"action": "pause", "task_ids": [f"task-{index}" for index in range(201)]},
             ).status_code,
             422,

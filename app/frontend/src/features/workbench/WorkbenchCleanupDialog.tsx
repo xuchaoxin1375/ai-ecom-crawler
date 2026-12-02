@@ -3,15 +3,15 @@ import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
-  cleanupBatchRuns,
-  cleanupBatchTasks,
+  cleanupBulkRuns,
+  cleanupBulkTasks,
   cleanupTask,
   cleanupWorkbenchNode,
-  getBatchRunCleanupPreview,
-  getBatchTaskCleanupPreview,
+  getBulkRunCleanupPreview,
+  getBulkTaskCleanupPreview,
   getTaskCleanup,
   getWorkbenchNodeCleanup,
-  type WorkbenchBatchCleanupPreview,
+  type WorkbenchBulkCleanupPreview,
   type WorkbenchCleanupActionRequest,
   type WorkbenchCleanupComponent,
   type WorkbenchCleanupLevel,
@@ -59,7 +59,6 @@ type CleanupMode =
   | "delete-task"
   | "results"
   | "remove-task"
-  | "detach"
   | "rule-files"
   | "builds"
   | "custom";
@@ -73,7 +72,6 @@ const CATEGORY_LABELS: Record<string, string> = {
 
 const REQUIREMENT_NOTES: Record<string, string> = {
   accept_no_continue: "清理后不能续采。",
-  accept_delivery_impact: "分组导出会缺少该站点结果。",
   accept_feedback_impact: "验收反馈中的样本可能无法预览。",
   accept_unrecoverable: "彻底删除后不能恢复。",
   accept_trash: "删除记录会移入回收站，可在「回收站」还原。",
@@ -110,40 +108,21 @@ function makeRequestId(target: WorkbenchCleanupTarget): string {
   return `cleanup-${target.kind}-${random}`;
 }
 
-function batchLinkText(
-  preview:
-    | WorkbenchDefinitionCleanupPreview
-    | WorkbenchBatchCleanupPreview
-    | WorkbenchRunCleanupPreview,
-): string {
-  const links = preview.batch_links ?? [];
-  if (!links.length) return "";
-  const unique = new Set(
-    links.map(
-      (link) =>
-        `${link.batch_name ?? link.batch_id} / ${link.site_key} / ${
-          link.field === "delivery_task_id" ? "交付结果" : "当前运行"
-        }`,
-    ),
-  );
-  return [...unique].join("、");
-}
-
 function isDefinitionPreview(
   preview:
     | WorkbenchDefinitionCleanupPreview
-    | WorkbenchBatchCleanupPreview
+    | WorkbenchBulkCleanupPreview
     | WorkbenchRunCleanupPreview
     | null,
 ): preview is
   | WorkbenchDefinitionCleanupPreview
   | WorkbenchGroupCleanupPreview
-  | WorkbenchBatchCleanupPreview {
+  | WorkbenchBulkCleanupPreview {
   return Boolean(preview && "runs" in preview);
 }
 
 function isGroupPreview(
-  preview: WorkbenchDefinitionCleanupPreview | WorkbenchBatchCleanupPreview | null,
+  preview: WorkbenchDefinitionCleanupPreview | WorkbenchBulkCleanupPreview | null,
 ): preview is WorkbenchGroupCleanupPreview {
   return Boolean(preview && "node_ids" in preview && "task_count" in preview);
 }
@@ -200,14 +179,14 @@ export function WorkbenchCleanupDialog({
     | WorkbenchDefinitionCleanupPreview
     | WorkbenchGroupCleanupPreview
     | WorkbenchRunCleanupPreview
-    | WorkbenchBatchCleanupPreview
+    | WorkbenchBulkCleanupPreview
   >({
     queryKey: ["cleanup-preview", target?.kind ?? "", key],
     queryFn: ({ signal }) => {
       if (!target) throw new Error("cleanup target is missing");
       if (target.kind === "run") return getTaskCleanup(target.taskId, signal);
-      if (target.kind === "runs") return getBatchRunCleanupPreview(target.taskIds);
-      if (target.kind === "tasks") return getBatchTaskCleanupPreview(target.nodeIds);
+      if (target.kind === "runs") return getBulkRunCleanupPreview(target.taskIds);
+      if (target.kind === "tasks") return getBulkTaskCleanupPreview(target.nodeIds);
       return getWorkbenchNodeCleanup(target.nodeId, signal);
     },
     enabled: open && Boolean(target),
@@ -250,7 +229,6 @@ export function WorkbenchCleanupDialog({
     if (nextMode === "space") {
       return [...processIds, ...resultIds, ...(other ? ["other"] : [])];
     }
-    if (nextMode === "detach") return ["feedback", "batch_links"];
     if (nextMode === "rule-files") return ["rule_files"];
     if (nextMode === "builds") return ["build_workspace"];
     if (nextMode === "custom") return [...selected];
@@ -307,9 +285,6 @@ export function WorkbenchCleanupDialog({
 
   const impactNotes = (() => {
     const notes = new Set<string>();
-    if (requirements.includes("detach_batch") && preview && batchLinkText(preview)) {
-      notes.add(`会解除分组关联：${batchLinkText(preview)}`);
-    }
     if (requirements.includes("purge_feedback")) {
       notes.add(
         `会同时删除 ${formatNumber(preview?.feedback_count ?? 0)} 条验收反馈，删除后不能恢复。`,
@@ -357,14 +332,14 @@ export function WorkbenchCleanupDialog({
   const categoryLabels = Object.entries(preview?.bytes_by_category ?? {}).filter(
     ([category, value]) => category in CATEGORY_LABELS && Number(value) > 0,
   );
-  const batchPreview = preview as WorkbenchBatchCleanupPreview | null;
-  const blockedBatchIds =
+  const bulkPreview = preview as WorkbenchBulkCleanupPreview | null;
+  const blockedIds =
     target?.kind === "runs"
-      ? (batchPreview?.runs ?? [])
+      ? (bulkPreview?.runs ?? [])
           .filter((run) => run.state !== "FINISHED" && run.state !== "CANCELLED")
           .map((run) => run.task_id)
       : target?.kind === "tasks"
-        ? (batchPreview?.nodes ?? [])
+        ? (bulkPreview?.nodes ?? [])
             .filter((node) => node.blockers.length > 0)
             .map((node) => node.node_id)
         : [];
@@ -425,7 +400,6 @@ export function WorkbenchCleanupDialog({
     if (mode === "process") return "清理过程数据";
     if (mode === "space") return "清理过程和采集结果";
     if (mode === "results") return "清理采集结果";
-    if (mode === "detach") return "解除关联";
     if (mode === "rule-files") return "清理规则文件";
     if (mode === "builds") return "清理构建工作区";
     if (mode === "custom") return "清理所选数据";
@@ -464,8 +438,6 @@ export function WorkbenchCleanupDialog({
         body.confirm_phrase = "彻底删除";
       } else if (requirement === "purge_feedback") {
         body.purge_feedback = true;
-      } else if (requirement === "detach_batch") {
-        body.detach_batch = true;
       } else if (requirement === "accept_trash") {
         body.accept_trash = true;
       } else {
@@ -475,9 +447,9 @@ export function WorkbenchCleanupDialog({
     try {
       const result =
         target.kind === "runs"
-          ? await cleanupBatchRuns(target.taskIds, body)
+          ? await cleanupBulkRuns(target.taskIds, body)
           : target.kind === "tasks"
-            ? await cleanupBatchTasks(target.nodeIds, body)
+            ? await cleanupBulkTasks(target.nodeIds, body)
             : target.kind === "run"
               ? await cleanupTask(target.taskId, body)
               : await cleanupWorkbenchNode(target.nodeId, body);
@@ -486,8 +458,8 @@ export function WorkbenchCleanupDialog({
       const trash = deleted && disposition === "trash";
       const name =
         taskPreview?.name ?? (target.kind === "run" ? target.taskId : target.name);
-      const isBatch = target.kind === "runs" || target.kind === "tasks";
-      const batchCount =
+      const isBulk = target.kind === "runs" || target.kind === "tasks";
+      const bulkCount =
         target.kind === "runs"
           ? target.taskIds.length
           : target.kind === "tasks"
@@ -495,33 +467,31 @@ export function WorkbenchCleanupDialog({
             : 0;
       const subject =
         target.kind === "runs"
-          ? `${batchCount} 个运行`
+          ? `${bulkCount} 个运行`
           : target.kind === "tasks"
-            ? `${batchCount} 个任务`
+            ? `${bulkCount} 个任务`
             : `「${name}」`;
       const trashBytes = result.trash_bytes ?? selectedLevel?.trash_bytes ?? 0;
       const message =
         mode === "process"
-          ? `已清理${isBatch ? subject : `「${name}」`}的过程数据，释放 ${formatBytes(result.bytes)}；采集结果、运行摘要和运行记录保留。`
+          ? `已清理${isBulk ? subject : `「${name}」`}的过程数据，释放 ${formatBytes(result.bytes)}；采集结果、运行摘要和运行记录保留。`
           : mode === "space"
-            ? `已清理${isBatch ? subject : `「${name}」`}的过程数据和采集结果，释放 ${formatBytes(result.bytes)}；运行摘要和运行记录保留。`
+            ? `已清理${isBulk ? subject : `「${name}」`}的过程数据和采集结果，释放 ${formatBytes(result.bytes)}；运行摘要和运行记录保留。`
             : mode === "results"
-              ? `已清理${isBatch ? subject : `「${name}」`}的采集结果，释放 ${formatBytes(result.bytes)}；过程数据、运行摘要和运行记录保留。`
-              : mode === "detach"
-                ? `已解除${isBatch ? subject : `「${name}」`}的关联；运行和结果保留。`
-                : mode === "remove-task"
+              ? `已清理${isBulk ? subject : `「${name}」`}的采集结果，释放 ${formatBytes(result.bytes)}；过程数据、运行摘要和运行记录保留。`
+              : mode === "remove-task"
+                ? trash
+                  ? `已把${isBulk ? subject : `任务「${name}」`}移出任务树并移入回收站，可在「回收站」中找回；运行记录和结果保留。`
+                  : `已彻底删除${isBulk ? subject : `任务「${name}」`}的配置和节点；运行记录保留。`
+                : mode === "delete-task"
                   ? trash
-                    ? `已把${isBatch ? subject : `任务「${name}」`}移出任务树并移入回收站，可在「回收站」中找回；运行记录和结果保留。`
-                    : `已彻底删除${isBatch ? subject : `任务「${name}」`}的配置和节点；运行记录保留。`
-                  : mode === "delete-task"
+                    ? `已把${isBulk ? subject : `「${name}」`}移入回收站，可在「回收站」中找回；立即释放 ${formatBytes(result.bytes)}，结果和摘要 ${formatBytes(trashBytes)} 保留在回收站。`
+                    : `已彻底删除${isBulk ? subject : `「${name}」`}及其全部数据。`
+                  : mode === "delete-run"
                     ? trash
-                      ? `已把${isBatch ? subject : `「${name}」`}移入回收站，可在「回收站」中找回；立即释放 ${formatBytes(result.bytes)}，结果和摘要 ${formatBytes(trashBytes)} 保留在回收站。`
-                      : `已彻底删除${isBatch ? subject : `「${name}」`}及其全部数据。`
-                    : mode === "delete-run"
-                      ? trash
-                        ? `已把${isBatch ? subject : `「${name}」`}移入回收站，可在「回收站」中找回。`
-                        : `已彻底删除${isBatch ? subject : `「${name}」`}。`
-                      : `已清理${isBatch ? subject : `「${name}」`}的所选项目，释放 ${formatBytes(result.bytes)}；未选中的项目保留。`;
+                      ? `已把${isBulk ? subject : `「${name}」`}移入回收站，可在「回收站」中找回。`
+                      : `已彻底删除${isBulk ? subject : `「${name}」`}。`
+                    : `已清理${isBulk ? subject : `「${name}」`}的所选项目，释放 ${formatBytes(result.bytes)}；未选中的项目保留。`;
       const partial = (result.results ?? []).filter(
         (item) => item.status !== "DONE",
       ).length;
@@ -883,17 +853,6 @@ export function WorkbenchCleanupDialog({
                             !taskConfig?.available,
                         },
                         {
-                          id: "detach" as CleanupMode,
-                          title: "只解除关联",
-                          disabled:
-                            !components.some(
-                              (item) => item.id === "feedback" && item.available,
-                            ) &&
-                            !components.some(
-                              (item) => item.id === "batch_links" && item.available,
-                            ),
-                        },
-                        {
                           id: "builds" as CleanupMode,
                           title: "只清构建工作区",
                           disabled: !buildComponents.some((item) => item.available),
@@ -943,7 +902,7 @@ export function WorkbenchCleanupDialog({
                   {customOpen ? (
                     <div className="space-y-3 rounded-control border border-line bg-surface-muted/40 p-3">
                       <p className="text-[11px] text-ink-3">
-                        勾选任意子项后会切换到自定义；运行摘要、其他文件、验收反馈和分组关联都可独立选择。
+                        勾选任意子项后会切换到自定义；运行摘要、其他文件和验收反馈都可独立选择。
                       </p>
                       {[
                         {
@@ -1014,11 +973,11 @@ export function WorkbenchCleanupDialog({
                         variant="secondary"
                         className="mt-2 h-7 px-2 text-[11px]"
                         onClick={() => {
-                          onExcludeBlocked(blockedBatchIds);
+                          onExcludeBlocked(blockedIds);
                           onOpenChange(false);
                         }}
                       >
-                        排除阻断项（{blockedBatchIds.length}）
+                        排除阻断项（{blockedIds.length}）
                       </Button>
                     ) : null}
                   </div>
@@ -1052,9 +1011,6 @@ export function WorkbenchCleanupDialog({
                             <span className="ml-2">
                               {taskStatusLabel(run.state, run.outcome)}
                             </span>
-                            {run.current_delivery ? (
-                              <span className="ml-2 text-success">当前交付</span>
-                            ) : null}
                             {run.details_cleared_at ? (
                               <span className="ml-2 text-ink-3">过程数据已清理</span>
                             ) : null}
@@ -1077,17 +1033,15 @@ export function WorkbenchCleanupDialog({
                       ? `将清理已结束构建工作区 ${formatBytes(selectedSize)}；构建记录、规则文件和运行数据保留。`
                       : mode === "rule-files"
                         ? "将清理未被引用的规则文件；任务、运行和结果保留。"
-                        : mode === "detach"
-                          ? "将解除验收反馈和分组关联；运行和结果保留。"
-                          : mode === "delete-run" ||
-                              mode === "delete-task" ||
-                              mode === "remove-task"
-                            ? `预计释放 ${formatBytes(selectedSize)} · 删除记录默认移入回收站。`
-                            : mode === "process"
-                              ? `预计释放 ${formatBytes(selectedSize)} · 保留采集结果、运行摘要和运行记录。`
-                              : mode === "space"
-                                ? `预计释放 ${formatBytes(selectedSize)} · 保留运行摘要和运行记录。`
-                                : `预计释放 ${formatBytes(selectedSize)} · 未选中的项目保留。`
+                        : mode === "delete-run" ||
+                            mode === "delete-task" ||
+                            mode === "remove-task"
+                          ? `预计释放 ${formatBytes(selectedSize)} · 删除记录默认移入回收站。`
+                          : mode === "process"
+                            ? `预计释放 ${formatBytes(selectedSize)} · 保留采集结果、运行摘要和运行记录。`
+                            : mode === "space"
+                              ? `预计释放 ${formatBytes(selectedSize)} · 保留运行摘要和运行记录。`
+                              : `预计释放 ${formatBytes(selectedSize)} · 未选中的项目保留。`
                     : "请选择清理方式或自定义清理项。"}
                 </div>
 

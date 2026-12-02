@@ -11,7 +11,7 @@ interface MetricStripProps {
   label?: string;
 }
 
-export function MetricStrip({ items, label = "分组概览" }: MetricStripProps) {
+export function MetricStrip({ items, label = "概览" }: MetricStripProps) {
   return (
     <section
       className="grid grid-cols-2 gap-px overflow-hidden rounded-panel border border-line bg-line lg:grid-cols-4"

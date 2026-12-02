@@ -135,7 +135,7 @@ export function taskNeedsAttention(task: TaskSummary): boolean {
 export function taskMatchesQuery(task: TaskSummary, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (!needle) return true;
-  return [task.task_id, task.site_key, task.batch_id, task.plan_id]
+  return [task.task_id, task.site_key, task.plan_id]
     .filter(Boolean)
     .some((value) => String(value).toLowerCase().includes(needle));
 }

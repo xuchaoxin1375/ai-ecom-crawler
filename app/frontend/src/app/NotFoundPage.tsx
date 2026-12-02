@@ -9,7 +9,7 @@ export function NotFoundPage() {
       </p>
       <Link
         className="mt-4 inline-flex h-9 items-center rounded-control bg-accent px-4 text-sm font-medium text-white hover:bg-accent-hover"
-        to="/batches"
+        to="/workbench"
       >
         返回任务工作台
       </Link>

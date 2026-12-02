@@ -63,7 +63,7 @@ import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { RowActionsMenu, type RowActionItem } from "../../components/ui/DropdownMenu";
-import { ConfirmBatchActionDialog } from "../batches/ConfirmBatchActionDialog";
+import { ConfirmActionDialog } from "../../components/ui/ConfirmActionDialog";
 import {
   WorkbenchCleanupDialog,
   type WorkbenchCleanupOutcome,
@@ -407,7 +407,6 @@ export function TaskDetailPage() {
       definition: {
         ...context.definition,
         domain: context.name,
-        batch_id: task.batch_id,
         country: null,
         language: null,
         market: task.market,
@@ -1554,7 +1553,7 @@ export function TaskDetailPage() {
         onStarted={handleNewRunStarted}
       />
 
-      <ConfirmBatchActionDialog
+      <ConfirmActionDialog
         open={dialog === "stop-rewrite"}
         title="停止运行并重写规则？"
         description={stopRewriteDescription}
@@ -1573,7 +1572,7 @@ export function TaskDetailPage() {
         onConfirm={() => void runStopRewrite()}
       />
 
-      <ConfirmBatchActionDialog
+      <ConfirmActionDialog
         open={dialog === "cancel"}
         title="取消这次运行？"
         description="取消是终态：排队或正在进行的运行会停止，已产生的部分结果保留，可继续导出。暂停不是取消，暂停后仍然不能启动规则修复。"

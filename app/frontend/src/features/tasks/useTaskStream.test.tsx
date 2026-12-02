@@ -49,7 +49,6 @@ function task(overrides: Partial<TaskSummary> = {}): TaskSummary {
     plan_version: "1.0.0",
     site_key: "example.fr",
     domain_key: null,
-    batch_id: "b-1",
     market: "FR",
     state: "RUNNING",
     outcome: null,

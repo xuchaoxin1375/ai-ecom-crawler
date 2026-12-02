@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import {
   archiveTask,
-  batchControlTasks,
+  bulkControlTasks,
   cancelTask,
   getTasks,
   pauseTask,
@@ -25,8 +25,8 @@ import {
   resumeTask,
   startTask,
   taskExportUrl,
-  type BatchTaskControlAction,
-  type BatchTaskControlResult,
+  type BulkTaskControlAction,
+  type BulkTaskControlResult,
   type TaskPage,
   type TaskSummary,
 } from "../../lib/api";
@@ -65,7 +65,7 @@ import { PageHeader } from "../../components/ui/PageHeader";
 import { RowActionsMenu, type RowActionItem } from "../../components/ui/DropdownMenu";
 import { RowControlButton } from "../../components/ui/RowControlButton";
 import { useRowSelection } from "../../components/ui/useRowSelection";
-import { ConfirmBatchActionDialog } from "../batches/ConfirmBatchActionDialog";
+import { ConfirmActionDialog } from "../../components/ui/ConfirmActionDialog";
 import {
   WorkbenchCleanupDialog,
   type WorkbenchCleanupTarget,
@@ -82,7 +82,7 @@ import {
 
 const PAGE_SIZE = 30;
 
-const BATCH_ACTION_LABELS: Record<BatchTaskControlAction, string> = {
+const BULK_ACTION_LABELS: Record<BulkTaskControlAction, string> = {
   pause: "暂停",
   resume: "继续",
   cancel: "取消",
@@ -98,7 +98,7 @@ interface CancelTarget {
   consequence: string;
 }
 
-interface BatchReport {
+interface BulkReport {
   tone: InlineNoticeTone;
   title: string;
   summary: string;
@@ -122,8 +122,8 @@ async function copyText(value: string): Promise<void> {
   if (!copied) throw new Error("浏览器拒绝了复制操作");
 }
 
-function batchReportFor(result: BatchTaskControlResult): BatchReport {
-  const label = BATCH_ACTION_LABELS[result.action];
+function bulkReportFor(result: BulkTaskControlResult): BulkReport {
+  const label = BULK_ACTION_LABELS[result.action];
   const tone: InlineNoticeTone =
     result.failed > 0 ? "danger" : result.skipped > 0 ? "warning" : "success";
   const details = result.items
@@ -169,8 +169,8 @@ export function TasksPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [batchBusy, setBatchBusy] = useState<BatchTaskControlAction | "">("");
-  const [batchReport, setBatchReport] = useState<BatchReport | null>(null);
+  const [bulkBusy, setBulkBusy] = useState<BulkTaskControlAction | "">("");
+  const [bulkReport, setBulkReport] = useState<BulkReport | null>(null);
   const [confirmCancel, setConfirmCancel] = useState<CancelTarget | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState("");
@@ -289,7 +289,7 @@ export function TasksPage() {
     });
   }
 
-  function applyBatchControlResult(result: BatchTaskControlResult) {
+  function applyBulkControlResult(result: BulkTaskControlResult) {
     const patches = new Map(
       result.items.filter((item) => item.ok).map((item) => [item.task_id, item]),
     );
@@ -314,32 +314,32 @@ export function TasksPage() {
     });
   }
 
-  async function executeBatchControl(
-    action: BatchTaskControlAction,
+  async function executeBulkControl(
+    action: BulkTaskControlAction,
     ids: string[],
-  ): Promise<BatchTaskControlResult> {
-    const result = await batchControlTasks(action, [...new Set(ids)]);
-    applyBatchControlResult(result);
+  ): Promise<BulkTaskControlResult> {
+    const result = await bulkControlTasks(action, [...new Set(ids)]);
+    applyBulkControlResult(result);
     const succeeded = result.items
       .filter((item) => item.ok)
       .map((item) => item.task_id);
     selection.remove(succeeded);
-    setBatchReport(batchReportFor(result));
+    setBulkReport(bulkReportFor(result));
     return result;
   }
 
-  async function runBatchControl(action: BatchTaskControlAction, ids: string[]) {
+  async function runBulkControl(action: BulkTaskControlAction, ids: string[]) {
     if (!ids.length) return;
-    setBatchBusy(action);
+    setBulkBusy(action);
     setError("");
     setNotice("");
-    setBatchReport(null);
+    setBulkReport(null);
     try {
-      await executeBatchControl(action, ids);
+      await executeBulkControl(action, ids);
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
     } finally {
-      setBatchBusy("");
+      setBulkBusy("");
     }
   }
 
@@ -392,7 +392,7 @@ export function TasksPage() {
         selection.remove([updated.task_id]);
         setNotice(`取消请求已受理：${updated.task_id}`);
       } else {
-        await executeBatchControl("cancel", confirmCancel.ids);
+        await executeBulkControl("cancel", confirmCancel.ids);
       }
       setConfirmCancel(null);
     } catch (exc) {
@@ -453,7 +453,7 @@ export function TasksPage() {
     });
   }
 
-  function askBatchCancel(ids: string[]) {
+  function askBulkCancel(ids: string[]) {
     if (!ids.length) return;
     const blocked = selection.selectedCount - ids.length;
     setConfirmError("");
@@ -560,7 +560,7 @@ export function TasksPage() {
         pauseIds.length === 0
           ? "所选运行中没有可暂停项；仅排队中或运行中可暂停。"
           : undefined,
-      onClick: () => void runBatchControl("pause", pauseIds),
+      onClick: () => void runBulkControl("pause", pauseIds),
     },
     {
       key: "resume",
@@ -568,7 +568,7 @@ export function TasksPage() {
       icon: <Play size={14} aria-hidden="true" />,
       disabled: resumeIds.length === 0,
       hint: resumeIds.length === 0 ? "所选运行中没有已暂停项。" : undefined,
-      onClick: () => void runBatchControl("resume", resumeIds),
+      onClick: () => void runBulkControl("resume", resumeIds),
     },
     {
       key: "cancel",
@@ -577,7 +577,7 @@ export function TasksPage() {
       danger: true,
       disabled: cancelIds.length === 0,
       hint: cancelIds.length === 0 ? "所选运行中没有可取消项。" : undefined,
-      onClick: () => askBatchCancel(cancelIds),
+      onClick: () => askBulkCancel(cancelIds),
     },
     {
       key: "cleanup",
@@ -923,8 +923,8 @@ export function TasksPage() {
           <SearchInput
             className="w-full sm:w-64 lg:w-80"
             value={queryDraft}
-            placeholder="搜索站点、运行或分组"
-            aria-label="搜索站点、运行编号或分组"
+            placeholder="搜索站点、运行或任务"
+            aria-label="搜索站点、运行编号或任务"
             onChange={(event) => setQueryDraft(event.target.value)}
             onBlur={() => commitText("q", queryDraft.trim())}
             onKeyDown={(event) => {
@@ -1015,16 +1015,16 @@ export function TasksPage() {
         </div>
       </section>
 
-      {batchReport ? (
+      {bulkReport ? (
         <InlineNotice
-          tone={batchReport.tone}
-          title={batchReport.title}
-          onDismiss={() => setBatchReport(null)}
+          tone={bulkReport.tone}
+          title={bulkReport.title}
+          onDismiss={() => setBulkReport(null)}
         >
-          <p>{batchReport.summary}</p>
-          {batchReport.details.length ? (
+          <p>{bulkReport.summary}</p>
+          {bulkReport.details.length ? (
             <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs">
-              {batchReport.details.map((detail, index) => (
+              {bulkReport.details.map((detail, index) => (
                 <li key={`${index}-${detail}`}>{detail}</li>
               ))}
             </ul>
@@ -1142,8 +1142,8 @@ export function TasksPage() {
         noun="个运行"
         actions={bulkActions}
         onClear={selection.clear}
-        busy={Boolean(batchBusy)}
-        busyAction={batchBusy || undefined}
+        busy={Boolean(bulkBusy)}
+        busyAction={bulkBusy || undefined}
       />
 
       {cleanupTarget ? (
@@ -1164,7 +1164,7 @@ export function TasksPage() {
         />
       ) : null}
 
-      <ConfirmBatchActionDialog
+      <ConfirmActionDialog
         open={Boolean(confirmCancel)}
         title={confirmCancel?.title ?? ""}
         description={confirmCancel?.description ?? ""}

@@ -1,320 +1,6 @@
 {
   "components": {
     "schemas": {
-      "BatchCreateRequest": {
-        "properties": {
-          "category": {
-            "anyOf": [
-              {
-                "maxLength": 120,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Category"
-          },
-          "collection_mode": {
-            "anyOf": [
-              {
-                "enum": [
-                  "sample",
-                  "formal"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Collection Mode"
-          },
-          "country": {
-            "anyOf": [
-              {
-                "maxLength": 80,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Country"
-          },
-          "language": {
-            "anyOf": [
-              {
-                "maxLength": 80,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Language"
-          },
-          "market": {
-            "anyOf": [
-              {
-                "maxLength": 80,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Market"
-          },
-          "name": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          },
-          "note": {
-            "anyOf": [
-              {
-                "maxLength": 2000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Note"
-          },
-          "preview": {
-            "default": false,
-            "title": "Preview",
-            "type": "boolean"
-          },
-          "sites": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 5000,
-            "title": "Sites",
-            "type": "array"
-          },
-          "sites_text": {
-            "default": "",
-            "maxLength": 500000,
-            "title": "Sites Text",
-            "type": "string"
-          },
-          "workbench_parent_id": {
-            "anyOf": [
-              {
-                "maxLength": 40,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Workbench Parent Id"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "title": "BatchCreateRequest",
-        "type": "object"
-      },
-      "BatchImportRequest": {
-        "properties": {
-          "sites": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 5000,
-            "title": "Sites",
-            "type": "array"
-          },
-          "sites_text": {
-            "default": "",
-            "maxLength": 500000,
-            "title": "Sites Text",
-            "type": "string"
-          }
-        },
-        "title": "BatchImportRequest",
-        "type": "object"
-      },
-      "BatchStartRequest": {
-        "properties": {
-          "archive_max_bytes": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Archive Max Bytes"
-          },
-          "archive_mode": {
-            "default": "off",
-            "enum": [
-              "off",
-              "sample",
-              "full"
-            ],
-            "title": "Archive Mode",
-            "type": "string"
-          },
-          "archive_reuse": {
-            "default": false,
-            "title": "Archive Reuse",
-            "type": "boolean"
-          },
-          "archive_root": {
-            "anyOf": [
-              {
-                "maxLength": 1000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Archive Root"
-          },
-          "archive_sample_limit": {
-            "default": 20,
-            "maximum": 1000.0,
-            "minimum": 1.0,
-            "title": "Archive Sample Limit",
-            "type": "integer"
-          },
-          "limits": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Limits"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "offline": {
-            "default": false,
-            "title": "Offline",
-            "type": "boolean"
-          },
-          "onboard": {
-            "default": false,
-            "title": "Onboard",
-            "type": "boolean"
-          },
-          "promote_trial": {
-            "default": false,
-            "title": "Promote Trial",
-            "type": "boolean"
-          },
-          "proxy": {
-            "anyOf": [
-              {
-                "maxLength": 500,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Proxy"
-          },
-          "rerun_finished": {
-            "default": false,
-            "title": "Rerun Finished",
-            "type": "boolean"
-          },
-          "site_keys": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 200,
-            "title": "Site Keys",
-            "type": "array"
-          }
-        },
-        "title": "BatchStartRequest",
-        "type": "object"
-      },
-      "BatchTaskControlRequest": {
-        "properties": {
-          "action": {
-            "enum": [
-              "pause",
-              "resume",
-              "cancel"
-            ],
-            "title": "Action",
-            "type": "string"
-          },
-          "task_ids": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 200,
-            "minItems": 1,
-            "title": "Task Ids",
-            "type": "array"
-          }
-        },
-        "required": [
-          "action",
-          "task_ids"
-        ],
-        "title": "BatchTaskControlRequest",
-        "type": "object"
-      },
-      "BatchUpdateRequest": {
-        "properties": {
-          "category": {
-            "anyOf": [
-              {
-                "maxLength": 120,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Category"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "note": {
-            "anyOf": [
-              {
-                "maxLength": 2000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Note"
-          }
-        },
-        "title": "BatchUpdateRequest",
-        "type": "object"
-      },
       "BuildContinueRequest": {
         "properties": {
           "message": {
@@ -587,234 +273,32 @@
         "title": "BuildRewriteRequest",
         "type": "object"
       },
-      "BuildStartRequest": {
+      "BulkTaskControlRequest": {
         "properties": {
-          "archive_max_bytes": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Archive Max Bytes"
-          },
-          "archive_mode": {
-            "default": "off",
+          "action": {
             "enum": [
-              "off",
-              "sample",
-              "full"
+              "pause",
+              "resume",
+              "cancel"
             ],
-            "title": "Archive Mode",
+            "title": "Action",
             "type": "string"
           },
-          "archive_root": {
-            "anyOf": [
-              {
-                "maxLength": 1000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Archive Root"
-          },
-          "archive_sample_limit": {
-            "default": 20,
-            "maximum": 1000.0,
-            "minimum": 1.0,
-            "title": "Archive Sample Limit",
-            "type": "integer"
-          },
-          "capture_reasoning": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Capture Reasoning"
-          },
-          "catalog_products": {
-            "anyOf": [
-              {
-                "maximum": 10000.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Catalog Products"
-          },
-          "catalog_scope": {
-            "default": "sample",
-            "enum": [
-              "sample",
-              "target",
-              "full"
-            ],
-            "title": "Catalog Scope",
-            "type": "string"
-          },
-          "feedback_id": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Feedback Id"
-          },
-          "max_input_tokens": {
-            "anyOf": [
-              {
-                "maximum": 100000000.0,
-                "minimum": 1000.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Input Tokens"
-          },
-          "max_output_tokens": {
-            "anyOf": [
-              {
-                "maximum": 10000000.0,
-                "minimum": 1000.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Output Tokens"
-          },
-          "max_products": {
-            "default": 6,
-            "maximum": 50.0,
-            "minimum": 1.0,
-            "title": "Max Products",
-            "type": "integer"
-          },
-          "max_seconds": {
-            "default": 1200,
-            "maximum": 3600.0,
-            "minimum": 60.0,
-            "title": "Max Seconds",
-            "type": "integer"
-          },
-          "max_total_seconds": {
-            "anyOf": [
-              {
-                "maximum": 7200.0,
-                "minimum": 60.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": 1200,
-            "title": "Max Total Seconds"
-          },
-          "mode": {
-            "default": "build",
-            "enum": [
-              "build",
-              "repair",
-              "rebuild"
-            ],
-            "title": "Mode",
-            "type": "string"
-          },
-          "model_ref": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model Ref"
-          },
-          "origin_task_id": {
-            "anyOf": [
-              {
-                "maxLength": 40,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Origin Task Id"
-          },
-          "proxy": {
-            "anyOf": [
-              {
-                "maxLength": 500,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Proxy"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "maxLength": 2000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          },
-          "repair_rounds": {
-            "anyOf": [
-              {
-                "maximum": 10.0,
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Repair Rounds"
-          },
-          "request_id": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Request Id"
+          "task_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Task Ids",
+            "type": "array"
           }
         },
-        "title": "BuildStartRequest",
+        "required": [
+          "action",
+          "task_ids"
+        ],
+        "title": "BulkTaskControlRequest",
         "type": "object"
       },
       "CollectionPolicyRequest": {
@@ -968,17 +452,6 @@
       },
       "FeedbackBundleResponse": {
         "properties": {
-          "batch_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Batch Id"
-          },
           "blockers": {
             "items": {
               "$ref": "#/components/schemas/FeedbackBundleBlocker"
@@ -1167,17 +640,6 @@
             ],
             "title": "Applies To",
             "type": "string"
-          },
-          "batch_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Batch Id"
           },
           "category": {
             "enum": [
@@ -2100,11 +1562,6 @@
             "title": "Activations",
             "type": "integer"
           },
-          "batch_sites": {
-            "default": 0,
-            "title": "Batch Sites",
-            "type": "integer"
-          },
           "builds": {
             "default": 0,
             "title": "Builds",
@@ -2806,78 +2263,6 @@
         "title": "RuleVersionRecord",
         "type": "object"
       },
-      "SiteRatePolicyRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "backoff_ms": {
-            "anyOf": [
-              {
-                "maximum": 60000.0,
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Backoff Ms"
-          },
-          "concurrency": {
-            "anyOf": [
-              {
-                "maximum": 8.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Concurrency"
-          },
-          "delay_ms": {
-            "anyOf": [
-              {
-                "maximum": 10000.0,
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Delay Ms"
-          },
-          "max_attempts": {
-            "anyOf": [
-              {
-                "maximum": 5.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Attempts"
-          },
-          "per_domain_rps": {
-            "anyOf": [
-              {
-                "maximum": 10.0,
-                "minimum": 0.1,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Per Domain Rps"
-          }
-        },
-        "title": "SiteRatePolicyRequest",
-        "type": "object"
-      },
       "SiteRuleActive": {
         "properties": {
           "activated_at": {
@@ -3398,43 +2783,11 @@
         "title": "ValidationError",
         "type": "object"
       },
-      "WorkbenchBatchImportRequest": {
-        "properties": {
-          "batch_id": {
-            "maxLength": 40,
-            "minLength": 1,
-            "title": "Batch Id",
-            "type": "string"
-          },
-          "parent_id": {
-            "anyOf": [
-              {
-                "maxLength": 40,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Parent Id"
-          }
-        },
-        "required": [
-          "batch_id"
-        ],
-        "title": "WorkbenchBatchImportRequest",
-        "type": "object"
-      },
       "WorkbenchCleanupRequest": {
         "properties": {
           "accept_build_loss": {
             "default": false,
             "title": "Accept Build Loss",
-            "type": "boolean"
-          },
-          "accept_delivery_impact": {
-            "default": false,
-            "title": "Accept Delivery Impact",
             "type": "boolean"
           },
           "accept_feedback_impact": {
@@ -3505,11 +2858,6 @@
               }
             ],
             "title": "Confirm Phrase"
-          },
-          "detach_batch": {
-            "default": false,
-            "title": "Detach Batch",
-            "type": "boolean"
           },
           "disposition": {
             "anyOf": [
@@ -4436,809 +3784,10 @@
         "summary": "Logout"
       }
     },
-    "/api/batches": {
-      "get": {
-        "operationId": "list_batches_api_batches_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
-            }
-          },
-          {
-            "in": "query",
-            "name": "country",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Country"
-            }
-          },
-          {
-            "in": "query",
-            "name": "category",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Category"
-            }
-          },
-          {
-            "in": "query",
-            "name": "archived_only",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Archived Only",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "include_archived",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Include Archived",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "maximum": 200,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "offset",
-            "required": false,
-            "schema": {
-              "default": 0,
-              "minimum": 0,
-              "title": "Offset",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Batches Api Batches Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Batches"
-      },
-      "post": {
-        "operationId": "create_batch_api_batches_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BatchCreateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Create Batch"
-      }
-    },
-    "/api/batches/{batch_id}": {
-      "get": {
-        "operationId": "get_batch_api_batches__batch_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "batch_id",
-            "required": true,
-            "schema": {
-              "title": "Batch Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Batch Api Batches  Batch Id  Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Batch"
-      },
-      "patch": {
-        "operationId": "update_batch_api_batches__batch_id__patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "batch_id",
-            "required": true,
-            "schema": {
-              "title": "Batch Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BatchUpdateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Update Batch Api Batches  Batch Id  Patch",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Update Batch"
-      }
-    },
-    "/api/batches/{batch_id}/archive": {
-      "post": {
-        "operationId": "archive_batch_api_batches__batch_id__archive_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "batch_id",
-            "required": true,
-            "schema": {
-              "title": "Batch Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Archive Batch Api Batches  Batch Id  Archive Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Archive Batch"
-      }
-    },
-    "/api/batches/{batch_id}/cancel": {
-      "post": {
-        "operationId": "cancel_batch_api_batches__batch_id__cancel_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "batch_id",
-            "required": true,
-            "schema": {
-              "title": "Batch Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Cancel Batch Api Batches  Batch Id  Cancel Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Cancel Batch"
-      }
-    },
-    "/api/batches/{batch_id}/export": {
-      "get": {
-        "operationId": "export_batch_api_batches__batch_id__export_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "batch_id",
-            "required": true,
-            "schema": {
-              "title": "Batch Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "partial",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Partial",
-              "type": "boolean"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Export Batch"
-      }
-    },
-    "/api/batches/{batch_id}/import": {
-      "post": {
-        "operationId": "import_batch_api_batches__batch_id__import_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "batch_id",
-            "required": true,
-            "schema": {
-              "title": "Batch Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BatchImportRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Import Batch Api Batches  Batch Id  Import Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Import Batch"
-      }
-    },
-    "/api/batches/{batch_id}/pause": {
-      "post": {
-        "operationId": "pause_batch_api_batches__batch_id__pause_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "batch_id",
-            "required": true,
-            "schema": {
-              "title": "Batch Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Pause Batch Api Batches  Batch Id  Pause Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Pause Batch"
-      }
-    },
-    "/api/batches/{batch_id}/restore": {
-      "post": {
-        "operationId": "restore_batch_api_batches__batch_id__restore_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "batch_id",
-            "required": true,
-            "schema": {
-              "title": "Batch Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Restore Batch Api Batches  Batch Id  Restore Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Restore Batch"
-      }
-    },
-    "/api/batches/{batch_id}/resume": {
-      "post": {
-        "operationId": "resume_batch_api_batches__batch_id__resume_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "batch_id",
-            "required": true,
-            "schema": {
-              "title": "Batch Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Resume Batch Api Batches  Batch Id  Resume Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Resume Batch"
-      }
-    },
-    "/api/batches/{batch_id}/sites/{site_key}/build": {
-      "post": {
-        "operationId": "start_site_build_api_batches__batch_id__sites__site_key__build_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "batch_id",
-            "required": true,
-            "schema": {
-              "title": "Batch Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "site_key",
-            "required": true,
-            "schema": {
-              "title": "Site Key",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/BuildStartRequest"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Payload"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Start Site Build Api Batches  Batch Id  Sites  Site Key  Build Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Start Site Build"
-      }
-    },
-    "/api/batches/{batch_id}/sites/{site_key}/rate-policy": {
-      "get": {
-        "operationId": "get_site_rate_policy_api_batches__batch_id__sites__site_key__rate_policy_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "batch_id",
-            "required": true,
-            "schema": {
-              "title": "Batch Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "site_key",
-            "required": true,
-            "schema": {
-              "title": "Site Key",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Site Rate Policy Api Batches  Batch Id  Sites  Site Key  Rate Policy Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Site Rate Policy"
-      },
-      "put": {
-        "operationId": "put_site_rate_policy_api_batches__batch_id__sites__site_key__rate_policy_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "batch_id",
-            "required": true,
-            "schema": {
-              "title": "Batch Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "site_key",
-            "required": true,
-            "schema": {
-              "title": "Site Key",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SiteRatePolicyRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Put Site Rate Policy Api Batches  Batch Id  Sites  Site Key  Rate Policy Put",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Put Site Rate Policy"
-      }
-    },
-    "/api/batches/{batch_id}/start": {
-      "post": {
-        "operationId": "start_batch_api_batches__batch_id__start_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "batch_id",
-            "required": true,
-            "schema": {
-              "title": "Batch Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/BatchStartRequest"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Payload"
-              }
-            }
-          }
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Start Batch Api Batches  Batch Id  Start Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Start Batch"
-      }
-    },
     "/api/builds": {
       "get": {
         "operationId": "list_builds_api_builds_get",
         "parameters": [
-          {
-            "in": "query",
-            "name": "batch_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Batch Id"
-            }
-          },
           {
             "in": "query",
             "name": "site_key",
@@ -6301,23 +4850,6 @@
                 }
               ],
               "title": "Task Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "batch_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 200,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Batch Id"
             }
           },
           {
@@ -7937,23 +6469,6 @@
           },
           {
             "in": "query",
-            "name": "batch_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "maxLength": 200,
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Batch Id"
-            }
-          },
-          {
-            "in": "query",
             "name": "site_key",
             "required": false,
             "schema": {
@@ -8109,9 +6624,9 @@
         "summary": "Create Task"
       }
     },
-    "/api/tasks/batch/cleanup": {
+    "/api/tasks/bulk/cleanup": {
       "post": {
-        "operationId": "batch_task_cleanup_api_tasks_batch_cleanup_post",
+        "operationId": "bulk_task_cleanup_api_tasks_bulk_cleanup_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -8128,7 +6643,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Batch Task Cleanup Api Tasks Batch Cleanup Post",
+                  "title": "Response Bulk Task Cleanup Api Tasks Bulk Cleanup Post",
                   "type": "object"
                 }
               }
@@ -8146,12 +6661,12 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Batch Task Cleanup"
+        "summary": "Bulk Task Cleanup"
       }
     },
-    "/api/tasks/batch/cleanup-preview": {
+    "/api/tasks/bulk/cleanup-preview": {
       "post": {
-        "operationId": "batch_task_cleanup_preview_api_tasks_batch_cleanup_preview_post",
+        "operationId": "bulk_task_cleanup_preview_api_tasks_bulk_cleanup_preview_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -8168,7 +6683,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Batch Task Cleanup Preview Api Tasks Batch Cleanup Preview Post",
+                  "title": "Response Bulk Task Cleanup Preview Api Tasks Bulk Cleanup Preview Post",
                   "type": "object"
                 }
               }
@@ -8186,17 +6701,17 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Batch Task Cleanup Preview"
+        "summary": "Bulk Task Cleanup Preview"
       }
     },
-    "/api/tasks/batch/control": {
+    "/api/tasks/bulk/control": {
       "post": {
-        "operationId": "batch_task_control_api_tasks_batch_control_post",
+        "operationId": "bulk_task_control_api_tasks_bulk_control_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BatchTaskControlRequest"
+                "$ref": "#/components/schemas/BulkTaskControlRequest"
               }
             }
           },
@@ -8208,7 +6723,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Batch Task Control Api Tasks Batch Control Post",
+                  "title": "Response Bulk Task Control Api Tasks Bulk Control Post",
                   "type": "object"
                 }
               }
@@ -8226,7 +6741,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Batch Task Control"
+        "summary": "Bulk Task Control"
       }
     },
     "/api/tasks/{task_id}": {
@@ -9695,9 +8210,9 @@
         "summary": "Restore Trash"
       }
     },
-    "/api/workbench/batch/cleanup": {
+    "/api/workbench/bulk/cleanup": {
       "post": {
-        "operationId": "batch_workbench_cleanup_api_workbench_batch_cleanup_post",
+        "operationId": "bulk_workbench_cleanup_api_workbench_bulk_cleanup_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -9714,7 +8229,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Batch Workbench Cleanup Api Workbench Batch Cleanup Post",
+                  "title": "Response Bulk Workbench Cleanup Api Workbench Bulk Cleanup Post",
                   "type": "object"
                 }
               }
@@ -9732,12 +8247,12 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Batch Workbench Cleanup"
+        "summary": "Bulk Workbench Cleanup"
       }
     },
-    "/api/workbench/batch/cleanup-preview": {
+    "/api/workbench/bulk/cleanup-preview": {
       "post": {
-        "operationId": "batch_workbench_cleanup_preview_api_workbench_batch_cleanup_preview_post",
+        "operationId": "bulk_workbench_cleanup_preview_api_workbench_bulk_cleanup_preview_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -9754,7 +8269,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Batch Workbench Cleanup Preview Api Workbench Batch Cleanup Preview Post",
+                  "title": "Response Bulk Workbench Cleanup Preview Api Workbench Bulk Cleanup Preview Post",
                   "type": "object"
                 }
               }
@@ -9772,7 +8287,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Batch Workbench Cleanup Preview"
+        "summary": "Bulk Workbench Cleanup Preview"
       }
     },
     "/api/workbench/defaults/attach-unassigned": {
@@ -9874,46 +8389,6 @@
           }
         },
         "summary": "Dissolve Workbench Group"
-      }
-    },
-    "/api/workbench/import-batch": {
-      "post": {
-        "operationId": "import_workbench_batch_api_workbench_import_batch_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WorkbenchBatchImportRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Import Workbench Batch Api Workbench Import Batch Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Import Workbench Batch"
       }
     },
     "/api/workbench/nodes/{node_id}": {
@@ -10214,67 +8689,6 @@
         "summary": "Move Workbench Node"
       }
     },
-    "/api/workbench/pending-targets": {
-      "get": {
-        "operationId": "workbench_pending_targets_api_workbench_pending_targets_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Workbench Pending Targets Api Workbench Pending Targets Get",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Workbench Pending Targets"
-      }
-    },
-    "/api/workbench/pending-targets/{batch_id}/dismiss": {
-      "post": {
-        "operationId": "dismiss_workbench_pending_target_api_workbench_pending_targets__batch_id__dismiss_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "batch_id",
-            "required": true,
-            "schema": {
-              "title": "Batch Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Dismiss Workbench Pending Target Api Workbench Pending Targets  Batch Id  Dismiss Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Dismiss Workbench Pending Target"
-      }
-    },
     "/api/workbench/recent": {
       "get": {
         "operationId": "list_workbench_recent_api_workbench_recent_get",
@@ -10358,7 +8772,7 @@
     },
     "/api/workbench/recent/dismiss": {
       "post": {
-        "operationId": "dismiss_workbench_recent_batch_api_workbench_recent_dismiss_post",
+        "operationId": "dismiss_workbench_recent_bulk_api_workbench_recent_dismiss_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -10375,7 +8789,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Dismiss Workbench Recent Batch Api Workbench Recent Dismiss Post",
+                  "title": "Response Dismiss Workbench Recent Bulk Api Workbench Recent Dismiss Post",
                   "type": "object"
                 }
               }
@@ -10393,7 +8807,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Dismiss Workbench Recent Batch"
+        "summary": "Dismiss Workbench Recent Bulk"
       }
     },
     "/api/workbench/recent/{task_id}/dismiss": {

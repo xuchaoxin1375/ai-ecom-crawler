@@ -23,7 +23,7 @@ GROUPS = {
     ),
     "api": (
         "test_web",
-        "test_batches",
+        "test_target",
         "test_feedback",
         "test_image_proxy",
         "test_migrate_rules",
@@ -73,7 +73,6 @@ _MODULE_SECONDS = {
     "tests.test_builds": 163,
     "tests.test_workbench": 35,
     "tests.test_web": 31,
-    "tests.test_batches": 29,
     "tests.test_browser_actions": 25,
     "tests.test_hybrid": 10,
     "tests.test_control_flow": 10,
@@ -393,7 +392,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "group", nargs="?", default="quick", choices=(*GROUPS, "parallel", "all"),
-        help="quick (default): data contracts and batch API; api, build, runtime, or browser: "
+        help="quick (default): data contracts and task API; api, build, runtime, or browser: "
         "one area; parallel: build + runtime in two workers, without Chromium; "
         "all: discover the full backend suite (2–4 workers by CPU; --jobs overrides)",
     )

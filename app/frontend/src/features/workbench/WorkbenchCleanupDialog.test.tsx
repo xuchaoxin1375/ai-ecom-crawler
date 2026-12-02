@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
-  WorkbenchBatchCleanupPreview,
+  WorkbenchBulkCleanupPreview,
   WorkbenchCleanupComponent,
   WorkbenchCleanupLevelOption,
   WorkbenchDefinitionCleanupPreview,
@@ -64,7 +64,6 @@ function componentsFor(
     runPurge?: string[];
     taskPurge?: string[];
     feedback?: number;
-    links?: boolean;
   } = {},
 ): WorkbenchCleanupComponent[] {
   const taskBlocked = options.taskBlocked ?? false;
@@ -156,13 +155,6 @@ function componentsFor(
       requires: ["accept_unrecoverable"],
     }),
     component({
-      id: "batch_links",
-      label: "分组关联",
-      parent: "links",
-      available: Boolean(options.links) && !taskBlocked,
-      requires: ["accept_delivery_impact"],
-    }),
-    component({
       id: "run_record",
       label: "运行记录",
       parent: "records",
@@ -225,7 +217,6 @@ function nodePreview(
         results_cleared_at: null,
         feedback_count: 0,
         can_continue: false,
-        current_delivery: false,
         bytes: 512,
         files: 1,
       },
@@ -234,7 +225,6 @@ function nodePreview(
     active_count: 0,
     feedback_ids: [],
     feedback_count: 0,
-    batch_links: [],
     can_remove_task: true,
     can_delete: true,
     can_purge_runs: true,
@@ -325,7 +315,6 @@ function runPreview(
     results_cleared_at: null,
     feedback_ids: [],
     feedback_count: 0,
-    batch_links: [],
     can_purge: true,
     blockers: [],
     bytes: 1024,
@@ -333,17 +322,14 @@ function runPreview(
     target_type: "run",
     components: componentsFor({
       feedback: overrides.feedback_count ?? 0,
-      links: Boolean(overrides.batch_links?.length),
       runPurge: [
         ...((overrides.feedback_count ?? 0) > 0 ? ["purge_feedback"] : []),
-        ...(overrides.batch_links?.length ? ["detach_batch"] : []),
         "accept_unrecoverable",
       ],
     }),
     bytes_by_category: { process: 512, results: 512, summary: 0, other: 0 },
     files_by_category: { process: 1, results: 1, summary: 0, other: 0 },
     can_continue: false,
-    current_delivery: false,
     levels: [
       level({ level: "details" }),
       level({ level: "results", requires: ["accept_unrecoverable"] }),
@@ -421,24 +407,11 @@ it("warns before purging a run and includes impact flags", async () => {
         runPreview({
           feedback_ids: ["fb-1"],
           feedback_count: 1,
-          batch_links: [
-            {
-              batch_id: "b-1",
-              site_key: "fixture.example",
-              task_id: "web-1",
-              field: "delivery_task_id",
-            },
-          ],
-          current_delivery: true,
           levels: [
             level({ level: "details" }),
             level({
               level: "results",
-              requires: [
-                "accept_delivery_impact",
-                "accept_feedback_impact",
-                "accept_unrecoverable",
-              ],
+              requires: ["accept_feedback_impact", "accept_unrecoverable"],
             }),
             level({
               level: "delete_run",
@@ -448,13 +421,9 @@ it("warns before purging a run and includes impact flags", async () => {
               process_files: 1,
               trash_bytes: 512,
               trash_files: 1,
-              requires: ["purge_feedback", "detach_batch", "accept_unrecoverable"],
-              requires_trash: ["detach_batch", "accept_trash"],
-              requires_purge: [
-                "purge_feedback",
-                "detach_batch",
-                "accept_unrecoverable",
-              ],
+              requires: ["purge_feedback", "accept_unrecoverable"],
+              requires_trash: ["accept_trash"],
+              requires_purge: ["purge_feedback", "accept_unrecoverable"],
             }),
           ],
         }),
@@ -489,7 +458,6 @@ it("warns before purging a run and includes impact flags", async () => {
   fireEvent.click(screen.getByRole("radio", { name: "彻底删除" }));
   expect(screen.getByText("彻底删除后不能恢复。")).toBeVisible();
   expect(screen.getByText(/同时删除 1 条验收反馈/)).toBeVisible();
-  expect(screen.getByText(/会解除分组关联/)).toBeVisible();
   expect(
     screen.getByRole("checkbox", { name: "我已了解彻底删除不可恢复" }),
   ).not.toBeChecked();
@@ -509,7 +477,6 @@ it("warns before purging a run and includes impact flags", async () => {
     level: "delete_run",
     disposition: "purge",
     purge_feedback: true,
-    detach_batch: true,
     accept_unrecoverable: true,
   });
   expect(onCompleted.mock.calls[0][1]).toMatchObject({
@@ -712,9 +679,9 @@ it("moves a run to trash by default", async () => {
   });
 });
 
-function batchPreview(
-  overrides: Partial<WorkbenchBatchCleanupPreview> = {},
-): WorkbenchBatchCleanupPreview {
+function bulkPreview(
+  overrides: Partial<WorkbenchBulkCleanupPreview> = {},
+): WorkbenchBulkCleanupPreview {
   const base = nodePreview();
   return {
     ...base,
@@ -753,14 +720,14 @@ function batchPreview(
   };
 }
 
-it("moves selected runs to trash in one batch", async () => {
+it("moves selected runs to trash in one bulk action", async () => {
   const onCompleted = vi.fn();
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];
-    if (path === "/api/tasks/batch/cleanup-preview") {
-      return Response.json(batchPreview());
+    if (path === "/api/tasks/bulk/cleanup-preview") {
+      return Response.json(bulkPreview());
     }
-    if (path === "/api/tasks/batch/cleanup" && init?.method === "POST") {
+    if (path === "/api/tasks/bulk/cleanup" && init?.method === "POST") {
       return Response.json({
         deleted: true,
         disposition: "trash",
@@ -798,7 +765,7 @@ it("moves selected runs to trash in one batch", async () => {
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
     ([url, init]) =>
-      String(url) === "/api/tasks/batch/cleanup" && init?.method === "POST",
+      String(url) === "/api/tasks/bulk/cleanup" && init?.method === "POST",
   );
   expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
     task_ids: ["web-1", "web-2"],
@@ -817,9 +784,9 @@ it("permanently deletes selected tasks after one click", async () => {
   const onCompleted = vi.fn();
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];
-    if (path === "/api/workbench/batch/cleanup-preview") {
+    if (path === "/api/workbench/bulk/cleanup-preview") {
       return Response.json(
-        batchPreview({
+        bulkPreview({
           name: "2 个任务",
           target_type: "tasks",
           node_ids: ["n-1", "n-2"],
@@ -872,7 +839,7 @@ it("permanently deletes selected tasks after one click", async () => {
         }),
       );
     }
-    if (path === "/api/workbench/batch/cleanup" && init?.method === "POST") {
+    if (path === "/api/workbench/bulk/cleanup" && init?.method === "POST") {
       return Response.json({
         deleted: true,
         disposition: "purge",
@@ -917,7 +884,7 @@ it("permanently deletes selected tasks after one click", async () => {
   await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
   const post = fetchMock.mock.calls.find(
     ([url, init]) =>
-      String(url) === "/api/workbench/batch/cleanup" && init?.method === "POST",
+      String(url) === "/api/workbench/bulk/cleanup" && init?.method === "POST",
   );
   expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
     node_ids: ["n-1", "n-2"],
@@ -927,13 +894,13 @@ it("permanently deletes selected tasks after one click", async () => {
   });
 });
 
-it("excludes blocked batch targets", async () => {
+it("excludes blocked bulk targets", async () => {
   const onExcludeBlocked = vi.fn();
   const fetchMock = vi.fn(async (url: string) => {
     const path = url.split("?")[0];
-    if (path === "/api/workbench/batch/cleanup-preview") {
+    if (path === "/api/workbench/bulk/cleanup-preview") {
       return Response.json(
-        batchPreview({
+        bulkPreview({
           name: "2 个任务",
           target_type: "tasks",
           node_ids: ["n-1", "n-2"],

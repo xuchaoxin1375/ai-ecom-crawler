@@ -1,9 +1,8 @@
-"""Site import parsing shared by the batch API and tests.
+"""Site and target parsing shared by the workbench API and tests.
 
 The parser keeps the original input for audit, while ``site_key`` is the
 normalized domain used for deduplication and rule matching.  Invalid and
-duplicate rows are returned as explicit items instead of being dropped, so the
-import preview can explain every skipped line.
+duplicate rows are returned as explicit items instead of being dropped.
 """
 
 from __future__ import annotations
@@ -21,7 +20,7 @@ from .rule import RulePackage
 
 _HEADER_CELLS = {"url", "site", "domain", "website", "网址", "站点", "域名"}
 _LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
-BATCH_COLLECTION_LIMITS = {
+TARGET_COLLECTION_LIMITS = {
     "sample": dict(SAMPLE_COLLECTION_LIMITS),
     # Formal collection defaults to the rule's declared catalog and natural
     # end: no service-level product, URL or duration cap.  Operators can still
@@ -128,9 +127,9 @@ def target_key(domain: str, entry: str | None, market: str | None) -> str:
 def site_identity(
     domain: str, value: str, market: str | None
 ) -> tuple[str, str | None, str]:
-    """Return the cross-batch identity used by workbench pending targets.
+    """Return the cross-task identity used by workbench targets.
 
-    ``site_key`` is not stable across scoped and unscoped batches, so pending
+    ``site_key`` is not stable across scoped and unscoped tasks, so pending
     target comparisons use domain, target entry and market instead.
     """
     parsed = normalize_site(value)

@@ -13,8 +13,6 @@ from unittest import mock
 from ecom_crawler.cli import _resolve_serve_access, _serve_urls, main
 from ecom_crawler.model import ContractError
 from ecom_crawler.runtime.models import (
-    Batch,
-    BatchSite,
     BuildRecord,
     RuleVersion,
     WorkbenchNode,
@@ -367,25 +365,6 @@ class ResetAccessKeyTests(unittest.TestCase):
             (rules_dir / "old.yaml").write_text("rule_id: old\n", encoding="utf-8")
             store = TaskStore(db_path)
             store.set_setting("keep-me", "yes")
-            store.create_batch(
-                Batch(batch_id="b-keep", name="keep", country="GB", market="GB")
-            )
-            store.add_batch_sites(
-                [
-                    BatchSite(
-                        batch_id="b-keep",
-                        site_key="keep.example",
-                        domain="keep.example",
-                        input_value="https://keep.example/",
-                        readiness="ready",
-                        rule_id="old-rule",
-                        rule_version="2026.11.21-1",
-                        rule_path="old.yaml",
-                        task_id="task-old",
-                        build_id="build-old",
-                    )
-                ]
-            )
             store.create_rule_version(
                 RuleVersion(
                     rule_id="task-n-1",
@@ -397,7 +376,6 @@ class ResetAccessKeyTests(unittest.TestCase):
             store.create_build(
                 BuildRecord(
                     build_id="build-old",
-                    batch_id="b-keep",
                     site_key="keep.example",
                     origin_task_id="n-1",
                 )
@@ -448,14 +426,6 @@ class ResetAccessKeyTests(unittest.TestCase):
             self.assertEqual(store.list_rule_versions("task-n-1")[0], [])
             self.assertIsNone(store.get_build("build-old"))
             self.assertEqual(store.get_setting("keep-me"), "yes")
-            self.assertIsNotNone(store.get_batch("b-keep"))
-            site = store.get_batch_site("b-keep", "keep.example")
-            self.assertIsNotNone(site)
-            assert site is not None
-            self.assertIsNone(site.rule_id)
-            self.assertIsNone(site.task_id)
-            self.assertIsNone(site.build_id)
-            self.assertEqual(site.readiness, "needs_onboarding")
             self.assertEqual(list(rules_dir.iterdir()), [])
             self.assertTrue(any((root / "backups").iterdir()))
 

@@ -18,10 +18,10 @@ from .bridge import convert_task_to_run_dir
 from .executor.preflight import format_preflight_errors, preflight_rule
 from .model import ContractError, ExportResult
 from .pipeline import export_run
-from .runtime.batch import target_entry_mode
 from .runtime.models import Task
 from .runtime.rule import RuleError, load_rule
 from .runtime.store import TaskStore
+from .runtime.target import target_entry_mode
 from .runtime.worker import Worker
 
 

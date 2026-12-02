@@ -133,7 +133,7 @@ function runDeliveryLabel(
   source: WorkbenchTaskDetail["actions"]["export_source"],
 ): string | null {
   if (!run.is_delivery) return null;
-  return source === "batch_delivery" ? "当前交付" : "默认导出";
+  return source === "latest_production" ? "默认导出" : null;
 }
 
 function RunRow({
@@ -557,7 +557,6 @@ export function WorkbenchTaskDetailPage() {
       ]);
       const parts = [`任务「${savedName}」已保存`];
       if (response.url_changed) parts.push("后续接入使用新 URL");
-      if (response.batch_detached) parts.push("已脱离原分组");
       showToast("success", `${parts.join("；")}。`);
     } catch (error) {
       setEditError(errorText(error));
@@ -798,7 +797,7 @@ export function WorkbenchTaskDetailPage() {
 
       {activeView === "agent" ? (
         <BuildActivityTab
-          siteKey={definition?.site_key ?? detail.site?.site_key ?? ""}
+          siteKey={definition?.site_key ?? ""}
           canStart={detail.actions.can_start}
           busy={busy}
           readOnly={readOnly}
@@ -824,9 +823,6 @@ export function WorkbenchTaskDetailPage() {
                   .join(" · ") || "—"}
               </Fact>
               <Fact label="品类">{definition?.category || "—"}</Fact>
-              <Fact label="分组来源">
-                {detail.batch ? detail.batch.name : "独立任务"}
-              </Fact>
               <Fact label="规则版本">
                 {definition?.rule_version
                   ? `${definition.rule_id}@${definition.rule_version}`

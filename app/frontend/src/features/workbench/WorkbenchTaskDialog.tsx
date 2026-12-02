@@ -362,7 +362,7 @@ export function WorkbenchTaskDialog({
                 <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
                   {editing
                     ? "属性只对之后创建的运行生效；当前运行的预算请在下方「运行配置」页签调整。"
-                    : "任务可以独立存在，不强制分组；目录只决定位置。"}
+                    : "任务可以独立存在，不强制目录；目录只决定位置。"}
                 </Dialog.Description>
               </div>
             </div>
@@ -428,7 +428,7 @@ export function WorkbenchTaskDialog({
                     {editing ? (
                       <p className="mt-1 text-[11px] leading-5 text-ink-3">
                         {urlLockedReason ||
-                          "规则生成前可修改 URL；修改后会按新入口重新接入并脱离原分组，旧构建保留为历史。"}
+                          "规则生成前可修改 URL；修改后会按新入口重新接入并脱离原目录，旧构建保留为历史。"}
                       </p>
                     ) : null}
                   </div>
@@ -786,7 +786,7 @@ export function WorkbenchTaskDialog({
                       value={note}
                       rows={3}
                       maxLength={2000}
-                      placeholder="只影响后续运行；不改变分组或导出归属。"
+                      placeholder="只影响后续运行；不改变目录或导出归属。"
                       onChange={(event) => setNote(event.target.value)}
                     />
                   </div>

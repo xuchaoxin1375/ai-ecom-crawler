@@ -82,7 +82,6 @@ class Task:
     rule_sha256: str | None = None
     rule_package_sha256: str | None = None
     archived_at: str | None = None
-    batch_id: str | None = None
     details_cleared_at: str | None = None
     results_cleared_at: str | None = None
     cleared_components: dict[str, str] = field(default_factory=dict)
@@ -114,28 +113,6 @@ class Lease:
 
 
 @dataclass
-class Batch:
-    """A user-facing project that groups imported sites.
-
-    ``status`` is deliberately not stored: it is derived from member sites and
-    tasks by the service layer.  The batch itself is only an organizing object.
-    """
-
-    batch_id: str
-    name: str
-    country: str | None = None
-    market: str | None = None
-    language: str | None = None
-    category: str | None = None
-    note: str | None = None
-    created_at: str = field(default_factory=utc_now)
-    updated_at: str = field(default_factory=utc_now)
-    archived_at: str | None = None
-    collection_mode: str | None = None
-    hidden: bool = False
-
-
-@dataclass
 class WorkbenchNode:
     """A directory or task-definition node in the task workbench tree."""
 
@@ -153,8 +130,8 @@ class WorkbenchTaskDef:
     """Long-lived task definition owned by a workbench tree node.
 
     The definition is distinct from a Task run: starting it creates a normal
-    Task and records the mapping in workbench_task_runs.  batch_id is only a
-    provenance hint and may be empty for standalone tasks.
+    Task and records the mapping in workbench_task_runs.  It owns the rule and
+    all build inputs.
     """
 
     node_id: str
@@ -166,7 +143,6 @@ class WorkbenchTaskDef:
     rule_path: str
     task_type: str = "product"
     collection_mode: str = "sample"
-    batch_id: str | None = None
     country: str | None = None
     language: str | None = None
     market: str | None = None
@@ -188,24 +164,61 @@ class WorkbenchRun:
 
 
 @dataclass
-class WorkbenchBatchImport:
-    """Workbench intent and recovery state for adding one batch to the tree."""
+class BuildTarget:
+    """Internal site context for one build.
 
-    batch_id: str
-    parent_id: str | None = None
-    requested_at: str = field(default_factory=utc_now)
-    attempted_at: str | None = None
-    last_error: str | None = None
-    dismissed_at: str | None = None
+    A target is owned by a workbench task node and is never persisted as a
+    separate table.
+    """
 
+    name: str
+    input_url: str
+    site_key: str
+    domain: str
+    country: str | None = None
+    language: str | None = None
+    market: str | None = None
+    category: str | None = None
+    proxy: str | None = None
+    note: str | None = None
+    workbench_node_id: str | None = None
+    collection_mode: str | None = None
+    rule_id: str | None = None
+    rule_version: str | None = None
+    rule_path: str | None = None
+    readiness: str = "ready"
+    task_id: str | None = None
+    build_id: str | None = None
+    updated_at: str = field(default_factory=utc_now)
 
-BATCH_READINESS = {
-    "ready",
-    "needs_onboarding",
-    "building",
-    "invalid",
-    "duplicate",
-}
+    @property
+    def input_value(self) -> str:
+        return self.input_url
+
+    @classmethod
+    def from_workbench_definition(
+        cls, definition: WorkbenchTaskDef, *, name: str | None = None
+    ) -> BuildTarget:
+        return cls(
+            name=name or definition.domain or definition.site_key,
+            input_url=definition.input_url,
+            site_key=definition.site_key,
+            domain=definition.domain,
+            country=definition.country,
+            language=definition.language,
+            market=definition.market,
+            category=definition.category,
+            proxy=definition.proxy,
+            note=definition.note,
+            workbench_node_id=definition.node_id,
+            collection_mode=definition.collection_mode,
+            rule_id=definition.rule_id,
+            rule_version=definition.rule_version,
+            rule_path=definition.rule_path,
+            readiness="ready" if definition.rule_version else "needs_onboarding",
+            updated_at=definition.updated_at,
+        )
+
 
 BUILD_STATES = {
     "QUEUED",
@@ -249,31 +262,8 @@ RULE_ACTIONS = {"activate", "rollback", "retire", "restore"}
 
 
 @dataclass
-class BatchSite:
-    batch_id: str
-    site_key: str
-    domain: str
-    input_value: str
-    readiness: str
-    rule_id: str | None = None
-    rule_version: str | None = None
-    rule_path: str | None = None
-    task_id: str | None = None
-    build_id: str | None = None
-    proxy: str | None = None
-    note: str | None = None
-    created_at: str = field(default_factory=utc_now)
-    updated_at: str = field(default_factory=utc_now)
-    delivery_task_id: str | None = None
-
-    def __post_init__(self) -> None:
-        if self.readiness not in BATCH_READINESS:
-            raise ValueError(f"unsupported batch readiness: {self.readiness!r}")
-
-
-@dataclass
 class BuildRecord:
-    """A build-session record linked to one batch site.
+    """A build-session record owned by a task or workbench node.
 
     Harness session state still lives in ``BuildService`` while the process is
     running; this ledger row is the durable view used by the API and restart
@@ -282,7 +272,6 @@ class BuildRecord:
     """
 
     build_id: str
-    batch_id: str
     site_key: str
     origin_task_id: str | None = None
     state: str = "CREATED"
@@ -332,7 +321,6 @@ class QualityFeedback:
     category: str
     expectation: str
     status: str = "OPEN"
-    batch_id: str | None = None
     site_key: str | None = None
     rule_id: str | None = None
     rule_version: str | None = None

@@ -412,7 +412,7 @@ def build_parser() -> argparse.ArgumentParser:
         "reset-content",
         help=(
             "delete tasks, runs, builds, feedback and rules while keeping "
-            "settings, batches and groups (stop serve first)"
+            "settings (stop serve first)"
         ),
     )
     reset_content.add_argument(
@@ -813,7 +813,7 @@ def _reset_content(args: argparse.Namespace) -> int:
     for table, count in counts.items():
         print(f"  {table}: {count}")
     print(f"  total rows: {sum(counts.values())}")
-    print("will keep: app_settings, batches, batch_sites (pointers reset)")
+    print("will keep: app_settings")
     if not args.yes:
         print("dry-run only; pass --yes to execute")
         return 0
@@ -840,11 +840,7 @@ def _reset_content(args: argparse.Namespace) -> int:
         else:
             print(f"rules directory not found; skipped: {rules_dir}")
     result = store.reset_content()
-    print(
-        "reset complete: "
-        f"{result['deleted_total']} rows deleted, "
-        f"{result['batch_sites_reset']} batch sites reset"
-    )
+    print(f"reset complete: {result['deleted_total']} rows deleted")
     return 0
 
 

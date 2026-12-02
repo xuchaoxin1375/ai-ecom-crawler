@@ -27,7 +27,6 @@ if TYPE_CHECKING:
 APP = Path(__file__).resolve().parents[1]
 DIST = APP / "frontend" / "dist" / "index.html"
 SITE = "workbench-fixture.test"
-PENDING_SITE = "pending-workbench-fixture.test"
 TIMEOUT = 90
 
 
@@ -37,7 +36,13 @@ def check(condition: bool, message: str) -> None:
 
 
 def seed_rule(root: Path, origin: str) -> Path:
-    from ecom_crawler.runtime.models import RuleVersion, SiteRule, utc_now
+    from ecom_crawler.runtime.models import (
+        RuleVersion,
+        SiteRule,
+        WorkbenchNode,
+        WorkbenchTaskDef,
+        utc_now,
+    )
     from ecom_crawler.runtime.rule import load_rule
     from ecom_crawler.runtime.store import TaskStore
     from tests.test_execution import RULE_TEMPLATE
@@ -73,6 +78,32 @@ def seed_rule(root: Path, origin: str) -> Path:
             path=rule_path.name,
             updated_at=now,
         )
+    )
+    store.create_workbench_task(
+        WorkbenchNode(
+            node_id="n-smoke",
+            node_type="task",
+            name=SITE,
+            created_at=now,
+            updated_at=now,
+        ),
+        WorkbenchTaskDef(
+            node_id="n-smoke",
+            input_url=f"https://{SITE}/",
+            domain=SITE,
+            site_key=SITE,
+            rule_id=rule.rule_id,
+            rule_version=rule.rule_version,
+            rule_path=rule_path.name,
+            task_type="product",
+            collection_mode="sample",
+            country="GB",
+            language="en-GB",
+            market="GB",
+            limits={"max_urls": 10, "max_products": 3, "max_seconds": 60},
+            created_at=now,
+            updated_at=now,
+        ),
     )
     return rules
 
@@ -123,58 +154,38 @@ def exercise(page: Page, origin: str, fixture: str, root: Path) -> None:
     nav = page.get_by_role("navigation", name="主导航")
     for label in ("任务工作台", "全部任务", "构建记录", "模型配置", "系统设置"):
         expect(nav.get_by_role("link", name=label, exact=True)).to_be_visible()
-    for path in ("/#/batches", "/#/batches/legacy"):
-        page.goto(f"{origin}{path}")
-        expect(page).to_have_url(re.compile(r"/#/workbench(?:\?|$)"))
-        expect(page.get_by_role("heading", name="任务目录", exact=True)).to_be_visible()
 
     page.get_by_role("button", name="新建", exact=True).click()
-    page.get_by_role("menuitem", name="新建批次").click()
-    dialog = page.get_by_role("dialog", name="新建批次")
-    dialog.get_by_label(re.compile("批次名称")).fill("工作台冒烟批次")
-    dialog.get_by_label("市场", exact=True).fill("GB")
-    dialog.get_by_label("国家", exact=True).fill("GB")
-    dialog.get_by_label(re.compile("站点 URL")).fill(f"https://{SITE}/\nhttps://{PENDING_SITE}/")
-    with page.expect_response(
-        lambda response: response.url == origin + "/api/workbench/import-batch"
-        and response.request.method == "POST",
-    ) as imported:
-        created = post(
-            page, dialog.get_by_role("button", name="创建批次并添加"), origin, "/api/batches", 201,
-        )
-    response = imported.value
-    check(response.ok, f"Import failed: {response.status} {response.text()}")
-    joined = response.json()
-    check(
-        joined["batch_id"] == created["batch"]["batch_id"] and joined["counts"]["added"] == 2,
-        f"Expected a ready node and a pending node: {joined}",
-    )
-    nodes_by_name = {item["name"]: item["node_id"] for item in joined["added"]}
-    check(nodes_by_name.keys() == {SITE, PENDING_SITE}, f"Unexpected imported nodes: {joined}")
-    node_id = nodes_by_name[SITE]
-    page.get_by_role("dialog", name="批次加入结果").get_by_role("button", name="完成").click()
+    page.get_by_role("menuitem", name="新建任务").click()
+    dialog = page.get_by_role("dialog", name=re.compile("新建任务"))
+    expect(dialog).to_be_visible()
+    expect(dialog.get_by_label(re.compile("站点 URL"))).to_be_visible()
+    page.keyboard.press("Escape")
+
     tree_panel = page.get_by_role("complementary", name="任务目录")
     start = tree_panel.get_by_role("button", name=f"启动 {SITE}", exact=True)
     expect(start).to_be_visible()
     page.reload(wait_until="domcontentloaded")
     expect(start).to_be_visible()
-    expect(tree_panel.get_by_role("button", name=f"接入 {PENDING_SITE}")).to_be_visible()
-    started = post(page, start, origin, f"/api/workbench/tasks/{node_id}/start", 202)
+    started = post(
+        page, start, origin, "/api/workbench/tasks/n-smoke/start", 202
+    )
     task_id = started["task"]["task_id"]
     recent = page.get_by_role("region", name="最近任务")
     row = recent.get_by_role("row", name=re.compile(rf"运行 {re.escape(task_id)}"))
     expect(row.get_by_text("完成", exact=True)).to_be_visible(timeout=25_000)
     expect(row.get_by_role("cell", name="2 失败 0", exact=True)).to_be_visible()
-    expect(row.get_by_text(f"根目录 · {task_id}", exact=True)).to_be_visible()
 
     detail = page.request.get(f"{origin}/api/tasks/{task_id}")
     check(detail.ok, f"Task readback failed: {detail.status} {detail.text()}")
     task = detail.json()
     check(
-        task["task_id"] == task_id and task["batch_id"] == created["batch"]["batch_id"]
-        and task["state"] == "FINISHED" and task["counts"]["valid_products"] == 2,
+        task["task_id"] == task_id
+        and task["state"] == "FINISHED"
+        and task["counts"]["valid_products"] == 2,
         f"Unexpected persisted task: {task}",
     )
+    check("batch_id" not in task, f"Task still exposes batch_id: {task}")
     with page.expect_download() as downloaded:
         row.get_by_role("link", name=f"导出 {task_id}").click()
     download = downloaded.value
@@ -182,7 +193,10 @@ def exercise(page: Page, origin: str, fixture: str, root: Path) -> None:
     archive = root / "workbench-result.zip"
     download.save_as(archive)
     verify_zip(archive, task_id, fixture)
-    print("Verified workbench batch import, reload, task completion and ZIP delivery.", flush=True)
+    print(
+        "Verified workbench task start, reload, completion and ZIP delivery.",
+        flush=True,
+    )
 
 
 def browser_check(origin: str, fixture: str, root: Path) -> None:

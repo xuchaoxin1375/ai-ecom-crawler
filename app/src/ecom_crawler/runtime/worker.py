@@ -20,7 +20,6 @@ from scrapling.fetchers import FetcherSession
 from ..executor.preflight import format_preflight_errors, preflight_rule
 from .archive import ArchiveFetcher, ArchiveStore, normalize_archive_mode
 from .atomic import write_json
-from .batch import target_entry_mode
 from .browser import BrowserConfig, BrowserFetcher
 from .fetcher import DomainLimiter, HybridFetcher, ScraplingFetcher, normalize_engine
 from .models import Lease, Task, utc_now
@@ -36,6 +35,7 @@ from .runner import (
 )
 from .stealth import StealthConfig, StealthFetcher
 from .store import LeaseLostError, TaskStore
+from .target import target_entry_mode
 from .telemetry import RequestRecorder
 
 logger = logging.getLogger(__name__)

@@ -17,7 +17,6 @@ function task(overrides: Partial<TaskSummary> = {}): TaskSummary {
     plan_version: "1",
     site_key: "site.fr",
     domain_key: "site.fr",
-    batch_id: "b-1",
     market: "FR",
     state: "RUNNING",
     outcome: null,
@@ -34,7 +33,6 @@ function task(overrides: Partial<TaskSummary> = {}): TaskSummary {
 function build(overrides: Partial<BuildStatus> = {}): BuildStatus {
   return {
     build_id: "build-1",
-    batch_id: "b-1",
     site_key: "site.fr",
     state: "RUNNING",
     outcome: null,

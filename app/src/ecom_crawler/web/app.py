@@ -106,30 +106,14 @@ from ..rate_policy import (
     RATE_LIMIT_MAX_DELAY_MS,
     RATE_LIMIT_MAX_RPS,
     RATE_LIMIT_MIN_RPS,
-    SITE_RATE_POLICIES_SETTING,
-    RatePolicyError,
-    dump_policies,
     effective_policy,
     load_policies,
     normalize_domain,
-    validate_policy,
 )
 from ..runtime.analysis import (
     analysis_etag,
     analysis_fingerprint,
     build_analysis_cached,
-)
-from ..runtime.batch import (
-    BATCH_COLLECTION_LIMITS,
-    normalize_site,
-    parse_site_text,
-    parse_sites,
-    rule_domains,
-    rule_has_catalog_discovery,
-    site_identity,
-    target_entry,
-    target_entry_mode,
-    target_key,
 )
 from ..runtime.cleanup import (
     COMPONENT_ORDER,
@@ -144,10 +128,9 @@ from ..runtime.identity import code_fingerprint, frontend_info, git_info
 from ..runtime.models import (
     SAMPLE_COLLECTION_LIMITS,
     TERMINAL_TASK_STATES,
-    Batch,
-    BatchSite,
     BuildContinuation,
     BuildRecord,
+    BuildTarget,
     QualityFeedback,
     RuleVersion,
     SiteRule,
@@ -169,8 +152,6 @@ from ..runtime.request_log import (
 )
 from ..runtime.rule import RuleError, RulePackage, load_rule
 from ..runtime.store import (
-    BatchNotFoundError,
-    BatchTransitionError,
     BuildContinuationConflictError,
     CleanupError,
     FeedbackNotFoundError,
@@ -186,6 +167,12 @@ from ..runtime.store import (
     TrashError,
 )
 from ..runtime.system_metrics import SystemMetricsSampler
+from ..runtime.target import (
+    normalize_site,
+    rule_domains,
+    target_entry,
+    target_entry_mode,
+)
 from ..runtime.trash import (
     find_orphan_trash_dirs,
     move_rule_file_to_trash,
@@ -327,11 +314,6 @@ class WorkbenchTaskCloneRequest(BaseModel):
     copy_run_id: str | None = Field(default=None, max_length=100)
 
 
-class WorkbenchBatchImportRequest(BaseModel):
-    batch_id: str = Field(min_length=1, max_length=40)
-    parent_id: str | None = Field(default=None, max_length=40)
-
-
 class WorkbenchRunAttachRequest(BaseModel):
     parent_id: str | None = Field(default=None, max_length=40)
     name: str | None = Field(default=None, min_length=1, max_length=80)
@@ -377,7 +359,7 @@ class WorkbenchRecentDismissRequest(BaseModel):
     task_ids: list[str] = Field(min_length=1, max_length=200)
 
 
-class BatchTaskControlRequest(BaseModel):
+class BulkTaskControlRequest(BaseModel):
     action: Literal["pause", "resume", "cancel"]
     task_ids: list[str] = Field(min_length=1, max_length=200)
 
@@ -397,8 +379,6 @@ class WorkbenchCleanupRequest(BaseModel):
     components: list[str] | None = Field(default=None, max_length=80)
     preset: str | None = Field(default=None, max_length=80)
     disposition: Literal["trash", "purge"] | None = None
-    detach_batch: bool = False
-    accept_delivery_impact: bool = False
     accept_no_continue: bool = False
     accept_feedback_impact: bool = False
     accept_unrecoverable: bool = False
@@ -464,7 +444,6 @@ class FeedbackRuleRef(BaseModel):
 class FeedbackRecord(BaseModel):
     feedback_id: str
     task_id: str
-    batch_id: str | None = None
     site_key: str | None = None
     category: FeedbackCategory
     samples: list[str]
@@ -536,7 +515,6 @@ class FeedbackBundleBlocker(BaseModel):
 class FeedbackBundleResponse(BaseModel):
     can_repair: bool
     site_key: str | None = None
-    batch_id: str | None = None
     rule: FeedbackRuleRef | None = None
     items: list[FeedbackRecord]
     blockers: list[FeedbackBundleBlocker]
@@ -684,7 +662,6 @@ class RuleCleanupReferences(BaseModel):
     builds_active: int = 0
     feedback: int = 0
     site_rules: int = 0
-    batch_sites: int = 0
     workbench_defs: int = 0
     activations: int = 0
     child_versions: int = 0
@@ -722,31 +699,6 @@ class RuleCleanupResult(BaseModel):
     references: RuleCleanupReferences
 
 
-class BatchCreateRequest(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
-    collection_mode: Literal["sample", "formal"] | None = None
-    country: str | None = Field(default=None, max_length=80)
-    market: str | None = Field(default=None, max_length=80)
-    language: str | None = Field(default=None, max_length=80)
-    category: str | None = Field(default=None, max_length=120)
-    note: str | None = Field(default=None, max_length=2000)
-    workbench_parent_id: str | None = Field(default=None, max_length=40)
-    sites: list[str] = Field(default_factory=list, max_length=5000)
-    sites_text: str = Field(default="", max_length=500000)
-    preview: bool = False
-
-
-class BatchUpdateRequest(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=200)
-    category: str | None = Field(default=None, max_length=120)
-    note: str | None = Field(default=None, max_length=2000)
-
-
-class BatchImportRequest(BaseModel):
-    sites: list[str] = Field(default_factory=list, max_length=5000)
-    sites_text: str = Field(default="", max_length=500000)
-
-
 class CollectionPolicyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -771,31 +723,6 @@ class PreviewSettingsRequest(BaseModel):
     realtime_limit: StrictInt = 5
     realtime_batch_size: StrictInt = 50
     source_link_mode: Literal["window", "tab"] = "window"
-
-
-class SiteRatePolicyRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    per_domain_rps: float | None = Field(default=None, ge=0.1, le=10)
-    concurrency: int | None = Field(default=None, ge=1, le=8)
-    delay_ms: int | None = Field(default=None, ge=0, le=10000)
-    max_attempts: int | None = Field(default=None, ge=1, le=5)
-    backoff_ms: int | None = Field(default=None, ge=0, le=60000)
-
-
-class BatchStartRequest(BaseModel):
-    limits: Limits | None = None
-    site_keys: list[str] = Field(default_factory=list, max_length=200)
-    proxy: str | None = Field(default=None, max_length=500)
-    archive_mode: Literal["off", "sample", "full"] = "off"
-    archive_root: str | None = Field(default=None, max_length=1000)
-    archive_sample_limit: int = Field(default=20, ge=1, le=1000)
-    archive_max_bytes: int | None = Field(default=None, ge=0)
-    archive_reuse: bool = False
-    offline: bool = False
-    rerun_finished: bool = False
-    onboard: bool = False
-    promote_trial: bool = False
 
 
 class BuildStartRequest(BaseModel):
@@ -1020,7 +947,6 @@ def _feedback_payload(
     return FeedbackRecord(
         feedback_id=feedback.feedback_id,
         task_id=feedback.task_id,
-        batch_id=feedback.batch_id,
         site_key=feedback.site_key,
         category=feedback.category,
         samples=list(feedback.samples),
@@ -1112,11 +1038,11 @@ def _feedback_bundle(
                 }
             )
             continue
-        if not feedback.batch_id or not feedback.site_key:
+        if not feedback.site_key:
             blockers.append(
                 {
                     "feedback_id": feedback_id,
-                    "reason": "反馈没有批次或站点，无法发起修复构建",
+                    "reason": "反馈没有站点，无法发起修复构建",
                 }
             )
             continue
@@ -1144,7 +1070,6 @@ def _feedback_bundle(
                 continue
         items.append(feedback)
     site_key = reference.site_key if reference else None
-    batch_id = reference.batch_id if reference else None
     rule = (
         FeedbackRuleRef(
             rule_id=reference.rule_id,
@@ -1157,11 +1082,52 @@ def _feedback_bundle(
     return {
         "can_repair": bool(items) and not blockers,
         "site_key": site_key,
-        "batch_id": batch_id,
         "rule": rule,
         "items": items,
         "blockers": blockers,
     }
+
+
+def _feedback_target(store: TaskStore, feedback: QualityFeedback) -> BuildTarget:
+    """Rebuild the build target for a feedback record from its task."""
+
+    run = store.get_workbench_run(feedback.task_id)
+    if run is not None:
+        definition = store.get_workbench_task_def(run.node_id)
+        if definition is not None and definition.site_key == feedback.site_key:
+            node = store.get_workbench_node(definition.node_id)
+            return BuildTarget.from_workbench_definition(
+                definition, name=node.name if node else None
+            )
+    source = store.get_task(feedback.task_id)
+    site_key = (feedback.site_key or "").strip()
+    input_url = ""
+    if source is not None:
+        input_url = str(
+            source.input.get("input_url")
+            or source.input.get("target_entry")
+            or source.input.get("sample_url")
+            or ""
+        ).strip()
+    if not input_url and site_key:
+        input_url = f"https://{site_key.removeprefix('www.')}/"
+    parsed = normalize_site(input_url)
+    domain = parsed.domain or (site_key or parsed.site_key or "")
+    if not input_url or not site_key or not domain:
+        raise ValueError("feedback has no site target")
+    return BuildTarget(
+        name=site_key,
+        input_url=input_url,
+        site_key=site_key,
+        domain=domain,
+        country=str(source.input.get("country") or "").strip() or None if source else None,
+        language=str(source.input.get("language") or "").strip() or None if source else None,
+        market=source.market if source is not None else None,
+        category=str(source.input.get("category") or "").strip() or None if source else None,
+        proxy=str(source.input.get("proxy") or "").strip() or None if source else None,
+        note=None,
+        readiness="ready",
+    )
 
 
 _RESULT_VIEW_KEYS = (
@@ -1487,20 +1453,15 @@ def _cleanup_level_requires(
     disposition: str = "purge",
 ) -> list[str]:
     can_continue = bool(preview.get("can_continue"))
-    batch_links = preview.get("batch_links") or []
     feedback_count = int(preview.get("feedback_count") or 0)
     requires: list[str] = []
     if can_continue and level in {"details", "results", "results_only"}:
         requires.append("accept_no_continue")
     if level in {"results", "results_only"}:
-        if preview.get("current_delivery") or batch_links:
-            requires.append("accept_delivery_impact")
         if feedback_count:
             requires.append("accept_feedback_impact")
         requires.append("accept_unrecoverable")
     if level in {"delete_run", "delete_task", "delete_runs"}:
-        if batch_links:
-            requires.append("detach_batch")
         if disposition == "trash":
             requires.append("accept_trash")
         else:
@@ -1658,8 +1619,6 @@ def _cleanup_audit_components(
         components.extend(RUN_FILE_COMPONENTS)
         if int(preview.get("feedback_count") or 0):
             components.append("feedback")
-        if preview.get("batch_links"):
-            components.append("batch_links")
     if level == "delete_task":
         components.append("task_config")
     return list(dict.fromkeys(components))
@@ -1679,9 +1638,7 @@ def _cleanup_components(
     delete_blockers = list(preview.get("delete_blockers") or global_blockers)
     active_builds = list(preview.get("active_builds") or [])
     feedback_count = int(preview.get("feedback_count") or 0)
-    batch_links = list(preview.get("batch_links") or [])
     can_continue = bool(preview.get("can_continue"))
-    current_delivery = bool(preview.get("current_delivery"))
     rule_cleanup = preview.get("rule_cleanup") or {}
     build_workspaces = list(preview.get("build_workspaces") or [])
 
@@ -1708,8 +1665,6 @@ def _cleanup_components(
             available = size > 0 and not blockers
             if can_continue and meta.get("blocks_continue"):
                 requires.append("accept_no_continue")
-            if current_delivery or batch_links:
-                requires.append("accept_delivery_impact")
             if feedback_count:
                 requires.append("accept_feedback_impact")
             requires.append("accept_unrecoverable")
@@ -1731,11 +1686,6 @@ def _cleanup_components(
                 )
             available = feedback_count > 0 and not blockers
             requires.append("accept_unrecoverable")
-        elif component_id == "batch_links":
-            blockers = list(global_blockers)
-            available = bool(batch_links) and not blockers
-            if current_delivery or batch_links:
-                requires.append("accept_delivery_impact")
         elif component_id == "run_record":
             blockers = list(delete_blockers)
             available = not blockers
@@ -1828,18 +1778,12 @@ def _enrich_cleanup_preview(
     target_type: str,
 ) -> dict[str, Any]:
     preview["target_type"] = target_type
-    batch_links = preview.get("batch_links") or []
     if target_type == "run":
         task = store.get_task(preview["task_id"])
         if task is not None:
             result = _current_task_result(task, out_root)
             continuation = _workbench_run_can_continue(store, task, result)
             preview["can_continue"] = continuation["can_continue"]
-        preview["current_delivery"] = any(
-            link.get("task_id") == preview.get("task_id")
-            and link.get("field") == "delivery_task_id"
-            for link in batch_links
-        )
         preview["cleanup"] = {
             "details_cleared_at": preview.get("details_cleared_at"),
             "results_cleared_at": preview.get("results_cleared_at"),
@@ -1854,16 +1798,8 @@ def _enrich_cleanup_preview(
             result = _current_task_result(task, out_root)
             continuation = _workbench_run_can_continue(store, task, result)
             run["can_continue"] = continuation["can_continue"]
-            run["current_delivery"] = any(
-                link.get("task_id") == run["task_id"]
-                and link.get("field") == "delivery_task_id"
-                for link in batch_links
-            )
         preview["can_continue"] = any(
             bool(run.get("can_continue")) for run in runs
-        )
-        preview["current_delivery"] = any(
-            bool(run.get("current_delivery")) for run in runs
         )
     preview["levels"] = _cleanup_levels(preview, target_type=target_type)
     preview["components"] = _cleanup_components(
@@ -1872,7 +1808,7 @@ def _enrich_cleanup_preview(
     return preview
 
 
-def _batch_cleanup_preview(
+def _bulk_cleanup_preview(
     store: TaskStore,
     out_root: Path,
     *,
@@ -1922,7 +1858,6 @@ def _batch_cleanup_preview(
                     "counts": preview.get("counts") or {},
                     "feedback_count": preview.get("feedback_count", 0),
                     "can_continue": preview.get("can_continue"),
-                    "current_delivery": preview.get("current_delivery"),
                     "bytes": preview.get("bytes", 0),
                     "files": preview.get("files", 0),
                     "bytes_by_category": preview.get("bytes_by_category") or {},
@@ -2056,17 +1991,10 @@ def _batch_cleanup_preview(
     for entry in components_by.values():
         entry["blockers"] = list(dict.fromkeys(entry["blockers"]))
     feedback_ids: list[str] = []
-    batch_links: list[dict[str, Any]] = []
-    seen_links: set[tuple[str, str, str]] = set()
     for _, preview in entries:
         for feedback_id in preview.get("feedback_ids") or []:
             if feedback_id not in feedback_ids:
                 feedback_ids.append(feedback_id)
-        for link in preview.get("batch_links") or []:
-            key = (str(link.get("batch_id")), str(link.get("site_key")), str(link.get("field")))
-            if key not in seen_links:
-                seen_links.add(key)
-                batch_links.append(link)
     blockers: list[str] = []
     for label, preview in entries:
         for blocker in preview.get("blockers") or []:
@@ -2088,7 +2016,6 @@ def _batch_cleanup_preview(
         ),
         "feedback_ids": feedback_ids,
         "feedback_count": len(feedback_ids),
-        "batch_links": batch_links,
         "bytes": total("bytes"),
         "files": total("files"),
         "bytes_by_category": categories_bytes,
@@ -2103,13 +2030,10 @@ def _batch_cleanup_preview(
         "can_continue": any(
             bool(preview.get("can_continue")) for _, preview in entries
         ),
-        "current_delivery": any(
-            bool(preview.get("current_delivery")) for _, preview in entries
-        ),
     }
 
 
-def _batch_cleanup_validate(
+def _bulk_cleanup_validate(
     preview: dict[str, Any],
     request: WorkbenchCleanupRequest,
     *,
@@ -2351,7 +2275,6 @@ def _clone_task_snapshot(
         started_at=now,
         finished_at=now,
         archived_at=None,
-        batch_id=None,
         lease_owner=None,
         lease_token=0,
         lease_expires_at=None,
@@ -2484,8 +2407,6 @@ def _rule_cleanup_blockers(references: dict[str, Any]) -> list[str]:
         blockers.append(f"仍有 {references['feedback']} 条反馈引用")
     if references.get("site_rules"):
         blockers.append(f"仍是 {references['site_rules']} 个站点的当前规则")
-    if references.get("batch_sites"):
-        blockers.append(f"仍有 {references['batch_sites']} 个批次站点指向")
     if references.get("workbench_defs"):
         blockers.append(f"仍有 {references['workbench_defs']} 个任务定义指向")
     if references.get("child_versions"):
@@ -2806,7 +2727,6 @@ def _summary(
         "plan_version": task.plan_version,
         "site_key": task.site_key or task.plan_id,
         "domain_key": task.domain_key,
-        "batch_id": task.batch_id,
         "market": task.market,
         "state": task.state,
         "outcome": task.outcome,
@@ -2982,7 +2902,6 @@ def _workbench_definition_payload(definition: WorkbenchTaskDef | None) -> dict[s
         "input_url": definition.input_url,
         "domain": definition.domain,
         "site_key": definition.site_key,
-        "batch_id": definition.batch_id,
         "country": definition.country,
         "language": definition.language,
         "market": definition.market,
@@ -3361,14 +3280,9 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
     nodes = store.list_workbench_nodes()
     nodes_by_id = {node.node_id: node for node in nodes}
     definitions = {item.node_id: item for item in store.list_workbench_task_defs()}
-    site_by_node: dict[str, Any] = {}
     build_by_node: dict[str, Any] = {}
     url_lock_by_node: dict[str, str] = {}
     for node_id, definition in definitions.items():
-        if definition.batch_id:
-            site = store.get_batch_site(definition.batch_id, definition.site_key)
-            if site is not None:
-                site_by_node[node_id] = site
         builds = store.list_builds(
             origin_task_id=node_id, site_key=definition.site_key, limit=None
         )
@@ -3428,9 +3342,7 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
             payload["running_count"] = running_counts.get(node.node_id, 0)
         else:
             payload["definition"] = _workbench_definition_payload(definitions.get(node.node_id))
-            site = site_by_node.get(node.node_id)
             build = build_by_node.get(node.node_id)
-            payload["site_readiness"] = site.readiness if site is not None else None
             payload["url_lock_reason"] = url_lock_by_node.get(node.node_id, "")
             payload["build"] = (
                 {
@@ -3535,12 +3447,6 @@ def _workbench_task_detail_payload(
     nodes = store.list_workbench_nodes()
     nodes_by_id = {item.node_id: item for item in nodes}
     site_rules = {item.site_key: item for item in store.list_site_rules()}
-    site = (
-        store.get_batch_site(definition.batch_id, definition.site_key)
-        if definition.batch_id
-        else None
-    )
-    batch = store.get_batch(definition.batch_id) if definition.batch_id else None
     builds = store.list_builds(
         origin_task_id=node_id, site_key=definition.site_key, limit=1
     )
@@ -3556,30 +3462,16 @@ def _workbench_task_detail_payload(
         key=lambda item: (item.started_at or item.created_at, item.task_id),
         reverse=True,
     )
-    task_by_id = {task.task_id: task for task in tasks}
-    delivery_task: Task | None = None
-    export_source: str | None = None
-    if (
-        site is not None
-        and site.delivery_task_id
-        and site.delivery_task_id in task_by_id
-    ):
-        candidate = task_by_id[site.delivery_task_id]
-        if not _is_sample_task(candidate):
-            delivery_task = candidate
-            export_source = "batch_delivery"
-    if delivery_task is None:
-        delivery_task = next(
-            (
-                task
-                for task in tasks
-                if not _is_sample_task(task)
-                and task.state in {"FINISHED", "CANCELLED"}
-            ),
-            None,
-        )
-        if delivery_task is not None:
-            export_source = "latest_production"
+    delivery_task: Task | None = next(
+        (
+            task
+            for task in tasks
+            if not _is_sample_task(task)
+            and task.state in {"FINISHED", "CANCELLED"}
+        ),
+        None,
+    )
+    export_source = "latest_production" if delivery_task is not None else None
     delivery_task_id = delivery_task.task_id if delivery_task is not None else None
     production = [task for task in tasks if not _is_sample_task(task)]
     samples = [task for task in tasks if _is_sample_task(task)]
@@ -3606,19 +3498,16 @@ def _workbench_task_detail_payload(
     blocked_reason: str | None = None
     needs_onboarding = False
     if not definition.rule_version or not definition.rule_path:
-        if site is None or site.readiness not in {"invalid", "duplicate"}:
-            if build is not None and build.state in ACTIVE_BUILD_STATES:
-                blocked_reason = f"接入构建进行中：{build.build_id}"
-            elif (
-                build is not None
-                and build.state == "FINISHED"
-                and build.outcome == "succeeded"
-            ):
-                blocked_reason = "已有候选规则，请先在任务工作台激活。"
-            else:
-                needs_onboarding = True
+        if build is not None and build.state in ACTIVE_BUILD_STATES:
+            blocked_reason = f"接入构建进行中：{build.build_id}"
+        elif (
+            build is not None
+            and build.state == "FINISHED"
+            and build.outcome == "succeeded"
+        ):
+            blocked_reason = "已有候选规则，请先在任务工作台激活。"
         else:
-            blocked_reason = "站点无效或重复，不能启动接入构建。"
+            needs_onboarding = True
     elif version is not None and version.status in {"rejected", "retired"}:
         blocked_reason = (
             f"任务规则状态为 {version.status}；请先更新任务版本。"
@@ -3652,23 +3541,6 @@ def _workbench_task_detail_payload(
             "updated_at": node.updated_at,
         },
         "definition": _workbench_definition_payload(definition),
-        "batch": (
-            {"batch_id": batch.batch_id, "name": batch.name}
-            if batch is not None and not batch.hidden
-            else None
-        ),
-        "site": (
-            {
-                "site_key": site.site_key,
-                "domain": site.domain,
-                "readiness": site.readiness,
-                "note": site.note,
-                "task_id": site.task_id,
-                "delivery_task_id": site.delivery_task_id,
-            }
-            if site is not None
-            else None
-        ),
         "build": (
             {
                 "build_id": build.build_id,
@@ -3771,12 +3643,6 @@ def _workbench_start_preview_payload(
     definition = store.get_workbench_task_def(node_id)
     if node is None or node.node_type != "task" or definition is None:
         raise KeyError(f"unknown workbench task: {node_id}")
-    site = (
-        store.get_batch_site(definition.batch_id, definition.site_key)
-        if definition.batch_id
-        else None
-    )
-    batch = store.get_batch(definition.batch_id) if definition.batch_id else None
     builds = store.list_builds(
         origin_task_id=node_id, site_key=definition.site_key, limit=1
     )
@@ -3819,9 +3685,7 @@ def _workbench_start_preview_payload(
     package: RulePackage | None = None
     has_rule = bool(definition.rule_version and definition.rule_path)
     if not has_rule:
-        if site is not None and site.readiness in {"invalid", "duplicate"}:
-            block("INVALID_SITE", site.note or "站点无效或重复")
-        elif build is not None and build.state in ACTIVE_BUILD_STATES:
+        if build is not None and build.state in ACTIVE_BUILD_STATES:
             block("BUILD_ACTIVE", f"接入构建进行中：{build.build_id}")
         elif (
             build is not None
@@ -3932,8 +3796,8 @@ def _workbench_start_preview_payload(
             }
         )
 
-    market = definition.market or (batch.market if batch is not None else None)
-    language = definition.language or (batch.language if batch is not None else None)
+    market = definition.market
+    language = definition.language
     kind = "onboarding" if not has_rule else "sample" if sample_url else "production"
     return {
         "node_id": node.node_id,
@@ -3991,9 +3855,6 @@ def _workbench_recent_payload(
     definitions = {item.node_id: item for item in store.list_workbench_task_defs()}
     node_by_task = {run.task_id: run.node_id for run in runs}
     dismissals = store.list_workbench_dismissals()
-    batches = {
-        batch.batch_id: batch for batch in store.list_batches(include_archived=True)
-    }
     needle = query.strip().casefold()
 
     rows: list[tuple[str, Task]] = []
@@ -4016,7 +3877,6 @@ def _workbench_recent_payload(
             continue
         node = nodes_by_id.get(node_by_task.get(task.task_id, ""))
         definition = definitions.get(node.node_id) if node else None
-        batch = batches.get(task.batch_id or "")
         path = _workbench_path(node, nodes_by_id)
         haystack = " ".join(
             filter(
@@ -4028,7 +3888,6 @@ def _workbench_recent_payload(
                     node.name if node else "",
                     definition.domain if definition else "",
                     path or "",
-                    batch.name if batch else "",
                 ),
             )
         ).casefold()
@@ -4047,7 +3906,6 @@ def _workbench_recent_payload(
         node_id = node_by_task.get(task.task_id)
         node = nodes_by_id.get(node_id or "")
         definition = definitions.get(node_id or "")
-        batch = batches.get(task.batch_id or "")
         summary = _summary(
             store,
             task,
@@ -4061,7 +3919,6 @@ def _workbench_recent_payload(
                 "path": _workbench_path(node, nodes_by_id),
                 "definition_name": node.name if node else None,
                 "definition": _workbench_definition_payload(definition),
-                "batch_name": batch.name if batch else None,
                 "dismissed": task.task_id in dismissals,
                 "can_dismiss": task.state in TERMINAL_TASK_STATES,
             }
@@ -4776,7 +4633,6 @@ def create_app(
         "dev_no_auth_forced": dev_no_auth_forced,
     }
     login_limiter = LoginRateLimiter()
-    rate_policy_lock = threading.Lock()
     collection_policy_lock = threading.Lock()
     image_proxy_lock = threading.Lock()
     preview_settings_lock = threading.Lock()
@@ -4799,55 +4655,6 @@ def create_app(
                 for domain, fields in sorted(load_policies(store).items())
             ],
         }
-
-    def _site_rate_policy_payload(site: BatchSite) -> dict[str, Any]:
-        domain = normalize_domain(site.domain)
-        policy = load_policies(store).get(domain, {})
-        rule_fetch: dict[str, Any] = {}
-        rule_path = getattr(site, "rule_path", None)
-        if rules is not None and rule_path:
-            try:
-                rule_fetch = dict(load_rule(rules / str(rule_path)).fetch)
-            except (OSError, ValueError):
-                rule_fetch = {}
-        defaults = effective_policy(
-            None,
-            default_rps=per_domain_rps,
-            rule_fetch=rule_fetch,
-        )
-        return {
-            "domain": domain,
-            "policy": policy,
-            "defaults": defaults,
-            "effective": effective_policy(
-                policy,
-                default_rps=per_domain_rps,
-                rule_fetch=rule_fetch,
-            ),
-        }
-
-    def _save_site_rate_policy(
-        site: BatchSite, payload: SiteRatePolicyRequest
-    ) -> dict[str, Any]:
-        domain = normalize_domain(site.domain)
-        try:
-            policy = validate_policy(payload.model_dump(exclude_none=True))
-        except RatePolicyError as exc:
-            raise _error("VALIDATION_ERROR", str(exc), 422) from exc
-        with rate_policy_lock:
-            policies = load_policies(store)
-            if policy:
-                policies[domain] = policy
-            else:
-                policies.pop(domain, None)
-            if policies:
-                store.set_setting(
-                    SITE_RATE_POLICIES_SETTING,
-                    dump_policies(policies),
-                )
-            else:
-                store.delete_setting(SITE_RATE_POLICIES_SETTING)
-        return _site_rate_policy_payload(site)
 
     urls = [str(url) for url in (access_urls or ()) if str(url).strip()]
     if not urls:
@@ -5123,56 +4930,81 @@ def create_app(
     def ensure_site_rule(site_key: str) -> SiteRule | None:
         if build_manager is not None:
             return build_manager.ensure_site_rule(site_key)
-        current = store.get_site_rule(site_key)
-        if current is not None or read_only:
-            return current
-        latest = store.latest_batch_site_rule(site_key)
-        if (
-            latest is None
-            or rules is None
-            or not latest.rule_id
-            or not latest.rule_version
-            or not latest.rule_path
-        ):
-            return None
-        path = rules / latest.rule_path
-        if not path.is_file():
-            return None
-        try:
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            if (
-                store.get_rule_version(latest.rule_id, latest.rule_version) is None
-                and load_rule(path).raw.get("status") != "verified"
-            ):
-                return None
-        except (OSError, RuleError):
-            return None
-        return store.bind_verified_site_rule(
-            SiteRule(
-                site_key=site_key,
-                rule_id=latest.rule_id,
-                rule_version=latest.rule_version,
-                sha256=digest,
-                path=latest.rule_path,
-                updated_at=latest.updated_at,
-            )
-        )
+        return store.get_site_rule(site_key)
 
     def known_site(site_key: str) -> bool:
         return bool(
             store.get_site_rule(site_key)
-            or store.latest_batch_site_rule(site_key)
             or store.list_builds(site_key=site_key, limit=1)
         )
+
+    def build_summary(build_id: str | None) -> dict[str, Any] | None:
+        if not build_id:
+            return None
+        record = store.get_build(build_id)
+        if record is None:
+            return None
+        approval_required = False
+        if build_manager is not None and record.state in {"RUNNING", "PAUSED"}:
+            details = build_manager.describe(build_id, event_limit=1)
+            approval_required = bool(
+                details.get("pending_permissions")
+                or details.get("pending_dependencies")
+            )
+        return {
+            "build_id": record.build_id,
+            "state": record.state,
+            "outcome": record.outcome,
+            "cancellable_onboarding": bool(
+                record.state in ACTIVE_BUILD_STATES
+                and record.request.get("auto_collect")
+            ),
+            "approval_required": approval_required,
+            "proxy": _mask_proxy(record.proxy),
+            "error": record.error,
+            "rule": (
+                {
+                    "rule_id": record.rule_id,
+                    "rule_version": record.rule_version,
+                    "path": record.rule_path,
+                }
+                if record.rule_id
+                else None
+            ),
+            "updated_at": record.updated_at,
+        }
+
+    def task_export_files(task_id: str) -> list[tuple[str, Path]]:
+        run_dir = (root / task_id).resolve()
+        files = []
+        for name in EXPORT_FILES:
+            path = (run_dir / name).resolve()
+            if path.is_relative_to(run_dir) and path.is_file():
+                files.append((name, path))
+        return files
+
+    def require_build(build_id: str) -> dict[str, Any]:
+        if build_manager is None:
+            raise _error(
+                "BUILD_UNAVAILABLE",
+                "build agent is not configured; start serve with --rules-dir",
+                409,
+            )
+        record = store.get_build(build_id)
+        if record is None:
+            raise _error("NOT_FOUND", f"unknown build: {build_id}", 404)
+        return build_manager.describe(build_id)
+
+    def build_failure(exc: Exception) -> HTTPException:
+        if isinstance(exc, KeyError):
+            return _error("NOT_FOUND", str(exc), 404)
+        return _error("BUILD_CONFLICT", str(exc), 409)
 
     def site_rule_payload(site_key: str) -> SiteRuleResponse:
         if not known_site(site_key):
             raise _error("SITE_NOT_FOUND", f"unknown site: {site_key}", 404)
         active = ensure_site_rule(site_key)
         rule_id = active.rule_id if active else None
-        if rule_id is None:
-            latest = store.latest_batch_site_rule(site_key)
-            rule_id = latest.rule_id if latest else None
         candidates: list[RuleVersion] = []
         if rule_id is None:
             builds = store.list_builds(site_key=site_key, limit=1)
@@ -5542,762 +5374,6 @@ def create_app(
         }
 
     ACTIVE_TASK_STATES = {"QUEUED", "RUNNING", "PAUSING", "PAUSED", "CANCELLING"}
-    READINESS_SKIP = {
-        "needs_onboarding": "待接入：没有受管规则包",
-        "building": "构建中：规则包尚未可采",
-        "invalid": "无效条目：不进入采集",
-        "duplicate": "重复条目：不进入采集",
-    }
-
-    def require_batch(batch_id: str) -> Batch:
-        batch = store.get_batch(batch_id)
-        if batch is None:
-            raise _error("NOT_FOUND", f"unknown batch: {batch_id}", 404)
-        return batch
-
-    def require_workbench_parent(parent_id: str | None) -> WorkbenchNode | None:
-        if not parent_id:
-            return None
-        parent = store.get_workbench_node(parent_id)
-        if parent is None:
-            raise _error("TARGET_NOT_FOUND", f"unknown workbench parent: {parent_id}", 404)
-        if parent.node_type != "group":
-            raise _error("INVALID_PARENT", "parent must be a workbench group", 409)
-        return parent
-
-    def resolve_workbench_target_rule(
-        site: BatchSite, batch: Batch, entries: list[dict[str, Any]]
-    ) -> tuple[dict[str, Any] | None, str]:
-        """Resolve the rule a workbench import may use for one batch site."""
-        domain = normalize_site(site.input_value).site_key or site.domain
-        entry = target_entry(site.input_value)
-        keys = list(
-            dict.fromkeys(
-                (
-                    site.site_key,
-                    target_key(domain, entry, batch.market),
-                    domain,
-                )
-            )
-        )
-        rule: dict[str, Any] | None = None
-        note = "未匹配受管规则包"
-        for key in keys:
-            candidate, candidate_note = match_rule(key, entries)
-            if candidate is not None:
-                rule, note = candidate, candidate_note
-                break
-            note = candidate_note or note
-        if rule is None:
-            rule, note = match_target(
-                target_key(domain, entry, batch.market),
-                site.input_value,
-                entries,
-                True,
-                batch.market,
-            )
-        if (
-            rule is None
-            and site.readiness == "ready"
-            and site.rule_id
-            and site.rule_version
-            and not note.startswith(("站点规则已停用", "市场不匹配"))
-        ):
-            stored = [
-                entry
-                for entry in entries
-                if entry.get("valid")
-                and entry.get("rule_id") == site.rule_id
-                and entry.get("rule_version") == site.rule_version
-            ]
-            if len(stored) == 1:
-                rule = stored[0]
-                note = f"批次已复核规则 {site.rule_id}@{site.rule_version}"
-        if rule is None:
-            if site.note and site.note.startswith(("市场不匹配", "站点规则已停用")):
-                note = site.note
-            domain_candidates = [
-                entry
-                for entry in entries
-                if entry.get("valid")
-                and _workbench_host_key(domain)
-                in {
-                    _workbench_host_key(str(item))
-                    for item in entry.get("domains", [])
-                }
-            ]
-            conflicts = [
-                conflict
-                for entry in domain_candidates
-                if (conflict := market_conflict(entry, batch.market))
-            ]
-            if domain_candidates and len(conflicts) == len(domain_candidates):
-                note = conflicts[0]
-            return None, note
-        rule_hosts = {
-            _workbench_host_key(str(item)) for item in rule.get("domains", [])
-        }
-        if rule_hosts and _workbench_host_key(domain) not in rule_hosts:
-            return None, "规则与站点不匹配"
-        conflict = market_conflict(rule, batch.market)
-        if conflict:
-            return None, conflict
-        if not covers_target(rule, entry):
-            return None, "当前规则未验证此入口，需接入指定范围"
-        return rule, note
-
-    def site_values(payload: BatchCreateRequest | BatchImportRequest) -> list[str]:
-        values = [value.strip() for value in payload.sites if value.strip()]
-        values.extend(parse_site_text(payload.sites_text))
-        return values
-
-    def normalize_market(value: Any) -> str:
-        return str(value or "").strip().upper()
-
-    def market_conflict(
-        rule: dict[str, Any], batch_market: str | None
-    ) -> str | None:
-        rule_market = normalize_market(rule.get("market"))
-        wanted = normalize_market(batch_market)
-        if wanted and rule_market and wanted != rule_market:
-            return f"市场不匹配：规则 {rule_market}，批次 {wanted}"
-        return None
-
-    def find_rule_entry(
-        rule_id: str,
-        rule_version: str,
-        entries: list[dict[str, Any]],
-        sha256: str | None = None,
-    ) -> dict[str, Any] | None:
-        matches = [
-            entry
-            for entry in entries
-            if entry.get("valid")
-            and entry.get("rule_id") == rule_id
-            and entry.get("rule_version") == rule_version
-            and (sha256 is None or entry.get("sha256") == sha256)
-        ]
-        return matches[0] if len(matches) == 1 else None
-
-    def verified_catalog_rule(entry: dict[str, Any]) -> bool:
-        if entry.get("status") != "verified":
-            return False
-        known = store.get_rule_version(entry["rule_id"], entry["rule_version"])
-        return known is None or (known.status == "active" and known.sha256 == entry["sha256"])
-
-    def covers_target(rule: dict[str, Any], entry: str | None) -> bool:
-        if entry is None:
-            return True
-        if rules is None:
-            return False
-        try:
-            return target_entry_mode(load_rule(rules / str(rule["path"])), entry) is not None
-        except (OSError, RuleError):
-            return False
-
-    def match_rule(
-        site_key: str, entries: list[dict[str, Any]]
-    ) -> tuple[dict[str, Any] | None, str]:
-        """Resolve the rule a normal batch may run.
-
-        The active rule ledger is authoritative.  The YAML ``status`` field is
-        only a fallback for legacy rules that predate the ledger; candidates,
-        rejected and superseded versions never enter a normal task through the
-        directory scan.
-        """
-        active = store.get_site_rule(site_key)
-        if active is not None:
-            if active.retired_at:
-                return (
-                    None,
-                    f"站点规则已停用：{active.rule_id}@{active.rule_version}",
-                )
-            entry = find_rule_entry(
-                active.rule_id, active.rule_version, entries, active.sha256
-            )
-            if entry is None:
-                return (
-                    None,
-                    (
-                        "生效规则 "
-                        f"{active.rule_id}@{active.rule_version} 的文件不可用或哈希不一致"
-                    ),
-                )
-            return entry, f"生效版本 {active.rule_id}@{active.rule_version}"
-        stored = store.latest_batch_site_rule(site_key)
-        if stored is not None and stored.rule_id and stored.rule_version:
-            entry = find_rule_entry(stored.rule_id, stored.rule_version, entries)
-            if entry is not None and verified_catalog_rule(entry):
-                return (
-                    entry,
-                    f"已复核版本 {entry['rule_id']}@{entry['rule_version']}",
-                )
-            if entry is not None:
-                return (
-                    None,
-                    f"规则 {entry['rule_id']}@{entry['rule_version']} 未在生效账本中",
-                )
-        return match_catalog(site_key, entries)
-
-    def match_catalog(
-        domain: str, entries: list[dict[str, Any]], *,
-        market: str | None = None, entry: str | None = None,
-    ) -> tuple[dict[str, Any] | None, str]:
-        matching = [
-            rule for rule in entries
-            if rule.get("valid") and domain in rule.get("domains", [])
-        ]
-        verified = [
-            rule for rule in matching
-            if not market_conflict(rule, market)
-            and covers_target(rule, entry)
-            and verified_catalog_rule(rule)
-        ]
-        if verified:
-            wanted = normalize_market(market)
-            verified.sort(
-                key=lambda rule: (
-                    bool(wanted and normalize_market(rule.get("market")) == wanted),
-                    str(rule.get("rule_version") or ""),
-                    str(rule.get("path") or ""),
-                )
-            )
-            entry = verified[-1]
-            note = f"已复核版本 {entry['rule_id']}@{entry['rule_version']}"
-            if len(verified) > 1:
-                note += f"（{len(verified)} 个已复核版本，使用最高版本）"
-            return entry, note
-        unactivated = [rule for rule in matching if not market_conflict(rule, market)]
-        if unactivated:
-            unactivated.sort(
-                key=lambda entry: (
-                    str(entry.get("rule_version") or ""),
-                    str(entry.get("path") or ""),
-                )
-            )
-            entry = unactivated[-1]
-            return (
-                None,
-                f"仅有未激活版本 {entry['rule_id']}@{entry['rule_version']}",
-            )
-        return None, "未匹配受管规则包"
-
-    def unique_site_key(prefix: str, value: str, used: set[str]) -> str:
-        digest = hashlib.sha1(value.encode("utf-8")).hexdigest()[:10]
-        base = f"!{prefix}:{digest}"
-        key = base
-        index = 2
-        while key in used:
-            key = f"{base}:{index}"
-            index += 1
-        return key
-
-    def import_sites(
-        batch_id: str,
-        values: list[str],
-        existing: list[BatchSite],
-        entries: list[dict[str, Any]],
-        *,
-        persist: bool,
-        batch_market: str | None = None,
-        scoped: bool = False,
-    ) -> tuple[dict[str, Any], list[BatchSite]]:
-        parsed = parse_sites(values, scoped=scoped, market=batch_market)
-        existing_input: dict[str, BatchSite] = {}
-        for site in existing:
-            existing_input.setdefault(site.input_value.strip(), site)
-        existing_keys = {
-            site.site_key: site
-            for site in existing
-            if not site.site_key.startswith("!")
-        }
-        if scoped:
-            for site in existing_keys.copy().values():
-                if domain := normalize_site(site.input_value).site_key:
-                    existing_keys.setdefault(
-                        target_key(domain, target_entry(site.input_value), batch_market), site
-                    )
-        used = {site.site_key for site in existing}
-        rows: list[BatchSite] = []
-        items: list[dict[str, Any]] = []
-        counts: Counter[str] = Counter()
-        for item in parsed:
-            counts["total"] += 1
-            same_input = existing_input.get(item.input_value.strip())
-            rule: dict[str, Any] | None = None
-            stored_key: str | None = None
-            stored = False
-            if same_input is not None:
-                readiness = "duplicate"
-                note = f"已在批次中：{same_input.domain}"
-            elif not item.valid:
-                readiness = "duplicate" if item.duplicate_of else "invalid"
-                note = (
-                    f"与首次出现的 {item.duplicate_of} 重复"
-                    if item.duplicate_of
-                    else (item.error or "网址无效")
-                )
-                stored = True
-            elif item.site_key in existing_keys:
-                readiness = "duplicate"
-                note = f"与批次内 {existing_keys[item.site_key].domain} 重复"
-                stored = True
-            else:
-                rule, note = match_target(
-                    item.site_key or "", item.input_value, entries, scoped, batch_market,
-                )
-                if rule is None:
-                    readiness = "needs_onboarding"
-                else:
-                    conflict = market_conflict(rule, batch_market)
-                    if conflict:
-                        readiness = "needs_onboarding"
-                        note = f"{conflict}；请调整批次市场或换用匹配规则"
-                    else:
-                        readiness = "ready"
-                        if scoped and persist and item.site_key:
-                            binding = store.bind_verified_site_rule(SiteRule(
-                                site_key=item.site_key,
-                                rule_id=rule["rule_id"],
-                                rule_version=rule["rule_version"],
-                                sha256=rule["sha256"],
-                                path=rule["path"],
-                            ))
-                            if binding is None:
-                                rule = None
-                                readiness = "needs_onboarding"
-                                note = "规则已变更，请重新匹配目标"
-                            elif (binding.rule_id, binding.rule_version, binding.sha256) != (
-                                rule["rule_id"], rule["rule_version"], rule["sha256"],
-                            ):
-                                rule, note = match_target(
-                                    item.site_key, item.input_value, entries, scoped, batch_market,
-                                )
-                                if rule is None or market_conflict(rule, batch_market):
-                                    readiness = "needs_onboarding"
-                stored = True
-            if scoped and readiness in {"invalid", "duplicate"}:
-                stored = False
-            if stored:
-                if readiness in {"ready", "needs_onboarding", "building"} and item.site_key:
-                    site_key = item.site_key
-                else:
-                    site_key = unique_site_key(readiness, item.input_value, used)
-                used.add(site_key)
-                stored_key = site_key
-                rows.append(
-                    BatchSite(
-                        batch_id=batch_id,
-                        site_key=site_key,
-                        domain=item.domain,
-                        input_value=item.input_value,
-                        readiness=readiness,
-                        rule_id=rule["rule_id"] if rule else None,
-                        rule_version=rule["rule_version"] if rule else None,
-                        rule_path=rule["path"] if rule else None,
-                        note=note,
-                    )
-                )
-            counts[readiness] += 1
-            items.append(
-                {
-                    "input_value": item.input_value,
-                    "domain": item.domain,
-                    "site_key": stored_key,
-                    "readiness": readiness,
-                    "reason": note,
-                    "stored": stored,
-                    "rule": (
-                        {
-                            "rule_id": rule["rule_id"],
-                            "rule_version": rule["rule_version"],
-                            "path": rule["path"],
-                        }
-                        if rule
-                        else None
-                    ),
-                }
-            )
-        if persist and rows:
-            store.add_batch_sites(rows)
-        counts["accepted"] = counts["ready"] + counts["needs_onboarding"]
-        summary = {
-            key: counts[key]
-            for key in (
-                "total",
-                "ready",
-                "needs_onboarding",
-                "duplicate",
-                "invalid",
-                "accepted",
-            )
-        }
-        summary["stored"] = len(rows)
-        return {"summary": summary, "items": items}, rows
-
-    def match_target(
-        site_key: str, value: str, entries: list[dict[str, Any]], scoped: bool,
-        market: str | None,
-    ) -> tuple[dict[str, Any] | None, str]:
-        rule, note = match_rule(site_key, entries)
-        if not scoped:
-            return rule, note
-        domain = normalize_site(value).site_key or site_key
-        entry = target_entry(value)
-        if site_key == domain:
-            return rule, note
-        if rule is not None and covers_target(rule, entry):
-            return rule, note
-        if store.get_site_rule(site_key) is not None:
-            return None, note if rule is None else "当前规则未验证此入口，需接入指定范围"
-        market_note = None
-        for default_key in dict.fromkeys((target_key(domain, None, market), domain)):
-            if default_key == site_key:
-                continue
-            default_rule, default_note = match_rule(default_key, entries)
-            if default_rule is None or not covers_target(default_rule, entry):
-                continue
-            conflict = market_conflict(default_rule, market)
-            if not conflict:
-                return default_rule, default_note
-            market_note = conflict
-        rule, note = match_catalog(domain, entries, market=market, entry=entry)
-        if rule is not None:
-            return rule, note
-        if market_note:
-            return None, f"{market_note}；需接入所选市场"
-        return None, "当前规则未验证此入口，需接入指定范围" if entry else note
-
-    def batch_status(
-        batch: Batch,
-        sites: list[BatchSite],
-        summaries: dict[str, dict[str, Any]],
-        startable: int,
-    ) -> str:
-        if batch.archived_at:
-            return "ARCHIVED"
-        if batch.collection_mode and any(site.readiness == "building" for site in sites):
-            return "RUNNING"
-        if any(
-            summary["state"] in ACTIVE_TASK_STATES
-            for summary in summaries.values()
-        ):
-            return "RUNNING"
-        started = [site for site in sites if site.task_id]
-        ready = [site for site in sites if site.readiness == "ready"]
-        needs = [
-            site
-            for site in sites
-            if site.readiness in {"needs_onboarding", "building"}
-        ]
-        invalid = [
-            site
-            for site in sites
-            if site.readiness in {"invalid", "duplicate"}
-        ]
-        if not started:
-            if ready and (needs or invalid):
-                return "PARTIAL_READY"
-            return "DRAFT"
-        complete = (
-            len(summaries) == len(started)
-            and all(
-                summary["state"] == "FINISHED"
-                and summary["outcome"] == "COMPLETED"
-                for summary in summaries.values()
-            )
-            and not startable
-            and not needs
-        )
-        return "FINISHED" if complete else "PARTIAL"
-
-    def awaits_formal_collection(mode: str | None, task: Task | None) -> bool:
-        return (
-            mode == "formal" and task is not None
-            and task.state in {"FINISHED", "CANCELLED"}
-            and (
-                task.input.get("collection_mode") == "sample"
-                or _is_sample_task(task)
-            )
-        )
-
-    def build_summary(build_id: str | None) -> dict[str, Any] | None:
-        if not build_id:
-            return None
-        record = store.get_build(build_id)
-        if record is None:
-            return None
-        approval_required = False
-        if build_manager is not None and record.state in {"RUNNING", "PAUSED"}:
-            details = build_manager.describe(build_id, event_limit=1)
-            approval_required = bool(
-                details.get("pending_permissions") or details.get("pending_dependencies")
-            )
-        return {
-            "build_id": record.build_id,
-            "state": record.state,
-            "outcome": record.outcome,
-            "cancellable_onboarding": bool(
-                record.state in ACTIVE_BUILD_STATES
-                and record.request.get("auto_collect")
-                and not record.request.get("batch_cancel_requested")
-            ),
-            "approval_required": approval_required,
-            "proxy": _mask_proxy(record.proxy),
-            "error": record.error,
-            "rule": (
-                {
-                    "rule_id": record.rule_id,
-                    "rule_version": record.rule_version,
-                    "path": record.rule_path,
-                }
-                if record.rule_id
-                else None
-            ),
-            "updated_at": record.updated_at,
-        }
-
-    def batch_payload(batch: Batch, *, detail: bool = False) -> dict[str, Any]:
-        sites = store.list_batch_sites(batch.batch_id)
-        tasks = {task.task_id: task for task in store.list_batch_tasks(batch.batch_id)}
-        summaries = {task_id: _summary(store, task, root) for task_id, task in tasks.items()}
-        return summarize_batch(batch, sites, tasks, summaries, detail=detail)
-
-    def delivery_task(site: BatchSite, tasks: dict[str, Task]) -> Task | None:
-        if site.delivery_task_id:
-            return tasks.get(site.delivery_task_id)
-        current = tasks.get(site.task_id or "")
-        if current is not None and not current.input.get("feedback_id"):
-            return current
-        return None
-
-    def task_export_files(task_id: str) -> list[tuple[str, Path]]:
-        run_dir = (root / task_id).resolve()
-        files = []
-        for name in EXPORT_FILES:
-            path = (run_dir / name).resolve()
-            if path.is_relative_to(run_dir) and path.is_file():
-                files.append((name, path))
-        return files
-
-    def exportable_delivery(task: Task | None) -> bool:
-        return task is not None and task.state in {"FINISHED", "CANCELLED"}
-
-    def site_export_task_id(site: BatchSite, tasks: dict[str, Task]) -> str | None:
-        task = delivery_task(site, tasks)
-        if task and exportable_delivery(task) and task_export_files(task.task_id):
-            return task.task_id
-        return None
-
-    def summarize_batch(
-        batch: Batch,
-        sites: list[BatchSite],
-        tasks: dict[str, Task],
-        summaries: dict[str, dict[str, Any]],
-        *,
-        detail: bool = False,
-    ) -> dict[str, Any]:
-        current_task_ids = {site.task_id for site in sites if site.task_id}
-        current_summaries = {
-            task_id: summaries[task_id]
-            for task_id in current_task_ids
-            if task_id in summaries
-        }
-        result_summaries = [
-            summaries[task.task_id]
-            for site in sites
-            if (task := delivery_task(site, tasks)) is not None
-        ]
-        readiness = Counter(site.readiness for site in sites)
-        states = Counter(summary["state"] for summary in current_summaries.values())
-        failed_tasks = sum(
-            1
-            for summary in current_summaries.values()
-            if summary["state"] == "FINISHED"
-            and summary["outcome"] == "FAILED"
-        )
-        partial_tasks = sum(
-            1
-            for summary in current_summaries.values()
-            if summary["state"] == "FINISHED"
-            and summary["outcome"] == "PARTIAL"
-        )
-        pending_formal = {
-            site.site_key for site in sites
-            if site.readiness == "ready"
-            and awaits_formal_collection(batch.collection_mode, tasks.get(site.task_id or ""))
-        }
-        counts = {
-            "sites": len(sites),
-            "ready": readiness.get("ready", 0),
-            "needs_onboarding": readiness.get("needs_onboarding", 0),
-            "building": readiness.get("building", 0),
-            "invalid": readiness.get("invalid", 0),
-            "duplicate": readiness.get("duplicate", 0),
-            "startable": sum(
-                1
-                for site in sites
-                if site.readiness == "ready" and (
-                    not site.task_id or site.site_key in pending_formal
-                )
-            ),
-            "tasks": len(current_summaries),
-            "task_runs": len(summaries),
-            "draft": states.get("DRAFT", 0),
-            "queued": states.get("QUEUED", 0),
-            "running": sum(
-                states.get(state, 0)
-                for state in ("RUNNING", "PAUSING", "CANCELLING")
-            ),
-            "paused": states.get("PAUSED", 0),
-            "finished": states.get("FINISHED", 0),
-            "cancelled": states.get("CANCELLED", 0),
-            "failed": failed_tasks,
-            "partial_tasks": partial_tasks,
-        }
-        payload: dict[str, Any] = {
-            "batch_id": batch.batch_id,
-            "name": batch.name,
-            "country": batch.country,
-            "market": batch.market,
-            "collection_mode": batch.collection_mode,
-            "language": batch.language,
-            "category": batch.category,
-            "note": batch.note,
-            "status": batch_status(
-                batch, sites, current_summaries, counts["startable"]
-            ),
-            "archived_at": batch.archived_at,
-            "created_at": batch.created_at,
-            "updated_at": batch.updated_at,
-            "counts": counts,
-            "valid_products": sum(
-                int(summary["counts"].get("valid_products", 0))
-                for summary in result_summaries
-            ),
-            "failed_products": sum(
-                int(summary["counts"].get("failed_products", 0))
-                for summary in result_summaries
-            ),
-        }
-        if detail:
-            payload["onboarding_available"] = build_manager is not None and not builds_disabled and not read_only
-            actionable = {}
-            for task_id, summary in summaries.items():
-                if summary["feedback"]["latest_status"] in {
-                    "AWAITING_ACTIVATION", "AWAITING_RERUN", "RERUN_PENDING",
-                }:
-                    actionable.setdefault(tasks[task_id].site_key, {
-                        "task_id": task_id, "status": summary["feedback"]["latest_status"],
-                        "feedback_id": summary["feedback"]["latest_id"],
-                    })
-            payload["sites"] = [
-                {
-                    "site_key": site.site_key,
-                    "domain": site.domain,
-                    "input_value": site.input_value,
-                    "target_entry": target_entry(site.input_value) if batch.collection_mode else None,
-                    "readiness": site.readiness,
-                    "note": site.note,
-                    "rule": (
-                        {
-                            "rule_id": site.rule_id,
-                            "rule_version": site.rule_version,
-                            "path": site.rule_path,
-                        }
-                        if site.rule_id
-                        else None
-                    ),
-                    "task_id": site.task_id,
-                    "task": summaries.get(site.task_id) if site.task_id else None,
-                    "formal_pending": site.site_key in pending_formal,
-                    "delivery_task_id": site.delivery_task_id,
-                    "delivery_task": summaries.get(site.delivery_task_id) if site.delivery_task_id else None,
-                    "export_task_id": site_export_task_id(site, tasks),
-                    "feedback_action": actionable.get(site.site_key),
-                    "build_id": site.build_id,
-                    "build": build_summary(site.build_id),
-                    "proxy": _mask_proxy(site.proxy),
-                    "proxy_configured": bool(site.proxy),
-                    "created_at": site.created_at,
-                    "updated_at": site.updated_at,
-                }
-                for site in sites
-            ]
-        return payload
-
-    def control_batch(batch_id: str, action: str) -> dict[str, Any]:
-        batch = require_batch(batch_id)
-        if batch.archived_at is not None:
-            raise _error("INVALID_STATE", "batch is archived", 409)
-        accepted: list[dict[str, Any]] = []
-        skipped: list[dict[str, Any]] = []
-        cancelled_onboarding = (
-            store.request_cancel_batch_onboarding(batch_id) if action == "cancel" else []
-        )
-        for site in store.list_batch_sites(batch_id):
-            if not site.task_id:
-                continue
-            item = {
-                "site_key": site.site_key,
-                "domain": site.domain,
-                "task_id": site.task_id,
-            }
-            task = store.get_task(site.task_id)
-            if task is None:
-                skipped.append({**item, "reason": "任务不存在"})
-                continue
-            if action == "pause":
-                if task.state == "DRAFT":
-                    skipped.append(
-                        {**item, "reason": "草稿任务尚未启动，不能暂停；可取消"}
-                    )
-                    continue
-                if task.state in {"FINISHED", "CANCELLED"}:
-                    skipped.append(
-                        {**item, "reason": f"任务已结束（{task.state}）"}
-                    )
-                    continue
-                if task.state == "CANCELLING":
-                    skipped.append(
-                        {**item, "reason": "任务正在取消，不能暂停"}
-                    )
-                    continue
-            elif action == "resume":
-                if task.state in {"FINISHED", "CANCELLED"}:
-                    skipped.append(
-                        {**item, "reason": f"任务已结束（{task.state}）"}
-                    )
-                    continue
-                if task.state == "PAUSING":
-                    skipped.append(
-                        {**item, "reason": "任务正在暂停，请稍后重试"}
-                    )
-                    continue
-                if task.state != "PAUSED":
-                    skipped.append(
-                        {**item, "reason": f"任务未暂停（{task.state}）"}
-                    )
-                    continue
-            elif task.state in {"FINISHED", "CANCELLED"}:
-                skipped.append({**item, "reason": f"任务已结束（{task.state}）"})
-                continue
-            try:
-                updated = getattr(store, f"request_{action}")(site.task_id)
-            except TaskNotFoundError as exc:
-                skipped.append({**item, "reason": str(exc)})
-            except TaskTransitionError as exc:
-                skipped.append({**item, "reason": str(exc)})
-            else:
-                accepted.append(
-                    {**item, "state": updated.state, "outcome": updated.outcome}
-                )
-        return {
-            "accepted": accepted,
-            "skipped": skipped,
-            "cancelled_onboarding": cancelled_onboarding,
-            "batch": batch_payload(batch, detail=True),
-        }
 
     @app.get("/", include_in_schema=False)
     def index() -> Response:
@@ -6847,7 +5923,6 @@ def create_app(
     def list_tasks(
         state: Annotated[list[str] | None, Query()] = None,
         task_type: Annotated[str | None, Query()] = None,
-        batch_id: Annotated[str | None, Query(max_length=200)] = None,
         site_key: Annotated[str | None, Query(max_length=200)] = None,
         q: Annotated[str | None, Query(max_length=200)] = None,
         include_archived: Annotated[bool, Query()] = False,
@@ -6864,8 +5939,6 @@ def create_app(
         ]
         if task_type:
             tasks = [task for task in tasks if task.task_type == task_type]
-        if batch_id:
-            tasks = [task for task in tasks if task.batch_id == batch_id]
         if site_key:
             tasks = [
                 task
@@ -6886,7 +5959,6 @@ def create_app(
                                 task.task_id,
                                 task.site_key,
                                 task.plan_id,
-                                task.batch_id,
                             ],
                         )
                     ).casefold()
@@ -7372,8 +6444,8 @@ def create_app(
     def restore_task(task_id: str) -> dict[str, Any]:
         return control(task_id, "restore")
 
-    @app.post("/api/tasks/batch/control", status_code=202)
-    def batch_task_control(payload: BatchTaskControlRequest) -> dict[str, Any]:
+    @app.post("/api/tasks/bulk/control", status_code=202)
+    def bulk_task_control(payload: BulkTaskControlRequest) -> dict[str, Any]:
         task_ids = list(dict.fromkeys(item for item in payload.task_ids if item))
         if not task_ids:
             raise _error("INVALID_CONTROL_TARGET", "task_ids 不能为空", 400)
@@ -7624,7 +6696,6 @@ def create_app(
             task_id=task_id,
             category=payload.category,
             expectation=expectation,
-            batch_id=task.batch_id,
             site_key=task.site_key,
             rule_id=task.plan_id,
             rule_version=task.plan_version,
@@ -7676,7 +6747,6 @@ def create_app(
     @app.get("/api/feedback", response_model=FeedbackListResponse)
     def list_feedback(
         task_id: Annotated[str | None, Query(max_length=200)] = None,
-        batch_id: Annotated[str | None, Query(max_length=200)] = None,
         site_key: Annotated[str | None, Query(max_length=200)] = None,
         status: Annotated[str | None, Query(max_length=30)] = None,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
@@ -7684,7 +6754,6 @@ def create_app(
     ) -> FeedbackListResponse:
         items, total = store.list_feedback(
             task_id=task_id,
-            batch_id=batch_id,
             site_key=site_key,
             status=status.strip().upper() if status else None,
             limit=limit,
@@ -7754,7 +6823,6 @@ def create_app(
         return FeedbackBundleResponse(
             can_repair=result["can_repair"],
             site_key=result["site_key"],
-            batch_id=result["batch_id"],
             rule=result["rule"],
             items=_feedback_payloads(store, result["items"]),
             blockers=result["blockers"],
@@ -7842,12 +6910,10 @@ def create_app(
                 "任务或站点没有可用的当前规则",
                 409,
             )
-        batch = store.get_batch(reference.batch_id)  # type: ignore[arg-type]
-        site = store.get_batch_site(
-            reference.batch_id, reference.site_key  # type: ignore[arg-type]
-        )
-        if batch is None or site is None:
-            raise _error("INVALID_STATE", "feedback batch/site no longer exists", 409)
+        try:
+            target = _feedback_target(store, reference)
+        except ValueError as exc:
+            raise _error("INVALID_STATE", str(exc), 409) from exc
         reason = (payload.reason or "").strip()
         if not reason:
             reason = "；".join(
@@ -7862,8 +6928,7 @@ def create_app(
             )
         try:
             record = build_manager.repair(
-                batch,
-                site,
+                target,
                 reason=reason,
                 max_products=payload.max_products,
                 max_seconds=payload.max_seconds,
@@ -7919,7 +6984,6 @@ def create_app(
             definition = store.get_workbench_task_def(node_id)
             if (
                 definition is None
-                or definition.batch_id != feedback.batch_id
                 or definition.site_key != feedback.site_key
             ):
                 node_id = None
@@ -7938,7 +7002,6 @@ def create_app(
             for linked_id in linked_ids
             if (item := store.get_feedback(linked_id)) is not None
             and item.site_key == feedback.site_key
-            and item.batch_id == feedback.batch_id
         ]
         request_json = json.dumps(
             {
@@ -8020,13 +7083,16 @@ def create_app(
         }:
             rerun_feedbacks.insert(0, feedback)
         rerun_ids = [item.feedback_id for item in rerun_feedbacks]
-        if not feedback.batch_id or not feedback.site_key:
+        if not feedback.site_key:
             raise _error(
-                "INVALID_STATE", "feedback has no batch/site; create a task manually", 409
+                "INVALID_STATE",
+                "feedback has no site; create a task manually",
+                409,
             )
-        batch = store.get_batch(feedback.batch_id)
-        if batch is None or batch.archived_at:
-            raise _error("INVALID_STATE", "feedback batch is missing or archived", 409)
+        try:
+            target = _feedback_target(store, feedback)
+        except ValueError as exc:
+            raise _error("INVALID_STATE", str(exc), 409) from exc
         active = ensure_site_rule(feedback.site_key)
         if active is None:
             raise _error("RULE_NOT_ACTIVE", "site has no active rule", 409)
@@ -8045,11 +7111,19 @@ def create_app(
         task_id = f"web-{uuid.uuid4().hex[:12]}"
         source = store.get_task(feedback.task_id)
         limits = payload.limits.model_dump()
-        if batch.collection_mode and source is not None:
+        if target.collection_mode and source is not None:
             limits = {key: source.limits.get(key, value) for key, value in limits.items()}
-            site = store.get_batch_site(feedback.batch_id, feedback.site_key)
-            if site is None or target_entry_mode(load_rule(rule_path), target_entry(site.input_value)) is None:
-                raise _error("INVALID_STATE", "active rule does not cover the requested entry", 409)
+            if (
+                target_entry_mode(
+                    load_rule(rule_path), target_entry(target.input_value)
+                )
+                is None
+            ):
+                raise _error(
+                    "INVALID_STATE",
+                    "active rule does not cover the requested entry",
+                    409,
+                )
         task = build_task(
             rule_path=rule_path,
             task_id=task_id,
@@ -8062,7 +7136,6 @@ def create_app(
             archive_mode=payload.archive_mode,
             archive_root=root / "archive",
         )
-        task.batch_id = feedback.batch_id
         task.site_key = feedback.site_key
         task.rule_sha256 = active.sha256
         active_version = store.get_rule_version(active.rule_id, active.rule_version)
@@ -8769,456 +7842,6 @@ def create_app(
             raise _error("INVALID_GROUP", str(exc), 409) from exc
         return {"node_id": node_id, "dissolved": True, "moved": moved}
 
-    workbench_import_lock = threading.Lock()
-
-    def _import_workbench_batch(
-        payload: WorkbenchBatchImportRequest,
-    ) -> dict[str, Any]:
-        if rules is None or not rules.is_dir():
-            raise _error("RULES_NOT_CONFIGURED", "serve --rules-dir is not set", 400)
-        batch = store.get_batch(payload.batch_id)
-        if batch is None:
-            raise _error("NOT_FOUND", f"unknown batch: {payload.batch_id}", 404)
-        if batch.archived_at is not None:
-            raise _error("INVALID_STATE", "batch is archived", 409)
-        intent = store.get_workbench_batch_import(batch.batch_id)
-        parent_id = (
-            payload.parent_id
-            if payload.parent_id is not None
-            else (intent.parent_id if intent else None)
-        )
-        parent = require_workbench_parent(parent_id)
-        target = {
-            "node_id": parent.node_id if parent else None,
-            "name": parent.name if parent else "根目录",
-            "missing": False,
-        }
-        store.upsert_workbench_batch_import(batch.batch_id, parent_id=parent_id)
-        entries = _rule_entries(rules)
-        definitions = store.list_workbench_task_defs()
-        existing_by_key = {definition.site_key: definition for definition in definitions}
-        existing_by_identity: dict[tuple[str, str | None, str], WorkbenchTaskDef] = {}
-        for definition in definitions:
-            identity = site_identity(
-                definition.domain,
-                definition.input_url,
-                definition.market or batch.market,
-            )
-            existing_by_identity.setdefault(identity, definition)
-        runs = store.list_workbench_task_runs()
-        mapped_tasks = {run.task_id for run in runs}
-        siblings = [
-            node
-            for node in store.list_workbench_nodes()
-            if node.parent_id == parent_id
-        ]
-        next_order = max((item.sort_order for item in siblings), default=-1) + 1
-        added: list[dict[str, Any]] = []
-        skipped: list[dict[str, Any]] = []
-        counts: Counter[str] = Counter()
-
-        def skip(
-            site: BatchSite,
-            category: str,
-            reason: str,
-            *,
-            existing_node_id: str | None = None,
-        ) -> None:
-            item: dict[str, Any] = {
-                "site_key": site.site_key,
-                "domain": site.domain,
-                "reason": reason,
-                "category": category,
-            }
-            if existing_node_id:
-                item["existing_node_id"] = existing_node_id
-            skipped.append(item)
-            counts[category] += 1
-
-        try:
-            for site in store.list_batch_sites(batch.batch_id):
-                counts["total"] += 1
-                identity = site_identity(site.domain, site.input_value, batch.market)
-                existing = existing_by_key.get(site.site_key) or existing_by_identity.get(
-                    identity
-                )
-                rule, note = resolve_workbench_target_rule(site, batch, entries)
-                if site.readiness == "duplicate":
-                    skip(site, "duplicate", site.note or "批次内重复")
-                    continue
-                if site.readiness == "invalid":
-                    skip(site, "invalid", site.note or "网址无效")
-                    continue
-                raw_input = (site.input_value or "").strip()
-                input_url = (
-                    raw_input
-                    if re.match(r"^https?://", raw_input, re.IGNORECASE)
-                    else f"https://{site.domain}/"
-                )
-                if existing is not None:
-                    if not existing.rule_version and rule is not None:
-                        task_types = list(rule.get("task_types", []))
-                        task_type = (
-                            "product"
-                            if "product" in task_types
-                            else (task_types[0] if task_types else "")
-                        )
-                        if not task_type:
-                            skip(site, "pending", "规则不支持任务类型")
-                            continue
-                        if rules is None or not rules.is_dir():
-                            skip(site, "pending", "规则目录不可用")
-                            continue
-                        try:
-                            (
-                                bound_rule_id,
-                                bound_version,
-                                bound_path,
-                                bound_record,
-                            ) = _copy_rule_for_task(
-                                rules,
-                                existing.node_id,
-                                str(rule["path"]),
-                                str(rule["rule_version"]),
-                                utc_now(),
-                            )
-                        except (OSError, ValueError) as exc:
-                            skip(site, "pending", f"规则副本失败：{exc}")
-                            continue
-                        updated = store.update_workbench_task(
-                            existing.node_id,
-                            utc_now(),
-                            rule_id=bound_rule_id,
-                            rule_version=bound_version,
-                            rule_path=bound_path,
-                            task_type=task_type,
-                            note=site.note or note or existing.note,
-                        )
-                        store.create_rule_version(bound_record)
-                        existing_by_key[site.site_key] = updated
-                        existing_by_identity[identity] = updated
-                        attached = False
-                        if site.task_id and site.task_id not in mapped_tasks:
-                            try:
-                                attached = store.attach_workbench_run(
-                                    existing.node_id, site.task_id, utc_now()
-                                )
-                            except (KeyError, ValueError):
-                                attached = False
-                            if attached:
-                                mapped_tasks.add(site.task_id)
-                        added.append(
-                            {
-                                "node_id": existing.node_id,
-                                "name": existing.domain or existing.site_key,
-                                "site_key": site.site_key,
-                                "task_id": site.task_id,
-                                "attached": attached,
-                                "bound": True,
-                            }
-                        )
-                        counts["added"] += 1
-                        continue
-                    skip(site, "existing", "已在任务树", existing_node_id=existing.node_id)
-                    continue
-                task_type = "product"
-                if rule is not None:
-                    task_types = list(rule.get("task_types", []))
-                    task_type = (
-                        "product"
-                        if "product" in task_types
-                        else (task_types[0] if task_types else "")
-                    )
-                    if not task_type:
-                        skip(site, "pending", "规则不支持任务类型")
-                        continue
-                now = utc_now()
-                node = WorkbenchNode(
-                    node_id=f"n-{uuid.uuid4().hex[:12]}",
-                    node_type="task",
-                    name=site.domain or site.site_key,
-                    parent_id=parent_id,
-                    sort_order=next_order,
-                    created_at=now,
-                    updated_at=now,
-                )
-                task_rule_id = f"task-{node.node_id}"
-                task_rule_version = ""
-                task_rule_path = ""
-                task_rule_record: RuleVersion | None = None
-                if rule is not None:
-                    if rules is None or not rules.is_dir():
-                        skip(site, "pending", "规则目录不可用")
-                        continue
-                    try:
-                        (
-                            task_rule_id,
-                            task_rule_version,
-                            task_rule_path,
-                            task_rule_record,
-                        ) = _copy_rule_for_task(
-                            rules,
-                            node.node_id,
-                            str(rule["path"]),
-                            str(rule["rule_version"]),
-                            now,
-                        )
-                    except (OSError, ValueError) as exc:
-                        skip(site, "pending", f"规则副本失败：{exc}")
-                        continue
-                definition = WorkbenchTaskDef(
-                    node_id=node.node_id,
-                    input_url=input_url,
-                    domain=site.domain,
-                    site_key=site.site_key,
-                    batch_id=batch.batch_id,
-                    country=batch.country,
-                    language=batch.language,
-                    market=batch.market,
-                    category=batch.category,
-                    task_type=task_type,
-                    collection_mode=(
-                        batch.collection_mode
-                        if batch.collection_mode in {"sample", "formal"}
-                        else "formal"
-                    ),
-                    rule_id=task_rule_id,
-                    rule_version=task_rule_version,
-                    rule_path=task_rule_path,
-                    limits=(
-                        Limits().model_dump()
-                        if batch.collection_mode == "sample"
-                        else {}
-                    ),
-                    proxy=site.proxy,
-                    note=site.note or (note if rule is None else None),
-                    created_at=now,
-                    updated_at=now,
-                )
-                try:
-                    store.create_workbench_task(node, definition)
-                    if task_rule_record is not None:
-                        store.create_rule_version(task_rule_record)
-                except ValueError as exc:
-                    skip(site, "failed", str(exc))
-                    continue
-                existing_by_key[site.site_key] = definition
-                existing_by_identity[identity] = definition
-                next_order += 1
-                attached = False
-                if site.task_id and site.task_id not in mapped_tasks:
-                    try:
-                        attached = store.attach_workbench_run(
-                            node.node_id, site.task_id, utc_now()
-                        )
-                    except (KeyError, ValueError):
-                        attached = False
-                    if attached:
-                        mapped_tasks.add(site.task_id)
-                added.append(
-                    {
-                        "node_id": node.node_id,
-                        "name": node.name,
-                        "site_key": site.site_key,
-                        "task_id": site.task_id,
-                        "attached": attached,
-                        "pending_rule": rule is None,
-                    }
-                )
-                counts["added"] += 1
-            store.mark_workbench_batch_import_attempt(batch.batch_id)
-        except Exception as exc:
-            detail = getattr(exc, "detail", None) or str(exc) or type(exc).__name__
-            store.mark_workbench_batch_import_attempt(
-                batch.batch_id, error=str(detail)[:500]
-            )
-            raise
-        return {
-            "batch_id": batch.batch_id,
-            "target": target,
-            "added": added,
-            "skipped": skipped,
-            "counts": {
-                key: counts[key]
-                for key in (
-                    "total",
-                    "added",
-                    "pending",
-                    "existing",
-                    "duplicate",
-                    "invalid",
-                    "failed",
-                )
-            },
-        }
-
-    @app.post("/api/workbench/import-batch")
-    def import_workbench_batch(payload: WorkbenchBatchImportRequest) -> dict[str, Any]:
-        with workbench_import_lock:
-            return _import_workbench_batch(payload)
-
-    @app.get("/api/workbench/pending-targets")
-    def workbench_pending_targets() -> dict[str, Any]:
-        entries: list[dict[str, Any]] | None = None
-        intents = store.list_workbench_batch_imports()
-        definitions = store.list_workbench_task_defs() if intents else []
-        scoped_identities: set[tuple[str, str | None, str]] = set()
-        unscoped_identities: set[tuple[str, str | None]] = set()
-        for definition in definitions:
-            domain, entry, market = site_identity(
-                definition.domain, definition.input_url, definition.market
-            )
-            if definition.market:
-                scoped_identities.add((domain, entry, market))
-            else:
-                unscoped_identities.add((domain, entry))
-        onboarding_available = (
-            build_manager is not None and not builds_disabled and not read_only
-        )
-        onboarding_reason = None
-        if not onboarding_available:
-            onboarding_reason = (
-                "只读模式不能启动构建"
-                if read_only
-                else "构建服务不可用；请配置规则目录后重启"
-            )
-        batches: list[dict[str, Any]] = []
-        total_pending = 0
-        for intent in intents:
-            batch = store.get_batch(intent.batch_id)
-            if batch is None or batch.archived_at is not None:
-                continue
-            parent = (
-                store.get_workbench_node(intent.parent_id)
-                if intent.parent_id
-                else None
-            )
-            target = {
-                "node_id": intent.parent_id,
-                "name": parent.name if parent else None,
-                "missing": bool(intent.parent_id and parent is None),
-            }
-            sites = store.list_batch_sites(batch.batch_id)
-            counts: Counter[str] = Counter(sites=len(sites))
-            pending_sites: list[dict[str, Any]] = []
-            for site in sites:
-                identity = site_identity(site.domain, site.input_value, batch.market)
-                domain, entry, _ = identity
-                if identity in scoped_identities or (domain, entry) in unscoped_identities:
-                    counts["in_workbench"] += 1
-                    continue
-                if site.readiness in {"invalid", "duplicate"}:
-                    counts[site.readiness] += 1
-                    continue
-                build = store.get_build(site.build_id) if site.build_id else None
-                if build is None:
-                    recent_builds = store.list_builds(
-                        batch_id=batch.batch_id,
-                        site_key=site.site_key,
-                        limit=1,
-                    )
-                    build = recent_builds[0] if recent_builds else None
-                if entries is None:
-                    entries = _rule_entries(rules) if rules is not None and rules.is_dir() else []
-                rule, note = resolve_workbench_target_rule(site, batch, entries)
-                if build is not None and build.state in ACTIVE_BUILD_STATES:
-                    category = "building"
-                    action = "open_build"
-                    reason = f"构建中（{build.state}）"
-                elif build is not None and build.state == "FINISHED" and rule is None:
-                    category = "needs_onboarding"
-                    action = "open_build"
-                    reason = "构建完成但规则尚未激活或不可用"
-                elif rule is not None:
-                    category = "ready"
-                    action = "import"
-                    reason = note or "可加入任务树"
-                else:
-                    category = "needs_onboarding"
-                    reason = note or site.note or "未匹配受管规则包"
-                    blocked = reason.startswith(
-                        ("市场不匹配", "站点规则已停用")
-                    )
-                    action = (
-                        "build"
-                        if onboarding_available and not blocked
-                        else "none"
-                    )
-                    if build is not None and build.state in {"FAILED", "CANCELLED"}:
-                        reason = f"{reason}；最近构建 {build.build_id} {build.state}"
-                if action == "build" and site.task_id:
-                    action = "none"
-                    reason = "该目标已有运行但规则不可用；请先检查运行或重新接入"
-                counts[category] += 1
-                pending_sites.append(
-                    {
-                        "site_key": site.site_key,
-                        "domain": site.domain,
-                        "input_value": site.input_value,
-                        "identity": {
-                            "domain": identity[0],
-                            "entry": identity[1],
-                            "market": identity[2],
-                        },
-                        "readiness": site.readiness,
-                        "in_workbench": False,
-                        "action": action,
-                        "reason": reason,
-                        "active_rule": (
-                            {
-                                "rule_id": rule["rule_id"],
-                                "rule_version": rule["rule_version"],
-                            }
-                            if rule is not None
-                            else None
-                        ),
-                        "build_id": build.build_id if build is not None else None,
-                        "build_state": build.state if build is not None else None,
-                        "build_outcome": build.outcome if build is not None else None,
-                    }
-                )
-            if not pending_sites:
-                continue
-            total_pending += len(pending_sites)
-            batches.append(
-                {
-                    "batch_id": batch.batch_id,
-                    "name": batch.name,
-                    "market": batch.market,
-                    "created_at": batch.created_at,
-                    "target": target,
-                    "attempted_at": intent.attempted_at,
-                    "last_error": intent.last_error,
-                    "counts": {
-                        key: counts[key]
-                        for key in (
-                            "sites",
-                            "in_workbench",
-                            "needs_onboarding",
-                            "building",
-                            "ready",
-                            "invalid",
-                            "duplicate",
-                        )
-                    },
-                    "truncated": len(pending_sites) > 500,
-                    "sites": pending_sites[:500],
-                }
-            )
-        return {
-            "total_batches": len(batches),
-            "total_pending": total_pending,
-            "onboarding_available": onboarding_available,
-            "onboarding_unavailable_reason": onboarding_reason,
-            "batches": batches,
-        }
-
-    @app.post("/api/workbench/pending-targets/{batch_id}/dismiss")
-    def dismiss_workbench_pending_target(batch_id: str) -> dict[str, Any]:
-        if not store.dismiss_workbench_batch_import(batch_id):
-            raise _error("NOT_FOUND", f"unknown pending batch: {batch_id}", 404)
-        return {"batch_id": batch_id, "dismissed": True}
-
     @app.post("/api/workbench/tasks", status_code=201)
     def create_workbench_task(payload: WorkbenchTaskCreateRequest) -> dict[str, Any]:
         if (payload.rule_id or "").strip() or (payload.rule_version or "").strip():
@@ -9516,13 +8139,15 @@ def create_app(
         total = len(rows)
         page = rows[offset : offset + limit]
         site_rules = {rule.site_key: rule for rule in store.list_site_rules()}
-        delivery_task_id = None
-        if definition.batch_id:
-            batch_site = store.get_batch_site(
-                definition.batch_id, definition.site_key
-            )
-            if batch_site is not None:
-                delivery_task_id = batch_site.delivery_task_id
+        delivery_task_id = next(
+            (
+                row[1].task_id
+                for row in rows
+                if row[1].state in {"FINISHED", "CANCELLED"}
+                and not _is_sample_task(row[1])
+            ),
+            None,
+        )
         items = []
         for _, task in page:
             payload = _workbench_task_run_payload(
@@ -9749,7 +8374,6 @@ def create_app(
                 rule_path=new_rule_path,
                 task_type=definition.task_type,
                 collection_mode=definition.collection_mode,
-                batch_id=None,
                 country=definition.country,
                 language=definition.language,
                 market=definition.market,
@@ -9850,10 +8474,6 @@ def create_app(
             updates["name"] = name
         input_url = updates.pop("input_url", None)
         url_changed = False
-        batch_detached = False
-        batch = (
-            store.get_batch(definition.batch_id) if definition.batch_id else None
-        )
         if input_url is not None:
             input_url = input_url.strip()
             if not input_url:
@@ -9878,9 +8498,6 @@ def create_app(
                 updates["domain"] = parsed.domain
                 updates["site_key"] = parsed.site_key or parsed.domain
                 url_changed = True
-                if definition.batch_id:
-                    updates["batch_id"] = None
-                    batch_detached = bool(batch and not batch.hidden)
         if "parent_id" in updates:
             target_parent = updates["parent_id"]
             if target_parent is not None:
@@ -9923,7 +8540,6 @@ def create_app(
                     "sort_order": node.sort_order,
                 },
                 "url_changed": False,
-                "batch_detached": False,
             }
         try:
             updated = store.update_workbench_task(node_id, utc_now(), **updates)
@@ -9946,7 +8562,6 @@ def create_app(
                 "sort_order": refreshed.sort_order,
             },
             "url_changed": url_changed,
-            "batch_detached": batch_detached,
         }
 
     def _attach_run_to_workbench(
@@ -9982,17 +8597,8 @@ def create_app(
                 definition
                 for definition in definitions
                 if definition.site_key.removeprefix("www.") == site_key
-                and task.batch_id
-                and definition.batch_id == task.batch_id
             ),
-            next(
-                (
-                    definition
-                    for definition in definitions
-                    if definition.site_key.removeprefix("www.") == site_key
-                ),
-                None,
-            ),
+            None,
         )
         if existing is not None:
             store.attach_workbench_run(existing.node_id, task_id, utc_now())
@@ -10030,16 +8636,14 @@ def create_app(
         ]
         if rule_domains and _workbench_host_key(domain) not in rule_domains:
             raise _error("RULE_SITE_MISMATCH", "站点域名与规则包不匹配", 422)
-        batch = store.get_batch(task.batch_id) if task.batch_id else None
-        batch_site = (
-            store.get_batch_site(task.batch_id, site_key) if task.batch_id else None
-        )
-        raw_input = (batch_site.input_value or "").strip() if batch_site else ""
-        input_url = (
-            raw_input
-            if re.match(r"^https?://", raw_input, re.IGNORECASE)
-            else f"https://{domain}/"
-        )
+        input_url = str(
+            task.input.get("input_url")
+            or task.input.get("target_entry")
+            or task.input.get("sample_url")
+            or ""
+        ).strip()
+        if not input_url:
+            input_url = f"https://{domain}/"
         limits = {
             key: task.limits[key]
             for key in ("max_urls", "max_products", "max_seconds", "max_attempts")
@@ -10083,19 +8687,18 @@ def create_app(
             input_url=input_url,
             domain=domain,
             site_key=site_key,
-            batch_id=task.batch_id,
-            country=batch.country if batch else None,
-            language=batch.language if batch else None,
-            market=(batch.market if batch else None) or task.market,
-            category=batch.category if batch else None,
+            country=None,
+            language=None,
+            market=task.market,
+            category=None,
             task_type=task.task_type,
             collection_mode=mode if mode in {"sample", "formal"} else "formal",
             rule_id=task_rule_id,
             rule_version=task_rule_version,
             rule_path=task_rule_path,
             limits=limits,
-            proxy=batch_site.proxy if batch_site else None,
-            note=batch_site.note if batch_site else None,
+            proxy=str(task.input.get("proxy") or "").strip() or None,
+            note=None,
             created_at=now,
             updated_at=now,
         )
@@ -10408,43 +9011,6 @@ def create_app(
             "skipped": skipped,
         }
 
-    def ensure_standalone_onboarding(
-        definition: WorkbenchTaskDef,
-    ) -> tuple[Batch, BatchSite]:
-        """Create the hidden build host for a task that has no batch/group.
-
-        The user-facing task stays independent: this batch is only the build
-        harness' site record.  It is hidden from batch lists and group pickers.
-        """
-        now = utc_now()
-        batch = Batch(
-            batch_id=f"b-{uuid.uuid4().hex[:12]}",
-            name=f"系统接入：{definition.domain}",
-            country=definition.country,
-            market=definition.market,
-            language=definition.language,
-            category=definition.category,
-            note="系统接入宿主，不在分组列表展示",
-            collection_mode=definition.collection_mode,
-            hidden=True,
-            created_at=now,
-            updated_at=now,
-        )
-        store.create_batch(batch)
-        site = BatchSite(
-            batch_id=batch.batch_id,
-            site_key=definition.site_key,
-            domain=definition.domain,
-            input_value=definition.input_url,
-            readiness="needs_onboarding",
-            proxy=definition.proxy,
-            note="独立任务接入",
-            created_at=now,
-            updated_at=now,
-        )
-        store.add_batch_sites([site])
-        return batch, site
-
     @app.post("/api/workbench/tasks/{node_id}/start", status_code=202)
     def start_workbench_task(
         node_id: str, payload: WorkbenchStartRequest | None = None
@@ -10461,24 +9027,7 @@ def create_app(
                     "构建服务不可用；请配置规则目录后重启",
                     409,
                 )
-            if not definition.batch_id:
-                batch, site = ensure_standalone_onboarding(definition)
-                definition = store.update_workbench_task(
-                    node_id,
-                    utc_now(),
-                    batch_id=batch.batch_id,
-                )
-            else:
-                batch = require_batch(definition.batch_id)
-                site = store.get_batch_site(batch.batch_id, definition.site_key)
-                if site is None:
-                    raise _error("NOT_FOUND", "批次站点不存在", 404)
-            if site.readiness in {"invalid", "duplicate"}:
-                raise _error(
-                    "INVALID_SITE",
-                    site.note or "站点无效或重复",
-                    409,
-                )
+            target = BuildTarget.from_workbench_definition(definition)
             active_builds = store.list_builds(
                 site_key=definition.site_key,
                 states=ACTIVE_BUILD_STATES,
@@ -10500,19 +9049,16 @@ def create_app(
             budget, _ = build_manager.onboarding_budget()
             try:
                 build = build_manager.start(
-                    batch,
-                    site,
+                    target,
                     max_products=6,
                     max_total_seconds=budget["max_seconds"],
                     repair_rounds=1,
-                    proxy=definition.proxy or site.proxy,
-                    auto_collect=not batch.hidden,
+                    proxy=definition.proxy,
+                    auto_collect=True,
                     workbench_node_id=node_id,
                     origin_task_id=node_id,
                     **budget,
                 )
-            except BatchTransitionError as exc:
-                raise _error("INVALID_STATE", str(exc), 409) from exc
             except BuildError as exc:
                 raise _error("BUILD_ERROR", str(exc), 409) from exc
             return {
@@ -10590,8 +9136,8 @@ def create_app(
                 f"{definition.rule_version}",
                 409,
             )
-        rule_market = normalize_market(package.site.get("market"))
-        task_market = normalize_market(definition.market)
+        rule_market = _normalize_market_value(package.site.get("market"))
+        task_market = _normalize_market_value(definition.market)
         if rule_market and task_market and rule_market != task_market:
             raise _error(
                 "SITE_MARKET_MISMATCH",
@@ -10730,7 +9276,6 @@ def create_app(
             )
         except (RuleError, ContractError) as exc:
             raise _error("INVALID_RULE", str(exc), 400) from exc
-        task.batch_id = definition.batch_id
         task.site_key = definition.site_key
         task.domain_key = definition.domain
         task.market = definition.market or task.market
@@ -10765,9 +9310,8 @@ def create_app(
                 node_id=node_id,
                 request_id=request_id,
                 request_json=request_json,
-                link_batch=not sample_url,
             )
-        except (ValueError, RequestConflictError, BatchTransitionError) as exc:
+        except (ValueError, RequestConflictError) as exc:
             raise _error("CONFLICT", str(exc), 409) from exc
         return {
             "created": created,
@@ -10816,17 +9360,6 @@ def create_app(
                 )
             return task, "explicit_run"
 
-        if definition.batch_id:
-            site = store.get_batch_site(definition.batch_id, definition.site_key)
-            if (
-                site is not None
-                and site.delivery_task_id
-                and site.delivery_task_id in mapped
-            ):
-                delivery = store.get_task(site.delivery_task_id)
-                if delivery is not None and usable(delivery, allow_active=partial):
-                    return delivery, "delivery"
-
         production = [
             task
             for task_id in mapped
@@ -10872,7 +9405,6 @@ def create_app(
     ) -> Response:
         task, selection = _workbench_task_export_run(node_id, run_id, partial)
         node = store.get_workbench_node(node_id)
-        definition = store.get_workbench_task_def(node_id)
         return _task_export_response(
             task,
             partial,
@@ -10881,7 +9413,6 @@ def create_app(
                 "task_name": node.name if node is not None else None,
                 "selection": selection,
                 "requested_run_id": run_id,
-                "batch_id": definition.batch_id if definition is not None else None,
             },
         )
 
@@ -10902,7 +9433,7 @@ def create_app(
         )
 
     @app.post("/api/workbench/recent/dismiss")
-    def dismiss_workbench_recent_batch(
+    def dismiss_workbench_recent_bulk(
         request: WorkbenchRecentDismissRequest,
     ) -> dict[str, Any]:
         task_ids = list(dict.fromkeys(request.task_ids))
@@ -11147,8 +9678,6 @@ def create_app(
                     components.append(component)
             if int(preview.get("feedback_count") or 0) and "feedback" not in components:
                 components.append("feedback")
-            if preview.get("batch_links") and "batch_links" not in components:
-                components.append("batch_links")
 
         entries = {
             str(component.get("id")): component
@@ -11185,7 +9714,7 @@ def create_app(
                 component
                 for component in components
                 if component
-                in {"run_record", "task_config", "feedback", "batch_links"}
+                in {"run_record", "task_config", "feedback"}
             ]
         requires: set[str] = set()
         for component_id in requirement_components:
@@ -11341,8 +9870,6 @@ def create_app(
         task_id: str,
         preview: dict[str, Any],
         request_id: str,
-        *,
-        detach_batch: bool,
     ) -> dict[str, Any]:
         settings = _trash_settings(store)
         process_bytes = int(
@@ -11383,7 +9910,6 @@ def create_app(
             result = store.purge_run(
                 task_id,
                 purge_feedback=True,
-                detach_batch=detach_batch,
             )
         except Exception:
             restore_run_dirs_from_trash(root, trash_id, files["moved"])
@@ -11491,7 +10017,7 @@ def create_app(
                     record["trash_id"],
                 )
 
-    def _batch_run_cleanup(
+    def _bulk_run_cleanup(
         request: WorkbenchCleanupRequest,
         level: str,
         disposition: str,
@@ -11536,7 +10062,6 @@ def create_app(
                         task_id,
                         run_preview,
                         f"{request_id}:{task_id}",
-                        detach_batch=request.detach_batch,
                     )
                 except (CleanupError, TrashError, TaskNotFoundError, KeyError, ValueError, OSError) as exc:
                     errors.append(f"{task_id}: {exc}")
@@ -11577,7 +10102,6 @@ def create_app(
                 store.purge_run(
                     task_id,
                     purge_feedback=request.purge_feedback,
-                    detach_batch=request.detach_batch,
                 )
             except (CleanupError, TrashError, TaskNotFoundError, KeyError, ValueError, OSError) as exc:
                 errors.append(f"{task_id}: {exc}")
@@ -11600,7 +10124,7 @@ def create_app(
             "status": status,
         }
 
-    def _batch_task_cleanup(
+    def _bulk_task_cleanup(
         request: WorkbenchCleanupRequest,
         level: str,
         disposition: str,
@@ -11655,7 +10179,6 @@ def create_app(
                         node_id,
                         purge_runs=purge_runs,
                         purge_feedback=purge_runs,
-                        detach_batch=request.detach_batch,
                     )
                 except (CleanupError, TrashError, TaskNotFoundError, KeyError, ValueError, OSError) as exc:
                     _rollback_task_trash_records(records)
@@ -11704,7 +10227,6 @@ def create_app(
                     node_id,
                     purge_runs=purge_runs,
                     purge_feedback=request.purge_feedback,
-                    detach_batch=request.detach_batch,
                 )
             except (CleanupError, TrashError, TaskNotFoundError, KeyError, ValueError, OSError) as exc:
                 errors.append(f"{node_id}: {exc}")
@@ -11744,19 +10266,19 @@ def create_app(
         except ValueError as exc:
             raise _error("INVALID_CLEANUP_TARGET", str(exc), 409) from exc
 
-    @app.post("/api/tasks/batch/cleanup-preview")
-    def batch_task_cleanup_preview(
+    @app.post("/api/tasks/bulk/cleanup-preview")
+    def bulk_task_cleanup_preview(
         payload: WorkbenchCleanupRequest,
     ) -> dict[str, Any]:
         task_ids = [str(item) for item in payload.task_ids or [] if item]
         if not task_ids:
             raise _error("INVALID_CLEANUP_TARGET", "task_ids 不能为空", 400)
         try:
-            return _batch_cleanup_preview(store, root, task_ids=task_ids)
+            return _bulk_cleanup_preview(store, root, task_ids=task_ids)
         except TaskNotFoundError as exc:
             raise _error("NOT_FOUND", str(exc), 404) from exc
 
-    def _cleanup_batch_components(
+    def _cleanup_bulk_components(
         request: WorkbenchCleanupRequest,
         *,
         task_ids: list[str] | None = None,
@@ -11768,7 +10290,7 @@ def create_app(
                 "数据组件清理不支持回收站",
                 400,
             )
-        preview = _batch_cleanup_preview(
+        preview = _bulk_cleanup_preview(
             store, root, task_ids=task_ids, node_ids=node_ids
         )
         target_type = str(preview.get("target_type") or "runs")
@@ -11816,7 +10338,7 @@ def create_app(
         audit = store.start_data_cleanup(
             request_id=request_id,
             target_type=target_type,
-            target_id="batch",
+            target_id="bulk",
             level="custom",
             components=components,
             preset=request.preset,
@@ -11868,8 +10390,8 @@ def create_app(
             "cleanup": audit,
         }
 
-    @app.post("/api/tasks/batch/cleanup")
-    def batch_task_cleanup(
+    @app.post("/api/tasks/bulk/cleanup")
+    def bulk_task_cleanup(
         payload: WorkbenchCleanupRequest,
     ) -> dict[str, Any]:
         request = payload
@@ -11879,7 +10401,7 @@ def create_app(
             ]
             if not component_task_ids:
                 raise _error("INVALID_CLEANUP_TARGET", "task_ids 不能为空", 400)
-            return _cleanup_batch_components(
+            return _cleanup_bulk_components(
                 request, task_ids=component_task_ids
             )
         level = request.level
@@ -11923,16 +10445,16 @@ def create_app(
                 409,
             )
         try:
-            preview = _batch_cleanup_preview(store, root, task_ids=task_ids)
+            preview = _bulk_cleanup_preview(store, root, task_ids=task_ids)
         except TaskNotFoundError as exc:
             raise _error("NOT_FOUND", str(exc), 404) from exc
-        _batch_cleanup_validate(
+        _bulk_cleanup_validate(
             preview, request, level=level, disposition=disposition or "purge"
         )
         audit = store.start_data_cleanup(
             request_id=request_id,
             target_type="runs",
-            target_id="batch",
+            target_id="bulk",
             level=level,
             components=_cleanup_audit_components(preview, level),
             preset=request.preset,
@@ -11944,7 +10466,7 @@ def create_app(
             },
             disposition=disposition,
         )
-        result = _batch_run_cleanup(
+        result = _bulk_run_cleanup(
             request, level, disposition or "purge", request_id, preview
         )
         audit = _finish_cleanup(
@@ -11969,22 +10491,22 @@ def create_app(
             "cleanup": audit,
         }
 
-    @app.post("/api/workbench/batch/cleanup-preview")
-    def batch_workbench_cleanup_preview(
+    @app.post("/api/workbench/bulk/cleanup-preview")
+    def bulk_workbench_cleanup_preview(
         payload: WorkbenchCleanupRequest,
     ) -> dict[str, Any]:
         node_ids = [str(item) for item in payload.node_ids or [] if item]
         if not node_ids:
             raise _error("INVALID_CLEANUP_TARGET", "node_ids 不能为空", 400)
         try:
-            return _batch_cleanup_preview(store, root, node_ids=node_ids)
+            return _bulk_cleanup_preview(store, root, node_ids=node_ids)
         except KeyError as exc:
             raise _error("NOT_FOUND", str(exc), 404) from exc
         except ValueError as exc:
             raise _error("INVALID_CLEANUP_TARGET", str(exc), 409) from exc
 
-    @app.post("/api/workbench/batch/cleanup")
-    def batch_workbench_cleanup(
+    @app.post("/api/workbench/bulk/cleanup")
+    def bulk_workbench_cleanup(
         payload: WorkbenchCleanupRequest,
     ) -> dict[str, Any]:
         request = payload
@@ -11994,7 +10516,7 @@ def create_app(
             ]
             if not component_node_ids:
                 raise _error("INVALID_CLEANUP_TARGET", "node_ids 不能为空", 400)
-            return _cleanup_batch_components(
+            return _cleanup_bulk_components(
                 request, node_ids=component_node_ids
             )
         level = request.level
@@ -12039,18 +10561,18 @@ def create_app(
                 409,
             )
         try:
-            preview = _batch_cleanup_preview(store, root, node_ids=node_ids)
+            preview = _bulk_cleanup_preview(store, root, node_ids=node_ids)
         except KeyError as exc:
             raise _error("NOT_FOUND", str(exc), 404) from exc
         except ValueError as exc:
             raise _error("INVALID_CLEANUP_TARGET", str(exc), 409) from exc
-        _batch_cleanup_validate(
+        _bulk_cleanup_validate(
             preview, request, level=level, disposition=disposition or "purge"
         )
         audit = store.start_data_cleanup(
             request_id=request_id,
             target_type="tasks",
-            target_id="batch",
+            target_id="bulk",
             level=level,
             components=_cleanup_audit_components(preview, level),
             preset=request.preset,
@@ -12062,7 +10584,7 @@ def create_app(
             },
             disposition=disposition,
         )
-        result = _batch_task_cleanup(
+        result = _bulk_task_cleanup(
             request, level, disposition or "purge", request_id, preview
         )
         audit = _finish_cleanup(
@@ -12506,7 +11028,6 @@ def create_app(
                             task_id,
                             run_preview,
                             f"{request_id}:{task_id}",
-                            detach_batch=request.detach_batch,
                         )
                         files = record["files"]
                         trash_ids.append(record["trash_id"])
@@ -12545,7 +11066,6 @@ def create_app(
                         store.purge_run(
                             task_id,
                             purge_feedback=request.purge_feedback,
-                            detach_batch=request.detach_batch,
                         )
                     except (
                         CleanupError,
@@ -12634,7 +11154,6 @@ def create_app(
                             True if disposition == "trash" and purge_runs
                             else request.purge_feedback
                         ),
-                        detach_batch=request.detach_batch,
                     )
                 else:
                     result = store.delete_workbench_task_definition(
@@ -12644,7 +11163,6 @@ def create_app(
                             True if disposition == "trash" and purge_runs
                             else request.purge_feedback
                         ),
-                        detach_batch=request.detach_batch,
                     )
             except Exception:
                 if trash_records:
@@ -12999,7 +11517,6 @@ def create_app(
                     task_id,
                     preview,
                     request_id,
-                    detach_batch=request.detach_batch,
                 )
                 files = record["files"]
                 file_result = {
@@ -13049,7 +11566,6 @@ def create_app(
             result = store.purge_run(
                 task_id,
                 purge_feedback=request.purge_feedback,
-                detach_batch=request.detach_batch,
             )
             audit = _finish_cleanup(
                 request_id, status="DONE", file_result=file_result
@@ -13142,1003 +11658,8 @@ def create_app(
             "files": preview["files"],
         }
 
-    @app.get("/api/batches")
-    def list_batches(
-        status: Annotated[str | None, Query()] = None,
-        country: Annotated[str | None, Query()] = None,
-        category: Annotated[str | None, Query()] = None,
-        archived_only: Annotated[bool, Query()] = False,
-        include_archived: Annotated[bool, Query()] = False,
-        limit: Annotated[int, Query(ge=1, le=200)] = 50,
-        offset: Annotated[int, Query(ge=0)] = 0,
-    ) -> dict[str, Any]:
-        batches = store.list_batches(
-            include_archived=include_archived or archived_only
-        )
-        if archived_only:
-            batches = [batch for batch in batches if batch.archived_at is not None]
-        items = [batch_payload(batch) for batch in batches]
-        if status:
-            wanted = status.strip().upper()
-            items = [item for item in items if item["status"] == wanted]
-        if country:
-            wanted = country.strip().casefold()
-            items = [
-                item
-                for item in items
-                if (item["country"] or "").casefold() == wanted
-            ]
-        if category:
-            wanted = category.strip().casefold()
-            items = [
-                item
-                for item in items
-                if (item["category"] or "").casefold() == wanted
-            ]
-        total = len(items)
-        return {"total": total, "items": items[offset : offset + limit]}
-
-    @app.post("/api/batches", status_code=201)
-    def create_batch(payload: BatchCreateRequest) -> JSONResponse:
-        entries = _rule_entries(rules)
-        values = site_values(payload)
-        if payload.preview:
-            report, _ = import_sites(
-                "",
-                values,
-                [],
-                entries,
-                persist=False,
-                batch_market=payload.market,
-                scoped=payload.collection_mode is not None,
-            )
-            return JSONResponse(
-                status_code=200,
-                content={
-                    "created": False,
-                    "preview": {
-                        "name": payload.name.strip(),
-                        "country": payload.country,
-                        "market": payload.market,
-                        "language": payload.language,
-                        "category": payload.category,
-                        "import": report,
-                    },
-                },
-            )
-        require_workbench_parent(payload.workbench_parent_id)
-        batch = Batch(
-            batch_id=f"b-{uuid.uuid4().hex[:12]}",
-            name=payload.name.strip(),
-            country=payload.country,
-            market=payload.market,
-            language=payload.language,
-            category=payload.category,
-            note=payload.note,
-            collection_mode=payload.collection_mode,
-        )
-        try:
-            if "workbench_parent_id" in payload.model_fields_set:
-                store.create_batch_with_workbench_import(
-                    batch, parent_id=payload.workbench_parent_id
-                )
-            else:
-                store.create_batch(batch)
-        except ValueError as exc:
-            raise _error("CONFLICT", str(exc), 409) from exc
-        report, _ = import_sites(
-            batch.batch_id,
-            values,
-            [],
-            entries,
-            persist=True,
-            batch_market=batch.market,
-            scoped=batch.collection_mode is not None,
-        )
-        return JSONResponse(
-            status_code=201,
-            content={
-                "created": True,
-                "batch": batch_payload(require_batch(batch.batch_id), detail=True),
-                "import": report,
-            },
-        )
-
-    @app.patch("/api/batches/{batch_id}")
-    def update_batch(batch_id: str, payload: BatchUpdateRequest) -> dict[str, Any]:
-        require_batch(batch_id)
-        updates = payload.model_dump(exclude_unset=True)
-        if "name" in updates:
-            name = updates["name"]
-            if name is None or not str(name).strip():
-                raise _error("INVALID_NAME", "批次名称不能为空", 400)
-            updates["name"] = str(name).strip()
-        try:
-            store.update_batch(batch_id, **updates)
-        except BatchNotFoundError as exc:
-            raise _error("NOT_FOUND", str(exc), 404) from exc
-        except ValueError as exc:
-            raise _error("INVALID_BATCH", str(exc), 400) from exc
-        return {
-            "accepted": True,
-            "batch": batch_payload(require_batch(batch_id), detail=True),
-        }
-
-    @app.get("/api/batches/{batch_id}")
-    def get_batch(batch_id: str) -> dict[str, Any]:
-        return batch_payload(require_batch(batch_id), detail=True)
-
-    @app.post("/api/batches/{batch_id}/import")
-    def import_batch(batch_id: str, payload: BatchImportRequest) -> dict[str, Any]:
-        batch = require_batch(batch_id)
-        if batch.archived_at is not None:
-            raise _error("INVALID_STATE", "batch is archived", 409)
-        report, _ = import_sites(
-            batch_id,
-            site_values(payload),
-            store.list_batch_sites(batch_id),
-            _rule_entries(rules),
-            persist=True,
-            batch_market=batch.market,
-            scoped=batch.collection_mode is not None,
-        )
-        return {
-            "batch_id": batch_id,
-            "import": report,
-            "batch": batch_payload(require_batch(batch_id), detail=True),
-        }
-
-    @app.get("/api/batches/{batch_id}/sites/{site_key}/rate-policy")
-    def get_site_rate_policy(batch_id: str, site_key: str) -> dict[str, Any]:
-        require_batch(batch_id)
-        site = store.get_batch_site(batch_id, site_key)
-        if site is None:
-            raise _error("NOT_FOUND", f"unknown batch site: {site_key}", 404)
-        return _site_rate_policy_payload(site)
-
-    @app.put("/api/batches/{batch_id}/sites/{site_key}/rate-policy")
-    def put_site_rate_policy(
-        batch_id: str, site_key: str, payload: SiteRatePolicyRequest
-    ) -> dict[str, Any]:
-        require_batch(batch_id)
-        site = store.get_batch_site(batch_id, site_key)
-        if site is None:
-            raise _error("NOT_FOUND", f"unknown batch site: {site_key}", 404)
-        return _save_site_rate_policy(site, payload)
-
-    @app.post("/api/batches/{batch_id}/start", status_code=202)
-    def start_batch(
-        batch_id: str, payload: BatchStartRequest | None = None
-    ) -> dict[str, Any]:
-        batch = require_batch(batch_id)
-        if batch.archived_at is not None:
-            raise _error("INVALID_STATE", "batch is archived", 409)
-        explicit_limits = payload.limits if payload is not None else None
-        limits = explicit_limits or Limits(**BATCH_COLLECTION_LIMITS["sample"])
-        proxy_override = payload.proxy if payload is not None else None
-        if payload is not None and payload.offline and payload.archive_mode != "full":
-            raise _error(
-                "INVALID_ARCHIVE",
-                "offline replay requires archive_mode=full",
-                422,
-            )
-        entries = _rule_entries(rules)
-        sites = store.list_batch_sites(batch_id)
-        wanted = set(payload.site_keys) if payload is not None else set()
-        if wanted:
-            known = {site.site_key for site in sites}
-            missing = sorted(wanted - known)
-            if missing:
-                raise _error(
-                    "NOT_FOUND",
-                    f"unknown batch site: {missing[0]}",
-                    404,
-                )
-        accepted: list[dict[str, Any]] = []
-        skipped: list[dict[str, Any]] = []
-        onboarding: list[dict[str, Any]] = []
-        promote = bool(payload and payload.promote_trial)
-        if promote and wanted:
-            raise _error("VALIDATION_ERROR", "转为正式采集适用于整个批次", 422)
-
-        def promotion_result(current: Batch) -> dict[str, Any]:
-            return {
-                "accepted": [],
-                "onboarding": [],
-                "skipped": [],
-                "materialized": [],
-                "batch": batch_payload(current, detail=True),
-            }
-
-        if promote and batch.collection_mode == "formal":
-            return promotion_result(batch)
-        if promote and batch.collection_mode != "sample":
-            raise _error("INVALID_STATE", "只有试采批次可以转为正式采集", 409)
-        onboarding_budget = None
-        if payload is not None and payload.onboard:
-            if not batch.collection_mode or builds_disabled or build_manager is None:
-                raise _error("BUILD_UNAVAILABLE", "构建服务不可用或批次未设置采集计划", 409)
-            pending = [site for site in sites if (
-                site.readiness == "needs_onboarding" and not site.task_id
-                and (not wanted or site.site_key in wanted)
-            )]
-            if len(pending) > 10:
-                raise _error("VALIDATION_ERROR", "一次最多接入 10 个目标，请先选择要接入的站点", 422)
-            onboarding_budget, _ = build_manager.onboarding_budget()
-        promotion_pending = promote
-        collection_mode = "formal" if promote else batch.collection_mode
-        collection_policy = load_collection_policy(store)
-        if collection_mode == "sample":
-            limits = Limits(**BATCH_COLLECTION_LIMITS["sample"])
-        elif explicit_limits is not None:
-            limits = explicit_limits
-        elif collection_mode == "formal":
-            limits = Limits(**formal_collection_limits(collection_policy))
-        rate_policies = load_policies(store)
-        default_rate = default_rate_overrides(collection_policy)
-        definitions_by_site: dict[str, list[WorkbenchTaskDef]] = {}
-        for definition in store.list_workbench_task_defs():
-            if definition.batch_id == batch_id:
-                definitions_by_site.setdefault(definition.site_key, []).append(
-                    definition
-                )
-        materialized: list[dict[str, Any]] = []
-
-        def bound_rule_for(
-            definition: WorkbenchTaskDef,
-        ) -> tuple[dict[str, Any] | None, str]:
-            if rules is None or not rules.is_dir():
-                return None, "服务未配置规则目录"
-            version = store.get_rule_version(
-                definition.rule_id, definition.rule_version
-            )
-            if version is not None and version.status in {"rejected", "retired"}:
-                return None, (
-                    f"任务规则 {definition.rule_id}@{definition.rule_version} "
-                    f"状态为 {version.status}，请先更新任务版本"
-                )
-            site_rule = store.get_site_rule(definition.site_key)
-            if (
-                site_rule is not None
-                and site_rule.retired_at
-                and site_rule.rule_id == definition.rule_id
-                and site_rule.rule_version == definition.rule_version
-            ):
-                return None, (
-                    f"任务规则已停用："
-                    f"{definition.rule_id}@{definition.rule_version}"
-                )
-            if not definition.rule_path:
-                return None, "任务尚未绑定规则，请先接入"
-            try:
-                root = rules.resolve()
-                rule_path = (root / definition.rule_path).resolve()
-            except OSError:
-                return None, "任务规则路径不可用"
-            if not rule_path.is_relative_to(root) or not rule_path.is_file():
-                return None, (
-                    f"任务规则文件缺失："
-                    f"{definition.rule_id}@{definition.rule_version}"
-                )
-            try:
-                package = load_rule(rule_path)
-            except (RuleError, ContractError) as exc:
-                return None, f"任务规则无法读取：{exc}"
-            if (
-                package.rule_id != definition.rule_id
-                or package.rule_version != definition.rule_version
-            ):
-                return None, (
-                    "任务规则文件版本不一致："
-                    f"{package.rule_id}@{package.rule_version}，"
-                    f"任务绑定 {definition.rule_id}@{definition.rule_version}"
-                )
-            try:
-                sha256 = hashlib.sha256(rule_path.read_bytes()).hexdigest()
-            except OSError as exc:
-                return None, f"任务规则无法读取：{exc}"
-            if version is not None and sha256 != version.sha256:
-                return None, (
-                    f"任务规则哈希与账本不一致："
-                    f"{definition.rule_id}@{definition.rule_version}"
-                )
-            capabilities = (
-                package.capabilities if isinstance(package.capabilities, dict) else {}
-            )
-            task_types = [
-                name for name in ("product", "discovery") if capabilities.get(name)
-            ]
-            if definition.task_type not in task_types:
-                return None, f"规则不支持 {definition.task_type} 任务"
-            rule_market = normalize_market(package.site.get("market"))
-            task_market = normalize_market(definition.market) or normalize_market(
-                batch.market
-            )
-            if rule_market and task_market and rule_market != task_market:
-                return None, f"市场不匹配：规则 {rule_market}，任务 {task_market}"
-            return (
-                {
-                    "path": definition.rule_path,
-                    "rule_id": definition.rule_id,
-                    "rule_version": definition.rule_version,
-                    "sha256": sha256,
-                    "package_sha256": package.package_sha256,
-                    "task_types": task_types,
-                    "status": package.raw.get("status", "candidate"),
-                    "market": package.site.get("market"),
-                },
-                "",
-            )
-
-        for site in sites:
-            if wanted and site.site_key not in wanted:
-                continue
-            definition_candidates = definitions_by_site.get(site.site_key, [])
-            if len(definition_candidates) > 1:
-                skipped.append(
-                    {
-                        "site_key": site.site_key,
-                        "domain": site.domain,
-                        "task_id": site.task_id,
-                        "reason": "同站存在多个任务定义，无法确定批次绑定",
-                    }
-                )
-                continue
-            definition = (
-                definition_candidates[0] if definition_candidates else None
-            )
-            rate_policy = {
-                **default_rate,
-                **rate_policies.get(normalize_domain(site.domain), {}),
-            }
-            task_mode = (
-                definition.collection_mode
-                if definition is not None
-                and definition.collection_mode in {"sample", "formal"}
-                else collection_mode
-            )
-            if promote and definition is not None and task_mode == "sample":
-                task_mode = "formal"
-            item = {
-                "site_key": site.site_key,
-                "domain": site.domain,
-                "task_id": site.task_id,
-                "node_id": definition.node_id if definition is not None else None,
-            }
-            rerun = promote or bool(payload is not None and payload.rerun_finished)
-            if site.task_id:
-                existing = store.get_task(site.task_id)
-                if not rerun and not awaits_formal_collection(task_mode, existing):
-                    skipped.append({**item, "reason": "站点已开始"})
-                    continue
-                if existing is not None and existing.state in ACTIVE_TASK_STATES:
-                    skipped.append({**item, "reason": "站点任务仍在运行"})
-                    continue
-                if existing is not None and existing.state not in {
-                    "FINISHED",
-                    "CANCELLED",
-                }:
-                    skipped.append(
-                        {**item, "reason": f"站点任务状态为 {existing.state}"}
-                    )
-                    continue
-            if site.readiness in {"invalid", "duplicate"}:
-                skipped.append(
-                    {
-                        **item,
-                        "reason": READINESS_SKIP.get(
-                            site.readiness, f"站点状态为 {site.readiness}"
-                        ),
-                    }
-                )
-                continue
-            if definition is not None:
-                if not definition.rule_id or not definition.rule_path:
-                    if (
-                        onboarding_budget is not None
-                        and build_manager is not None
-                        and site.readiness == "needs_onboarding"
-                        and not site.task_id
-                    ):
-                        try:
-                            build = build_manager.start(
-                                batch,
-                                site,
-                                max_products=6,
-                                max_total_seconds=onboarding_budget["max_seconds"],
-                                repair_rounds=1,
-                                proxy=proxy_override
-                                or definition.proxy
-                                or site.proxy,
-                                auto_collect=True,
-                                workbench_node_id=definition.node_id,
-                                promote_trial=promotion_pending,
-                                **onboarding_budget,
-                            )
-                        except BatchTransitionError as exc:
-                            current = require_batch(batch_id)
-                            if current.collection_mode == "formal":
-                                return promotion_result(current)
-                            raise _error(
-                                "INVALID_STATE",
-                                "请先完成或取消当前试采和接入任务",
-                                409,
-                            ) from exc
-                        except BuildError as exc:
-                            skipped.append({**item, "reason": str(exc)})
-                        else:
-                            onboarding.append({**item, "build_id": build.build_id})
-                            promotion_pending = False
-                    else:
-                        skipped.append(
-                            {**item, "reason": "任务尚未绑定规则，请先接入"}
-                        )
-                    continue
-                if site.readiness == "building":
-                    skipped.append({**item, "reason": "站点正在构建"})
-                    continue
-                rule, rule_note = bound_rule_for(definition)
-                if rule is None:
-                    skipped.append({**item, "reason": rule_note})
-                    continue
-                if rules is None or not rules.is_dir():
-                    skipped.append({**item, "reason": "服务未配置规则目录"})
-                    continue
-                definition_limits = dict(definition.limits or {})
-                if promote and task_mode == "formal":
-                    # Trial budgets do not carry into the promoted formal run.
-                    for key in SAMPLE_COLLECTION_LIMITS:
-                        definition_limits.pop(key, None)
-                if task_mode == "sample":
-                    base_limit_values = dict(BATCH_COLLECTION_LIMITS["sample"])
-                elif explicit_limits is not None:
-                    base_limit_values = explicit_limits.model_dump()
-                else:
-                    base_limit_values = formal_collection_limits(
-                        collection_policy
-                    )
-                if definition_limits:
-                    effective_limits = {
-                        key: definition_limits.get(
-                            key, base_limit_values.get(key)
-                        )
-                        for key in ("max_urls", "max_products", "max_seconds")
-                    }
-                    materialize_limits = None
-                else:
-                    effective_limits = {
-                        key: base_limit_values.get(key)
-                        for key in ("max_urls", "max_products", "max_seconds")
-                    }
-                    materialize_limits = dict(effective_limits)
-                task_rate = {
-                    **default_rate,
-                    **rate_policies.get(
-                        normalize_domain(definition.domain), {}
-                    ),
-                }
-                raw_concurrency = definition_limits.get("concurrency")
-                if isinstance(raw_concurrency, dict):
-                    raw_concurrency = raw_concurrency.get(
-                        "product", raw_concurrency.get("navigation")
-                    )
-                if raw_concurrency is not None:
-                    task_rate["concurrency"] = int(raw_concurrency)
-                if definition_limits.get("per_domain_rps") is not None:
-                    task_rate["per_domain_rps"] = float(
-                        definition_limits["per_domain_rps"]
-                    )
-                if definition_limits.get("delay_ms") is not None:
-                    task_rate["delay_ms"] = int(definition_limits["delay_ms"])
-                max_attempts = definition_limits.get("max_attempts")
-                if max_attempts is None:
-                    max_attempts = task_rate.get("max_attempts") or 2
-                try:
-                    task = build_task(
-                        rule_path=rules / str(rule["path"]),
-                        task_id=f"web-{uuid.uuid4().hex[:12]}",
-                        task_type=definition.task_type,
-                        max_urls=effective_limits["max_urls"],
-                        max_products=effective_limits["max_products"],
-                        max_seconds=effective_limits["max_seconds"],
-                        max_attempts=int(max_attempts),
-                        proxy=proxy_override or definition.proxy or site.proxy,
-                        target_entry=target_entry(definition.input_url),
-                        archive_mode=(
-                            payload.archive_mode if payload is not None else "off"
-                        ),
-                        archive_root=(
-                            payload.archive_root if payload is not None else None
-                        ),
-                        archive_sample_limit=(
-                            payload.archive_sample_limit
-                            if payload is not None
-                            else 20
-                        ),
-                        archive_max_bytes=(
-                            payload.archive_max_bytes
-                            if payload is not None
-                            else None
-                        ),
-                        archive_reuse=(
-                            payload.archive_reuse
-                            if payload is not None
-                            else False
-                        ),
-                        offline=payload.offline if payload is not None else False,
-                        concurrency=task_rate.get("concurrency"),
-                        delay_ms=task_rate.get("delay_ms"),
-                        retry_backoff_ms=task_rate.get("backoff_ms"),
-                        rate_policy=task_rate,
-                        max_navigation=definition_limits.get("max_navigation"),
-                    )
-                except (RuleError, ContractError) as exc:
-                    skipped.append(
-                        {**item, "reason": f"规则包无法构建任务：{exc}"}
-                    )
-                    continue
-                task.batch_id = batch_id
-                task.site_key = site.site_key
-                task.domain_key = definition.domain or site.domain
-                task.market = (
-                    normalize_market(definition.market)
-                    or normalize_market(rule.get("market"))
-                    or normalize_market(batch.market)
-                    or None
-                )
-                task.input["collection_mode"] = task_mode
-                task.input["workbench_node_id"] = definition.node_id
-                if entry := target_entry(definition.input_url):
-                    task.input["target_entry"] = entry
-                task.state = "QUEUED"
-                if rule.get("sha256"):
-                    task.rule_sha256 = str(rule["sha256"])
-                if rule.get("package_sha256"):
-                    task.rule_package_sha256 = str(rule["package_sha256"])
-                try:
-                    created = store.create_task_for_site(
-                        task,
-                        site_key=site.site_key,
-                        expected_task_id=site.task_id,
-                        promote_trial=promotion_pending and promote,
-                        workbench_node_id=definition.node_id,
-                        promote_workbench_mode=(
-                            "formal"
-                            if promote and definition.collection_mode != "formal"
-                            else None
-                        ),
-                        materialize_limits=materialize_limits,
-                    )
-                except BatchTransitionError as exc:
-                    current = require_batch(batch_id)
-                    if current.collection_mode == "formal":
-                        return promotion_result(current)
-                    raise _error(
-                        "INVALID_STATE",
-                        "请先完成或取消当前试采和接入任务",
-                        409,
-                    ) from exc
-                except BatchNotFoundError:
-                    skipped.append({**item, "reason": "站点在批次中不存在"})
-                    continue
-                if not created:
-                    skipped.append({**item, "reason": "站点已开始"})
-                    continue
-                promotion_pending = False
-                if materialize_limits is not None:
-                    materialized.append(
-                        {
-                            "site_key": site.site_key,
-                            "node_id": definition.node_id,
-                            "limits": materialize_limits,
-                        }
-                    )
-                accepted.append(
-                    {
-                        "site_key": site.site_key,
-                        "domain": site.domain,
-                        "task_id": task.task_id,
-                        "node_id": definition.node_id,
-                        "rule_id": definition.rule_id,
-                        "rule_version": definition.rule_version,
-                        "collection_mode": task_mode,
-                        "limits_materialized": materialize_limits is not None,
-                    }
-                )
-                continue
-            if rules is None or not rules.is_dir():
-                skipped.append({**item, "reason": "服务未配置规则目录"})
-                continue
-            retired = _retired_site_rule(
-                store, site_key=site.site_key, rule_id=site.rule_id
-            )
-            if retired is not None:
-                skipped.append(
-                    {
-                        **item,
-                        "reason": (
-                            "站点规则已停用："
-                            f"{retired.rule_id}@{retired.rule_version}"
-                        ),
-                    }
-                )
-                continue
-            rule, rule_note = match_target(
-                site.site_key, site.input_value, entries, batch.collection_mode is not None, batch.market,
-            )
-            conflict = market_conflict(rule, batch.market) if rule else None
-            if site.readiness != "ready":
-                if (onboarding_budget is not None and build_manager is not None
-                    and site.readiness == "needs_onboarding" and not site.task_id and not conflict):
-                    try:
-                        build = build_manager.start(
-                            batch, site, max_products=6,
-                            max_total_seconds=onboarding_budget["max_seconds"],
-                            repair_rounds=1,
-                            proxy=proxy_override or site.proxy, auto_collect=True,
-                            promote_trial=promotion_pending,
-                            **onboarding_budget,
-                        )
-                    except BatchTransitionError as exc:
-                        current = require_batch(batch_id)
-                        if current.collection_mode == "formal":
-                            return promotion_result(current)
-                        raise _error("INVALID_STATE", "请先完成或取消当前试采和接入任务", 409) from exc
-                    except BuildError as exc:
-                        skipped.append({**item, "reason": str(exc)})
-                    else:
-                        onboarding.append({**item, "build_id": build.build_id})
-                        promotion_pending = False
-                    continue
-                if conflict:
-                    reason = conflict
-                elif site.readiness == "needs_onboarding" and rule is None:
-                    reason = rule_note
-                else:
-                    reason = READINESS_SKIP.get(
-                        site.readiness, f"站点状态为 {site.readiness}"
-                    )
-                skipped.append({**item, "reason": reason})
-                continue
-            if rule is None:
-                skipped.append({**item, "reason": rule_note})
-                continue
-            if conflict:
-                skipped.append({**item, "reason": conflict})
-                continue
-            if "product" not in rule.get("task_types", []):
-                skipped.append({**item, "reason": "规则包不支持商品任务"})
-                continue
-            try:
-                if collection_mode == "formal":
-                    version = store.get_rule_version(rule["rule_id"], rule["rule_version"])
-                    build = store.get_build(version.source_build_id) if version and version.source_build_id else None
-                    if (
-                        build is not None
-                        and build.request.get("auto_collect")
-                        and (build.request.get("catalog") or {}).get("catalog_scope") == "sample"
-                    ):
-                        package = load_rule(rules / str(rule["path"]))
-                        if (
-                            target_entry_mode(package, target_entry(site.input_value)) != "product"
-                            and not rule_has_catalog_discovery(package)
-                        ):
-                            skipped.append({**item, "reason": "旧规则只验证了入口试采，请先补齐目录发现范围"})
-                            continue
-                task = build_task(
-                    rule_path=rules / str(rule["path"]),
-                    task_id=f"web-{uuid.uuid4().hex[:12]}",
-                    task_type="product",
-                    max_urls=limits.max_urls,
-                    max_products=limits.max_products,
-                    max_seconds=limits.max_seconds,
-                    max_attempts=(
-                        rate_policy["max_attempts"]
-                        if rate_policy.get("max_attempts") is not None
-                        else limits.max_attempts
-                    ),
-                    proxy=proxy_override or site.proxy,
-                    archive_mode=payload.archive_mode if payload is not None else "off",
-                    archive_root=payload.archive_root if payload is not None else None,
-                    archive_sample_limit=(
-                        payload.archive_sample_limit if payload is not None else 20
-                    ),
-                    archive_max_bytes=(
-                        payload.archive_max_bytes if payload is not None else None
-                    ),
-                    archive_reuse=payload.archive_reuse if payload is not None else False,
-                    offline=payload.offline if payload is not None else False,
-                    concurrency=rate_policy.get("concurrency"),
-                    delay_ms=rate_policy.get("delay_ms"),
-                    retry_backoff_ms=rate_policy.get("backoff_ms"),
-                    rate_policy=rate_policy,
-                )
-            except (RuleError, ContractError) as exc:
-                skipped.append({**item, "reason": f"规则包无法构建任务：{exc}"})
-                continue
-            task.batch_id = batch_id
-            task.site_key = site.site_key
-            if collection_mode:
-                task.input["collection_mode"] = collection_mode
-                if entry := target_entry(site.input_value):
-                    task.input["target_entry"] = entry
-            task.state = "QUEUED"
-            task.domain_key = normalize_site(site.input_value).site_key or site.domain
-            task.market = (
-                normalize_market(batch.market)
-                or normalize_market(rule.get("market"))
-                or None
-            )
-            if rule.get("sha256"):
-                task.rule_sha256 = str(rule["sha256"])
-            if rule.get("package_sha256"):
-                task.rule_package_sha256 = str(rule["package_sha256"])
-            try:
-                created = store.create_task_for_site(
-                    task,
-                    site_key=site.site_key,
-                    expected_task_id=site.task_id,
-                    promote_trial=promotion_pending,
-                )
-            except BatchTransitionError as exc:
-                current = require_batch(batch_id)
-                if current.collection_mode == "formal":
-                    return promotion_result(current)
-                raise _error("INVALID_STATE", "请先完成或取消当前试采和接入任务", 409) from exc
-            except BatchNotFoundError:
-                skipped.append({**item, "reason": "站点在批次中不存在"})
-                continue
-            if not created:
-                skipped.append({**item, "reason": "站点已开始"})
-                continue
-            promotion_pending = False
-            accepted.append(
-                {
-                    "site_key": site.site_key,
-                    "domain": site.domain,
-                    "task_id": task.task_id,
-                }
-            )
-        return {
-            "accepted": accepted,
-            "onboarding": onboarding,
-            "skipped": skipped,
-            "materialized": materialized,
-            "batch": batch_payload(require_batch(batch_id), detail=True),
-        }
-
-    @app.post("/api/batches/{batch_id}/pause", status_code=202)
-    def pause_batch(batch_id: str) -> dict[str, Any]:
-        return control_batch(batch_id, "pause")
-
-    @app.post("/api/batches/{batch_id}/resume", status_code=202)
-    def resume_batch(batch_id: str) -> dict[str, Any]:
-        return control_batch(batch_id, "resume")
-
-    @app.post("/api/batches/{batch_id}/cancel", status_code=202)
-    def cancel_batch(batch_id: str) -> dict[str, Any]:
-        return control_batch(batch_id, "cancel")
-
-    @app.post("/api/batches/{batch_id}/archive", status_code=202)
-    def archive_batch(batch_id: str) -> dict[str, Any]:
-        try:
-            batch = store.request_archive_batch(batch_id)
-        except BatchNotFoundError as exc:
-            raise _error("NOT_FOUND", str(exc), 404) from exc
-        except BatchTransitionError as exc:
-            raise _error("INVALID_STATE", str(exc), 409) from exc
-        return {"accepted": True, "batch": batch_payload(batch, detail=True)}
-
-    @app.post("/api/batches/{batch_id}/restore", status_code=202)
-    def restore_batch(batch_id: str) -> dict[str, Any]:
-        try:
-            batch = store.request_restore_batch(batch_id)
-        except BatchNotFoundError as exc:
-            raise _error("NOT_FOUND", str(exc), 404) from exc
-        return {"accepted": True, "batch": batch_payload(batch, detail=True)}
-
-    @app.get("/api/batches/{batch_id}/export")
-    def export_batch(batch_id: str, partial: bool = False) -> Response:
-        try:
-            batch, sites, runs = store.read_batch_snapshot(batch_id)
-        except BatchNotFoundError as exc:
-            raise _error("NOT_FOUND", str(exc), 404) from exc
-        tasks = {task.task_id: task for task in runs}
-        if not partial and any(
-            not site.delivery_task_id and site.task_id in tasks
-            and tasks[site.task_id].state in ACTIVE_TASK_STATES | {"DRAFT"}
-            for site in sites
-        ):
-            raise _error(
-                "EXPORT_NOT_READY",
-                "batch has active tasks; use partial=true",
-                409,
-            )
-        manifest_sites: list[dict[str, Any]] = []
-        summaries = {task_id: _summary(store, task, root) for task_id, task in tasks.items()}
-        buffer = io.BytesIO()
-        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-            for site in sites:
-                current = tasks.get(site.task_id or "")
-                task = delivery_task(site, tasks)
-                summary = summaries[task.task_id] if task else None
-                validity = summary["result_validity"] if summary else None
-                include_files = bool(
-                    task
-                    and exportable_delivery(task)
-                    and validity
-                    and (
-                        validity == "CURRENT"
-                        or (partial and validity in {"PARTIAL", "CANCELLED"})
-                    )
-                )
-                files: list[str] = []
-                if include_files and task:
-                    safe_site = re.sub(r"[^A-Za-z0-9_.-]+", "-", site.site_key)
-                    for name, path in task_export_files(task.task_id):
-                        archive.write(path, arcname=f"sites/{safe_site}/{name}")
-                        files.append(name)
-                if not site.task_id:
-                    export_status = (
-                        "not_started"
-                        if site.readiness == "ready"
-                        else site.readiness
-                    )
-                elif summary is None:
-                    export_status = "awaiting_review" if current and current.input.get("feedback_id") else "missing"
-                elif summary["state"] == "CANCELLED":
-                    export_status = "partial" if files else "cancelled"
-                elif summary["state"] in ACTIVE_TASK_STATES or summary["state"] == "DRAFT":
-                    export_status = "running"
-                elif summary["outcome"] == "COMPLETED":
-                    if not {"products.csv", "task-result.json"}.issubset(files):
-                        export_status = "missing"
-                    elif task and task.input.get("collection_mode") == "formal" and not summary["counts"].get("valid_products"):
-                        export_status = "empty"
-                    else:
-                        export_status = "sample" if task and task.input.get("collection_mode") == "sample" else "complete"
-                elif summary["outcome"] == "PARTIAL":
-                    export_status = "partial"
-                else:
-                    export_status = "failed"
-                if (
-                    summary is not None
-                    and not include_files
-                    and validity in {"STALE_RULE", "PURGED", "UNKNOWN"}
-                ):
-                    export_status = validity.lower()
-                delivery_source = None
-                if task is not None:
-                    delivery_source = (
-                        "adopted"
-                        if task.input.get("feedback_id") or task.input.get("feedback_ids")
-                        else "current"
-                    )
-                manifest_sites.append(
-                    {
-                        "site_key": site.site_key,
-                        "domain": site.domain,
-                        "input_value": site.input_value,
-                        "readiness": site.readiness,
-                        "note": site.note,
-                        "task_id": task.task_id if task else None,
-                        "delivery_task_id": site.delivery_task_id,
-                        "delivery_source": delivery_source,
-                        "rule_id": task.plan_id if task else None,
-                        "rule_version": task.plan_version if task else None,
-                        "rule_sha256": task.rule_sha256 if task else None,
-                        "finished_at": task.finished_at if task else None,
-                        "current_task_id": site.task_id,
-                        "current_task_state": current.state if current else None,
-                        "collection_mode": (task.input.get("collection_mode") if task else None),
-                        "task_state": summary["state"] if summary else None,
-                        "outcome": summary["outcome"] if summary else None,
-                        "stop_reason": summary["stop_reason"] if summary else None,
-                        "result_validity": validity,
-                        "result_validity_reason": (
-                            summary["result_validity_reason"] if summary else None
-                        ),
-                        "result_exportable": bool(files),
-                        "export_status": export_status,
-                        "files": files,
-                        "counts": summary["counts"] if summary and export_status != "running" else None,
-                        "coverage": summary["coverage"] if summary and export_status != "running" else None,
-                        "quality_exceptions": (
-                            summary["quality_exceptions"] if summary else []
-                        ),
-                    }
-                )
-            batch_summary = summarize_batch(batch, sites, tasks, summaries)
-            for key in ("valid_products", "failed_products"):
-                batch_summary[key] = sum(
-                    (item["counts"] or {}).get(key, 0)
-                    for item in manifest_sites
-                    if "task-result.json" in item["files"]
-                )
-            manifest = {
-                "generated_at": utc_now(),
-                "batch": batch_summary,
-                "sites": manifest_sites,
-            }
-            archive.writestr(
-                "batch.json",
-                json.dumps(manifest, ensure_ascii=False, indent=2),
-            )
-            text = io.StringIO()
-            writer = csv.writer(text)
-            writer.writerow(
-                [
-                    "site_key",
-                    "domain",
-                    "readiness",
-                    "task_id",
-                    "delivery_source",
-                    "rule_id",
-                    "rule_version",
-                    "finished_at",
-                    "task_state",
-                    "outcome",
-                    "result_validity",
-                    "export_status",
-                    "valid_products",
-                    "failed_products",
-                    "stop_reason",
-                ]
-            )
-            for item in manifest_sites:
-                counts = item["counts"] or {}
-                writer.writerow(
-                    [
-                        item["site_key"],
-                        item["domain"],
-                        item["readiness"],
-                        item["task_id"] or "",
-                        item["delivery_source"] or "",
-                        item["rule_id"] or "",
-                        item["rule_version"] or "",
-                        item["finished_at"] or "",
-                        item["task_state"] or "",
-                        item["outcome"] or "",
-                        item["result_validity"] or "",
-                        item["export_status"],
-                        counts.get("valid_products", 0),
-                        counts.get("failed_products", 0),
-                        item["stop_reason"] or "",
-                    ]
-                )
-            archive.writestr("sites.csv", text.getvalue().encode("utf-8-sig"))
-        headers = {
-            "Content-Disposition": (
-                f'attachment; filename="'
-                f"{re.sub(r'[^A-Za-z0-9_.-]+', '-', batch.batch_id)}-batch.zip\""
-            )
-        }
-        return Response(
-            content=buffer.getvalue(),
-            media_type="application/zip",
-            headers=headers,
-        )
-
-    def require_build(build_id: str) -> dict[str, Any]:
-        if build_manager is None:
-            raise _error(
-                "BUILD_UNAVAILABLE",
-                "build agent is not configured; start serve with --rules-dir",
-                409,
-            )
-        record = store.get_build(build_id)
-        if record is None:
-            raise _error("NOT_FOUND", f"unknown build: {build_id}", 404)
-        return build_manager.describe(build_id)
-
-    def build_failure(exc: Exception) -> HTTPException:
-        if isinstance(exc, KeyError):
-            return _error("NOT_FOUND", str(exc), 404)
-        return _error("BUILD_CONFLICT", str(exc), 409)
-
     @app.get("/api/builds")
     def list_builds(
-        batch_id: str | None = None,
         site_key: str | None = None,
         origin_task_id: str | None = None,
         feedback_id: str | None = None,
@@ -14148,7 +11669,6 @@ def create_app(
         if build_manager is None:
             raise _error("BUILD_UNAVAILABLE", "build agent is not configured", 409)
         records = store.list_builds(
-            batch_id=batch_id,
             site_key=site_key,
             origin_task_id=origin_task_id,
             feedback_id=feedback_id,
@@ -14160,164 +11680,6 @@ def create_app(
                 build_manager.describe(record.build_id, event_limit=1)
                 for record in records
             ]
-        }
-
-    @app.post(
-        "/api/batches/{batch_id}/sites/{site_key}/build",
-        status_code=202,
-    )
-    def start_site_build(
-        batch_id: str,
-        site_key: str,
-        payload: BuildStartRequest | None = None,
-    ) -> dict[str, Any]:
-        if build_manager is None:
-            raise _error(
-                "BUILD_UNAVAILABLE",
-                "build agent is not configured; start serve with --rules-dir",
-                409,
-            )
-        if builds_disabled:
-            raise _error(
-                "BUILD_UNAVAILABLE",
-                "build agent is disabled in read-only preview",
-                409,
-            )
-        batch = require_batch(batch_id)
-        site = store.get_batch_site(batch_id, site_key)
-        if site is None:
-            raise _error("NOT_FOUND", f"unknown batch site: {site_key}", 404)
-        request = payload or BuildStartRequest()
-        origin_task_id = (request.origin_task_id or "").strip() or None
-        if origin_task_id:
-            definition = store.get_workbench_task_def(origin_task_id)
-            if definition is None:
-                raise _error(
-                    "NOT_FOUND",
-                    f"unknown workbench task: {origin_task_id}",
-                    404,
-                )
-            if (
-                definition.site_key != site.site_key
-                or definition.batch_id != batch.batch_id
-            ):
-                raise _error(
-                    "INVALID_STATE",
-                    "origin_task_id does not belong to this batch site",
-                    409,
-                )
-        feedback = None
-        if request.feedback_id:
-            if request.mode != "repair":
-                raise _error(
-                    "INVALID_STATE",
-                    "feedback_id is only valid for mode=repair",
-                    409,
-                )
-            feedback = store.get_feedback(request.feedback_id)
-            if feedback is None:
-                raise _error(
-                    "FEEDBACK_NOT_FOUND",
-                    f"unknown feedback: {request.feedback_id}",
-                    404,
-                )
-            if (
-                feedback.site_key != site.site_key
-                or feedback.batch_id != batch.batch_id
-            ):
-                raise _error(
-                    "INVALID_STATE",
-                    "feedback does not belong to this batch site",
-                    409,
-                )
-        if request.mode == "repair" and request.feedback_id:
-            triage_value = (feedback.triage if feedback else None) or "RULE_REPAIR"
-            triage_source = (
-                feedback.triage_source if feedback else None
-            ) or "repair"
-            store.update_feedback(
-                request.feedback_id,
-                status="REPAIRING",
-                triage=triage_value,
-                triage_source=triage_source,
-            )
-        try:
-            if request.mode == "repair":
-                record = build_manager.repair(
-                    batch,
-                    site,
-                    reason=request.reason,
-                    max_products=request.max_products,
-                    max_seconds=request.max_seconds,
-                    max_total_seconds=request.max_total_seconds,
-                    max_input_tokens=request.max_input_tokens,
-                    max_output_tokens=request.max_output_tokens,
-                    proxy=request.proxy,
-                    capture_reasoning=request.capture_reasoning,
-                    repair_rounds=request.repair_rounds,
-                    archive_mode=request.archive_mode,
-                    archive_root=request.archive_root,
-                    archive_sample_limit=request.archive_sample_limit,
-                    archive_max_bytes=request.archive_max_bytes,
-                    feedback_id=request.feedback_id,
-                    request_id=request.request_id,
-                    model_ref=request.model_ref,
-                    origin_task_id=origin_task_id,
-                )
-                if request.feedback_id:
-                    store.update_feedback(
-                        request.feedback_id,
-                        repair_build_id=record.build_id,
-                    )
-            elif request.mode == "rebuild":
-                record = build_manager.rebuild(
-                    batch,
-                    site,
-                    reason=request.reason,
-                    max_products=request.max_products,
-                    max_seconds=request.max_seconds,
-                    max_total_seconds=request.max_total_seconds,
-                    max_input_tokens=request.max_input_tokens,
-                    max_output_tokens=request.max_output_tokens,
-                    proxy=request.proxy,
-                    capture_reasoning=request.capture_reasoning,
-                    repair_rounds=request.repair_rounds,
-                    archive_mode=request.archive_mode,
-                    archive_root=request.archive_root,
-                    archive_sample_limit=request.archive_sample_limit,
-                    archive_max_bytes=request.archive_max_bytes,
-                    catalog_scope=request.catalog_scope,
-                    catalog_products=request.catalog_products,
-                    request_id=request.request_id,
-                    model_ref=request.model_ref,
-                    origin_task_id=origin_task_id,
-                )
-            else:
-                record = build_manager.start(
-                    batch,
-                    site,
-                    max_products=request.max_products,
-                    max_seconds=request.max_seconds,
-                    max_total_seconds=request.max_total_seconds,
-                    max_input_tokens=request.max_input_tokens,
-                    max_output_tokens=request.max_output_tokens,
-                    proxy=request.proxy,
-                    capture_reasoning=request.capture_reasoning,
-                    repair_rounds=request.repair_rounds,
-                    archive_mode=request.archive_mode,
-                    archive_root=request.archive_root,
-                    archive_sample_limit=request.archive_sample_limit,
-                    archive_max_bytes=request.archive_max_bytes,
-                    catalog_scope=request.catalog_scope,
-                    catalog_products=request.catalog_products,
-                    model_ref=request.model_ref,
-                    origin_task_id=origin_task_id,
-                )
-        except BuildError as exc:
-            raise _error("BUILD_CONFLICT", str(exc), 409) from exc
-        return {
-            "accepted": True,
-            "build": build_manager.describe(record.build_id),
         }
 
     @app.post("/api/builds/{build_id}/rebuild", status_code=202)
@@ -14343,10 +11705,7 @@ def create_app(
         if request.request_id:
             existing = store.get_build_by_request_id(request.request_id)
             if existing is not None:
-                if (
-                    existing.batch_id != record.batch_id
-                    or existing.site_key != record.site_key
-                ):
+                if existing.site_key != record.site_key:
                     raise _error(
                         "CONFLICT", "request_id belongs to another build", 409
                     )
@@ -14360,10 +11719,10 @@ def create_app(
                 f"构建仍在进行，不能重新构建：{build_id}",
                 409,
             )
-        batch = require_batch(record.batch_id)
-        site = store.get_batch_site(record.batch_id, record.site_key)
-        if site is None:
-            raise _error("NOT_FOUND", "批次站点不存在", 404)
+        try:
+            target = build_manager.target_for_record(record)
+        except BuildError as exc:
+            raise _error("BUILD_TARGET_MISSING", str(exc), 409) from exc
         original = dict(record.request or {})
         archive = (
             original.get("archive") if isinstance(original.get("archive"), dict) else {}
@@ -14400,27 +11759,25 @@ def create_app(
             "archive_max_bytes": archive.get("max_bytes"),
             "request_id": request.request_id,
         }
-        active_rule = build_manager.ensure_site_rule(site.site_key)
+        active_rule = build_manager.ensure_site_rule(target.site_key)
         installed_rule = bool(
-            site.rule_path
+            target.rule_path
             and rules is not None
-            and (rules / site.rule_path).is_file()
+            and (rules / target.rule_path).is_file()
         )
-        repair = site.readiness == "ready" and (
+        repair = target.readiness == "ready" and (
             active_rule is not None or installed_rule
         )
         try:
             if repair:
                 rebuilt = build_manager.repair(
-                    batch,
-                    site,
+                    target,
                     reason=f"从构建 {build_id} 重新构建",
                     **common,
                 )
             else:
                 rebuilt = build_manager.start(
-                    batch,
-                    site,
+                    target,
                     catalog_scope=catalog_scope,
                     catalog_products=catalog.get("catalog_products"),
                     **common,
@@ -14455,10 +11812,7 @@ def create_app(
         if request.request_id:
             existing = store.get_build_by_request_id(request.request_id)
             if existing is not None:
-                if (
-                    existing.batch_id != record.batch_id
-                    or existing.site_key != record.site_key
-                ):
+                if existing.site_key != record.site_key:
                     raise _error(
                         "CONFLICT", "request_id belongs to another build", 409
                     )
@@ -14472,12 +11826,12 @@ def create_app(
                 f"构建仍在进行，不能全量重写：{build_id}",
                 409,
             )
-        batch = require_batch(record.batch_id)
-        site = store.get_batch_site(record.batch_id, record.site_key)
-        if site is None:
-            raise _error("NOT_FOUND", "批次站点不存在", 404)
+        try:
+            target = build_manager.target_for_record(record)
+        except BuildError as exc:
+            raise _error("BUILD_TARGET_MISSING", str(exc), 409) from exc
         requested_market = (request.market or "").strip().upper()
-        current_market = (batch.market or "").strip().upper()
+        current_market = (target.market or "").strip().upper()
         if requested_market and requested_market != current_market:
             raise _error(
                 "MARKET_CHANGE_NOT_SUPPORTED",
@@ -14507,8 +11861,7 @@ def create_app(
             catalog_scope = "sample"
         try:
             rewritten = build_manager.rebuild(
-                batch,
-                site,
+                target,
                 reason=f"从构建 {build_id} 全量重写",
                 max_products=original.get("max_products"),
                 max_seconds=(
@@ -14568,17 +11921,14 @@ def create_app(
                 f"构建仍在进行，不能基于候选继续修复：{build_id}",
                 409,
             )
-        batch = require_batch(record.batch_id)
-        site = store.get_batch_site(record.batch_id, record.site_key)
-        if site is None:
-            raise _error("NOT_FOUND", "批次站点不存在", 404)
+        try:
+            target = build_manager.target_for_record(record)
+        except BuildError as exc:
+            raise _error("BUILD_TARGET_MISSING", str(exc), 409) from exc
         if request.request_id:
             existing = store.get_build_by_request_id(request.request_id)
             if existing is not None:
-                if (
-                    existing.batch_id != record.batch_id
-                    or existing.site_key != record.site_key
-                ):
+                if existing.site_key != record.site_key:
                     raise _error(
                         "CONFLICT", "request_id belongs to another build", 409
                     )
@@ -14649,7 +11999,7 @@ def create_app(
                 else None
             )
         else:
-            active_rule = store.get_site_rule(site.site_key)
+            active_rule = store.get_site_rule(target.site_key)
         if active_rule is None:
             raise _error(
                 "RULE_NOT_ACTIVE",
@@ -14680,8 +12030,7 @@ def create_app(
             archive_mode = "off"
         try:
             continued = build_manager.repair_candidate(
-                batch,
-                site,
+                target,
                 base_rule=candidate,
                 parent_build_id=record.build_id,
                 context_mode=request.context_mode,
@@ -15045,25 +12394,6 @@ def create_app(
         except (HarnessStateError, ValueError) as exc:
             raise build_failure(exc) from exc
         return {"accepted": True, "build": result}
-
-    if build_manager is not None and not read_only:
-
-        def _auto_import_ready_batch(batch_id: str, site_key: str) -> None:
-            if store.get_workbench_batch_import(batch_id) is None:
-                return
-            with workbench_import_lock:
-                try:
-                    _import_workbench_batch(
-                        WorkbenchBatchImportRequest(batch_id=batch_id)
-                    )
-                except Exception:
-                    logger.exception(
-                        "auto-import after build failed for %s/%s",
-                        batch_id,
-                        site_key,
-                    )
-
-        build_manager.on_site_ready = _auto_import_ready_batch
 
     if frontend_mounted:
         assets_dir = FRONTEND_DIST_DIR / "assets"

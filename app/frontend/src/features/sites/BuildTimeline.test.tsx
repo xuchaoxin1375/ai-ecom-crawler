@@ -6,7 +6,6 @@ import { BuildTimeline } from "./BuildTimeline";
 function build(overrides: Partial<BuildStatus> = {}): BuildStatus {
   return {
     build_id: "build-1",
-    batch_id: "b-1",
     site_key: "site.fr",
     state: "RUNNING",
     outcome: null,

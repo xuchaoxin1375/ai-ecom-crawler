@@ -1,8 +1,8 @@
 # 生产应用（app/）
 
-**AI 建规则、平台管规则运行的生产应用**：构建期由 AI 分析站点、生成、验证和修复规则；运行期由确定性执行器按固定规则版本采集；本目录提供本地 Web 工作台、任务账本、执行器和导出 CLI。当前已落地 **D02 数据合同与导出 CLI**、**D04 v0 静态执行器**、**浏览器 adapter v0**、**hybrid adapter discovery**、**批次工作台阶段 1／任务控制台** 和 **构建期依赖请求桥**：规则包 → 发现／获取／提取 → SQLite 任务账本 → D02 导出。静态 worker 带跨进程任务租约和资源登记／回收；浏览器 worker 按任务启动 Patchright CDP，登记并回收浏览器进程和 profile；hybrid 规则把 C2 discovery 交给包内 adapter 子进程，商品页仍由声明式 `fetch`／`extract` 处理；批次对象把导入站点、规则匹配和成员任务组织成用户工作流；构建期 `request_dependency` 通过工作区文件桥请求基线／allowlist 依赖或一次性审批。完整跨进程 A20 和 adapter 浏览器资源配额仍未实现；跨重启构建会话恢复已接入并按需继续；2026-11-23 已用真实 `opencode serve` + `deepseek-v4.1-flash` 跑通工具调用、自然完成、站点级构建和 trace，并接入批次站点详情。
+**AI 建规则、平台管规则运行的生产应用**：构建期由 AI 分析站点、生成、验证和修复规则；运行期由确定性执行器按固定规则版本采集；本目录提供本地 Web 工作台、任务账本、执行器和导出 CLI。当前已落地 **D02 数据合同与导出 CLI**、**D04 v0 静态执行器**、**浏览器 adapter v0**、**hybrid adapter discovery**、**任务工作台** 和 **构建期依赖请求桥**：规则包 → 发现／获取／提取 → SQLite 任务账本 → D02 导出。静态 worker 带跨进程任务租约和资源登记／回收；浏览器 worker 按任务启动 Patchright CDP，登记并回收浏览器进程和 profile；hybrid 规则把 C2 discovery 交给包内 adapter 子进程，商品页仍由声明式 `fetch`／`extract` 处理；任务树节点直接拥有规则、运行和接入状态；构建期 `request_dependency` 通过工作区文件桥请求基线／allowlist 依赖或一次性审批。完整跨进程 A20 和 adapter 浏览器资源配额仍未实现；跨重启构建会话恢复已接入并按需继续；2026-11-23 已用真实 `opencode serve` + `deepseek-v4.1-flash` 跑通工具调用、自然完成、站点级构建和 trace。
 
-> 2026-11-27 前端收口：批次列表、批次详情和站点详情页面已退役，批次只作为任务工作台的“新建批次／添加已有批次”动作，任务统一归入任务树目标目录；站点级构建启动／修复入口暂未迁入，构建记录仍可查看。以下涉及批次／站点详情页面的段落按后端能力和历史记录理解。
+> 2026-12-02 批次核心退役：`batches`、`batch_sites`、`batch_id`、`/api/batches/*` 和隐藏接入批次已从代码、数据库与现行工作台删除；任务只归属任务树节点。历史批次设计与验收记录保留在 `docs/45`、`docs/48`、`docs/58` 等文档中，仅作背景。
 
 ## 边界
 
@@ -35,14 +35,14 @@
 - `task_resources` 资源登记：登记子进程 PID 和 profile／临时目录；任务结束、取消或过期接管时按租约令牌回收，避免误删新持有者的资源。
 - 构建 harness 适配器：`harness/` 提供 `HarnessAdapter`、`OpenCodeHttpAdapter`、`OpenCodeServer`、构建工作区、HTTP/SSE 客户端和事件归一化；真实 `opencode serve` 的 session／事件／权限探针已跑通。
 - 构建期依赖请求桥：每个工作区写入 `request-dependency` 插件，Agent 调用 `request_dependency` 后写 `control/dependencies/requests/<id>.json`；`DependencyBridge` 在 host 侧按 `DependencyPolicy` 返回基线／allowlist 结果、安装 allowlist 包、挂起一次性审批或取消未决请求，再写 `responses/<id>.json`。安装支持 build 解释器的 `pip` 和 `uv pip --python`，安装后用 `importlib.metadata` 验证版本。
-- 批次目录树已退役（2026-12-02）：`batch_folders` 表、`batches.folder_id`、`GET /api/batch-tree`、`/api/batch-folders...`、`POST /api/batches/move` 和目录筛选已从生产代码删除；旧库首次以可写模式打开时直接删除旧表和列。工作台用目录组织任务，批次只保留启动、隐藏接入和 `batch_id` 等尚未拆完的路径；设计与历史验收见 `docs/48`。
-- 前端：`frontend/` 是唯一 React 前端，覆盖任务工作台（任务树、最近任务、运行信息、目录批量导入）、任务列表／详情、构建记录／详情、模型配置和系统设置；批次列表、批次详情、站点详情、批次目录树和批次导入弹窗已退役，批次只保留启动、隐藏接入和 `batch_id` 等未拆路径。
-- 站点构建入口：`needs_onboarding` 站点可在站点详情启动构建 Agent；站点进入 `building`，主机验证通过后规则以 `candidate` 安装并自动激活、站点变为 `ready`，失败则回到 `needs_onboarding`；已可采站点的定向修复默认只产生候选，需在站点详情人工激活。已 `ready` 的站点可在同一面板使用“重新验证／修复规则”：构建 Agent 读取已安装规则、当前任务结果和样例页，修复描述块／字段缺口后重新验证；失败时保留原规则和已有采集数据。修复 brief 自动带当前任务的计数、覆盖、内容审计、前 10 条质量异常和最多 8 个样本 URL。站点详情提供 SSE 构建时间线（思考、工具调用、可见文本按时间合并；思考默认展开并实时追加）、“验证失败后自动修复 1 轮”、“全量目录”和“归档样例页面”；本地试点默认开启实时思考并写入 trace，`ECOM_BUILD_CAPTURE_REASONING=0`／`ECOM_BUILD_PERSIST_REASONING=0` 可关闭；构建启动前 host 机会式探测 robots.txt，只把 `Sitemap:` URL 注入 brief，失败不阻塞，不读整份、不按 disallow 拦截；构建 workspace 写入 `work/AGENTS.md` 固定阅读顺序和“不要读 robots 全文”的规则；全量目录只提高规则目标商品数，验证仍用少量商品，通过后从批次详情启动全量采集，不设商品数或时长上限。
+- 任务树与批次退役（2026-12-02）：`batches`、`batch_sites`、`batch_id`、`batch_folders`、`/api/batches/*`、隐藏接入批次和批次导入弹窗均已删除；旧库首次以可写模式打开时直接删除旧表、旧列和旧索引。工作台仅用目录与任务节点组织规则、运行和接入状态；历史设计见 `docs/48`、`docs/58`。
+- 前端：`frontend/` 是唯一 React 前端，覆盖任务工作台（任务树、最近任务、运行信息）、任务列表／详情、构建记录／详情、模型配置和系统设置；批次列表、批次详情、站点详情和批次导入弹窗已退役。
+- 任务接入入口：没有规则的任务节点在启动时创建接入构建；构建成功后规则以 `candidate` 安装，任务节点随即拥有可用规则。已有规则的任务可启动运行、查看构建时间线和候选版本；修复默认只产生候选，需在任务详情人工激活。修复 brief 自动带当前任务的计数、覆盖、内容审计、前 10 条质量异常和最多 8 个样本 URL。任务详情提供 SSE 构建时间线（思考、工具调用、可见文本按时间合并；思考默认展开并实时追加）、“验证失败后自动修复 1 轮”、“全量目录”和“归档样例页面”；本地试点默认开启实时思考并写入 trace，`ECOM_BUILD_CAPTURE_REASONING=0`／`ECOM_BUILD_PERSIST_REASONING=0` 可关闭；构建启动前 host 机会式探测 robots.txt，只把 `Sitemap:` URL 注入 brief，失败不阻塞，不读整份、不按 disallow 拦截；构建 workspace 写入 `work/AGENTS.md` 固定阅读顺序和“不要读 robots 全文”的规则；全量目录只提高规则目标商品数，验证仍用少量商品，通过后从任务节点启动全量采集，不设商品数或时长上限。
 - 描述块合成与审计：规则可用 `compose` 按 DOM 顺序合并叙事正文、`ul.feature-list`、规格标签页等多个块，块级去重并支持 `exclude_selectors` 排除促销角标；`extract.fields.description_html.audit.blocks` 声明必须进入最终描述的页面块。主机验证会检查 `content_audit.description_gaps`，有缺口时触发自动修复；任务结果的 `content_audit` 记录审计商品数和缺口样例，任务详情显示“内容完整度”。
 - 已采数据预览：站点详情在任务运行中每 3 秒刷新最近有效商品，展示图片、名称、价格、品牌／分类和来源链接；任务结束后保留最近 10 条预览。下方“CSV 表格预览”按导出 9 列结构分页展示（运行中读 `products.jsonl`，结束后读 `products.csv`）；点击主图在弹窗内查看大图并支持缩放、复制 URL、下载和打开原图，点击“查看全文”在弹窗内查看完整描述并支持复制文本／HTML 和在应用内预览来源页。
 - 构建 trace：每次构建在 `out/trace.json`／`out/trace.md` 记录阶段、工具调用、输入摘要、截断输出、可见消息、tokens／费用、主机验证结果、自动修复轮次和样例存档统计；本地试点默认捕获并写入 reasoning，并写 `out/agent-activity.jsonl`；`ECOM_BUILD_CAPTURE_REASONING=0`／`ECOM_BUILD_PERSIST_REASONING=0` 可关闭。模型、provider 和 variant（思考等级）在构建状态和 trace 中标出。验证前先静态编译规则里的 CSS／XPath 选择器，避免把 `plan_error` 拖到真实抓取阶段。
 - Agent 对话时间线：构建和任务详情先显示启动指令、`build-brief.md`、自动修复和人工补充指令；输入提示词写在构建工作区 `out/prompts.jsonl`，人工补充指令正文写入 `build_continuations.message_text`。时间线默认全部展开并提供全局展开/收起；Markdown 使用 Streamdown（CJK 插件，不启用 Shiki 高亮）；失败、中断和成功构建都可继续同一会话，继续先返回 202、会话连接在后台完成；当前轮耗时由 `turn_elapsed_seconds` 返回。头部可切换经典版和新版预览（新版按轮次分组、固定输入框、Running 可停止本轮），选择存入 `ecom.agentTimeline.version`。设计见 [83](../docs/83-Agent对话时间线与输入提示词设计.md)。
-- 出口代理：`ECOM_FETCH_PROXY`／`ECOM_BUILD_PROXY`、`--proxy` 和构建 API `proxy` 支持静态／浏览器出口；构建、验证和批次任务沿用同一出口，规则包不写代理 URL。2026-11-23 用 mihomo US 出口将 `sixmoondesigns.com` 的 CNY 样本修正为 USD 3／3。
+- 出口代理：`ECOM_FETCH_PROXY`／`ECOM_BUILD_PROXY`、`--proxy` 和构建 API `proxy` 支持静态／浏览器出口；构建、验证和任务运行沿用同一出口，规则包不写代理 URL。2026-11-23 用 mihomo US 出口将 `sixmoondesigns.com` 的 CNY 样本修正为 USD 3／3。
 - FastAPI API：健康、规则目录、任务列表／详情、创建／启动／暂停／恢复／取消／归档／还原、URL／商品分页、SSE 和 zip 导出。
 - 账本增加 `site_key`、`domain_key`、`market`、`rule_path`、`archived_at` 和创建幂等键；旧库自动加列。
 
@@ -50,7 +50,7 @@
 
 - 虚拟列表、任意点击序列和 POST／GraphQL；当前 `load_more`／`infinite_scroll` 只支持追加型列表，内部滚动容器（`container`）的追加型列表已有本地 fixture。
 - 跨进程 A20 的真实资源配额和浏览器实例配额；跨机租约为 v1 外，当前租约在单机 SQLite 上验证。
-- 永久移除、异步残留回收、跨重启构建会话恢复；站点级构建入口、验证失败自动修复 1 轮、构建记录列表／详情、失败构建手动继续和权限／依赖审批已接入。真实模型 `request_dependency` 调用已走查，生产安装器仍需显式 opt-in。A16 1280 已于 2026-11-23 验收；Chromium／Edge／Firefox／Playwright WebKit 四引擎已自验，真实 Safari／读屏未测。
+- 永久移除、异步残留回收；任务节点接入、验证失败自动修复 1 轮、构建记录列表／详情、失败构建手动继续和权限／依赖审批已接入。真实模型 `request_dependency` 调用已走查，生产安装器仍需显式 opt-in。A16 1280 已于 2026-11-23 验收；Chromium／Edge／Firefox／Playwright WebKit 四引擎已自验，真实 Safari／读屏未测。
 - 跨机浏览器孤儿回收为 v1 外；本机强杀 worker 后的租约接管已演练，浏览器进程和 profile 会被回收。
 
 ## 布局
@@ -58,7 +58,7 @@
 - `src/ecom_crawler/`：应用代码。
 - `src/ecom_crawler/runtime/`、`executor/`：从 R06 抽取的静态运行时和提取器；`runtime/browser.py` 是 Patchright CDP 浏览器 fetcher。
 - `src/ecom_crawler/web/`：本地 FastAPI 应用。
-- `frontend/`：React 19 + TypeScript + Vite + Tailwind v4 的唯一前端（任务工作台 + 任务列表／详情 + 构建记录 + 模型配置 + 系统设置）；批次管理面已退役，批次只保留启动、隐藏接入和 `batch_id` 等未拆路径；构建产物挂在 `/`；设计依据见 `docs/35` 和 ADR 0012。
+- `frontend/`：React 19 + TypeScript + Vite + Tailwind v4 的唯一前端（任务工作台 + 任务列表／详情 + 构建记录 + 模型配置 + 系统设置）；批次管理面已删除；构建产物挂在 `/`；设计依据见 `docs/35` 和 ADR 0012。
 - `src/ecom_crawler/execution.py`、`bridge.py`：执行入口与 R06→D02 转换。
 - `schemas/`：候选输入、内部商品记录和任务结果的 JSON Schema。
 - `tests/`：T1 契约／单元测试和本地 fixture 集成测试，无外部网络。
@@ -77,7 +77,7 @@ python -m uv run --project app --extra dev --frozen --no-sync python app/tests/r
 python -m uv run --project app --extra dev --frozen --no-sync ruff check app
 ```
 
-不带参数时运行基础契约快跑组。涉及批次或任务接口时运行 `api`，用进程内 FastAPI `TestClient` 和临时 SQLite，可加 `-k` 定位到具体用例。运行 `all` 无需手动启动面板，涉及采集和浏览器的用例会自行启动本地夹具。`all` 默认按 CPU 选择 2～4 个 worker（4 核及以下 2，10 核 4），Windows 使用 Job Object、Linux 和 macOS 使用独立 session 进程组回收进程树；`--jobs N` 可显式指定，`all --jobs 1` 回退串行，带 `-k` 且未显式指定 `--jobs 2+` 时自动串行。大模块按用例拆分，分片优先使用 `tests/test-timings.json` 的逐用例耗时。`parallel` 对应构建和运行时两组。CI 使用默认并行 `all`，有失败或跳过时返回非零。`-q` 保留模块和分片耗时。 [后端测试分组](../docs/23-测试策略.md#后端测试怎么跑) · [什么时候起服务](../docs/23-测试策略.md#什么时候起服务)
+不带参数时运行基础契约快跑组。涉及任务或工作台接口时运行 `api`，用进程内 FastAPI `TestClient` 和临时 SQLite，可加 `-k` 定位到具体用例。运行 `all` 无需手动启动面板，涉及采集和浏览器的用例会自行启动本地夹具。`all` 默认按 CPU 选择 2～4 个 worker（4 核及以下 2，10 核 4），Windows 使用 Job Object、Linux 和 macOS 使用独立 session 进程组回收进程树；`--jobs N` 可显式指定，`all --jobs 1` 回退串行，带 `-k` 且未显式指定 `--jobs 2+` 时自动串行。大模块按用例拆分，分片优先使用 `tests/test-timings.json` 的逐用例耗时。`parallel` 对应构建和运行时两组。CI 使用默认并行 `all`，有失败或跳过时返回非零。`-q` 保留模块和分片耗时。 [后端测试分组](../docs/23-测试策略.md#后端测试怎么跑) · [什么时候起服务](../docs/23-测试策略.md#什么时候起服务)
 
 进程级恢复演练是单独入口，不进入默认测试发现；它启动真实 `serve` 子进程并在请求在途时强杀，覆盖整机断电式接管、商品明细丢失后的导出重建，以及不可重建时的明确异常。演练使用临时账本和回环 fixture，证据目录不要放入仓库：
 
@@ -167,14 +167,14 @@ python scripts/live_probe.py jsonld https://example.com/p/1 --proxy http://127.0
 - `jsonld` 只输出 `Product`／`ProductGroup` 的字段；原始 HTML 只写入 `--out`，不回显全文。
 - 脚本只读，不创建任务或构建；退出码 `0` 成功，`2` 为可预期失败（含空结果、HTTP 错误、超时），`130` 为用户中断。`--help` 列出全部参数和示例。
 
-### 备份与恢复批次交付
+### 备份与恢复任务交付
 
 1. 记录当前应用版本及 `--db`、`--rules-dir`、`--out-root`。先让在途任务结清，停止 `serve` 和同账本的独立 worker。
-2. 将账本、规则目录和输出目录备到同一批次的私有备份。用 SQLite Backup API 生成独立账本，目录保留原结构和历史版本。数据库记录采用哪次交付，CSV 和结果清单在输出目录。
-3. 先在空目录还原一套，使用原启动命令替换三个路径并追加 `--read-only`。打开[工作台](http://127.0.0.1:8765/#/workbench)，从任务详情下载任务导出包并核对任务编号和 CSV 内容；批次 ZIP 导出已随批次页面退役，历史 ZIP 仍以文件内容为准。
+2. 将账本、规则目录和输出目录备到同一份私有备份。用 SQLite Backup API 生成独立账本，目录保留原结构和历史版本。运行记录、CSV 和结果清单共同决定交付内容。
+3. 先在空目录还原一套，使用原启动命令替换三个路径并追加 `--read-only`。打开[工作台](http://127.0.0.1:8765/#/workbench)，从任务详情下载任务导出包并核对任务编号和 CSV 内容。
 4. 要恢复运行中的任务，先恢复到记录中的原路径，再用原启动参数启动。任务规则路径、构建工作区及自定义归档路径可为绝对路径。OpenCode 未结束会话还依赖原 harness 会话存储。另一路径的只读下载演练只验证历史交付。
 
-备份位置含运行数据和配置，只保存在有权限的仓库外目录。恢复实现及边界见[批次中断与交付恢复](../docs/45-批次采集与交付改进计划.md#批次中断与交付恢复)。
+备份位置含运行数据和配置，只保存在有权限的仓库外目录。恢复实现及边界见[批次中断与交付恢复](../docs/45-批次采集与交付改进计划.md#批次中断与交付恢复)；其中批次对象为历史设计，当前以任务运行和任务导出为准。
 
 ### 重置旧内容
 
@@ -186,12 +186,12 @@ python -m uv run --project app ecom-crawler reset-content --db "$data\tasks.db" 
 python -m uv run --project app ecom-crawler reset-content --db "$data\tasks.db" --rules-dir "$data\rules" --yes
 ```
 
-命令默认 dry-run。`--yes` 会先把账本和规则目录备份到 `<db 目录>/backups/`（可用 `--backup-dir` 改位置），再删除任务、运行、构建、反馈、规则版本、站点规则、激活和回收站内容；`app_settings`、批次、分组保留，批次站点的任务／规则／构建／交付指针清空并回到待接入。旧数据不可恢复时只能从备份还原。
+命令默认 dry-run。`--yes` 会先把账本和规则目录备份到 `<db 目录>/backups/`（可用 `--backup-dir` 改位置），再删除任务、运行、构建、反馈、规则版本、站点规则、激活和回收站内容；`app_settings` 保留。旧数据不可恢复时只能从备份还原。
 
 
 ### 局域网访问
 
-默认只绑定回环地址。需要从同一可信局域网的另一台电脑操作批次、任务或构建时，显式绑定 `0.0.0.0` 并提供访问密钥：
+默认只绑定回环地址。需要从同一可信局域网的另一台电脑操作任务或构建时，显式绑定 `0.0.0.0` 并提供访问密钥：
 
 ```powershell
 $env:ECOM_SERVE_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(24))"
@@ -253,17 +253,17 @@ python -m uv run --project app ecom-crawler preflight --rule /path/to/rule.yaml 
 - `run` 的退出码表示任务是否实际执行；业务结论看 `task-result.json` 的 `outcome`。计划或用法错误返回 2。
 - `run` 是一次性入口，不提供可恢复的控制；需要暂停／恢复／取消时用 `submit` 入队，再在另一个 shell 运行 `worker`，用 `pause`／`resume`／`cancel` 控制。外部暂停 `run` 任务后，`run` 以 2 退出并提示用 `worker` 恢复。
 - `serve` 默认只绑定回环地址；`--host` 为非回环地址时必须提供 `--access-token`／`ECOM_SERVE_TOKEN`（长度 1–256），或使用系统设置页已保存的密钥哈希；浏览器使用登录页和会话 Cookie，命令行仍可用 HTTP Basic，Host 只接受回环、本机地址／主机名和 `--allow-host` 追加项。`--dev-no-auth` 只让本机回环请求跳过访问密钥，局域网仍需密钥，适合开发期使用。默认启动托管 worker（持有 worker 单实例锁）；`--no-worker` 只提供 API／页面，执行由独立 `worker` 进程负责，写接口仍然可用；`--read-only` 要求账本已存在，不启动 worker，不创建可写构建管理，所有非 `GET`／`HEAD`／`OPTIONS` 请求返回 403 `READ_ONLY`，SQLite 以 `mode=ro` 和 `PRAGMA query_only=ON` 打开。页面关闭不会停止后台。
-- 出口代理按任务或进程传入：`--proxy`、`ECOM_FETCH_PROXY`、`ECOM_BUILD_PROXY`。构建 API 的 `proxy` 会写入构建记录和站点，后续批次任务沿用。Worker 优先使用任务已记录的代理，未指定时使用进程默认代理。代理 URL 不接受凭据，API 展示会遮蔽 userinfo。
+- 出口代理按任务或进程传入：`--proxy`、`ECOM_FETCH_PROXY`、`ECOM_BUILD_PROXY`。构建 API 的 `proxy` 会写入构建记录和任务节点，后续任务运行沿用。Worker 优先使用任务已记录的代理，未指定时使用进程默认代理。代理 URL 不接受凭据，API 展示会遮蔽 userinfo。
 - 构建 trace 默认保存 reasoning；需要更小证据面时用 `ECOM_BUILD_CAPTURE_REASONING=0`／`ECOM_BUILD_PERSIST_REASONING=0` 启动服务，或在构建 API 传 `capture_reasoning=false`。trace 会截断工具输出、消息和 reasoning，不保存原始导出或整页 HTML。
-- 站点详情的“模型输出”读取 `/api/builds/{id}/messages`：构建中显示流式时间线，结束后显示完整可见消息；`timeline` 按时间合并思考、工具调用和文本。reasoning 仅在显式保留时出现；未保留时页面会提示服务端开关和单次勾选条件。
-- 规则激活：`ECOM_RULE_ACTIVATION_MODE=manual`（默认）下定向修复只产生候选，需在站点详情人工激活；`legacy` 恢复修复后自动激活。初始构建仍自动激活。`ECOM_BUILD_DISABLED=1` 在只读预览中保留构建读接口和历史，只拒绝新的构建／修复；候选规则详情和站点候选卡返回主机生成的字段级 `change_summary` 与规范化 `validation`（问题样本、回归计数、内容审计、证据哈希），不采用 Agent 自报的摘要。
+- 任务详情的“模型输出”读取 `/api/builds/{id}/messages`：构建中显示流式时间线，结束后显示完整可见消息；`timeline` 按时间合并思考、工具调用和文本。reasoning 仅在显式保留时出现；未保留时页面会提示服务端开关和单次勾选条件。
+- 规则激活：`ECOM_RULE_ACTIVATION_MODE=manual`（默认）下定向修复只产生候选，需在任务详情人工激活；`legacy` 恢复修复后自动激活。初始构建仍自动激活。`ECOM_BUILD_DISABLED=1` 在只读预览中保留构建读接口和历史，只拒绝新的构建／修复；候选规则详情和任务候选卡返回主机生成的字段级 `change_summary` 与规范化 `validation`（问题样本、回归计数、内容审计、证据哈希），不采用 Agent 自报的摘要。
 - 旧版退役：旧 Vue 与旧原生控制台已删除，`/batch`、`/legacy`、`/static/index.html` 不再提供；前端构建缺失时根路径返回 503 `UI_NOT_BUILT`。v1 API 和数据不受影响。构建时间线和任务时间线在 SSE 断开后按 3／6／9 秒重试，最多 3 次，同时继续轮询；`end` 事件后不再重连。
 - 规则账本迁移：服务停止后运行 `python -m ecom_crawler.migrate_rules --db <tasks.db> --rules-dir <rules>`；默认写 `<db>.migration-<timestamp>.json`，`--report` 可指定路径，`--dry-run` 只扫描。命令回填 `site_rules`、`rule_versions`、任务规则哈希和构建目标版本，不覆盖已有站点指针或版本，可重复执行；旧构建的 `change_summary`／validation 保持空对象，不伪造历史验证。
 - 自动修复：默认允许 1 轮，`ECOM_BUILD_MAX_REPAIR_ROUNDS` 可调整（0 关闭），`ECOM_BUILD_REPAIR_SECONDS` 控制每轮额外时间（默认 240 秒）。构建 API 可传 `repair_rounds` 单次覆盖；验证失败时用同一 OpenCode 会话继续提示，并重跑静态预检与主机验证。轮次、错误和是否解决写入构建状态与 trace。
 - 单次构建时间预算：构建 API 的 `max_seconds` 写入构建任务，watcher 以该值计算截止时间；`ECOM_BUILD_MAX_SECONDS` 只在请求未带预算时作为默认值。超时后取消会话，构建记录以 `build exceeded the wall-clock budget (<n>s)` 失败。
 - 构建子进程环境隔离：`ECOM_BUILD_ISOLATE_ENV=1` 时 `opencode serve` 只继承 OS／运行时基础变量和显式 `env`，不继承宿主 tokens、会话和浏览器凭据；provider 认证需放在该账号自己的 OpenCode 配置中。该开关尚未用真实模型验证，默认关闭。
 - 构建预检：`executor/preflight.py` 在联网验证前编译规则里的所有 lxml CSS 选择器和 `{xpath: ...}`；`:not(:first-of-type)` 这类 lxml 不支持的写法会在预检阶段直接报出，而不是等到商品页全部 `plan_error`。
-- 页面存档：`--archive-mode off|sample|full`、`--archive-root`、`--archive-sample-limit`、`--archive-max-bytes`、`--archive-reuse` 和 `--offline`；批次启动 API/UI 也支持同名参数。`sample` 默认只存有限页数，用于规则复验；`full` 保存所有响应，`--offline` 仅对 `full` 有效。存档为 `<archive-root>/<host>/<url-hash>.html.gz` + `.json` 元数据和 `index.jsonl`，不保存图片／字体资源。
+- 页面存档：`--archive-mode off|sample|full`、`--archive-root`、`--archive-sample-limit`、`--archive-max-bytes`、`--archive-reuse` 和 `--offline`；任务启动 API/UI 也支持同名参数。`sample` 默认只存有限页数，用于规则复验；`full` 保存所有响应，`--offline` 仅对 `full` 有效。存档为 `<archive-root>/<host>/<url-hash>.html.gz` + `.json` 元数据和 `index.jsonl`，不保存图片／字体资源。
 - 构建样例存档：构建面板勾选后，主机抓取 `evidence.sample_urls` 和入口／分类页到 archive；验证时优先复用。真实 bennytex 构建中预取 18 页、验证复用 14 次、只补抓 7 页。
 - `worker` 默认 `--max-tasks 1`，按 `QUEUED` 取任务；Ctrl+C 停止领取新任务并等待已启动任务结束，已取消任务用 `cancel` 处理。
 - `pause` 只接受 `RUNNING`，`resume` 只接受 `PAUSED`；重复请求按当前状态幂等返回，非法转移返回 2。
@@ -403,8 +403,8 @@ runtime:
 - `serve` 用 FastAPI 托管 `/api/*` 和 `static/`，默认 `127.0.0.1:8765`；非回环 `--host` 必须同时配置访问密钥或已有密钥哈希，浏览器使用登录页和会话 Cookie，命令行 Basic 兼容，并按回环、本机地址／主机名和 `--allow-host` 校验 Host。`--rules-dir` 指向受管规则包目录。
 - 默认启动托管 worker，持有 `<db>.worker.lock`。任务槽位取显式 `--max-tasks`、账本保存值或应用默认 1；`--no-worker` 只跳过托管 worker，写接口仍可用，便于另跑 `worker`。
 - `--read-only` 用于只读预览：要求账本已存在，不启动 worker，不运行构建启动对账／关闭调度，拒绝所有写请求（403 `READ_ONLY`），并以 SQLite `mode=ro` 加 `PRAGMA query_only=ON` 打开账本。`/api/health` 返回 `read_only=true`、`worker=read-only`、`builds_readable=true`、`builds_available=false`；构建历史可读，构建写操作为 403。
-- 只读 API：`GET /api/health`、`GET /api/system`、`GET /api/rules`、`GET /api/tasks`（支持 `state`、`task_type`、`batch_id`、`site_key`、`include_archived`、`sort`、`order`）、`GET /api/tasks/{id}`、`GET /api/tasks/{id}/analysis`（单次运行聚合，支持 `window_seconds`、`bucket_seconds`、`start`/`end` 和 `ETag`）、`GET /api/tasks/{id}/items?kind=url|product`、`GET /api/tasks/{id}/export`、`GET /api/page-preview?url=&task_id=&source=auto|live|archive`（原网页预览；优先读抓取时存档，实时抓取复用预览出口链并返回清洗 HTML）、`GET /api/media/image`；质量反馈：`GET /api/tasks/{id}/feedback`、`GET /api/feedback`、`GET /api/feedback/{id}`；批次与构建：`GET /api/batches`、`/api/batches/{id}`、`/api/builds`、`/api/builds/config`、`/api/builds/{id}`、`/api/builds/{id}/messages`、`/api/builds/{id}/events`、`/api/builds/{id}/trace`；模型池：`PUT`／`DELETE /api/builds/config/models`、`POST /api/builds/models/check`。
-- 写 API：`PUT /api/system/access`、`POST /api/system/access/token`；`POST /api/tasks`（`DRAFT` + `request_id` 幂等）、`start`、`pause`、`resume`、`cancel`、`archive`、`restore`；质量反馈：`POST /api/tasks/{id}/feedback`（终态或排队／运行／暂停中均可）、`POST /api/feedback/bundle`（合并预检）、`POST /api/feedback/{id}/triage`、`POST /api/feedback/{id}/repair`（可带 `feedback_ids` 合并修复）、`POST /api/feedback/{id}/rerun`（同一修复构建的关联反馈共用一个复跑；复跑已结束但未成功时可重新创建）；批次与构建：`POST /api/batches`、`/api/batches/{id}/import|start|pause|cancel|archive|restore`、`/api/batches/{id}/sites/{site_key}/build`、`/api/builds/{id}/pause|resume|cancel|continue`、`/api/builds/{id}/permissions|dependencies/{request_id}`；数据清理：`GET /api/workbench/nodes/{id}/cleanup-preview`、`POST /api/workbench/nodes/{id}/cleanup`（`disposition=trash|purge`）、`GET /api/tasks/{id}/cleanup-preview`、`POST /api/tasks/{id}/cleanup`、`POST /api/tasks/batch/cleanup-preview|cleanup`、`POST /api/workbench/batch/cleanup-preview|cleanup`；回收站：`GET /api/trash`、`GET /api/trash/summary`、`PUT /api/trash/settings`、`POST /api/trash/{id}/restore|purge`、`POST /api/trash/empty`；规则退役、恢复与版本清理：`POST /api/sites/{site_key}/rule/retire`、`POST /api/sites/{site_key}/rule/restore`、`GET /api/rules/{rule_id}/versions/{rule_version}/cleanup-preview`、`POST /api/rules/{rule_id}/versions/{rule_version}/cleanup`（旧 `/purge` 保留为彻底删除别名）；任务克隆：`GET /api/workbench/tasks/{id}/clone-preview`、`POST /api/workbench/tasks/{id}/clone`。
+- 只读 API：`GET /api/health`、`GET /api/system`、`GET /api/rules`、`GET /api/tasks`（支持 `state`、`task_type`、`site_key`、`include_archived`、`sort`、`order`）、`GET /api/tasks/{id}`、`GET /api/tasks/{id}/analysis`（单次运行聚合，支持 `window_seconds`、`bucket_seconds`、`start`/`end` 和 `ETag`）、`GET /api/tasks/{id}/items?kind=url|product`、`GET /api/tasks/{id}/export`、`GET /api/page-preview?url=&task_id=&source=auto|live|archive`（原网页预览；优先读抓取时存档，实时抓取复用预览出口链并返回清洗 HTML）、`GET /api/media/image`；质量反馈：`GET /api/tasks/{id}/feedback`、`GET /api/feedback`、`GET /api/feedback/{id}`；构建：`GET /api/builds`、`/api/builds/config`、`/api/builds/{id}`、`/api/builds/{id}/messages`、`/api/builds/{id}/events`、`/api/builds/{id}/trace`；模型池：`PUT`／`DELETE /api/builds/config/models`、`POST /api/builds/models/check`。
+- 写 API：`PUT /api/system/access`、`POST /api/system/access/token`；`POST /api/workbench/tasks`（新建任务节点）、`POST /api/workbench/tasks/{id}/start`（创建运行或接入构建）、任务控制 `pause`／`resume`／`cancel`／`archive`／`restore`；质量反馈：`POST /api/tasks/{id}/feedback`（终态或排队／运行／暂停中均可）、`POST /api/feedback/bundle`（合并预检）、`POST /api/feedback/{id}/triage`、`POST /api/feedback/{id}/repair`（可带 `feedback_ids` 合并修复）、`POST /api/feedback/{id}/rerun`（同一修复构建的关联反馈共用一个复跑；复跑已结束但未成功时可重新创建）；构建：`POST /api/builds/{id}/pause|resume|cancel|continue`、`/api/builds/{id}/permissions|dependencies/{request_id}`；数据清理：`GET /api/workbench/nodes/{id}/cleanup-preview`、`POST /api/workbench/nodes/{id}/cleanup`（`disposition=trash|purge`）、`GET /api/tasks/{id}/cleanup-preview`、`POST /api/tasks/{id}/cleanup`、`POST /api/tasks/bulk/cleanup-preview|cleanup`、`POST /api/workbench/bulk/cleanup-preview|cleanup`；回收站：`GET /api/trash`、`GET /api/trash/summary`、`PUT /api/trash/settings`、`POST /api/trash/{id}/restore|purge`、`POST /api/trash/empty`；规则退役、恢复与版本清理：`POST /api/sites/{site_key}/rule/retire`、`POST /api/sites/{site_key}/rule/restore`、`GET /api/rules/{rule_id}/versions/{rule_version}/cleanup-preview`、`POST /api/rules/{rule_id}/versions/{rule_version}/cleanup`（旧 `/purge` 保留为彻底删除别名）；任务克隆：`GET /api/workbench/tasks/{id}/clone-preview`、`POST /api/workbench/tasks/{id}/clone`。
 - `GET /api/openapi.json` 暴露 FastAPI OpenAPI；提交快照为 `app/schemas/openapi.json`，用 `python -m uv run --project app python app/tools/export_openapi.py` 重新生成，`tests/test_feedback.py` 会校验快照。前端用 `openapi-typescript` 从 `../schemas/openapi.json` 生成类型，不手写第二份接口契约；生成物不手改。
 - `GET /api/tasks/{id}/events` 是 SSE：连接先发 `snapshot`，再转发 `events.ndjson` 增量，终态发 `end`；断线重连以快照为准。
 - 导出 zip 只允许 `products.csv`、`task-result.json`、`records.jsonl` 和 `diagnostics/` 下的排除／失败文件；`partial=true` 才允许导出未结束任务。
@@ -413,7 +413,7 @@ runtime:
 - 原网页预览：工作台实时数据、任务详情 CSV、商品／属性弹窗、运行日志、请求日志、失败样例、缺口样本、结果验收和建议入口的来源链接支持应用内浮动窗口。鼠标悬停约 220ms 弹出“内部窗口预览／新标签页打开”菜单，普通点击按系统设置 `source_link_mode` 执行（默认窗口），`Ctrl`／`Cmd` 点击保持新标签页；实时数据和 CSV 的缩略图／「图片」入口共用同款菜单，提供“弹窗内预览／新标签页打开原图”，实时数据商品列显示图片 URL 和复制按钮。系统设置和页内“预览设置”的「列表与预览」卡片可改「来源页与图片默认行为」。窗口优先显示任务抓取时存档，实时抓取按任务 → 服务 → 系统预览代理 → 直连尝试；站点用 `X-Frame-Options` 或 CSP `frame-ancestors` 禁止内嵌时自动切换清洗后的源码渲染，内嵌页面由浏览器直连。设计见 [`docs/67`](../docs/67-原网页预览与加载策略设计.md)。
 - 托管 worker 在服务生命周期内执行 `QUEUED` 任务；服务退出时先停止领取新任务，再等待已启动任务结束。
 - `--no-worker` 时创建／启动的任务保持 `QUEUED`，需要另跑 `ecom-crawler worker`；设计门已于 2026-11-22 通过，A16 1280 已于 2026-11-23 验收；四引擎跨浏览器已自验，真实 Safari／读屏未测。
-- 证据：`tests/test_web.py` 覆盖健康、规则目录、列表筛选、详情、items 分页、创建幂等、控制转移、归档／还原、SSE、导出白名单和错误码；`tests/test_feedback.py` 覆盖质量反馈创建幂等、非终态创建、合并预检、查询／筛选、分诊和 422 envelope；`tests/test_page_preview.py` 覆盖原网页 URL／出口、X-Frame-Options／CSP、HTML 清洗、存档和 API 错误；`tests/test_workbench.py` 覆盖目录/任务定义、启动运行映射、最近任务、非终止移除 409、恢复、批次导入去重、定义属性编辑、同级排序和历史运行加入；`tests/test_run_config.py` 覆盖运行配置读取／保存、定义同步、预算耗尽原地续采、导航重置、工作台启动策略、预算硬上限和跨重启计时。任务页的筛选、导出、归档和反馈逻辑由 `src/features/tasks/task.test.ts` 与浏览器实机走查覆盖；运行配置页签由 `src/features/workbench/WorkbenchRunConfigPanel.test.tsx` 覆盖；搜索框一键清空由 `src/components/ui/SearchInput.test.tsx` 和工作台页面测试覆盖。
+- 证据：`tests/test_web.py` 覆盖健康、规则目录、列表筛选、详情、items 分页、控制转移、归档／还原、SSE、导出白名单和错误码；`tests/test_feedback.py` 覆盖质量反馈创建幂等、非终态创建、合并预检、查询／筛选、分诊和 422 envelope；`tests/test_page_preview.py` 覆盖原网页 URL／出口、X-Frame-Options／CSP、HTML 清洗、存档和 API 错误；`tests/test_workbench.py` 覆盖目录/任务定义、启动运行映射、最近任务、非终止移除 409、恢复、定义属性编辑、同级排序和历史运行加入；`tests/test_target.py` 覆盖站点解析、入口判定与“旧批次表/列必须消失”的 schema 断言；`tests/test_run_config.py` 覆盖运行配置读取／保存、定义同步、预算耗尽原地续采、导航重置、工作台启动策略、预算硬上限和跨重启计时。任务页的筛选、导出、归档和反馈逻辑由 `src/features/tasks/task.test.ts` 与浏览器实机走查覆盖；运行配置页签由 `src/features/workbench/WorkbenchRunConfigPanel.test.tsx` 覆盖；搜索框一键清空由 `src/components/ui/SearchInput.test.tsx` 和工作台页面测试覆盖。
 
 ## 输入契约
 
@@ -539,4 +539,4 @@ CSV 对以 `=`、`+`、`-`、`@` 开头的文本单元格加单引号，防止�
 - `discovered_urls`、待处理数和导航数由调用方或运行时提供；导出层不构造全站分母。
 - `outcome` 是推导值，不接受调用方直接覆盖。
 - `schemas/` 目前随仓库分发，尚未打进 wheel；安装包与 schema 分发在 R14 处理。
-- 批次工作台阶段 1 已实现并验收；阶段 2／3（批次自动构建、跨重启构建会话恢复、整批合并 CSV 等）未实现。构建 Agent 已接入批次站点详情，一次一个构建；验证失败默认自动修复 1 轮，失败后可手动继续同一会话，真实模型修复构建与手动继续已于 2026-11-24 走查；自动修复轮次只在自身后续运行成功时标记已解决。构建记录列表／详情已展示多轮修复、审批和 trace。站点详情已提供思考／工具／文本合并的详细时间线；trace 默认不含 reasoning，只有显式开启才保留。`frontend/dist/` 不提交，部署前需 `npm run build`；Node 建议 24.15+（本机 24.14.1 有 EBADENGINE 警告但构建通过）。
+- 任务工作台已实现并验收；任务节点直接拥有规则、运行和接入状态，批次对象与批次目录已删除。构建 Agent 从任务节点启动，一次一个构建；验证失败默认自动修复 1 轮，失败后可手动继续同一会话，真实模型修复构建与手动继续已于 2026-11-24 走查；自动修复轮次只在自身后续运行成功时标记已解决。构建记录列表／详情已展示多轮修复、审批和 trace。任务详情已提供思考／工具／文本合并的详细时间线；trace 默认不含 reasoning，只有显式开启才保留。`frontend/dist/` 不提交，部署前需 `npm run build`；Node 建议 24.15+（本机 24.14.1 有 EBADENGINE 警告但构建通过）。

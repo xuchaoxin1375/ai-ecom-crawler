@@ -66,7 +66,6 @@ function detail(overrides: Partial<WorkbenchTaskDetail> = {}): WorkbenchTaskDeta
       input_url: "https://fixture.example/",
       domain: "fixture.example",
       site_key: "fixture.example",
-      batch_id: null,
       country: "GB",
       language: "en-GB",
       market: "GB",
@@ -84,8 +83,6 @@ function detail(overrides: Partial<WorkbenchTaskDetail> = {}): WorkbenchTaskDeta
       proxy: null,
       note: "任务备注",
     },
-    batch: null,
-    site: null,
     build: null,
     rule: {
       rule_id: "fixture-local",
@@ -326,7 +323,6 @@ function stubFetch(
           sort_order: 0,
         },
         url_changed: false,
-        batch_detached: false,
       });
     }
     if (url.includes(`/api/workbench/tasks/${value.node.node_id}`)) {

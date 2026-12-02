@@ -4,7 +4,6 @@ import hashlib
 import io
 import json
 import tempfile
-import threading
 import unittest
 import zipfile
 from pathlib import Path
@@ -12,9 +11,9 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from ecom_crawler.runtime.batch import site_identity, target_key
 from ecom_crawler.runtime.models import (
     BuildRecord,
+    BuildTarget,
     QualityFeedback,
     RuleVersion,
     SiteRule,
@@ -26,6 +25,7 @@ from ecom_crawler.runtime.models import (
 )
 from ecom_crawler.runtime.rule import load_rule
 from ecom_crawler.runtime.store import TaskStore
+from ecom_crawler.runtime.target import site_identity
 from ecom_crawler.runtime.worker import Worker
 from ecom_crawler.web.app import (
     _cached_task_result,
@@ -59,27 +59,28 @@ class FakeBuildManager:
             False,
         )
 
-    def start(self, batch, site, **kwargs) -> BuildRecord:
+    def start(self, target: BuildTarget, **kwargs) -> BuildRecord:
         request = {
             "auto_collect": bool(kwargs.get("auto_collect")),
             "workbench_node_id": kwargs.get("workbench_node_id"),
             "origin_task_id": kwargs.get("origin_task_id"),
+            "target": {
+                "name": target.name,
+                "input_url": target.input_url,
+                "site_key": target.site_key,
+                "domain": target.domain,
+                "market": target.market,
+                "language": target.language,
+            },
         }
         build = BuildRecord(
-            build_id=f"build-{site.site_key.replace('.', '-')}",
-            batch_id=batch.batch_id,
-            site_key=site.site_key,
+            build_id=f"build-{target.site_key.replace('.', '-')}",
+            site_key=target.site_key,
             origin_task_id=kwargs.get("origin_task_id"),
             state="QUEUED",
             request=request,
         )
         self.store.create_build(build)
-        self.store.update_batch_site(
-            batch.batch_id,
-            site.site_key,
-            build_id=build.build_id,
-            readiness="building",
-        )
         return build
 
 
@@ -123,7 +124,7 @@ class WorkbenchStoreTests(unittest.TestCase):
             ("fixture.example", "https://fixture.example/list?p=2", "FR"),
         )
 
-    def test_feedback_summaries_batch_latest_and_open_counts(self) -> None:
+    def test_feedback_summaries_latest_and_open_counts(self) -> None:
         self.store.create_feedback(
             QualityFeedback(
                 feedback_id="fb-1",
@@ -222,20 +223,6 @@ class WorkbenchStoreTests(unittest.TestCase):
         self.assertEqual(replay.task_id, "web-owned")
         self.assertEqual(self.store.get_workbench_run("web-owned").node_id, "n-owned")
 
-    def test_workbench_tables_are_created_for_existing_ledgers(self) -> None:
-        with self.store._connect() as connection:
-            names = {
-                row["name"]
-                for row in connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type = 'table'"
-                )
-            }
-        self.assertIn("workbench_nodes", names)
-        self.assertIn("workbench_task_defs", names)
-        self.assertIn("workbench_task_runs", names)
-        self.assertIn("workbench_recent_dismissals", names)
-        self.assertIn("workbench_batch_imports", names)
-        self.assertIn("data_cleanups", names)
 
 
 class WorkbenchApiTests(unittest.TestCase):
@@ -639,7 +626,6 @@ class WorkbenchApiTests(unittest.TestCase):
         self.store.create_build(
             BuildRecord(
                 build_id="build-task-candidate",
-                batch_id="b-test",
                 site_key=definition.site_key,
                 origin_task_id=node_id,
                 state="FINISHED",
@@ -797,7 +783,6 @@ class WorkbenchApiTests(unittest.TestCase):
         self.store.create_build(
             BuildRecord(
                 build_id="build-active-start",
-                batch_id="b-active-start",
                 site_key="fixture.example",
                 state="RUNNING",
             )
@@ -810,8 +795,7 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(body["error"]["details"]["build_id"], "build-active-start")
 
     def test_feedback_rerun_keeps_workbench_ownership(self) -> None:
-        batch_id = self.create_batch("feedback rerun ownership")
-        node_id = self.create_batch_task_node(batch_id)
+        node_id = self.create_task_node()[1]
         self.seed_active_rule("fixture.example")
         started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
         self.assertEqual(started.status_code, 202, started.text)
@@ -843,9 +827,8 @@ class WorkbenchApiTests(unittest.TestCase):
             self.store.get_feedback(feedback_id).rerun_task_id, rerun_id
         )
 
-    def test_task_runs_include_hidden_and_sample_runs(self) -> None:
-        batch_id = self.create_batch("task runs")
-        node_id = self.create_batch_task_node(batch_id)
+    def test_task_runs_include_production_and_sample_runs(self) -> None:
+        node_id = self.create_task_node()[1]
         production = self.client.post(f"/api/workbench/tasks/{node_id}/start")
         self.assertEqual(production.status_code, 202, production.text)
         production_id = production.json()["task"]["task_id"]
@@ -910,27 +893,6 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(task_node["run_count"], 2)
         self.assertEqual(task_node["running_count"], 1)
 
-    def test_task_detail_marks_batch_delivery_run(self) -> None:
-        batch_id = self.create_batch("task detail delivery")
-        node_id = self.create_batch_task_node(batch_id)
-        self.seed_active_rule("fixture.example")
-        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
-        self.assertEqual(started.status_code, 202, started.text)
-        run_id = started.json()["task"]["task_id"]
-        self.store.update_task(run_id, state="FINISHED", outcome="COMPLETED")
-        with self.store._connect() as connection:
-            connection.execute(
-                "UPDATE batch_sites SET delivery_task_id = ? "
-                "WHERE batch_id = ? AND site_key = ?",
-                (run_id, batch_id, "fixture.example"),
-            )
-
-        detail = self.client.get(f"/api/workbench/tasks/{node_id}").json()
-        self.assertEqual(detail["batch"]["batch_id"], batch_id)
-        self.assertEqual(detail["site"]["site_key"], "fixture.example")
-        self.assertEqual(detail["actions"]["export_run_id"], run_id)
-        self.assertEqual(detail["actions"]["export_source"], "batch_delivery")
-        self.assertTrue(detail["latest_production_run"]["is_delivery"])
 
     def test_task_detail_blocks_start_while_run_is_active(self) -> None:
         _, node_id = self.create_task_node()
@@ -948,41 +910,6 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertTrue(detail["actions"]["can_start"])
         self.assertIsNone(detail["actions"]["blocked_reason"])
 
-    def test_task_detail_keeps_pending_task_readable(self) -> None:
-        group_id = self.create_group("待接入详情")
-        created = self.client.post(
-            "/api/batches",
-            json={
-                "name": "pending detail batch",
-                "market": "GB",
-                "sites": ["https://unknown-detail.example/"],
-                "workbench_parent_id": group_id,
-            },
-        )
-        self.assertEqual(created.status_code, 201, created.text)
-        batch_id = created.json()["batch"]["batch_id"]
-        imported = self.client.post(
-            "/api/workbench/import-batch", json={"batch_id": batch_id}
-        )
-        self.assertEqual(imported.status_code, 200, imported.text)
-        definition = next(
-            item
-            for item in self.store.list_workbench_task_defs()
-            if item.batch_id == batch_id
-        )
-
-        response = self.client.get(
-            f"/api/workbench/tasks/{definition.node_id}"
-        )
-        self.assertEqual(response.status_code, 200, response.text)
-        detail = response.json()
-        self.assertTrue(detail["definition"]["rule_id"].startswith("task-"))
-        self.assertEqual(detail["definition"]["rule_version"], "")
-        self.assertEqual(detail["runs"], [])
-        self.assertEqual(detail["run_total"], 0)
-        self.assertTrue(detail["actions"]["can_start"])
-        self.assertTrue(detail["actions"]["needs_onboarding"])
-        self.assertIsNone(detail["actions"]["blocked_reason"])
 
     def test_task_detail_rejects_group_and_unknown_nodes(self) -> None:
         group_id, _ = self.create_task_node()
@@ -1059,63 +986,7 @@ class WorkbenchApiTests(unittest.TestCase):
             {f"{origin}/p2.html", f"{origin}/p3.html"},
         )
 
-    def create_batch(self, name: str = "fixture batch") -> str:
-        created = self.client.post(
-            "/api/batches",
-            json={
-                "name": name,
-                "sites": ["https://fixture.example/"],
-            },
-        )
-        self.assertEqual(created.status_code, 201, created.text)
-        batch_id = created.json()["batch"]["batch_id"]
-        site = self.store.get_batch_site(batch_id, "fixture.example")
-        self.assertIsNotNone(site)
-        self.store.update_batch_site(
-            batch_id,
-            "fixture.example",
-            readiness="ready",
-            rule_id="fixture-local",
-            rule_version="2026.11.21-1",
-            rule_path="fixture.yaml",
-        )
-        return batch_id
 
-    def create_batch_task_node(
-        self, batch_id: str, *, node_id: str = "n-batch-sample"
-    ) -> str:
-        now = utc_now()
-        self.store.create_workbench_task(
-            WorkbenchNode(
-                node_id=node_id,
-                node_type="task",
-                name="batch sample",
-                created_at=now,
-                updated_at=now,
-            ),
-            WorkbenchTaskDef(
-                node_id=node_id,
-                input_url="https://fixture.example/",
-                domain="fixture.example",
-                site_key="fixture.example",
-                batch_id=batch_id,
-                market="GB",
-                task_type="product",
-                collection_mode="formal",
-                rule_id="fixture-local",
-                rule_version="2026.11.21-1",
-                rule_path="fixture.yaml",
-                limits={
-                    "max_urls": 10,
-                    "max_products": 3,
-                    "max_seconds": 60,
-                    "max_attempts": 1,
-                },
-                created_at=now,
-                updated_at=now,
-            ),
-        )
-        return node_id
 
     def seed_active_rule(self, site_key: str) -> None:
         rule_path = self.rules_dir / "fixture.yaml"
@@ -1224,7 +1095,6 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(started.status_code, 202, started.text)
         task = started.json()["task"]
         self.assertEqual(task["state"], "QUEUED")
-        self.assertEqual(task["batch_id"], None)
 
         tree = self.client.get("/api/workbench/tree")
         task_node = next(
@@ -1250,12 +1120,12 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(blocked.status_code, 409)
         self.assertEqual(blocked.json()["error"]["code"], "NON_TERMINAL_TASK")
 
-        batch_blocked = self.client.post(
+        bulk_blocked = self.client.post(
             "/api/workbench/recent/dismiss",
             json={"task_ids": [task["task_id"]]},
         )
-        self.assertEqual(batch_blocked.status_code, 409)
-        self.assertEqual(batch_blocked.json()["error"]["code"], "NON_TERMINAL_TASK")
+        self.assertEqual(bulk_blocked.status_code, 409)
+        self.assertEqual(bulk_blocked.json()["error"]["code"], "NON_TERMINAL_TASK")
 
         self.store.update_task(
             task["task_id"], state="FINISHED", outcome="COMPLETED"
@@ -1524,136 +1394,6 @@ class WorkbenchApiTests(unittest.TestCase):
         }
         self.assertIn(payload["rule"]["rule_version"], versions)
 
-    def test_clone_task_with_data_isolates_batch_and_rewrites_clone_run(self) -> None:
-        group = self.client.post(
-            "/api/workbench/groups", json={"name": "克隆实验目录"}
-        )
-        self.assertEqual(group.status_code, 201, group.text)
-        group_id = group.json()["node"]["node_id"]
-        batch_id = self.create_batch("clone data batch")
-        source_task_id = self.create_generic_task("clone-source-task")
-        self.store.update_task(
-            source_task_id,
-            site_key="fixture.example",
-            batch_id=batch_id,
-            state="FINISHED",
-            outcome="COMPLETED",
-        )
-        self.store.update_batch_site(
-            batch_id, "fixture.example", task_id=source_task_id
-        )
-        self.store.add_item(
-            WorkItem(
-                task_id=source_task_id,
-                item_id="item-1",
-                item_type="product",
-                url="https://fixture.example/p/1",
-                normalized_url="https://fixture.example/p/1",
-                stage="product",
-                state="DONE",
-                result={"name": "Fixture product"},
-            )
-        )
-        source_dir = self.out_root / source_task_id
-        source_dir.mkdir()
-        (source_dir / "task-result.json").write_text(
-            json.dumps(
-                {
-                    "task_id": source_task_id,
-                    "state": "FINISHED",
-                    "outcome": "COMPLETED",
-                    "counts": {"valid_products": 1},
-                }
-            ),
-            encoding="utf-8",
-        )
-        (source_dir / "products.csv").write_text(
-            "source_url,name\nhttps://fixture.example/p/1,Fixture product\n",
-            encoding="utf-8",
-        )
-        (source_dir / "events.ndjson").write_text(
-            '{"event":"task_started"}\n', encoding="utf-8"
-        )
-        imported = self.client.post(
-            "/api/workbench/import-batch",
-            json={"batch_id": batch_id, "parent_id": group_id},
-        )
-        self.assertEqual(imported.status_code, 200, imported.text)
-        node_id = imported.json()["added"][0]["node_id"]
-
-        preview = self.client.get(
-            f"/api/workbench/tasks/{node_id}/clone-preview"
-        )
-        self.assertEqual(preview.status_code, 200, preview.text)
-        preview_body = preview.json()
-        self.assertTrue(preview_body["can_copy_data"])
-        self.assertEqual(
-            preview_body["source_run"]["task_id"], source_task_id
-        )
-        self.assertGreater(preview_body["source_run"]["files"], 0)
-
-        cloned = self.client.post(
-            f"/api/workbench/tasks/{node_id}/clone",
-            json={"copy_rule": True, "copy_data": True},
-        )
-        self.assertEqual(cloned.status_code, 201, cloned.text)
-        payload = cloned.json()
-        clone_node_id = payload["node"]["node_id"]
-        clone_task_id = payload["run"]["task_id"]
-        self.assertNotEqual(clone_task_id, source_task_id)
-        self.assertEqual(payload["run"]["source_task_id"], source_task_id)
-        self.assertEqual(payload["definition"]["batch_id"], None)
-        self.assertIn("克隆自", payload["definition"]["note"])
-        self.assertIn("-exp-", payload["definition"]["rule_version"])
-
-        source_task = self.store.get_task(source_task_id)
-        self.assertIsNotNone(source_task)
-        self.assertEqual(source_task.batch_id, batch_id)
-        clone_task = self.store.get_task(clone_task_id)
-        self.assertIsNotNone(clone_task)
-        self.assertEqual(clone_task.state, "FINISHED")
-        self.assertEqual(clone_task.outcome, "COMPLETED")
-        self.assertEqual(clone_task.batch_id, None)
-        self.assertEqual(clone_task.plan_version, "2026.11.21-1")
-        self.assertEqual(clone_task.input.get("cloned_from"), source_task_id)
-        self.assertEqual(
-            clone_task.input.get("workbench_node_id"), clone_node_id
-        )
-        self.assertEqual(len(self.store.items(clone_task_id, "product")), 1)
-
-        clone_dir = self.out_root / clone_task_id
-        self.assertTrue((clone_dir / "products.csv").is_file())
-        result = json.loads(
-            (clone_dir / "task-result.json").read_text(encoding="utf-8")
-        )
-        self.assertEqual(result["task_id"], clone_task_id)
-        self.assertEqual(result["cloned_from"], source_task_id)
-        self.assertEqual(result["counts"]["valid_products"], 1)
-
-        site = self.store.get_batch_site(batch_id, "fixture.example")
-        self.assertIsNotNone(site)
-        self.assertEqual(site.task_id, source_task_id)
-
-        tree = self.client.get("/api/workbench/tree").json()["nodes"]
-        clone_node = next(
-            item for item in tree if item["node_id"] == clone_node_id
-        )
-        self.assertEqual(clone_node["definition"]["batch_id"], None)
-        self.assertEqual(clone_node["definition"]["rule_version"],
-                         payload["definition"]["rule_version"])
-        self.assertEqual(
-            clone_node["current_run"]["task_id"], clone_task_id
-        )
-
-        summary = self.client.get(f"/api/tasks/{clone_task_id}")
-        self.assertEqual(summary.status_code, 200, summary.text)
-        self.assertEqual(summary.json()["state"], "FINISHED")
-        self.assertEqual(summary.json()["counts"]["valid_products"], 1)
-
-        config = self.client.get(f"/api/workbench/runs/{clone_task_id}/config")
-        self.assertEqual(config.status_code, 200, config.text)
-        self.assertFalse(config.json()["can_continue"])
-        self.assertIn("快照", config.json()["continue_hint"] or "")
 
     def test_clone_blocks_data_without_terminal_run(self) -> None:
         _, node_id = self.create_task_node()
@@ -1745,34 +1485,6 @@ class WorkbenchApiTests(unittest.TestCase):
             self.client.get(f"/api/feedback/{feedback_id}").status_code, 404
         )
 
-    def test_purge_run_clears_batch_task_and_delivery_pointers(self) -> None:
-        batch_id = self.create_batch("cleanup pointers")
-        task_id = self.create_generic_task("req-cleanup-pointers")
-        self.store.update_task(task_id, state="FINISHED", outcome="COMPLETED")
-        self.store.update_batch_site(
-            batch_id, "fixture.example", task_id=task_id
-        )
-        with self.store._connect() as connection:
-            connection.execute(
-                "UPDATE batch_sites SET delivery_task_id = ? "
-                "WHERE batch_id = ? AND site_key = ?",
-                (task_id, batch_id, "fixture.example"),
-            )
-            connection.commit()
-
-        preview = self.client.get(f"/api/tasks/{task_id}/cleanup-preview")
-        self.assertEqual(preview.status_code, 200, preview.text)
-        self.assertEqual(
-            {link["field"] for link in preview.json()["batch_links"]},
-            {"task_id", "delivery_task_id"},
-        )
-
-        purged = self.client.post(f"/api/tasks/{task_id}/purge")
-        self.assertEqual(purged.status_code, 200, purged.text)
-        site = self.store.get_batch_site(batch_id, "fixture.example")
-        self.assertIsNotNone(site)
-        self.assertIsNone(site.task_id)
-        self.assertIsNone(site.delivery_task_id)
 
     def test_delete_task_definition_can_keep_or_purge_runs(self) -> None:
         _, node_id = self.create_task_node()
@@ -1981,53 +1693,6 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertIsNotNone(task.results_cleared_at)
         self.assertIn("results.csv", task.cleared_components)
 
-    def test_cleanup_component_feedback_and_batch_links(self) -> None:
-        batch_id = self.create_batch("cleanup components links")
-        _, node_id = self.create_task_node()
-        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
-        self.assertEqual(started.status_code, 202, started.text)
-        task_id = started.json()["task"]["task_id"]
-        self.store.update_task(task_id, state="FINISHED", outcome="COMPLETED")
-        self.store.update_batch_site(batch_id, "fixture.example", task_id=task_id)
-        created = self.client.post(
-            f"/api/tasks/{task_id}/feedback",
-            json={
-                "request_id": "req-cleanup-components-links",
-                "category": "DESCRIPTION",
-                "samples": ["https://fixture.example/product/1"],
-                "expectation": "描述应包含规格块",
-            },
-        )
-        self.assertEqual(created.status_code, 201, created.text)
-        feedback_id = created.json()["feedback"]["feedback_id"]
-
-        removed = self.client.post(
-            f"/api/workbench/nodes/{node_id}/cleanup",
-            json={
-                "components": ["feedback"],
-                "accept_unrecoverable": True,
-                "request_id": "cleanup-components-feedback",
-            },
-        )
-        self.assertEqual(removed.status_code, 200, removed.text)
-        self.assertEqual(
-            self.client.get(f"/api/feedback/{feedback_id}").status_code, 404
-        )
-        self.assertIsNotNone(self.store.get_task(task_id))
-
-        detached = self.client.post(
-            f"/api/workbench/nodes/{node_id}/cleanup",
-            json={
-                "components": ["batch_links"],
-                "accept_delivery_impact": True,
-                "request_id": "cleanup-components-links",
-            },
-        )
-        self.assertEqual(detached.status_code, 200, detached.text)
-        site = self.store.get_batch_site(batch_id, "fixture.example")
-        self.assertIsNotNone(site)
-        self.assertIsNone(site.task_id)
-        self.assertIsNone(site.delivery_task_id)
 
     def test_cleanup_delete_runs_keeps_task_node(self) -> None:
         _, node_id = self.create_task_node()
@@ -2072,7 +1737,6 @@ class WorkbenchApiTests(unittest.TestCase):
         self.store.create_build(
             BuildRecord(
                 build_id="build-cleanup-workspace",
-                batch_id="b-cleanup-workspace",
                 site_key=definition.site_key,
                 state="FINISHED",
                 outcome="succeeded",
@@ -2215,149 +1879,7 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(recent[0]["task_id"], task_id)
         self.assertIsNone(recent[0]["definition_name"])
 
-    def test_cleanup_task_results_keep_records_and_feedback(self) -> None:
-        batch_id = self.create_batch("cleanup task results")
-        _, node_id = self.create_task_node()
-        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
-        self.assertEqual(started.status_code, 202, started.text)
-        task_id = started.json()["task"]["task_id"]
-        self.store.update_task(task_id, state="FINISHED", outcome="COMPLETED")
-        self.store.update_batch_site(batch_id, "fixture.example", task_id=task_id)
-        with self.store._connect() as connection:
-            connection.execute(
-                "UPDATE batch_sites SET delivery_task_id = ? "
-                "WHERE batch_id = ? AND site_key = ?",
-                (task_id, batch_id, "fixture.example"),
-            )
-            connection.commit()
-        created = self.client.post(
-            f"/api/tasks/{task_id}/feedback",
-            json={
-                "request_id": "req-cleanup-task-results",
-                "category": "DESCRIPTION",
-                "samples": ["https://fixture.example/product/1"],
-                "expectation": "描述应包含规格块",
-            },
-        )
-        self.assertEqual(created.status_code, 201, created.text)
-        feedback_id = created.json()["feedback"]["feedback_id"]
-        run_dir = self.write_cleanup_files(task_id)
 
-        preview = self.client.get(
-            f"/api/workbench/nodes/{node_id}/cleanup-preview"
-        )
-        self.assertEqual(preview.status_code, 200, preview.text)
-        body = preview.json()
-        results = next(
-            item for item in body["levels"] if item["level"] == "results"
-        )
-        self.assertTrue(
-            {
-                "accept_delivery_impact",
-                "accept_feedback_impact",
-                "accept_unrecoverable",
-            }
-            <= set(results["requires"])
-        )
-
-        blocked = self.client.post(
-            f"/api/workbench/nodes/{node_id}/cleanup",
-            json={
-                "level": "results",
-                "accept_unrecoverable": True,
-                "request_id": "cleanup-task-results-1",
-            },
-        )
-        self.assertEqual(blocked.status_code, 409)
-        self.assertEqual(
-            blocked.json()["error"]["code"], "CLEANUP_CONFIRMATION_REQUIRED"
-        )
-
-        cleaned = self.client.post(
-            f"/api/workbench/nodes/{node_id}/cleanup",
-            json={
-                "level": "results",
-                "accept_delivery_impact": True,
-                "accept_feedback_impact": True,
-                "accept_unrecoverable": True,
-                "request_id": "cleanup-task-results-1",
-            },
-        )
-        self.assertEqual(cleaned.status_code, 200, cleaned.text)
-        self.assertIsNotNone(self.store.get_task(task_id))
-        self.assertIsNotNone(self.store.get_workbench_node(node_id))
-        self.assertFalse((run_dir / "products.csv").exists())
-        self.assertTrue((run_dir / "task-result.json").exists())
-        self.assertEqual(
-            self.client.get(f"/api/feedback/{feedback_id}").status_code, 200
-        )
-        site = self.store.get_batch_site(batch_id, "fixture.example")
-        self.assertIsNotNone(site)
-        self.assertEqual(site.task_id, task_id)
-        self.assertEqual(site.delivery_task_id, task_id)
-
-    def test_cleanup_delete_task_requires_name_and_confirms_references(self) -> None:
-        batch_id = self.create_batch("cleanup delete task")
-        _, node_id = self.create_task_node()
-        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
-        self.assertEqual(started.status_code, 202, started.text)
-        task_id = started.json()["task"]["task_id"]
-        self.store.update_task(task_id, state="FINISHED", outcome="COMPLETED")
-        self.store.update_batch_site(batch_id, "fixture.example", task_id=task_id)
-        created = self.client.post(
-            f"/api/tasks/{task_id}/feedback",
-            json={
-                "request_id": "req-cleanup-delete-task",
-                "category": "DESCRIPTION",
-                "samples": ["https://fixture.example/product/1"],
-                "expectation": "描述应包含规格块",
-            },
-        )
-        self.assertEqual(created.status_code, 201, created.text)
-        feedback_id = created.json()["feedback"]["feedback_id"]
-        run_dir = self.write_cleanup_files(task_id)
-
-        preview = self.client.get(
-            f"/api/workbench/nodes/{node_id}/cleanup-preview"
-        )
-        self.assertEqual(preview.status_code, 200, preview.text)
-        body = preview.json()
-        delete_level = next(
-            item for item in body["levels"] if item["level"] == "delete_task"
-        )
-        self.assertTrue(
-            {
-                "confirm_name",
-                "purge_feedback",
-                "detach_batch",
-                "accept_unrecoverable",
-            }
-            <= set(delete_level["requires"])
-        )
-
-        deleted = self.client.post(
-            f"/api/workbench/nodes/{node_id}/cleanup",
-            json={
-                "level": "delete_task",
-                "confirm_name": body["name"],
-                "purge_feedback": True,
-                "detach_batch": True,
-                "accept_unrecoverable": True,
-                "request_id": "cleanup-delete-task-1",
-            },
-        )
-        self.assertEqual(deleted.status_code, 200, deleted.text)
-        self.assertTrue(deleted.json()["deleted"])
-        self.assertIsNone(self.store.get_workbench_node(node_id))
-        self.assertIsNone(self.store.get_task(task_id))
-        self.assertFalse(run_dir.exists())
-        self.assertEqual(
-            self.client.get(f"/api/feedback/{feedback_id}").status_code, 404
-        )
-        site = self.store.get_batch_site(batch_id, "fixture.example")
-        self.assertIsNotNone(site)
-        self.assertIsNone(site.task_id)
-        self.assertIsNone(site.delivery_task_id)
 
     def test_cleanup_group_preview_aggregates_nested_tasks(self) -> None:
         group_id, nodes = self.create_group_tree()
@@ -2532,81 +2054,6 @@ class WorkbenchApiTests(unittest.TestCase):
             all(item["definition_name"] is None for item in recent)
         )
 
-    def test_cleanup_group_delete_task_purges_subtree_and_references(self) -> None:
-        batch_id = self.create_batch("cleanup group delete")
-        group_id, nodes = self.create_group_tree()
-        first = self.start_finished_run(nodes[0])
-        second = self.start_finished_run(nodes[1])
-        self.store.update_batch_site(batch_id, "fixture.example", task_id=first)
-        created = self.client.post(
-            f"/api/tasks/{first}/feedback",
-            json={
-                "request_id": "req-cleanup-group-delete",
-                "category": "DESCRIPTION",
-                "samples": ["https://fixture.example/product/1"],
-                "expectation": "描述应包含规格块",
-            },
-        )
-        self.assertEqual(created.status_code, 201, created.text)
-        feedback_id = created.json()["feedback"]["feedback_id"]
-
-        preview = self.client.get(
-            f"/api/workbench/nodes/{group_id}/cleanup-preview"
-        )
-        self.assertEqual(preview.status_code, 200, preview.text)
-        body = preview.json()
-        delete_level = next(
-            item for item in body["levels"] if item["level"] == "delete_task"
-        )
-        self.assertTrue(
-            {
-                "confirm_name",
-                "purge_feedback",
-                "detach_batch",
-                "accept_unrecoverable",
-            }
-            <= set(delete_level["requires"])
-        )
-
-        partial = self.client.post(
-            f"/api/workbench/nodes/{group_id}/cleanup",
-            json={
-                "level": "delete_task",
-                "confirm_name": body["name"],
-                "accept_unrecoverable": True,
-                "request_id": "cleanup-group-delete",
-            },
-        )
-        self.assertEqual(partial.status_code, 409)
-        self.assertEqual(
-            partial.json()["error"]["code"], "CLEANUP_CONFIRMATION_REQUIRED"
-        )
-
-        deleted = self.client.post(
-            f"/api/workbench/nodes/{group_id}/cleanup",
-            json={
-                "level": "delete_task",
-                "confirm_name": body["name"],
-                "purge_feedback": True,
-                "detach_batch": True,
-                "accept_unrecoverable": True,
-                "request_id": "cleanup-group-delete",
-            },
-        )
-        self.assertEqual(deleted.status_code, 200, deleted.text)
-        self.assertTrue(deleted.json()["deleted"])
-        self.assertIsNotNone(self.store.get_workbench_node(group_id))
-        for node_id in nodes:
-            self.assertIsNone(self.store.get_workbench_node(node_id))
-        for task_id in (first, second):
-            self.assertIsNone(self.store.get_task(task_id))
-            self.assertFalse((self.out_root / task_id).exists())
-        self.assertEqual(
-            self.client.get(f"/api/feedback/{feedback_id}").status_code, 404
-        )
-        site = self.store.get_batch_site(batch_id, "fixture.example")
-        self.assertIsNotNone(site)
-        self.assertIsNone(site.task_id)
 
     def test_cleanup_group_empty_has_no_available_level(self) -> None:
         group_id = self.create_group("空目录")
@@ -2658,82 +2105,8 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertIsNotNone(task)
         self.assertIsNone(task.details_cleared_at)
 
-    def test_cleanup_delete_run_requires_feedback_and_batch_confirmation(self) -> None:
-        batch_id = self.create_batch("cleanup delete run")
-        _, node_id = self.create_task_node()
-        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
-        self.assertEqual(started.status_code, 202, started.text)
-        task_id = started.json()["task"]["task_id"]
-        self.store.update_task(task_id, state="FINISHED", outcome="COMPLETED")
-        self.store.update_batch_site(batch_id, "fixture.example", task_id=task_id)
-        with self.store._connect() as connection:
-            connection.execute(
-                "UPDATE batch_sites SET delivery_task_id = ? "
-                "WHERE batch_id = ? AND site_key = ?",
-                (task_id, batch_id, "fixture.example"),
-            )
-            connection.commit()
-        created = self.client.post(
-            f"/api/tasks/{task_id}/feedback",
-            json={
-                "request_id": "req-cleanup-delete-run",
-                "category": "DESCRIPTION",
-                "samples": ["https://fixture.example/product/1"],
-                "expectation": "描述应包含规格块",
-            },
-        )
-        self.assertEqual(created.status_code, 201, created.text)
-        feedback_id = created.json()["feedback"]["feedback_id"]
-
-        preview = self.client.get(f"/api/tasks/{task_id}/cleanup-preview")
-        self.assertEqual(preview.status_code, 200, preview.text)
-        body = preview.json()
-        delete_level = next(
-            item for item in body["levels"] if item["level"] == "delete_run"
-        )
-        self.assertTrue(
-            {"purge_feedback", "detach_batch", "accept_unrecoverable"}
-            <= set(delete_level["requires"])
-        )
-        self.assertTrue(body["current_delivery"])
-        self.assertTrue(body["can_purge"])
-
-        blocked = self.client.post(
-            f"/api/tasks/{task_id}/cleanup",
-            json={
-                "level": "delete_run",
-                "accept_unrecoverable": True,
-                "request_id": "cleanup-delete-run-1",
-            },
-        )
-        self.assertEqual(blocked.status_code, 409)
-        self.assertEqual(
-            blocked.json()["error"]["code"], "CLEANUP_CONFIRMATION_REQUIRED"
-        )
-
-        deleted = self.client.post(
-            f"/api/tasks/{task_id}/cleanup",
-            json={
-                "level": "delete_run",
-                "accept_unrecoverable": True,
-                "purge_feedback": True,
-                "detach_batch": True,
-                "request_id": "cleanup-delete-run-1",
-            },
-        )
-        self.assertEqual(deleted.status_code, 200, deleted.text)
-        self.assertTrue(deleted.json()["purged"])
-        self.assertIsNone(self.store.get_task(task_id))
-        self.assertEqual(
-            self.client.get(f"/api/feedback/{feedback_id}").status_code, 404
-        )
-        site = self.store.get_batch_site(batch_id, "fixture.example")
-        self.assertIsNotNone(site)
-        self.assertIsNone(site.task_id)
-        self.assertIsNone(site.delivery_task_id)
 
     def test_cleanup_blocks_active_build_reference(self) -> None:
-        batch_id = self.create_batch("cleanup active build")
         _, node_id = self.create_task_node()
         started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
         self.assertEqual(started.status_code, 202, started.text)
@@ -2753,7 +2126,6 @@ class WorkbenchApiTests(unittest.TestCase):
         self.store.create_build(
             BuildRecord(
                 build_id="build-active-cleanup",
-                batch_id=batch_id,
                 site_key="fixture.example",
                 state="RUNNING",
                 feedback_id=feedback_id,
@@ -2778,7 +2150,6 @@ class WorkbenchApiTests(unittest.TestCase):
                 "level": "delete_run",
                 "accept_unrecoverable": True,
                 "purge_feedback": True,
-                "detach_batch": True,
                 "request_id": "cleanup-active-build-1",
             },
         )
@@ -3170,12 +2541,12 @@ class WorkbenchApiTests(unittest.TestCase):
             (self.out_root / "_trash" / "_orphan" / "orphan-test").is_dir()
         )
 
-    def test_batch_run_cleanup_preview_and_trash(self) -> None:
+    def test_bulk_run_cleanup_preview_and_trash(self) -> None:
         _, node_id = self.create_task_node()
         first = self.start_finished_run(node_id)
         second = self.start_finished_run(node_id)
         preview = self.client.post(
-            "/api/tasks/batch/cleanup-preview",
+            "/api/tasks/bulk/cleanup-preview",
             json={"task_ids": [first, second]},
         )
         self.assertEqual(preview.status_code, 200, preview.text)
@@ -3190,13 +2561,13 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertIn("accept_trash", delete["requires_trash"])
 
         cleaned = self.client.post(
-            "/api/tasks/batch/cleanup",
+            "/api/tasks/bulk/cleanup",
             json={
                 "task_ids": [first, second],
                 "level": "delete_run",
                 "disposition": "trash",
                 "accept_trash": True,
-                "request_id": "batch-runs-trash-1",
+                "request_id": "bulk-runs-trash-1",
             },
         )
         self.assertEqual(cleaned.status_code, 200, cleaned.text)
@@ -3209,14 +2580,14 @@ class WorkbenchApiTests(unittest.TestCase):
             restored = self.client.post(f"/api/trash/{trash_id}/restore")
             self.assertEqual(restored.status_code, 200, restored.text)
 
-    def test_batch_run_cleanup_blocks_mixed_states(self) -> None:
+    def test_bulk_run_cleanup_blocks_mixed_states(self) -> None:
         _, node_id = self.create_task_node()
         finished = self.start_finished_run(node_id)
         started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
         self.assertEqual(started.status_code, 202, started.text)
         active = started.json()["task"]["task_id"]
         preview = self.client.post(
-            "/api/tasks/batch/cleanup-preview",
+            "/api/tasks/bulk/cleanup-preview",
             json={"task_ids": [finished, active]},
         )
         self.assertEqual(preview.status_code, 200, preview.text)
@@ -3225,24 +2596,24 @@ class WorkbenchApiTests(unittest.TestCase):
         )
         self.assertFalse(delete["available"])
         blocked = self.client.post(
-            "/api/tasks/batch/cleanup",
+            "/api/tasks/bulk/cleanup",
             json={
                 "task_ids": [finished, active],
                 "level": "delete_run",
                 "disposition": "trash",
                 "accept_trash": True,
-                "request_id": "batch-runs-blocked-1",
+                "request_id": "bulk-runs-blocked-1",
             },
         )
         self.assertEqual(blocked.status_code, 409, blocked.text)
         self.assertEqual(blocked.json()["error"]["code"], "CLEANUP_BLOCKED")
 
-    def test_batch_task_cleanup_trash_restores_nodes(self) -> None:
+    def test_bulk_task_cleanup_trash_restores_nodes(self) -> None:
         group_id, node_ids = self.create_group_tree()
         for node_id in node_ids:
             self.start_finished_run(node_id)
         preview = self.client.post(
-            "/api/workbench/batch/cleanup-preview",
+            "/api/workbench/bulk/cleanup-preview",
             json={"node_ids": node_ids},
         )
         self.assertEqual(preview.status_code, 200, preview.text)
@@ -3256,13 +2627,13 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertIn("accept_trash", delete["requires_trash"])
 
         cleaned = self.client.post(
-            "/api/workbench/batch/cleanup",
+            "/api/workbench/bulk/cleanup",
             json={
                 "node_ids": node_ids,
                 "level": "delete_task",
                 "disposition": "trash",
                 "accept_trash": True,
-                "request_id": "batch-tasks-trash-1",
+                "request_id": "bulk-tasks-trash-1",
             },
         )
         self.assertEqual(cleaned.status_code, 200, cleaned.text)
@@ -3540,8 +2911,6 @@ class WorkbenchApiTests(unittest.TestCase):
     def test_update_task_allows_name_url_and_parent_before_rule(self) -> None:
         _, node_id = self.create_task_node(attach_rule=False)
         new_group = self.create_group("新目录")
-        batch_id = self.create_batch()
-        self.store.update_workbench_task(node_id, utc_now(), batch_id=batch_id)
 
         updated = self.client.patch(
             f"/api/workbench/tasks/{node_id}",
@@ -3554,14 +2923,12 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(updated.status_code, 200, updated.text)
         body = updated.json()
         self.assertTrue(body["url_changed"])
-        self.assertTrue(body["batch_detached"])
         self.assertEqual(body["node"]["name"], "新站点")
         self.assertEqual(body["node"]["parent_id"], new_group)
         definition = body["definition"]
         self.assertEqual(definition["input_url"], "https://new.example/shop/")
         self.assertEqual(definition["domain"], "new.example")
         self.assertEqual(definition["site_key"], "new.example")
-        self.assertIsNone(definition["batch_id"])
 
         tree = {
             node["node_id"]: node
@@ -3597,7 +2964,6 @@ class WorkbenchApiTests(unittest.TestCase):
         self.store.create_build(
             BuildRecord(
                 build_id="build-url-candidate",
-                batch_id="b-test",
                 site_key=candidate_definition.site_key,
                 origin_task_id=candidate_node,
                 state="FINISHED",
@@ -3625,7 +2991,6 @@ class WorkbenchApiTests(unittest.TestCase):
         self.store.create_build(
             BuildRecord(
                 build_id="build-url-failed",
-                batch_id="b-test",
                 site_key=definition.site_key,
                 origin_task_id=node_id,
                 state="FINISHED",
@@ -3652,289 +3017,10 @@ class WorkbenchApiTests(unittest.TestCase):
         }
         self.assertIsNone(tree_after[node_id].get("build"))
 
-    def test_import_batch_adds_definitions_and_skips_duplicates(self) -> None:
-        group = self.client.post(
-            "/api/workbench/groups", json={"name": "批次目录"}
-        )
-        self.assertEqual(group.status_code, 201, group.text)
-        group_id = group.json()["node"]["node_id"]
-        batch_id = self.create_batch()
-        task_id = self.create_generic_task("import-batch-attach")
-        self.store.update_task(task_id, site_key="fixture.example", batch_id=batch_id)
-        self.store.update_batch_site(batch_id, "fixture.example", task_id=task_id)
 
-        imported = self.client.post(
-            "/api/workbench/import-batch",
-            json={"batch_id": batch_id, "parent_id": group_id},
-        )
-        self.assertEqual(imported.status_code, 200, imported.text)
-        payload = imported.json()
-        self.assertEqual(len(payload["added"]), 1)
-        self.assertTrue(payload["added"][0]["attached"])
-        self.assertEqual(payload["skipped"], [])
 
-        tree = self.client.get("/api/workbench/tree").json()["nodes"]
-        node = next(
-            item for item in tree if item["node_id"] == payload["added"][0]["node_id"]
-        )
-        self.assertEqual(node["definition"]["batch_id"], batch_id)
-        self.assertEqual(node["definition"]["site_key"], "fixture.example")
-        self.assertEqual(node["current_run"]["task_id"], task_id)
-        self.assertEqual(node["parent_id"], group_id)
 
-        recent = self.client.get("/api/workbench/recent").json()["items"]
-        item = next(entry for entry in recent if entry["task_id"] == task_id)
-        self.assertEqual(item["node_id"], node["node_id"])
 
-        again = self.client.post(
-            "/api/workbench/import-batch",
-            json={"batch_id": batch_id, "parent_id": group_id},
-        )
-        self.assertEqual(again.status_code, 200, again.text)
-        self.assertEqual(again.json()["added"], [])
-        self.assertEqual(again.json()["skipped"][0]["reason"], "已在任务树")
-
-        self.store.update_task(task_id, state="FINISHED", outcome="COMPLETED")
-        archived = self.client.post(f"/api/batches/{batch_id}/archive")
-        self.assertEqual(archived.status_code, 202, archived.text)
-        blocked = self.client.post(
-            "/api/workbench/import-batch",
-            json={"batch_id": batch_id, "parent_id": group_id},
-        )
-        self.assertEqual(blocked.status_code, 409)
-
-    def test_import_uses_active_rule_across_scoped_and_domain_keys(self) -> None:
-        created = self.client.post(
-            "/api/batches",
-            json={
-                "name": "pending active rule",
-                "market": "GB",
-                "sites": ["https://fixture.example/"],
-            },
-        )
-        self.assertEqual(created.status_code, 201, created.text)
-        batch_id = created.json()["batch"]["batch_id"]
-        site = self.store.get_batch_site(batch_id, "fixture.example")
-        self.assertIsNotNone(site)
-        self.assertEqual(site.readiness, "needs_onboarding")
-        self.store.upsert_workbench_batch_import(batch_id, parent_id=None)
-        self.seed_active_rule(target_key("fixture.example", None, "GB"))
-
-        pending = self.client.get("/api/workbench/pending-targets")
-        self.assertEqual(pending.status_code, 200, pending.text)
-        payload = pending.json()
-        self.assertEqual(payload["total_pending"], 1)
-        self.assertEqual(payload["batches"][0]["sites"][0]["action"], "import")
-        self.assertEqual(
-            payload["batches"][0]["sites"][0]["active_rule"]["rule_version"],
-            "2026.11.21-1",
-        )
-
-        imported = self.client.post(
-            "/api/workbench/import-batch", json={"batch_id": batch_id}
-        )
-        self.assertEqual(imported.status_code, 200, imported.text)
-        self.assertEqual(imported.json()["counts"]["added"], 1)
-        definitions = self.store.list_workbench_task_defs()
-        self.assertEqual(len(definitions), 1)
-        self.assertEqual(definitions[0].site_key, "fixture.example")
-        self.assertTrue(definitions[0].rule_id.startswith("task-"))
-        self.assertNotEqual(definitions[0].rule_id, "fixture-local")
-        self.assertEqual(definitions[0].rule_version, "2026.11.21-1")
-        self.assertEqual(
-            self.client.get("/api/workbench/pending-targets").json()["total_pending"],
-            0,
-        )
-
-    def test_import_skips_existing_definition_by_canonical_identity(self) -> None:
-        group = self.client.post(
-            "/api/workbench/groups", json={"name": "identity"}
-        )
-        self.assertEqual(group.status_code, 201, group.text)
-        group_id = group.json()["node"]["node_id"]
-        now = utc_now()
-        self.store.create_workbench_task(
-            WorkbenchNode(
-                node_id="n-identity",
-                node_type="task",
-                parent_id=group_id,
-                name="fixture.example",
-                created_at=now,
-                updated_at=now,
-            ),
-            WorkbenchTaskDef(
-                node_id="n-identity",
-                input_url="https://fixture.example/",
-                domain="fixture.example",
-                site_key="fixture.example--different",
-                market="GB",
-                task_type="product",
-                collection_mode="formal",
-                rule_id="fixture-local",
-                rule_version="2026.11.21-1",
-                rule_path="fixture.yaml",
-                created_at=now,
-                updated_at=now,
-            ),
-        )
-        created = self.client.post(
-            "/api/batches",
-            json={
-                "name": "identity batch",
-                "market": "GB",
-                "sites": ["https://fixture.example/"],
-            },
-        )
-        self.assertEqual(created.status_code, 201, created.text)
-        batch_id = created.json()["batch"]["batch_id"]
-
-        imported = self.client.post(
-            "/api/workbench/import-batch",
-            json={"batch_id": batch_id, "parent_id": group_id},
-        )
-        self.assertEqual(imported.status_code, 200, imported.text)
-        payload = imported.json()
-        self.assertEqual(payload["added"], [])
-        self.assertEqual(payload["counts"]["existing"], 1)
-        self.assertEqual(payload["skipped"][0]["existing_node_id"], "n-identity")
-        self.assertEqual(len(self.store.list_workbench_task_defs()), 1)
-
-    def test_pending_target_create_dismiss_and_restore(self) -> None:
-        group = self.client.post(
-            "/api/workbench/groups", json={"name": "待接入"}
-        )
-        self.assertEqual(group.status_code, 201, group.text)
-        group_id = group.json()["node"]["node_id"]
-        created = self.client.post(
-            "/api/batches",
-            json={
-                "name": "pending batch",
-                "market": "GB",
-                "sites": ["https://unknown.example/"],
-                "workbench_parent_id": group_id,
-            },
-        )
-        self.assertEqual(created.status_code, 201, created.text)
-        batch_id = created.json()["batch"]["batch_id"]
-        intent = self.store.get_workbench_batch_import(batch_id)
-        self.assertIsNotNone(intent)
-        self.assertEqual(intent.parent_id, group_id)
-
-        pending = self.client.get("/api/workbench/pending-targets").json()
-        self.assertEqual(pending["total_batches"], 1)
-        self.assertEqual(pending["total_pending"], 1)
-        self.assertEqual(pending["batches"][0]["target"]["node_id"], group_id)
-        self.assertEqual(pending["batches"][0]["sites"][0]["action"], "build")
-
-        imported = self.client.post(
-            "/api/workbench/import-batch", json={"batch_id": batch_id}
-        )
-        self.assertEqual(imported.status_code, 200, imported.text)
-        self.assertEqual(imported.json()["counts"]["pending"], 0)
-        self.assertEqual(imported.json()["counts"]["added"], 1)
-        definitions = self.store.list_workbench_task_defs()
-        self.assertEqual(len(definitions), 1)
-        self.assertTrue(definitions[0].rule_id.startswith("task-"))
-        tree = self.client.get("/api/workbench/tree").json()
-        draft = next(
-            item
-            for item in tree["nodes"]
-            if item["node_id"] == definitions[0].node_id
-        )
-        self.assertEqual(draft["parent_id"], group_id)
-        self.assertTrue(draft["definition"]["rule_id"].startswith("task-"))
-        self.assertEqual(draft["definition"]["rule_version"], "")
-        self.assertEqual(draft["site_readiness"], "needs_onboarding")
-        dismissed = self.client.post(
-            f"/api/workbench/pending-targets/{batch_id}/dismiss"
-        )
-        self.assertEqual(dismissed.status_code, 200, dismissed.text)
-        self.assertEqual(
-            self.client.get("/api/workbench/pending-targets").json()["total_batches"],
-            0,
-        )
-
-        restored = self.client.post(
-            "/api/workbench/import-batch",
-            json={"batch_id": batch_id, "parent_id": group_id},
-        )
-        self.assertEqual(restored.status_code, 200, restored.text)
-        self.assertEqual(restored.json()["counts"]["existing"], 1)
-        self.assertEqual(
-            self.client.get("/api/workbench/pending-targets").json()["total_pending"],
-            0,
-        )
-        self.assertEqual(len(self.store.list_workbench_task_defs()), 1)
-
-    def test_draft_definition_is_visible_and_binds_when_rule_arrives(self) -> None:
-        group = self.client.post(
-            "/api/workbench/groups", json={"name": "直接入树"}
-        )
-        self.assertEqual(group.status_code, 201, group.text)
-        group_id = group.json()["node"]["node_id"]
-        created = self.client.post(
-            "/api/batches",
-            json={
-                "name": "draft batch",
-                "market": "GB",
-                "sites": ["https://unknown.example/"],
-                "workbench_parent_id": group_id,
-            },
-        )
-        self.assertEqual(created.status_code, 201, created.text)
-        batch_id = created.json()["batch"]["batch_id"]
-        imported = self.client.post(
-            "/api/workbench/import-batch", json={"batch_id": batch_id}
-        )
-        self.assertEqual(imported.status_code, 200, imported.text)
-        definitions = self.store.list_workbench_task_defs()
-        self.assertEqual(len(definitions), 1)
-        draft = definitions[0]
-        self.assertTrue(draft.rule_id.startswith("task-"))
-        self.assertEqual(draft.rule_path, "")
-
-        (self.rules_dir / "unknown.yaml").write_text(
-            RULE_TEMPLATE.replace("__BASE__", "https://unknown.example").replace(
-                'rule_id: "fixture-local"', 'rule_id: "unknown-local"'
-            ),
-            encoding="utf-8",
-        )
-        rule_path = self.rules_dir / "unknown.yaml"
-        sha256 = hashlib.sha256(rule_path.read_bytes()).hexdigest()
-        self.store.create_rule_version(
-            RuleVersion(
-                rule_id="unknown-local",
-                rule_version="2026.11.21-1",
-                sha256=sha256,
-                path="unknown.yaml",
-                status="candidate",
-            )
-        )
-        site = self.store.list_batch_sites(batch_id)[0]
-        self.store.activate_rule(
-            site_key=site.site_key,
-            rule_id="unknown-local",
-            rule_version="2026.11.21-1",
-            sha256=sha256,
-            request_id="test-unknown-activate",
-        )
-        bound = self.client.post(
-            "/api/workbench/import-batch", json={"batch_id": batch_id}
-        )
-        self.assertEqual(bound.status_code, 200, bound.text)
-        self.assertEqual(bound.json()["counts"]["added"], 1)
-        definitions = self.store.list_workbench_task_defs()
-        self.assertEqual(len(definitions), 1)
-        self.assertEqual(definitions[0].rule_id, draft.rule_id)
-        self.assertEqual(definitions[0].rule_version, "2026.11.21-1")
-        self.assertTrue(definitions[0].rule_path)
-
-        started = self.client.post(
-            f"/api/workbench/tasks/{draft.node_id}/start",
-            json={"acknowledge_unlimited": True},
-        )
-        self.assertEqual(started.status_code, 202, started.text)
-        self.assertEqual(started.json()["task"]["task_type"], "product")
 
     def test_create_pending_task_without_rule_or_group(self) -> None:
         created = self.client.post(
@@ -3956,7 +3042,6 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(definition.rule_id, f"task-{node_id}")
         self.assertEqual(definition.rule_version, "")
         self.assertEqual(definition.rule_path, "")
-        self.assertIsNone(definition.batch_id)
         self.assertIn("待接入", definition.note or "")
         self.assertEqual(definition.limits["max_products"], 20)
         self.assertEqual(definition.limits["max_seconds"], 180)
@@ -3965,12 +3050,10 @@ class WorkbenchApiTests(unittest.TestCase):
         detail = self.client.get(f"/api/workbench/tasks/{node_id}").json()
         self.assertTrue(detail["actions"]["needs_onboarding"])
         self.assertTrue(detail["actions"]["can_start"])
-        self.assertIsNone(detail["batch"])
 
         tree = self.client.get("/api/workbench/tree").json()
         node = next(item for item in tree["nodes"] if item["node_id"] == node_id)
         self.assertTrue(node["definition"]["rule_id"].startswith("task-"))
-        self.assertIsNone(node["site_readiness"])
 
     def test_create_formal_task_has_no_default_limits(self) -> None:
         created = self.client.post(
@@ -3991,214 +3074,12 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertIsNone(definition.limits["max_products"])
         self.assertIsNone(definition.limits["max_seconds"])
 
-    def test_start_pending_task_creates_hidden_onboarding_host(self) -> None:
-        client = TestClient(
-            create_app(
-                self.db_path,
-                self.out_root,
-                self.rules_dir,
-                build_manager=FakeBuildManager(self.store),
-            ),
-            headers=CLIENT_HEADERS,
-        )
-        created = client.post(
-            "/api/workbench/tasks",
-            json={
-                "name": "unknown.example",
-                "input_url": "https://unknown.example/",
-                "collection_mode": "sample",
-                "market": "ES",
-                "language": "es",
-                "country": "ES",
-            },
-        )
-        self.assertEqual(created.status_code, 201, created.text)
-        node_id = created.json()["node"]["node_id"]
 
-        started = client.post(f"/api/workbench/tasks/{node_id}/start")
-        self.assertEqual(started.status_code, 202, started.text)
-        self.assertEqual(started.json()["build"]["state"], "QUEUED")
 
-        definition = self.store.get_workbench_task_def(node_id)
-        self.assertIsNotNone(definition)
-        self.assertTrue(definition.batch_id)
-        batch = self.store.get_batch(definition.batch_id)
-        self.assertIsNotNone(batch)
-        self.assertTrue(batch.hidden)
-        self.assertNotIn(
-            definition.batch_id,
-            {item.batch_id for item in self.store.list_batches()},
-        )
-        site = self.store.get_batch_site(definition.batch_id, definition.site_key)
-        self.assertIsNotNone(site)
-        self.assertEqual(site.readiness, "building")
 
-        detail = client.get(f"/api/workbench/tasks/{node_id}").json()
-        self.assertIsNone(detail["batch"])
-        self.assertEqual(detail["build"]["state"], "QUEUED")
 
-    def test_root_batch_keeps_recovery_intent_before_import(self) -> None:
-        payload = {"name": "root batch", "market": "GB", "sites": ["https://fixture.example/"]}
-        root_batch = self.client.post("/api/batches", json={**payload, "workbench_parent_id": None})
-        ordinary_batch = self.client.post("/api/batches", json=payload)
-        self.assertEqual(root_batch.status_code, 201, root_batch.text)
-        self.assertEqual(ordinary_batch.status_code, 201, ordinary_batch.text)
-        root_id = root_batch.json()["batch"]["batch_id"]
-        ordinary_id = ordinary_batch.json()["batch"]["batch_id"]
 
-        pending = self.client.get("/api/workbench/pending-targets").json()
-        self.assertEqual([batch["batch_id"] for batch in pending["batches"]], [root_id])
-        self.assertIsNone(pending["batches"][0]["target"]["node_id"])
-        self.assertIsNone(self.store.get_workbench_batch_import(ordinary_id))
-        imported = self.client.post("/api/workbench/import-batch", json={"batch_id": root_id})
-        self.assertEqual(imported.status_code, 200, imported.text)
-        self.assertEqual(imported.json()["counts"]["added"], 1)
 
-    def test_pending_target_identity_respects_market_and_legacy_market_fallback(self) -> None:
-        _, node_id = self.create_task_node()
-        for market in ("GB", "FR"):
-            created = self.client.post(
-                "/api/batches",
-                json={
-                    "name": f"{market} batch",
-                    "market": market,
-                    "sites": ["https://fixture.example/"],
-                    "workbench_parent_id": None,
-                },
-            )
-            self.assertEqual(created.status_code, 201, created.text)
-
-        with patch("ecom_crawler.web.app.site_identity", wraps=site_identity) as normalize:
-            pending = self.client.get("/api/workbench/pending-targets").json()
-        self.assertEqual(normalize.call_count, 3)
-        self.assertEqual([batch["market"] for batch in pending["batches"]], ["FR"])
-
-        self.store.update_workbench_task(node_id, utc_now(), market=None)
-        with patch("ecom_crawler.web.app._rule_entries") as rules:
-            pending = self.client.get("/api/workbench/pending-targets").json()
-        self.assertEqual(pending["total_pending"], 0)
-        rules.assert_not_called()
-
-    def test_pending_target_market_conflict_has_no_build_action(self) -> None:
-        created = self.client.post(
-            "/api/batches",
-            json={
-                "name": "market conflict",
-                "market": "US",
-                "sites": ["https://fixture.example/"],
-            },
-        )
-        self.assertEqual(created.status_code, 201, created.text)
-        batch_id = created.json()["batch"]["batch_id"]
-        site = self.store.get_batch_site(batch_id, "fixture.example")
-        self.assertEqual(site.readiness, "needs_onboarding")
-        self.store.upsert_workbench_batch_import(batch_id, parent_id=None)
-        pending = self.client.get("/api/workbench/pending-targets").json()
-        item = pending["batches"][0]["sites"][0]
-        self.assertEqual(item["action"], "none")
-        self.assertTrue(item["reason"].startswith("市场不匹配"))
-
-    def test_pending_target_missing_directory_requires_new_target(self) -> None:
-        batch_id = self.create_batch()
-        self.store.upsert_workbench_batch_import(batch_id, parent_id="g-missing")
-        pending = self.client.get("/api/workbench/pending-targets").json()
-        self.assertTrue(pending["batches"][0]["target"]["missing"])
-        blocked = self.client.post(
-            "/api/workbench/import-batch", json={"batch_id": batch_id}
-        )
-        self.assertEqual(blocked.status_code, 404, blocked.text)
-        self.assertEqual(blocked.json()["error"]["code"], "TARGET_NOT_FOUND")
-
-        group = self.client.post(
-            "/api/workbench/groups", json={"name": "有效目标"}
-        )
-        self.assertEqual(group.status_code, 201, group.text)
-        group_id = group.json()["node"]["node_id"]
-        imported = self.client.post(
-            "/api/workbench/import-batch",
-            json={"batch_id": batch_id, "parent_id": group_id},
-        )
-        self.assertEqual(imported.status_code, 200, imported.text)
-        self.assertEqual(imported.json()["counts"]["added"], 1)
-
-    def test_import_records_error_and_retry_clears_it(self) -> None:
-        group = self.client.post(
-            "/api/workbench/groups", json={"name": "失败恢复"}
-        )
-        self.assertEqual(group.status_code, 201, group.text)
-        group_id = group.json()["node"]["node_id"]
-        batch_id = self.create_batch()
-        failing = TestClient(
-            self.client.app,
-            headers=CLIENT_HEADERS,
-            raise_server_exceptions=False,
-        )
-        with patch.object(
-            TaskStore,
-            "create_workbench_task",
-            side_effect=RuntimeError("simulated import failure"),
-        ):
-            failed = failing.post(
-                "/api/workbench/import-batch",
-                json={"batch_id": batch_id, "parent_id": group_id},
-            )
-        self.assertEqual(failed.status_code, 500, failed.text)
-        pending = self.client.get("/api/workbench/pending-targets").json()
-        self.assertIn("simulated import failure", pending["batches"][0]["last_error"])
-
-        retried = self.client.post(
-            "/api/workbench/import-batch",
-            json={"batch_id": batch_id, "parent_id": group_id},
-        )
-        self.assertEqual(retried.status_code, 200, retried.text)
-        self.assertEqual(retried.json()["counts"]["added"], 1)
-        cleared = self.client.get("/api/workbench/pending-targets").json()
-        self.assertEqual(cleared["total_batches"], 0)
-
-    def test_concurrent_import_creates_one_definition(self) -> None:
-        group = self.client.post(
-            "/api/workbench/groups", json={"name": "并发加入"}
-        )
-        self.assertEqual(group.status_code, 201, group.text)
-        group_id = group.json()["node"]["node_id"]
-        batch_id = self.create_batch()
-        clients = [
-            TestClient(self.client.app, headers=CLIENT_HEADERS) for _ in range(2)
-        ]
-        barrier = threading.Barrier(2)
-        results: list[dict[str, object]] = []
-        lock = threading.Lock()
-
-        def run(client: TestClient) -> None:
-            barrier.wait(timeout=5)
-            response = client.post(
-                "/api/workbench/import-batch",
-                json={"batch_id": batch_id, "parent_id": group_id},
-            )
-            with lock:
-                results.append(
-                    {
-                        "status": response.status_code,
-                        "body": response.json(),
-                    }
-                )
-
-        threads = [
-            threading.Thread(target=run, args=(client,), daemon=True)
-            for client in clients
-        ]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join(15)
-        self.assertFalse(any(thread.is_alive() for thread in threads))
-        self.assertEqual({item["status"] for item in results}, {200})
-        added = sum(
-            int(item["body"]["counts"]["added"])  # type: ignore[index]
-            for item in results
-        )
-        self.assertEqual(added, 1)
-        self.assertEqual(len(self.store.list_workbench_task_defs()), 1)
 
     def test_attach_existing_run_creates_or_reuses_definition(self) -> None:
         group = self.client.post(
@@ -4226,7 +3107,6 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(node["name"], "历史 fixture")
         self.assertEqual(node["definition"]["site_key"], "fixture.example")
         self.assertEqual(node["definition"]["domain"], "fixture.example")
-        self.assertIsNone(node["definition"]["batch_id"])
         self.assertEqual(node["current_run"]["task_id"], task_id)
 
         again = self.client.post(
@@ -4386,129 +3266,8 @@ class WorkbenchApiTests(unittest.TestCase):
         )
         self.assertTrue(node["result_stale"])
 
-    def test_sample_run_is_not_current_and_does_not_link_batch(self) -> None:
-        batch_id = self.create_batch()
-        node_id = self.create_batch_task_node(batch_id)
 
-        sample = self.client.post(
-            f"/api/workbench/tasks/{node_id}/start",
-            json={"sample_url": "https://fixture.example/p1.html"},
-        )
-        self.assertEqual(sample.status_code, 202, sample.text)
-        sample_id = sample.json()["task"]["task_id"]
-        site = self.store.get_batch_site(batch_id, "fixture.example")
-        self.assertIsNotNone(site)
-        self.assertIsNone(site.task_id)
-        self.assertIsNone(site.delivery_task_id)
 
-        tree = self.client.get("/api/workbench/tree")
-        node = next(
-            item for item in tree.json()["nodes"] if item["node_id"] == node_id
-        )
-        self.assertIsNone(node["current_run"])
-        self.assertEqual(node["latest_sample_run"]["task_id"], sample_id)
-
-        self.store.update_task(sample_id, state="FINISHED", outcome="COMPLETED")
-        production = self.client.post(f"/api/workbench/tasks/{node_id}/start")
-        self.assertEqual(production.status_code, 202, production.text)
-        production_id = production.json()["task"]["task_id"]
-        site = self.store.get_batch_site(batch_id, "fixture.example")
-        self.assertEqual(site.task_id, production_id)
-
-        tree = self.client.get("/api/workbench/tree")
-        node = next(
-            item for item in tree.json()["nodes"] if item["node_id"] == node_id
-        )
-        self.assertEqual(node["current_run"]["task_id"], production_id)
-        self.assertEqual(node["latest_sample_run"]["task_id"], sample_id)
-
-    def test_formal_batch_treats_sample_pointer_as_waiting_for_production(self) -> None:
-        created = self.client.post(
-            "/api/batches",
-            json={
-                "name": "formal sample pointer",
-                "collection_mode": "formal",
-                "sites": ["https://fixture.example/"],
-            },
-        )
-        self.assertEqual(created.status_code, 201, created.text)
-        batch_id = created.json()["batch"]["batch_id"]
-        self.store.update_batch_site(
-            batch_id,
-            "fixture.example",
-            readiness="ready",
-            rule_id="fixture-local",
-            rule_version="2026.11.21-1",
-            rule_path="fixture.yaml",
-        )
-        self.seed_active_rule("fixture.example")
-        node_id = self.create_batch_task_node(batch_id)
-        sample = self.client.post(
-            f"/api/workbench/tasks/{node_id}/start",
-            json={"sample_url": "https://fixture.example/p1.html"},
-        )
-        self.assertEqual(sample.status_code, 202, sample.text)
-        sample_id = sample.json()["task"]["task_id"]
-        self.store.update_task(sample_id, state="FINISHED", outcome="COMPLETED")
-        with self.store._connect() as connection:
-            connection.execute(
-                "UPDATE batch_sites SET task_id = ?, updated_at = ? "
-                "WHERE batch_id = ? AND site_key = ?",
-                (sample_id, utc_now(), batch_id, "fixture.example"),
-            )
-
-        started = self.client.post(f"/api/batches/{batch_id}/start")
-        self.assertEqual(started.status_code, 202, started.text)
-        accepted = started.json()["accepted"]
-        self.assertEqual(len(accepted), 1, started.text)
-        production_id = accepted[0]["task_id"]
-        self.assertNotEqual(production_id, sample_id)
-        site = self.store.get_batch_site(batch_id, "fixture.example")
-        self.assertEqual(site.task_id, production_id)
-
-    def test_workbench_task_export_prefers_delivery_and_rejects_samples(self) -> None:
-        batch_id = self.create_batch()
-        node_id = self.create_batch_task_node(batch_id)
-        production_id = self.start_finished_run(node_id)
-        with self.store._connect() as connection:
-            connection.execute(
-                "UPDATE batch_sites SET delivery_task_id = ?, updated_at = ? "
-                "WHERE batch_id = ? AND site_key = ?",
-                (production_id, utc_now(), batch_id, "fixture.example"),
-            )
-
-        exported = self.client.get(f"/api/workbench/tasks/{node_id}/export")
-        self.assertEqual(exported.status_code, 200, exported.text)
-        with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
-            payload = json.loads(archive.read("export.json"))
-        self.assertEqual(payload["node_id"], node_id)
-        self.assertEqual(payload["selection"], "delivery")
-        self.assertEqual(payload["task_id"], production_id)
-
-        explicit = self.client.get(
-            f"/api/workbench/tasks/{node_id}/export",
-            params={"run_id": production_id},
-        )
-        self.assertEqual(explicit.status_code, 200, explicit.text)
-        with zipfile.ZipFile(io.BytesIO(explicit.content)) as archive:
-            payload = json.loads(archive.read("export.json"))
-        self.assertEqual(payload["selection"], "explicit_run")
-
-        sample = self.client.post(
-            f"/api/workbench/tasks/{node_id}/start",
-            json={"sample_url": "https://fixture.example/p1.html"},
-        )
-        self.assertEqual(sample.status_code, 202, sample.text)
-        sample_id = sample.json()["task"]["task_id"]
-        self.store.update_task(sample_id, state="FINISHED", outcome="COMPLETED")
-        rejected = self.client.get(
-            f"/api/workbench/tasks/{node_id}/export",
-            params={"run_id": sample_id},
-        )
-        self.assertEqual(rejected.status_code, 409, rejected.text)
-        self.assertEqual(
-            rejected.json()["error"]["code"], "SAMPLE_RUN_NOT_EXPORTABLE"
-        )
 
     def test_workbench_task_export_rejects_sample_only_task(self) -> None:
         _, node_id = self.create_task_node()

@@ -21,7 +21,6 @@ function task(overrides: Partial<TaskSummary> = {}): TaskSummary {
     plan_version: "1.0.0",
     site_key: "example.fr",
     domain_key: null,
-    batch_id: "b-1",
     market: "FR",
     state: "FINISHED",
     outcome: "COMPLETED",
@@ -52,7 +51,6 @@ function feedback(overrides: Partial<FeedbackRecord> = {}): FeedbackRecord {
   return {
     feedback_id: "fb-1",
     task_id: "web-1",
-    batch_id: "b-1",
     site_key: "example.fr",
     category: "DESCRIPTION",
     samples: [],

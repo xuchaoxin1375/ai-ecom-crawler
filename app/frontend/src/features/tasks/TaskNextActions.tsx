@@ -53,11 +53,11 @@ export function taskNextStep(task: TaskSummary): TaskNextStep | null {
       title: "页面语言与目标不一致，采集已停止",
       description: `预期 ${expected}，页面实际 ${actual}。${
         check?.suggested_url
-          ? "可先打开建议入口核对内容，或记录语言／分组问题后再调整任务。"
-          : "可直接记录语言／分组问题，或查看运行日志确认停止位置。"
+          ? "可先打开建议入口核对内容，或记录语言／市场问题后再调整任务。"
+          : "可直接记录语言／市场问题，或查看运行日志确认停止位置。"
       }`,
       actions,
-      feedbackLabel: "记录语言或分组问题",
+      feedbackLabel: "记录语言或市场问题",
     };
   }
 

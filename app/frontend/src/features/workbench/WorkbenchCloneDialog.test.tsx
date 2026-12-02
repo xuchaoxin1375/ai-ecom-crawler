@@ -38,7 +38,6 @@ function preview(
       input_url: "https://fixture.example/",
       domain: "fixture.example",
       site_key: "fixture.example",
-      batch_id: null,
       country: "GB",
       language: "en-GB",
       market: "GB",

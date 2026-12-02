@@ -251,9 +251,9 @@ export function CollectionPolicySettings() {
           <div className="flex flex-wrap items-center gap-2">
             <Link
               className="text-xs font-medium text-accent hover:underline"
-              to="/batches"
+              to="/workbench"
             >
-              去任务工作台设置站点速率
+              去任务工作台
             </Link>
             <span className="text-xs text-ink-3">
               {sitePolicies.length
