@@ -1,7 +1,7 @@
 ---
 title: Agent 时间线 Diff 与 Thinking 展示设计
 document_type: design
-status: implemented
+status: verified
 updated: 2026-12-02
 ---
 
@@ -381,7 +381,7 @@ def summarize_tool_change(
 
 ## 实现记录
 
-2026-12-02 已按本页实现，待用户验收：
+2026-12-02 已按本页实现，项目方验收通过：
 
 - 宿主：`trace.summarize_tool_change()` 生成有界行级 diff；`opencode_events` 的 tool 事件携带 `change`；`trace._tool_trace()`、`_trace_timeline()`、`_live_timeline()` 保留 `change`；timeline 总预算按最旧优先降级。
 - 前端：`BuildTimelineItem.change` 类型；`edit`／`patch`／`write` 从工具组拆出；`AgentChangeRow` + `AgentDiff` 显示文件名、`+N −N`、单列行号、`+`／`−`、截断提示和复制路径；无 `change` 的旧构建显示“历史构建未记录编辑内容”。

@@ -2,7 +2,7 @@
 title: 规格索引与并行边界
 document_type: spec-index
 status: active
-updated: 2026-12-01
+updated: 2026-12-02
 ---
 
 # 规格索引与并行边界
@@ -35,7 +35,6 @@ updated: 2026-12-01
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [SPEC-83](SPEC-83.md) | Agent 对话时间线与输入提示词 | implemented | OpenCode | [83](../83-Agent对话时间线与输入提示词设计.md) | 按 spec 任务表 | 待用户验收；提示词、ANSI 清理、全部展开、Streamdown、继续先 202、当前轮计时和经典/新版切换已实现 | `workbench/agent-conversation-20261202/` |
-| [SPEC-84](SPEC-84.md) | Agent 时间线 Diff 与 Thinking 展示 | implemented | OpenCode | [84](../84-Agent时间线Diff与Thinking展示设计.md) | 按 spec 任务表 | 待用户验收；新版时间线已做 edit diff、Thinking Markdown 和智能展开，经典版不变 | `workbench/timeline-diff-20261202/` |
 | [SPEC-HARNESS-01](SPEC-HARNESS-01.md) | Harness 中立层 P0：descriptor、capabilities 与会话链接 | implemented | OpenCode | [ADR 0037](../adr/0037-构建Harness中立层与CLI接入.md) | 按 spec 任务表 | 待用户验收；OpenCode 仍为默认，pi／CLI 未接入 | `workbench/harness-p0-20261202/` |
 | [SPEC-82A](SPEC-82A.md) | 任务自带规则 P1a：任务独占规则与构建归属 | verified | OpenCode | [82](../82-任务自带规则P1a设计.md) | 已验收（2026-12-01）；旧内容已备份清空 | `workbench/p1a-task-rules-20261201/` |
 | [SPEC-81](SPEC-81.md) | 规则源码与空采集任务模板可见 | implemented | OpenCode | [80](../80-任务即规则与运行工作流重设计.md) | 按 spec 任务表 | 待用户验收；当前／候选规则源码、空模板和 CodeViewer 复用已实现；查看器内核已由 SPEC-82 替换 | `workbench/spec-81-rule-source-20261201/` |
@@ -48,6 +47,7 @@ updated: 2026-12-01
 
 | 规格 | 标题 | 状态 | 验收日期 | 设计文档 | 证据 |
 | --- | --- | --- | --- | --- | --- |
+| [SPEC-84](SPEC-84.md) | Agent 时间线 Diff 与 Thinking 展示 | verified | 2026-12-02 | [84](../84-Agent时间线Diff与Thinking展示设计.md) | `workbench/timeline-diff-20261202/` |
 | [SPEC-82](SPEC-82.md) | 只读源码查看器切换 CodeMirror 6 | verified | 2026-12-01 | [81](../81-源码工作区设计参考.md) | `workbench/spec-82-code-viewer-20261201/` |
 | [SPEC-80](SPEC-80.md) | 任务即规则 P0：当前运行主视图与构建状态 | verified | 2026-12-01 | [80](../80-任务即规则与运行工作流重设计.md) | `workbench/spec-80-current-run-20261201/` |
 | [SPEC-77](SPEC-77.md) | 构建 Agent 入环自检与样本内容审计 | verified | 2026-12-01 | [77](../77-构建Agent自检与样本审计设计.md) | 见 spec 证据段 |

@@ -2,7 +2,7 @@
 title: Agent 时间线 Diff 与 Thinking 展示
 spec_id: SPEC-84
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../84-Agent时间线Diff与Thinking展示设计.md
 updated: 2026-12-02
@@ -86,11 +86,12 @@ updated: 2026-12-02
 
 ## 实现状态
 
-2026-12-02：T-01～T-05 已实现，待用户验收。
+2026-12-02：T-01～T-05 已实现，项目方验收通过。
 
 - 后端 `summarize_tool_change()`、事件 `change`、trace／live timeline 投影和总预算降级已完成。
 - 前端 `ToolChange` 类型、编辑拆组、`AgentChangeRow`／`AgentDiff`、Thinking Markdown 限高、新版智能展开已完成；经典版未改变。
 - 受控 fixture 走查证据在仓库外 `workbench/timeline-diff-20261202/`；fixture 复制自 `build-9ab87f718a95` 并补写合成 diff，不是生产数据。
+- 项目方确认单列行号 diff 视图通过；实现提交 `e163500`，已推送 `exp/framework-compare`。
 - 旧构建没有 `change`，页面显示“历史构建未记录编辑内容”，不伪造 diff。
 
 ## 验证

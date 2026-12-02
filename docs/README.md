@@ -142,7 +142,7 @@ updated: 2026-12-01
 | 按需 | [源码工作区设计参考](81-源码工作区设计参考.md) | 项目方认可的源码工作区视觉参考；只读 CodeMirror 查看器已接入规则、属性、描述源码和事件 JSON，JSON/HTML 默认格式化、支持浅色/高对比主题，编辑未开放；含读写分流、同源加载、性能与安全边界；accepted，SPEC-82 已验收 |
 | 按需 | [任务自带规则 P1a 设计](82-任务自带规则P1a设计.md) | 一个任务就是一个规则：任务独占 `rule_id` 和规则目录，构建写 `origin_task_id`，任务级激活替代站点指针；旧任务和旧规则不迁移，验收后用 `reset-content` 清空并保留批次与设置；SPEC-82A 已实现待验收 |
 | 按需 | [Agent 对话时间线与输入提示词设计](83-Agent对话时间线与输入提示词设计.md) | 构建／任务详情的 Agent 活动先显示启动指令、简报、自动修复和补充指令；成功构建可继续；继续先 202 后后台连接；当前轮计时；全部展开与全局开关；经典版/新版预览切换（新版按轮次分组、固定输入框、可停止本轮）；Streamdown 渲染 Markdown；不启用 Shiki 高亮；SPEC-83 已实现待验收 |
-| 按需 | [Agent 时间线 Diff 与 Thinking 展示设计](84-Agent时间线Diff与Thinking展示设计.md) | 新版时间线把 edit／patch／write 拆成独立行，edit／patch 显示有界行级 diff；Thinking 用 Streamdown 限高渲染；智能展开、失败／运行中展开；旧构建无 diff 明确说明；不新增前端 diff 库，不改变经典版默认行为；SPEC-84 已实现待验收 |
+| 按需 | [Agent 时间线 Diff 与 Thinking 展示设计](84-Agent时间线Diff与Thinking展示设计.md) | 新版时间线把 edit／patch／write 拆成独立行，edit／patch 显示有界行级 diff；Thinking 用 Streamdown 限高渲染；智能展开、失败／运行中展开；旧构建无 diff 明确说明；不新增前端 diff 库，不改变经典版默认行为；SPEC-84 已验收 |
 | 按需 | [规格索引与并行边界](specs/README.md) | 当前切片的 spec、AC、任务边界、RTM 和证据索引；多 agent 开工前先读，历史验收见[交接归档](15-交接-归档.md) |
 | 按需 | [方案 manifest JSON Schema](schema/manifest.schema.json) | 规则包（`rule_*`）与方案包（`plan_*`）的机器可校验结构；跨字段约束仍由执行器校验 |
 | 按需 | [系统 v2 规则／反馈 DDL](schema/v2-rules-feedback.sql) | 质量反馈、规则版本、站点规则指针和激活审计的 SQLite 建表／加列参考；迁移由 `TaskStore._init_schema()` 条件执行 |
