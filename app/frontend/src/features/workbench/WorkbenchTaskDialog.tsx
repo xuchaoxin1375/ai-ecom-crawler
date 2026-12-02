@@ -190,10 +190,18 @@ export function WorkbenchTaskDialog({
 
   function changeCollectionMode(next: "sample" | "formal") {
     setCollectionMode(next);
-    if (limitsTouched) return;
-    setMaxUrls(next === "formal" ? "" : "100");
-    setMaxProducts(next === "formal" ? "" : "20");
-    setMaxSeconds(next === "formal" ? "" : "180");
+    if (next === "sample") {
+      if (limitsTouched) return;
+      setMaxUrls("100");
+      setMaxProducts("20");
+      setMaxSeconds("180");
+      return;
+    }
+    // Trial budgets do not carry into formal collection.  Start unlimited and
+    // let the operator fill a budget only when they need one.
+    setMaxUrls("");
+    setMaxProducts("");
+    setMaxSeconds("");
   }
 
   function updateLimit(setter: (value: string) => void, value: string) {
@@ -670,7 +678,7 @@ export function WorkbenchTaskDialog({
                     ))}
                   </div>
                   <p className="mt-2 text-[11px] leading-5 text-ink-3">
-                    正式采集留空表示使用系统正式采集设置（当前默认不限制）；试采必须填写。
+                    正式采集默认不限制；需要限额时手动填写。试采必须填写。
                   </p>
                 </fieldset>
 

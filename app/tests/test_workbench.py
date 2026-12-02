@@ -1048,7 +1048,11 @@ class WorkbenchApiTests(unittest.TestCase):
             worker.run_once()
         self.assertEqual(
             {request for request in requests if request.startswith("/list")},
-            {"/list?brand=one&brand=two&p=2", "/list?brand=one&brand=two&p=3"},
+            {
+                "/list?brand=one&brand=two&p=2",
+                "/list?brand=one&brand=two&p=3",
+                "/list?brand=one&brand=two&p=4",
+            },
         )
         self.assertEqual(
             {item.url for item in self.store.items(task_id, "product") if item.state == "DONE"},
@@ -3954,6 +3958,9 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(definition.rule_path, "")
         self.assertIsNone(definition.batch_id)
         self.assertIn("待接入", definition.note or "")
+        self.assertEqual(definition.limits["max_products"], 20)
+        self.assertEqual(definition.limits["max_seconds"], 180)
+        self.assertEqual(definition.limits["max_urls"], 100)
 
         detail = self.client.get(f"/api/workbench/tasks/{node_id}").json()
         self.assertTrue(detail["actions"]["needs_onboarding"])
@@ -3964,6 +3971,25 @@ class WorkbenchApiTests(unittest.TestCase):
         node = next(item for item in tree["nodes"] if item["node_id"] == node_id)
         self.assertTrue(node["definition"]["rule_id"].startswith("task-"))
         self.assertIsNone(node["site_readiness"])
+
+    def test_create_formal_task_has_no_default_limits(self) -> None:
+        created = self.client.post(
+            "/api/workbench/tasks",
+            json={
+                "name": "production.example",
+                "input_url": "https://production.example/",
+                "collection_mode": "formal",
+                "country": "FR",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        definition = self.store.get_workbench_task_def(
+            created.json()["node"]["node_id"]
+        )
+        assert definition is not None
+        self.assertIsNone(definition.limits["max_urls"])
+        self.assertIsNone(definition.limits["max_products"])
+        self.assertIsNone(definition.limits["max_seconds"])
 
     def test_start_pending_task_creates_hidden_onboarding_host(self) -> None:
         client = TestClient(

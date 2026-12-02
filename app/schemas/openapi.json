@@ -996,7 +996,7 @@
       "CreateTaskRequest": {
         "properties": {
           "limits": {
-            "$ref": "#/components/schemas/Limits"
+            "$ref": "#/components/schemas/TrialLimits"
           },
           "proxy": {
             "anyOf": [
@@ -1980,7 +1980,6 @@
                 "type": "null"
               }
             ],
-            "default": 20,
             "title": "Max Products"
           },
           "max_seconds": {
@@ -1994,7 +1993,6 @@
                 "type": "null"
               }
             ],
-            "default": 180,
             "title": "Max Seconds"
           },
           "max_sitemaps": {
@@ -2021,7 +2019,6 @@
                 "type": "null"
               }
             ],
-            "default": 100,
             "title": "Max Urls"
           },
           "per_domain_rps": {
@@ -3350,6 +3347,127 @@
           "quota_bytes"
         ],
         "title": "TrashSettingsRequest",
+        "type": "object"
+      },
+      "TrialLimits": {
+        "description": "Legacy direct-task defaults; the workbench flow chooses by mode.",
+        "properties": {
+          "concurrency": {
+            "anyOf": [
+              {
+                "maximum": 8.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Concurrency"
+          },
+          "delay_ms": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delay Ms"
+          },
+          "max_attempts": {
+            "default": 2,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Max Attempts",
+            "type": "integer"
+          },
+          "max_navigation": {
+            "anyOf": [
+              {
+                "maximum": 10000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Navigation"
+          },
+          "max_products": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 20,
+            "title": "Max Products"
+          },
+          "max_seconds": {
+            "anyOf": [
+              {
+                "maximum": 86400.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 180,
+            "title": "Max Seconds"
+          },
+          "max_sitemaps": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Sitemaps"
+          },
+          "max_urls": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 100,
+            "title": "Max Urls"
+          },
+          "per_domain_rps": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Domain Rps"
+          }
+        },
+        "title": "TrialLimits",
         "type": "object"
       },
       "ValidationError": {

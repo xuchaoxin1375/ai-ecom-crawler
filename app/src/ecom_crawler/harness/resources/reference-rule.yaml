@@ -152,6 +152,8 @@ output:
     format: "csv"
   task_result: true
 
+# Trial-run fallbacks only.  Formal collection uses task/run limits and is
+# unlimited by default; rule scope and max_pages do not cap formal runs.
 task_defaults:
   max_urls: 18
   max_products: 6

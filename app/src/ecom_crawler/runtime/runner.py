@@ -696,7 +696,14 @@ class TaskRunner:
         pagination = item.result.get("pagination", {"type": "none"})
         next_url, state = self._next_public_json_url(item, payload, pagination)
         if added and next_url:
-            if int(item.result.get("page", 1)) >= max(1, int(pagination.get("max_pages", 20))):
+            max_pages = pagination.get("max_pages")
+            if self.task.input.get("collection_mode") == "formal":
+                max_pages = None
+            elif max_pages is None:
+                max_pages = 20
+            if max_pages is not None and int(
+                item.result.get("page", 1)
+            ) >= max(1, int(max_pages)):
                 self._note_discovery_limit("public JSON pagination reached max_pages")
             else:
                 self._add_navigation(
@@ -879,11 +886,17 @@ class TaskRunner:
             else:
                 skipped += 1
 
+        max_pages = (
+            None
+            if self.task.input.get("collection_mode") == "formal"
+            else self._shopify.max_pages
+        )
         next_url = None
         if (
             remaining > 0
-            and page < self._shopify.max_pages
             and products
+            and (max_pages is None or page < max_pages)
+            and (max_pages is not None or len(products) >= self._shopify.page_size)
         ):
             next_url = self._shopify.next_page_url(item.url, page + 1)
             self._add_navigation(
@@ -893,7 +906,11 @@ class TaskRunner:
                 result={"page": page + 1, "limit": self._shopify.page_size},
             )
 
-        if page >= self._shopify.max_pages and len(products) >= self._shopify.page_size:
+        if (
+            max_pages is not None
+            and page >= max_pages
+            and len(products) >= self._shopify.page_size
+        ):
             self._note_discovery_limit("Shopify product source reached max_pages")
         self._shopify_stats["pages"] = int(self._shopify_stats.get("pages", 0)) + 1
         self._shopify_stats["products_seen"] = (
@@ -1095,8 +1112,14 @@ class TaskRunner:
         next_url = self._next_listing_url(item, page, advance) if added else None
         if next_url:
             current = int(item.result.get("page", 1))
-            default_max = int(self.rule.discovery.get("limits", {}).get("max_pages", 20))
-            if current >= max(1, int(advance.get("max_pages", default_max))):
+            max_pages = advance.get("max_pages")
+            if max_pages is None:
+                max_pages = self.rule.discovery.get("limits", {}).get("max_pages")
+            if self.task.input.get("collection_mode") == "formal":
+                # Formal collection follows the site's next link to its natural
+                # end; max_pages only bounds trial runs.
+                max_pages = None
+            if max_pages is not None and current >= max(1, int(max_pages)):
                 if self._is_new_navigation(next_url, advance):
                     self._note_discovery_limit("listing pagination reached max_pages")
             else:
@@ -1738,7 +1761,8 @@ class TaskRunner:
         if not self._navigation_allowed(url, advance):
             return False
         if (
-            self.store.count_items(self.task.task_id, "navigation")
+            self._max_navigation is not None
+            and self.store.count_items(self.task.task_id, "navigation")
             >= self._max_navigation
         ):
             if self._is_new_navigation(url, advance):
@@ -2077,10 +2101,18 @@ class TaskRunner:
 
     def _remaining_product_limit(self) -> int:
         key = "max_urls" if self.task.task_type == "discovery" else "max_products"
-        default = self.rule.task_defaults.get(key, 100)
-        raw = self.task.limits.get(key, default)
-        if raw is None:
-            return UNLIMITED_ITEMS
+        if key in self.task.limits:
+            raw = self.task.limits[key]
+            if raw is None:
+                return UNLIMITED_ITEMS
+        else:
+            if (getattr(self.task, "input", None) or {}).get(
+                "collection_mode"
+            ) == "formal":
+                return UNLIMITED_ITEMS
+            raw = self.rule.task_defaults.get(key, 100)
+            if raw is None:
+                return UNLIMITED_ITEMS
         limit = int(raw)
         return max(limit - self.store.count_items(self.task.task_id, "product"), 0)
 
@@ -2097,14 +2129,16 @@ class TaskRunner:
     def _refresh_discovery_caps(self) -> None:
         discovery_limits = self.rule.discovery.get("limits", {})
         raw_navigation = self.task.limits.get("max_navigation")
-        self._max_navigation = max(
-            1,
-            int(
-                raw_navigation
-                if raw_navigation is not None
-                else discovery_limits.get("max_navigation", 100)
-            ),
-        )
+        if raw_navigation is not None:
+            self._max_navigation = max(1, int(raw_navigation))
+        elif self.task.input.get("collection_mode") == "formal":
+            # Formal collection follows the declared sources to their natural
+            # end; a rule-level navigation cap only bounds trial runs.
+            self._max_navigation = None
+        else:
+            self._max_navigation = max(
+                1, int(discovery_limits.get("max_navigation", 100))
+            )
         raw_sitemaps = self.task.limits.get("max_sitemaps")
         self._max_sitemaps = (
             max(1, int(raw_sitemaps)) if raw_sitemaps is not None else None

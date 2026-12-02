@@ -23,6 +23,23 @@ ITEM_TYPES = {"navigation", "product"}
 ITEM_STATES = {"PENDING", "IN_FLIGHT", "DONE", "EXCLUDED", "FAILED"}
 FAILURE_CLASSES = {"transient", "permanent", "blocked"}
 
+# Trial runs stay bounded.  Formal collection uses task/run limits explicitly
+# set by the operator and is unlimited by default.
+SAMPLE_COLLECTION_LIMITS = {
+    "max_urls": 100,
+    "max_products": 20,
+    "max_seconds": 180,
+}
+
+
+def is_legacy_sample_limits(limits: dict[str, Any]) -> bool:
+    """Return True when a formal task still carries the old trial defaults.
+
+    Only the exact trial triple is cleared; any operator-entered value is kept.
+    """
+
+    return all(limits.get(key) == value for key, value in SAMPLE_COLLECTION_LIMITS.items())
+
 
 def utc_now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")

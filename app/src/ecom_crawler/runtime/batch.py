@@ -16,12 +16,13 @@ from dataclasses import dataclass
 from hashlib import sha256
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
+from .models import SAMPLE_COLLECTION_LIMITS
 from .rule import RulePackage
 
 _HEADER_CELLS = {"url", "site", "domain", "website", "网址", "站点", "域名"}
 _LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 BATCH_COLLECTION_LIMITS = {
-    "sample": {"max_urls": 100, "max_products": 20, "max_seconds": 180},
+    "sample": dict(SAMPLE_COLLECTION_LIMITS),
     # Formal collection defaults to the rule's declared catalog and natural
     # end: no service-level product, URL or duration cap.  Operators can still
     # send explicit limits for a bounded formal run.

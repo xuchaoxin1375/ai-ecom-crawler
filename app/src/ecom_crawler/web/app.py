@@ -141,6 +141,7 @@ from ..runtime.cleanup import (
 )
 from ..runtime.identity import code_fingerprint, frontend_info, git_info
 from ..runtime.models import (
+    SAMPLE_COLLECTION_LIMITS,
     TERMINAL_TASK_STATES,
     Batch,
     BatchFolder,
@@ -154,6 +155,7 @@ from ..runtime.models import (
     WorkbenchNode,
     WorkbenchTaskDef,
     WorkItem,
+    is_legacy_sample_limits,
     utc_now,
 )
 from ..runtime.request_log import (
@@ -234,9 +236,11 @@ EXPORT_FILES = (
 
 
 class Limits(BaseModel):
-    max_urls: int | None = Field(default=100, ge=1, le=100000)
-    max_products: int | None = Field(default=20, ge=1, le=100000)
-    max_seconds: int | None = Field(default=180, ge=1, le=86400)
+    # Formal collection is unlimited unless the operator fills a value.  Trial
+    # defaults are applied only by the sample-specific entry points.
+    max_urls: int | None = Field(default=None, ge=1, le=100000)
+    max_products: int | None = Field(default=None, ge=1, le=100000)
+    max_seconds: int | None = Field(default=None, ge=1, le=86400)
     max_attempts: int = Field(default=2, ge=1, le=10)
     max_navigation: int | None = Field(default=None, ge=1, le=10000)
     max_sitemaps: int | None = Field(default=None, ge=1, le=1000)
@@ -251,12 +255,20 @@ class Limits(BaseModel):
     )
 
 
+class TrialLimits(Limits):
+    """Legacy direct-task defaults; the workbench flow chooses by mode."""
+
+    max_urls: int | None = Field(default=100, ge=1, le=100000)
+    max_products: int | None = Field(default=20, ge=1, le=100000)
+    max_seconds: int | None = Field(default=180, ge=1, le=86400)
+
+
 class CreateTaskRequest(BaseModel):
     request_id: str = Field(min_length=1, max_length=200)
     rule_id: str
     rule_version: str
     task_type: Literal["product", "discovery"] = "product"
-    limits: Limits = Field(default_factory=Limits)
+    limits: TrialLimits = Field(default_factory=TrialLimits)
     proxy: str | None = Field(default=None, max_length=500)
 
 
@@ -3237,7 +3249,11 @@ def _workbench_run_config_payload(
         product_concurrency = raw_concurrency
     rate_policy = dict(task.input.get("rate_policy") or {})
     rule = _workbench_run_rule(task)
-    rule_limits = _workbench_run_rule_limits(task, rule)
+    rule_limits = (
+        {}
+        if task.input.get("collection_mode") == "formal"
+        else _workbench_run_rule_limits(task, rule)
+    )
     raw_max_navigation = raw_limits.get("max_navigation")
     raw_max_sitemaps = raw_limits.get("max_sitemaps")
     raw_delay = raw_limits.get("fetch_delay_ms")
@@ -3716,6 +3732,14 @@ def _workbench_task_detail_payload(
 
 
 _START_LIMIT_KEYS = ("max_urls", "max_products", "max_seconds")
+
+
+def _with_sample_defaults(limits: dict[str, Any]) -> dict[str, Any]:
+    result = dict(limits)
+    for key, value in SAMPLE_COLLECTION_LIMITS.items():
+        if result.get(key) is None:
+            result[key] = value
+    return result
 
 
 def _normalize_market_value(value: Any) -> str:
@@ -9339,6 +9363,9 @@ def create_app(
             created_at=now,
             updated_at=now,
         )
+        limits = payload.limits.model_dump()
+        if payload.collection_mode == "sample":
+            limits = _with_sample_defaults(limits)
         definition = WorkbenchTaskDef(
             node_id=node.node_id,
             input_url=payload.input_url.strip(),
@@ -9353,7 +9380,7 @@ def create_app(
             language=payload.language,
             market=payload.market,
             category=payload.category,
-            limits=payload.limits.model_dump(),
+            limits=limits,
             proxy=payload.proxy,
             note=payload.note or "待接入：尚未生成任务规则",
             created_at=now,
@@ -9979,6 +10006,19 @@ def create_app(
                     )
         if "limits" in updates and updates["limits"] is None:
             updates.pop("limits")
+        next_mode = updates.get("collection_mode", definition.collection_mode)
+        if next_mode == "sample":
+            sample_limits = dict(updates.get("limits", definition.limits or {}))
+            updates["limits"] = _with_sample_defaults(sample_limits)
+        if (
+            updates.get("collection_mode") == "formal"
+            and "limits" not in updates
+            and is_legacy_sample_limits(definition.limits or {})
+        ):
+            limits = dict(definition.limits or {})
+            for key in SAMPLE_COLLECTION_LIMITS:
+                limits.pop(key, None)
+            updates["limits"] = limits
         if not updates:
             return {
                 "definition": _workbench_definition_payload(definition),
@@ -13462,7 +13502,7 @@ def create_app(
         if batch.archived_at is not None:
             raise _error("INVALID_STATE", "batch is archived", 409)
         explicit_limits = payload.limits if payload is not None else None
-        limits = explicit_limits or Limits()
+        limits = explicit_limits or Limits(**BATCH_COLLECTION_LIMITS["sample"])
         proxy_override = payload.proxy if payload is not None else None
         if payload is not None and payload.offline and payload.archive_mode != "full":
             raise _error(
@@ -13733,6 +13773,10 @@ def create_app(
                     skipped.append({**item, "reason": "服务未配置规则目录"})
                     continue
                 definition_limits = dict(definition.limits or {})
+                if promote and task_mode == "formal":
+                    # Trial budgets do not carry into the promoted formal run.
+                    for key in SAMPLE_COLLECTION_LIMITS:
+                        definition_limits.pop(key, None)
                 if task_mode == "sample":
                     base_limit_values = dict(BATCH_COLLECTION_LIMITS["sample"])
                 elif explicit_limits is not None:

@@ -3919,8 +3919,9 @@ candidate; the host validates and installs it.
                 "\"p\"}` (or `next_link` when the category exposes rel=next). When "
                 "`discovery.sources` is present, `discovery.strategies` must be "
                 "`['entry_links']` (schema constraint), even though the actual sources "
-                "are listings. Set `max_pages` from the category pagination you actually "
-                "observe; do not guess a huge number. Deduplicate product URLs by "
+                "are listings. Leave `max_pages` unset so formal runs follow the "
+                "site's natural end; only set it when the pager has a hard end that "
+                "next links cannot express. Deduplicate product URLs by "
                 "canonical URL. You do not need to fetch every product page during the "
                 "build: inspect at least one product page per distinct "
                 "template/category and put 3+ representative product URLs in "
@@ -4100,13 +4101,17 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   be a 3-letter code. Use `{batch.market or "the batch market"}` as the market
   hint and `{batch.language or "the page language"}` as the locale hint.
 - `scope`: `include`, `exclude` (Python regex on URL path/full URL),
-  `max_products`, `max_seconds`, `notes`.
+  `max_products`, `max_seconds`, `notes`. `scope.max_products`/`max_seconds`
+  declare the build's coverage target; they are not production runtime caps.
 - `capabilities`: `discovery: true`, `product: true`.
 - `discovery`: prefer `strategies: ["entry_links"]` with `link_selector`,
   `product_url_patterns` and `url_identity: canonical`. `discovery.strategies`
   only accepts `entry_links`; use `discovery.sources` for other source types.
-  A `listing` source needs `url` and `product_link_selector`. A sitemap source
-  uses `urls` (list), not `strategies`:
+  A `listing` source needs `url` and `product_link_selector`. Formal runs are
+  unlimited by default and ignore rule-level `advance.max_pages`,
+  `discovery.limits.max_navigation` and `max_sitemaps`; those only bound trial
+  runs. Omit `max_pages` unless the site has a hard pagination end. A sitemap
+  source uses `urls` (list), not `strategies`:
 
   ```yaml
   discovery:

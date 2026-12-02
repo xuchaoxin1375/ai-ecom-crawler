@@ -410,6 +410,9 @@ class RunConfigApiTests(unittest.TestCase):
         self.assertEqual(task.limits["fetch_delay_ms"], 50)
         self.assertEqual(task.input["rate_policy"]["per_domain_rps"], 4.0)
         self.assertEqual(task.input["rate_policy"]["concurrency"], 4)
+        config = self.client.get(f"/api/workbench/runs/{task_id}/config").json()
+        self.assertIsNone(config["limits"]["max_navigation"])
+        self.assertIsNone(config["limits"]["max_sitemaps"])
 
     def test_continue_rejects_cancelled_and_exhausted_empty_runs(self) -> None:
         _, node_id = self.create_task_node()
@@ -505,6 +508,28 @@ class RunnerBudgetTests(unittest.TestCase):
         )
         self.assertEqual(runner._max_navigation, 20)
         self.assertEqual(runner._max_sitemaps, 100)
+
+    def test_formal_collection_ignores_rule_navigation_cap(self) -> None:
+        runner = TaskRunner.__new__(TaskRunner)
+        runner.task = Task(
+            task_id="formal-no-navigation-cap",
+            plan_id="fixture-local",
+            plan_version="2026.11.21-1",
+            task_type="product",
+            input={"collection_mode": "formal"},
+            limits={},
+        )
+        runner.rule = SimpleNamespace(
+            discovery={"limits": {"max_navigation": 2}},
+            sources=[],
+        )
+        runner._event = lambda *args, **kwargs: None
+        runner._refresh_discovery_caps()
+        self.assertIsNone(runner._max_navigation)
+
+        runner.task.input = {}
+        runner._refresh_discovery_caps()
+        self.assertEqual(runner._max_navigation, 2)
 
     def test_rule_sitemap_caps_are_not_a_default_limit(self) -> None:
         runner = TaskRunner.__new__(TaskRunner)

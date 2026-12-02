@@ -13,6 +13,7 @@ from typing import Any
 
 from .cleanup import COMPONENTS, PROCESS_COMPONENTS, RESULT_COMPONENTS, level_components
 from .models import (
+    SAMPLE_COLLECTION_LIMITS,
     TERMINAL_TASK_STATES,
     Batch,
     BatchFolder,
@@ -655,6 +656,19 @@ class TaskStore:
     def _init_schema(self) -> None:
         with self._connect() as connection:
             connection.executescript(SCHEMA)
+            # Formal tasks used to inherit the trial defaults when an older
+            # build or edit path did not clear them.  Normalize only the exact
+            # 100/20/180 triple; operator-entered limits stay intact.
+            connection.execute(
+                "UPDATE workbench_task_defs "
+                "SET limits_json = json_remove(limits_json, "
+                "'$.max_urls', '$.max_products', '$.max_seconds') "
+                "WHERE collection_mode = 'formal' "
+                "AND json_valid(limits_json) "
+                "AND json_extract(limits_json, '$.max_urls') = 100 "
+                "AND json_extract(limits_json, '$.max_products') = 20 "
+                "AND json_extract(limits_json, '$.max_seconds') = 180"
+            )
             connection.execute("DROP INDEX IF EXISTS idx_rule_versions_one_active")
             task_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(tasks)")
@@ -4809,10 +4823,33 @@ class TaskStore:
                         connection.rollback()
                         return False
                     if promote_workbench_mode is not None:
+                        assignments = ["collection_mode = ?"]
+                        values: list[Any] = [promote_workbench_mode]
+                        if promote_workbench_mode == "formal":
+                            current_limits = connection.execute(
+                                "SELECT limits_json FROM workbench_task_defs "
+                                "WHERE node_id = ?",
+                                (workbench_node_id,),
+                            ).fetchone()
+                            limits = json_loads(
+                                current_limits["limits_json"]
+                                if current_limits is not None
+                                else None,
+                                {},
+                            )
+                            if isinstance(limits, dict):
+                                # Trial budgets do not carry into formal mode;
+                                # rate and retry settings still do.
+                                for key in SAMPLE_COLLECTION_LIMITS:
+                                    limits.pop(key, None)
+                                assignments.append("limits_json = ?")
+                                values.append(json_dumps(limits))
+                        values.extend([utc_now(), workbench_node_id])
                         connection.execute(
-                            "UPDATE workbench_task_defs SET collection_mode = ?, "
-                            "updated_at = ? WHERE node_id = ?",
-                            (promote_workbench_mode, utc_now(), workbench_node_id),
+                            "UPDATE workbench_task_defs SET "
+                            + ", ".join(assignments + ["updated_at = ?"])
+                            + " WHERE node_id = ?",
+                            values,
                         )
                     if materialize_limits is not None:
                         connection.execute(

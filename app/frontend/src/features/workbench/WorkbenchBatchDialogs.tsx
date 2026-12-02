@@ -530,7 +530,7 @@ export function WorkbenchNewBatchDialog({
               }
             >
               <option value="sample">试采（默认 100 URL／20 商品／180 秒）</option>
-              <option value="formal">正式采集（创建后需设置限额）</option>
+              <option value="formal">正式采集（默认不限制）</option>
             </Select>
           </div>
           <div>

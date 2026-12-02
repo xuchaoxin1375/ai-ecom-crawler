@@ -165,6 +165,45 @@ class BatchStoreTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
+    def test_formal_task_legacy_trial_limits_are_cleared_on_open(self) -> None:
+        now = utc_now()
+        for node_id, limits in (
+            ("n-legacy-trial", {"max_urls": 100, "max_products": 20, "max_seconds": 180}),
+            ("n-custom-budget", {"max_urls": 7, "max_products": 3, "max_seconds": 40}),
+        ):
+            self.store.create_workbench_task(
+                WorkbenchNode(
+                    node_id=node_id,
+                    node_type="task",
+                    name=node_id,
+                    created_at=now,
+                    updated_at=now,
+                ),
+                WorkbenchTaskDef(
+                    node_id=node_id,
+                    input_url="https://www.familidoo.fr/fr/",
+                    domain="familidoo.fr",
+                    site_key="familidoo.fr",
+                    task_type="product",
+                    collection_mode="formal",
+                    rule_id="familidoo-fr-d03",
+                    rule_version="2026.11.21-1",
+                    rule_path="familidoo.yaml",
+                    limits=limits,
+                    created_at=now,
+                    updated_at=now,
+                ),
+            )
+        reopened = TaskStore(self.root / "tasks.db")
+        legacy = reopened.get_workbench_task_def("n-legacy-trial")
+        custom = reopened.get_workbench_task_def("n-custom-budget")
+        assert legacy is not None and custom is not None
+        self.assertEqual(legacy.limits, {})
+        self.assertEqual(
+            custom.limits,
+            {"max_urls": 7, "max_products": 3, "max_seconds": 40},
+        )
+
     def test_schema_contains_batch_objects_and_task_batch_id(self) -> None:
         connection = sqlite3.connect(self.root / "tasks.db")
         try:
@@ -829,7 +868,7 @@ class BatchApiTests(unittest.TestCase):
         rule["site"]["entry_urls"] = [entry]
         rule["discovery"]["sources"] = [{
             "type": "listing", "url": entry, "product_link_selector": "a.product",
-            "advance": {"type": "page_param", "param": "p", "max_pages": 3},
+            "advance": {"type": "page_param", "param": "p", "max_pages": 2},
         }]
         (self.rules_dir / "limited.yaml").write_text(yaml.safe_dump(rule), encoding="utf-8")
         self._activate_fixture_rule("limited.yaml", target_key("limited-catalog.test", entry, "GB"))
@@ -849,9 +888,10 @@ class BatchApiTests(unittest.TestCase):
             self.assertEqual(len(self.store.list_batch_tasks(batch["batch_id"])), 2)
             worker.run_once()
         result = self.store.get_task(formal)
-        self.assertEqual((result.state, result.outcome, result.stop_reason), ("FINISHED", "PARTIAL", "BUDGET_EXHAUSTED"))
+        self.assertEqual((result.state, result.outcome), ("FINISHED", "PARTIAL"))
+        self.assertNotEqual(result.stop_reason, "BUDGET_EXHAUSTED")
         result_json = json.loads((self.out_root / formal / "task-result.json").read_text(encoding="utf-8"))
-        self.assertIn("max_pages", result_json["stop_detail"])
+        self.assertNotIn("max_pages", result_json.get("stop_detail") or "")
         self.assertEqual((result_json["coverage"]["covered"], result_json["coverage"]["denominator"]), (2, 2))
         self.assertIn("declared discovery sources", result_json["coverage"]["notes"])
         rows = (self.out_root / formal / "products.csv").read_text(encoding="utf-8")
@@ -1246,7 +1286,12 @@ class BatchApiTests(unittest.TestCase):
         task = self.store.get_task(accepted["task_id"])
         assert task is not None
         self.assertEqual(task.input.get("collection_mode"), "formal")
-        self.assertEqual(task.limits.get("max_products"), 2)
+        self.assertIsNone(task.limits.get("max_products"))
+        self.assertIsNone(task.limits.get("max_urls"))
+        self.assertIsNone(task.limits.get("max_seconds"))
+        self.assertIsNone(definition.limits.get("max_products"))
+        self.assertIsNone(definition.limits.get("max_urls"))
+        self.assertIsNone(definition.limits.get("max_seconds"))
 
     def test_batch_start_uses_task_mode_when_batch_mode_differs(self) -> None:
         batch = self._create(

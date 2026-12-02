@@ -1939,6 +1939,43 @@ it("creates a pending task without a rule or group", async () => {
   expect(body).not.toHaveProperty("rule_version");
 });
 
+it("creates a formal task with unlimited defaults", async () => {
+  const fetchMock = stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "新建" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "新建单个任务" }));
+  const dialog = await screen.findByRole("dialog", { name: "新建单个任务" });
+  fireEvent.change(within(dialog).getByLabelText(/站点 URL/), {
+    target: { value: "https://production.example/" },
+  });
+  fireEvent.change(within(dialog).getByLabelText("采集模式"), {
+    target: { value: "formal" },
+  });
+  expect(within(dialog).getByLabelText("最大商品")).toHaveValue(null);
+  expect(within(dialog).getByLabelText("最大秒数")).toHaveValue(null);
+  expect(within(dialog).getByLabelText("最大 URL")).toHaveValue(null);
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "创建任务" }));
+  await waitFor(() => {
+    const taskCalls = fetchMock.mock.calls.filter(
+      ([url]) => String(url) === "/api/workbench/tasks",
+    );
+    expect(taskCalls).toHaveLength(1);
+  });
+  const body = fetchMock.mock.calls
+    .filter(([url]) => String(url) === "/api/workbench/tasks")
+    .map(([, init]) => JSON.parse(String(init?.body)))[0];
+  expect(body.collection_mode).toBe("formal");
+  expect(body.limits).toEqual(
+    expect.objectContaining({
+      max_products: null,
+      max_seconds: null,
+      max_urls: null,
+    }),
+  );
+});
+
 it("shows task rule version, stale markers and sample-only state", async () => {
   const sampleRun = {
     ...task,
