@@ -237,7 +237,11 @@ export function RunDownloadActions({
   ];
 
   return (
-    <div className="inline-flex shrink-0 [&>button:first-child]:rounded-r-none [&>button:last-child]:rounded-l-none">
+    <div
+      role="group"
+      aria-label="下载运行结果"
+      className="inline-flex shrink-0 [&>button:first-child]:rounded-r-none [&>button:last-child]:rounded-l-none"
+    >
       <Button
         onClick={() =>
           void download(
@@ -247,6 +251,7 @@ export function RunDownloadActions({
         }
         variant={buttonVariant}
         disabled={busy || recoveryPending}
+        aria-busy={busy || undefined}
         aria-label={primaryLabel}
         title={recoveryPending ? recoveryHint : primaryLabel}
       >
@@ -262,6 +267,7 @@ export function RunDownloadActions({
             aria-label="更多下载选项"
             title="更多下载选项"
             variant={buttonVariant}
+            aria-busy={busy || undefined}
             className={
               buttonVariant === "primary"
                 ? "border-l border-white/30"

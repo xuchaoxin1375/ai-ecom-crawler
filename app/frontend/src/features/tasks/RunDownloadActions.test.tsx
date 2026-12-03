@@ -81,6 +81,7 @@ describe("RunDownloadActions", () => {
     vi.stubGlobal("fetch", fetchMock);
     const { showToast } = renderActions();
 
+    expect(screen.getByRole("group", { name: "下载运行结果" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "下载 CSV" }));
 
     await waitFor(() =>
