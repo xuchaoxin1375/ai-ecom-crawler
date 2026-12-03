@@ -105,6 +105,9 @@ export function WorkbenchTaskDialog({
   const [collectionMode, setCollectionMode] = useState<"sample" | "formal">(
     definition?.collection_mode === "formal" ? "formal" : "sample",
   );
+  const [browserAssist, setBrowserAssist] = useState(
+    Boolean(definition?.browser_assist),
+  );
   const [country, setCountry] = useState(definition?.country ?? "");
   const [language, setLanguage] = useState(definition?.language ?? "");
   const [market, setMarket] = useState(definition?.market ?? "");
@@ -321,6 +324,7 @@ export function WorkbenchTaskDialog({
     else limits.delay_ms = parsed["请求间隔"];
     const common = {
       collection_mode: collectionMode,
+      browser_assist: browserAssist,
       country: country.trim() || null,
       language: language.trim() || null,
       market: market.trim() || null,
@@ -630,6 +634,29 @@ export function WorkbenchTaskDialog({
                       placeholder="例如 FR"
                       onChange={(event) => setCountry(event.target.value)}
                     />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="workbench-task-browser-assist"
+                      className="flex items-start gap-2 rounded-panel border border-line px-3 py-3 text-xs leading-5"
+                    >
+                      <Checkbox
+                        id="workbench-task-browser-assist"
+                        className="mt-0.5"
+                        checked={browserAssist}
+                        onChange={(event) => setBrowserAssist(event.target.checked)}
+                      />
+                      <span>
+                        <span className="font-medium text-ink">
+                          允许有头浏览器（操作员在场时可选）
+                        </span>
+                        <span className="mt-1 block text-ink-3">
+                          仅对使用 browser／stealth 引擎的接入构建和采集运行生效。
+                          开启后浏览器窗口可能显示在运行服务的本机桌面；没有操作员点击时仍会等待自动求解或超时失败。
+                          关闭时禁止有头浏览器，规则要求有头会拒绝启动。
+                        </span>
+                      </span>
+                    </label>
                   </div>
                   <div>
                     <label

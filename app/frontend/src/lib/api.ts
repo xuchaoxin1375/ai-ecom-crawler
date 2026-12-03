@@ -541,6 +541,7 @@ export interface WorkbenchDefinition {
   category: string | null;
   task_type: string;
   collection_mode: string;
+  browser_assist?: boolean;
   rule_id: string;
   rule_version: string;
   limits: WorkbenchLimits;
@@ -1164,6 +1165,7 @@ export interface WorkbenchTaskCreateRequest {
   parent_id?: string | null;
   task_type?: "product" | "discovery";
   collection_mode?: "sample" | "formal";
+  browser_assist?: boolean;
   country?: string | null;
   language?: string | null;
   market?: string | null;
@@ -1179,6 +1181,7 @@ export interface WorkbenchTaskUpdateRequest {
   parent_id?: string | null;
   task_type?: "product" | "discovery";
   collection_mode?: "sample" | "formal";
+  browser_assist?: boolean;
   country?: string | null;
   language?: string | null;
   market?: string | null;
@@ -1715,6 +1718,7 @@ export interface BuildStatus {
   model: Record<string, unknown> | null;
   proxy: string | null;
   proxy_configured: boolean;
+  build_assist?: boolean;
   error: string | null;
   rule: RuleRef | null;
   feedback_id?: string | null;
@@ -2505,6 +2509,14 @@ export interface WorkbenchStartBlocker {
   message: string;
 }
 
+export interface WorkbenchStartBrowser {
+  required: boolean;
+  engines: string[];
+  headless: boolean | null;
+  assist_allowed?: boolean;
+  rule_headless?: boolean;
+}
+
 export interface WorkbenchStartPreview {
   node_id: string;
   name: string;
@@ -2520,6 +2532,8 @@ export interface WorkbenchStartPreview {
   language: string | null;
   task_type: string;
   collection_mode: string;
+  browser_assist?: boolean;
+  browser: WorkbenchStartBrowser | null;
   limits: {
     max_urls: number | null;
     max_products: number | null;

@@ -483,6 +483,13 @@ def _rule_needs_browser(rule: Any) -> bool:
     return False
 
 
+def _rule_requires_headful(rule: Any) -> bool:
+    """Return whether the rule explicitly asks for a visible browser."""
+    fetch = getattr(rule, "fetch", {}) or {}
+    browser = fetch.get("browser")
+    return isinstance(browser, dict) and browser.get("headless") is False
+
+
 def validation_seconds_for_rule(
     rule_path: Path,
     *,
@@ -521,6 +528,7 @@ def default_validator(
     seed_urls: list[str] | None = None,
     discover: bool = True,
     target_entry: str | None = None,
+    browser_assist: bool | None = None,
 ) -> dict[str, Any]:
     """Run the bounded validation task in an isolated ledger/output tree."""
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -545,6 +553,7 @@ def default_validator(
         seed_urls=seed_urls,
         discover=discover,
         target_entry=target_entry,
+        browser_assist=browser_assist,
     )
     result["failure_samples"] = _validation_failure_samples(work_dir, task_id)
     currencies: dict[str, int] = {}
@@ -1879,6 +1888,7 @@ class BuildManager:
         request_id: str | None = None,
         model_ref: str | None = None,
         auto_collect: bool = False,
+        build_assist: bool | None = None,
         workbench_node_id: str | None = None,
         origin_task_id: str | None = None,
         promote_trial: bool = False,
@@ -1925,6 +1935,10 @@ class BuildManager:
                         "task has an active run; pause, cancel or wait before "
                         f"rebuilding the rule: {current_task.task_id} ({current_task.state})"
                     )
+        if build_assist is None:
+            build_assist = bool(
+                task_definition.browser_assist if task_definition is not None else False
+            )
         if not origin_task_id and not repair and not rebuild and site.task_id:
             raise BuildError("site already has a task")
         if repair or rebuild:
@@ -2196,6 +2210,7 @@ class BuildManager:
                 "catalog": dict(self._catalog_configs[build_id]),
                 "model_selection": selection,
                 "auto_collect": auto_collect,
+                "build_assist": bool(build_assist),
                 "workbench_node_id": workbench_node_id or "",
                 "origin_task_id": origin_task_id or "",
                 "target": {
@@ -2619,6 +2634,7 @@ class BuildManager:
                 **({"proxy": record.proxy} if record.proxy else {}),
                 "task_rule_id": origin_task.rule_id if origin_task else "",
                 "session_title": session_title,
+                "build_assist": bool(request.get("build_assist")),
                 "permissions": permissions,
                 "skills": skill_manifest,
                 "resources": {
@@ -3818,10 +3834,17 @@ candidate; the host validates and installs it.
         resources = resources if isinstance(resources, dict) else {}
         registry = str(resources.get("proxy_registry") or self.proxy_registry)
         exists = "yes" if resources.get("proxy_registry_exists") else "no"
+        headful = (
+            "allowed for this build; a visible window may open and the operator "
+            "may complete a challenge"
+            if task.extra.get("build_assist")
+            else "disabled; do not use --headful and keep fetch.browser.headless: true"
+        )
         return f"""## Local resources and egress
 
 - Recorded egress: `{task.extra.get("proxy") or "direct"}`
 - Proxy registry: `{registry}` (read-only; exists: {exists})
+- Headful browser: {headful}.
 - You may run `resource-inventory` for local runtimes, browsers and proxy
   availability. Choose one egress before the first target request and write
   `../out/plan/egress.json`; the host validates and collects through the same
@@ -3835,6 +3858,28 @@ candidate; the host validates and installs it.
         catalog_scope = str(task.extra.get("catalog_scope") or "sample").strip().lower()
         catalog_products = int(
             task.extra.get("catalog_products") or task.limits.get("max_products") or 1
+        )
+        build_assist = bool(task.extra.get("build_assist"))
+        assist_section = (
+            "## Operator-assisted build\n\n"
+            "- The operator enabled visible browser assistance for this build.\n"
+            "- A visible browser window may open on the host; the operator may complete a challenge.\n"
+            "- The terminal workspace is still headless; this permission only allows the browser window.\n"
+            "- Use `--headful` only for a bounded challenge probe, not as the default.\n"
+            "- Keep waits bounded and do not assume the operator sees every window.\n"
+            "- After the probe, keep the rule's headless value as the site default.\n"
+            "- Set `fetch.browser.headless: false` only when the site genuinely "
+            "requires a visible browser; the task permission controls the effective "
+            "runtime mode and blocks headful when it is disabled. Record the reason "
+            "in build-notes and do not claim unattended support.\n\n"
+            if build_assist
+            else (
+                "## Headful browser disabled\n\n"
+                "- The task did not allow visible browser assistance for this build.\n"
+                "- Do not use `--headful` and do not set `fetch.browser.headless: false`.\n"
+                "- Keep the production rule headless. If the site only works with a "
+                "visible browser, record ACCESS and stop; do not declare a headful rule.\n\n"
+            )
         )
         if catalog_scope == "catalog":
             catalog_lines = (
@@ -3922,13 +3967,27 @@ candidate; the host validates and installs it.
             f"{self.validation_seconds}s; browser rules get at least "
             f"{self.browser_validation_seconds}s.\n"
         )
+        headful_flag = " --headful" if build_assist else ""
+        assist_note = (
+            "The operator enabled visible browser assistance for this build. "
+            "Keep the visible window open and give the operator a bounded chance "
+            "to complete a challenge. This permission is stored on the task and "
+            "also controls the production run; the rule's headless value remains "
+            "the site default.\n\n"
+            if build_assist
+            else (
+                "Headful browser assistance is disabled for this task. Do not use "
+                "`--headful`; if only a visible browser works, record ACCESS and stop.\n\n"
+            )
+        )
         stealth_instruction = (
             "If static and Patchright samples both hit a Cloudflare-style challenge, "
             "probe one product page with the `resilient-browser-fetch` skill and the "
             f"host runtime Python `{sys.executable}`:\n\n"
             "```text\n"
             f'"{sys.executable}" "<resilient-browser-fetch>/scripts/resilient_fetch.py" '
-            "--url <product-url> --engine scrapling "
+            "--url <product-url> --engine scrapling"
+            f"{headful_flag} "
             "--profile-dir work/stealth-profile --timeout-ms 300000 "
             "--challenge-wait-ms 180000 --out ../out/evidence/stealth-sample.html "
             "--expect-text <product-title-or-price>\n"
@@ -3959,6 +4018,7 @@ candidate; the host validates and installs it.
             "    - type: sitemap\n"
             "      urls: [<product-sitemap-url>]\n"
             "```\n"
+            + assist_note
         )
         robots_note = str(task.extra.get("robots_note") or "robots.txt not probed")
         expected_currency = MARKET_CURRENCY.get((site.market or "").upper(), "")
@@ -4018,6 +4078,7 @@ set and at most two small local probe scripts; put selectors in `rule.yaml` and
 use `check_rule.py` instead of writing a new script for each selector question.
 {discovery_instruction}
 {resource_section}
+{assist_section}
 ## Required output
 
 Write these files from the workspace (`work/` is your current directory):
@@ -4650,6 +4711,12 @@ correct the rule; a currency or market mismatch fails host validation.
             try:
                 rule_path = self._find_rule(session)
                 rule = load_rule(rule_path)
+                build_assist = bool(record.request.get("build_assist"))
+                if _rule_requires_headful(rule) and not build_assist:
+                    raise BuildError(
+                        "rule requires a visible browser, but the task does not "
+                        "allow headful browser assistance"
+                    )
                 catalog = self._catalog_configs.get(build_id, {})
                 catalog_scope = str(catalog.get("catalog_scope"))
                 if catalog_scope in {"full", "target"}:
@@ -4738,6 +4805,7 @@ correct the rule; a currency or market mismatch fails host validation.
                     archive_reuse=True,
                     seed_urls=feedback_samples or None,
                     target_entry=entry,
+                    browser_assist=build_assist,
                 )
                 counts = task_result.get("counts") if isinstance(task_result, dict) else {}
                 counts = counts if isinstance(counts, dict) else {}
@@ -6302,6 +6370,7 @@ correct the rule; a currency or market mismatch fails host validation.
             "feedback_id": record.feedback_id,
             "feedback_ids": list(record.feedback_ids or []),
             "parent_build_id": record.parent_build_id,
+            "build_assist": bool(request.get("build_assist")),
             "context_mode": (
                 record.request.get("context_mode")
                 if isinstance(record.request, dict)

@@ -98,6 +98,21 @@ def _retry_override(
     return max_attempts, backoff_ms
 
 
+def _browser_headless_override(
+    context: FetcherContext, *, engine: str
+) -> bool | None:
+    """Return the run-level headless override, or None to follow the rule."""
+    value = (context.task.input or {}).get("browser_assist")
+    if not isinstance(value, bool):
+        return None
+    if value:
+        # The task permission opens a window for the challenge engine.  The
+        # plain browser engine keeps its rule default unless the rule asks for
+        # a visible browser.
+        return False if engine == "stealth" else None
+    return True
+
+
 def _make_static(
     context: FetcherContext, recorder: RequestRecorder | None = None
 ) -> ScraplingFetcher:
@@ -143,6 +158,12 @@ def _make_browser(
             config,
             launch=replace(config.launch, proxy=context.proxy),
         )
+    headless = _browser_headless_override(context, engine="browser")
+    if headless is not None:
+        config = replace(
+            config,
+            launch=replace(config.launch, headless=headless),
+        )
     return BrowserFetcher(
         context.store,
         task_id=context.task.task_id,
@@ -166,6 +187,9 @@ def _make_stealth(
     config = StealthConfig.from_fetch(context.rule.fetch)
     if context.proxy and not config.proxy:
         config = replace(config, proxy=context.proxy)
+    headless = _browser_headless_override(context, engine="stealth")
+    if headless is not None:
+        config = replace(config, headless=headless)
     return StealthFetcher(
         context.store,
         task_id=context.task.task_id,

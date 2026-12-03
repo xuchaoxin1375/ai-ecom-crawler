@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   getWorkbenchStartPreview,
   startWorkbenchTask,
+  type WorkbenchStartBrowser,
   type WorkbenchStartPreview,
   type WorkbenchStartResponse,
 } from "../../lib/api";
@@ -45,6 +46,11 @@ function kindConfirm(preview: WorkbenchStartPreview) {
   if (preview.kind === "onboarding") return "启动接入";
   if (preview.kind === "sample") return "启动样本";
   return "开始采集";
+}
+
+function browserLabel(browser: WorkbenchStartBrowser) {
+  if (!browser.required) return "不需要（静态获取）";
+  return browser.headless ? "无头" : "有头（需要本机桌面；操作员可选协助）";
 }
 
 function warningLabel(code: string) {
@@ -268,6 +274,24 @@ export function WorkbenchStartDialog({
                     </ul>
                   )}
                 </div>
+
+                {preview.kind === "onboarding" ? (
+                  <div className="rounded-panel border border-line px-3 py-3 text-xs leading-5">
+                    <p className="font-medium text-ink">有头浏览器</p>
+                    <p className="mt-1 text-ink-2">
+                      {preview.browser_assist
+                        ? "任务允许有头浏览器：接入构建可使用可见窗口，操作员可在场协助。"
+                        : "任务禁止有头浏览器：接入构建只能使用无头浏览器。"}
+                    </p>
+                  </div>
+                ) : null}
+
+                {preview.browser ? (
+                  <div className="rounded-panel border border-line px-3 py-3 text-xs leading-5">
+                    <p className="font-medium text-ink">浏览器</p>
+                    <p className="mt-1 text-ink-2">{browserLabel(preview.browser)}</p>
+                  </div>
+                ) : null}
 
                 {preview.blockers.length > 0 ? (
                   <div className="rounded-panel border border-danger/30 bg-danger-soft px-3 py-3 text-xs leading-5 text-danger">

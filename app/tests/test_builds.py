@@ -1395,6 +1395,29 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertNotIn("If it disallows", brief)
         manager.shutdown()
 
+    def test_build_assist_adds_operator_guidance(self) -> None:
+        adapter = FakeBuildAdapter(self.root)
+        manager = self._manager(adapter)
+        record = manager.start(self.target, build_assist=True)
+        self.assertTrue(record.request.get("build_assist"))
+        workspace = Path(adapter.sessions[record.build_id].workspace.root)
+        brief = (workspace / "input" / "build-brief.md").read_text(encoding="utf-8")
+        self.assertIn("## Operator-assisted build", brief)
+        self.assertIn("--headful", brief)
+        self.assertIn("also controls the production run", brief)
+        manager.shutdown()
+
+    def test_build_without_assist_forbids_headful(self) -> None:
+        adapter = FakeBuildAdapter(self.root)
+        manager = self._manager(adapter)
+        record = manager.start(self.target)
+        self.assertFalse(record.request.get("build_assist"))
+        workspace = Path(adapter.sessions[record.build_id].workspace.root)
+        brief = (workspace / "input" / "build-brief.md").read_text(encoding="utf-8")
+        self.assertIn("## Headful browser disabled", brief)
+        self.assertIn("Do not use `--headful`", brief)
+        manager.shutdown()
+
     def test_robots_probe_extracts_sitemap_lines(self) -> None:
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 

@@ -143,6 +143,7 @@ class WorkbenchTaskDef:
     rule_path: str
     task_type: str = "product"
     collection_mode: str = "sample"
+    browser_assist: bool = False
     country: str | None = None
     language: str | None = None
     market: str | None = None

@@ -282,6 +282,7 @@ class WorkbenchTaskCreateRequest(BaseModel):
     rule_version: str | None = Field(default=None, max_length=120)
     task_type: Literal["product", "discovery"] = "product"
     collection_mode: Literal["sample", "formal"] = "sample"
+    browser_assist: bool = False
     country: str | None = Field(default=None, max_length=80)
     language: str | None = Field(default=None, max_length=80)
     market: str | None = Field(default=None, max_length=80)
@@ -299,6 +300,7 @@ class WorkbenchTaskUpdateRequest(BaseModel):
     parent_id: str | None = Field(default=None, max_length=40)
     task_type: Literal["product", "discovery"] | None = None
     collection_mode: Literal["sample", "formal"] | None = None
+    browser_assist: bool | None = None
     country: str | None = Field(default=None, max_length=80)
     language: str | None = Field(default=None, max_length=80)
     market: str | None = Field(default=None, max_length=80)
@@ -2920,6 +2922,7 @@ def _workbench_definition_payload(definition: WorkbenchTaskDef | None) -> dict[s
         "category": definition.category,
         "task_type": definition.task_type,
         "collection_mode": definition.collection_mode,
+        "browser_assist": definition.browser_assist,
         "rule_id": definition.rule_id,
         "rule_version": definition.rule_version,
         "limits": definition.limits,
@@ -3704,6 +3707,59 @@ def _workbench_effective_limits(
     return limits, sources
 
 
+def _rule_browser_preview(
+    package: RulePackage | None, *, assist_allowed: bool
+) -> dict[str, Any] | None:
+    """Describe the effective browser mode declared by a loaded rule."""
+    if package is None:
+        return None
+    fetch = package.fetch if isinstance(package.fetch, dict) else {}
+    engines: set[str] = set()
+    default = str(fetch.get("default_engine") or "static").strip().lower()
+    if default:
+        engines.add("static" if default == "http_json" else default)
+    per_url_type = fetch.get("per_url_type")
+    if isinstance(per_url_type, dict):
+        for value in per_url_type.values():
+            if not isinstance(value, dict):
+                continue
+            engine = str(value.get("engine") or "").strip().lower()
+            if engine:
+                engines.add("static" if engine == "http_json" else engine)
+    if not engines & {"browser", "stealth"}:
+        return {
+            "required": False,
+            "engines": sorted(engines),
+            "headless": None,
+            "assist_allowed": assist_allowed,
+        }
+    browser = fetch.get("browser")
+    rule_headless = True
+    if isinstance(browser, dict) and isinstance(browser.get("headless"), bool):
+        rule_headless = browser["headless"]
+    if assist_allowed and "stealth" in engines:
+        effective_headless = False
+    elif not assist_allowed:
+        effective_headless = True
+    else:
+        effective_headless = rule_headless
+    return {
+        "required": True,
+        "engines": sorted(engines),
+        "headless": effective_headless,
+        "assist_allowed": assist_allowed,
+        "rule_headless": rule_headless,
+    }
+
+
+def _rule_requires_headful(package: RulePackage | None) -> bool:
+    if package is None:
+        return False
+    fetch = package.fetch if isinstance(package.fetch, dict) else {}
+    browser = fetch.get("browser")
+    return isinstance(browser, dict) and browser.get("headless") is False
+
+
 def _workbench_start_preview_payload(
     store: TaskStore,
     node_id: str,
@@ -3834,6 +3890,18 @@ def _workbench_start_preview_payload(
                 ):
                     block("SAMPLE_URL_NOT_PRODUCT", "样本 URL 不是规则覆盖的商品页。")
 
+    browser = _rule_browser_preview(
+        package, assist_allowed=bool(definition.browser_assist)
+    )
+    if (
+        package is not None
+        and _rule_requires_headful(package)
+        and not definition.browser_assist
+    ):
+        block(
+            "HEADFUL_FORBIDDEN",
+            "规则要求有头浏览器；请先在任务设置中开启“允许有头浏览器”，或改用无头规则。",
+        )
     limits, limit_sources = _workbench_effective_limits(
         store, definition, sample_entry=sample_entry
     )
@@ -3869,6 +3937,21 @@ def _workbench_start_preview_payload(
                 "requires_ack": True,
             }
         )
+    if (
+        browser is not None
+        and browser.get("required")
+        and browser.get("headless") is False
+    ):
+        warnings.append(
+            {
+                "code": "HEADFUL_BROWSER",
+                "message": (
+                    "本次运行将使用有头浏览器；需要本机桌面，操作员可在窗口出现时"
+                    "协助完成验证。无人值守时仍会等待自动求解或超时失败。"
+                ),
+                "requires_ack": False,
+            }
+        )
 
     market = definition.market
     language = definition.language
@@ -3890,6 +3973,8 @@ def _workbench_start_preview_payload(
         "language": language,
         "task_type": definition.task_type,
         "collection_mode": definition.collection_mode,
+        "browser_assist": bool(definition.browser_assist),
+        "browser": browser,
         "limits": {**limits, "max_attempts": (definition.limits or {}).get("max_attempts", 2)},
         "limits_source": limit_sources,
         "scope": {
@@ -5152,6 +5237,7 @@ def create_app(
             "approval_required": approval_required,
             "proxy": _mask_proxy(record.proxy),
             "error": record.error,
+            "build_assist": bool(record.request.get("build_assist")),
             "rule": (
                 {
                     "rule_id": record.rule_id,
@@ -8236,6 +8322,7 @@ def create_app(
             rule_path="",
             task_type=payload.task_type,
             collection_mode=payload.collection_mode,
+            browser_assist=payload.browser_assist,
             country=payload.country,
             language=payload.language,
             market=payload.market,
@@ -8718,6 +8805,7 @@ def create_app(
                 rule_path=new_rule_path,
                 task_type=definition.task_type,
                 collection_mode=definition.collection_mode,
+                browser_assist=definition.browser_assist,
                 country=definition.country,
                 language=definition.language,
                 market=definition.market,
@@ -9415,6 +9503,7 @@ def create_app(
                     auto_collect=True,
                     workbench_node_id=node_id,
                     origin_task_id=node_id,
+                    build_assist=definition.browser_assist,
                     **budget,
                 )
             except BuildError as exc:
@@ -9481,6 +9570,13 @@ def create_app(
                 "规则文件为 "
                 f"{package.rule_id}@{package.rule_version}，"
                 f"任务定义绑定 {definition.rule_id}@{definition.rule_version}",
+                409,
+            )
+        if _rule_requires_headful(package) and not definition.browser_assist:
+            raise _error(
+                "HEADFUL_FORBIDDEN",
+                "规则要求有头浏览器；请先在任务设置中开启“允许有头浏览器”，"
+                "或改用无头规则。",
                 409,
             )
         actual_sha256 = hashlib.sha256(rule_path.read_bytes()).hexdigest()
@@ -9631,6 +9727,7 @@ def create_app(
                 retry_backoff_ms=rate_policy.get("backoff_ms"),
                 rate_policy=rate_policy,
                 max_navigation=definition_limits.get("max_navigation"),
+                browser_assist=definition.browser_assist,
             )
         except (RuleError, ContractError) as exc:
             raise _error("INVALID_RULE", str(exc), 400) from exc
@@ -9656,6 +9753,7 @@ def create_app(
                 "rule_version": definition.rule_version,
                 "limits": effective_limits,
                 "rate_policy": rate_policy,
+                "browser_assist": bool(definition.browser_assist),
                 **({"sample_url": sample_url} if sample_url else {}),
             },
             ensure_ascii=False,

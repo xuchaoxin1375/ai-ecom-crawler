@@ -459,8 +459,9 @@ runtime:
 
 **任务**
 
-- `POST /api/workbench/tasks`：新建任务节点。
-- `POST /api/workbench/tasks/{id}/start`：创建运行或接入构建。
+- `POST /api/workbench/tasks`：新建任务节点；`browser_assist=true` 允许该任务的接入构建和采集运行使用有头浏览器。
+- `GET /api/workbench/tasks/{id}/start-preview`：返回启动限额、生效的浏览器模式和提示。
+- `POST /api/workbench/tasks/{id}/start`：创建运行或接入构建；规则要求有头但任务 `browser_assist=false` 时返回 `HEADFUL_FORBIDDEN`。
 - `POST /api/tasks/{id}/pause`
 - `POST /api/tasks/{id}/resume`
 - `POST /api/tasks/{id}/cancel`

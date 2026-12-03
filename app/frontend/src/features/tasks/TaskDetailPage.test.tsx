@@ -80,6 +80,7 @@ const startPreview: WorkbenchStartPreview = {
   language: "en-GB",
   task_type: "product",
   collection_mode: "formal",
+  browser: null,
   limits: {
     max_urls: 100,
     max_products: 3,

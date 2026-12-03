@@ -1586,6 +1586,13 @@ export function BuildDetailPage() {
         />
       ) : null}
 
+      {build.build_assist ? (
+        <InlineNotice tone="info" title="本次构建允许可见浏览器协助">
+          如果本机弹出浏览器窗口，请完成页面验证；构建会按现有预算继续。
+          构建不会替操作员点击验证码，也不会绕过登录、付费或地区限制。
+        </InlineNotice>
+      ) : null}
+
       {build.pending_dependencies.length || permissions.length ? (
         <section
           aria-label="构建等待审批"

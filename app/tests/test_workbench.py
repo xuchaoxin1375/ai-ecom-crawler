@@ -62,6 +62,7 @@ class FakeBuildManager:
     def start(self, target: BuildTarget, **kwargs) -> BuildRecord:
         request = {
             "auto_collect": bool(kwargs.get("auto_collect")),
+            "build_assist": bool(kwargs.get("build_assist")),
             "workbench_node_id": kwargs.get("workbench_node_id"),
             "origin_task_id": kwargs.get("origin_task_id"),
             "target": {
@@ -253,6 +254,7 @@ class WorkbenchApiTests(unittest.TestCase):
         input_url: str = "https://fixture.example/",
         proxy: str | None = None,
         attach_rule: bool = True,
+        browser_assist: bool = False,
     ) -> tuple[str, str]:
         group = self.client.post(
             "/api/workbench/groups",
@@ -268,6 +270,7 @@ class WorkbenchApiTests(unittest.TestCase):
                 "parent_id": group_id,
                 "task_type": "product",
                 "collection_mode": "formal",
+                "browser_assist": browser_assist,
                 "country": "GB",
                 "language": "en-GB",
                 "market": "GB",
@@ -296,13 +299,16 @@ class WorkbenchApiTests(unittest.TestCase):
         activate: bool = True,
         source_build_id: str | None = None,
         parent_version: str | None = None,
+        rule_text: str | None = None,
     ) -> str:
         definition = self.store.get_workbench_task_def(node_id)
         self.assertIsNotNone(definition)
         assert definition is not None
         target_dir = self.rules_dir / "tasks" / node_id
         target_dir.mkdir(parents=True, exist_ok=True)
-        template = (self.rules_dir / "fixture.yaml").read_text(encoding="utf-8")
+        template = rule_text or (self.rules_dir / "fixture.yaml").read_text(
+            encoding="utf-8"
+        )
         content = template.replace(
             'rule_id: "fixture-local"',
             f'rule_id: "{definition.rule_id}"',
@@ -399,6 +405,118 @@ class WorkbenchApiTests(unittest.TestCase):
             [(item.url, item.state) for item in self.store.items(task_id, "product")],
             [(entry, "DONE")],
         )
+
+    def test_onboarding_start_persists_browser_assist(self) -> None:
+        _, node_id = self.create_task_node(
+            attach_rule=False, browser_assist=True
+        )
+        fake = FakeBuildManager(self.store)
+        client = TestClient(
+            create_app(
+                self.db_path,
+                self.out_root,
+                self.rules_dir,
+                build_manager=fake,
+            ),
+            headers=CLIENT_HEADERS,
+        )
+
+        preview = client.get(f"/api/workbench/tasks/{node_id}/start-preview")
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()["kind"], "onboarding")
+        self.assertIsNone(preview.json()["browser"])
+        self.assertTrue(preview.json()["browser_assist"])
+
+        started = client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        build_id = started.json()["build"]["build_id"]
+        build = self.store.get_build(build_id)
+        self.assertIsNotNone(build)
+        assert build is not None
+        self.assertTrue(build.request.get("build_assist"))
+        self.assertTrue(started.json()["build"]["build_assist"])
+
+    def test_start_preview_reports_effective_headful_mode(self) -> None:
+        _, node_id = self.create_task_node(
+            attach_rule=False, browser_assist=True
+        )
+        template = (self.rules_dir / "fixture.yaml").read_text(encoding="utf-8")
+        headful = template.replace(
+            'default_engine: "static"', 'default_engine: "stealth"'
+        ).replace("browser: false", "browser:\n    headless: false")
+        self.attach_fixture_rule(node_id, rule_text=headful)
+
+        preview = self.client.get(f"/api/workbench/tasks/{node_id}/start-preview")
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertEqual(
+            body["browser"],
+            {
+                "required": True,
+                "engines": ["stealth"],
+                "headless": False,
+                "assist_allowed": True,
+                "rule_headless": False,
+            },
+        )
+        self.assertTrue(
+            any(
+                warning["code"] == "HEADFUL_BROWSER"
+                and warning["requires_ack"] is False
+                for warning in body["warnings"]
+            )
+        )
+
+    def test_start_preview_blocks_headful_rule_without_assist(self) -> None:
+        _, node_id = self.create_task_node(attach_rule=False)
+        template = (self.rules_dir / "fixture.yaml").read_text(encoding="utf-8")
+        headful = template.replace(
+            'default_engine: "static"', 'default_engine: "stealth"'
+        ).replace("browser: false", "browser:\n    headless: false")
+        self.attach_fixture_rule(node_id, rule_text=headful)
+
+        preview = self.client.get(f"/api/workbench/tasks/{node_id}/start-preview")
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertFalse(body["can_start"])
+        self.assertEqual(
+            body["browser"],
+            {
+                "required": True,
+                "engines": ["stealth"],
+                "headless": True,
+                "assist_allowed": False,
+                "rule_headless": False,
+            },
+        )
+        self.assertTrue(
+            any(
+                blocker["code"] == "HEADFUL_FORBIDDEN"
+                for blocker in body["blockers"]
+            )
+        )
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 409, started.text)
+        self.assertEqual(
+            started.json()["error"]["code"], "HEADFUL_FORBIDDEN"
+        )
+
+    def test_task_browser_assist_round_trip(self) -> None:
+        _, node_id = self.create_task_node(browser_assist=True)
+        definition = self.store.get_workbench_task_def(node_id)
+        self.assertIsNotNone(definition)
+        assert definition is not None
+        self.assertTrue(definition.browser_assist)
+        preview = self.client.get(f"/api/workbench/tasks/{node_id}/start-preview")
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertTrue(preview.json()["browser_assist"])
+
+        updated = self.client.patch(
+            f"/api/workbench/tasks/{node_id}",
+            json={"browser_assist": False},
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertFalse(updated.json()["definition"]["browser_assist"])
 
     def test_start_preview_requires_formal_unlimited_ack(self) -> None:
         self.seed_active_rule("fixture.example")

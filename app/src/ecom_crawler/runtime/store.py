@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS workbench_task_defs (
     category TEXT,
     task_type TEXT NOT NULL DEFAULT 'product',
     collection_mode TEXT NOT NULL DEFAULT 'sample',
+    browser_assist INTEGER NOT NULL DEFAULT 0,
     rule_id TEXT NOT NULL,
     rule_version TEXT NOT NULL,
     rule_path TEXT NOT NULL,
@@ -631,6 +632,11 @@ class TaskStore:
                     "PRAGMA table_info(workbench_task_defs)"
                 )
             }
+            if "browser_assist" not in workbench_def_columns:
+                connection.execute(
+                    "ALTER TABLE workbench_task_defs ADD COLUMN "
+                    "browser_assist INTEGER NOT NULL DEFAULT 0"
+                )
             if "batch_id" in workbench_def_columns:
                 connection.execute("DROP INDEX IF EXISTS idx_workbench_task_defs_batch")
                 connection.execute(
@@ -1959,9 +1965,9 @@ class TaskStore:
                     INSERT INTO workbench_task_defs (
                         node_id, input_url, domain, site_key,
                         country, language, market, category, task_type,
-                        collection_mode, rule_id, rule_version, rule_path,
+                        collection_mode, browser_assist, rule_id, rule_version, rule_path,
                         limits_json, proxy, note, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         definition.node_id,
@@ -1974,6 +1980,7 @@ class TaskStore:
                         definition.category,
                         definition.task_type,
                         definition.collection_mode,
+                        int(definition.browser_assist),
                         definition.rule_id,
                         definition.rule_version,
                         definition.rule_path,
@@ -2038,9 +2045,9 @@ class TaskStore:
                     INSERT INTO workbench_task_defs (
                         node_id, input_url, domain, site_key,
                         country, language, market, category, task_type,
-                        collection_mode, rule_id, rule_version, rule_path,
+                        collection_mode, browser_assist, rule_id, rule_version, rule_path,
                         limits_json, proxy, note, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         definition.node_id,
@@ -2053,6 +2060,7 @@ class TaskStore:
                         definition.category,
                         definition.task_type,
                         definition.collection_mode,
+                        int(definition.browser_assist),
                         definition.rule_id,
                         definition.rule_version,
                         definition.rule_path,
@@ -2155,6 +2163,7 @@ class TaskStore:
             "category",
             "task_type",
             "collection_mode",
+            "browser_assist",
             "rule_id",
             "rule_version",
             "rule_path",
@@ -6043,6 +6052,7 @@ def _workbench_task_def_from_row(row: sqlite3.Row) -> WorkbenchTaskDef:
         category=row["category"],
         task_type=row["task_type"],
         collection_mode=row["collection_mode"],
+        browser_assist=bool(row["browser_assist"]),
         rule_id=row["rule_id"],
         rule_version=row["rule_version"],
         rule_path=row["rule_path"],

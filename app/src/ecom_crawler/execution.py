@@ -83,6 +83,7 @@ def build_task(
     rate_policy: dict[str, Any] | None = None,
     max_navigation: int | None = None,
     max_sitemaps: int | None = None,
+    browser_assist: bool | None = None,
 ) -> Task:
     rule_path = Path(rule_path).resolve()
     if not rule_path.is_file():
@@ -116,6 +117,8 @@ def build_task(
         task_input["proxy"] = proxy
     if rate_policy is not None:
         task_input["rate_policy"] = dict(rate_policy)
+    if browser_assist is not None:
+        task_input["browser_assist"] = bool(browser_assist)
     archive = _archive_input(
         mode=archive_mode,
         root=archive_root,
@@ -187,6 +190,7 @@ def submit_task(
     archive_max_bytes: int | None = None,
     archive_reuse: bool = False,
     offline: bool = False,
+    browser_assist: bool | None = None,
 ) -> Task:
     """Create a QUEUED task without executing it."""
     task = build_task(
@@ -204,6 +208,7 @@ def submit_task(
         archive_max_bytes=archive_max_bytes,
         archive_reuse=archive_reuse,
         offline=offline,
+        browser_assist=browser_assist,
     )
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -236,6 +241,7 @@ def run_task(
     seed_urls: list[str] | None = None,
     discover: bool = True,
     target_entry: str | None = None,
+    browser_assist: bool | None = None,
 ) -> tuple[dict[str, Any], Path]:
     """Create and run one task, returning its result and task directory."""
     task = build_task(
@@ -256,6 +262,7 @@ def run_task(
         seed_urls=seed_urls,
         discover=discover,
         target_entry=target_entry,
+        browser_assist=browser_assist,
     )
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)

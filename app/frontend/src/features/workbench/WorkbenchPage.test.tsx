@@ -110,6 +110,7 @@ function startPreview(
     language: "en-GB",
     task_type: "product",
     collection_mode: "formal",
+    browser: null,
     limits: {
       max_urls: 100,
       max_products: 20,
@@ -1817,6 +1818,35 @@ it("creates a pending task without a rule or group", async () => {
   );
   expect(body).not.toHaveProperty("rule_id");
   expect(body).not.toHaveProperty("rule_version");
+});
+
+it("submits the headful browser permission when creating a task", async () => {
+  const fetchMock = stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "新建" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "新建单个任务" }));
+  const dialog = await screen.findByRole("dialog", { name: "新建单个任务" });
+  fireEvent.change(within(dialog).getByLabelText(/站点 URL/), {
+    target: { value: "https://assist.example/" },
+  });
+  fireEvent.click(within(dialog).getByRole("checkbox", { name: /允许有头浏览器/ }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "创建任务" }));
+
+  await waitFor(() => {
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url) === "/api/workbench/tasks"),
+    ).toBe(true);
+  });
+  const body = fetchMock.mock.calls
+    .filter(([url]) => String(url) === "/api/workbench/tasks")
+    .map(([, init]) => JSON.parse(String(init?.body)))[0];
+  expect(body).toEqual(
+    expect.objectContaining({
+      input_url: "https://assist.example/",
+      browser_assist: true,
+    }),
+  );
 });
 
 it("creates a formal task with unlimited defaults", async () => {

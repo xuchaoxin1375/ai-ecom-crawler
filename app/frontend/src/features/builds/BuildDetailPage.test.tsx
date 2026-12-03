@@ -220,6 +220,17 @@ it("does not render an empty approvals module", async () => {
   ).not.toBeInTheDocument();
 });
 
+it("shows the visible-browser assistance notice when enabled", async () => {
+  const build = buildFixture({ build_assist: true });
+  await renderBuild(build, {
+    available: true,
+    reasoning_capture_enabled: false,
+    max_repair_rounds: 0,
+  });
+
+  expect(await screen.findByText("本次构建允许可见浏览器协助")).toBeVisible();
+});
+
 it("puts pending approvals before the build summary", async () => {
   const build = buildFixture({
     pending_permissions: [

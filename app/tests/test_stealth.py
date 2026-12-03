@@ -8,7 +8,9 @@ from typing import Any
 from unittest import mock
 
 from ecom_crawler.runtime.fetcher import UnsupportedAdvanceError, normalize_engine
+from ecom_crawler.runtime.models import Task
 from ecom_crawler.runtime.stealth import StealthConfig, StealthFetcher
+from ecom_crawler.runtime.worker import _browser_headless_override, _make_browser, _make_stealth
 
 
 class FakeSession:
@@ -72,6 +74,83 @@ class StealthConfigTests(unittest.TestCase):
 
     def test_engine_name_is_normalized(self) -> None:
         self.assertEqual(normalize_engine("stealth"), "stealth")
+
+
+class BrowserAssistTests(unittest.TestCase):
+    def _context(
+        self, value: object, *, engine: str, rule_headless: bool = True
+    ) -> Any:
+        rule = SimpleNamespace(
+            fetch={
+                "default_engine": engine,
+                "timeout_ms": 45000,
+                "retry": {"max_attempts": 2, "backoff_ms": 1000},
+                "browser": {"headless": rule_headless},
+            },
+        )
+        task = Task(
+            task_id="task-assist",
+            plan_id="fixture",
+            plan_version="1",
+            task_type="product",
+            input={} if value is None else {"browser_assist": value},
+            limits={},
+        )
+        return SimpleNamespace(
+            rule=rule,
+            task=task,
+            store=mock.Mock(),
+            out_root=Path(tempfile.gettempdir()),
+            proxy=None,
+            lease=SimpleNamespace(token=1),
+            limiter=None,
+        )
+
+    def test_override_only_applies_to_explicit_boolean(self) -> None:
+        self.assertFalse(
+            _browser_headless_override(
+                self._context(True, engine="stealth"), engine="stealth"
+            )
+        )
+        self.assertIsNone(
+            _browser_headless_override(
+                self._context(True, engine="browser"), engine="browser"
+            )
+        )
+        self.assertTrue(
+            _browser_headless_override(
+                self._context(False, engine="stealth"), engine="stealth"
+            )
+        )
+        self.assertIsNone(
+            _browser_headless_override(
+                self._context(None, engine="stealth"), engine="stealth"
+            )
+        )
+
+    def test_stealth_engine_applies_headful_permission(self) -> None:
+        headful = _make_stealth(self._context(True, engine="stealth"))
+        headless = _make_stealth(self._context(False, engine="stealth"))
+        follow_rule = _make_stealth(self._context(None, engine="stealth"))
+        self.assertFalse(headful.config.headless)
+        self.assertTrue(headless.config.headless)
+        self.assertTrue(follow_rule.config.headless)
+
+    def test_browser_engine_keeps_rule_mode_when_allowed(self) -> None:
+        allowed = _make_browser(self._context(True, engine="browser"))
+        forced = _make_browser(self._context(False, engine="browser"))
+        self.assertTrue(allowed.config.launch.headless)
+        self.assertTrue(forced.config.launch.headless)
+
+    def test_browser_engine_can_explicitly_request_headful(self) -> None:
+        headful = _make_browser(
+            self._context(True, engine="browser", rule_headless=False)
+        )
+        forbidden = _make_browser(
+            self._context(False, engine="browser", rule_headless=False)
+        )
+        self.assertFalse(headful.config.launch.headless)
+        self.assertTrue(forbidden.config.launch.headless)
 
 
 class StealthFetcherTests(unittest.TestCase):

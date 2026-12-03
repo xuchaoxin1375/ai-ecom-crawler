@@ -3381,6 +3381,11 @@
             "title": "Allow Duplicate",
             "type": "boolean"
           },
+          "browser_assist": {
+            "default": false,
+            "title": "Browser Assist",
+            "type": "boolean"
+          },
           "category": {
             "anyOf": [
               {
@@ -3538,6 +3543,17 @@
       },
       "WorkbenchTaskUpdateRequest": {
         "properties": {
+          "browser_assist": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browser Assist"
+          },
           "category": {
             "anyOf": [
               {

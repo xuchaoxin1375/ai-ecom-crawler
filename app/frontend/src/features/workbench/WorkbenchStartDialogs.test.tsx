@@ -35,6 +35,7 @@ const preview: WorkbenchStartPreview = {
   language: "en-GB",
   task_type: "product",
   collection_mode: "formal",
+  browser: null,
   limits: {
     max_urls: null,
     max_products: null,
@@ -116,6 +117,9 @@ it("requires acknowledgements before starting a stale, unlimited run", async () 
   await waitFor(() => expect(confirm).toBeDisabled());
   expect(screen.getByText(/任务绑定旧规则，站点已有新版本/)).toBeVisible();
   expect(screen.getByText(/正式采集未设置上限/)).toBeVisible();
+  expect(
+    screen.queryByRole("checkbox", { name: /允许可见浏览器协助/ }),
+  ).not.toBeInTheDocument();
 
   fireEvent.click(
     screen.getByRole("checkbox", {
@@ -139,4 +143,88 @@ it("requires acknowledgements before starting a stale, unlimited run", async () 
     acknowledge_stale: true,
     acknowledge_unlimited: true,
   });
+});
+
+it("shows the task headful setting for onboarding builds", async () => {
+  const onboarding: WorkbenchStartPreview = {
+    ...preview,
+    kind: "onboarding",
+    browser_assist: true,
+    rule: {
+      task_version: null,
+      active_version: null,
+      needs_update: false,
+      task_status: null,
+    },
+    warnings: [],
+    requires_confirmation: false,
+    acknowledge: { stale_rule: false, unlimited_limits: false },
+    limits: {
+      max_urls: 100,
+      max_products: 20,
+      max_seconds: 180,
+      max_attempts: 2,
+    },
+    limits_source: {
+      max_urls: "sample",
+      max_products: "sample",
+      max_seconds: "sample",
+    },
+    onboarding: { max_products: 6 },
+  };
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("/start-preview")) return json(onboarding);
+    if (url.includes("/start") && init?.method === "POST") {
+      return json({ accepted: [], task: null, onboarding: [], build: null });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderPage("/", "/", <Harness onStarted={vi.fn()} />);
+
+  expect(await screen.findByText(/任务允许有头浏览器/)).toBeVisible();
+  expect(
+    screen.queryByRole("checkbox", { name: /允许可见浏览器协助/ }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "启动接入" }));
+
+  await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+  const startCall = fetchMock.mock.calls.find(
+    ([url, init]) => String(url).includes("/start") && init?.method === "POST",
+  );
+  expect(startCall).toBeTruthy();
+  const body = JSON.parse(String(startCall?.[1]?.body));
+  expect(body).not.toHaveProperty("build_assist");
+});
+
+it("shows the rule browser mode and headful warning", async () => {
+  const headful: WorkbenchStartPreview = {
+    ...preview,
+    browser_assist: true,
+    browser: {
+      required: true,
+      engines: ["stealth"],
+      headless: false,
+      assist_allowed: true,
+      rule_headless: false,
+    },
+    warnings: [
+      ...preview.warnings,
+      {
+        code: "HEADFUL_BROWSER",
+        message: "本次运行将使用有头浏览器；需要本机桌面，操作员可选协助。",
+        requires_ack: false,
+      },
+    ],
+  };
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input).includes("/start-preview")) return json(headful);
+    throw new Error(`unexpected fetch: ${String(input)}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderPage("/", "/", <Harness onStarted={vi.fn()} />);
+
+  expect(await screen.findByText("有头（需要本机桌面；操作员可选协助）")).toBeVisible();
+  expect(screen.getByText(/本次运行将使用有头浏览器/)).toBeVisible();
 });
