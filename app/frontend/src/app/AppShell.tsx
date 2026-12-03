@@ -17,12 +17,17 @@ import {
   PanelLeftOpen,
   X,
 } from "lucide-react";
-import { getHealth, getSystemInfo } from "../lib/api";
+import { getHealth } from "../lib/api";
 import { cn } from "../lib/cn";
+import { useSystemInfo } from "../lib/systemInfo";
 import { PreviewSettingsProvider } from "../lib/previewSettings";
 import { PagePreviewProvider } from "../features/preview/PagePreviewProvider";
 import { SETTINGS_WORKSPACES } from "../features/settings/settingsWorkspaces";
-import { HeaderResourceStatus, HeaderUptimeStatus } from "./HeaderStatus";
+import {
+  HeaderAgentStatus,
+  HeaderResourceStatus,
+  HeaderUptimeStatus,
+} from "./HeaderStatus";
 import { SidebarNav } from "./SidebarNav";
 
 const SIDEBAR_KEY = "ecom.sidebar.pinned";
@@ -95,12 +100,7 @@ function ServicePill() {
 }
 
 function DevModePill() {
-  const system = useQuery({
-    queryKey: ["system"],
-    queryFn: ({ signal }) => getSystemInfo(signal),
-    refetchInterval: 15_000,
-    staleTime: 5_000,
-  });
+  const system = useSystemInfo();
   if (!system.data?.server.dev_no_auth_active) return null;
   if (!system.data.server.auth_required) return null;
   return (
@@ -438,6 +438,7 @@ export function AppShell() {
 
         <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
           <DevModePill />
+          <HeaderAgentStatus />
           <HeaderResourceStatus />
           <ServicePill />
         </div>

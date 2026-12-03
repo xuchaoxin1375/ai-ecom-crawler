@@ -8,7 +8,7 @@ import { HeaderResourceStatus, HeaderUptimeStatus } from "./HeaderStatus";
 function metrics(overrides: Partial<SystemMetrics> = {}): SystemMetrics {
   return {
     status: "ok",
-    started_at: "2026-12-03T00:00:00Z",
+    started_at: "2026-12-03T08:05:09",
     uptime_seconds: 3720,
     resources: {
       available: true,
@@ -62,6 +62,8 @@ describe("header status", () => {
     );
 
     expect(await screen.findByLabelText(/本次服务已运行 1 小时 2 分/)).toBeVisible();
+    expect(screen.getByText("2026-12-03 08:05")).toBeVisible();
+    expect(screen.getByText(/启动于/)).toBeVisible();
     const resource = screen.getByRole("link", {
       name: /系统资源：CPU 18% · 内存 50% · 磁盘 40%/,
     });
@@ -70,6 +72,36 @@ describe("header status", () => {
       "title",
       "CPU 18% · 内存 50% · 磁盘 40%（剩余 300 GB）",
     );
+  });
+
+  it("keeps each resource tone independent", async () => {
+    stubMetrics(
+      metrics({
+        resources: {
+          ...metrics().resources,
+          cpu_percent: 95.4,
+          memory_percent: 75.2,
+        },
+      }),
+    );
+    renderPage(
+      "/",
+      "/",
+      <>
+        <HeaderUptimeStatus />
+        <HeaderResourceStatus />
+      </>,
+    );
+
+    await screen.findByLabelText(/本次服务已运行/);
+    const cpu = screen.getByText("95%").parentElement;
+    const memory = screen.getByText("75%").parentElement;
+    const disk = screen.getByText("40%").parentElement;
+    expect(cpu).toHaveClass("bg-danger-soft");
+    expect(memory).toHaveClass("bg-warning-soft");
+    expect(disk).toHaveClass("bg-surface-muted");
+    expect(memory).not.toHaveClass("text-danger");
+    expect(disk).not.toHaveClass("text-danger");
   });
 
   it("hides resources when the sampler is unavailable", async () => {
