@@ -22,6 +22,13 @@ export const SETTINGS_WORKSPACES: SettingsWorkspace[] = [
     summary: "局域网、登录与访问密钥",
   },
   {
+    key: "runtime",
+    path: "/settings/runtime",
+    label: "资源与运行",
+    description: "查看 CPU、内存、磁盘与队列状态；并发槽位保存的是下次启动值。",
+    summary: "实时资源、任务与构建槽位",
+  },
+  {
     key: "collection",
     path: "/settings/collection",
     label: "采集计划",

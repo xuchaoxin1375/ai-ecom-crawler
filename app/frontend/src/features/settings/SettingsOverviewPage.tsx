@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { getTrashSummary } from "../../lib/api";
 import { MetricStrip } from "../../components/ui/MetricStrip";
 import { formatBytes, formatNumber } from "../../lib/format";
+import { SYSTEM_METRICS_INTERVAL_MS, useSystemMetrics } from "../../lib/systemMetrics";
 import { SettingsPageHeader } from "./SettingsPageHeader";
 import { useSettingsOutlet } from "./settingsContext";
 import { accessLabel } from "./settingsShared";
@@ -40,16 +41,22 @@ function WorkspaceCard({
 }
 
 export function SettingsOverviewPage() {
-  const { system: data, readOnly } = useSettingsOutlet();
+  const { system: data, readOnly, autoRefreshPaused } = useSettingsOutlet();
   const access = data.server;
+  const metricsQuery = useSystemMetrics(
+    autoRefreshPaused ? false : SYSTEM_METRICS_INTERVAL_MS,
+  );
   const trashQuery = useQuery({
     queryKey: ["trash-summary"],
     queryFn: ({ signal }) => getTrashSummary(signal),
     refetchOnWindowFocus: false,
   });
+  const resources = metricsQuery.data?.resources;
   const diskTotal = Number(data.storage.disk_total_bytes || 0);
   const diskUsed = Number(data.storage.disk_used_bytes || 0);
   const diskPercent = diskTotal > 0 ? Math.round((diskUsed / diskTotal) * 100) : 0;
+  const cpu = resources?.available ? resources.cpu_percent : null;
+  const memory = resources?.available ? resources.memory_percent : null;
 
   const summaries: Record<string, string> = {
     access: `${accessLabel(access)} · ${
@@ -59,6 +66,14 @@ export function SettingsOverviewPage() {
           : "登录页已启用"
         : "未启用认证"
     }`,
+    runtime:
+      cpu != null && memory != null
+        ? `CPU ${Math.round(cpu)}% · 内存 ${Math.round(memory)}% · ${formatNumber(
+            data.work.tasks_active,
+          )} 个活动任务`
+        : `${formatNumber(data.work.tasks_active)} 个活动任务 · ${formatNumber(
+            data.work.builds_active,
+          )} 个活动构建`,
     collection: "正式采集默认上限与没有站点策略时的速率",
     display: "图片加载代理、列表缩略图与实时数据条数",
     data: `数据库 ${formatBytes(data.storage.db_bytes)} · 磁盘剩余 ${formatBytes(

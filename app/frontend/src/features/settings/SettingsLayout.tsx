@@ -24,7 +24,7 @@ export function SettingsLayout() {
     location.pathname === "/settings" &&
     new URLSearchParams(location.search).get("focus") === "resources"
   ) {
-    return <Navigate to="/settings" replace />;
+    return <Navigate to="/settings/runtime" replace />;
   }
 
   if (query.isPending) {

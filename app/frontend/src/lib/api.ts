@@ -94,6 +94,29 @@ export interface SystemInfo {
   paths: SystemPaths;
 }
 
+export interface SystemMetricPoint {
+  sampled_at: string;
+  cpu_percent: number | null;
+  memory_percent: number | null;
+  disk_percent: number | null;
+}
+
+export interface SystemResourceHistory {
+  window_seconds: number;
+  sample_interval_seconds: number;
+  disk_sample_interval_seconds: number;
+  points: SystemMetricPoint[];
+}
+
+export interface SystemMetrics {
+  status: string;
+  started_at: string;
+  uptime_seconds: number;
+  resources: SystemResources;
+  storage: SystemStorage;
+  history: SystemResourceHistory;
+}
+
 export interface CollectionPolicy {
   formal_unlimited: boolean;
   formal_max_products: number;
@@ -1984,6 +2007,10 @@ export function getHealth(signal?: AbortSignal): Promise<Health> {
 
 export function getSystemInfo(signal?: AbortSignal): Promise<SystemInfo> {
   return getJson<SystemInfo>("/api/system", signal);
+}
+
+export function getSystemMetrics(signal?: AbortSignal): Promise<SystemMetrics> {
+  return getJson<SystemMetrics>("/api/system/metrics", signal);
 }
 
 export function getCollectionPolicy(

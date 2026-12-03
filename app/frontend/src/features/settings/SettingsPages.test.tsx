@@ -17,6 +17,7 @@ describe("settings layout and overview", () => {
     expect(screen.getByText("数据库 12.0 MB · 磁盘剩余 300 GB")).toBeVisible();
     const entries = screen.getByRole("region", { name: "设置工作区入口" });
     expect(within(entries).getByRole("link", { name: /访问与认证/ })).toBeVisible();
+    expect(within(entries).getByRole("link", { name: /资源与运行/ })).toBeVisible();
     expect(within(entries).getByRole("link", { name: /采集计划/ })).toBeVisible();
     expect(within(entries).getByRole("link", { name: /图片与预览/ })).toBeVisible();
     expect(within(entries).getByRole("link", { name: /数据与环境/ })).toBeVisible();
@@ -28,11 +29,14 @@ describe("settings layout and overview", () => {
     );
   });
 
-  it("redirects the old resources deep link to the settings overview", async () => {
+  it("redirects the old resources deep link to the runtime workspace", async () => {
     stubFetch(systemInfo());
     renderSettings("/settings?focus=resources");
 
-    expect(await screen.findByRole("heading", { name: "设置总览" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "资源与运行" })).toBeVisible();
+    expect(
+      await screen.findByRole("progressbar", { name: "CPU 使用率" }),
+    ).toHaveAttribute("aria-valuenow", "18");
   });
 
   it("has no axe violations on the access workspace", async () => {
@@ -255,6 +259,108 @@ describe("access settings", () => {
 
     expect(await screen.findByRole("button", { name: "退出登录" })).toBeDisabled();
     expect(screen.getByText(/本机退出登录不会生效/)).toBeVisible();
+  });
+});
+
+describe("runtime settings", () => {
+  it("renders resources and queue statistics", async () => {
+    stubFetch(systemInfo());
+    renderSettings("/settings/runtime");
+
+    expect(await screen.findByRole("heading", { name: "资源与运行" })).toBeVisible();
+    expect(screen.getByText("12.0 MB")).toBeVisible();
+    expect(screen.getByText("300 GB")).toBeVisible();
+    expect(screen.getByText("实时资源")).toBeVisible();
+    expect(
+      await screen.findByRole("progressbar", { name: "CPU 使用率" }),
+    ).toHaveAttribute("aria-valuenow", "18");
+    expect(screen.getByRole("progressbar", { name: "内存使用率" })).toHaveAttribute(
+      "aria-valuenow",
+      "50",
+    );
+    expect(screen.getByRole("progressbar", { name: "磁盘占用" })).toHaveAttribute(
+      "aria-valuenow",
+      "40",
+    );
+    expect(
+      await screen.findByRole("heading", { name: "最近 5 分钟负载" }),
+    ).toBeVisible();
+    expect(screen.getByRole("img", { name: /资源负载/ })).toBeVisible();
+  });
+
+  it("auto-saves next-start collection slots and asks for a restart", async () => {
+    const fetchMock = stubFetch(systemInfo());
+    renderSettings("/settings/runtime");
+    const slots = await screen.findByRole("textbox", { name: "同时采集任务数" });
+    expect(slots).toHaveValue("1");
+    for (const value of ["", "0", "1.5", "1e2", "9007199254740992"]) {
+      fireEvent.change(slots, { target: { value } });
+      expect(slots).toHaveAttribute("aria-invalid", "true");
+    }
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url.endsWith("/collection-slots")),
+    ).toHaveLength(0);
+    fireEvent.change(slots, { target: { value: "3" } });
+    fireEvent.blur(slots);
+    expect(
+      await screen.findByText(/已自动保存下次启动值 3 个；重启服务后生效/),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("dialog", { name: "并发设置已保存，需要重启服务" }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "知道了" }));
+    fireEvent.click(screen.getByRole("button", { name: "恢复默认" }));
+    await waitFor(() => expect(slots).toHaveValue("1"));
+    expect(
+      screen.queryByRole("dialog", { name: "并发设置已保存，需要重启服务" }),
+    ).toBeNull();
+  });
+
+  it("auto-saves after the input settles without a manual save button", async () => {
+    const fetchMock = stubFetch(systemInfo());
+    renderSettings("/settings/runtime");
+    const slots = await screen.findByRole("textbox", { name: "同时采集任务数" });
+    expect(screen.queryByRole("button", { name: /^保存$/ })).toBeNull();
+    fireEvent.change(slots, { target: { value: "4" } });
+    expect(
+      await screen.findByText(/已自动保存下次启动值 4 个；重启服务后生效/, undefined, {
+        timeout: 2500,
+      }),
+    ).toBeVisible();
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url.endsWith("/collection-slots")),
+    ).toHaveLength(1);
+  });
+
+  it("shows the CLI source and does not render an editor for it", async () => {
+    const config = systemInfo();
+    config.runtime.collection_slots = { next_start: 1, source: "cli" };
+    stubFetch(config);
+    renderSettings("/settings/runtime");
+    expect(await screen.findByText("--max-tasks 1")).toBeVisible();
+    expect(screen.queryByRole("textbox", { name: "同时采集任务数" })).toBeNull();
+  });
+
+  it("auto-saves analysis slots without changing the collection setting", async () => {
+    const config = systemInfo();
+    config.runtime.max_builds = 1;
+    config.runtime.build_slots = { next_start: 1, source: "default" };
+    const fetchMock = stubFetch(config);
+    renderSettings("/settings/runtime");
+    const build = await screen.findByRole("textbox", { name: "同时分析规则的任务数" });
+    fireEvent.change(build, { target: { value: "2" } });
+    fireEvent.blur(build);
+    expect(
+      await screen.findByText(/已自动保存下次启动值 2 个；重启服务后生效/),
+    ).toBeVisible();
+    expect(
+      await screen.findByRole("dialog", { name: "并发设置已保存，需要重启服务" }),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "知道了" }));
+    expect(screen.getByRole("textbox", { name: "同时采集任务数" })).toHaveValue("1");
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url.endsWith("/build-slots")),
+    ).toHaveLength(1);
   });
 });
 

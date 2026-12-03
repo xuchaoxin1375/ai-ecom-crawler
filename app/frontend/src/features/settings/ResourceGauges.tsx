@@ -1,7 +1,8 @@
 import { Cpu, HardDrive, MemoryStick, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
-import type { SystemInfo } from "../../lib/api";
+import type { SystemMetrics } from "../../lib/api";
 import { formatBytes, formatDuration } from "../../lib/format";
+import { ResourceHistoryChart } from "./ResourceHistoryChart";
 
 type Tone = "normal" | "warning" | "danger" | "muted";
 
@@ -100,7 +101,7 @@ export function ResourceGauges({
   isError,
   onRetry,
 }: {
-  data: SystemInfo | undefined;
+  data: SystemMetrics | undefined;
   isPending: boolean;
   isError: boolean;
   onRetry: () => void;
@@ -117,7 +118,12 @@ export function ResourceGauges({
     ? Math.max(1, Math.round(resources.cpu_window_ms / 1000))
     : null;
   const sampledAt = resources?.sampled_at
-    ? new Date(resources.sampled_at).toLocaleTimeString("zh-CN", { hour12: false })
+    ? new Date(resources.sampled_at).toLocaleTimeString("zh-CN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      })
     : null;
 
   return (
@@ -199,6 +205,7 @@ export function ResourceGauges({
             {formatBytes(data.storage.db_bytes)}
             ；浏览器子进程不单独计入。
           </p>
+          <ResourceHistoryChart history={data.history} />
         </>
       ) : null}
     </div>

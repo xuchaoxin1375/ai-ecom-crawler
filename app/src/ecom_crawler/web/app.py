@@ -4693,7 +4693,7 @@ def create_app(
         }
 
     started_monotonic = time.monotonic()
-    system_metrics = SystemMetricsSampler()
+    system_metrics = SystemMetricsSampler(disk_path=_disk_target(root))
     if build_manager is None and rules is not None:
         build_manager = BuildManager(
             store,
@@ -4712,6 +4712,7 @@ def create_app(
             build_manager.reconcile()
         if not read_only:
             _reconcile_trash(store, root, rules)
+        system_metrics.start()
         stop = threading.Event() if manage_worker else None
         thread: threading.Thread | None = None
         trash_stop: threading.Event | None = None
@@ -4746,6 +4747,7 @@ def create_app(
         try:
             yield
         finally:
+            system_metrics.stop()
             if build_manager is not None and not read_only:
                 build_manager.shutdown()
             if stop is not None:
@@ -5422,6 +5424,17 @@ def create_app(
             "urls": list(urls),
         }
 
+    def _storage_payload() -> dict[str, Any]:
+        disk_target = _disk_target(root)
+        disk = system_metrics.disk_snapshot() or {}
+        return {
+            "db_bytes": _sqlite_bytes(Path(store.path)),
+            "disk_total_bytes": int(disk.get("disk_total_bytes") or 0),
+            "disk_used_bytes": int(disk.get("disk_used_bytes") or 0),
+            "disk_free_bytes": int(disk.get("disk_free_bytes") or 0),
+            "disk_path": _display_path(disk_target),
+        }
+
     def _system_payload() -> dict[str, Any]:
         tasks = store.list_tasks()
         task_counts = Counter(task.state for task in tasks)
@@ -5431,9 +5444,6 @@ def create_app(
         )
         build_counts = Counter(record.state for record in active_builds)
         db_path = Path(store.path)
-        db_bytes = _sqlite_bytes(db_path)
-        disk_target = _disk_target(root)
-        disk = shutil.disk_usage(disk_target)
         worker = (
             "read-only"
             if read_only
@@ -5478,14 +5488,8 @@ def create_app(
                 ),
                 "builds_queued": build_counts.get("QUEUED", 0),
             },
-            "resources": system_metrics.snapshot(),
-            "storage": {
-                "db_bytes": db_bytes,
-                "disk_total_bytes": disk.total,
-                "disk_used_bytes": disk.used,
-                "disk_free_bytes": disk.free,
-                "disk_path": _display_path(disk_target),
-            },
+            "resources": system_metrics.latest(),
+            "storage": _storage_payload(),
             "paths": {
                 "db": _display_path(db_path),
                 "out_root": _display_path(root),
@@ -5715,6 +5719,19 @@ def create_app(
     @app.get("/api/system")
     def system_status() -> dict[str, Any]:
         return _system_payload()
+
+    @app.get("/api/system/metrics")
+    def system_resource_metrics() -> dict[str, Any]:
+        resources = system_metrics.latest()
+        history = system_metrics.history_payload()
+        return {
+            "status": "ok",
+            "started_at": started_at,
+            "uptime_seconds": max(0, int(time.monotonic() - started_monotonic)),
+            "resources": resources,
+            "storage": _storage_payload(),
+            "history": history,
+        }
 
     @app.get("/api/system/collection-policy")
     def get_collection_policy() -> dict[str, Any]:

@@ -10,10 +10,8 @@ import { Link, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { isWorkbenchFullBleedPath } from "./pageShell";
 import {
-  Cpu,
   FlaskConical,
   Layers,
-  MemoryStick,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -24,6 +22,7 @@ import { cn } from "../lib/cn";
 import { PreviewSettingsProvider } from "../lib/previewSettings";
 import { PagePreviewProvider } from "../features/preview/PagePreviewProvider";
 import { SETTINGS_WORKSPACES } from "../features/settings/settingsWorkspaces";
+import { HeaderResourceStatus, HeaderUptimeStatus } from "./HeaderStatus";
 import { SidebarNav } from "./SidebarNav";
 
 const SIDEBAR_KEY = "ecom.sidebar.pinned";
@@ -79,7 +78,7 @@ function ServicePill() {
   return (
     <span
       className={cn(
-        "inline-flex min-w-0 items-center justify-center gap-1.5 rounded-full border px-2.5 py-1 text-xs whitespace-nowrap lg:min-w-[176px] lg:gap-2 lg:px-3",
+        "inline-flex min-w-0 items-center justify-center gap-1.5 rounded-full border px-2.5 py-1 text-xs whitespace-nowrap max-[359px]:hidden lg:min-w-[176px] lg:gap-2 lg:px-3",
         tone === "success" && "border-success/20 bg-success-soft text-success",
         tone === "danger" && "border-danger/20 bg-danger-soft text-danger",
         tone === "neutral" && "border-line bg-surface-muted text-ink-3",
@@ -92,65 +91,6 @@ function ServicePill() {
       <span className="hidden lg:inline">{text}</span>
       <span className="lg:hidden">{shortText}</span>
     </span>
-  );
-}
-
-function ResourcePill() {
-  const system = useQuery({
-    queryKey: ["system"],
-    queryFn: ({ signal }) => getSystemInfo(signal),
-    refetchInterval: 15_000,
-    staleTime: 5_000,
-  });
-  const resources = system.data?.resources;
-  if (
-    !resources?.available ||
-    resources.cpu_percent == null ||
-    resources.memory_percent == null
-  ) {
-    return null;
-  }
-  const cpu = Math.round(resources.cpu_percent);
-  const memory = Math.round(resources.memory_percent);
-  const storage = system.data?.storage;
-  const disk =
-    storage && storage.disk_total_bytes > 0
-      ? Math.round((storage.disk_used_bytes / storage.disk_total_bytes) * 100)
-      : null;
-  const tone =
-    cpu >= 90 || memory >= 90
-      ? "danger"
-      : cpu >= 70 || memory >= 70
-        ? "warning"
-        : "neutral";
-  const detail = `CPU ${cpu}% · 内存 ${memory}%${
-    disk == null ? "" : ` · 磁盘 ${disk}%`
-  }`;
-
-  return (
-    <Link
-      to="/settings?focus=resources"
-      className={cn(
-        "hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] whitespace-nowrap transition-colors md:inline-flex",
-        tone === "warning" &&
-          "border-warning/20 bg-warning-soft text-warning hover:bg-warning-soft/80",
-        tone === "danger" &&
-          "border-danger/20 bg-danger-soft text-danger hover:bg-danger-soft/80",
-        tone === "neutral" && "border-line bg-surface-muted text-ink-2 hover:text-ink",
-      )}
-      title={detail}
-      aria-label={`系统资源：${detail}；打开系统设置`}
-    >
-      <Cpu size={12} aria-hidden="true" />
-      <span className="text-[10px] font-medium">CPU</span>
-      <span className="tabular">{cpu}%</span>
-      <span className="text-ink-3" aria-hidden="true">
-        ·
-      </span>
-      <MemoryStick size={12} aria-hidden="true" />
-      <span className="text-[10px] font-medium">内存</span>
-      <span className="tabular">{memory}%</span>
-    </Link>
   );
 }
 
@@ -449,6 +389,10 @@ export function AppShell() {
           </a>
         </div>
 
+        <div className="ml-1 flex min-w-0 shrink items-center lg:ml-2">
+          <HeaderUptimeStatus />
+        </div>
+
         {showBreadcrumb ? (
           <nav
             className="hidden min-w-0 items-center gap-2 px-4 text-xs text-ink-3 md:flex lg:px-8"
@@ -490,7 +434,7 @@ export function AppShell() {
 
         <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
           <DevModePill />
-          <ResourcePill />
+          <HeaderResourceStatus />
           <ServicePill />
         </div>
       </header>

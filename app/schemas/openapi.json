@@ -6370,6 +6370,26 @@
         "summary": "Put Image Proxy"
       }
     },
+    "/api/system/metrics": {
+      "get": {
+        "operationId": "system_resource_metrics_api_system_metrics_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response System Resource Metrics Api System Metrics Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "System Resource Metrics"
+      }
+    },
     "/api/system/preview-settings": {
       "get": {
         "operationId": "get_preview_settings_api_system_preview_settings_get",

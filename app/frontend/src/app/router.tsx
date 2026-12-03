@@ -142,6 +142,16 @@ export const router = createHashRouter([
             ),
           },
           {
+            path: "runtime",
+            element: lazyPage(() =>
+              import("../features/settings/RuntimeSettingsPage").then(
+                ({ RuntimeSettingsPage }) => ({
+                  default: RuntimeSettingsPage,
+                }),
+              ),
+            ),
+          },
+          {
             path: "collection",
             element: lazyPage(() =>
               import("../features/settings/CollectionSettingsPage").then(

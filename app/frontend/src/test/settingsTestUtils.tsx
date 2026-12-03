@@ -6,12 +6,14 @@ import type {
   CollectionPolicy,
   SystemAccess,
   SystemInfo,
+  SystemMetrics,
   SystemTokenResponse,
 } from "../lib/api";
 import { AccessSettingsPage } from "../features/settings/AccessSettingsPage";
 import { CollectionSettingsPage } from "../features/settings/CollectionSettingsPage";
 import { DataSettingsPage } from "../features/settings/DataSettingsPage";
 import { DisplaySettingsPage } from "../features/settings/DisplaySettingsPage";
+import { RuntimeSettingsPage } from "../features/settings/RuntimeSettingsPage";
 import { SettingsLayout } from "../features/settings/SettingsLayout";
 import { SettingsOverviewPage } from "../features/settings/SettingsOverviewPage";
 
@@ -92,6 +94,35 @@ export function systemInfo(
   };
 }
 
+export function systemMetrics(info: SystemInfo): SystemMetrics {
+  return {
+    status: "ok",
+    started_at: info.started_at,
+    uptime_seconds: info.uptime_seconds,
+    resources: info.resources,
+    storage: info.storage,
+    history: {
+      window_seconds: 300,
+      sample_interval_seconds: 5,
+      disk_sample_interval_seconds: 30,
+      points: [
+        {
+          sampled_at: "2026-11-25T00:59:55Z",
+          cpu_percent: 12.5,
+          memory_percent: 48.2,
+          disk_percent: 40,
+        },
+        {
+          sampled_at: "2026-11-25T01:01:00Z",
+          cpu_percent: 18.4,
+          memory_percent: 50,
+          disk_percent: 40,
+        },
+      ],
+    },
+  };
+}
+
 export function stubFetch(
   initial: SystemInfo,
   handlers: {
@@ -109,6 +140,9 @@ export function stubFetch(
     const path = url.split("?")[0];
     if (path === "/api/system" && (!init?.method || init.method === "GET")) {
       return Response.json(current);
+    }
+    if (path === "/api/system/metrics" && (!init?.method || init.method === "GET")) {
+      return Response.json(systemMetrics(current));
     }
     if (path === "/api/system/preview-settings") {
       if (init?.method === "PUT") {
@@ -290,6 +324,7 @@ export function renderSettings(initialEntry: string) {
           <Route path="/settings" element={<SettingsLayout />}>
             <Route index element={<SettingsOverviewPage />} />
             <Route path="access" element={<AccessSettingsPage />} />
+            <Route path="runtime" element={<RuntimeSettingsPage />} />
             <Route path="collection" element={<CollectionSettingsPage />} />
             <Route path="display" element={<DisplaySettingsPage />} />
             <Route path="data" element={<DataSettingsPage />} />

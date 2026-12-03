@@ -1370,6 +1370,34 @@ class WebApiTests(unittest.TestCase):
             self.assertLessEqual(resources["cpu_percent"], 100)
             self.assertGreater(resources["cpu_window_ms"], 0)
 
+    def test_system_metrics_reports_history_without_work_counts(self) -> None:
+        app = create_app(self.db_path, self.out_root, self.rules_dir)
+        client = TestClient(
+            app,
+            headers={"Host": "127.0.0.1:8765"},
+            client=("127.0.0.1", 50000),
+        )
+
+        body = client.get("/api/system/metrics").json()
+
+        self.assertEqual(body["status"], "ok")
+        self.assertTrue(body["started_at"].endswith("Z"))
+        self.assertGreaterEqual(body["uptime_seconds"], 0)
+        self.assertGreaterEqual(body["storage"]["disk_total_bytes"], 0)
+        self.assertEqual(body["history"]["window_seconds"], 300)
+        self.assertGreater(body["history"]["sample_interval_seconds"], 0)
+        self.assertGreaterEqual(
+            body["history"]["disk_sample_interval_seconds"],
+            body["history"]["sample_interval_seconds"],
+        )
+        self.assertTrue(body["history"]["points"])
+        point = body["history"]["points"][-1]
+        self.assertTrue(point["sampled_at"].endswith("Z"))
+        self.assertIn("cpu_percent", point)
+        self.assertIn("memory_percent", point)
+        self.assertIn("disk_percent", point)
+        self.assertNotIn("work", body)
+
     def test_sqlite_size_ignores_sidecar_removed_between_checks(self) -> None:
         db_path = self.root / "size.db"
         db_path.write_bytes(b"x" * 4096)
