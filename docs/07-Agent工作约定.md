@@ -2,8 +2,10 @@
 title: Agent工作约定与材料组织
 document_type: agent-guide
 status: active
-updated: 2026-11-20
+updated: 2026-12-03
 ---
+
+> **术语边界（2026-12-03）**：本文的“Agent”指开发 Agent（编码、维护本应用），不指采集 Agent。采集 Agent 是统称角色，由构建 Agent 和采集执行器组成；完整定义见[用户角色与职责](31-用户角色与职责.md)和[开发、界面与运行时概念说明](27-开发与运行时概念行话说明.md)。
 
 ## 文档、Skill与代码如何分工
 
