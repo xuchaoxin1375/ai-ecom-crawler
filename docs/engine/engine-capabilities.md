@@ -1,6 +1,6 @@
 ---
 title: 引擎能力卡
-version: 2026.12.03-1
+version: 2026.12.03-2
 updated: 2026-12-03
 applies_to: app/src/ecom_crawler/runtime
 ---
@@ -40,6 +40,7 @@ applies_to: app/src/ecom_crawler/runtime
 | 能力 | 支持 | 边界 |
 | --- | --- | --- |
 | `static` | 静态 HTML、公开 JSON | 默认首选；不执行页面脚本 |
+| `http_json` | 公开 JSON GET（如 `public_json` 导航） | 不是通用 API 客户端；POST／GraphQL／认证接口未实现 |
 | `browser` | Chromium／Chrome 渲染；有界 `load_more`／`infinite_scroll` | 不执行任意 JS、复杂点击序列或表单提交 |
 | `stealth` | Scrapling stealth 获取；挑战页按 ADR 0021／0022 有界处理 | 登录、付费、年龄门、地区限制和明确拒绝不绕过 |
 | 出口 | 规则／任务记录代理或直连；构建选择一次出口 | 构建、验证和后续采集使用同一出口；不静默切换 |

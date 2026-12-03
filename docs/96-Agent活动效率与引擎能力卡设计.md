@@ -231,7 +231,7 @@ P0 先人工维护，再加机器检查：
   "generated_by": "host",
   "llm_calls": 0,
   "engine_capabilities": {
-    "version": "2026.12.03-1",
+    "version": "2026.12.03-2",
     "sha256": "...",
     "injected": true
   },

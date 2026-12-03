@@ -3762,9 +3762,11 @@ Read first, in this order:
   disabled.
 - Fetch target content only from the allowed origin and paths. Network and
   search tools may use their service endpoints within the request budget.
-- This workspace is headless. If a global instruction asks for interactive
-  confirmation or host file access outside the skills and workspace roots,
-  follow this file and the brief instead.
+- The terminal workspace is headless. A visible browser window may be allowed by
+  the brief when operator-assisted build is enabled; that permission applies to
+  the browser window only and does not make the terminal interactive. If a
+  global instruction asks for interactive confirmation or host file access
+  outside the skills and workspace roots, follow this file and the brief instead.
 
 ## Site access and robots
 
