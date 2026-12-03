@@ -791,6 +791,91 @@ class WebApiTests(unittest.TestCase):
         partial = self.client.get("/api/tasks/running-1/export?partial=true")
         self.assertEqual(partial.status_code, 404)
 
+    def test_task_download_csv_and_summary(self) -> None:
+        csv_response = self.client.get("/api/tasks/task-1/download/csv")
+        self.assertEqual(csv_response.status_code, 200)
+        self.assertTrue(csv_response.headers["content-type"].startswith("text/csv"))
+        self.assertIn("attachment", csv_response.headers["content-disposition"])
+        self.assertEqual(csv_response.text.replace("\r\n", "\n"), "source_url,name\n")
+
+        summary = self.client.get("/api/tasks/task-1/download/summary")
+        self.assertEqual(summary.status_code, 200)
+        self.assertEqual(summary.json()["counts"]["valid_products"], 1)
+
+    def test_task_download_csv_renders_live_jsonl(self) -> None:
+        self.store.create_task(make_task("running-1", state="RUNNING"))
+        task_dir = self.out_root / "running-1"
+        task_dir.mkdir(parents=True, exist_ok=True)
+        (task_dir / "products.jsonl").write_text(
+            json.dumps(
+                {
+                    "name": "Live sample",
+                    "price_amount": 6.45,
+                    "price_currency": "EUR",
+                    "description_html": "<p>Live</p>",
+                    "source_url": "https://fixture.test/live.html",
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        response = self.client.get("/api/tasks/running-1/download/csv")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.text.startswith("name,price_amount,"))
+        self.assertIn("Live sample", response.text)
+        self.assertIn("6.45", response.text)
+        self.assertIn("https://fixture.test/live.html", response.text)
+
+    def test_task_download_rejects_cleared_results_and_discovery_jsonl(self) -> None:
+        cleared = make_task("cleared-1")
+        self.store.create_task(cleared)
+        self.store.mark_task_components(["cleared-1"], components=["results.csv"])
+        (self.out_root / "cleared-1").mkdir()
+        response = self.client.get("/api/tasks/cleared-1/download/csv")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["error"]["code"], "RESULTS_CLEARED")
+
+        self.store.create_task(make_task("discovery-1", task_type="discovery"))
+        (self.out_root / "discovery-1").mkdir()
+        response = self.client.get("/api/tasks/discovery-1/download/jsonl")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["error"]["code"], "DATA_NOT_AVAILABLE")
+
+        recovering = make_task("recovering-1", state="CANCELLED")
+        recovering.output = {"recovery_export_pending": True}
+        self.store.create_task(recovering)
+        (self.out_root / "recovering-1").mkdir()
+        response = self.client.get("/api/tasks/recovering-1/download/csv")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["error"]["code"], "EXPORT_NOT_READY")
+
+    def test_task_data_directory_is_local_only(self) -> None:
+        response = self.client.get("/api/tasks/task-1/data-directory")
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(
+            Path(payload["path"]).resolve(), (self.out_root / "task-1").resolve()
+        )
+        self.assertTrue(payload["exists"])
+        self.assertFalse(payload["openable"])
+        self.assertIn("仅能在运行服务的主机上打开", payload["reason"])
+
+        opened = self.client.post("/api/tasks/task-1/open-directory")
+        self.assertEqual(opened.status_code, 403)
+        self.assertEqual(opened.json()["error"]["code"], "LOCAL_ONLY")
+
+    def test_task_data_directory_opens_for_local_client(self) -> None:
+        with mock.patch(
+            "ecom_crawler.web.app._is_loopback_client", return_value=True
+        ), mock.patch(
+            "ecom_crawler.web.app._open_directory_in_file_manager"
+        ) as opener:
+            response = self.client.post("/api/tasks/task-1/open-directory")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["opened"])
+        opener.assert_called_once()
+
     def _first_rule(self) -> dict:
         payload = self.client.get("/api/rules").json()
         self.assertTrue(payload["configured"])

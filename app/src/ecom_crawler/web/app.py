@@ -16,6 +16,7 @@ import platform
 import re
 import secrets
 import shutil
+import subprocess
 import threading
 import time
 import uuid
@@ -63,6 +64,7 @@ from ..collection_policy import (
     validate_collection_policy,
 )
 from ..execution import build_task
+from ..executor.normalize import csv_safe, format_price
 from ..executor.runner import CSV_COLUMNS
 from ..harness.adapter import HarnessStateError
 from ..harness.dependencies import DependencyPolicy
@@ -4043,6 +4045,82 @@ def _safe_filename(task: Task) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "-", raw)
 
 
+def _safe_artifact_name(task: Task, suffix: str) -> str:
+    raw = f"{task.task_id}-{task.plan_version}{suffix}"
+    return re.sub(r"[^A-Za-z0-9_.-]+", "-", raw)
+
+
+def _render_products_csv(records: Iterable[dict[str, Any]]) -> str:
+    """Render live product records with the same columns and CSV safety as runtime."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(CSV_COLUMNS)
+    for record in records:
+        row: list[str] = []
+        for column in CSV_COLUMNS:
+            value = record.get(column, "")
+            if column == "price_amount":
+                try:
+                    row.append(format_price(float(value)))
+                except (TypeError, ValueError):
+                    row.append(csv_safe(str(value or "")))
+            else:
+                row.append(csv_safe(str(value or "")))
+        writer.writerow(row)
+    return buffer.getvalue()
+
+
+def _read_jsonl_records(path: Path) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(record, dict):
+                records.append(record)
+    except OSError as exc:
+        raise _error("NOT_FOUND", "原始采集数据无法读取", 404) from exc
+    return records
+
+
+def _is_loopback_client(request: Request) -> bool:
+    client = request.client
+    host = client.host if client is not None else ""
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host == "localhost"
+
+
+def _directory_open_supported() -> tuple[bool, str | None]:
+    if os.name == "nt" or platform.system() == "Darwin":
+        return True, None
+    if shutil.which("xdg-open"):
+        return True, None
+    return False, "当前系统没有可用的目录打开程序；可复制路径后在文件管理器中打开"
+
+
+def _open_directory_in_file_manager(path: Path) -> None:
+    if os.name == "nt":
+        os.startfile(str(path))  # type: ignore[attr-defined]
+        return
+    if platform.system() == "Darwin":
+        subprocess.Popen(["open", str(path)])
+        return
+    opener = shutil.which("xdg-open")
+    if opener is None:
+        raise OSError("xdg-open not found")
+    subprocess.Popen(
+        [opener, str(path)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
 WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
@@ -6245,6 +6323,146 @@ def create_app(
             "total": len(rows),
             "source": source,
         }
+
+    @app.get("/api/tasks/{task_id}/download/{kind}")
+    def download_task_data(
+        task_id: str,
+        kind: Literal["csv", "jsonl", "summary"],
+    ) -> Response:
+        task = require_task(task_id)
+        task_dir = _task_output_dir(root, task_id)
+        if task.results_cleared_at and kind in {"csv", "jsonl"}:
+            raise _error(
+                "RESULTS_CLEARED",
+                "采集结果已清理，CSV 和原始数据不可用；运行摘要仍可下载",
+                409,
+            )
+        if task.output.get("recovery_export_pending") and kind in {"csv", "jsonl"}:
+            raise _error(
+                "EXPORT_NOT_READY",
+                "正在恢复已采数据，恢复完成后可下载",
+                409,
+            )
+        if kind == "summary":
+            if task.state not in {"FINISHED", "CANCELLED"}:
+                raise _error("DATA_NOT_READY", "运行结束后才会生成运行摘要", 409)
+            path = task_dir / "task-result.json"
+            if not path.is_file():
+                raise _error("NOT_FOUND", "运行摘要不存在", 404)
+            return FileResponse(
+                path,
+                media_type="application/json",
+                filename=_safe_artifact_name(task, "-task-result.json"),
+                headers={"Cache-Control": "no-store"},
+            )
+        if kind == "jsonl":
+            if task.task_type == "discovery":
+                raise _error(
+                    "DATA_NOT_AVAILABLE",
+                    "发现型运行没有商品原始数据",
+                    409,
+                )
+            path = task_dir / "products.jsonl"
+            if not path.is_file():
+                raise _error("NOT_FOUND", "还没有原始采集数据", 404)
+            return FileResponse(
+                path,
+                media_type="application/x-ndjson",
+                filename=_safe_artifact_name(task, ".jsonl"),
+                headers={"Cache-Control": "no-store"},
+            )
+        if task.task_type == "discovery":
+            path = task_dir / "urls.csv"
+            if not path.is_file():
+                raise _error("NOT_FOUND", "发现型运行还没有 URL CSV", 404)
+            return FileResponse(
+                path,
+                media_type="text/csv",
+                filename=_safe_artifact_name(task, "-urls.csv"),
+                headers={"Cache-Control": "no-store"},
+            )
+        path = task_dir / "products.csv"
+        if path.is_file():
+            return FileResponse(
+                path,
+                media_type="text/csv",
+                filename=_safe_artifact_name(task, ".csv"),
+                headers={"Cache-Control": "no-store"},
+            )
+        path = task_dir / "products.jsonl"
+        if not path.is_file():
+            raise _error("NOT_FOUND", "还没有可下载的采集数据", 404)
+        content = _render_products_csv(_read_jsonl_records(path))
+        return Response(
+            content=content.encode("utf-8"),
+            media_type="text/csv",
+            headers={
+                "Content-Disposition": (
+                    f'attachment; filename="{_safe_artifact_name(task, ".csv")}"'
+                ),
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @app.get("/api/tasks/{task_id}/data-directory")
+    def get_task_data_directory(task_id: str, request: Request) -> dict[str, Any]:
+        require_task(task_id)
+        path = _task_output_dir(root, task_id)
+        exists = path.is_dir()
+        supported, reason = _directory_open_supported()
+        local = _is_loopback_client(request)
+        if not local:
+            reason = "仅能在运行服务的主机上打开目录；可复制路径后在文件管理器中打开"
+        elif not supported:
+            reason = reason or "当前系统没有可用的目录打开程序"
+        elif not exists:
+            reason = "运行数据目录不存在；可能已被清理"
+        else:
+            reason = None
+        return {
+            "task_id": task_id,
+            "path": str(path),
+            "exists": exists,
+            "openable": local and supported and exists,
+            "reason": reason,
+        }
+
+    @app.post("/api/tasks/{task_id}/open-directory")
+    def open_task_data_directory(task_id: str, request: Request) -> dict[str, Any]:
+        require_task(task_id)
+        path = _task_output_dir(root, task_id)
+        if not _is_loopback_client(request):
+            raise _error(
+                "LOCAL_ONLY",
+                "仅能在运行服务的主机上打开数据目录；可复制路径后在文件管理器中打开",
+                403,
+                {"path": str(path)},
+            )
+        supported, reason = _directory_open_supported()
+        if not supported:
+            raise _error(
+                "OPEN_DIRECTORY_UNAVAILABLE",
+                reason or "当前系统不能打开目录",
+                501,
+                {"path": str(path)},
+            )
+        if not path.is_dir():
+            raise _error(
+                "DATA_DIRECTORY_MISSING",
+                "运行数据目录不存在；可能已被清理",
+                404,
+                {"path": str(path)},
+            )
+        try:
+            _open_directory_in_file_manager(path)
+        except OSError as exc:
+            raise _error(
+                "OPEN_DIRECTORY_FAILED",
+                f"打开数据目录失败：{exc}",
+                500,
+                {"path": str(path)},
+            ) from exc
+        return {"opened": True, "path": str(path)}
 
     @app.get("/api/tasks/{task_id}/items")
     def list_items(

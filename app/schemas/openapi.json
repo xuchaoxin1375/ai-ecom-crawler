@@ -7157,6 +7157,98 @@
         "summary": "Preview Task Csv"
       }
     },
+    "/api/tasks/{task_id}/data-directory": {
+      "get": {
+        "operationId": "get_task_data_directory_api_tasks__task_id__data_directory_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Task Data Directory Api Tasks  Task Id  Data Directory Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Task Data Directory"
+      }
+    },
+    "/api/tasks/{task_id}/download/{kind}": {
+      "get": {
+        "operationId": "download_task_data_api_tasks__task_id__download__kind__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "csv",
+                "jsonl",
+                "summary"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Task Data"
+      }
+    },
     "/api/tasks/{task_id}/events": {
       "get": {
         "operationId": "task_events_api_tasks__task_id__events_get",
@@ -7627,6 +7719,47 @@
           }
         },
         "summary": "List Items"
+      }
+    },
+    "/api/tasks/{task_id}/open-directory": {
+      "post": {
+        "operationId": "open_task_data_directory_api_tasks__task_id__open_directory_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Open Task Data Directory Api Tasks  Task Id  Open Directory Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Task Data Directory"
       }
     },
     "/api/tasks/{task_id}/pause": {

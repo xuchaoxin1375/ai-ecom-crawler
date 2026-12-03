@@ -57,6 +57,7 @@ import {
   taskStateTone,
 } from "../../lib/format";
 import { cn } from "../../lib/cn";
+import { copyText } from "../../lib/clipboard";
 import { useManualRefresh } from "../../lib/liveRefresh";
 import { readListReturn } from "../../lib/listReturn";
 import { Badge } from "../../components/ui/Badge";
@@ -64,6 +65,7 @@ import { Button } from "../../components/ui/Button";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { RowActionsMenu, type RowActionItem } from "../../components/ui/DropdownMenu";
 import { ConfirmActionDialog } from "../../components/ui/ConfirmActionDialog";
+import { Toast, useToast } from "../../components/ui/Toast";
 import {
   WorkbenchCleanupDialog,
   type WorkbenchCleanupOutcome,
@@ -81,6 +83,7 @@ import { TaskRequestLogSection } from "./TaskRequestLogSection";
 import { taskTypeLabel } from "./task";
 import { useTaskStream } from "./useTaskStream";
 import { TaskNextActions } from "./TaskNextActions";
+import { RunDownloadActions } from "./RunDownloadActions";
 import {
   isTerminalTaskState,
   StopRewriteTimeoutError,
@@ -202,23 +205,6 @@ function isDiagnosisView(view: TaskView): view is DiagnosisView {
   return view === "analysis" || view === "requests" || view === "detail";
 }
 
-async function copyText(value: string): Promise<void> {
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value);
-    return;
-  }
-  const textarea = document.createElement("textarea");
-  textarea.value = value;
-  textarea.setAttribute("readonly", "");
-  textarea.style.position = "fixed";
-  textarea.style.opacity = "0";
-  document.body.appendChild(textarea);
-  textarea.select();
-  const copied = document.execCommand("copy");
-  textarea.remove();
-  if (!copied) throw new Error("浏览器拒绝了复制操作");
-}
-
 function newStartRequestId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
     return `task-new-run-${crypto.randomUUID()}`;
@@ -285,6 +271,7 @@ export function TaskDetailPage() {
     text: string;
   } | null>(null);
   const [error, setError] = useState("");
+  const { toast, showToast, dismissToast } = useToast();
 
   const stream = useTaskStream(taskId, Boolean(taskId));
   const { refreshing, runRefresh } = useManualRefresh();
@@ -1264,18 +1251,24 @@ export function TaskDetailPage() {
               </Button>
             ) : null}
             {primary ? (
-              <Button
-                variant={
-                  primary.kind === "cancel"
-                    ? "danger"
-                    : task.can_continue || task.outcome === "PARTIAL"
-                      ? "secondary"
-                      : "primary"
-                }
-                onClick={
-                  primary.kind === "export"
-                    ? downloadTask
-                    : primary.kind === "cancel"
+              primary.kind === "export" ? (
+                <RunDownloadActions
+                  task={task}
+                  resultsCleared={resultsCleared}
+                  readOnly={readOnly}
+                  showToast={showToast}
+                />
+              ) : (
+                <Button
+                  variant={
+                    primary.kind === "cancel"
+                      ? "danger"
+                      : task.can_continue || task.outcome === "PARTIAL"
+                        ? "secondary"
+                        : "primary"
+                  }
+                  onClick={
+                    primary.kind === "cancel"
                       ? () => {
                           setConfirmError("");
                           setDialog("cancel");
@@ -1283,26 +1276,21 @@ export function TaskDetailPage() {
                       : primary.kind === "new-run"
                         ? openNewRun
                         : () => void control(primary.kind)
-                }
-                disabled={
-                  Boolean(busy) ||
-                  (primary.kind === "export" &&
-                    task.recovery_state === "EXPORT_PENDING")
-                }
-              >
-                {primary.kind === "pause" ? (
-                  <Pause size={14} aria-hidden="true" />
-                ) : primary.kind === "resume" ? (
-                  <Play size={14} aria-hidden="true" />
-                ) : primary.kind === "cancel" ? (
-                  <Ban size={14} aria-hidden="true" />
-                ) : primary.kind === "new-run" ? (
-                  <RotateCcw size={14} aria-hidden="true" />
-                ) : (
-                  <Download size={14} aria-hidden="true" />
-                )}
-                {busy && primary.kind !== "export" ? "处理中…" : primary.label}
-              </Button>
+                  }
+                  disabled={Boolean(busy)}
+                >
+                  {primary.kind === "pause" ? (
+                    <Pause size={14} aria-hidden="true" />
+                  ) : primary.kind === "resume" ? (
+                    <Play size={14} aria-hidden="true" />
+                  ) : primary.kind === "cancel" ? (
+                    <Ban size={14} aria-hidden="true" />
+                  ) : (
+                    <RotateCcw size={14} aria-hidden="true" />
+                  )}
+                  {busy ? "处理中…" : primary.label}
+                </Button>
+              )
             ) : null}
             <RowActionsMenu
               label="更多运行操作"
@@ -1638,6 +1626,8 @@ export function TaskDetailPage() {
           void queryClient.invalidateQueries({ queryKey: ["builds"] });
         }}
       />
+
+      <Toast toast={toast} onDismiss={dismissToast} />
     </div>
   );
 }

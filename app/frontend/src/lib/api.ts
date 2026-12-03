@@ -3145,6 +3145,39 @@ export function taskExportUrl(taskId: string, partial = true): string {
   }`;
 }
 
+export type TaskDownloadKind = "csv" | "jsonl" | "summary";
+
+export function taskDownloadUrl(taskId: string, kind: TaskDownloadKind): string {
+  return `/api/tasks/${encodeURIComponent(taskId)}/download/${kind}`;
+}
+
+export interface TaskDataDirectory {
+  task_id: string;
+  path: string;
+  exists: boolean;
+  openable: boolean;
+  reason: string | null;
+}
+
+export function getTaskDataDirectory(
+  taskId: string,
+  signal?: AbortSignal,
+): Promise<TaskDataDirectory> {
+  return getJson<TaskDataDirectory>(
+    `/api/tasks/${encodeURIComponent(taskId)}/data-directory`,
+    signal,
+  );
+}
+
+export function openTaskDataDirectory(
+  taskId: string,
+): Promise<{ opened: boolean; path: string }> {
+  return sendJson<{ opened: boolean; path: string }>(
+    `/api/tasks/${encodeURIComponent(taskId)}/open-directory`,
+    "POST",
+  );
+}
+
 export function workbenchTaskExportUrl(nodeId: string, partial = false): string {
   return `/api/workbench/tasks/${encodeURIComponent(nodeId)}/export${
     partial ? "?partial=true" : ""

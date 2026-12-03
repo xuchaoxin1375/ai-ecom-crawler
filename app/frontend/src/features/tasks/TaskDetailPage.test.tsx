@@ -507,7 +507,7 @@ describe("task detail recovery", () => {
       });
       await act(async () => vi.advanceTimersByTimeAsync(3100));
       expect(productCount()).toHaveTextContent("有效商品7");
-      expect(screen.getByRole("button", { name: "导出 ZIP" })).toBeVisible();
+      expect(screen.getByRole("button", { name: "下载 CSV" })).toBeVisible();
       expect(
         screen.queryByRole("button", { name: "暂停运行" }),
       ).not.toBeInTheDocument();
@@ -777,11 +777,24 @@ describe("task detail recovery", () => {
     }
   });
 
-  it("keeps one export entry for a finished task", async () => {
+  it("offers CSV download and one export package from a finished run", async () => {
     const { unmount } = openTaskPage(finishedTask);
     try {
-      expect(await screen.findByRole("button", { name: "导出 ZIP" })).toBeVisible();
-      expect(screen.getAllByRole("button", { name: /导出 ZIP/ })).toHaveLength(1);
+      expect(await screen.findByRole("button", { name: "下载 CSV" })).toBeVisible();
+      const downloadMenu = screen.getByRole("button", { name: "更多下载选项" });
+      fireEvent.pointerDown(downloadMenu, { button: 0 });
+      expect(
+        await screen.findByRole("menuitem", { name: "整包下载（ZIP）" }),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("menuitem", { name: "下载原始采集数据（JSONL）" }),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("menuitem", { name: "下载运行摘要（JSON）" }),
+      ).toBeVisible();
+      expect(
+        screen.getByRole("menuitem", { name: "下载本次运行规则（YAML）" }),
+      ).toBeVisible();
       const more = screen.getByRole("button", { name: "更多运行操作" });
       fireEvent.pointerDown(more, { button: 0 });
       expect(screen.queryByRole("menuitem", { name: /导出/ })).not.toBeInTheDocument();
@@ -805,6 +818,16 @@ describe("task detail recovery", () => {
   it("shows URL results for discovery tasks in data detail without a product CSV", async () => {
     const { unmount } = openTaskPage(discoveryTask);
     try {
+      expect(await screen.findByRole("button", { name: "下载 URL CSV" })).toBeVisible();
+      fireEvent.pointerDown(screen.getByRole("button", { name: "更多下载选项" }), {
+        button: 0,
+      });
+      expect(
+        await screen.findByRole("menuitem", { name: "整包下载（ZIP）" }),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("menuitem", { name: /原始采集数据/ }),
+      ).not.toBeInTheDocument();
       expect(await screen.findByRole("tab", { name: /^结果/ })).toHaveAttribute(
         "aria-selected",
         "true",
