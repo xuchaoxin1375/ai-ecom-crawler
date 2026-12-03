@@ -25,6 +25,22 @@ REQUIRED_REFERENCES = (
     "adr/0021-stealth挑战引擎.md",
     "adr/0022-挑战页处理边界.md",
 )
+REQUIRED_CAPABILITY_TERMS = (
+    "entry_links",
+    "sitemap",
+    "listing",
+    "html_index",
+    "public_json",
+    "shopify_json",
+    "adapter",
+    "page_param",
+    "next_link",
+    "load_more",
+    "infinite_scroll",
+    "http_json",
+    "browser",
+    "stealth",
+)
 MAX_BYTES = 8 * 1024
 LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 
@@ -65,6 +81,9 @@ def check_card(path: Path) -> list[str]:
     for heading in REQUIRED_HEADINGS:
         if heading not in text:
             errors.append(f"缺少章节: {heading}")
+    for term in REQUIRED_CAPABILITY_TERMS:
+        if term not in text:
+            errors.append(f"能力卡缺少能力关键词: {term}")
     reference_start = text.find("## 参考")
     if reference_start >= 0:
         reference_text = text[reference_start:]

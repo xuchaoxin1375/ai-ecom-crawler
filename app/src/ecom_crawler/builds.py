@@ -3705,6 +3705,20 @@ Read first, in this order:
    `../out/evidence/build-notes.md` before planning discovery. It is a summary,
    not a substitute for the brief or the rule contract.
 
+## Source of truth and precedence
+
+- Engine capability facts: `../input/engine-capabilities.md`.
+- Task-specific scope, market, samples and overrides: the brief named in the prompt.
+- Workspace, permissions and output rules: this file.
+- Generic scraping methods: the loaded skills.
+
+If a generic skill conflicts with this file or the brief, follow this file and
+the brief, and record the conflict in `build-notes.md`. If the brief and the
+capability card disagree about whether the engine supports a capability, do not
+guess: verify with a bounded sample and record the conflict. The card describes
+current support; the brief may narrow the task scope but must not silently
+expand engine capabilities.
+
 ## Self-check (required)
 
 - `check_rule.py` is the host's static checker. It runs the same manifest

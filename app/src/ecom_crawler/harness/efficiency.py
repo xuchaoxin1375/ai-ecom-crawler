@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .capabilities import load_engine_capabilities
 from .trace import sanitize_visible_text
 
 SCHEMA_VERSION = 1
@@ -227,6 +228,9 @@ def build_efficiency_report(
     if not isinstance(capability_meta, dict):
         capability_meta = {}
     injected = bool(capability_meta.get("injected"))
+    current_card, _ = load_engine_capabilities()
+    current_version = current_card.version if current_card is not None else None
+    build_version = capability_meta.get("version")
     skills_payload = _skills_payload(task)
     has_trace = bool(tools or trace.get("messages") or counts)
 
@@ -245,6 +249,20 @@ def build_efficiency_report(
                 "engine_card_missing",
                 "review",
                 "本次构建没有能力卡版本或注入记录，可能缺少引擎能力边界",
+            )
+        )
+    elif (
+        current_version
+        and build_version
+        and str(build_version) != current_version
+    ):
+        signals.append(
+            _signal(
+                "engine_card_stale",
+                "review",
+                f"本次能力卡版本 {build_version} 与当前 {current_version} 不一致",
+                build_version=str(build_version),
+                current_version=current_version,
             )
         )
     if not has_rule:
@@ -324,6 +342,7 @@ def build_efficiency_report(
         "available": True,
         "engine_capabilities": {
             "version": capability_meta.get("version"),
+            "current_version": current_version,
             "sha256": capability_meta.get("sha256"),
             "injected": injected,
         },

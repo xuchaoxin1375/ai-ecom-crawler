@@ -4,6 +4,8 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 from ecom_crawler.harness.efficiency import (
     build_efficiency_report,
@@ -98,6 +100,22 @@ class EfficiencyReportTests(unittest.TestCase):
         self.assertIn("auto_repair_used", codes)
         self.assertIn("validation_failed", codes)
         self.assertNotIn("engine_card_missing", codes)
+
+    def test_engine_card_version_mismatch_emits_stale_signal(self) -> None:
+        current = SimpleNamespace(version="2026.12.03-9")
+        with mock.patch(
+            "ecom_crawler.harness.efficiency.load_engine_capabilities",
+            return_value=(current, {"injected": True}),
+        ):
+            report = build_efficiency_report(
+                build_id="build-test",
+                workspace=self.workspace,
+                trace=self.trace(),
+            )
+
+        codes = {signal["code"] for signal in report["signals"]}
+        self.assertIn("engine_card_stale", codes)
+        self.assertEqual(report["engine_capabilities"]["current_version"], "2026.12.03-9")
 
     def test_missing_card_trace_and_rule_do_not_fabricate_success(self) -> None:
         (self.workspace / "input" / "build-task.json").write_text(

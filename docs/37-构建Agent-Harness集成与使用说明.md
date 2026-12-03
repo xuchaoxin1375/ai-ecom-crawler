@@ -43,6 +43,13 @@ updated: 2026-12-03
 - `out/plan/rule.yaml`、`out/evidence/build-notes.md`：Agent 的交付物。
 - `out/evidence/agent-efficiency.json`、`agent-efficiency.md`：宿主从 trace 生成的确定性效率报告；不调用模型，不自动改 brief、skill、规则或代码。
 - `out/result.json`、`out/session.ndjson`、`out/trace.json`／`trace.md`：结果、事件和复盘材料。
+
+### 提示词分层
+
+- 引擎能力以 `input/engine-capabilities.md` 为准；它是当前支持范围的摘要，不替代 `19`／`22` 正文。
+- 任务范围、市场、预算、样本和修复上下文以对应 brief 为准；brief 可以缩窄范围，不能静默扩大引擎能力。
+- 读写边界、权限、自检和输出规则以 `work/AGENTS.md` 为准。
+- 通用抓取方法以声明的 skills 为准；与本文件或 brief 冲突时，以本文件和 brief 为准，并把冲突写入 `build-notes.md`。
 - `logs/`、`control/`：宿主日志、暂停标志和依赖请求；Agent 不需要读写。
 
 `input/` 对 Agent 只读；`out/`、`work/` 可写。Agent 不能写 `logs/`、`control/` 或 skills 目录。

@@ -114,6 +114,24 @@ flowchart TD
 - 每次改进只改一个层，下一次构建用同一组指标对照。
 - 长期结论人工写入 `docs/30`、spec 或 skill；不自动写仓库。
 
+## 提示词分层与优先级
+
+构建 Agent 的上下文按职责分层，避免整仓注入，也避免多处重复后互相覆盖：
+
+| 层 | 来源 | 负责什么 | 不负责什么 |
+| --- | --- | --- | --- |
+| 引擎事实 | `input/engine-capabilities.md` | 当前支持哪些发现、推进、获取、提取和停止能力 | 不写站点范围、市场或样本 |
+| 任务 | `input/build-brief.md`／`repair-brief.md`／`rebuild-brief.md` | 站点、入口、市场、预算、样本、修复上下文和本次覆盖 | 不重新定义引擎能力 |
+| 工作区 | `work/AGENTS.md` | 读写边界、权限、自我检查、输出路径和冲突处理 | 不写站点专属选择器 |
+| 通用方法 | 声明的 skills（`product-crawl-workflow`、`resilient-browser-fetch`、`scrapling-official` 等） | 通用抓取、浏览器、框架方法 | 不承诺本项目支持某个能力 |
+
+冲突处理：
+
+- 通用 skill 与本文件或 brief 冲突时，以 `work/AGENTS.md` 和 brief 为准，并把冲突写入 `build-notes.md`。
+- brief 与能力卡对“引擎是否支持某能力”冲突时，不猜测；用有界样本验证并记录冲突。brief 可以缩窄任务范围，不能静默扩大引擎能力。
+- 能力卡是引擎事实的摘要；来源文档或运行时代码变化时更新卡并升版本。P1 再做自动过期检测。
+- `build-task.json` 的 skills 清单只表示可用上下文，不表示每个 skill 都会被加载或适用。
+
 ## P0：引擎能力卡
 
 ### 目标
