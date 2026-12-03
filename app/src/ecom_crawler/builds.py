@@ -63,6 +63,7 @@ from .harness.dependencies import (
     verify_with_python,
 )
 from .harness.efficiency import (
+    SCHEMA_VERSION,
     build_efficiency_report,
     load_efficiency_report,
     write_efficiency_report,
@@ -5770,7 +5771,12 @@ correct the rule; a currency or market mismatch fails host validation.
                 )
             except OSError:
                 fresh = False
-            if fresh:
+            cached_version = cached.get("schema_version")
+            if (
+                isinstance(cached_version, int)
+                and cached_version >= SCHEMA_VERSION
+                and fresh
+            ):
                 return cached
         if not trace_path.is_file():
             return {

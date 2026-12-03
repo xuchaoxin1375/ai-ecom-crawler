@@ -210,7 +210,7 @@ P0 先人工维护，再加机器检查：
 
 | 指标 | 口径 |
 | --- | --- |
-| `tools.total` / `failed` / `failure_rate` | 来自 trace 工具条目；失败是 status 非 `completed` 且非空 |
+| `tools.total` / `failed` / `nonzero_exit` / `failure_rate` | 来自 trace 工具条目；`failed` 合并 status 非 `completed` 与非零 `exit`；`nonzero_exit` 单独计数 |
 | `tools.by_tool` | 按工具名计数，最多列出前 10 个 |
 | `tools.slowest` | 按 `duration_ms` 排序，最多 5 条；只保留工具名、耗时和 trace 索引 |
 | `messages` / `phases` | 可见消息数、阶段事件数 |
@@ -230,8 +230,10 @@ P0 先人工维护，再加机器检查：
 | `engine_card_missing` | `build-task.json` 没有能力卡版本或注入标记 | review | 本次构建可能缺少能力边界 |
 | `engine_card_stale` | 能力卡版本与当前主版本不一致 | review | 旧构建或未更新注入 |
 | `no_rule_output` | 终态没有 `out/plan/rule.yaml` | high | 构建没有可验证规则 |
-| `failed_tools` | `failed_tools > 0` | review | 列出失败工具名；高失败率升级为 high |
+| `failed_tools` | 工具 status 非 `completed` 或 `exit` 非零 | review | 列出失败工具名；高失败率升级为 high |
 | `high_tool_failure_rate` | 失败率 ≥ 20% 且工具数 ≥ 5 | high | 可能是工具、权限或指令问题 |
+| `self_check_failed` | shell／execute 非零退出且输出含 `ERROR:`／`FAILED:` | high | 自检已报错，构建不应继续宣称完成 |
+| `late_rule_output` | 首次规则出现时已用至少 80% 时长预算 | review | 说明探索或写规则过慢，后续易被预算截断 |
 | `auto_repair_used` | 修复轮次 > 0 | review | 结合验证原因看是否可提前预检 |
 | `validation_failed` | validation 非通过 | review | 记录原因码，不推断根因 |
 | `budget_exhausted` | 预算停止或使用率 ≥ 90% | review | 区分模型慢、试错多或任务过大 |
@@ -243,7 +245,7 @@ P0 先人工维护，再加机器检查：
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "build_id": "build-...",
   "generated_at": "2026-12-03T12:00:00Z",
   "generated_by": "host",
@@ -256,6 +258,7 @@ P0 先人工维护，再加机器检查：
   "tools": {
     "total": 42,
     "failed": 3,
+    "nonzero_exit": 2,
     "failure_rate": 0.071,
     "by_tool": {"shell": 18, "read": 12, "edit": 5},
     "slowest": [{"tool": "shell", "duration_ms": 12000, "trace_index": 17}]

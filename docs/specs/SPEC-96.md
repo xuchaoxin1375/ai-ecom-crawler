@@ -59,7 +59,7 @@ updated: 2026-12-03
 | AC-01 | MUST | `docs/engine/engine-capabilities.md` 存在，含版本、更新时间、发现／推进／获取／提取校验／输出停止／已知缺口／参考章节和来源链接；大小不超过 8 KB；`scripts/check_engine_capabilities.py` 通过。 |
 | AC-02 | MUST | 新构建工作区包含 `input/engine-capabilities.md`；`input/build-task.json` 记录能力卡版本、`sha256`、源路径和注入时间；`build-notes.md` 要求并记录实际版本；旧构建不补写，缺失时构建可继续并记录 warning。 |
 | AC-03 | MUST | 构建终态生成 `out/evidence/agent-efficiency.json` 和 `.md`；JSON 至少含 schema 版本、build_id、时间、模型、能力卡、工具计数／失败率／按工具分布、修复轮次、validation、预算、信号、限制；Markdown 与 JSON 同源。 |
-| AC-04 | MUST | 报告指标与 `trace.json`／validation 一致；信号包括 `trace_missing`、`engine_card_missing`、`engine_card_stale`、`no_rule_output`、`failed_tools`、`auto_repair_used`、`validation_failed`、`budget_exhausted`、`scrapling_skill_unavailable` 中适用的项；每项带证据引用；不得含 reasoning、完整工具输出、HTML、Cookie 或凭据；报告大小有上限。 |
+| AC-04 | MUST | 报告指标与 `trace.json`／validation 一致；工具失败同时考虑 `status` 和非零 `exit`；信号包括 `trace_missing`、`engine_card_missing`、`engine_card_stale`、`no_rule_output`、`failed_tools`、`self_check_failed`、`late_rule_output`、`auto_repair_used`、`validation_failed`、`budget_exhausted`、`scrapling_skill_unavailable` 中适用的项；每项带证据引用；不得含 reasoning、完整工具输出、HTML、Cookie 或凭据；报告大小有上限。 |
 | AC-05 | MUST | `GET /api/builds/{build_id}/efficiency` 返回报告；不存在时按需计算；旧构建缺 trace／字段时返回部分报告或 `available=false` 和原因，不伪造零值。 |
 | AC-06 | SHOULD | 构建详情增加只读“效率观察”折叠卡，显示摘要、信号和指标；不新增顶级页签；旧构建空态明确。 |
 | AC-07 | MUST | 仓库 `AGENTS.md` 显式路由 `scrapling-official`；开发 Agent 可加载；构建 skills 清单和报告记录 `scrapling-official` 可用性；第三方 skill 正文不改写、不复制进仓库。 |
@@ -72,7 +72,7 @@ updated: 2026-12-03
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "build_id": "build-...",
   "available": true,
   "generated_at": "2026-12-03T12:00:00Z",
@@ -86,6 +86,7 @@ updated: 2026-12-03
   "tools": {
     "total": 42,
     "failed": 3,
+    "nonzero_exit": 2,
     "failure_rate": 0.071,
     "by_tool": {"shell": 18, "read": 12, "edit": 5},
     "slowest": [{"tool": "shell", "duration_ms": 12000, "trace_index": 17}]
@@ -181,14 +182,15 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 | AC-06 | PASS | 8765 构建详情 `build-ae66e15f6d8b` 走查“效率观察”折叠卡、指标和信号；1280／390 无横向滚动，控制台无项目错误。 |
 | AC-07 | PASS | `AGENTS.md` 已路由 `scrapling-official`；`docs/37` 列出构建 skills 和 `input/engine-capabilities.md`；构建报告记录 skills 可用性；第三方 skill 未改写。 |
 | AC-08 | PASS | 报告 `llm_calls=0`；未调用模型；未改规则、任务状态或 `task-result.json`。 |
-| AC-09 | PASS | 后端 `build` 140 项、`api` 226 项、`ruff` 通过；前端 76 个测试文件 462 项、lint／typecheck／format／build 通过；OpenAPI 快照已重生成；文档检查通过。 |
+| AC-09 | PASS | 后端 `build` 141 项、`api` 226 项、`ruff` 通过；前端 76 个测试文件 462 项、lint／typecheck／format／build 通过；OpenAPI 快照已重生成；文档检查通过。 |
 
 实际走查：
 
 - 现有构建 `build-ae66e15f6d8b` 的 API 报告显示 57 次工具调用、0 失败、0 修复、validation PASSED、首次规则 366 秒、时长预算 38.5%，并产生 `engine_card_missing` 待复核信号；这是旧构建没有能力卡注入的预期结果。
+- 真实重建 `build-03030c69771a`（`commandcode/deepseek-v4.1-flash#high`，600 秒上限）确认能力卡已注入且版本为 `2026.12.03-2`；83 次工具、11 次非零退出，报告产生 `failed_tools`、`self_check_failed`、`late_rule_output`、`budget_exhausted`，构建在 601 秒以预算失败结束，未激活候选。该结果证明报告能暴露“自检失败但工具 status 为 completed”和“规则出现太晚”，不证明能力卡提升了成功率。
 - 8765 构建详情折叠卡在 1280／390 可展开、刷新；显示“建议，未验证”边界，没有自动修改入口。
-- 新构建注入由测试覆盖；未启动真实模型构建。
-- 报告与截图证据在仓库外 `workbench/spec-96-efficiency-20261203/`（`build-ae66e15f6d8b-efficiency.json`、1280／390 截图）。
+- 补充修正：工具失败改为合并 status 与非零 `exit`；报告 schema 升到 2，增加 `nonzero_exit`、`self_check_failed`、`late_rule_output`。
+- 报告与截图证据在仓库外 `workbench/spec-96-efficiency-20261203/`（`build-ae66e15f6d8b-efficiency.json`、真实重建 API 响应、1280／390 截图）。
 
 补充修正（2026-12-03）：
 

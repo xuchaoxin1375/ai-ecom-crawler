@@ -69,7 +69,9 @@ function ReportBody({ report }: { report: BuildEfficiency }) {
           value={formatNumber(tools?.total ?? 0)}
           detail={
             tools
-              ? `失败 ${formatNumber(tools.failed)} · ${ratioLabel(tools.failure_rate)}`
+              ? `失败 ${formatNumber(tools.failed)} · 非零退出 ${formatNumber(
+                  tools.nonzero_exit ?? 0,
+                )} · ${ratioLabel(tools.failure_rate)}`
               : "未记录"
           }
         />

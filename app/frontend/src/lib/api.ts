@@ -1886,6 +1886,7 @@ export interface BuildEfficiency {
   tools?: {
     total: number;
     failed: number;
+    nonzero_exit?: number;
     failure_rate: number | null;
     by_tool: Record<string, number>;
     slowest: Array<{

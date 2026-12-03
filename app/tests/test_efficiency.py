@@ -86,7 +86,7 @@ class EfficiencyReportTests(unittest.TestCase):
             record=None,
         )
 
-        self.assertEqual(report["schema_version"], 1)
+        self.assertEqual(report["schema_version"], 2)
         self.assertEqual(report["llm_calls"], 0)
         self.assertEqual(report["tools"]["total"], 10)
         self.assertEqual(report["tools"]["failed"], 3)
@@ -100,6 +100,36 @@ class EfficiencyReportTests(unittest.TestCase):
         self.assertIn("auto_repair_used", codes)
         self.assertIn("validation_failed", codes)
         self.assertNotIn("engine_card_missing", codes)
+
+    def test_nonzero_exit_and_failed_self_check_are_reported(self) -> None:
+        trace = self.trace()
+        trace["counts"] = {
+            "tools": 1,
+            "failed_tools": 0,
+            "by_tool": {"shell": 1},
+            "messages": 1,
+        }
+        trace["tools"] = [
+            {
+                "name": "shell",
+                "status": "completed",
+                "exit": 1,
+                "duration_ms": 10,
+                "output": "ERROR: SAMPLE_BLOCK_GAP\nFAILED: fix the ERROR lines",
+            }
+        ]
+
+        report = build_efficiency_report(
+            build_id="build-test",
+            workspace=self.workspace,
+            trace=trace,
+        )
+
+        self.assertEqual(report["tools"]["failed"], 1)
+        self.assertEqual(report["tools"]["nonzero_exit"], 1)
+        codes = {signal["code"] for signal in report["signals"]}
+        self.assertIn("failed_tools", codes)
+        self.assertIn("self_check_failed", codes)
 
     def test_engine_card_version_mismatch_emits_stale_signal(self) -> None:
         current = SimpleNamespace(version="2026.12.03-9")

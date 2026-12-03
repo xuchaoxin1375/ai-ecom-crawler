@@ -15,7 +15,7 @@ from typing import Any
 from .capabilities import load_engine_capabilities
 from .trace import sanitize_visible_text
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 REPORT_MAX_BYTES = 64 * 1024
 FAILURE_RATE_REVIEW = 0.20
 BUDGET_REVIEW_RATIO = 0.90
@@ -84,7 +84,38 @@ def _tool_failure_indexes(tools: list[dict[str, Any]]) -> list[int]:
         index
         for index, tool in enumerate(tools)
         if str(tool.get("status") or "") not in {"completed", ""}
+        or (
+            isinstance(tool.get("exit"), int)
+            and not isinstance(tool.get("exit"), bool)
+            and tool.get("exit") != 0
+        )
     ]
+
+
+def _nonzero_exit_indexes(tools: list[dict[str, Any]]) -> list[int]:
+    return [
+        index
+        for index, tool in enumerate(tools)
+        if isinstance(tool.get("exit"), int)
+        and not isinstance(tool.get("exit"), bool)
+        and tool.get("exit") != 0
+    ]
+
+
+def _self_check_failure_indexes(tools: list[dict[str, Any]]) -> list[int]:
+    indexes: list[int] = []
+    for index, tool in enumerate(tools):
+        if str(tool.get("name") or "") not in {"shell", "execute"}:
+            continue
+        exit_code = tool.get("exit")
+        if not isinstance(exit_code, int) or isinstance(exit_code, bool):
+            continue
+        if exit_code == 0:
+            continue
+        output = str(tool.get("output") or "")
+        if "ERROR:" in output or "FAILED:" in output:
+            indexes.append(index)
+    return indexes
 
 
 def _slowest_tools(tools: list[dict[str, Any]], limit: int = 5) -> list[dict[str, Any]]:
@@ -179,9 +210,16 @@ def build_efficiency_report(
     tool_total = _as_int(counts.get("tools"))
     if tool_total is None:
         tool_total = len(tools)
-    failed_tools = _as_int(counts.get("failed_tools"))
-    if failed_tools is None:
-        failed_tools = len(_tool_failure_indexes(tools))
+    counted_failed = _as_int(counts.get("failed_tools"))
+    failure_indexes = _tool_failure_indexes(tools)
+    nonzero_exit_indexes = _nonzero_exit_indexes(tools)
+    self_check_failure_indexes = _self_check_failure_indexes(tools)
+    if tool_total and tool_total == len(tools):
+        failed_tools = len(failure_indexes)
+    elif counted_failed is not None:
+        failed_tools = counted_failed
+    else:
+        failed_tools = len(failure_indexes)
     failure_rate = (failed_tools / tool_total) if tool_total else None
 
     started_at = (
@@ -281,8 +319,31 @@ def build_efficiency_report(
             _signal(
                 "failed_tools",
                 severity,
-                f"{failed_tools} 次工具失败，共 {tool_total} 次工具调用",
-                trace_indexes=_tool_failure_indexes(tools),
+                f"{failed_tools} 次工具失败或非零退出，共 {tool_total} 次工具调用",
+                trace_indexes=failure_indexes,
+            )
+        )
+    if self_check_failure_indexes:
+        signals.append(
+            _signal(
+                "self_check_failed",
+                "high",
+                "自检命令非零退出，并输出了 ERROR/FAILED",
+                trace_indexes=self_check_failure_indexes,
+            )
+        )
+    if (
+        time_to_rule_ms is not None
+        and max_seconds
+        and time_to_rule_ms >= max_seconds * 800
+    ):
+        signals.append(
+            _signal(
+                "late_rule_output",
+                "review",
+                "规则首次出现时已使用至少 80% 的时长预算",
+                time_to_rule_ms=time_to_rule_ms,
+                max_seconds_ratio=round(time_to_rule_ms / (max_seconds * 1000), 3),
             )
         )
     if repairs:
@@ -351,6 +412,7 @@ def build_efficiency_report(
         "tools": {
             "total": tool_total,
             "failed": failed_tools,
+            "nonzero_exit": len(nonzero_exit_indexes),
             "failure_rate": round(failure_rate, 4) if failure_rate is not None else None,
             "by_tool": counts.get("by_tool") if isinstance(counts.get("by_tool"), dict) else {},
             "slowest": _slowest_tools(tools),
