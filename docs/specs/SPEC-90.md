@@ -2,7 +2,7 @@
 title: 前端路径式路由切换
 spec_id: SPEC-90
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../adr/0041-前端路由切换为路径式.md
 updated: 2026-12-03
@@ -93,7 +93,7 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 前端：432 项测试、lint、typecheck、format、build 通过；`AppShell` 测试覆盖跳过导航聚焦主内容且不改变路由；登录回跳代码改为 `/login?next=<pathname+search>`。
 - 8765／Electron 等价：8765 重启后 `/workbench`、`/tasks`、`/settings/runtime` 正常；旧 `/#/workbench` 重写为 `/workbench`；`/next`、`/next/`、`/next/favicon.svg`、`/legacy`、`/batch/` 404；`/api`、`/api/does-not-exist` JSON 404；`/assets/*`、`/favicon.svg` 200；控制台无项目错误；页面外壳检查 1280／390 通过；用本地 URL 模拟 Electron `loadURL`。临时 8891 令牌实例验证未登录打开 `/settings` 跳到 `/login?next=%2Fsettings`，登录成功后回到 `/settings`，验证后已停止并清理。
 - 未完整通过：`frontend_smoke.py` 的路径断言通过后，因既有导航标签和新建入口文案漂移失败；未覆盖到任务启动。真实 Electron 和子路径部署未测。
-- 项目方验收：待确认；验收前保持 `implemented`，不写 `verified`。
+- 项目方验收：2026-12-03 验收通过。实际 Electron、完整 `frontend_smoke.py` 和 CI 未完成的项目作为后续验证缺口保留，不回写成已测。
 
 ## 风险与回滚
 
