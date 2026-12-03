@@ -43,7 +43,7 @@
 
 ### 启动本地应用
 
-按 [`app/README.md`](app/README.md#启动项目) 的「启动项目」一节构建前端并运行 `serve`，默认入口 `http://127.0.0.1:8765/workbench`。首次使用的前置（Python 3.11+、`uv`、Node.js、Chromium）和完整命令见该节；端口固定使用 8765。
+按 [`app/README.md`](app/README.md#启动项目) 的「启动项目」一节构建前端并运行 `serve`，默认入口 `http://127.0.0.1:8765/workbench`。首次使用的前置（Python 3.11+、`uv`、Node.js、Chromium）和完整命令见该节；端口固定使用 8765。部署到新机器、升级、迁移和 Electron 打包边界见[部署与迁移指南](docs/94-部署与迁移指南.md)。
 
 ### 阅读与接手
 
