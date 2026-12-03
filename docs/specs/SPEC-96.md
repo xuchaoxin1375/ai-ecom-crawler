@@ -173,7 +173,7 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 
 | AC | 状态 | 证据 |
 | --- | --- | --- |
-| AC-01 | PASS | `docs/engine/engine-capabilities.md` 5356 字节；`python scripts/check_engine_capabilities.py` 通过；版本、章节、来源链接和 8 KB 限制检查覆盖。 |
+| AC-01 | PASS | `docs/engine/engine-capabilities.md` 5490 字节；`python scripts/check_engine_capabilities.py` 通过；版本、章节、来源链接和 8 KB 限制检查覆盖。 |
 | AC-02 | PASS | `test_build_injects_engine_capabilities` 验证 `input/engine-capabilities.md`、`build-task.json` 版本／sha256 和 `work/AGENTS.md` 读取要求；旧构建不补写；报告显示 `engine_card_missing`。 |
 | AC-03 | PASS | `test_efficiency` 4 项覆盖报告结构、信号、Markdown 和缺失 trace；`test_task_onboarding_creates_mapped_run_and_rule` 验证构建终态生成报告文件。 |
 | AC-04 | PASS | 报告只保留计数、工具名、索引和有界原因；`test_markdown_does_not_include_tool_inputs_or_outputs` 确认不复制输入／输出；信号与 trace 计数一致。 |
