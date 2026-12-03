@@ -1980,9 +1980,9 @@ async function errorMessage(response: Response): Promise<string> {
 
 function redirectToLogin(): void {
   if (typeof window === "undefined") return;
-  const current = window.location.hash || "#/workbench";
-  if (current.startsWith("#/login")) return;
-  window.location.hash = `#/login?next=${encodeURIComponent(current)}`;
+  const current = `${window.location.pathname}${window.location.search}`;
+  if (current.startsWith("/login")) return;
+  window.location.assign(`/login?next=${encodeURIComponent(current)}`);
 }
 
 async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {

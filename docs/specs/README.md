@@ -34,7 +34,7 @@ updated: 2026-12-03
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| [SPEC-90](SPEC-90.md) | 前端路径式路由切换 | in-progress | OpenCode | [ADR 0041](../adr/0041-前端路由切换为路径式.md) | 按 spec 任务表 | 路径式路由、跳过导航缺陷、后端 fallback、测试与 8765 走查 | 待补 |
+| [SPEC-90](SPEC-90.md) | 前端路径式路由切换 | implemented | OpenCode | [ADR 0041](../adr/0041-前端路由切换为路径式.md) | 按 spec 任务表 | 待用户验收；路径式、跳过导航、SPA fallback、`/next` 清理、8765 和 Electron 等价走查已完成 | 见 spec 证据段 |
 | [SPEC-89](SPEC-89.md) | 页眉运行时间与资源历史 | implemented | OpenCode | [89](../89-页眉运行时间与资源历史设计.md) | 按 spec 任务表 | 待用户验收；页眉、5 分钟历史、SVG 曲线、测试和 8765 走查已完成 | 会话截图与 `/api/system/metrics` |
 | [SPEC-83](SPEC-83.md) | Agent 对话时间线与输入提示词 | implemented | OpenCode | [83](../83-Agent对话时间线与输入提示词设计.md) | 按 spec 任务表 | 待用户验收；提示词、ANSI 清理、全部展开、Streamdown、继续先 202、当前轮计时和经典/新版切换已实现 | `workbench/agent-conversation-20261202/` |
 | [SPEC-HARNESS-01](SPEC-HARNESS-01.md) | Harness 中立层 P0：descriptor、capabilities 与会话链接 | implemented | OpenCode | [ADR 0037](../adr/0037-构建Harness中立层与CLI接入.md) | 按 spec 任务表 | 待用户验收；OpenCode 仍为默认，pi／CLI 未接入 | `workbench/harness-p0-20261202/` |

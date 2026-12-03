@@ -335,12 +335,12 @@ export function AppShell() {
           )}
           style={{ width: slotWidth }}
         >
-          <a
+          <Link
             className={cn(
               "flex h-9 w-full items-center overflow-hidden rounded-control text-ink transition-colors hover:bg-surface-muted",
               pinned ? "px-[18px]" : "justify-center",
             )}
-            href="#/workbench"
+            to="/workbench"
             aria-label="电商采集首页"
           >
             <span
@@ -364,7 +364,7 @@ export function AppShell() {
             >
               电商采集
             </span>
-          </a>
+          </Link>
         </div>
 
         <div className="flex min-w-0 items-center gap-1 lg:hidden">
@@ -379,9 +379,9 @@ export function AppShell() {
           >
             <Menu size={20} aria-hidden="true" />
           </button>
-          <a
+          <Link
             className="flex min-w-0 items-center gap-2 rounded-control text-ink"
-            href="#/workbench"
+            to="/workbench"
             aria-label="电商采集首页"
           >
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] bg-accent text-white">
@@ -390,7 +390,7 @@ export function AppShell() {
             <span className="hidden truncate text-[15px] font-semibold tracking-[0.01em] sm:inline">
               电商采集
             </span>
-          </a>
+          </Link>
         </div>
 
         <div className="ml-1 flex min-w-0 shrink items-center lg:ml-2">
@@ -404,9 +404,9 @@ export function AppShell() {
           >
             {isWorkbenchTaskDetail ? (
               <>
-                <a className="hover:text-ink" href="#/workbench">
+                <Link className="hover:text-ink" to="/workbench">
                   任务工作台
-                </a>
+                </Link>
                 <span className="text-line-strong" aria-hidden="true">
                   /
                 </span>
@@ -414,9 +414,9 @@ export function AppShell() {
               </>
             ) : isTaskDetail ? (
               <>
-                <a className="hover:text-ink" href="#/tasks">
+                <Link className="hover:text-ink" to="/tasks">
                   Agent 运行记录
-                </a>
+                </Link>
                 <span className="text-line-strong" aria-hidden="true">
                   /
                 </span>
@@ -424,9 +424,9 @@ export function AppShell() {
               </>
             ) : isBuildDetail ? (
               <>
-                <a className="hover:text-ink" href="#/builds">
+                <Link className="hover:text-ink" to="/builds">
                   构建记录
-                </a>
+                </Link>
                 <span className="text-line-strong" aria-hidden="true">
                   /
                 </span>
@@ -525,9 +525,9 @@ export function AppShell() {
             onKeyDown={handleMobileKeyDown}
           >
             <div className="flex h-14 items-center justify-between gap-3 border-b border-line px-4">
-              <a
+              <Link
                 className="flex min-w-0 items-center gap-2.5 rounded-control text-ink"
-                href="#/workbench"
+                to="/workbench"
                 aria-label="电商采集首页"
                 onClick={closeMobile}
               >
@@ -537,7 +537,7 @@ export function AppShell() {
                 <span className="truncate text-[15px] font-semibold tracking-[0.01em]">
                   电商采集
                 </span>
-              </a>
+              </Link>
               <button
                 ref={mobileCloseRef}
                 type="button"

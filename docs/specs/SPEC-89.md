@@ -76,8 +76,8 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 
 8765：
 
-- 打开 `http://127.0.0.1:8765/#/workbench`，检查页眉左侧运行时间、右侧三项指标和窄屏布局。
-- 打开 `http://127.0.0.1:8765/#/settings/runtime`，检查仪表、最近 5 分钟曲线、悬停读数、空态和刷新节奏；旧 `?focus=resources` 链接应重定向到 runtime。
+- 打开 `http://127.0.0.1:8765/workbench`，检查页眉左侧运行时间、右侧三项指标和窄屏布局。
+- 打开 `http://127.0.0.1:8765/settings/runtime`，检查仪表、最近 5 分钟曲线、悬停读数、空态和刷新节奏；旧 `?focus=resources` 链接应重定向到 runtime。
 - 不新增真实采集请求或模型调用。
 
 ## 证据

@@ -120,7 +120,7 @@ New-Item -ItemType Directory -Force -Path $data, "$data\out", "$data\rules" | Ou
 python -m uv run --project app ecom-crawler serve --db "$data\tasks.db" --out-root "$data\out" --rules-dir "$data\rules" --port 8765
 ```
 
-打开 `http://127.0.0.1:8765/#/workbench`；任务入口是 `http://127.0.0.1:8765/#/tasks`，构建记录入口是 `http://127.0.0.1:8765/#/builds`。停止用 `Ctrl+C`；重启前先停旧实例并继续使用 8765。服务启动后才构建 `frontend/dist` 时，要重启服务才可用。
+打开 `http://127.0.0.1:8765/workbench`；任务入口是 `http://127.0.0.1:8765/tasks`，构建记录入口是 `http://127.0.0.1:8765/builds`。停止用 `Ctrl+C`；重启前先停旧实例并继续使用 8765。服务启动后才构建 `frontend/dist` 时，要重启服务才可用。
 
 前端外壳几何门禁（需 8765 已运行）：
 
@@ -171,7 +171,7 @@ python scripts/live_probe.py jsonld https://example.com/p/1 --proxy http://127.0
 
 1. 记录当前应用版本及 `--db`、`--rules-dir`、`--out-root`。先让在途任务结清，停止 `serve` 和同账本的独立 worker。
 2. 将账本、规则目录和输出目录备到同一份私有备份。用 SQLite Backup API 生成独立账本，目录保留原结构和历史版本。运行记录、CSV 和结果清单共同决定交付内容。
-3. 先在空目录还原一套，使用原启动命令替换三个路径并追加 `--read-only`。打开[工作台](http://127.0.0.1:8765/#/workbench)，从任务详情下载任务导出包并核对任务编号和 CSV 内容。
+3. 先在空目录还原一套，使用原启动命令替换三个路径并追加 `--read-only`。打开[工作台](http://127.0.0.1:8765/workbench)，从任务详情下载任务导出包并核对任务编号和 CSV 内容。
 4. 要恢复运行中的任务，先恢复到记录中的原路径，再用原启动参数启动。任务规则路径、构建工作区及自定义归档路径可为绝对路径。OpenCode 未结束会话还依赖原 harness 会话存储。另一路径的只读下载演练只验证历史交付。
 
 备份位置含运行数据和配置，只保存在有权限的仓库外目录。恢复实现及边界见[批次中断与交付恢复](../docs/45-批次采集与交付改进计划.md#批次中断与交付恢复)；其中批次对象为历史设计，当前以任务运行和任务导出为准。
@@ -199,7 +199,7 @@ $data = "C:\path\to\evidence\workbench"
 python -m uv run --project app ecom-crawler serve --db "$data\tasks.db" --out-root "$data\out" --rules-dir "$data\rules" --host 0.0.0.0 --port 8765
 ```
 
-在另一台电脑打开启动输出里的 `http://<本机局域网 IP>:8765/#/workbench`。浏览器会打开登录页：用户名固定为只读的 `ecom`，输入访问密钥即可；浏览器密码管理器可以保存和填充这一组凭据。登录成功后使用 30 天会话 Cookie。命令行脚本仍可用 HTTP Basic：`curl -u "任意用户名:<访问密钥>"`。
+在另一台电脑打开启动输出里的 `http://<本机局域网 IP>:8765/workbench`。浏览器会打开登录页：用户名固定为只读的 `ecom`，输入访问密钥即可；浏览器密码管理器可以保存和填充这一组凭据。登录成功后使用 30 天会话 Cookie。命令行脚本仍可用 HTTP Basic：`curl -u "任意用户名:<访问密钥>"`。
 
 - 访问密钥 1–256 个字符，首尾空白会被去掉；可在启动参数／环境变量提供，也可在 `/settings` 自定义或随机生成。非回环 `--host` 没有可用密钥时拒绝启动；设置密钥后，回环访问同样需要登录。
 - Host 只接受回环、本机检测到的地址／主机名，以及 `--allow-host <名称>` 追加的名称；用 mDNS 名称（如 `my-pc.local`）访问时把它加进 `--allow-host`，可重复传入。
@@ -211,7 +211,7 @@ python -m uv run --project app ecom-crawler serve --db "$data\tasks.db" --out-ro
 
 ### 系统设置
 
-入口是 `http://127.0.0.1:8765/#/settings`（侧栏“规则与设置 → 系统设置”）。页面集中展示服务状态、访问范围、认证、worker 槽位、任务／构建队列、数据库大小、磁盘剩余、路径和版本。
+入口是 `http://127.0.0.1:8765/settings`（侧栏“规则与设置 → 系统设置”）。页面集中展示服务状态、访问范围、认证、worker 槽位、任务／构建队列、数据库大小、磁盘剩余、路径和版本。
 
 「资源与运行」分别设置同时采集任务数和同时分析规则的任务数。两个字段均接受正整数，默认各 1，应用重启后生效。恢复默认清除相应页面配置。显式 `serve --max-tasks` 或 `--max-builds` 优先于相应保存值。独立采集 worker 按自己的启动参数配置。规则分析覆盖首次接入、规则修复和主机验证，适用边界见[规则分析并发](../docs/37-构建Agent-Harness集成与使用说明.md#规则分析并发提案)。
 
@@ -409,7 +409,7 @@ runtime:
 - `GET /api/tasks/{id}/events` 是 SSE：连接先发 `snapshot`，再转发 `events.ndjson` 增量，终态发 `end`；断线重连以快照为准。
 - 导出 zip 只允许 `products.csv`、`task-result.json`、`records.jsonl` 和 `diagnostics/` 下的排除／失败文件；`partial=true` 才允许导出未结束任务。
 - 页面支持列表（状态、结果／覆盖、质量异常数）、创建（市场／语言由规则包确定并显示）、详情、控制按钮、计数（7 张主卡 + 完整计数行）、质量异常、商品预览（价格、币种、正文状态、缺失字段、可展开字段来源）、items 和导出；页首显示服务／worker 状态，`QUEUED` 详情显示排队原因；控制请求显示“已受理”，最终状态以账本为准；取消需二次确认。真实案例走查见 `experiments/d08/ui-preview/`（`web-946474de5cf1`，familidoo 6／6、0 失败、0 条质量异常；暂停／恢复／取消、归档／还原、导出和错误提示通过）。
-- `frontend/` 构建后由 FastAPI 在根路径提供 React 前端，静态资源挂在 `/assets/`。入口是 `http://127.0.0.1:<port>/#/workbench`，任务入口是 `/#/tasks`，构建记录是 `/#/builds`，回收站是 `/#/settings/trash`。前端未构建时，`/` 返回 503 `UI_NOT_BUILT`，提示先构建 `frontend/dist`。
+- `frontend/` 构建后由 FastAPI 在根路径提供 React 前端，静态资源挂在 `/assets/`。入口是 `http://127.0.0.1:<port>/workbench`，任务入口是 `/tasks`，构建记录是 `/builds`，回收站是 `/settings/trash`。前端未构建时，`/` 返回 503 `UI_NOT_BUILT`，提示先构建 `frontend/dist`。
 - 原网页预览：工作台实时数据、任务详情 CSV、商品／属性弹窗、运行日志、请求日志、失败样例、缺口样本、结果验收和建议入口的来源链接支持应用内浮动窗口。鼠标悬停约 220ms 弹出“内部窗口预览／新标签页打开”菜单，普通点击按系统设置 `source_link_mode` 执行（默认窗口），`Ctrl`／`Cmd` 点击保持新标签页；实时数据和 CSV 的缩略图／「图片」入口共用同款菜单，提供“弹窗内预览／新标签页打开原图”，实时数据商品列显示图片 URL 和复制按钮。系统设置和页内“预览设置”的「列表与预览」卡片可改「来源页与图片默认行为」。窗口优先显示任务抓取时存档，实时抓取按任务 → 服务 → 系统预览代理 → 直连尝试；站点用 `X-Frame-Options` 或 CSP `frame-ancestors` 禁止内嵌时自动切换清洗后的源码渲染，内嵌页面由浏览器直连。设计见 [`docs/67`](../docs/67-原网页预览与加载策略设计.md)。
 - 托管 worker 在服务生命周期内执行 `QUEUED` 任务；服务退出时先停止领取新任务，再等待已启动任务结束。
 - `--no-worker` 时创建／启动的任务保持 `QUEUED`，需要另跑 `ecom-crawler worker`；设计门已于 2026-11-22 通过，A16 1280 已于 2026-11-23 验收；四引擎跨浏览器已自验，真实 Safari／读屏未测。

@@ -36,7 +36,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
     FileResponse,
     JSONResponse,
-    RedirectResponse,
     Response,
     StreamingResponse,
 )
@@ -4198,9 +4197,18 @@ def _client_key(request: Request) -> str:
 def _is_public_static(path: str, method: str) -> bool:
     if method not in {"GET", "HEAD"}:
         return False
-    # 旧入口只做兼容重定向，未认证时也应能加载。
-    return path in {"/", "/favicon.ico", "/favicon.svg", "/next"} or path.startswith(
-        ("/assets/", "/next/")
+    # SPA 壳和静态资源不要求会话；数据接口一律放在 /api/ 下。
+    return path != "/api" and not path.startswith("/api/")
+
+
+def _frontend_index_response() -> Response:
+    index = FRONTEND_DIST_DIR / "index.html"
+    if index.is_file():
+        return FileResponse(index)
+    raise _error(
+        "UI_NOT_BUILT",
+        "frontend build not found; build app/frontend/dist",
+        503,
     )
 
 
@@ -5382,13 +5390,7 @@ def create_app(
 
     @app.get("/", include_in_schema=False)
     def index() -> Response:
-        if (FRONTEND_DIST_DIR / "index.html").is_file():
-            return FileResponse(FRONTEND_DIST_DIR / "index.html")
-        raise _error(
-            "UI_NOT_BUILT",
-            "frontend build not found; build app/frontend/dist",
-            503,
-        )
+        return _frontend_index_response()
 
     @app.get("/favicon.svg", include_in_schema=False)
     def frontend_favicon() -> Response:
@@ -5396,13 +5398,6 @@ def create_app(
         if favicon.is_file():
             return FileResponse(favicon)
         raise _error("NOT_FOUND", "frontend favicon not found", 404)
-
-    @app.get("/next", include_in_schema=False)
-    @app.get("/next/{path:path}", include_in_schema=False)
-    def next_alias(path: str = "") -> Response:
-        if path.startswith("assets/") or path in {"favicon.svg", "favicon.ico"}:
-            return RedirectResponse(url=f"/{path}", status_code=308)
-        return RedirectResponse(url="/", status_code=308)
 
     def _access_payload() -> dict[str, Any]:
         with access_lock:
@@ -12435,6 +12430,22 @@ def create_app(
                 StaticFiles(directory=assets_dir),
                 name="assets",
             )
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa_fallback(path: str) -> Response:
+        # API 与静态资源必须先匹配；这里只接管前端页面路径。
+        if path == "api" or path.startswith("api/"):
+            raise _error("NOT_FOUND", "not found", 404)
+        if path in {"legacy", "batch", "static", "next"} or path.startswith(
+            ("legacy/", "batch/", "static/", "next/")
+        ):
+            raise _error("NOT_FOUND", "not found", 404)
+        if path == "favicon.ico":
+            raise _error("NOT_FOUND", "frontend favicon not found", 404)
+        if path.startswith("assets/"):
+            raise _error("NOT_FOUND", "asset not found", 404)
+        return _frontend_index_response()
+
     # Compress static assets, JSON and text exports. Starlette excludes
     # text/event-stream and already-compressed media by default, so SSE build
     # and task streams keep their flush behavior.

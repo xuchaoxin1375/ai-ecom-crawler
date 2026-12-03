@@ -171,7 +171,7 @@ export function AccessSettingsPage() {
     setError("");
     void logoutSession()
       .then(() => {
-        window.location.hash = "#/login";
+        window.location.assign("/login");
       })
       .catch((exc) => setError(errorText(exc)))
       .finally(() => setLoggingOut(false));

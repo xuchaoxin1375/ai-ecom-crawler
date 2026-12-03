@@ -165,14 +165,6 @@ class WebApiTests(unittest.TestCase):
             index = self.client.get("/")
             self.assertEqual(index.status_code, 200)
             self.assertIn("采集", index.text)
-            next_ui = self.client.get("/next/", follow_redirects=False)
-            self.assertEqual(next_ui.status_code, 308)
-            self.assertEqual(next_ui.headers["location"], "/")
-            next_favicon = self.client.get(
-                "/next/favicon.svg", follow_redirects=False
-            )
-            self.assertEqual(next_favicon.status_code, 308)
-            self.assertEqual(next_favicon.headers["location"], "/favicon.svg")
             favicon = self.client.get("/favicon.svg")
             self.assertEqual(favicon.status_code, 200)
             assets = sorted((FRONTEND_DIST_DIR / "assets").glob("*.js"))
@@ -183,6 +175,92 @@ class WebApiTests(unittest.TestCase):
             index = self.client.get("/", follow_redirects=False)
             self.assertEqual(index.status_code, 503)
             self.assertEqual(index.json()["error"]["code"], "UI_NOT_BUILT")
+
+    def test_spa_paths_serve_shell_and_api_stays_json(self) -> None:
+        dist = self.root / "frontend-spa"
+        (dist / "assets").mkdir(parents=True)
+        (dist / "index.html").write_text("<html>spa shell</html>", encoding="utf-8")
+        (dist / "assets" / "app.js").write_text(
+            "console.log('app')", encoding="utf-8"
+        )
+        with mock.patch("ecom_crawler.web.app.FRONTEND_DIST_DIR", dist), TestClient(
+            create_app(self.db_path, self.out_root, self.rules_dir),
+            headers=CLIENT_HEADERS,
+        ) as client:
+            for path in (
+                "/workbench",
+                "/tasks/task-1",
+                "/builds/build-1",
+                "/models",
+                "/settings",
+                "/settings/runtime",
+                "/login",
+            ):
+                response = client.get(path)
+                self.assertEqual(response.status_code, 200, path)
+                self.assertIn("spa shell", response.text)
+
+            asset = client.get("/assets/app.js")
+            self.assertEqual(asset.status_code, 200, asset.text)
+            self.assertEqual(asset.text, "console.log('app')")
+            missing_asset = client.get("/assets/missing.js")
+            self.assertEqual(missing_asset.status_code, 404)
+            self.assertNotIn("spa shell", missing_asset.text)
+
+            favicon = client.get("/favicon.ico")
+            self.assertEqual(favicon.status_code, 404)
+            self.assertNotIn("spa shell", favicon.text)
+
+            for path in ("/next", "/next/", "/next/favicon.svg", "/next/assets/app.js"):
+                response = client.get(path)
+                self.assertEqual(response.status_code, 404, path)
+                self.assertNotIn("spa shell", response.text)
+
+            for path in ("/api", "/api/does-not-exist"):
+                response = client.get(path)
+                self.assertEqual(response.status_code, 404, path)
+                self.assertTrue(
+                    response.headers["content-type"].startswith("application/json"),
+                    path,
+                )
+                self.assertNotIn("spa shell", response.text)
+
+    def test_spa_deep_links_are_public_but_api_requires_session(self) -> None:
+        token = "0123456789abcdef"
+        dist = self.root / "frontend-spa-auth"
+        (dist / "assets").mkdir(parents=True)
+        (dist / "index.html").write_text("<html>spa shell</html>", encoding="utf-8")
+        (dist / "assets" / "app.js").write_text(
+            "console.log('app')", encoding="utf-8"
+        )
+        with mock.patch("ecom_crawler.web.app.FRONTEND_DIST_DIR", dist), TestClient(
+            create_app(
+                self.db_path,
+                self.out_root,
+                self.rules_dir,
+                access_token=token,
+            ),
+            headers={"Host": "127.0.0.1:8765"},
+        ) as client:
+            for path in ("/workbench", "/tasks/task-1", "/settings"):
+                response = client.get(path)
+                self.assertEqual(response.status_code, 200, path)
+                self.assertIn("spa shell", response.text)
+            self.assertEqual(client.get("/assets/app.js").status_code, 200)
+            self.assertEqual(client.get("/api").status_code, 401)
+            self.assertEqual(client.get("/api/tasks").status_code, 401)
+            self.assertEqual(client.get("/api/does-not-exist").status_code, 401)
+
+    def test_spa_deep_link_reports_ui_not_built_without_build(self) -> None:
+        empty = self.root / "no-frontend"
+        empty.mkdir()
+        with mock.patch("ecom_crawler.web.app.FRONTEND_DIST_DIR", empty), TestClient(
+            create_app(self.db_path, self.out_root, self.rules_dir),
+            headers=CLIENT_HEADERS,
+        ) as client:
+            response = client.get("/workbench")
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json()["error"]["code"], "UI_NOT_BUILT")
 
     def test_gzip_compresses_static_assets_and_json(self) -> None:
         dist = self.root / "frontend-gzip"
@@ -1337,7 +1415,7 @@ class WebApiTests(unittest.TestCase):
             allowed_hosts={"192.168.1.20"},
             serve_host="0.0.0.0",
             serve_port=8765,
-            access_urls=["http://192.168.1.20:8765/next/"],
+            access_urls=["http://192.168.1.20:8765/workbench"],
         )
         client = TestClient(app, headers=headers)
         body = client.get("/api/system").json()
@@ -1352,7 +1430,7 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(body["server"]["session_ttl_seconds"], 30 * 24 * 60 * 60)
         self.assertEqual(
             body["server"]["urls"],
-            ["http://192.168.1.20:8765/next/"],
+            ["http://192.168.1.20:8765/workbench"],
         )
         self.assertEqual(body["runtime"]["worker"], "external")
         self.assertGreaterEqual(body["work"]["tasks_total"], 1)

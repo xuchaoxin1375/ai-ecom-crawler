@@ -13,7 +13,7 @@
 - **不适合**：需要多用户或公网访问、采集登录或付费内容、绕过访问控制，或跨机分布式并发的场景。
 - **当前阶段**：单机、单用户受控试点（[当前状态](docs/15-交接.md)）；Windows 已实测，Linux／WSL2 为目标环境；新站首次构建仍可能需要技术复核。
 - **许可与成本**：闭源，保留所有权利；模型、代理和服务器成本另计。
-- **下一步**：按 [app/README](app/README.md#启动项目) 启动本地应用（`http://127.0.0.1:8765/#/workbench`）；需要先了解业务口径时，从 [docs/README](docs/README.md) 开始。
+- **下一步**：按 [app/README](app/README.md#启动项目) 启动本地应用（`http://127.0.0.1:8765/workbench`）；需要先了解业务口径时，从 [docs/README](docs/README.md) 开始。
 
 本仓库是 monorepo：`docs/` 维护业务口径与验收，`app/` 是生产应用，`experiments/` 保留框架对比、试点与原型证据。
 
@@ -43,7 +43,7 @@
 
 ### 启动本地应用
 
-按 [`app/README.md`](app/README.md#启动项目) 的「启动项目」一节构建前端并运行 `serve`，默认入口 `http://127.0.0.1:8765/#/workbench`。首次使用的前置（Python 3.11+、`uv`、Node.js、Chromium）和完整命令见该节；端口固定使用 8765。
+按 [`app/README.md`](app/README.md#启动项目) 的「启动项目」一节构建前端并运行 `serve`，默认入口 `http://127.0.0.1:8765/workbench`。首次使用的前置（Python 3.11+、`uv`、Node.js、Chromium）和完整命令见该节；端口固定使用 8765。
 
 ### 阅读与接手
 

@@ -150,7 +150,7 @@ def exercise(page: Page, origin: str, fixture: str, root: Path) -> None:
 
     response = page.goto(f"{origin}/", wait_until="domcontentloaded")
     check(response is not None and response.ok, "FastAPI root did not serve the frontend")
-    expect(page).to_have_url(re.compile(r"/#/workbench(?:\?|$)"))
+    expect(page).to_have_url(re.compile(r"/workbench(?:\?|$)"))
     nav = page.get_by_role("navigation", name="主导航")
     for label in ("任务工作台", "全部任务", "构建记录", "模型配置", "系统设置"):
         expect(nav.get_by_role("link", name=label, exact=True)).to_be_visible()
@@ -218,7 +218,7 @@ def browser_check(origin: str, fixture: str, root: Path) -> None:
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True, timeout=15_000)
-        print(f"Chromium {browser.version}; {origin}/#/workbench (temporary)", flush=True)
+        print(f"Chromium {browser.version}; {origin}/workbench (temporary)", flush=True)
         try:
             context = browser.new_context(
                 viewport={"width": 1280, "height": 900}, service_workers="block"

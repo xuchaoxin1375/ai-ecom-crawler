@@ -50,7 +50,7 @@ class Geometry:
 def route_url(base_url: str, route: str) -> str:
     base = base_url.rstrip("/")
     path = route if route.startswith("/") else f"/{route}"
-    return f"{base}/#{path}"
+    return f"{base}{path}"
 
 
 def measure(page, base_url: str, route: str, width: int) -> Geometry:

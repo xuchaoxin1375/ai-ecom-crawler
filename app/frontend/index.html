@@ -4,8 +4,20 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light" />
-    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>工作台 · 电商采集</title>
+    <script>
+      // 兼容旧 hash 链接：#/tasks -> /tasks；#main 等页面内锚点保持不变。
+      (() => {
+        const hash = window.location.hash;
+        if (!hash.startsWith("#/") || hash.startsWith("#//")) return;
+        try {
+          window.history.replaceState(null, "", hash.slice(1));
+        } catch {
+          // 旧链接无法重写时保留当前页面，不阻塞应用启动。
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

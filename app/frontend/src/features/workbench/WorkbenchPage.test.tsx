@@ -272,7 +272,7 @@ function systemInfo(readOnly = false): SystemInfo {
       dev_no_auth_forced: false,
       session_ttl_seconds: 30 * 24 * 60 * 60,
       allowed_hosts: [],
-      urls: ["http://127.0.0.1:8877/next/"],
+      urls: ["http://127.0.0.1:8877/workbench"],
     },
     runtime: {
       worker: "external",
