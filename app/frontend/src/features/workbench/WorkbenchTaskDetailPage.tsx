@@ -979,6 +979,9 @@ export function WorkbenchTaskDetailPage() {
           open={editOpen}
           mode="edit"
           definition={definition}
+          activeRuns={[detail.current_run, detail.latest_sample_run].filter(
+            (run): run is WorkbenchTaskRun => Boolean(run),
+          )}
           nodes={treeQuery.data?.nodes ?? []}
           nodeName={detail.node.name}
           initialParentId={detail.node.parent_id}

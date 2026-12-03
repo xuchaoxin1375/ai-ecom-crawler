@@ -2718,7 +2718,14 @@ def _summary(
             "latest_status": None,
         }
     counts = _counts(store, task, result)
-    continuation = _workbench_run_can_continue(store, task, result)
+    continuation = _workbench_run_can_continue(
+        store,
+        task,
+        result,
+        definition_mode=(
+            definition.collection_mode if definition is not None else None
+        ),
+    )
     result_validity, result_validity_reason = _result_validity(
         task, task_rule or site_rule
     )
@@ -2739,6 +2746,7 @@ def _summary(
         "language_check": result.get("language_check") or None,
         "can_continue": continuation["can_continue"],
         "continue_hint": continuation["continue_hint"],
+        "cross_mode": continuation["cross_mode"],
         **_task_recovery_payload(task, result),
         "limits": dict(task.limits),
         "counts": counts,
@@ -3023,7 +3031,11 @@ def _task_recovery_payload(task: Task, result: dict[str, Any]) -> dict[str, Any]
 
 
 def _workbench_run_can_continue(
-    store: TaskStore, task: Task, result: dict[str, Any]
+    store: TaskStore,
+    task: Task,
+    result: dict[str, Any],
+    *,
+    definition_mode: str | None = None,
 ) -> dict[str, Any]:
     blocking_components = [
         component
@@ -3045,6 +3057,30 @@ def _workbench_run_can_continue(
         marker in stop_detail for marker in _RUN_DISCOVERY_DETAIL_MARKERS
     )
     cloned_snapshot = bool(task.input.get("cloned_from"))
+    run_mode = str(task.input.get("collection_mode") or "")
+    cross_mode = bool(definition_mode and run_mode and definition_mode != run_mode)
+    if cross_mode:
+        if definition_mode == "formal":
+            hint = (
+                "任务已切换为正式采集；当前运行仍是试采，不能跨模式续采；"
+                "请新建正式运行。"
+            )
+        elif definition_mode == "sample":
+            hint = (
+                "任务已切换为试采；当前运行仍是正式采集，不能跨模式续采；"
+                "请新建试采运行。"
+            )
+        else:
+            hint = "运行模式与任务当前模式不一致，不能跨模式续采；请新建运行。"
+        return {
+            "can_continue": False,
+            "continue_hint": hint,
+            "cross_mode": True,
+            "reset_discovery": discovery_truncated,
+            "pending_products": 0,
+            "pending_navigation": 0,
+            "discovery_truncated": discovery_truncated,
+        }
     if not eligible:
         # Most recent runs are not eligible. Avoid two per-task item-count
         # queries just to prove that a completed or active run cannot continue.
@@ -3061,6 +3097,7 @@ def _workbench_run_can_continue(
         return {
             "can_continue": False,
             "continue_hint": hint,
+            "cross_mode": False,
             "reset_discovery": discovery_truncated,
             "pending_products": 0,
             "pending_navigation": 0,
@@ -3091,6 +3128,7 @@ def _workbench_run_can_continue(
     return {
         "can_continue": can_continue,
         "continue_hint": " ".join(hints) or None,
+        "cross_mode": False,
         "reset_discovery": discovery_truncated,
         "pending_products": pending_products,
         "pending_navigation": pending_navigation,
@@ -3203,7 +3241,14 @@ def _workbench_run_config_payload(
         default_rps=default_per_domain_rps,
         rule_fetch=dict(rule.fetch) if rule is not None else None,
     )
-    can_continue = _workbench_run_can_continue(store, task, result)
+    can_continue = _workbench_run_can_continue(
+        store,
+        task,
+        result,
+        definition_mode=(
+            definition.collection_mode if definition is not None else None
+        ),
+    )
     return {
         "task_id": task.task_id,
         "task_type": task.task_type,
@@ -3241,11 +3286,22 @@ def _workbench_run_config_payload(
     }
 
 
-def _workbench_task_brief(store: TaskStore, task: Task | None, root: Path) -> dict[str, Any] | None:
+def _workbench_task_brief(
+    store: TaskStore,
+    task: Task | None,
+    root: Path,
+    *,
+    definition_mode: str | None = None,
+) -> dict[str, Any] | None:
     if task is None:
         return None
     result = _current_task_result(task, root)
-    continuation = _workbench_run_can_continue(store, task, result)
+    continuation = _workbench_run_can_continue(
+        store,
+        task,
+        result,
+        definition_mode=definition_mode,
+    )
     return {
         "task_id": task.task_id,
         "state": task.state,
@@ -3253,6 +3309,9 @@ def _workbench_task_brief(store: TaskStore, task: Task | None, root: Path) -> di
         "stop_reason": task.stop_reason,
         "stop_detail_code": result.get("stop_detail_code"),
         "can_continue": continuation["can_continue"],
+        "continue_hint": continuation["continue_hint"],
+        "cross_mode": continuation["cross_mode"],
+        "collection_mode": task.input.get("collection_mode"),
         **_task_recovery_payload(task, result),
         "counts": task.counters,
         "started_at": task.started_at,
@@ -3382,11 +3441,20 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
                 and production is not None
                 and production.plan_version != active_rule_version
             )
+            definition_mode = (
+                definition.collection_mode if definition is not None else None
+            )
             payload["current_run"] = _workbench_task_brief(
-                store, production, root,
+                store,
+                production,
+                root,
+                definition_mode=definition_mode,
             )
             payload["latest_sample_run"] = _workbench_task_brief(
-                store, sample, root,
+                store,
+                sample,
+                root,
+                definition_mode=definition_mode,
             )
             payload["run_count"] = run_count_by_node.get(node.node_id, 0)
             payload["running_count"] = running_count_by_node.get(
@@ -3430,6 +3498,8 @@ def _workbench_task_run_payload(
         "created_at": task.created_at,
         "updated_at": task.updated_at,
         "can_continue": summary.get("can_continue"),
+        "continue_hint": summary.get("continue_hint"),
+        "cross_mode": summary.get("cross_mode"),
         "is_delivery": task.task_id == delivery_task_id,
         "sample_url": task.input.get("sample_url"),
         "sample_baseline_task_id": task.input.get("sample_baseline_task_id"),
@@ -9097,7 +9167,21 @@ def create_app(
         warnings: list[str] = []
         if payload.action == "continue":
             result = _load_result(root, task_id)
-            can_continue = _workbench_run_can_continue(store, task, result)
+            can_continue = _workbench_run_can_continue(
+                store,
+                task,
+                result,
+                definition_mode=(
+                    definition.collection_mode if definition is not None else None
+                ),
+            )
+            if can_continue["cross_mode"]:
+                raise _error(
+                    "TASK_NOT_CONTINUABLE",
+                    can_continue["continue_hint"]
+                    or "任务已切换采集模式，当前运行不能跨模式续采；请新建运行",
+                    409,
+                )
             if task.state != "FINISHED" or not can_continue["can_continue"]:
                 raise _error(
                     "TASK_NOT_CONTINUABLE",

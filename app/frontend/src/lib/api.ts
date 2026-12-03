@@ -314,6 +314,7 @@ export interface TaskSummary {
   language_check?: LanguageCheck | null;
   can_continue?: boolean;
   continue_hint?: string | null;
+  cross_mode?: boolean;
   recovery_state?: TaskRecoveryState | null;
   recovered_at?: string | null;
   limits?: Record<string, unknown>;
@@ -554,6 +555,9 @@ export interface WorkbenchRunBrief {
   stop_reason: string | null;
   stop_detail_code?: string | null;
   can_continue?: boolean;
+  continue_hint?: string | null;
+  cross_mode?: boolean;
+  collection_mode?: string | null;
   recovery_state?: TaskRecoveryState | null;
   counts: Record<string, number | undefined>;
   started_at: string | null;
@@ -618,19 +622,12 @@ export interface WorkbenchTaskRun {
   created_at: string;
   updated_at: string;
   can_continue: boolean;
+  continue_hint?: string | null;
+  cross_mode?: boolean;
   is_delivery: boolean;
   sample_url: string | null;
   sample_baseline_task_id: string | null;
   feedback_id: string | null;
-}
-
-export interface WorkbenchTaskRunsPage {
-  node_id: string;
-  total: number;
-  limit: number;
-  offset: number;
-  has_more: boolean;
-  items: WorkbenchTaskRun[];
 }
 
 export interface WorkbenchTaskDetail {
@@ -1081,6 +1078,7 @@ export interface WorkbenchRunConfig {
   rate_defaults?: WorkbenchRateDefaults;
   can_continue: boolean;
   continue_hint: string | null;
+  cross_mode?: boolean;
   reset_discovery: boolean;
   pending_products: number;
   pending_navigation: number;
@@ -2313,30 +2311,6 @@ export function getWorkbenchTaskRuleSource(
 ): Promise<RuleSourceResponse> {
   return getJson<RuleSourceResponse>(
     `/api/workbench/tasks/${encodeURIComponent(nodeId)}/rule-source`,
-    signal,
-  );
-}
-
-export function getWorkbenchTaskRuns(
-  nodeId: string,
-  params: {
-    limit?: number;
-    offset?: number;
-    state?: string;
-    kind?: WorkbenchRunKind | "";
-    q?: string;
-  } = {},
-  signal?: AbortSignal,
-): Promise<WorkbenchTaskRunsPage> {
-  const query = new URLSearchParams();
-  if (params.limit != null) query.set("limit", String(params.limit));
-  if (params.offset != null) query.set("offset", String(params.offset));
-  if (params.state) query.set("state", params.state);
-  if (params.kind) query.set("kind", params.kind);
-  if (params.q) query.set("q", params.q);
-  const suffix = query.toString();
-  return getJson<WorkbenchTaskRunsPage>(
-    `/api/workbench/tasks/${encodeURIComponent(nodeId)}/runs${suffix ? `?${suffix}` : ""}`,
     signal,
   );
 }

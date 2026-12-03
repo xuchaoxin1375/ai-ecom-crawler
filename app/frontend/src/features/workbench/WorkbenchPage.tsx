@@ -70,6 +70,7 @@ import {
   type WorkbenchAttachUnassignedResult,
   type WorkbenchNode,
   type WorkbenchRecentItem,
+  type WorkbenchRunBrief,
   type WorkbenchRunConfigResult,
   type WorkbenchStartPreview,
   type WorkbenchStartResponse,
@@ -147,7 +148,6 @@ import {
   WorkbenchBulkStartDialog,
   WorkbenchStartDialog,
 } from "./WorkbenchStartDialogs";
-import { WorkbenchTaskRuns } from "./WorkbenchTaskRuns";
 import { WorkbenchTreeToggle } from "./WorkbenchTreeToggle";
 import { useWorkbenchTreeCollapsed } from "./workbenchTreeState";
 import { planWorkbenchPath, readNestedPathEnabled } from "./workbenchTreePath";
@@ -329,7 +329,8 @@ function recentStatusLabel(item: WorkbenchRecentItem): string {
 }
 
 function recentStatusHint(item: WorkbenchRecentItem): string {
-  if (!item.can_continue && !item.recovery_state) return "";
+  if (!item.can_continue && !item.recovery_state && !item.cross_mode) return "";
+  if (item.cross_mode && item.continue_hint) return item.continue_hint;
   const details: string[] = [];
   const recovery = taskRecoveryLabel(item.recovery_state);
   const reason = item.stop_detail_code
@@ -448,9 +449,6 @@ export function WorkbenchPage() {
     ready: previewSettingsReady,
   } = usePreviewDisplaySettings();
   const showImageLink = previewSettingsReady && !previewThumbnailsEnabled;
-  const [expandedRunNodeIds, setExpandedRunNodeIds] = useState<Set<string>>(
-    () => new Set(),
-  );
   const [treeMenu, setTreeMenu] = useState<{
     x: number;
     y: number;
@@ -665,6 +663,20 @@ export function WorkbenchPage() {
     }
     return keep;
   }, [nodes, nodesById, paths, searchNeedle]);
+  const selectedTrialRuns = useMemo(() => {
+    const runs = new Map<string, WorkbenchRunBrief>();
+    for (const node of nodes) {
+      if (!selectedNodeIds.has(node.node_id)) continue;
+      for (const run of [node.current_run, node.latest_sample_run]) {
+        if (!run || !ACTIVE_TASK_STATES.has(run.state)) continue;
+        if ((run.collection_mode ?? node.definition?.collection_mode) !== "sample") {
+          continue;
+        }
+        runs.set(run.task_id, run);
+      }
+    }
+    return [...runs.values()];
+  }, [nodes, selectedNodeIds]);
 
   function selectNode(node: WorkbenchNode) {
     setSelectedNodeId(node.node_id);
@@ -683,15 +695,6 @@ export function WorkbenchPage() {
 
   function toggleGroupCollapsed(nodeId: string) {
     setCollapsed((current) => {
-      const next = new Set(current);
-      if (next.has(nodeId)) next.delete(nodeId);
-      else next.add(nodeId);
-      return next;
-    });
-  }
-
-  function toggleRunNode(nodeId: string) {
-    setExpandedRunNodeIds((current) => {
       const next = new Set(current);
       if (next.has(nodeId)) next.delete(nodeId);
       else next.add(nodeId);
@@ -1820,6 +1823,7 @@ export function WorkbenchPage() {
   async function promoteSelectedToFormal() {
     if (readOnly || selectedNodeIds.size === 0) return;
     const nodeIds = [...selectedNodeIds];
+    const activeTrialRuns = selectedTrialRuns.length;
     setActionBusy("promote:bulk");
     let failed = 0;
     let firstError = "";
@@ -1852,7 +1856,11 @@ export function WorkbenchPage() {
       setSelectedNodeIds(new Set());
       showToast(
         "success",
-        `已把 ${nodeIds.length} 个任务转为正式采集；不会自动启动运行。`,
+        `已把 ${nodeIds.length} 个任务转为正式采集；不会自动启动运行。${
+          activeTrialRuns
+            ? `进行中的 ${activeTrialRuns} 个试采运行仍按原设置完成。`
+            : ""
+        }`,
       );
     }
     setActionBusy("");
@@ -2669,7 +2677,6 @@ export function WorkbenchPage() {
     const childNodes = children.get(node.node_id) ?? [];
     const isGroup = node.node_type === "group";
     const open = searchNeedle ? true : !collapsed.has(node.node_id);
-    const runOpen = !isGroup && expandedRunNodeIds.has(node.node_id);
     const selected = selectedNodeId === node.node_id;
     const subtreeTaskIds = isGroup ? taskNodeIdsUnder(node.node_id) : [];
     const checked =
@@ -2795,30 +2802,12 @@ export function WorkbenchPage() {
               )}
             </button>
           ) : (
-            <button
-              type="button"
-              className="flex h-7 w-5 shrink-0 items-center justify-center rounded-control text-ink-3 hover:text-ink disabled:opacity-40"
-              aria-label={
-                runOpen ? `收起 ${node.name} 的运行` : `展开 ${node.name} 的运行`
-              }
-              aria-expanded={runOpen}
-              title={`${node.run_count ?? 0} 次运行`}
-              onClick={(event) => {
-                event.stopPropagation();
-                toggleRunNode(node.node_id);
-              }}
-              disabled={!node.run_count}
+            <span
+              className="flex h-7 w-5 shrink-0 items-center justify-center"
+              aria-hidden="true"
             >
-              {node.run_count ? (
-                runOpen ? (
-                  <ChevronDown size={14} aria-hidden="true" />
-                ) : (
-                  <ChevronRight size={14} aria-hidden="true" />
-                )
-              ) : (
-                <span className="h-1 w-1 rounded-full bg-line-strong" />
-              )}
-            </button>
+              <span className="h-1 w-1 rounded-full bg-line-strong" />
+            </span>
           )}
           <button
             type="button"
@@ -2928,9 +2917,18 @@ export function WorkbenchPage() {
                     </span>
                   )}
                 </span>
-                {definition?.rule_version || node.needs_update || node.result_stale ? (
+                {definition ? (
                   <span className="flex min-w-0 flex-wrap items-center gap-1 text-[9px] leading-3 text-ink-3">
-                    {definition?.rule_version ? (
+                    <span className="shrink-0 rounded bg-surface-sunken px-1 py-0.5 font-medium">
+                      {definition.collection_mode === "sample" ? "试采" : "正式"}
+                    </span>
+                    <span
+                      className="shrink-0 tabular-nums"
+                      title={`${node.run_count ?? 0} 次运行`}
+                    >
+                      {node.run_count ? `运行 ${node.run_count}` : "未运行"}
+                    </span>
+                    {definition.rule_version ? (
                       <span
                         className="shrink-0 rounded bg-surface-sunken px-1 py-0.5 font-mono"
                         aria-label={`规则版本 ${definition.rule_id}@${definition.rule_version}`}
@@ -3077,17 +3075,6 @@ export function WorkbenchPage() {
           <div role="group">
             {childNodes.map((child) => renderNode(child, depth + 1))}
           </div>
-        ) : null}
-        {!isGroup && runOpen ? (
-          <WorkbenchTaskRuns
-            nodeId={node.node_id}
-            nodeName={node.name}
-            open={runOpen}
-            readOnly={readOnly}
-            onCleanupRun={({ taskId, name }) =>
-              setCleanupTarget({ kind: "run", taskId, name })
-            }
-          />
         ) : null}
       </div>
     );
@@ -3261,6 +3248,12 @@ export function WorkbenchPage() {
               >
                 {actionBusy === "promote:bulk" ? "转换中…" : "转为正式采集"}
               </Button>
+              {selectedTrialRuns.length > 0 ? (
+                <span className="w-full text-[11px] leading-4 text-warning">
+                  所选任务中有 {selectedTrialRuns.length}{" "}
+                  个试采运行仍在进行；转为正式只影响下一次新建运行，当前运行仍按试采完成。
+                </span>
+              ) : null}
               <button
                 type="button"
                 className="ml-auto rounded-control px-2 py-1 text-ink-3 hover:bg-surface-muted hover:text-ink"
@@ -4678,6 +4671,9 @@ export function WorkbenchPage() {
           open
           mode="edit"
           definition={editNode.definition ?? null}
+          activeRuns={[editNode.current_run, editNode.latest_sample_run].filter(
+            (run): run is WorkbenchRunBrief => Boolean(run),
+          )}
           nodes={nodes}
           nodeName={editNode.name}
           initialParentId={editNode.parent_id}

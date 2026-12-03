@@ -382,9 +382,11 @@ function RunConfigForm({
     ? config.state === "RUNNING"
       ? "预算在下一个工作项边界生效；并发、RPS 和请求间隔需暂停并继续后生效。"
       : "保存后在本运行恢复或领取时生效。"
-    : config.can_continue
-      ? "该运行已结束，但仍有可续采的剩余工作。"
-      : "该运行已结束，保存只影响任务的下次运行。";
+    : config.cross_mode
+      ? "该运行按原采集模式执行，不能跨模式续采；保存只影响任务的下次运行。"
+      : config.can_continue
+        ? "该运行已结束，但仍有可续采的剩余工作。"
+        : "该运行已结束，保存只影响任务的下次运行。";
 
   return (
     <>
@@ -442,7 +444,19 @@ function RunConfigForm({
           </div>
         ) : null}
 
-        {config.continue_hint && config.can_continue ? (
+        {config.cross_mode && config.continue_hint ? (
+          <div
+            className="mt-2 flex items-start gap-2 rounded-control border border-warning/30 bg-warning-soft px-3 py-2 text-[11px] leading-5 text-ink-2"
+            role="status"
+          >
+            <AlertTriangle
+              size={14}
+              className="mt-0.5 shrink-0 text-warning"
+              aria-hidden="true"
+            />
+            <span>{config.continue_hint}</span>
+          </div>
+        ) : config.continue_hint && config.can_continue ? (
           <p className="mt-2 text-[11px] leading-5 text-ink-3">
             {config.continue_hint}
           </p>

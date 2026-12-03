@@ -2,7 +2,7 @@
 title: 任务树运行子行移除与跨模式续采禁用
 spec_id: SPEC-92
 document_type: spec
-status: draft
+status: implemented
 owner: OpenCode
 design: ../92-任务树与运行模式边界设计.md
 updated: 2026-12-03
@@ -35,7 +35,7 @@ updated: 2026-12-03
 | --- | --- | --- | --- | --- | --- |
 | T-01 规格与索引 | OpenCode | `docs/specs/SPEC-92.md`、`docs/specs/README.md`、`docs/92-任务树与运行模式边界设计.md`、`docs/15-交接.md` | 其他历史设计、ADR 正文 | 无 | 规格状态、AC、任务边界和设计链接可查；共享文件由协调者更新 |
 | T-02 任务树移除运行子行 | OpenCode | `app/frontend/src/features/workbench/WorkbenchPage.tsx`、`app/frontend/src/features/workbench/WorkbenchTaskRuns.tsx`、`app/frontend/src/features/workbench/WorkbenchPage.test.tsx`、`app/frontend/src/lib/api.ts` | 任务详情、全局运行列表、后端运行接口 | T-01 | 任务行不再有展开运行按钮和运行子行；任务状态、模式和运行数仍可见；双击或菜单仍能进入任务详情 |
-| T-03 跨模式续采禁用 | OpenCode | `app/src/ecom_crawler/web/app.py`、`app/tests/test_workbench.py`、`app/tests/test_run_config.py`、`app/frontend/src/features/workbench/WorkbenchPage.tsx`、`app/frontend/src/features/workbench/WorkbenchRunConfigPanel.tsx`、`app/frontend/src/lib/api.ts`、对应前端测试 | 运行状态机、规则加载、预算续采的同模式语义 | T-01 | 运行模式与任务定义模式不一致时，读模型不再给出可续采状态；`PATCH .../config` 的 `continue` 返回 409 并说明新建运行；前端不显示可执行“续采” |
+| T-03 跨模式续采禁用 | OpenCode | `app/src/ecom_crawler/web/app.py`、`app/tests/test_workbench.py`、`app/tests/test_run_config.py`、`app/frontend/src/features/workbench/WorkbenchPage.tsx`、`app/frontend/src/features/workbench/WorkbenchRunConfigPanel.tsx`、`app/frontend/src/features/tasks/TaskNextActions.tsx`、`app/frontend/src/lib/api.ts`、对应前端测试 | 运行状态机、规则加载、预算续采的同模式语义 | T-01 | 运行模式与任务定义模式不一致时，读模型不再给出可续采状态；`PATCH .../config` 的 `continue` 返回 409 并说明新建运行；前端不显示可执行“续采”，运行详情给出原因 |
 | T-04 模式切换提示 | OpenCode | `app/frontend/src/features/workbench/WorkbenchTaskDialog.tsx`、`app/frontend/src/features/workbench/WorkbenchPage.tsx`、对应前端测试 | 任务更新接口、批量转正式的写入语义 | T-01 | 单任务编辑和批量转为正式时，存在非终态试采运行会显示“当前运行仍按试采完成”；不自动转换、不阻止保存 |
 | T-05 测试与文档 | OpenCode | 本 spec、`docs/15-交接.md`、`docs/specs/README.md`、相关前端测试 | 历史验收、真实运行数据 | T-02～T-04 | 后端 `api` 分组和 `ruff`、前端全量测试／lint／typecheck／format／build、文档链接和导出通过；8765 走查记录 |
 
@@ -93,8 +93,10 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 
 - 设计：[任务树、运行归属与试采转正式设计](../92-任务树与运行模式边界设计.md)。
 - 决策：[ADR 0043](../adr/0043-任务树与试采转正式边界.md)。
-- 实现：待实现后填写提交、测试数量和 8765 走查记录。
-- 未覆盖：真实跨模式运行的站点访问和真实正式采集不在本切片内；只验证信息架构、服务端门禁和账本状态不变。
+- 后端：`api` 分组 221 项通过；`ruff check app` 通过。新增跨模式续采用例覆盖运行配置、`/api/tasks/{id}`、最近运行和任务树读模型，并验证 `PATCH .../config` 返回 409 且账本状态、限额和输入不变。
+- 前端：72 个测试文件、445 项通过；`lint`、`typecheck`、`format:check`、`build` 通过。任务树测试覆盖“无运行子行、显示模式和运行数”，模式切换测试覆盖单任务编辑和批量转正式的活跃试采提示。
+- 8765 走查（2026-12-03，重启后加载新后端与 `dist`）：任务树只显示任务行，任务行可见“正式”和“运行 2”，无运行展开按钮；任务详情概览仍显示当前运行和历史运行。跨模式运行 `web-c83f049aa822`（试采快照挂在正式任务下）的运行配置显示“任务已切换为正式采集；当前运行仍是试采，不能跨模式续采；请新建正式运行。”，且不显示“保存并继续采集”；运行详情显示“采集模式已切换，旧运行不能续采”和新建正式运行原因，无“续采此运行”链接。1280 与 390 宽度下 `scrollWidth` 均等于视口宽度，清理对话框和编辑任务对话框无横向溢出；重载后控制台捕获为空。
+- 未覆盖：真实跨模式运行的站点访问和真实正式采集不在本切片内；只验证信息架构、服务端门禁和账本状态不变。8765 走查未执行保存、删除或新建运行。
 
 ## 风险与回滚
 

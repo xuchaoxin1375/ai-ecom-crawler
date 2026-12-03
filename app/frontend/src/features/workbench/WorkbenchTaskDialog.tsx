@@ -1,10 +1,11 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { FilePlus2, Pencil, RotateCcw, X } from "lucide-react";
+import { AlertTriangle, FilePlus2, Pencil, RotateCcw, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   WorkbenchDefinition,
   WorkbenchLimits,
   WorkbenchNode,
+  WorkbenchRunBrief,
   WorkbenchTaskCreateRequest,
   WorkbenchTaskUpdateRequest,
 } from "../../lib/api";
@@ -52,11 +53,20 @@ function nodePaths(nodes: WorkbenchNode[]): Map<string, string> {
   return paths;
 }
 
+const NON_TERMINAL_RUN_STATES = new Set([
+  "QUEUED",
+  "RUNNING",
+  "PAUSING",
+  "PAUSED",
+  "CANCELLING",
+]);
+
 interface WorkbenchTaskDialogProps {
   open: boolean;
   nodes: WorkbenchNode[];
   mode?: "create" | "edit";
   definition?: WorkbenchDefinition | null;
+  activeRuns?: WorkbenchRunBrief[];
   initialParentId?: string | null;
   nodeName?: string;
   nodeParentId?: string | null;
@@ -73,6 +83,7 @@ export function WorkbenchTaskDialog({
   nodes,
   mode = "create",
   definition = null,
+  activeRuns = [],
   initialParentId = null,
   nodeName = "",
   nodeParentId = null,
@@ -163,6 +174,18 @@ export function WorkbenchTaskDialog({
         "zh-CN",
       ),
     );
+  const originalMode = definition?.collection_mode === "formal" ? "formal" : "sample";
+  const modeChanged = editing && collectionMode !== originalMode;
+  const modeBlockingRuns = activeRuns.filter(
+    (run) =>
+      NON_TERMINAL_RUN_STATES.has(run.state) &&
+      (run.collection_mode ?? originalMode) !== collectionMode,
+  );
+  const showModeRunNotice = modeChanged && modeBlockingRuns.length > 0;
+  const modeRunNotice =
+    collectionMode === "formal"
+      ? "当前试采运行仍按试采完成；转为正式只影响下一次新建运行，不会改写当前运行。"
+      : "当前正式运行仍按正式完成；转为试采只影响下一次新建运行，不会改写当前运行。";
 
   const syncScrollEdges = useCallback(() => {
     const body = bodyRef.current;
@@ -579,6 +602,19 @@ export function WorkbenchTaskDialog({
                       <option value="sample">试采</option>
                       <option value="formal">正式采集</option>
                     </Select>
+                    {showModeRunNotice ? (
+                      <p
+                        className="mt-1.5 flex items-start gap-1.5 text-[11px] leading-4 text-warning"
+                        role="status"
+                      >
+                        <AlertTriangle
+                          size={12}
+                          className="mt-0.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>{modeRunNotice}</span>
+                      </p>
+                    ) : null}
                   </div>
                   <div>
                     <label

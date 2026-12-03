@@ -1230,6 +1230,7 @@ class WorkbenchApiTests(unittest.TestCase):
         result = _workbench_run_can_continue(NoItemCounts(), task, {})  # type: ignore[arg-type]
 
         self.assertFalse(result["can_continue"])
+        self.assertFalse(result["cross_mode"])
         self.assertEqual(result["pending_products"], 0)
         self.assertEqual(result["pending_navigation"], 0)
         self.assertIsNone(result["continue_hint"])

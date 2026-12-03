@@ -152,64 +152,6 @@ const recent: WorkbenchRecentPage = {
     },
   ],
 };
-const taskRunsPage = {
-  node_id: "n-1",
-  total: 2,
-  limit: 10,
-  offset: 0,
-  has_more: false,
-  items: [
-    {
-      task_id: "web-1",
-      node_id: "n-1",
-      run_kind: "production",
-      state: "RUNNING",
-      outcome: null,
-      stop_reason: null,
-      stop_detail: null,
-      counts: task.counts,
-      rule_id: "fixture-local",
-      rule_version: "2026.11.21-1",
-      collection_mode: "formal",
-      result_validity: "PENDING",
-      result_validity_reason: null,
-      started_at: date,
-      finished_at: null,
-      created_at: date,
-      updated_at: date,
-      can_continue: false,
-      is_delivery: false,
-      sample_url: null,
-      sample_baseline_task_id: null,
-      feedback_id: null,
-    },
-    {
-      task_id: "web-2",
-      node_id: "n-1",
-      run_kind: "sample",
-      state: "FINISHED",
-      outcome: "PARTIAL",
-      stop_reason: "BUDGET_EXHAUSTED",
-      stop_detail: null,
-      counts: { valid_products: 1, failed_products: 0 },
-      rule_id: "fixture-local",
-      rule_version: "2026.11.21-1",
-      collection_mode: "formal",
-      result_validity: "PARTIAL",
-      result_validity_reason: null,
-      started_at: date,
-      finished_at: date,
-      created_at: date,
-      updated_at: date,
-      can_continue: false,
-      is_delivery: false,
-      sample_url: "https://fixture.example/p1.html",
-      sample_baseline_task_id: "web-1",
-      feedback_id: null,
-    },
-  ],
-};
-
 const runConfig: WorkbenchRunConfig = {
   task_id: "web-1",
   task_type: "product",
@@ -440,6 +382,79 @@ it("promotes selected tasks to formal collection without starting a run", async 
   ).toBe(false);
 });
 
+it("warns that an active trial run keeps its mode when promoting to formal", async () => {
+  const treeWithTrial: WorkbenchTreePayload = {
+    nodes: [
+      nodes[0],
+      {
+        ...nodes[1],
+        definition: { ...definition, collection_mode: "sample" },
+        run_count: 1,
+        running_count: 1,
+        current_run: {
+          task_id: "web-1",
+          state: "RUNNING",
+          outcome: null,
+          stop_reason: null,
+          counts: task.counts,
+          started_at: date,
+          updated_at: date,
+          collection_mode: "sample",
+          can_continue: false,
+        },
+      },
+    ],
+  };
+  stubFetch(false, recent, treeWithTrial);
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "选择任务" }));
+  fireEvent.click(
+    await screen.findByRole("checkbox", { name: "选择任务 fixture.example" }),
+  );
+
+  expect(await screen.findByText(/当前运行仍按试采完成/)).toBeVisible();
+});
+
+it("warns in the task editor when switching an active trial run to formal", async () => {
+  const treeWithTrial: WorkbenchTreePayload = {
+    nodes: [
+      nodes[0],
+      {
+        ...nodes[1],
+        definition: { ...definition, collection_mode: "sample" },
+        run_count: 1,
+        running_count: 1,
+        current_run: {
+          task_id: "web-1",
+          state: "RUNNING",
+          outcome: null,
+          stop_reason: null,
+          counts: task.counts,
+          started_at: date,
+          updated_at: date,
+          collection_mode: "sample",
+          can_continue: false,
+        },
+      },
+    ],
+  };
+  stubFetch(false, recent, treeWithTrial);
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const treePanel = await screen.findByLabelText("任务目录");
+  fireEvent.click(
+    await within(treePanel).findByRole("button", {
+      name: "fixture.example 编辑基本信息",
+    }),
+  );
+  fireEvent.change(await screen.findByLabelText("采集模式"), {
+    target: { value: "formal" },
+  });
+
+  expect(await screen.findByText(/当前试采运行仍按试采完成/)).toBeVisible();
+});
+
 it("shows build status for a task that already has a rule", async () => {
   const treeWithBuild: WorkbenchTreePayload = {
     nodes: nodes.map((node) =>
@@ -644,9 +659,6 @@ function stubFetch(
         levels: [],
       });
     }
-    if (path === "/api/workbench/tasks/n-1/runs") {
-      return Response.json(taskRunsPage);
-    }
     if (path === "/api/workbench/tasks/n-1/start-preview") {
       return Response.json(startPreview(previewOverrides));
     }
@@ -690,7 +702,7 @@ it("renders the task tree, recent run and structured events", async () => {
   expect(screen.getByRole("button", { name: /更多 web-1 操作/ })).toBeInTheDocument();
 });
 
-it("expands a task to show its runs and collapses them", async () => {
+it("shows task mode and run count without tree run subrows", async () => {
   const treeWithRuns: WorkbenchTreePayload = {
     nodes: nodes.map((node) =>
       node.node_id === "n-1" ? { ...node, run_count: 2, running_count: 1 } : node,
@@ -700,27 +712,22 @@ it("expands a task to show its runs and collapses them", async () => {
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
   const treePanel = await screen.findByLabelText("任务目录");
-  fireEvent.click(
-    await within(treePanel).findByRole("button", {
-      name: "展开 fixture.example 的运行",
+  expect(await within(treePanel).findByText("fixture.example")).toBeInTheDocument();
+  expect(within(treePanel).getByText("正式")).toBeVisible();
+  expect(within(treePanel).getByText("运行 2")).toBeVisible();
+  expect(
+    within(treePanel).queryByRole("button", {
+      name: /展开 fixture.example 的运行/,
     }),
-  );
-  const runGroup = await screen.findByRole("group", {
-    name: "fixture.example 的运行",
-  });
-  expect(await within(runGroup).findByText("web-2")).toBeInTheDocument();
-  expect(within(runGroup).getByText("部分完成")).toBeInTheDocument();
-
-  fireEvent.click(
-    within(treePanel).getByRole("button", {
-      name: "收起 fixture.example 的运行",
+  ).not.toBeInTheDocument();
+  expect(
+    within(treePanel).queryByRole("button", {
+      name: /收起 fixture.example 的运行/,
     }),
-  );
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("group", { name: "fixture.example 的运行" }),
-    ).not.toBeInTheDocument(),
-  );
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("group", { name: "fixture.example 的运行" }),
+  ).not.toBeInTheDocument();
 });
 
 it("opens the task detail page when a recent run is double-clicked", async () => {

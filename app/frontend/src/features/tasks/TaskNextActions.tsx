@@ -61,6 +61,22 @@ export function taskNextStep(task: TaskSummary): TaskNextStep | null {
     };
   }
 
+  if (
+    task.cross_mode &&
+    task.continue_hint &&
+    (task.state === "FINISHED" || task.state === "CANCELLED")
+  ) {
+    const actions: NextActionKind[] = [];
+    if (failed > 0) actions.push("failed-items");
+    actions.push("feedback", "logs");
+    return {
+      tone: "warning",
+      title: "采集模式已切换，旧运行不能续采",
+      description: task.continue_hint,
+      actions,
+    };
+  }
+
   if (task.can_continue) {
     const actions: NextActionKind[] = ["continue"];
     if (failed > 0) actions.push("failed-items");

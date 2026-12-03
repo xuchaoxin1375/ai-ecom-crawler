@@ -98,6 +98,31 @@ it("offers failed items before recording a partial result", () => {
   expect(screen.getByRole("button", { name: /记录结果问题/ })).toBeVisible();
 });
 
+it("explains why a cross-mode run cannot be continued", () => {
+  const crossMode: TaskSummary = {
+    ...task,
+    outcome: "PARTIAL",
+    stop_reason: "BUDGET_EXHAUSTED",
+    can_continue: false,
+    cross_mode: true,
+    continue_hint:
+      "任务已切换为正式采集；当前运行仍是试采，不能跨模式续采；请新建正式运行。",
+    counts: { valid_products: 2, failed_products: 0 },
+  };
+
+  renderPage(
+    "*",
+    "/tasks/web-1",
+    <TaskNextActions task={crossMode} onRecordIssue={() => {}} />,
+  );
+
+  expect(
+    screen.getByRole("heading", { name: "采集模式已切换，旧运行不能续采" }),
+  ).toBeVisible();
+  expect(screen.getByText(/请新建正式运行/)).toBeVisible();
+  expect(screen.queryByRole("link", { name: "续采此运行" })).not.toBeInTheDocument();
+});
+
 it("stays out of the way when the result data was cleared", () => {
   const cleared: TaskSummary = {
     ...task,

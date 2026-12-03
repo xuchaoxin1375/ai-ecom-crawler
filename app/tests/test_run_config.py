@@ -46,7 +46,10 @@ class RunConfigApiTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def create_task_node(
-        self, limits: dict[str, object] | None = None
+        self,
+        limits: dict[str, object] | None = None,
+        *,
+        collection_mode: str = "formal",
     ) -> tuple[str, str]:
         group = self.client.post(
             "/api/workbench/groups", json={"name": "独立任务"}
@@ -60,7 +63,7 @@ class RunConfigApiTests(unittest.TestCase):
                 "input_url": "https://fixture.example/",
                 "parent_id": group_id,
                 "task_type": "product",
-                "collection_mode": "formal",
+                "collection_mode": collection_mode,
                 "limits": limits
                 or {
                     "max_urls": 10,
@@ -456,6 +459,67 @@ class RunConfigApiTests(unittest.TestCase):
         self.assertFalse(self.client.get(endpoint).json()["can_continue"])
         self.assertFalse(self.client.get(f"/api/tasks/{task_id}").json()["can_continue"])
         self.assertEqual(self.client.patch(endpoint, json={"action": "continue"}).status_code, 409)
+
+    def test_cross_mode_trial_run_cannot_continue_after_switch_to_formal(
+        self,
+    ) -> None:
+        _, node_id = self.create_task_node(collection_mode="sample")
+        task_id = self.start_task(node_id)
+        self.mark_budget_exhausted(
+            task_id,
+            stop_detail="sitemap index reached max_sitemaps",
+            pending_products=2,
+        )
+        run_before_switch = self.store.get_task(task_id)
+        assert run_before_switch is not None
+        switched = self.client.patch(
+            f"/api/workbench/tasks/{node_id}",
+            json={"collection_mode": "formal"},
+        )
+        self.assertEqual(switched.status_code, 200, switched.text)
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        self.assertEqual(definition.collection_mode, "formal")
+        run_after_switch = self.store.get_task(task_id)
+        assert run_after_switch is not None
+        self.assertEqual(run_after_switch.input, run_before_switch.input)
+        self.assertEqual(run_after_switch.limits, run_before_switch.limits)
+        endpoint = f"/api/workbench/runs/{task_id}/config"
+
+        config = self.client.get(endpoint).json()
+        self.assertFalse(config["can_continue"])
+        self.assertTrue(config["cross_mode"])
+        self.assertIn("新建正式运行", config["continue_hint"])
+
+        detail = self.client.get(f"/api/tasks/{task_id}").json()
+        self.assertFalse(detail["can_continue"])
+        self.assertTrue(detail["cross_mode"])
+        self.assertIn("新建正式运行", detail["continue_hint"])
+
+        recent = self.client.get("/api/workbench/recent").json()["items"]
+        item = next(entry for entry in recent if entry["task_id"] == task_id)
+        self.assertFalse(item["can_continue"])
+        self.assertTrue(item["cross_mode"])
+
+        tree = self.client.get("/api/workbench/tree").json()["nodes"]
+        node = next(entry for entry in tree if entry["node_id"] == node_id)
+        self.assertFalse(node["current_run"]["can_continue"])
+        self.assertTrue(node["current_run"]["cross_mode"])
+        self.assertEqual(node["current_run"]["collection_mode"], "sample")
+
+        before = self.store.get_task(task_id)
+        assert before is not None
+        rejected = self.client.patch(endpoint, json={"action": "continue"})
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        self.assertEqual(
+            rejected.json()["error"]["code"], "TASK_NOT_CONTINUABLE"
+        )
+        self.assertIn("新建正式运行", rejected.json()["error"]["message"])
+        after = self.store.get_task(task_id)
+        assert after is not None
+        self.assertEqual(after.state, before.state)
+        self.assertEqual(after.limits, before.limits)
+        self.assertEqual(after.input, before.input)
 
 
 class FakeBudgetStore:

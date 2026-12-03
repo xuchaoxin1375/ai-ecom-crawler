@@ -241,6 +241,33 @@ describe("WorkbenchRunConfigPanel", () => {
     expect(patched).toMatchObject({ action: "save", sync_definition: true });
   });
 
+  it("explains why a cross-mode run cannot continue", async () => {
+    const crossMode: WorkbenchRunConfig = {
+      ...config,
+      collection_mode: "sample",
+      state: "FINISHED",
+      outcome: "PARTIAL",
+      stop_reason: "BUDGET_EXHAUSTED",
+      can_continue: false,
+      cross_mode: true,
+      continue_hint:
+        "任务已切换为正式采集；当前运行仍是试采，不能跨模式续采；请新建正式运行。",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(crossMode)),
+    );
+    renderWithQuery(
+      <WorkbenchRunConfigPanel taskId="web-1" readOnly={false} onSaved={vi.fn()} />,
+    );
+
+    expect(await screen.findByText(/请新建正式运行/)).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "保存并继续采集" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(/该运行按原采集模式执行/)).toBeVisible();
+  });
+
   it("has no axe violations", async () => {
     vi.stubGlobal(
       "fetch",
