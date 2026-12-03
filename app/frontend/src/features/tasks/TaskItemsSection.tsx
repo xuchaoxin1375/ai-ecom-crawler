@@ -5,6 +5,7 @@ import { getTaskItems, type TaskItem } from "../../lib/api";
 import {
   descriptionStatusLabel,
   descriptionStatusTone,
+  discoverySourceLabel,
   formatNumber,
   itemStateLabel,
   itemStateTone,
@@ -26,15 +27,18 @@ interface TaskItemsSectionProps {
   taskId: string;
   taskActive: boolean;
   failedOnly?: boolean;
+  defaultTab?: TaskTab;
 }
 
 export function TaskItemsSection({
   taskId,
   taskActive,
   failedOnly,
+  defaultTab = "product",
 }: TaskItemsSectionProps) {
-  const [taskTab, setTaskTab] = useState<TaskTab>("product");
+  const [taskTab, setTaskTab] = useState<TaskTab>(defaultTab);
   const [page, setPage] = useState(0);
+  const [sourceFilter, setSourceFilter] = useState("");
 
   // Keep live polling and the terminal read on separate keys so the final
   // items are fetched once the task settles.
@@ -46,6 +50,7 @@ export function TaskItemsSection({
       page,
       taskActive ? "live" : "final",
       failedOnly,
+      sourceFilter,
     ],
     queryFn: ({ signal }) =>
       getTaskItems(
@@ -56,10 +61,15 @@ export function TaskItemsSection({
         failedOnly ? "FAILED" : undefined,
         "asc",
         signal,
+        false,
+        undefined,
+        sourceFilter || undefined,
       ),
     enabled: Boolean(taskId),
     refetchInterval: taskActive ? 3000 : false,
   });
+
+  const sources = itemsQuery.data?.sources ?? [];
 
   const total = itemsQuery.data?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -70,7 +80,7 @@ export function TaskItemsSection({
     {
       key: "item",
       header: taskTab === "product" ? "商品" : "网址",
-      width: "42%",
+      width: "30%",
       cell: (item) => (
         <div className="min-w-0">
           {taskTab === "product" ? (
@@ -95,9 +105,29 @@ export function TaskItemsSection({
       ),
     },
     {
+      key: "source",
+      header: "来源 / 父页面",
+      width: "22%",
+      cell: (item) => (
+        <div className="min-w-0">
+          <p className="truncate text-xs text-ink-2">
+            {discoverySourceLabel(item.discovered_from)}
+          </p>
+          {item.parent_url ? (
+            <p
+              className="mt-0.5 truncate font-mono text-[11px] text-ink-3"
+              title={item.parent_url}
+            >
+              {item.parent_url}
+            </p>
+          ) : null}
+        </div>
+      ),
+    },
+    {
       key: "state",
       header: "状态",
-      width: "18%",
+      width: "15%",
       cell: (item) => {
         const descriptionStatus = previewDescriptionStatusRaw(item);
         return (
@@ -119,14 +149,14 @@ export function TaskItemsSection({
     {
       key: "attempts",
       header: "尝试",
-      width: "9%",
+      width: "7%",
       align: "right",
       cell: (item) => <span className="text-xs tabular">{item.attempts}</span>,
     },
     {
       key: "failure",
       header: "失败分类",
-      width: "16%",
+      width: "11%",
       cell: (item) => (
         <span className="text-xs text-ink-2">{item.failure_class || "—"}</span>
       ),
@@ -170,7 +200,29 @@ export function TaskItemsSection({
                 }`}
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+          <label className="flex items-center gap-1.5 text-[11px] text-ink-3">
+            <span className="hidden sm:inline">来源</span>
+            <select
+              aria-label="按来源筛选"
+              className="h-7 max-w-[180px] rounded-control border border-line-strong bg-surface px-2 text-[11px] text-ink"
+              value={sourceFilter}
+              onChange={(event) => {
+                setSourceFilter(event.target.value);
+                setPage(0);
+              }}
+            >
+              <option value="">全部来源</option>
+              {sources
+                .filter((source) => source.source)
+                .map((source) => (
+                  <option key={source.source} value={source.source ?? ""}>
+                    {discoverySourceLabel(source.source)}（{formatNumber(source.count)}
+                    ）
+                  </option>
+                ))}
+            </select>
+          </label>
           {(
             [
               ["product", "商品"],
@@ -189,6 +241,7 @@ export function TaskItemsSection({
               )}
               onClick={() => {
                 setTaskTab(key);
+                setSourceFilter("");
                 setPage(0);
               }}
             >
@@ -234,11 +287,17 @@ export function TaskItemsSection({
         rowKey={(item) => item.item_id}
         density="compact"
         loading={itemsQuery.isPending}
+        mobileCards
+        cardTitleKey="item"
         empty={
           <EmptyState
             title={failedOnly ? "没有失败项" : "没有明细"}
             description={
-              failedOnly ? "本次运行没有失败的工作项。" : "运行还没有产生这类条目。"
+              failedOnly
+                ? "本次运行没有失败的工作项。"
+                : sourceFilter
+                  ? "当前来源没有明细。"
+                  : "运行还没有产生这类条目。"
             }
           />
         }

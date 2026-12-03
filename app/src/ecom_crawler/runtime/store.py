@@ -1763,6 +1763,61 @@ class TaskStore:
     def count_items(self, task_id: str, item_type: str | None = None) -> int:
         return sum(self.item_counts(task_id, item_type).values())
 
+    def discovery_counts(self, task_id: str) -> list[dict[str, Any]]:
+        """Aggregate discovery evidence without loading product rows."""
+        query = """
+            SELECT discovered_from AS source, item_type, state, COUNT(*) AS count
+            FROM task_items
+            WHERE task_id = ?
+            GROUP BY discovered_from, item_type, state
+        """
+        with self._connect() as connection:
+            rows = connection.execute(query, (task_id,)).fetchall()
+        return [
+            {
+                "source": row["source"],
+                "item_type": row["item_type"],
+                "state": row["state"],
+                "count": int(row["count"]),
+            }
+            for row in rows
+        ]
+
+    def item_source_counts(self, task_id: str, item_type: str) -> list[dict[str, Any]]:
+        """Return the source facet for one item kind, ignoring pagination."""
+        query = """
+            SELECT discovered_from AS source, COUNT(*) AS count
+            FROM task_items
+            WHERE task_id = ? AND item_type = ?
+            GROUP BY discovered_from
+            ORDER BY count DESC, source
+        """
+        with self._connect() as connection:
+            rows = connection.execute(query, (task_id, item_type)).fetchall()
+        return [
+            {"source": row["source"], "count": int(row["count"])} for row in rows
+        ]
+
+    def discovery_samples(
+        self, task_id: str, source: str | None, limit: int = 3
+    ) -> list[WorkItem]:
+        """Return a bounded sample, preferring product items over navigation."""
+        where = "task_id = ? AND discovered_from IS NULL"
+        params: list[Any] = [task_id]
+        if source is not None:
+            where = "task_id = ? AND discovered_from = ?"
+            params.append(source)
+        query = f"""
+            SELECT * FROM task_items
+            WHERE {where}
+            ORDER BY CASE item_type WHEN 'product' THEN 0 ELSE 1 END, rowid
+            LIMIT ?
+        """
+        params.append(max(1, limit))
+        with self._connect() as connection:
+            rows = connection.execute(query, params).fetchall()
+        return [_item_from_row(row) for row in rows]
+
     def add_resource(
         self,
         task_id: str,

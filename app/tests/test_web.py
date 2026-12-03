@@ -105,6 +105,12 @@ class WebApiTests(unittest.TestCase):
                     normalized_url=f"https://fixture.test/p{index}.html",
                     state=state,
                     stage="product",
+                    parent_url=(
+                        "https://fixture.test/c/1"
+                        if index < 2
+                        else "https://fixture.test/sitemap.xml"
+                    ),
+                    discovered_from="listing" if index < 2 else "sitemap",
                 )
             )
         self.store.add_item(
@@ -116,6 +122,7 @@ class WebApiTests(unittest.TestCase):
                 normalized_url="https://fixture.test/",
                 state="DONE",
                 stage="discover",
+                discovered_from="listing",
             )
         )
         self.rules_dir = self.root / "rules"
@@ -687,6 +694,39 @@ class WebApiTests(unittest.TestCase):
         ).json()
         self.assertEqual(failed["total"], 1)
         self.assertEqual(failed["items"][0]["item_id"], "p-2")
+
+    def test_items_expose_discovery_source_and_filter(self) -> None:
+        payload = self.client.get("/api/tasks/task-1/items?kind=product").json()
+        self.assertEqual(
+            payload["sources"],
+            [
+                {"source": "listing", "count": 2},
+                {"source": "sitemap", "count": 1},
+            ],
+        )
+        self.assertEqual(payload["items"][0]["discovered_from"], "listing")
+        self.assertEqual(
+            payload["items"][0]["parent_url"], "https://fixture.test/c/1"
+        )
+
+        filtered = self.client.get(
+            "/api/tasks/task-1/items?kind=product&source=sitemap"
+        ).json()
+        self.assertEqual(filtered["total"], 1)
+        self.assertEqual(filtered["items"][0]["item_id"], "p-2")
+        self.assertEqual(filtered["items"][0]["discovered_from"], "sitemap")
+        self.assertEqual(
+            filtered["sources"],
+            [
+                {"source": "listing", "count": 2},
+                {"source": "sitemap", "count": 1},
+            ],
+        )
+
+        urls = self.client.get("/api/tasks/task-1/items?kind=url").json()
+        self.assertEqual(urls["sources"], [{"source": "listing", "count": 1}])
+        self.assertEqual(urls["items"][0]["discovered_from"], "listing")
+        self.assertIsNone(urls["items"][0]["parent_url"])
 
     def test_items_can_include_full_description_from_export(self) -> None:
         csv_path = self.out_root / "task-1" / "products.csv"

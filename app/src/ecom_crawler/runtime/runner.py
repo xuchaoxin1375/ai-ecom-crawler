@@ -708,6 +708,7 @@ class TaskRunner:
             "added": added,
             "next": next_url,
             "stop": "no_new_items" if added == 0 else None,
+            "pagination": pagination,
         }
 
     def _next_public_json_url(
@@ -1125,6 +1126,7 @@ class TaskRunner:
             "added": added,
             "next": next_url,
             "stop": "no_new_items" if added == 0 else None,
+            "advance": advance,
         }
         advance_stats = result.meta.get("advance")
         if advance_stats:
@@ -1156,11 +1158,24 @@ class TaskRunner:
         self, item: WorkItem, result: Any
     ) -> tuple[str, dict[str, Any]]:
         body = result.body
-        if body[:2] == b"\x1f\x8b":
+        compressed = body[:2] == b"\x1f\x8b"
+        content_encoding = result.meta.get("content_encoding")
+        sitemap_evidence = {
+            "compressed": compressed,
+            "compression": "gzip" if compressed else "none",
+            "origin": item.result.get("origin"),
+            "content_encoding": (
+                str(content_encoding).strip() or None
+                if content_encoding is not None
+                else None
+            ),
+        }
+        if compressed:
             try:
                 body = gzip.decompress(body)
             except OSError as exc:
                 return "FAILED", {
+                    **sitemap_evidence,
                     "reason": "sitemap_gzip_error",
                     "failure_class": "permanent",
                     "error": str(exc),
@@ -1169,6 +1184,7 @@ class TaskRunner:
             root = ET.fromstring(body)
         except ET.ParseError as exc:
             return "FAILED", {
+                **sitemap_evidence,
                 "reason": "sitemap_parse_error",
                 "failure_class": "permanent",
                 "error": str(exc),
@@ -1203,7 +1219,10 @@ class TaskRunner:
                     location,
                     source="sitemap",
                     parent=item.url,
-                    result={"sitemap_patterns": []},
+                    result={
+                        "sitemap_patterns": [],
+                        "origin": "sitemap_index",
+                    },
                 ):
                     added += 1
                 else:
@@ -1213,6 +1232,7 @@ class TaskRunner:
             ):
                 self._note_discovery_limit("sitemap index reached max_sitemaps")
             return "DONE", {
+                **sitemap_evidence,
                 "sitemap_type": "index",
                 "children": len(locations),
                 "matched": len(children),
@@ -1234,6 +1254,7 @@ class TaskRunner:
                 ):
                     added += 1
             return "DONE", {
+                **sitemap_evidence,
                 "sitemap_type": "urlset",
                 "locations": len(locations),
                 "product_candidates": candidates,
@@ -1242,6 +1263,7 @@ class TaskRunner:
             }
 
         return "FAILED", {
+            **sitemap_evidence,
             "reason": "unsupported_sitemap_root",
             "failure_class": "permanent",
             "root": root_name,
@@ -1326,14 +1348,32 @@ class TaskRunner:
             elif source_type == "adapter":
                 self._seed_adapter(source)
             elif source_type == "sitemap":
-                urls = list(source.get("urls") or [])
-                urls.extend(self._robots_sitemaps)
-                for url in dict.fromkeys(urls):
+                patterns = source.get("sitemap_patterns", [])
+                seen: set[str] = set()
+                for url in source.get("urls") or []:
+                    key = _normalize_url(str(url))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    self._add_navigation(
+                        str(url),
+                        source="sitemap",
+                        result={
+                            "sitemap_patterns": patterns,
+                            "origin": "rule",
+                        },
+                    )
+                for url in self._robots_sitemaps:
+                    key = _normalize_url(url)
+                    if key in seen:
+                        continue
+                    seen.add(key)
                     self._add_navigation(
                         url,
                         source="sitemap",
                         result={
-                            "sitemap_patterns": source.get("sitemap_patterns", [])
+                            "sitemap_patterns": patterns,
+                            "origin": "robots",
                         },
                     )
             elif source_type == "listing":
@@ -1903,6 +1943,7 @@ class TaskRunner:
             "url": item.url,
             "state": state,
             "failure_class": failure_class,
+            "source": item.discovered_from,
         }
         if fetch_info:
             event_payload.update(fetch_info)

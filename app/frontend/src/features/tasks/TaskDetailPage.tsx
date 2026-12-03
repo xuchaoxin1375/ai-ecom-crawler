@@ -1102,6 +1102,10 @@ export function TaskDetailPage() {
           </dl>
         </section>
       ) : null}
+
+      {!isDiscovery ? (
+        <TaskItemsSection taskId={task.task_id} taskActive={active} defaultTab="url" />
+      ) : null}
     </>
   );
 

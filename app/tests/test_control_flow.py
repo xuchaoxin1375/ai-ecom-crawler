@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import csv
+import gzip
 import io
 import json
 import tempfile
@@ -9,13 +10,14 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Self
 
 from ecom_crawler.cli import main
 from ecom_crawler.execution import build_task, submit_task
 from ecom_crawler.runtime.fetcher import DomainLimiter
 from ecom_crawler.runtime.lock import worker_lock
-from ecom_crawler.runtime.models import FetchResult, WorkItem
+from ecom_crawler.runtime.models import FetchResult, Task, WorkItem
 from ecom_crawler.runtime.rule import load_rule
 from ecom_crawler.runtime.runner import TaskRunner
 from ecom_crawler.runtime.store import TaskStore
@@ -531,6 +533,151 @@ class ControlFlowTests(unittest.TestCase):
         self.assertEqual(event["http_status"], 200)
         self.assertEqual(event["engine"], "static")
         self.assertEqual(event["duration_ms"], 12.5)
+        self.assertEqual(event["source"], "entry_links")
+
+    def test_sitemap_evidence_records_compression_and_origin(self) -> None:
+        runner = TaskRunner.__new__(TaskRunner)
+        runner.task = Task(
+            task_id="sitemap-evidence",
+            plan_id="fixture",
+            plan_version="1",
+            task_type="product",
+        )
+        runner._max_sitemaps = None
+        runner._is_allowed_url = lambda url: True
+        runner._is_product_candidate = lambda url: url.endswith(".html")
+        runner._note_discovery_limit = lambda detail: None
+        products: list[str] = []
+        runner._add_product_item = (
+            lambda url, parent, source: products.append(url) or True
+        )
+        item = WorkItem(
+            task_id="sitemap-evidence",
+            item_id="nav-sitemap",
+            item_type="navigation",
+            url="https://fixture.test/sitemap.xml.gz",
+            normalized_url="https://fixture.test/sitemap.xml.gz",
+            state="PENDING",
+            stage="discover",
+            discovered_from="sitemap",
+            result={"origin": "robots", "sitemap_patterns": []},
+        )
+        body = gzip.compress(
+            b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            b"<url><loc>https://fixture.test/p1.html</loc></url>"
+            b"<url><loc>https://fixture.test/category</loc></url>"
+            b"</urlset>"
+        )
+        state, result = runner._process_sitemap(
+            item,
+            FetchResult(
+                status=200,
+                url=item.url,
+                body=body,
+                meta={"content_encoding": "gzip"},
+            ),
+        )
+
+        self.assertEqual(state, "DONE")
+        self.assertEqual(result["sitemap_type"], "urlset")
+        self.assertTrue(result["compressed"])
+        self.assertEqual(result["compression"], "gzip")
+        self.assertEqual(result["origin"], "robots")
+        self.assertEqual(result["content_encoding"], "gzip")
+        self.assertEqual(result["locations"], 2)
+        self.assertEqual(result["product_candidates"], 1)
+        self.assertEqual(result["excluded"], 1)
+        self.assertEqual(products, ["https://fixture.test/p1.html"])
+
+    def test_sitemap_index_children_record_index_origin(self) -> None:
+        runner = TaskRunner.__new__(TaskRunner)
+        runner.task = Task(
+            task_id="sitemap-index",
+            plan_id="fixture",
+            plan_version="1",
+            task_type="product",
+        )
+        runner._max_sitemaps = None
+        runner._is_allowed_url = lambda url: True
+        added: list[tuple[str, str, str | None, dict[str, Any] | None]] = []
+        runner._add_navigation = (
+            lambda url, source, parent=None, result=None: added.append(
+                (url, source, parent, result)
+            )
+            or True
+        )
+        item = WorkItem(
+            task_id="sitemap-index",
+            item_id="nav-index",
+            item_type="navigation",
+            url="https://fixture.test/sitemap.xml",
+            normalized_url="https://fixture.test/sitemap.xml",
+            state="PENDING",
+            stage="discover",
+            discovered_from="sitemap",
+            result={"origin": "rule", "sitemap_patterns": []},
+        )
+        body = (
+            b'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            b"<sitemap><loc>https://fixture.test/child.xml</loc></sitemap>"
+            b"</sitemapindex>"
+        )
+        state, result = runner._process_sitemap(
+            item,
+            FetchResult(status=200, url=item.url, body=body),
+        )
+
+        self.assertEqual(state, "DONE")
+        self.assertEqual(result["sitemap_type"], "index")
+        self.assertFalse(result["compressed"])
+        self.assertEqual(result["compression"], "none")
+        self.assertEqual(result["origin"], "rule")
+        self.assertIsNone(result["content_encoding"])
+        self.assertEqual(result["children"], 1)
+        self.assertEqual(len(added), 1)
+        self.assertEqual(added[0][3]["origin"], "sitemap_index")
+
+    def test_seed_sources_marks_rule_and_robots_origins(self) -> None:
+        runner = TaskRunner.__new__(TaskRunner)
+        runner.task = Task(
+            task_id="sitemap-seeds",
+            plan_id="fixture",
+            plan_version="1",
+            task_type="product",
+            input={},
+        )
+        runner.rule = SimpleNamespace(
+            sources=[
+                {
+                    "type": "sitemap",
+                    "urls": ["https://fixture.test/sitemap.xml"],
+                    "sitemap_patterns": ["product"],
+                }
+            ]
+        )
+        runner._target_product = None
+        runner._shopify = None
+        runner._robots_sitemaps = [
+            "https://fixture.test/sitemap.xml",
+            "https://fixture.test/robots-sitemap.xml",
+        ]
+        added: list[tuple[str, str, dict[str, Any] | None]] = []
+        runner._add_navigation = (
+            lambda url, source, parent=None, result=None: added.append(
+                (url, source, result)
+            )
+            or True
+        )
+
+        runner._seed_sources()
+
+        self.assertEqual(
+            [(url, result["origin"]) for url, _, result in added],
+            [
+                ("https://fixture.test/sitemap.xml", "rule"),
+                ("https://fixture.test/robots-sitemap.xml", "robots"),
+            ],
+        )
 
     def test_cancel_rejects_late_result(self) -> None:
         task = self._submit("cancel-flow")

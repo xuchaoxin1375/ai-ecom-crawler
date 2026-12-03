@@ -126,6 +126,7 @@ from ..runtime.cleanup import (
     remove_task_files,
     scan_task_components,
 )
+from ..runtime.discovery import build_discovery_payload
 from ..runtime.identity import code_fingerprint, frontend_info, git_info
 from ..runtime.models import (
     SAMPLE_COLLECTION_LIMITS,
@@ -4191,6 +4192,8 @@ def _item_payload(
         "occurred_at": item.updated_at,
         "attempts": item.attempts,
         "failure_class": item.failure_class,
+        "discovered_from": item.discovered_from,
+        "parent_url": item.parent_url,
         "result": result,
     }
 
@@ -6394,6 +6397,11 @@ def create_app(
         )
         return JSONResponse(content=payload, headers=headers)
 
+    @app.get("/api/tasks/{task_id}/discovery")
+    def get_task_discovery(task_id: str) -> dict[str, Any]:
+        task = require_task(task_id)
+        return build_discovery_payload(task, store, root / task.task_id)
+
     @app.get("/api/tasks/{task_id}/requests")
     def list_task_requests(
         task_id: str,
@@ -6659,10 +6667,14 @@ def create_app(
         order: Annotated[str, Query(pattern="^(asc|desc)$")] = "asc",
         include_description: bool = False,
         source_url: Annotated[str | None, Query(max_length=2048)] = None,
+        source: Annotated[str | None, Query(max_length=100)] = None,
     ) -> dict[str, Any]:
         task = require_task(task_id)
         item_type = "navigation" if kind == "url" else "product"
         items = store.items(task_id, item_type)
+        source_counts = store.item_source_counts(task_id, item_type)
+        if source:
+            items = [item for item in items if item.discovered_from == source]
         if source_url:
             wanted = source_url.strip().rstrip("/")
             items = [item for item in items if item.url.rstrip("/") == wanted]
@@ -6678,6 +6690,7 @@ def create_app(
         )
         return {
             "total": len(items),
+            "sources": source_counts,
             "items": [
                 _item_payload(item, product_index)
                 for item in items[offset : offset + limit]

@@ -334,6 +334,23 @@ describe("DataTable mobile cards", () => {
     });
   });
 
+  it("renders cards without a resize key when the container is narrow", () => {
+    withNarrowContainer(() => {
+      render(
+        <DataTable
+          caption="测试列表"
+          columns={columns}
+          rows={rows}
+          rowKey={(row) => row.id}
+          mobileCards
+        />,
+      );
+
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+      expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    });
+  });
+
   it("opens cards on double-click and ignores nested controls", () => {
     const onRowDoubleClick = vi.fn();
     withNarrowContainer(() => {

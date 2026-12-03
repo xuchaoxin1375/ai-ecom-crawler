@@ -1301,12 +1301,96 @@ export interface TaskItem {
   occurred_at: string;
   attempts: number;
   failure_class: string | null;
+  discovered_from?: string | null;
+  parent_url?: string | null;
   result: Record<string, unknown>;
+}
+
+export interface TaskItemSourceCount {
+  source: string | null;
+  count: number;
 }
 
 export interface TaskItemPage {
   total: number;
+  sources?: TaskItemSourceCount[];
   items: TaskItem[];
+}
+
+export interface TaskDiscoverySource {
+  source: string | null;
+  navigation_items: number;
+  product_urls: number;
+  states: Record<string, number>;
+  variants?: Record<string, number>;
+  declared_variants?: Record<string, number>;
+  pages?: number;
+  links?: number;
+  added?: number;
+  direct?: number;
+  fallback?: number;
+  skipped?: number;
+}
+
+export interface TaskDiscoverySitemap {
+  url: string;
+  state: string;
+  type: string | null;
+  compressed: boolean | null;
+  compression: string | null;
+  origin: string | null;
+  content_encoding: string | null;
+  locations: number | null;
+  children: number | null;
+  matched: number | null;
+  product_candidates: number | null;
+  added: number | null;
+  excluded: number | null;
+  skipped: number | null;
+}
+
+export interface TaskDiscoverySample {
+  url: string;
+  source: string | null;
+  parent_url: string | null;
+  item_type: string;
+  state: string;
+}
+
+export interface TaskDiscoveryDeclared {
+  entry_url: string;
+  rule_id: string;
+  rule_version: string;
+  sources: Record<string, unknown>[];
+  notes: string | null;
+}
+
+export interface TaskDiscovery {
+  task_id: string;
+  task_type: string;
+  available: boolean;
+  declared: TaskDiscoveryDeclared | null;
+  observed: {
+    sources: TaskDiscoverySource[];
+    totals: {
+      navigation_items: number;
+      product_urls: number;
+      processed: number;
+      valid: number;
+      excluded: number;
+      failed: number;
+      pending: number;
+    };
+    sitemaps: TaskDiscoverySitemap[];
+    samples: TaskDiscoverySample[];
+  } | null;
+  evidence: {
+    items_file: boolean;
+    requests_file: boolean;
+    missing: string[];
+    reason?: string;
+    message?: string;
+  };
 }
 
 export type TaskRequestLevel = "all" | "errors" | "retry" | "429";
@@ -2190,6 +2274,7 @@ export function getTaskItems(
   signal?: AbortSignal,
   includeDescription = false,
   sourceUrl?: string,
+  source?: string,
 ): Promise<TaskItemPage> {
   return getJson<TaskItemPage>(
     `/api/tasks/${encodeURIComponent(taskId)}/items${query({
@@ -2200,7 +2285,18 @@ export function getTaskItems(
       order,
       include_description: includeDescription,
       source_url: sourceUrl,
+      source,
     })}`,
+    signal,
+  );
+}
+
+export function getTaskDiscovery(
+  taskId: string,
+  signal?: AbortSignal,
+): Promise<TaskDiscovery> {
+  return getJson<TaskDiscovery>(
+    `/api/tasks/${encodeURIComponent(taskId)}/discovery`,
     signal,
   );
 }

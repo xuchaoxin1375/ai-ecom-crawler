@@ -6,6 +6,7 @@ import { formatClock, formatNumber, taskStateLabel } from "../../../lib/format";
 import { ErrorNotice } from "../../../components/ui/ErrorNotice";
 import { AnalysisDataTable } from "./AnalysisDataTable";
 import { DiscoveryBudget } from "./DiscoveryBudget";
+import { DiscoveryPath } from "./DiscoveryPath";
 import { FailureBreakdown } from "./FailureBreakdown";
 import { ThroughputChart } from "./ThroughputChart";
 import {
@@ -201,6 +202,7 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
   const [smoothingBuckets, setSmoothingBuckets] = useState(3);
   const [frozen, setFrozen] = useState(false);
   const [tableOpen, setTableOpen] = useState(false);
+  const [section, setSection] = useState<"overview" | "discovery">("overview");
 
   const active = isActiveState(task.state);
   const autoWindow = active ? 900 : null;
@@ -493,281 +495,323 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
         ) : null}
       </section>
 
-      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <Kpi
-          label="运行时长"
-          value={formatRunDuration(analysis.scope.run_seconds)}
-          detail="暂停不计入累计时长"
-        />
-        <Kpi
-          label="平均吞吐"
-          value={`${formatRate(analysis.summary.average_throughput_per_minute)} ${itemUnit}/分钟`}
-          detail={recentDetail}
-        />
-        <Kpi
-          label={discovery ? "有效网址率" : "有效率"}
-          value={formatPercent(analysis.summary.yield_rate)}
-          detail={`${formatNumber(analysis.summary.valid)} / ${formatNumber(
-            analysis.summary.processed,
-          )} 已处理`}
-        />
-        <Kpi
-          label={discovery ? "失败网址率" : "失败率"}
-          value={formatPercent(analysis.summary.failure_rate)}
-          detail={`${formatNumber(analysis.summary.failed)} / ${formatNumber(
-            analysis.summary.processed,
-          )} 已处理`}
-        />
+      <div
+        className="inline-flex rounded-control border border-line-strong bg-surface p-0.5"
+        role="tablist"
+        aria-label="运行分析分区"
+      >
+        {(
+          [
+            ["overview", "分析概览"],
+            ["discovery", "采集路径"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={section === key}
+            className={`h-11 rounded-[3px] px-3 text-xs font-medium sm:h-8 ${
+              section === key
+                ? "bg-accent-soft text-accent"
+                : "text-ink-2 hover:text-ink"
+            }`}
+            onClick={() => setSection(key)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
-      <DiagnosticNotice analysis={analysis} />
-      <RequestNotice analysis={analysis} />
-
-      {empty ? (
-        <section className="rounded-panel border border-line bg-surface px-6 py-10 text-center">
-          <h2 className="text-[17px] font-semibold text-ink">还没有可分析的时间桶</h2>
-          <p className="mx-auto mt-1 max-w-md text-sm leading-6 text-ink-2">
-            {active
-              ? "任务已开始，等第一个工作项完成后曲线会出现。"
-              : "这次运行没有产生商品级事件；可以查看运行明细或失败项。"}
-          </p>
-        </section>
-      ) : (
-        <section className="rounded-panel border border-line bg-surface">
-          <div className="border-b border-line px-4 py-4 sm:px-5">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h2 className="text-[17px] leading-6 font-semibold text-ink">
-                  产出与失败
-                </h2>
-                <p className="mt-0.5 text-xs leading-5 text-ink-3">
-                  {mode === "rate"
-                    ? `每个时间桶的实际${discovery ? "网址" : "商品"}数；请求指标默认关闭。`
-                    : `从运行开始累计到当前时间桶；请求指标默认关闭。`}
-                  {mode === "rate" && smooth
-                    ? ` 图表为 ${smoothingBuckets} 桶移动均值，数据表保留原始桶值。`
-                    : ""}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="inline-flex h-11 items-center gap-1.5 rounded-control border border-line bg-surface px-3 text-xs font-medium text-ink-2 hover:text-ink sm:h-8"
-                aria-expanded={settingsOpen}
-                aria-controls="analysis-chart-settings"
-                onClick={() => setSettingsOpen((value) => !value)}
-              >
-                <Settings size={13} aria-hidden="true" />
-                设置
-                <ChevronDown
-                  size={13}
-                  aria-hidden="true"
-                  className={settingsOpen ? "rotate-180" : undefined}
-                />
-              </button>
-            </div>
-
-            <div
-              id="analysis-chart-settings"
-              hidden={!settingsOpen}
-              className="mt-3 rounded-control border border-line bg-surface-muted px-3 py-3"
-            >
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-3 text-xs text-ink-2">
-                <div
-                  className="flex items-center gap-2"
-                  role="group"
-                  aria-label="线条样式"
-                >
-                  <span className="text-[11px] text-ink-3">线条</span>
-                  <div className="inline-flex h-11 rounded-control border border-line-strong bg-surface p-0.5 sm:h-8">
-                    {(["straight", "smooth"] as LineMode[]).map((value) => (
-                      <button
-                        key={value}
-                        type="button"
-                        aria-pressed={lineMode === value}
-                        className={`rounded-[3px] px-2.5 font-medium ${
-                          lineMode === value
-                            ? "bg-accent-soft text-accent"
-                            : "text-ink-2 hover:text-ink"
-                        }`}
-                        onClick={() => setLineMode(value)}
-                      >
-                        {value === "straight" ? "折线" : "曲线"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <label className="flex items-center gap-2">
-                  <span className="text-[11px] text-ink-3">线宽</span>
-                  <input
-                    type="range"
-                    min="1"
-                    max="5"
-                    step="0.5"
-                    value={lineWidth}
-                    aria-label="线宽"
-                    className="w-24 accent-accent"
-                    onChange={(event) => setLineWidth(Number(event.target.value))}
-                  />
-                  <output className="w-7 tabular text-[11px] text-ink-3">
-                    {lineWidth.toFixed(1)}
-                  </output>
-                </label>
-
-                <label className="inline-flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={showSymbols}
-                    onChange={(event) => setShowSymbols(event.target.checked)}
-                  />
-                  <span>节点</span>
-                </label>
-
-                <label className="inline-flex items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={smooth}
-                    disabled={mode === "cumulative"}
-                    title={
-                      mode === "cumulative" ? "累计模式不应用平滑" : "仅作用于速率模式"
-                    }
-                    onChange={(event) => setSmooth(event.target.checked)}
-                  />
-                  <span>平滑均值</span>
-                </label>
-                <label className="inline-flex items-center gap-1.5">
-                  <span className="text-[11px] text-ink-3">桶数</span>
-                  <input
-                    type="number"
-                    min="1"
-                    max="10"
-                    step="1"
-                    value={smoothingBuckets}
-                    disabled={!smooth || mode === "cumulative"}
-                    aria-label="平滑桶数"
-                    className="h-11 w-14 rounded-control border border-line-strong bg-surface px-2 text-xs text-ink sm:h-8"
-                    onChange={(event) =>
-                      setSmoothingBuckets(
-                        Math.max(1, Math.min(10, Number(event.target.value) || 1)),
-                      )
-                    }
-                  />
-                </label>
-
-                <div
-                  className="flex items-center gap-2"
-                  role="group"
-                  aria-label="纵轴范围"
-                >
-                  <span className="text-[11px] text-ink-3">纵轴</span>
-                  <div className="inline-flex h-11 rounded-control border border-line-strong bg-surface p-0.5 sm:h-8">
-                    {(["zero", "adaptive"] as AxisMode[]).map((value) => (
-                      <button
-                        key={value}
-                        type="button"
-                        aria-pressed={axisMode === value}
-                        className={`rounded-[3px] px-2.5 font-medium ${
-                          axisMode === value
-                            ? "bg-accent-soft text-accent"
-                            : "text-ink-2 hover:text-ink"
-                        }`}
-                        onClick={() => setAxisMode(value)}
-                      >
-                        {value === "zero" ? "从零" : "自适应"}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-              <p className="mt-2 text-[11px] leading-5 text-ink-3">
-                平滑均值只作用于速率模式；数据表始终保留原始时间桶值。
-              </p>
-            </div>
-
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              {ITEM_SERIES.map((series) => (
-                <LegendChip
-                  key={series.key}
-                  label={series.label}
-                  color={series.color}
-                  dashed={series.dashed}
-                  count={itemTotal(analysis, series.key)}
-                  active={visibility[series.key]}
-                  title={
-                    visibility[series.key] && visibleItemCount(visibility) === 1
-                      ? "至少保留一条产出曲线"
-                      : undefined
-                  }
-                  onClick={() => toggleSeries(series.key)}
-                />
-              ))}
-              <span
-                className="mx-1 hidden h-4 w-px bg-line sm:block"
-                aria-hidden="true"
-              />
-              {REQUEST_SERIES.map((series) => (
-                <LegendChip
-                  key={series.key}
-                  label={series.label}
-                  color={series.color}
-                  dashed={series.dashed}
-                  dotted={series.dotted}
-                  count={requestTotal(analysis, series.key)}
-                  active={visibility[series.key]}
-                  disabled={!analysis.requests.available}
-                  title={
-                    analysis.requests.available
-                      ? undefined
-                      : requestReasonLabel(analysis.requests.reason)
-                  }
-                  onClick={() => toggleSeries(series.key)}
-                />
-              ))}
-            </div>
-            {analysis.requests.available ? (
-              <p className="mt-2 text-[11px] leading-5 text-ink-3">
-                失败和请求使用独立右轴；请求打开后可与产出曲线同图，或切换成分图。
-              </p>
-            ) : null}
-          </div>
-
-          <div className="px-2 pb-2 pt-3 sm:px-3">
-            <ThroughputChart
-              analysis={analysis}
-              mode={mode}
-              chartMode={effectiveChartMode}
-              visibility={visibility}
-              lineMode={lineMode}
-              lineWidth={lineWidth}
-              showSymbols={showSymbols}
-              axisMode={axisMode}
-              smooth={smooth}
-              smoothingBuckets={smoothingBuckets}
+      {section === "overview" ? (
+        <>
+          <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+            <Kpi
+              label="运行时长"
+              value={formatRunDuration(analysis.scope.run_seconds)}
+              detail="暂停不计入累计时长"
+            />
+            <Kpi
+              label="平均吞吐"
+              value={`${formatRate(analysis.summary.average_throughput_per_minute)} ${itemUnit}/分钟`}
+              detail={recentDetail}
+            />
+            <Kpi
+              label={discovery ? "有效网址率" : "有效率"}
+              value={formatPercent(analysis.summary.yield_rate)}
+              detail={`${formatNumber(analysis.summary.valid)} / ${formatNumber(
+                analysis.summary.processed,
+              )} 已处理`}
+            />
+            <Kpi
+              label={discovery ? "失败网址率" : "失败率"}
+              value={formatPercent(analysis.summary.failure_rate)}
+              detail={`${formatNumber(analysis.summary.failed)} / ${formatNumber(
+                analysis.summary.processed,
+              )} 已处理`}
             />
           </div>
 
-          <div className="border-t border-line px-4 py-2.5 sm:px-5">
-            <button
-              type="button"
-              className="text-xs font-medium text-accent hover:underline"
-              aria-expanded={tableOpen}
-              onClick={() => setTableOpen((value) => !value)}
-            >
-              {tableOpen ? "收起数据表" : "展开数据表"}
-            </button>
-          </div>
-          {tableOpen ? (
-            <div className="border-t border-line px-4 py-4 sm:px-5">
-              <AnalysisDataTable analysis={analysis} mode={mode} />
-            </div>
-          ) : null}
-        </section>
-      )}
+          <DiagnosticNotice analysis={analysis} />
+          <RequestNotice analysis={analysis} />
 
-      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
-        <FailureBreakdown analysis={analysis} taskId={task.task_id} />
-        <DiscoveryBudget analysis={analysis} />
-      </div>
+          {empty ? (
+            <section className="rounded-panel border border-line bg-surface px-6 py-10 text-center">
+              <h2 className="text-[17px] font-semibold text-ink">
+                还没有可分析的时间桶
+              </h2>
+              <p className="mx-auto mt-1 max-w-md text-sm leading-6 text-ink-2">
+                {active
+                  ? "任务已开始，等第一个工作项完成后曲线会出现。"
+                  : "这次运行没有产生商品级事件；可以查看运行明细或失败项。"}
+              </p>
+            </section>
+          ) : (
+            <section className="rounded-panel border border-line bg-surface">
+              <div className="border-b border-line px-4 py-4 sm:px-5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h2 className="text-[17px] leading-6 font-semibold text-ink">
+                      产出与失败
+                    </h2>
+                    <p className="mt-0.5 text-xs leading-5 text-ink-3">
+                      {mode === "rate"
+                        ? `每个时间桶的实际${discovery ? "网址" : "商品"}数；请求指标默认关闭。`
+                        : `从运行开始累计到当前时间桶；请求指标默认关闭。`}
+                      {mode === "rate" && smooth
+                        ? ` 图表为 ${smoothingBuckets} 桶移动均值，数据表保留原始桶值。`
+                        : ""}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="inline-flex h-11 items-center gap-1.5 rounded-control border border-line bg-surface px-3 text-xs font-medium text-ink-2 hover:text-ink sm:h-8"
+                    aria-expanded={settingsOpen}
+                    aria-controls="analysis-chart-settings"
+                    onClick={() => setSettingsOpen((value) => !value)}
+                  >
+                    <Settings size={13} aria-hidden="true" />
+                    设置
+                    <ChevronDown
+                      size={13}
+                      aria-hidden="true"
+                      className={settingsOpen ? "rotate-180" : undefined}
+                    />
+                  </button>
+                </div>
+
+                <div
+                  id="analysis-chart-settings"
+                  hidden={!settingsOpen}
+                  className="mt-3 rounded-control border border-line bg-surface-muted px-3 py-3"
+                >
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-3 text-xs text-ink-2">
+                    <div
+                      className="flex items-center gap-2"
+                      role="group"
+                      aria-label="线条样式"
+                    >
+                      <span className="text-[11px] text-ink-3">线条</span>
+                      <div className="inline-flex h-11 rounded-control border border-line-strong bg-surface p-0.5 sm:h-8">
+                        {(["straight", "smooth"] as LineMode[]).map((value) => (
+                          <button
+                            key={value}
+                            type="button"
+                            aria-pressed={lineMode === value}
+                            className={`rounded-[3px] px-2.5 font-medium ${
+                              lineMode === value
+                                ? "bg-accent-soft text-accent"
+                                : "text-ink-2 hover:text-ink"
+                            }`}
+                            onClick={() => setLineMode(value)}
+                          >
+                            {value === "straight" ? "折线" : "曲线"}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <label className="flex items-center gap-2">
+                      <span className="text-[11px] text-ink-3">线宽</span>
+                      <input
+                        type="range"
+                        min="1"
+                        max="5"
+                        step="0.5"
+                        value={lineWidth}
+                        aria-label="线宽"
+                        className="w-24 accent-accent"
+                        onChange={(event) => setLineWidth(Number(event.target.value))}
+                      />
+                      <output className="w-7 tabular text-[11px] text-ink-3">
+                        {lineWidth.toFixed(1)}
+                      </output>
+                    </label>
+
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={showSymbols}
+                        onChange={(event) => setShowSymbols(event.target.checked)}
+                      />
+                      <span>节点</span>
+                    </label>
+
+                    <label className="inline-flex items-center gap-1.5">
+                      <input
+                        type="checkbox"
+                        checked={smooth}
+                        disabled={mode === "cumulative"}
+                        title={
+                          mode === "cumulative"
+                            ? "累计模式不应用平滑"
+                            : "仅作用于速率模式"
+                        }
+                        onChange={(event) => setSmooth(event.target.checked)}
+                      />
+                      <span>平滑均值</span>
+                    </label>
+                    <label className="inline-flex items-center gap-1.5">
+                      <span className="text-[11px] text-ink-3">桶数</span>
+                      <input
+                        type="number"
+                        min="1"
+                        max="10"
+                        step="1"
+                        value={smoothingBuckets}
+                        disabled={!smooth || mode === "cumulative"}
+                        aria-label="平滑桶数"
+                        className="h-11 w-14 rounded-control border border-line-strong bg-surface px-2 text-xs text-ink sm:h-8"
+                        onChange={(event) =>
+                          setSmoothingBuckets(
+                            Math.max(1, Math.min(10, Number(event.target.value) || 1)),
+                          )
+                        }
+                      />
+                    </label>
+
+                    <div
+                      className="flex items-center gap-2"
+                      role="group"
+                      aria-label="纵轴范围"
+                    >
+                      <span className="text-[11px] text-ink-3">纵轴</span>
+                      <div className="inline-flex h-11 rounded-control border border-line-strong bg-surface p-0.5 sm:h-8">
+                        {(["zero", "adaptive"] as AxisMode[]).map((value) => (
+                          <button
+                            key={value}
+                            type="button"
+                            aria-pressed={axisMode === value}
+                            className={`rounded-[3px] px-2.5 font-medium ${
+                              axisMode === value
+                                ? "bg-accent-soft text-accent"
+                                : "text-ink-2 hover:text-ink"
+                            }`}
+                            onClick={() => setAxisMode(value)}
+                          >
+                            {value === "zero" ? "从零" : "自适应"}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                  <p className="mt-2 text-[11px] leading-5 text-ink-3">
+                    平滑均值只作用于速率模式；数据表始终保留原始时间桶值。
+                  </p>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {ITEM_SERIES.map((series) => (
+                    <LegendChip
+                      key={series.key}
+                      label={series.label}
+                      color={series.color}
+                      dashed={series.dashed}
+                      count={itemTotal(analysis, series.key)}
+                      active={visibility[series.key]}
+                      title={
+                        visibility[series.key] && visibleItemCount(visibility) === 1
+                          ? "至少保留一条产出曲线"
+                          : undefined
+                      }
+                      onClick={() => toggleSeries(series.key)}
+                    />
+                  ))}
+                  <span
+                    className="mx-1 hidden h-4 w-px bg-line sm:block"
+                    aria-hidden="true"
+                  />
+                  {REQUEST_SERIES.map((series) => (
+                    <LegendChip
+                      key={series.key}
+                      label={series.label}
+                      color={series.color}
+                      dashed={series.dashed}
+                      dotted={series.dotted}
+                      count={requestTotal(analysis, series.key)}
+                      active={visibility[series.key]}
+                      disabled={!analysis.requests.available}
+                      title={
+                        analysis.requests.available
+                          ? undefined
+                          : requestReasonLabel(analysis.requests.reason)
+                      }
+                      onClick={() => toggleSeries(series.key)}
+                    />
+                  ))}
+                </div>
+                {analysis.requests.available ? (
+                  <p className="mt-2 text-[11px] leading-5 text-ink-3">
+                    失败和请求使用独立右轴；请求打开后可与产出曲线同图，或切换成分图。
+                  </p>
+                ) : null}
+              </div>
+
+              <div className="px-2 pb-2 pt-3 sm:px-3">
+                <ThroughputChart
+                  analysis={analysis}
+                  mode={mode}
+                  chartMode={effectiveChartMode}
+                  visibility={visibility}
+                  lineMode={lineMode}
+                  lineWidth={lineWidth}
+                  showSymbols={showSymbols}
+                  axisMode={axisMode}
+                  smooth={smooth}
+                  smoothingBuckets={smoothingBuckets}
+                />
+              </div>
+
+              <div className="border-t border-line px-4 py-2.5 sm:px-5">
+                <button
+                  type="button"
+                  className="text-xs font-medium text-accent hover:underline"
+                  aria-expanded={tableOpen}
+                  onClick={() => setTableOpen((value) => !value)}
+                >
+                  {tableOpen ? "收起数据表" : "展开数据表"}
+                </button>
+              </div>
+              {tableOpen ? (
+                <div className="border-t border-line px-4 py-4 sm:px-5">
+                  <AnalysisDataTable analysis={analysis} mode={mode} />
+                </div>
+              ) : null}
+            </section>
+          )}
+
+          <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-2">
+            <FailureBreakdown analysis={analysis} taskId={task.task_id} />
+            <DiscoveryBudget analysis={analysis} />
+          </div>
+        </>
+      ) : (
+        <DiscoveryPath
+          taskId={task.task_id}
+          taskActive={active}
+          taskType={task.task_type}
+        />
+      )}
     </div>
   );
 }

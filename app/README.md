@@ -420,7 +420,8 @@ runtime:
 - `GET /api/tasks`：支持 `state`、`task_type`、`site_key`、`include_archived`、`sort`、`order`。
 - `GET /api/tasks/{id}`
 - `GET /api/tasks/{id}/analysis`：单次运行聚合，支持 `window_seconds`、`bucket_seconds`、`start`／`end` 和 `ETag`。
-- `GET /api/tasks/{id}/items?kind=url|product`
+- `GET /api/tasks/{id}/discovery`：规则声明、实际来源贡献、sitemap 压缩／来源、样例 URL 和数据缺口；只读投影。
+- `GET /api/tasks/{id}/items?kind=url|product`：支持 `state`、`order`、`source`、`source_url` 和 `include_description`；返回 `discovered_from`、`parent_url` 与来源分面 `sources`。
 - `GET /api/tasks/{id}/download/csv|jsonl|summary`：CSV、原始 JSONL 和运行摘要附件。
 - `GET /api/tasks/{id}/data-directory`：运行目录路径与可打开原因。
 - `GET /api/tasks/{id}/export`
@@ -535,7 +536,7 @@ runtime:
 - 原网页预览：工作台实时数据、任务详情 CSV、商品／属性弹窗、运行日志、请求日志、失败样例、缺口样本、结果验收和建议入口的来源链接支持应用内浮动窗口。鼠标悬停约 220ms 弹出“内部窗口预览／新标签页打开”菜单，普通点击按系统设置 `source_link_mode` 执行（默认窗口），`Ctrl`／`Cmd` 点击保持新标签页；实时数据和 CSV 的缩略图／「图片」入口共用同款菜单，提供“弹窗内预览／新标签页打开原图”，实时数据商品列显示图片 URL 和复制按钮。系统设置和页内“预览设置”的「列表与预览」卡片可改「来源页与图片默认行为」。窗口优先显示任务抓取时存档，实时抓取按任务 → 服务 → 系统预览代理 → 直连尝试；站点用 `X-Frame-Options` 或 CSP `frame-ancestors` 禁止内嵌时自动切换清洗后的源码渲染，内嵌页面由浏览器直连。设计见 [`docs/67`](../docs/67-原网页预览与加载策略设计.md)。
 - 托管 worker 在服务生命周期内执行 `QUEUED` 任务；服务退出时先停止领取新任务，再等待已启动任务结束。
 - `--no-worker` 时创建／启动的任务保持 `QUEUED`，需要另跑 `ecom-crawler worker`；设计门已于 2026-11-22 通过，A16 1280 已于 2026-11-23 验收；四引擎跨浏览器已自验，真实 Safari／读屏未测。
-- 证据：`tests/test_web.py` 覆盖健康、规则目录、列表筛选、详情、items 分页、控制转移、归档／还原、SSE、导出白名单、单项下载和运行目录本机/远程分支；`tests/test_feedback.py` 覆盖质量反馈创建幂等、非终态创建、合并预检、查询／筛选、分诊和 422 envelope；`tests/test_page_preview.py` 覆盖原网页 URL／出口、X-Frame-Options／CSP、HTML 清洗、存档和 API 错误；`tests/test_workbench.py` 覆盖目录/任务定义、启动运行映射、最近任务、非终止移除 409、恢复、定义属性编辑、同级排序和历史运行加入；`tests/test_target.py` 覆盖站点解析、入口判定与“旧批次表/列必须消失”的 schema 断言；`tests/test_run_config.py` 覆盖运行配置读取／保存、定义同步、预算耗尽原地续采、导航重置、工作台启动策略、预算硬上限和跨重启计时。任务页的筛选、导出、归档和反馈逻辑由 `src/features/tasks/task.test.ts` 与浏览器实机走查覆盖；运行配置页签由 `src/features/workbench/WorkbenchRunConfigPanel.test.tsx` 覆盖；搜索框一键清空由 `src/components/ui/SearchInput.test.tsx` 和工作台页面测试覆盖。
+- 证据：`tests/test_web.py` 覆盖健康、规则目录、列表筛选、详情、items 分页、来源字段／筛选、控制转移、归档／还原、SSE、导出白名单、单项下载和运行目录本机/远程分支；`tests/test_run_discovery.py` 覆盖声明／实际来源投影、sitemap 压缩与来源、旧运行缺口、已清理空态和 API 只读；`tests/test_feedback.py` 覆盖质量反馈创建幂等、非终态创建、合并预检、查询／筛选、分诊和 422 envelope；`tests/test_page_preview.py` 覆盖原网页 URL／出口、X-Frame-Options／CSP、HTML 清洗、存档和 API 错误；`tests/test_workbench.py` 覆盖目录/任务定义、启动运行映射、最近任务、非终止移除 409、恢复、定义属性编辑、同级排序和历史运行加入；`tests/test_target.py` 覆盖站点解析、入口判定与“旧批次表/列必须消失”的 schema 断言；`tests/test_run_config.py` 覆盖运行配置读取／保存、定义同步、预算耗尽原地续采、导航重置、工作台启动策略、预算硬上限和跨重启计时。任务页的筛选、导出、归档和反馈逻辑由 `src/features/tasks/task.test.ts` 与浏览器实机走查覆盖；运行配置页签由 `src/features/workbench/WorkbenchRunConfigPanel.test.tsx` 覆盖；搜索框一键清空由 `src/components/ui/SearchInput.test.tsx` 和工作台页面测试覆盖。
 
 ## 输入契约
 

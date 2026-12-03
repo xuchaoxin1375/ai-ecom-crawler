@@ -255,6 +255,67 @@ export function itemStateTone(state: string | null | undefined): Tone {
   return "neutral";
 }
 
+const DISCOVERY_SOURCE_LABELS: Record<string, string> = {
+  sitemap: "站点地图",
+  listing: "分类/列表翻页",
+  html_index: "HTML 站点索引",
+  public_json: "公开 JSON",
+  shopify_json: "Shopify 商品 JSON",
+  entry_links: "入口页链接",
+  adapter: "浏览器适配器",
+  seed: "指定种子",
+};
+
+export function discoverySourceLabel(source: string | null | undefined): string {
+  if (!source) return "未知来源";
+  return DISCOVERY_SOURCE_LABELS[source] ?? source;
+}
+
+const ADVANCE_TYPE_LABELS: Record<string, string> = {
+  page_param: "页码参数",
+  next_link: "下一页链接",
+  load_more: "加载更多",
+  infinite_scroll: "无限滚动",
+  offset: "偏移分页",
+  cursor: "游标分页",
+  none: "不翻页",
+};
+
+export function advanceTypeLabel(type: string | null | undefined): string {
+  if (!type) return "—";
+  return ADVANCE_TYPE_LABELS[type] ?? type;
+}
+
+const SITEMAP_TYPE_LABELS: Record<string, string> = {
+  index: "站点地图索引",
+  urlset: "商品 URL 列表",
+};
+
+export function sitemapTypeLabel(type: string | null | undefined): string {
+  if (!type) return "未记录";
+  return SITEMAP_TYPE_LABELS[type] ?? type;
+}
+
+const SITEMAP_ORIGIN_LABELS: Record<string, string> = {
+  rule: "规则声明",
+  robots: "robots.txt",
+  sitemap_index: "站点地图索引",
+};
+
+export function sitemapOriginLabel(origin: string | null | undefined): string {
+  if (!origin) return "未记录";
+  return SITEMAP_ORIGIN_LABELS[origin] ?? origin;
+}
+
+export function sitemapCompressionLabel(
+  compressed: boolean | null | undefined,
+  compression: string | null | undefined,
+): string {
+  if (compressed === true || compression === "gzip") return "GZip 压缩的 XML";
+  if (compressed === false || compression === "none") return "普通 XML";
+  return "未记录";
+}
+
 const DESCRIPTION_STATUS_LABELS: Record<string, string> = {
   complete: "完整",
   partial: "部分",

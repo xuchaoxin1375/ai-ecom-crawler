@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   BuildStatus,
   TaskAnalysis,
+  TaskDiscovery,
   TaskRequestPage,
   TaskSummary,
   WorkbenchStartPreview,
@@ -171,6 +172,8 @@ function openTaskPage(
         return Response.json({ items: [], total: 0 });
       if (path === "/api/tasks/web-2/analysis")
         return Response.json({ ...analysis, task_id: "web-2" });
+      if (path === "/api/tasks/web-2/discovery")
+        return Response.json({ ...discoveryFixture, task_id: "web-2" });
       if (path === "/api/tasks/web-2/csv")
         return Response.json({ columns: [], rows: [], total: 0 });
       if (path === "/api/tasks/web-2/feedback")
@@ -235,6 +238,9 @@ function openTaskPage(
     }
     if (path === "/api/tasks/web-1/analysis") {
       return Response.json(analysis);
+    }
+    if (path === "/api/tasks/web-1/discovery") {
+      return Response.json(discoveryFixture);
     }
     if (path === "/api/tasks/web-1/csv")
       return Response.json({ columns: [], rows: [], total: 0 });
@@ -425,6 +431,34 @@ const analysisFixture: TaskAnalysis = {
     legacy_reasons: false,
   },
   diagnostics: [],
+};
+
+const discoveryFixture: TaskDiscovery = {
+  task_id: "web-1",
+  task_type: "product",
+  available: true,
+  declared: {
+    entry_url: "https://fixture.test/",
+    rule_id: "fixture-rule",
+    rule_version: "1",
+    sources: [],
+    notes: null,
+  },
+  observed: {
+    sources: [],
+    totals: {
+      navigation_items: 0,
+      product_urls: 0,
+      processed: 0,
+      valid: 0,
+      excluded: 0,
+      failed: 0,
+      pending: 0,
+    },
+    sitemaps: [],
+    samples: [],
+  },
+  evidence: { items_file: false, requests_file: false, missing: [] },
 };
 
 const requestsFixture: TaskRequestPage = {
@@ -1068,6 +1102,24 @@ describe("task detail recovery", () => {
         "aria-selected",
         "true",
       );
+    } finally {
+      unmount();
+    }
+  });
+
+  it("switches between analysis overview and discovery path", async () => {
+    const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?view=analysis");
+    try {
+      expect(await screen.findByRole("heading", { name: "产出与失败" })).toBeVisible();
+
+      fireEvent.click(screen.getByRole("tab", { name: "采集路径" }));
+      expect(await screen.findByRole("heading", { name: "采集路径" })).toBeVisible();
+      expect(
+        screen.queryByRole("heading", { name: "产出与失败" }),
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("tab", { name: "分析概览" }));
+      expect(await screen.findByRole("heading", { name: "产出与失败" })).toBeVisible();
     } finally {
       unmount();
     }

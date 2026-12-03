@@ -7214,6 +7214,47 @@
         "summary": "Get Task Data Directory"
       }
     },
+    "/api/tasks/{task_id}/discovery": {
+      "get": {
+        "operationId": "get_task_discovery_api_tasks__task_id__discovery_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Task Discovery Api Tasks  Task Id  Discovery Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Task Discovery"
+      }
+    },
     "/api/tasks/{task_id}/download/{kind}": {
       "get": {
         "operationId": "download_task_data_api_tasks__task_id__download__kind__get",
@@ -7707,6 +7748,23 @@
                 }
               ],
               "title": "Source Url"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
             }
           }
         ],

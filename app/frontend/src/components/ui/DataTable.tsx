@@ -150,6 +150,7 @@ export function DataTable<T>({
   onResetWidthsReady,
 }: DataTableProps<T>) {
   const resizable = Boolean(resizeKey);
+  const needsContainerWidth = resizable || mobileCards;
   const storageKey = resizeKey ? `ecom.table.${resizeKey}.columns.v1` : undefined;
   const specs: ColumnWidthSpec[] = resizable
     ? columns.map((column) => ({
@@ -184,7 +185,7 @@ export function DataTable<T>({
   const frozen = isCustomized;
 
   useEffect(() => {
-    if (!resizable) return;
+    if (!needsContainerWidth) return;
     const scroller = scrollerRef.current;
     if (!scroller) return;
     let frame = 0;
@@ -217,7 +218,7 @@ export function DataTable<T>({
       scroller.removeEventListener("scroll", schedule);
       observer?.disconnect();
     };
-  }, [resizable]);
+  }, [needsContainerWidth]);
 
   useEffect(() => {
     onWidthsCustomizedChange?.(isCustomized);
