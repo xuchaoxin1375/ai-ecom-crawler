@@ -1857,6 +1857,63 @@ export interface BuildResponse {
   build: BuildStatus;
 }
 
+export interface BuildEfficiencySignal {
+  code: string;
+  severity: "info" | "review" | "high";
+  summary: string;
+  evidence?: Record<string, unknown>;
+}
+
+export interface BuildEfficiency {
+  schema_version: number;
+  build_id: string;
+  available: boolean;
+  reason?: string | null;
+  generated_at?: string;
+  generated_by?: string;
+  llm_calls?: number;
+  engine_capabilities?: {
+    version?: string | null;
+    sha256?: string | null;
+    injected?: boolean;
+  };
+  skills?: {
+    recorded: boolean;
+    scrapling_official_available: boolean;
+    count?: number;
+  };
+  model?: Record<string, unknown> | null;
+  tools?: {
+    total: number;
+    failed: number;
+    failure_rate: number | null;
+    by_tool: Record<string, number>;
+    slowest: Array<{
+      tool: string;
+      duration_ms: number | null;
+      trace_index: number;
+    }>;
+  };
+  messages?: number;
+  phases?: number;
+  timing?: {
+    time_to_rule_ms: number | null;
+    duration_ms: number | null;
+  };
+  repairs?: { rounds: number; limit: number };
+  validation?: { status: string | null; reasons: string[] };
+  budget?: {
+    max_seconds: number | null;
+    used_seconds: number | null;
+    used_ratio: number | null;
+    exhausted: boolean;
+  };
+  tokens?: Record<string, number> | null;
+  cost?: number | null;
+  signals?: BuildEfficiencySignal[];
+  limitations?: string[];
+}
+
 export interface BuildListResponse {
   builds: BuildStatus[];
 }
@@ -3322,6 +3379,16 @@ export function getBuild(
   signal?: AbortSignal,
 ): Promise<BuildResponse> {
   return getJson<BuildResponse>(`/api/builds/${encodeURIComponent(buildId)}`, signal);
+}
+
+export function getBuildEfficiency(
+  buildId: string,
+  signal?: AbortSignal,
+): Promise<BuildEfficiency> {
+  return getJson<BuildEfficiency>(
+    `/api/builds/${encodeURIComponent(buildId)}/efficiency`,
+    signal,
+  );
 }
 
 export function getBuildSessionLink(

@@ -68,6 +68,7 @@ import {
 } from "../sites/build";
 import { LazyAgentConversation } from "../activity/LazyAgentConversation";
 import { useBuildStream } from "../sites/useBuildStream";
+import { BuildEfficiencyCard } from "./BuildEfficiencyCard";
 import { RuleCandidateCard } from "../rules/RuleCandidateCard";
 import { RuleEvidence } from "../rules/RuleEvidence";
 import { RuleSourceViewer } from "../rules/RuleSourceViewer";
@@ -1271,6 +1272,10 @@ export function BuildDetailPage() {
         }}
       />
       {factsPanel}
+      <BuildEfficiencyCard
+        buildId={build.build_id}
+        traceAvailable={build.trace_available}
+      />
       {eventsPanel}
       {build.state === "FINISHED" && build.outcome === "succeeded" ? (
         <p className="flex items-start gap-2 rounded-panel border border-success/25 bg-success-soft px-4 py-3 text-xs leading-5 text-success">

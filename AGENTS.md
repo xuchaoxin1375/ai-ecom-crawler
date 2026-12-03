@@ -25,6 +25,7 @@
 
 - 架构、契约、存量体检：`swe-gov`；规格、任务、验收与证据：`ai-verified-delivery`；测试：`web-app-testing`；界面：`frontend-design`／`frontend-qa`；文档：`project-docs`。
 - 采集领域：`product-crawl-workflow`、`resilient-browser-fetch`；只加载当前任务需要的入口，不复制 skill 正文。
+- 采集引擎与 Scrapling：`scrapling-official`（上游官方 skill，按需读取框架能力与限制）；它描述 Scrapling 本身，不替代本项目运行时文档，也不把上游示例直接当作生产规则。
 
 ## 用户视角的采集任务
 

@@ -82,6 +82,14 @@ async function renderBuild(
     if (path === "/api/builds/build-1") return Response.json({ build });
     if (path === "/api/builds/build-1/messages")
       return Response.json(messagesFixture(build));
+    if (path === "/api/builds/build-1/efficiency") {
+      return Response.json({
+        schema_version: 1,
+        build_id: "build-1",
+        available: false,
+        reason: "trace_missing",
+      });
+    }
     if (path === "/api/builds/build-1/session-link") {
       const available = Boolean(build.session_id) && build.state !== "CANCELLED";
       return Response.json({

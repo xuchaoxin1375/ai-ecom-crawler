@@ -2,7 +2,7 @@
 title: 构建 Agent Harness 集成与使用说明
 document_type: technical-guide
 status: provisional
-updated: 2026-12-01
+updated: 2026-12-03
 ---
 
 ## 目的与范围
@@ -36,10 +36,12 @@ updated: 2026-12-01
 每次构建一个独立目录：`<out-root>/builds/<build_id>/`。
 
 - `input/build-brief.md`：站点、范围、市场、预算、代理、输出契约和 robots 信息。
+- `input/engine-capabilities.md`：构建前的引擎能力卡（版本见 `docs/engine/engine-capabilities.md`）；构建记录版本和哈希，缺失时构建继续并记录 warning。
 - `input/reference-rule.yaml`：通用规则示例；修复时还有 `existing-rule.yaml` 和 `repair-context.json`。
 - `input/build-task.json`：机器可读目标、预算、权限规则和 skills 清单。
 - `work/AGENTS.md`：构建工作区规则，自动作为项目指令加载。
 - `out/plan/rule.yaml`、`out/evidence/build-notes.md`：Agent 的交付物。
+- `out/evidence/agent-efficiency.json`、`agent-efficiency.md`：宿主从 trace 生成的确定性效率报告；不调用模型，不自动改 brief、skill、规则或代码。
 - `out/result.json`、`out/session.ndjson`、`out/trace.json`／`trace.md`：结果、事件和复盘材料。
 - `logs/`、`control/`：宿主日志、暂停标志和依赖请求；Agent 不需要读写。
 

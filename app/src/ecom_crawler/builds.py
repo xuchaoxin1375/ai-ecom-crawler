@@ -54,12 +54,18 @@ from .harness import (
     HarnessEvent,
 )
 from .harness.adapter import BuildSession
+from .harness.capabilities import EngineCapabilities, load_engine_capabilities
 from .harness.contracts import HarnessDescriptor, SessionRef
 from .harness.dependencies import (
     DependencyPolicy,
     install_with_pip,
     install_with_uv,
     verify_with_python,
+)
+from .harness.efficiency import (
+    build_efficiency_report,
+    load_efficiency_report,
+    write_efficiency_report,
 )
 from .harness.provider import (
     HarnessConfig,
@@ -1561,6 +1567,7 @@ class BuildManager:
         self._repair_limits: dict[str, int] = {}
         self._repairs: dict[str, list[dict[str, Any]]] = {}
         self._repair_pending: set[str] = set()
+        self._engine_capabilities: dict[str, EngineCapabilities] = {}
         # Builds whose agent run finished before the host crashed.  Recovered
         # validation must not silently start a new paid repair turn.
         self._recovered_finalize: set[str] = set()
@@ -2600,6 +2607,9 @@ class BuildManager:
             node_name=workbench_node.name if workbench_node else None,
             site_key=site.site_key or record.site_key,
         )
+        engine_card, engine_meta = load_engine_capabilities()
+        if engine_card is not None:
+            self._engine_capabilities[record.build_id] = engine_card
         return BuildTask(
             build_id=record.build_id,
             site={
@@ -2650,6 +2660,7 @@ class BuildManager:
                 },
                 "robots_note": str(request.get("robots_note") or ""),
                 "robots_sitemaps": list(request.get("robots_sitemaps") or []),
+                "engine_capabilities": engine_meta,
                 **catalog,
                 **archive,
             },
@@ -2871,6 +2882,12 @@ class BuildManager:
             self._brief(site, task),
             encoding="utf-8",
         )
+        engine_card = self._engine_capabilities.pop(session.workspace.build_id, None)
+        if engine_card is not None:
+            (input_dir / "engine-capabilities.md").write_text(
+                engine_card.text,
+                encoding="utf-8",
+            )
         (session.workspace.work_dir / "AGENTS.md").write_text(
             self._agent_rules(),
             encoding="utf-8",
@@ -3683,7 +3700,10 @@ Read first, in this order:
 1. the brief named in the prompt (`../input/build-brief.md`,
    `../input/repair-brief.md` or `../input/rebuild-brief.md`);
 2. `../input/reference-rule.yaml` or `../input/existing-rule.yaml`;
-3. `../input/build-task.json` when present (machine-readable target and budget).
+3. `../input/build-task.json` when present (machine-readable target and budget);
+4. `../input/engine-capabilities.md` when present. Record its `version` in
+   `../out/evidence/build-notes.md` before planning discovery. It is a summary,
+   not a substitute for the brief or the rule contract.
 
 ## Self-check (required)
 
@@ -3719,7 +3739,9 @@ Read first, in this order:
   sample budget in place of generic skill defaults.
   Read their references or scripts as needed, but do not write into the skills
   directories. Other installed skills (`browser-automation`, `network-access`,
-  `htmlmini`, `scrapling-official`, ...) are available when relevant.
+  `htmlmini`, `scrapling-official`, ...) are available when relevant. For
+  Scrapling API or version questions, load `scrapling-official`; it describes
+  the framework, not a promise that this runtime supports the same features.
 - Use `resource-inventory` when you need local runtimes, browsers, Python
   engines or proxy availability. Its proxy probes are discovery only: at most
   3 candidates and 5 seconds total, counted against the brief's budget.
@@ -5698,6 +5720,81 @@ correct the rule; a currency or market mismatch fails host validation.
         last["resolved"] = resolved
 
 
+    def efficiency_report(self, build_id: str) -> dict[str, Any]:
+        record = self.store.get_build(build_id)
+        if record is None:
+            raise KeyError(f"unknown build: {build_id}")
+        if not record.workspace:
+            return {
+                "schema_version": 1,
+                "build_id": build_id,
+                "available": False,
+                "reason": "workspace_unavailable",
+                "llm_calls": 0,
+            }
+        workspace = Path(record.workspace)
+        if not workspace.is_dir():
+            return {
+                "schema_version": 1,
+                "build_id": build_id,
+                "available": False,
+                "reason": "workspace_unavailable",
+                "llm_calls": 0,
+            }
+        cached = load_efficiency_report(workspace)
+        trace_path = workspace / "out" / "trace.json"
+        if cached is not None:
+            report_path = (
+                workspace / "out" / "evidence" / "agent-efficiency.json"
+            )
+            try:
+                fresh = (
+                    not trace_path.is_file()
+                    or report_path.stat().st_mtime >= trace_path.stat().st_mtime
+                )
+            except OSError:
+                fresh = False
+            if fresh:
+                return cached
+        if not trace_path.is_file():
+            return {
+                "schema_version": 1,
+                "build_id": build_id,
+                "available": False,
+                "reason": "trace_missing",
+                "llm_calls": 0,
+            }
+        try:
+            trace = json.loads(trace_path.read_text(encoding="utf-8"))
+            task_path = workspace / "input" / "build-task.json"
+            task_payload = (
+                json.loads(task_path.read_text(encoding="utf-8"))
+                if task_path.is_file()
+                else {}
+            )
+            validation = (
+                trace.get("validation") if isinstance(trace, dict) else None
+            )
+            report = build_efficiency_report(
+                build_id=build_id,
+                workspace=workspace,
+                trace=trace if isinstance(trace, dict) else {},
+                build_task=task_payload if isinstance(task_payload, dict) else {},
+                validation=validation if isinstance(validation, dict) else None,
+                record=record,
+            )
+            write_efficiency_report(workspace, report)
+            return report
+        except Exception:
+            logger.exception("failed to compute agent efficiency report: %s", build_id)
+            return {
+                "schema_version": 1,
+                "build_id": build_id,
+                "available": False,
+                "reason": "report_error",
+                "llm_calls": 0,
+            }
+
     def _trace_meta(self, build_id: str, workspace: str | None) -> dict[str, Any]:
         cached = self._trace_meta_cache.get(build_id)
         if cached is not None:
@@ -5875,6 +5972,27 @@ correct the rule; a currency or market mismatch fails host validation.
             "\n".join(activity_lines) + "\n",
             encoding="utf-8",
         )
+        try:
+            task_path = session.workspace.input_dir / "build-task.json"
+            task_payload: dict[str, Any] = {}
+            if task_path.is_file():
+                try:
+                    loaded = json.loads(task_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    loaded = {}
+                if isinstance(loaded, dict):
+                    task_payload = loaded
+            report = build_efficiency_report(
+                build_id=build_id,
+                workspace=session.workspace.root,
+                trace=trace,
+                build_task=task_payload,
+                validation=validation,
+                record=self.store.get_build(build_id),
+            )
+            write_efficiency_report(session.workspace.root, report)
+        except Exception:
+            logger.exception("failed to write agent efficiency report: %s", build_id)
         # A summary may have been requested while the trace was being written;
         # drop that stale cache so the next read sees reasoning_retained.
         self._trace_meta_cache.pop(build_id, None)

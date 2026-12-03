@@ -4319,6 +4319,47 @@
         "summary": "Reply Build Dependency"
       }
     },
+    "/api/builds/{build_id}/efficiency": {
+      "get": {
+        "operationId": "get_build_efficiency_api_builds__build_id__efficiency_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "build_id",
+            "required": true,
+            "schema": {
+              "title": "Build Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Build Efficiency Api Builds  Build Id  Efficiency Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Build Efficiency"
+      }
+    },
     "/api/builds/{build_id}/events": {
       "get": {
         "description": "Stream the visible build timeline as it grows.\n\nThe payload is the same shape as ``/messages``; the first frame is a\n``snapshot`` and later changes are ``timeline`` frames.  This keeps the\nbuild view live without making the browser poll a large timeline every\nfew seconds.",

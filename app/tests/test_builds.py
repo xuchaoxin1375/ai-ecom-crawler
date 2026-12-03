@@ -1395,6 +1395,68 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertNotIn("If it disallows", brief)
         manager.shutdown()
 
+    def test_build_injects_engine_capabilities(self) -> None:
+        adapter = FakeBuildAdapter(self.root)
+        manager = self._manager(adapter)
+        record = manager.start(self.target)
+        workspace = Path(adapter.sessions[record.build_id].workspace.root)
+        card = workspace / "input" / "engine-capabilities.md"
+        self.assertTrue(card.is_file())
+        self.assertIn("## 发现来源", card.read_text(encoding="utf-8"))
+        task = json.loads(
+            (workspace / "input" / "build-task.json").read_text(encoding="utf-8")
+        )
+        meta = task["engine_capabilities"]
+        self.assertTrue(meta["injected"])
+        self.assertTrue(meta["version"])
+        self.assertEqual(len(meta["sha256"]), 64)
+        agents = (workspace / "work" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("engine-capabilities.md", agents)
+        manager.shutdown()
+
+    def test_efficiency_report_api_reads_build_trace(self) -> None:
+        adapter = FakeBuildAdapter(self.root, hang=True)
+        manager = self._manager(adapter)
+        record = manager.start(self.target)
+        workspace = Path(adapter.sessions[record.build_id].workspace.root)
+        (workspace / "out" / "trace.json").write_text(
+            json.dumps(
+                {
+                    "build_id": record.build_id,
+                    "counts": {
+                        "tools": 2,
+                        "failed_tools": 1,
+                        "by_tool": {"shell": 2},
+                        "messages": 1,
+                    },
+                    "tools": [
+                        {"name": "shell", "status": "completed", "duration_ms": 10},
+                        {"name": "shell", "status": "failed", "duration_ms": 20},
+                    ],
+                    "validation": {
+                        "status": "FAILED",
+                        "status_reasons": ["selector_not_found"],
+                    },
+                    "time": {
+                        "created_at": "2026-12-03T10:00:00Z",
+                        "updated_at": "2026-12-03T10:00:01Z",
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        with self._client(manager) as client:
+            response = client.get(f"/api/builds/{record.build_id}/efficiency")
+            self.assertEqual(response.status_code, 200, response.text)
+            payload = response.json()
+            self.assertTrue(payload["available"])
+            self.assertEqual(payload["tools"]["failed"], 1)
+            self.assertIn(
+                "validation_failed",
+                {signal["code"] for signal in payload["signals"]},
+            )
+        manager.shutdown()
+
     def test_build_assist_adds_operator_guidance(self) -> None:
         adapter = FakeBuildAdapter(self.root)
         manager = self._manager(adapter)
@@ -2102,6 +2164,14 @@ class BuildWorkflowTests(unittest.TestCase):
             build = self.store.get_build(build_id)
             self.assertIsNotNone(build)
             assert build is not None
+            self.assertTrue(
+                (
+                    Path(build.workspace)
+                    / "out"
+                    / "evidence"
+                    / "agent-efficiency.json"
+                ).is_file()
+            )
             self.assertEqual(build.validation["auto_collect"]["status"], "created")
             self.assertEqual(build.validation["auto_collect"]["node_id"], node_id)
             self.assertEqual(build.request["max_input_tokens"], 230000)

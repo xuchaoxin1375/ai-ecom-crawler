@@ -445,6 +445,7 @@ runtime:
 - `GET /api/builds/{id}/messages`
 - `GET /api/builds/{id}/events`
 - `GET /api/builds/{id}/trace`
+- `GET /api/builds/{id}/efficiency`：从构建 trace 生成或读取确定性效率报告；不调用模型，旧构建缺字段时返回部分结果或不可用
 
 **API 描述与事件**
 

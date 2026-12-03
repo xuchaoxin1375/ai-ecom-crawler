@@ -12628,6 +12628,16 @@ def create_app(
     def get_build(build_id: str) -> dict[str, Any]:
         return {"build": require_build(build_id)}
 
+    @app.get("/api/builds/{build_id}/efficiency")
+    def get_build_efficiency(build_id: str) -> dict[str, Any]:
+        require_build(build_id)
+        if build_manager is None:
+            raise _error("BUILD_UNAVAILABLE", "build agent is not configured", 409)
+        try:
+            return build_manager.efficiency_report(build_id)
+        except KeyError as exc:
+            raise _error("NOT_FOUND", str(exc), 404) from exc
+
     @app.get("/api/builds/{build_id}/session-link")
     def get_build_session_link(build_id: str) -> dict[str, Any]:
         if build_manager is None:
