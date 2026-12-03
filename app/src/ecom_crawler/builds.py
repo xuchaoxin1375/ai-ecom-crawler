@@ -76,6 +76,13 @@ from .harness.provider import (
     get_harness_provider,
     harness_descriptor,
 )
+from .harness.runtime_env import (
+    child_environment_overlay,
+    format_agent_rules,
+    format_brief_line,
+    resolve_build_python,
+    runtime_payload,
+)
 from .harness.trace import (
     build_trace,
     render_trace_markdown,
@@ -1462,6 +1469,7 @@ class BuildManager:
         extra_permissions: list[dict[str, Any]] | None = None,
         dependency_policy: DependencyPolicy | None = None,
         isolate_env: bool | None = None,
+        build_python: str | Path | None = None,
         read_only: bool = False,
     ) -> None:
         self.store = store
@@ -1477,6 +1485,10 @@ class BuildManager:
             if isolate_env is not None
             else os.environ.get("ECOM_BUILD_ISOLATE_ENV") == "1"
         )
+        try:
+            self.build_python = resolve_build_python(build_python)
+        except ValueError as exc:
+            raise BuildError(str(exc)) from exc
         self.model = model if model is not None else default_model()
         self._env_model_pool = os.environ.get("ECOM_BUILD_MODEL_POOL", "").strip()
         stored_pool = self.store.get_setting(MODEL_POOL_SETTING)
@@ -1673,6 +1685,7 @@ class BuildManager:
                     event_timeout=event_timeout,
                     capture_reasoning=self.reasoning_capture_enabled,
                     isolate_env=self.isolate_env,
+                    server_env=child_environment_overlay(self.build_python),
                 )
             )
 
@@ -2889,11 +2902,12 @@ class BuildManager:
                 engine_card.text,
                 encoding="utf-8",
             )
+        self._write_runtime_inputs(input_dir)
         (session.workspace.work_dir / "AGENTS.md").write_text(
             self._agent_rules(),
             encoding="utf-8",
         )
-        self._write_workspace_check(session.workspace)
+        self._write_workspace_check(session.workspace, self.build_python.path)
 
     @staticmethod
     def _prompt_history_path(workspace: str | Path) -> Path:
@@ -3106,11 +3120,26 @@ class BuildManager:
     def _clean_display_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return [strip_ansi(item) for item in items]
 
+    def _write_runtime_inputs(self, input_dir: Path) -> None:
+        (input_dir / "runtime.json").write_text(
+            json.dumps(
+                runtime_payload(self.build_python),
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
     @staticmethod
-    def _write_workspace_check(workspace: BuildWorkspace) -> None:
+    def _write_workspace_check(
+        workspace: BuildWorkspace,
+        build_python: Path | str | None = None,
+    ) -> None:
         """Write the local self-check the build agent runs before answering."""
 
         source_root = Path(__file__).resolve().parents[1]
+        target_python = Path(build_python or sys.executable)
         (workspace.work_dir / "samples").mkdir(parents=True, exist_ok=True)
         script = f'''#!/usr/bin/env python3
 """Host-provided self-check for this build workspace.
@@ -3120,14 +3149,41 @@ answer.  It uses the host manifest loader, selector preflight and description
 audit; it reads only local files and never fetches pages.
 """
 
+import os
 import sys
 from pathlib import Path
+
+BUILD_PYTHON = Path({str(target_python)!r})
+if BUILD_PYTHON.is_file():
+    target = BUILD_PYTHON.resolve()
+    if Path(sys.executable).resolve() != target:
+        try:
+            os.execv(
+                str(target),
+                [str(target), str(Path(__file__).resolve()), *sys.argv[1:]],
+            )
+        except OSError as exc:
+            print(
+                f"check_rule.py: cannot switch to build Python {{target}}: {{exc}}",
+                file=sys.stderr,
+            )
+else:
+    print(
+        f"check_rule.py: build Python not found: {{BUILD_PYTHON}}",
+        file=sys.stderr,
+    )
 
 SOURCE_ROOT = Path({str(source_root)!r})
 if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
-from ecom_crawler.cli import main
+try:
+    from ecom_crawler.cli import main
+except ModuleNotFoundError as exc:
+    raise SystemExit(
+        f"check_rule.py: missing module {{exc.name!r}}; run it with the build "
+        f"Python {{BUILD_PYTHON}} or put its directory first on PATH"
+    )
 
 WORK_DIR = Path(__file__).resolve().parent
 WORKSPACE = WORK_DIR.parent
@@ -3187,10 +3243,12 @@ raise SystemExit(
             ),
             encoding="utf-8",
         )
+        self._write_runtime_inputs(input_dir)
         (session.workspace.work_dir / "AGENTS.md").write_text(
             self._agent_rules(),
             encoding="utf-8",
         )
+        self._write_workspace_check(session.workspace, self.build_python.path)
 
     def _write_rebuild_inputs(
         self,
@@ -3232,10 +3290,12 @@ raise SystemExit(
             ),
             encoding="utf-8",
         )
+        self._write_runtime_inputs(input_dir)
         (session.workspace.work_dir / "AGENTS.md").write_text(
             self._agent_rules(),
             encoding="utf-8",
         )
+        self._write_workspace_check(session.workspace, self.build_python.path)
 
     def _write_replay_context(
         self, session: BuildSession, request: dict[str, Any]
@@ -3469,6 +3529,7 @@ from scratch. The previous rule is available at
 - Market / locale: `{site.market or "unknown"}` / `{site.language or "unknown"}`
 - Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
+{format_brief_line(self.build_python)}
 - Previous rule: `{site.rule_id or "?"}@{site.rule_version or "?"}`
 - Existing managed versions: {version_text}
 - Host validation sample: `{task.limits.get("max_products")}` products
@@ -3609,6 +3670,7 @@ prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
 - Market / locale: `{site.market or "unknown"}` / `{site.language or "unknown"}`
 - Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
+{format_brief_line(self.build_python)}
 - Previous rule: `{site.rule_id or "?"}@{site.rule_version or "?"}`
 - Existing managed versions: {version_text}
 - Host validation sample: `{task.limits.get("max_products")}` products
@@ -3694,7 +3756,7 @@ Use these URLs only if relevant to the rebuild.
         )
 
     def _agent_rules(self) -> str:
-        return """# Build agent operating rules
+        rules = """# Build agent operating rules
 
 Read first, in this order:
 
@@ -3719,6 +3781,17 @@ capability card disagree about whether the engine supports a capability, do not
 guess: verify with a bounded sample and record the conflict. The card describes
 current support; the brief may narrow the task scope but must not silently
 expand engine capabilities.
+
+## Budget checkpoints
+
+- By 50% of the wall-clock budget, write a minimal valid rule and run
+  `python check_rule.py`. If that is not possible, stop discovery and write
+  the smallest rule that covers the confirmed samples.
+- By 70%, stop discovery and probing; only fix the rule and collect required
+  evidence.
+- Leave at least 120 seconds for the self-check and `build-notes.md`.
+- At 90%, if `check_rule.py` still reports `ERROR`, stop adding scope and fix
+  those errors. Do not trade a working candidate for a larger unfinished one.
 
 ## Self-check (required)
 
@@ -3867,6 +3940,12 @@ expand engine capabilities.
 Write only the files named in the brief. The rule must remain a declarative
 candidate; the host validates and installs it.
 """
+        runtime_rules = format_agent_rules(self.build_python)
+        return rules.replace(
+            "## Source of truth and precedence",
+            runtime_rules + "\n## Source of truth and precedence",
+            1,
+        )
 
     def _resource_section(self, task: BuildTask) -> str:
         resources = task.extra.get("resources")
@@ -4022,9 +4101,9 @@ candidate; the host validates and installs it.
         stealth_instruction = (
             "If static and Patchright samples both hit a Cloudflare-style challenge, "
             "probe one product page with the `resilient-browser-fetch` skill and the "
-            f"host runtime Python `{sys.executable}`:\n\n"
+            f"build Python `{self.build_python.path}`:\n\n"
             "```text\n"
-            f'"{sys.executable}" "<resilient-browser-fetch>/scripts/resilient_fetch.py" '
+            f'"{self.build_python.path}" "<resilient-browser-fetch>/scripts/resilient_fetch.py" '
             "--url <product-url> --engine scrapling"
             f"{headful_flag} "
             "--profile-dir work/stealth-profile --timeout-ms 300000 "
@@ -4102,10 +4181,10 @@ by the host and can automatically queue collection for the site.
   requests are acceptable.
 {catalog_lines}- Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
-Budget checkpoint: write a minimal valid rule and run `python check_rule.py`
-by about 50% of the wall-clock budget; stop discovery by about 70% and leave
-at least 120 seconds for the self-check and its fixes. The host runs its own
-bounded validation.
+{format_brief_line(self.build_python)}
+Budget: follow the budget checkpoints in `AGENTS.md`; the host runs its own
+bounded validation. Write the minimal valid rule first, then improve it only
+while the self-check remains green.
 
 Reuse the first successful static response for field, selector and currency
 checks. Start with the reference manifest. Read schema or skill sections only

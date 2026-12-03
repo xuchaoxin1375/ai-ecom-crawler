@@ -8,6 +8,7 @@ page HTML or secrets from the trace.
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -15,11 +16,13 @@ from typing import Any
 from .capabilities import load_engine_capabilities
 from .trace import sanitize_visible_text
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 REPORT_MAX_BYTES = 64 * 1024
 FAILURE_RATE_REVIEW = 0.20
 BUDGET_REVIEW_RATIO = 0.90
 SIGNAL_SEVERITIES = {"info", "review", "high"}
+RUNTIME_MAX_PACKAGES = 20
+MISSING_MODULE_RE = re.compile(r"No module named ['\"]([^'\"]+)['\"]")
 
 
 def _read_json(path: Path, default: Any) -> Any:
@@ -118,6 +121,65 @@ def _self_check_failure_indexes(tools: list[dict[str, Any]]) -> list[int]:
     return indexes
 
 
+def _missing_modules(
+    tools: list[dict[str, Any]],
+) -> tuple[list[str], list[int]]:
+    modules: list[str] = []
+    indexes: list[int] = []
+    for index, tool in enumerate(tools):
+        output = tool.get("output")
+        if not isinstance(output, str):
+            continue
+        found = MISSING_MODULE_RE.findall(output[:8000])
+        if not found:
+            continue
+        indexes.append(index)
+        for name in found:
+            if name not in modules:
+                modules.append(name)
+    return modules[:10], indexes
+
+
+def _runtime_payload(workspace: Path) -> dict[str, Any]:
+    raw = _read_json(workspace / "input" / "runtime.json", None)
+    if not isinstance(raw, dict):
+        return {
+            "recorded": False,
+            "available": None,
+            "build_python": None,
+            "source": None,
+            "package_hints": [],
+            "crawl_baseline": None,
+        }
+    baseline = raw.get("crawl_baseline")
+    if not isinstance(baseline, dict):
+        baseline = {}
+    packages = baseline.get("packages")
+    if not isinstance(packages, list):
+        packages = []
+    hints = raw.get("package_hints")
+    if not isinstance(hints, list):
+        hints = []
+    return {
+        "recorded": True,
+        "available": bool(raw.get("available")),
+        "build_python": _safe_text(raw.get("build_python"), limit=300) or None,
+        "source": str(raw.get("source") or "") or None,
+        "package_hints": [str(name) for name in hints[:20]],
+        "crawl_baseline": {
+            "available": bool(baseline.get("available")),
+            "version": str(baseline.get("version") or "") or None,
+            "package_count": _as_int(baseline.get("package_count")),
+            "browser": str(baseline.get("browser") or "") or None,
+            "home": _safe_text(baseline.get("home"), limit=300) or None,
+            "error": _safe_text(baseline.get("error"), limit=200) or None,
+            "packages": [
+                str(name) for name in packages[:RUNTIME_MAX_PACKAGES]
+            ],
+        },
+    }
+
+
 def _slowest_tools(tools: list[dict[str, Any]], limit: int = 5) -> list[dict[str, Any]]:
     rows: list[tuple[int, dict[str, Any]]] = []
     for index, tool in enumerate(tools):
@@ -214,6 +276,8 @@ def build_efficiency_report(
     failure_indexes = _tool_failure_indexes(tools)
     nonzero_exit_indexes = _nonzero_exit_indexes(tools)
     self_check_failure_indexes = _self_check_failure_indexes(tools)
+    missing_modules, missing_module_indexes = _missing_modules(tools)
+    runtime_payload = _runtime_payload(workspace_path)
     if tool_total and tool_total == len(tools):
         failed_tools = len(failure_indexes)
     elif counted_failed is not None:
@@ -323,6 +387,31 @@ def build_efficiency_report(
                 trace_indexes=failure_indexes,
             )
         )
+    if missing_modules:
+        signals.append(
+            _signal(
+                "missing_dependency",
+                "review",
+                "工具输出显示缺少 Python 模块："
+                + ", ".join(missing_modules),
+                modules=missing_modules,
+                trace_indexes=missing_module_indexes,
+            )
+        )
+    baseline_payload = runtime_payload.get("crawl_baseline")
+    if (
+        runtime_payload.get("recorded")
+        and isinstance(baseline_payload, dict)
+        and not baseline_payload.get("available")
+    ):
+        signals.append(
+            _signal(
+                "crawl_baseline_missing",
+                "review",
+                "本次构建没有可用的共享 crawl 基线，采集库可能缺失",
+                error=baseline_payload.get("error"),
+            )
+        )
     if self_check_failure_indexes:
         signals.append(
             _signal(
@@ -391,6 +480,12 @@ def build_efficiency_report(
         limitations.append("engine capability card not injected")
     if not skills_payload["recorded"]:
         limitations.append("skills manifest unavailable")
+    if (
+        runtime_payload.get("recorded")
+        and isinstance(runtime_payload.get("crawl_baseline"), dict)
+        and not runtime_payload["crawl_baseline"].get("available")
+    ):
+        limitations.append("shared crawl baseline unavailable")
 
     return {
         "schema_version": SCHEMA_VERSION,
@@ -408,6 +503,7 @@ def build_efficiency_report(
             "injected": injected,
         },
         "skills": skills_payload,
+        "runtime": runtime_payload,
         "model": trace.get("model"),
         "tools": {
             "total": tool_total,
@@ -444,12 +540,31 @@ def render_efficiency_markdown(report: dict[str, Any]) -> str:
     validation = (
         report.get("validation") if isinstance(report.get("validation"), dict) else {}
     )
+    runtime = report.get("runtime") if isinstance(report.get("runtime"), dict) else {}
+    baseline = (
+        runtime.get("crawl_baseline")
+        if isinstance(runtime.get("crawl_baseline"), dict)
+        else {}
+    )
+    if runtime.get("recorded") and baseline.get("available"):
+        runtime_label = (
+            f"crawl baseline {baseline.get('version') or 'unknown'} "
+            f"({baseline.get('package_count') or '?'} packages)"
+        )
+    elif runtime.get("recorded"):
+        runtime_label = (
+            f"crawl baseline unavailable: "
+            f"{baseline.get('error') or 'not recorded'}"
+        )
+    else:
+        runtime_label = "not recorded"
     lines = [
         f"# Agent efficiency: {report.get('build_id') or '-'}",
         "",
         f"- Generated by: `{report.get('generated_by') or 'host'}`",
         f"- LLM calls: `{report.get('llm_calls', 0)}`",
         f"- Engine card: `{(report.get('engine_capabilities') or {}).get('version') or 'not injected'}`",
+        f"- Runtime: `{runtime_label}`",
         f"- Tools: `{tools.get('total', 0)}` (failed: `{tools.get('failed', 0)}`)",
         f"- Validation: `{validation.get('status') or 'unavailable'}`",
         f"- Time to rule: `{timing.get('time_to_rule_ms')}` ms",

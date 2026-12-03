@@ -32,6 +32,7 @@ from ecom_crawler.harness.opencode import (
 )
 from ecom_crawler.harness.opencode_events import normalize_event
 from ecom_crawler.harness.provider import (
+    HarnessConfig,
     HarnessProviderError,
     OpenCodeProvider,
     get_harness_provider,
@@ -963,6 +964,19 @@ class HarnessTests(unittest.TestCase):
         self.assertNotIn("ECOM_TEST_AMBIENT", env)
         self.assertEqual(env["ECOM_TEST_EXPLICIT"], "explicit")
         self.assertEqual(env.get("PATH"), os.environ.get("PATH"))
+
+    def test_provider_passes_build_environment_to_server(self) -> None:
+        adapter = OpenCodeProvider().create_adapter(
+            HarnessConfig(
+                workspace_root=self.root,
+                server_env={"PATH": "C:/crawl-base/Scripts", "ECOM_BUILD_PYTHON": "x"},
+            )
+        )
+        self.assertIsNotNone(adapter.server)
+        self.assertEqual(
+            adapter.server.extra_env["PATH"], "C:/crawl-base/Scripts"
+        )
+        self.assertEqual(adapter.server.extra_env["ECOM_BUILD_PYTHON"], "x")
 
     def test_server_process_manager_starts_and_stops(self) -> None:
         script = self.root / "fake_server.py"

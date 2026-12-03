@@ -86,8 +86,9 @@ class EfficiencyReportTests(unittest.TestCase):
             record=None,
         )
 
-        self.assertEqual(report["schema_version"], 2)
+        self.assertEqual(report["schema_version"], 3)
         self.assertEqual(report["llm_calls"], 0)
+        self.assertFalse(report["runtime"]["recorded"])
         self.assertEqual(report["tools"]["total"], 10)
         self.assertEqual(report["tools"]["failed"], 3)
         self.assertEqual(report["tools"]["by_tool"], {"shell": 6, "read": 4})
@@ -130,6 +131,59 @@ class EfficiencyReportTests(unittest.TestCase):
         codes = {signal["code"] for signal in report["signals"]}
         self.assertIn("failed_tools", codes)
         self.assertIn("self_check_failed", codes)
+
+    def test_missing_dependency_and_missing_baseline_are_reported(self) -> None:
+        (self.workspace / "input" / "runtime.json").write_text(
+            json.dumps(
+                {
+                    "build_python": "C:/crawl-base/.venv/Scripts/python.exe",
+                    "source": "host",
+                    "available": True,
+                    "crawl_baseline": {
+                        "available": False,
+                        "version": None,
+                        "error": "baseline.json not found",
+                        "packages": [],
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        trace = self.trace()
+        trace["tools"] = [
+            {
+                "name": "shell",
+                "status": "completed",
+                "exit": 1,
+                "output": "ModuleNotFoundError: No module named 'requests'",
+            },
+            {
+                "name": "shell",
+                "status": "completed",
+                "exit": 1,
+                "output": "ModuleNotFoundError: No module named \"yaml\"",
+            },
+        ]
+
+        report = build_efficiency_report(
+            build_id="build-test",
+            workspace=self.workspace,
+            trace=trace,
+        )
+
+        codes = {signal["code"] for signal in report["signals"]}
+        self.assertIn("missing_dependency", codes)
+        self.assertIn("crawl_baseline_missing", codes)
+        dependency = next(
+            signal for signal in report["signals"]
+            if signal["code"] == "missing_dependency"
+        )
+        self.assertEqual(dependency["evidence"]["modules"], ["requests", "yaml"])
+        self.assertEqual(
+            report["runtime"]["crawl_baseline"]["error"],
+            "baseline.json not found",
+        )
+        self.assertIn("shared crawl baseline unavailable", report["limitations"])
 
     def test_engine_card_version_mismatch_emits_stale_signal(self) -> None:
         current = SimpleNamespace(version="2026.12.03-9")

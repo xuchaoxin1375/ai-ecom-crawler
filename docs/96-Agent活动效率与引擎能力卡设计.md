@@ -200,6 +200,7 @@ P0 先人工维护，再加机器检查：
 | `out/trace.json` | 模型、outcome、tokens、cost、工具状态和耗时、阶段、修复轮次 |
 | `out/agent-activity.jsonl` | 活动时间线索引和缺失检查 |
 | `input/build-task.json` | 预算、skills、能力卡版本、任务标识 |
+| `input/runtime.json` | 构建 Python 来源、共享 crawl 基线版本、包数和关键包 |
 | `validation.json` / `change-summary.json` | 预检、验证失败、修复和变更结果 |
 | `out/evidence/build-notes.md` | 只读取有界摘要，用于解释和缺口，不做关键词判决 |
 | `out/plan/rule.yaml` | 判断是否产出规则；只记录存在性、mtime 和哈希，不读正文到报告 |
@@ -219,8 +220,15 @@ P0 先人工维护，再加机器检查：
 | `validation.status` / `reasons` | 来自 validation；只保留状态、原因码和有界摘要 |
 | `budget.used_ratio` / `exhausted` | 任务预算和实际耗时／tokens；不可得时为 `null` |
 | `tokens` / `cost` | 来自 trace；缺失时为 `null` |
+| `runtime` | 来自 `input/runtime.json`；记录构建 Python、来源、基线版本、包数和错误；旧构建为 `recorded=false` |
 | `signals[]` | 确定性规则产生的待复核项，见下表 |
 | `limitations[]` | trace 缺失、reasoning 未保留、旧构建、数据截断等 |
+
+### 构建运行时（2026-12-03 补充）
+
+- 构建优先使用 `ECOM_BUILD_PYTHON`，其次使用共享 crawl 基线（`CRAWL_BASE_HOME` 或平台默认路径），最后回退宿主 app Python。
+- 构建 shell 的 `PATH` 首位是构建 Python 目录；`check_rule.py` 也会切换到该解释器，避免裸 `python` 命中系统 Python。
+- 基线不可用时，`runtime.json` 记录错误并产生 `crawl_baseline_missing`，但不自动安装包或创建 venv。
 
 ### 待复核信号
 
@@ -232,6 +240,8 @@ P0 先人工维护，再加机器检查：
 | `no_rule_output` | 终态没有 `out/plan/rule.yaml` | high | 构建没有可验证规则 |
 | `failed_tools` | 工具 status 非 `completed` 或 `exit` 非零 | review | 列出失败工具名；高失败率升级为 high |
 | `high_tool_failure_rate` | 失败率 ≥ 20% 且工具数 ≥ 5 | high | 可能是工具、权限或指令问题 |
+| `missing_dependency` | 工具输出含 `No module named '...'` | review | 列出缺失模块和 trace 索引；优先检查构建 Python 是否接上 crawl 基线 |
+| `crawl_baseline_missing` | `runtime.json` 记录基线不可用 | review | 采集库可能缺失；不自动安装，先修运行时 |
 | `self_check_failed` | shell／execute 非零退出且输出含 `ERROR:`／`FAILED:` | high | 自检已报错，构建不应继续宣称完成 |
 | `late_rule_output` | 首次规则出现时已用至少 80% 时长预算 | review | 说明探索或写规则过慢，后续易被预算截断 |
 | `auto_repair_used` | 修复轮次 > 0 | review | 结合验证原因看是否可提前预检 |
@@ -245,7 +255,7 @@ P0 先人工维护，再加机器检查：
 
 ```json
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "build_id": "build-...",
   "generated_at": "2026-12-03T12:00:00Z",
   "generated_by": "host",
@@ -254,6 +264,20 @@ P0 先人工维护，再加机器检查：
     "version": "2026.12.03-2",
     "sha256": "...",
     "injected": true
+  },
+  "runtime": {
+    "recorded": true,
+    "available": true,
+    "build_python": "C:/crawl-base/.venv/Scripts/python.exe",
+    "source": "crawl_baseline",
+    "package_hints": ["requests", "lxml", "playwright"],
+    "crawl_baseline": {
+      "available": true,
+      "version": "2026.11.20",
+      "package_count": 37,
+      "browser": "installed",
+      "error": null
+    }
   },
   "tools": {
     "total": 42,

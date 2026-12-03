@@ -9,7 +9,7 @@ one build session.
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
@@ -40,6 +40,7 @@ class HarnessConfig:
     event_timeout: float | None = None
     capture_reasoning: bool = False
     isolate_env: bool = False
+    server_env: dict[str, str] = field(default_factory=dict)
 
 
 class HarnessProvider(Protocol):
@@ -54,12 +55,11 @@ class OpenCodeProvider:
     descriptor = OPENCODE_DESCRIPTOR
 
     def create_adapter(self, config: HarnessConfig) -> HarnessAdapter:
-        server = None
-        if config.isolate_env:
-            server = OpenCodeServer(
-                cwd=config.workspace_root,
-                inherit_env=False,
-            )
+        server = OpenCodeServer(
+            cwd=config.workspace_root,
+            inherit_env=not config.isolate_env,
+            env=config.server_env,
+        )
         return OpenCodeHttpAdapter(
             config.workspace_root,
             server=server,

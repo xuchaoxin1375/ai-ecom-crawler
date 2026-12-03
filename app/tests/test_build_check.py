@@ -245,7 +245,12 @@ class BuildCheckTest(unittest.TestCase):
             samples = workspace.work_dir / "samples"
             samples.mkdir(parents=True)
             (samples / "widget.html").write_text(SAMPLE_HTML, encoding="utf-8")
-            BuildManager._write_workspace_check(workspace)
+            BuildManager._write_workspace_check(workspace, sys.executable)
+            script = (workspace.work_dir / "check_rule.py").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("os.execv", script)
+            self.assertIn(repr(str(Path(sys.executable))), script)
 
             result = subprocess.run(
                 [sys.executable, str(workspace.work_dir / "check_rule.py")],

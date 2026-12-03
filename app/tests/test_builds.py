@@ -1412,6 +1412,17 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertEqual(len(meta["sha256"]), 64)
         agents = (workspace / "work" / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("engine-capabilities.md", agents)
+        brief = (workspace / "input" / "build-brief.md").read_text(encoding="utf-8")
+        self.assertIn("Runtime: build Python is", brief)
+        runtime = json.loads(
+            (workspace / "input" / "runtime.json").read_text(encoding="utf-8")
+        )
+        self.assertTrue(runtime["build_python"])
+        self.assertIn(
+            runtime["source"], {"crawl_baseline", "env", "explicit", "host"}
+        )
+        self.assertIn("## Python runtime", agents)
+        self.assertIn(str(runtime["build_python"]), agents)
         manager.shutdown()
 
     def test_efficiency_report_api_reads_build_trace(self) -> None:

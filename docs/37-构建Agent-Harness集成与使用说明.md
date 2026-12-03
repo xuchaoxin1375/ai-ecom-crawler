@@ -180,7 +180,7 @@ python -m uv run --project app ecom-crawler serve `
 | `ECOM_BUILD_PROXY` | 构建默认出口；主机验证沿用 |
 | `ECOM_FETCH_PROXY` | 运行期静态／浏览器 fetcher 出口 |
 | `ECOM_BUILD_SKILLS_DIR` | 额外或固定的 skills 根 |
-| `ECOM_BUILD_PYTHON` | 专用 build venv 的 Python；未设置时不安装依赖 |
+| `ECOM_BUILD_PYTHON` | 专用 build venv 的 Python，也是构建 Agent 的默认解释器；未设置时自动使用共享 crawl 基线，仍没有则回退宿主 app Python。依赖安装器仍需 allowlist。 |
 | `ECOM_BUILD_DEPENDENCY_ALLOWLIST` | 逗号分隔的 `name==version`；仅在 `ECOM_BUILD_PYTHON` 设置后生效 |
 | `ECOM_BUILD_DEV_TRACE` | 兼容保留；默认思考已开启，不再需要此开关 |
 | `ECOM_BUILD_CAPTURE_REASONING` | 默认开启实时 reasoning；设为 `0` 关闭 |
