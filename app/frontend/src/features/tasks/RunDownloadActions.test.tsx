@@ -96,6 +96,26 @@ describe("RunDownloadActions", () => {
     );
   });
 
+  it("falls back to a readable site-and-run filename", async () => {
+    const fetchMock = vi.fn(async () => {
+      return new Response("name\nSample\n", {
+        status: 200,
+        headers: { "Content-Type": "text/csv" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { showToast } = renderActions();
+
+    fireEvent.click(screen.getByRole("button", { name: "下载 CSV" }));
+
+    await waitFor(() =>
+      expect(showToast).toHaveBeenCalledWith(
+        "success",
+        expect.stringContaining("fixture.test-20261203-100000Z-products.csv"),
+      ),
+    );
+  });
+
   it("lists the fine-grained downloads and opens the ZIP package", async () => {
     const fetchMock = vi.fn(async () => {
       return new Response("zip", {

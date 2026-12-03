@@ -4040,14 +4040,43 @@ def _item_payload(
     }
 
 
+def _task_site_label(task: Task) -> str:
+    raw = (task.site_key or task.domain_key or "").strip().lower()
+    raw = raw.removeprefix("www.")
+    if raw:
+        raw = re.sub(r"[^a-z0-9.-]+", "-", raw).strip("-.")
+    if not raw:
+        for key in ("input_url", "target_entry", "sample_url"):
+            candidate = task.input.get(key)
+            if not isinstance(candidate, str) or not candidate.strip():
+                continue
+            host = (urlsplit(candidate).hostname or "").strip().lower()
+            host = host.removeprefix("www.")
+            host = re.sub(r"[^a-z0-9.-]+", "-", host).strip("-.")
+            if host:
+                raw = host
+                break
+    return raw or "task"
+
+
+def _task_run_stamp(task: Task) -> str:
+    raw = task.started_at or task.created_at
+    try:
+        moment = datetime.fromisoformat(raw)
+    except (AttributeError, TypeError, ValueError):
+        return "unknown-time"
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC).strftime("%Y%m%d-%H%M%SZ")
+
+
+def _safe_artifact_name(task: Task, label: str, suffix: str) -> str:
+    raw = f"{_task_site_label(task)}-{_task_run_stamp(task)}-{label}{suffix}"
+    return re.sub(r"[^A-Za-z0-9_.-]+", "-", raw)
+
+
 def _safe_filename(task: Task) -> str:
-    raw = f"{task.task_id}-{task.plan_version}.zip"
-    return re.sub(r"[^A-Za-z0-9_.-]+", "-", raw)
-
-
-def _safe_artifact_name(task: Task, suffix: str) -> str:
-    raw = f"{task.task_id}-{task.plan_version}{suffix}"
-    return re.sub(r"[^A-Za-z0-9_.-]+", "-", raw)
+    return _safe_artifact_name(task, "run", ".zip")
 
 
 def _render_products_csv(records: Iterable[dict[str, Any]]) -> str:
@@ -6352,7 +6381,7 @@ def create_app(
             return FileResponse(
                 path,
                 media_type="application/json",
-                filename=_safe_artifact_name(task, "-task-result.json"),
+                filename=_safe_artifact_name(task, "summary", ".json"),
                 headers={"Cache-Control": "no-store"},
             )
         if kind == "jsonl":
@@ -6368,7 +6397,7 @@ def create_app(
             return FileResponse(
                 path,
                 media_type="application/x-ndjson",
-                filename=_safe_artifact_name(task, ".jsonl"),
+                filename=_safe_artifact_name(task, "products", ".jsonl"),
                 headers={"Cache-Control": "no-store"},
             )
         if task.task_type == "discovery":
@@ -6378,7 +6407,7 @@ def create_app(
             return FileResponse(
                 path,
                 media_type="text/csv",
-                filename=_safe_artifact_name(task, "-urls.csv"),
+                filename=_safe_artifact_name(task, "urls", ".csv"),
                 headers={"Cache-Control": "no-store"},
             )
         path = task_dir / "products.csv"
@@ -6386,7 +6415,7 @@ def create_app(
             return FileResponse(
                 path,
                 media_type="text/csv",
-                filename=_safe_artifact_name(task, ".csv"),
+                filename=_safe_artifact_name(task, "products", ".csv"),
                 headers={"Cache-Control": "no-store"},
             )
         path = task_dir / "products.jsonl"
@@ -6398,7 +6427,7 @@ def create_app(
             media_type="text/csv",
             headers={
                 "Content-Disposition": (
-                    f'attachment; filename="{_safe_artifact_name(task, ".csv")}"'
+                    f'attachment; filename="{_safe_artifact_name(task, "products", ".csv")}"'
                 ),
                 "Cache-Control": "no-store",
             },

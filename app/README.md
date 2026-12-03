@@ -526,6 +526,7 @@ runtime:
 ### 运行与界面
 
 - 导出 zip 只允许 `products.csv`、`task-result.json`、`records.jsonl` 和 `diagnostics/` 下的排除／失败文件；`partial=true` 才允许导出未结束任务。运行详情页的单项下载走 `/api/tasks/{id}/download/{kind}`：产品运行 CSV 优先读 `products.csv`、缺失时从 `products.jsonl` 生成；发现型运行 CSV 读 `urls.csv`；`summary` 只对终态返回。规则 YAML 复用规则版本源码接口。`POST /open-directory` 只在回环请求下打开运行目录，远程用户使用 `GET /data-directory` 返回的路径自行打开。
+- 下载文件名统一为 `{站点域名}-{运行开始时间}-{类型}.{扩展名}`：运行时间取 UTC、格式 `YYYYMMDD-HHmmssZ`，类型为 `products`、`urls`、`summary`、`rule` 或 `run`；同一运行的文件共用前缀，例如 `familidoo.fr-20261202-222641Z-products.csv`、`familidoo.fr-20261202-222641Z-run.zip`。
 - 页面支持列表（状态、结果／覆盖、质量异常数）、创建（市场／语言由规则包确定并显示）、详情、控制按钮、计数（7 张主卡 + 完整计数行）、质量异常、商品预览（价格、币种、正文状态、缺失字段、可展开字段来源）、items 和导出；页首显示服务／worker 状态，`QUEUED` 详情显示排队原因；控制请求显示“已受理”，最终状态以账本为准；取消需二次确认。真实案例走查见 `experiments/d08/ui-preview/`（`web-946474de5cf1`，familidoo 6／6、0 失败、0 条质量异常；暂停／恢复／取消、归档／还原、导出和错误提示通过）。
 - `frontend/` 构建后由 FastAPI 在根路径提供 React 前端，静态资源挂在 `/assets/`。入口是 `http://127.0.0.1:<port>/workbench`，任务入口是 `/tasks`，构建记录是 `/builds`，回收站是 `/settings/trash`。前端未构建时，`/` 返回 503 `UI_NOT_BUILT`，提示先构建 `frontend/dist`。
 - 原网页预览：工作台实时数据、任务详情 CSV、商品／属性弹窗、运行日志、请求日志、失败样例、缺口样本、结果验收和建议入口的来源链接支持应用内浮动窗口。鼠标悬停约 220ms 弹出“内部窗口预览／新标签页打开”菜单，普通点击按系统设置 `source_link_mode` 执行（默认窗口），`Ctrl`／`Cmd` 点击保持新标签页；实时数据和 CSV 的缩略图／「图片」入口共用同款菜单，提供“弹窗内预览／新标签页打开原图”，实时数据商品列显示图片 URL 和复制按钮。系统设置和页内“预览设置”的「列表与预览」卡片可改「来源页与图片默认行为」。窗口优先显示任务抓取时存档，实时抓取按任务 → 服务 → 系统预览代理 → 直连尝试；站点用 `X-Frame-Options` 或 CSP `frame-ancestors` 禁止内嵌时自动切换清洗后的源码渲染，内嵌页面由浏览器直连。设计见 [`docs/67`](../docs/67-原网页预览与加载策略设计.md)。

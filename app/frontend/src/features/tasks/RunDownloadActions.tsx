@@ -74,6 +74,36 @@ function isLocalPage(): boolean {
   );
 }
 
+function filenameStem(task: TaskSummary): string {
+  const site = (task.site_key || task.domain_key || "task")
+    .trim()
+    .toLowerCase()
+    .replace(/^www\./, "")
+    .replace(/[^a-z0-9.-]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const moment = new Date(task.started_at || task.created_at);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  const stamp = Number.isNaN(moment.getTime())
+    ? "unknown-time"
+    : `${moment.getUTCFullYear()}${pad(moment.getUTCMonth() + 1)}${pad(
+        moment.getUTCDate(),
+      )}-${pad(moment.getUTCHours())}${pad(moment.getUTCMinutes())}${pad(
+        moment.getUTCSeconds(),
+      )}Z`;
+  return `${site || "task"}-${stamp}`;
+}
+
+function fallbackFilename(task: TaskSummary, kind: TaskDownloadKind): string {
+  const stem = filenameStem(task);
+  if (kind === "csv") {
+    return `${stem}-${task.task_type === "discovery" ? "urls" : "products"}.csv`;
+  }
+  if (kind === "jsonl") {
+    return `${stem}-products.jsonl`;
+  }
+  return `${stem}-summary.json`;
+}
+
 export function RunDownloadActions({
   task,
   resultsCleared,
@@ -100,7 +130,7 @@ export function RunDownloadActions({
     try {
       const filename = await saveDownload(
         taskDownloadUrl(task.task_id, kind),
-        `${task.task_id}-${kind}`,
+        fallbackFilename(task, kind),
       );
       showToast("success", `已开始下载${label}：${filename}`);
     } catch (error) {
@@ -115,7 +145,7 @@ export function RunDownloadActions({
     try {
       const filename = await saveDownload(
         taskExportUrl(task.task_id, false),
-        `${task.task_id}.zip`,
+        `${filenameStem(task)}-run.zip`,
       );
       showToast("success", `已开始下载整包：${filename}`);
     } catch (error) {
@@ -131,11 +161,9 @@ export function RunDownloadActions({
       const ruleId = task.rule?.rule_id ?? task.plan_id;
       const ruleVersion = task.rule?.rule_version ?? task.plan_version;
       const source = await getRuleVersionSource(ruleId, ruleVersion);
-      const filename = (
-        source.empty
-          ? "rule-template.yaml"
-          : `${source.rule_id}-${source.rule_version}.yaml`
-      ).replace(/[^A-Za-z0-9_.@-]+/g, "-");
+      const filename = `${filenameStem(task)}-${
+        source.empty ? "rule-template" : "rule"
+      }.yaml`;
       saveBlob(
         new Blob([source.content], { type: "text/yaml;charset=utf-8" }),
         filename,

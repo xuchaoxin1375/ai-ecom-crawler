@@ -763,6 +763,11 @@ class WebApiTests(unittest.TestCase):
         self.assertFalse(payload["live"])
 
     def test_export_zip_uses_allowlist(self) -> None:
+        self.store.update_task(
+            "task-1",
+            site_key="fixture.test",
+            started_at="2026-12-03T10:00:00Z",
+        )
         response = self.client.get("/api/tasks/task-1/export")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["content-type"], "application/zip")
@@ -780,6 +785,10 @@ class WebApiTests(unittest.TestCase):
             },
         )
         self.assertNotIn("secret.txt", names)
+        self.assertIn(
+            'filename="fixture.test-20261203-100000Z-run.zip"',
+            response.headers["content-disposition"],
+        )
         self.assertEqual(export_manifest["result_validity"], "UNKNOWN")
         self.assertIn("历史对照", export_manifest["warning"])
 
@@ -792,14 +801,26 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(partial.status_code, 404)
 
     def test_task_download_csv_and_summary(self) -> None:
+        self.store.update_task(
+            "task-1",
+            site_key="fixture.test",
+            started_at="2026-12-03T10:00:00Z",
+        )
         csv_response = self.client.get("/api/tasks/task-1/download/csv")
         self.assertEqual(csv_response.status_code, 200)
         self.assertTrue(csv_response.headers["content-type"].startswith("text/csv"))
-        self.assertIn("attachment", csv_response.headers["content-disposition"])
+        self.assertIn(
+            'filename="fixture.test-20261203-100000Z-products.csv"',
+            csv_response.headers["content-disposition"],
+        )
         self.assertEqual(csv_response.text.replace("\r\n", "\n"), "source_url,name\n")
 
         summary = self.client.get("/api/tasks/task-1/download/summary")
         self.assertEqual(summary.status_code, 200)
+        self.assertIn(
+            'filename="fixture.test-20261203-100000Z-summary.json"',
+            summary.headers["content-disposition"],
+        )
         self.assertEqual(summary.json()["counts"]["valid_products"], 1)
 
     def test_task_download_csv_renders_live_jsonl(self) -> None:
@@ -826,6 +847,26 @@ class WebApiTests(unittest.TestCase):
         self.assertIn("Live sample", response.text)
         self.assertIn("6.45", response.text)
         self.assertIn("https://fixture.test/live.html", response.text)
+
+    def test_task_download_discovery_csv_uses_urls_name(self) -> None:
+        discovery = make_task(
+            "discovery-1",
+            task_type="discovery",
+            site_key="discovery.test",
+        )
+        discovery.started_at = "2026-12-03T11:00:00Z"
+        self.store.create_task(discovery)
+        task_dir = self.out_root / "discovery-1"
+        task_dir.mkdir()
+        (task_dir / "urls.csv").write_text("url\nhttps://example.test/\n", encoding="utf-8")
+
+        response = self.client.get("/api/tasks/discovery-1/download/csv")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            'filename="discovery.test-20261203-110000Z-urls.csv"',
+            response.headers["content-disposition"],
+        )
 
     def test_task_download_rejects_cleared_results_and_discovery_jsonl(self) -> None:
         cleared = make_task("cleared-1")
