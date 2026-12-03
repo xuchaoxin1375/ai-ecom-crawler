@@ -239,6 +239,24 @@ class OptionAndCategoryTests(unittest.TestCase):
             "Frame#Metal: Glossy Black|Metal: White",
         )
 
+    def test_option_price_delta_handles_thousands_separator(self) -> None:
+        groups = normalize_options(
+            [
+                {
+                    "name": "Optional Pouf",
+                    "values": [
+                        "Without Pouf",
+                        "With Round Pouf:\u00a0 + £1,132.00",
+                        "With Medium Rectangular Pouf:\u00a0 + £661.00",
+                    ],
+                }
+            ]
+        )
+        self.assertEqual(
+            serialize_options(groups),
+            "Optional Pouf#Without Pouf|With Round Pouf|With Medium Rectangular Pouf",
+        )
+
     def test_option_serialization_escapes_reserved_characters(self) -> None:
         groups = normalize_options(
             [{"name": "Size#1", "values": ["S|M", "Red~Blue", "back\\slash"]}]

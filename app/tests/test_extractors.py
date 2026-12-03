@@ -194,6 +194,7 @@ class OptionGroupPlaceholderTests(unittest.TestCase):
                 <option value="">Select:</option>
                 <option value="56504">Metal: White</option>
                 <option value="56518">Metal: Glossy Black:&nbsp; + &pound;35.00</option>
+                <option value="56519">Metal: Gold:&nbsp; + &pound;1,132.00</option>
               </select>
             </div>
           </div>
@@ -208,7 +209,7 @@ class OptionGroupPlaceholderTests(unittest.TestCase):
         )
         self.assertEqual(
             product.values["options"],
-            "Size#Small|Medium~Frame#Metal: White|Metal: Glossy Black",
+            "Size#Small|Medium~Frame#Metal: White|Metal: Glossy Black|Metal: Gold",
         )
 
 

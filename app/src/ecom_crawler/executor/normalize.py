@@ -67,7 +67,8 @@ QUANTITY_NAMES = {
 }
 PRICE_DELTA_RE = re.compile(
     r"\s*[（(]?\s*[+-]\s*(?:[€$£¥]|EUR|USD|GBP|CHF|CAD|AUD)?\s*"
-    r"\d+(?:[.,]\d{1,2})?\s*[)）]?\s*$",
+    r"(?:\d{1,3}(?:[ .,]\d{3})*(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)"
+    r"\s*[)）]?\s*$",
     re.IGNORECASE,
 )
 HTML_TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
