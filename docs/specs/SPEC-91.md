@@ -88,7 +88,7 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 设计：[91-运行详情下载菜单设计.md](../91-运行详情下载菜单设计.md)。
 - 决策：[ADR 0042](../adr/0042-运行数据目录打开与下载拆分.md)。
 - 后端：`api` 分组 219 项、`ruff` 通过；新增测试覆盖 CSV 文件、JSONL 回退、结果清理、发现型 JSONL、目录本机/远程分支。
-- 前端：439 项测试、lint、typecheck、format、build 通过；新增 `RunDownloadActions` 7 项测试和运行详情下载菜单断言。
+- 前端：440 项测试、lint、typecheck、format、build 通过；新增 `RunDownloadActions` 8 项测试和运行详情下载菜单断言。
 - 真实入口：8765 重启后使用 `web-d8ac108a2eed` 走查 1280／390；CSV、摘要、JSONL 和 ZIP 返回 200；目录查询返回可打开，打开目录返回 `opened=true`，页面 Toast 正常。OpenAPI 快照已重生成。
 - 未覆盖：真实局域网设备访问、Linux/macOS 文件管理器、只读服务页面点击打开目录；由单元测试或代码分支覆盖，不作为已实测。
 
