@@ -5,30 +5,26 @@ import {
   type CSSProperties,
   type FocusEvent,
   type KeyboardEvent,
-  type ReactNode,
 } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { isWorkbenchFullBleedPath } from "./pageShell";
 import {
   Cpu,
   FlaskConical,
   Layers,
-  ListTodo,
-  ListTree,
   MemoryStick,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
-  Settings2,
-  Trash2,
-  Wrench,
   X,
 } from "lucide-react";
 import { getHealth, getSystemInfo } from "../lib/api";
 import { cn } from "../lib/cn";
 import { PreviewSettingsProvider } from "../lib/previewSettings";
 import { PagePreviewProvider } from "../features/preview/PagePreviewProvider";
+import { SETTINGS_WORKSPACES } from "../features/settings/settingsWorkspaces";
+import { SidebarNav } from "./SidebarNav";
 
 const SIDEBAR_KEY = "ecom.sidebar.pinned";
 const SIDEBAR_EXPANDED = 248;
@@ -54,99 +50,6 @@ function persistPinned(pinned: boolean): void {
   } catch {
     // Persistence is a preference, not a functional requirement.
   }
-}
-
-function SidebarLink({
-  to,
-  icon,
-  label,
-  expanded,
-  end = false,
-  onPointerNavigate,
-}: {
-  to: string;
-  icon: ReactNode;
-  label: string;
-  expanded: boolean;
-  end?: boolean;
-  onPointerNavigate?: () => void;
-}) {
-  return (
-    <NavLink
-      className={({ isActive }) =>
-        cn(
-          "flex h-9 items-center gap-2.5 overflow-hidden rounded-control px-2.5 text-sm text-ink-2 transition-colors hover:bg-surface-muted hover:text-ink",
-          isActive && "bg-accent-soft font-semibold text-ink",
-        )
-      }
-      to={to}
-      end={end}
-      aria-label={expanded ? undefined : label}
-      title={expanded ? undefined : label}
-      onClick={(event) => {
-        if (event.detail > 0) onPointerNavigate?.();
-      }}
-    >
-      <span
-        className="flex h-5 w-5 shrink-0 items-center justify-center text-ink-3"
-        aria-hidden="true"
-      >
-        {icon}
-      </span>
-      <span
-        className={cn(
-          "overflow-hidden whitespace-nowrap transition-transform",
-          SIDEBAR_DURATION,
-          SIDEBAR_EASE_SOFT,
-          expanded ? "translate-x-0" : "-translate-x-1",
-        )}
-        aria-hidden={!expanded || undefined}
-      >
-        {label}
-      </span>
-    </NavLink>
-  );
-}
-
-function SidebarGroup({
-  label,
-  expanded,
-  showLabel = true,
-  children,
-}: {
-  label: string;
-  expanded: boolean;
-  showLabel?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <div className="relative grid gap-0.5" role="group" aria-label={label}>
-      {showLabel ? (
-        <div className="relative h-7" aria-hidden={!expanded || undefined}>
-          <span
-            aria-hidden="true"
-            className={cn(
-              "pointer-events-none absolute left-2 right-2 top-1/2 h-px bg-line transition-opacity",
-              SIDEBAR_DURATION,
-              SIDEBAR_EASE_SOFT,
-              expanded ? "opacity-0" : "opacity-100",
-            )}
-          />
-          <p
-            className={cn(
-              "pointer-events-none absolute inset-x-0 top-0 px-2.5 pb-1 pt-2 text-[10px] font-semibold tracking-[0.08em] text-ink-3 uppercase transition-opacity",
-              SIDEBAR_DURATION,
-              SIDEBAR_EASE_SOFT,
-              expanded ? "opacity-100" : "opacity-0",
-            )}
-          >
-            {label}
-          </p>
-        </div>
-      ) : null}
-      {children}
-    </div>
-  );
 }
 
 function ServicePill() {
@@ -189,28 +92,6 @@ function ServicePill() {
       <span className="hidden lg:inline">{text}</span>
       <span className="lg:hidden">{shortText}</span>
     </span>
-  );
-}
-
-function DevModePill() {
-  const system = useQuery({
-    queryKey: ["system"],
-    queryFn: ({ signal }) => getSystemInfo(signal),
-    refetchInterval: 15_000,
-    staleTime: 5_000,
-  });
-  if (!system.data?.server.dev_no_auth_active) return null;
-  if (!system.data.server.auth_required) return null;
-  return (
-    <Link
-      to="/settings"
-      className="hidden items-center gap-1.5 rounded-full border border-warning/20 bg-warning-soft px-2.5 py-1 text-[11px] whitespace-nowrap text-warning transition-colors hover:bg-warning-soft/80 md:inline-flex"
-      title="本机请求跳过访问密钥；局域网仍需登录。点击打开系统设置。"
-      aria-label="开发免登录：本机请求跳过访问密钥，局域网仍需登录；打开系统设置"
-    >
-      <FlaskConical size={12} aria-hidden="true" />
-      <span>开发免登录</span>
-    </Link>
   );
 }
 
@@ -273,6 +154,28 @@ function ResourcePill() {
   );
 }
 
+function DevModePill() {
+  const system = useQuery({
+    queryKey: ["system"],
+    queryFn: ({ signal }) => getSystemInfo(signal),
+    refetchInterval: 15_000,
+    staleTime: 5_000,
+  });
+  if (!system.data?.server.dev_no_auth_active) return null;
+  if (!system.data.server.auth_required) return null;
+  return (
+    <Link
+      to="/settings/access"
+      className="hidden items-center gap-1.5 rounded-full border border-warning/20 bg-warning-soft px-2.5 py-1 text-[11px] whitespace-nowrap text-warning transition-colors hover:bg-warning-soft/80 md:inline-flex"
+      title="本机请求跳过访问密钥；局域网仍需登录。点击打开系统设置。"
+      aria-label="开发免登录：本机请求跳过访问密钥，局域网仍需登录；打开系统设置"
+    >
+      <FlaskConical size={12} aria-hidden="true" />
+      <span>开发免登录</span>
+    </Link>
+  );
+}
+
 export function AppShell() {
   const location = useLocation();
   const mainRef = useRef<HTMLElement | null>(null);
@@ -318,6 +221,9 @@ export function AppShell() {
   }, [isWorkbench]);
 
   useEffect(() => {
+    const settingsTitle = SETTINGS_WORKSPACES.find(
+      (workspace) => workspace.path === location.pathname,
+    )?.label;
     const title = isTaskDetail
       ? "运行详情"
       : isWorkbenchTaskDetail
@@ -329,7 +235,7 @@ export function AppShell() {
             : isTrash
               ? "回收站"
               : isSystemSettings
-                ? "系统设置"
+                ? (settingsTitle ?? "系统设置")
                 : location.pathname.startsWith("/workbench")
                   ? "任务工作台"
                   : location.pathname.startsWith("/tasks")
@@ -609,69 +515,14 @@ export function AppShell() {
         onKeyDown={handleKeyDown}
       >
         <div className="flex h-full flex-col">
-          <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="主导航">
-            <div className="space-y-1">
-              <SidebarGroup label="采集工作台" expanded={visualOpen} showLabel={false}>
-                <SidebarLink
-                  to="/workbench"
-                  icon={<ListTree size={17} />}
-                  label="任务工作台"
-                  expanded={visualOpen}
-                  onPointerNavigate={() => {
-                    if (!pinned) setFocused(false);
-                  }}
-                />
-                <SidebarLink
-                  to="/tasks"
-                  icon={<ListTodo size={17} />}
-                  label="Agent 运行记录"
-                  expanded={visualOpen}
-                  onPointerNavigate={() => {
-                    if (!pinned) setFocused(false);
-                  }}
-                />
-              </SidebarGroup>
-              <SidebarGroup label="规则与设置" expanded={visualOpen}>
-                <SidebarLink
-                  to="/builds"
-                  icon={<Wrench size={17} />}
-                  label="构建记录"
-                  expanded={visualOpen}
-                  onPointerNavigate={() => {
-                    if (!pinned) setFocused(false);
-                  }}
-                />
-                <SidebarLink
-                  to="/models"
-                  icon={<Cpu size={17} />}
-                  label="模型配置"
-                  expanded={visualOpen}
-                  onPointerNavigate={() => {
-                    if (!pinned) setFocused(false);
-                  }}
-                />
-                <SidebarLink
-                  to="/settings"
-                  end
-                  icon={<Settings2 size={17} />}
-                  label="系统设置"
-                  expanded={visualOpen}
-                  onPointerNavigate={() => {
-                    if (!pinned) setFocused(false);
-                  }}
-                />
-                <SidebarLink
-                  to="/settings/trash"
-                  icon={<Trash2 size={17} />}
-                  label="回收站"
-                  expanded={visualOpen}
-                  onPointerNavigate={() => {
-                    if (!pinned) setFocused(false);
-                  }}
-                />
-              </SidebarGroup>
-            </div>
-          </nav>
+          <SidebarNav
+            expanded={visualOpen}
+            idPrefix="desktop"
+            allowHoverBranches
+            onNavigate={() => {
+              if (!pinned) setFocused(false);
+            }}
+          />
 
           <div className="border-t border-line px-3 py-3">
             <button
@@ -749,57 +600,7 @@ export function AppShell() {
                 <X size={18} aria-hidden="true" />
               </button>
             </div>
-            <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="主导航">
-              <div className="space-y-1">
-                <SidebarGroup label="采集工作台" expanded showLabel={false}>
-                  <SidebarLink
-                    to="/workbench"
-                    icon={<ListTree size={17} />}
-                    label="任务工作台"
-                    expanded
-                    onPointerNavigate={closeMobile}
-                  />
-                  <SidebarLink
-                    to="/tasks"
-                    icon={<ListTodo size={17} />}
-                    label="Agent 运行记录"
-                    expanded
-                    onPointerNavigate={closeMobile}
-                  />
-                </SidebarGroup>
-                <SidebarGroup label="规则与设置" expanded>
-                  <SidebarLink
-                    to="/builds"
-                    icon={<Wrench size={17} />}
-                    label="构建记录"
-                    expanded
-                    onPointerNavigate={closeMobile}
-                  />
-                  <SidebarLink
-                    to="/models"
-                    icon={<Cpu size={17} />}
-                    label="模型配置"
-                    expanded
-                    onPointerNavigate={closeMobile}
-                  />
-                  <SidebarLink
-                    to="/settings"
-                    end
-                    icon={<Settings2 size={17} />}
-                    label="系统设置"
-                    expanded
-                    onPointerNavigate={closeMobile}
-                  />
-                  <SidebarLink
-                    to="/settings/trash"
-                    icon={<Trash2 size={17} />}
-                    label="回收站"
-                    expanded
-                    onPointerNavigate={closeMobile}
-                  />
-                </SidebarGroup>
-              </div>
-            </nav>
+            <SidebarNav expanded idPrefix="mobile" onNavigate={closeMobile} />
             <div className="border-t border-line px-4 py-3">
               <p className="text-xs leading-5 text-ink-3">
                 本地单用户工作台；服务地址由当前浏览器决定。

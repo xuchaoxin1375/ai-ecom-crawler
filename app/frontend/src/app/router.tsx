@@ -116,12 +116,63 @@ export const router = createHashRouter([
       {
         path: "settings",
         element: lazyPage(() =>
-          import("../features/settings/SystemSettingsPage").then(
-            ({ SystemSettingsPage }) => ({
-              default: SystemSettingsPage,
-            }),
-          ),
+          import("../features/settings/SettingsLayout").then(({ SettingsLayout }) => ({
+            default: SettingsLayout,
+          })),
         ),
+        children: [
+          {
+            index: true,
+            element: lazyPage(() =>
+              import("../features/settings/SettingsOverviewPage").then(
+                ({ SettingsOverviewPage }) => ({
+                  default: SettingsOverviewPage,
+                }),
+              ),
+            ),
+          },
+          {
+            path: "access",
+            element: lazyPage(() =>
+              import("../features/settings/AccessSettingsPage").then(
+                ({ AccessSettingsPage }) => ({
+                  default: AccessSettingsPage,
+                }),
+              ),
+            ),
+          },
+          {
+            path: "collection",
+            element: lazyPage(() =>
+              import("../features/settings/CollectionSettingsPage").then(
+                ({ CollectionSettingsPage }) => ({
+                  default: CollectionSettingsPage,
+                }),
+              ),
+            ),
+          },
+          {
+            path: "display",
+            element: lazyPage(() =>
+              import("../features/settings/DisplaySettingsPage").then(
+                ({ DisplaySettingsPage }) => ({
+                  default: DisplaySettingsPage,
+                }),
+              ),
+            ),
+          },
+          {
+            path: "data",
+            element: lazyPage(() =>
+              import("../features/settings/DataSettingsPage").then(
+                ({ DataSettingsPage }) => ({
+                  default: DataSettingsPage,
+                }),
+              ),
+            ),
+          },
+          { path: "*", element: <Navigate to="/settings" replace /> },
+        ],
       },
       {
         path: "settings/trash",

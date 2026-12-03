@@ -113,7 +113,9 @@ export function CollectionPolicySettings() {
   if (query.isPending) {
     return (
       <section className="rounded-panel border border-line bg-surface px-4 py-4 sm:px-6">
-        <h2 className="text-[17px] leading-6 font-semibold text-ink">采集计划与速率</h2>
+        <h2 className="text-[17px] leading-6 font-semibold text-ink">
+          默认上限与站点速率
+        </h2>
         <p className="mt-2 text-sm text-ink-2" role="status">
           正在读取采集计划…
         </p>
@@ -123,7 +125,9 @@ export function CollectionPolicySettings() {
   if (query.isError || !query.data || !currentDraft) {
     return (
       <section className="rounded-panel border border-line bg-surface px-4 py-4 sm:px-6">
-        <h2 className="text-[17px] leading-6 font-semibold text-ink">采集计划与速率</h2>
+        <h2 className="text-[17px] leading-6 font-semibold text-ink">
+          默认上限与站点速率
+        </h2>
         <p className="mt-2 text-sm text-danger" role="alert">
           读取采集计划失败：{errorText(query.error)}
         </p>
@@ -147,7 +151,9 @@ export function CollectionPolicySettings() {
   return (
     <section className="rounded-panel border border-line bg-surface">
       <div className="border-b border-line px-4 py-4 sm:px-6">
-        <h2 className="text-[17px] leading-6 font-semibold text-ink">采集计划与速率</h2>
+        <h2 className="text-[17px] leading-6 font-semibold text-ink">
+          默认上限与站点速率
+        </h2>
         <p className="mt-1 text-sm leading-6 text-ink-2">
           正式采集默认由规则和目录自然结束；这里设置服务层默认上限和没有站点级覆盖时的默认速率。站点级策略优先。
         </p>
