@@ -152,12 +152,13 @@ def exercise(page: Page, origin: str, fixture: str, root: Path) -> None:
     check(response is not None and response.ok, "FastAPI root did not serve the frontend")
     expect(page).to_have_url(re.compile(r"/workbench(?:\?|$)"))
     nav = page.get_by_role("navigation", name="主导航")
-    for label in ("任务工作台", "全部任务", "构建记录", "模型配置", "系统设置"):
+    for label in ("任务工作台", "Agent 运行记录", "构建记录", "模型配置"):
         expect(nav.get_by_role("link", name=label, exact=True)).to_be_visible()
+    expect(nav.get_by_role("button", name="系统设置", exact=True)).to_be_visible()
 
     page.get_by_role("button", name="新建", exact=True).click()
-    page.get_by_role("menuitem", name="新建任务").click()
-    dialog = page.get_by_role("dialog", name=re.compile("新建任务"))
+    page.get_by_role("menuitem", name="新建单个任务").click()
+    dialog = page.get_by_role("dialog", name=re.compile("新建单个任务"))
     expect(dialog).to_be_visible()
     expect(dialog.get_by_label(re.compile("站点 URL"))).to_be_visible()
     page.keyboard.press("Escape")
@@ -167,11 +168,16 @@ def exercise(page: Page, origin: str, fixture: str, root: Path) -> None:
     expect(start).to_be_visible()
     page.reload(wait_until="domcontentloaded")
     expect(start).to_be_visible()
+    start.click()
+    start_dialog = page.get_by_role("dialog", name=re.compile("开始采集"))
+    expect(start_dialog).to_be_visible()
+    confirm = start_dialog.get_by_role("button", name="开始采集", exact=True)
+    expect(confirm).to_be_enabled(timeout=15_000)
     started = post(
-        page, start, origin, "/api/workbench/tasks/n-smoke/start", 202
+        page, confirm, origin, "/api/workbench/tasks/n-smoke/start", 202
     )
     task_id = started["task"]["task_id"]
-    recent = page.get_by_role("region", name="最近任务")
+    recent = page.get_by_role("region", name="最近运行", exact=True)
     row = recent.get_by_role("row", name=re.compile(rf"运行 {re.escape(task_id)}"))
     expect(row.get_by_text("完成", exact=True)).to_be_visible(timeout=25_000)
     expect(row.get_by_role("cell", name="2 失败 0", exact=True)).to_be_visible()
