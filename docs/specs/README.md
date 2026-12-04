@@ -38,7 +38,7 @@ updated: 2026-12-04
 | [SPEC-BUILD-TOOLS](SPEC-BUILD-TOOLS.md) | 构建工作区 probe 工具与时间线即时高亮 | implemented | OpenCode | [108](../108-构建工作区常用动作与时间线即时高亮设计.md) | 已合入主工作区；真实构建 `build-15f4fec19f1f` 通过，待 8765 验收 | 后端 `build` 168 项、前端 502 项、真实构建 437 秒、本机 HTTP fixture 和组件测试 |
 | [SPEC-109](SPEC-109.md) | 站点地图压缩与浏览器文档读取加固 | implemented | OpenCode | [109](../109-站点地图压缩与浏览器文档读取加固设计.md) | 已实现；待项目方验收 | 后端 `all` 835 项、`runtime` 131 项、`browser` 26 项、前端 503 项、`ruff`；新增截断／超大 gzip 和 browser 文档 request 用例 |
 | [SPEC-110](SPEC-110.md) | 构建工作区站点地图探测工具 | implemented | OpenCode | [110](../110-构建工作区站点地图探测工具设计.md) | 已实现；待项目方验收 | 后端 `all` 838 项、`build` 171 项、前端 503 项、`ruff`；Modellbahn gzip 子图 28,070 loc、pattern 16,170 匹配 |
-| [SPEC-111](SPEC-111.md) | 构建期 stealth 站点地图探测 | implemented | OpenCode | [111](../111-构建期stealth站点地图探测设计.md) | 已实现；待项目方验收 | 后端 `all` 841 项、`build` 174 项、前端 503 项、`ruff`；真实 Scrapling gzip 本地复核和挑战 fake 用例 |
+| [SPEC-111](SPEC-111.md) | 构建期 stealth 站点地图探测 | verified | OpenCode | [111](../111-构建期stealth站点地图探测设计.md) | 已验收（2026-12-04）；保持系统 Edge + chrome-late 回退，不把浏览器生命周期复制进 probe.py | 后端 `all` 841 项、`build` 174 项、前端 503 项、`ruff`；本地 Scrapling 和真实 Edge + 代理复核 |
 | [SPEC-92](SPEC-92.md) | 任务树运行子行移除与跨模式续采禁用 | verified | OpenCode | [92](../92-任务树与运行模式边界设计.md) | 已验收（2026-12-03）；本切片收口 | 后端 221 项、前端 445 项、8765 跨模式运行配置 |
 | [SPEC-93](SPEC-93.md) | 可见浏览器协助（构建与采集） | verified | OpenCode | [93](../93-接入构建可见浏览器协助设计.md) | 已验收（2026-12-03）；任务级开关、启动门禁、worker 覆盖、构建简报和启动预览已收口 | 后端 `api` 225 项、`build` 133 项、`runtime` 124 项、前端 449 项、8765 走查 |
 | [SPEC-95](SPEC-95.md) | 采集路径展示（P0） | verified | OpenCode | [95](../95-采集路径与运行复盘设计.md) | 已验收（2026-12-03）；本切片收口 | 后端 `api` 226 项、`runtime` 127 项、前端 459 项、8765 listing 与合成 sitemap 走查 |
