@@ -11,7 +11,6 @@ import { AgentComposerForm, type AgentComposerProps } from "./AgentComposer";
 import { AgentFocusButton } from "./AgentFocusButton";
 import { AgentSourceDialog } from "./AgentSourceDialog";
 import { preloadAgentCode } from "./agentCode";
-import { BuildVisualEvidence } from "./BuildVisualEvidence";
 import { TimelineJumpButton } from "./TimelineJumpButton";
 import { useAgentElapsed } from "./useAgentElapsed";
 import { formatElapsedSeconds } from "../sites/buildTimelineModel";
@@ -318,11 +317,6 @@ export function AgentConversationNext({
                 </section>
               );
             })}
-            {messages?.visual_evidence ? (
-              <div className="px-4 py-3 sm:px-5">
-                <BuildVisualEvidence evidence={messages.visual_evidence} />
-              </div>
-            ) : null}
             {messages?.timeline_truncated ? (
               <p className="border-t border-line px-4 py-2 text-xs text-ink-3 sm:px-5">
                 时间线只显示最近 200 条记录；完整内容请下载 trace。

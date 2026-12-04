@@ -1,6 +1,11 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { BuildMessages, BuildStatus, SiteRuleResponse } from "../../lib/api";
+import type {
+  BuildMessages,
+  BuildStatus,
+  BuildVisualEvidence as VisualEvidence,
+  SiteRuleResponse,
+} from "../../lib/api";
 import { renderPage, type RenderEntry } from "../../test/renderPage";
 import { BuildDetailPage } from "./BuildDetailPage";
 
@@ -57,7 +62,10 @@ function buildFixture(overrides: Partial<BuildStatus> = {}): BuildStatus {
   };
 }
 
-function messagesFixture(build: BuildStatus): BuildMessages {
+function messagesFixture(
+  build: BuildStatus,
+  overrides: Partial<BuildMessages> = {},
+): BuildMessages {
   return {
     build_id: build.build_id,
     state: build.state,
@@ -68,6 +76,7 @@ function messagesFixture(build: BuildStatus): BuildMessages {
     timeline: [],
     timeline_truncated: false,
     truncated: false,
+    ...overrides,
   };
 }
 
@@ -76,13 +85,14 @@ async function renderBuild(
   config: Response | object,
   entry: RenderEntry = "/builds/build-1",
   siteRule?: SiteRuleResponse,
+  messagesOverrides: Partial<BuildMessages> = {},
 ) {
   let currentSiteRule = siteRule;
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];
     if (path === "/api/builds/build-1") return Response.json({ build });
     if (path === "/api/builds/build-1/messages")
-      return Response.json(messagesFixture(build));
+      return Response.json(messagesFixture(build, messagesOverrides));
     if (path === "/api/builds/build-1/efficiency") {
       return Response.json({
         schema_version: 1,
@@ -349,6 +359,43 @@ it("switches between build status, evidence, repairs and logs", async () => {
       name: "Harness 日志",
     }),
   ).toBeVisible();
+});
+
+it("renders visual evidence below the agent conversation", async () => {
+  const visual: VisualEvidence = {
+    available: true,
+    status: "complete",
+    items: [
+      {
+        kind: "screenshot",
+        name: "product-viewport.png",
+        url: "/api/builds/build-1/visual/product-viewport.png",
+        bytes: 1200,
+        content_type: "image/png",
+      },
+    ],
+  };
+  const build = buildFixture({
+    state: "FINISHED",
+    outcome: "succeeded",
+    trace_available: true,
+  });
+  await renderBuild(
+    build,
+    {
+      available: true,
+      reasoning_capture_enabled: false,
+      max_repair_rounds: 0,
+    },
+    "/builds/build-1",
+    undefined,
+    { visual_evidence: visual },
+  );
+
+  fireEvent.click(await screen.findByRole("tab", { name: /Agent 活动/ }));
+  const heading = await screen.findByText("视觉证据");
+  const log = await screen.findByRole("log", { name: "Agent 对话" });
+  expect(log).not.toContainElement(heading);
 });
 
 it("keeps build list filters on the back link", async () => {

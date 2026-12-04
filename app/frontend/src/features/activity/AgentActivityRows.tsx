@@ -59,7 +59,6 @@ import { Button } from "../../components/ui/Button";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { AgentCodeBlock } from "./AgentCodeBlock";
 import { AgentImageRow } from "./AgentImageRow";
-import { BuildVisualEvidence } from "./BuildVisualEvidence";
 import {
   CodeTokens,
   languageFromPath,
@@ -1219,9 +1218,6 @@ export function AgentActivityRows({
           />
         );
       })}
-      {!compact && messages?.visual_evidence ? (
-        <BuildVisualEvidence evidence={messages.visual_evidence} />
-      ) : null}
       {!compact && showStatus ? (
         <AgentStatusLine build={build} entries={entries} />
       ) : null}

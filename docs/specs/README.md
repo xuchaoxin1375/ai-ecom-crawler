@@ -41,7 +41,7 @@ updated: 2026-12-04
 | [SPEC-95](SPEC-95.md) | 采集路径展示（P0） | verified | OpenCode | [95](../95-采集路径与运行复盘设计.md) | 已验收（2026-12-03）；本切片收口 | 后端 `api` 226 项、`runtime` 127 项、前端 459 项、8765 listing 与合成 sitemap 走查 |
 | [SPEC-96](SPEC-96.md) | 引擎能力卡与构建活动效率报告（P0） | verified | OpenCode | [96](../96-Agent活动效率与引擎能力卡设计.md) | 已验收（2026-12-03）；本切片收口 | 后端 `build` 141 项、`api` 226 项、前端 462 项、8765 `build-ae66e15f6d8b` 与真实 `build-03030c69771a` 走查 |
 | [SPEC-97](SPEC-97.md) | 构建运行时基线与缺包信号 | implemented | OpenCode | [20](../20-构建环境与依赖基线.md)、[96](../96-Agent活动效率与引擎能力卡设计.md) | 按 spec 任务表 | 待用户验收；构建 Python 接线、`runtime.json`、缺包信号已完成 | 后端 `build` 148 项、临时工作区重入验证；真实构建待补 |
-| [SPEC-98](SPEC-98.md) | Agent 时间线视觉证据与累计耗时 | implemented | OpenCode | [98](../98-Agent时间线视觉证据与累计耗时设计.md) | 按 spec 任务表 | 待用户验收；图片、计时、面板高度和悬浮按钮已完成 | 后端 `build` 150 项、`api` 226 项、前端 471 项、8765 `build-6da867b17452` 走查 |
+| [SPEC-98](SPEC-98.md) | Agent 时间线视觉证据与累计耗时 | implemented | OpenCode | [98](../98-Agent时间线视觉证据与累计耗时设计.md) | 按 spec 任务表 | 待用户验收；图片、计时、面板高度和悬浮按钮已完成；视觉证据汇总已移到对话卡片下方 | 后端 `build` 150 项、`api` 226 项、前端 503 项、8765 `build-6da867b17452` 走查 |
 | [SPEC-99](SPEC-99.md) | Agent 时间线专注模式 | verified | OpenCode | [99](../99-Agent时间线专注模式设计.md) | 已验收（2026-12-04）；本切片收口 | 前端 476 项、8765 1280／390 与任务详情走查 |
 | [SPEC-100](SPEC-100.md) | Agent 时间线输入指令折叠与中文回复 | verified | OpenCode | [100](../100-Agent时间线输入指令折叠与中文回复设计.md) | 已验收（2026-12-04）；本切片收口 | 后端 `build` 151 项、前端 476 项、8765 指令卡走查 |
 | [SPEC-101](SPEC-101.md) | Agent 时间线代码块分级与语法高亮 | verified | OpenCode | [101](../101-Agent时间线代码块分级与语法高亮设计.md) | 已验收（2026-12-04）；本切片收口 | 前端 483 项、8765 `build-6da867b17452` 与受控围栏走查 |

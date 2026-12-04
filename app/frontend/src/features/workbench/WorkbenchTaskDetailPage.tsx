@@ -43,6 +43,7 @@ import { InlineNotice } from "../../components/ui/InlineNotice";
 import { Select } from "../../components/ui/Input";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Toast, useToast } from "../../components/ui/Toast";
+import { BuildVisualEvidence } from "../activity/BuildVisualEvidence";
 import { LazyAgentConversation } from "../activity/LazyAgentConversation";
 import { RuleSourceViewer } from "../rules/RuleSourceViewer";
 import { useBuildStream } from "../sites/useBuildStream";
@@ -444,6 +445,11 @@ function BuildActivityTab({
           hint: "沿用当前构建的会话和工作区；主机重新验证后写回本次构建，不创建新 build。",
         }}
       />
+      {messages?.visual_evidence ? (
+        <div className="mt-4">
+          <BuildVisualEvidence evidence={messages.visual_evidence} />
+        </div>
+      ) : null}
       {continueError ? (
         <p
           className="rounded-panel border border-danger/25 bg-danger-soft px-4 py-2 text-xs text-danger"

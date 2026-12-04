@@ -68,6 +68,7 @@ import {
   permissionItems,
   visibleBuildEvents,
 } from "../sites/build";
+import { BuildVisualEvidence } from "../activity/BuildVisualEvidence";
 import { LazyAgentConversation } from "../activity/LazyAgentConversation";
 import { useBuildStream } from "../sites/useBuildStream";
 import { BuildEfficiencyCard } from "./BuildEfficiencyCard";
@@ -1453,6 +1454,11 @@ export function BuildDetailPage() {
           hint: "沿用当前构建记录、会话和工作区；主机重新验证后写回本次构建，不创建新 build。",
         }}
       />
+      {messages?.visual_evidence ? (
+        <div className="mt-4">
+          <BuildVisualEvidence evidence={messages.visual_evidence} />
+        </div>
+      ) : null}
     </>
   );
 

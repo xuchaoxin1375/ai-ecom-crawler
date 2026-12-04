@@ -158,7 +158,7 @@ describe("AgentActivityTimeline", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows build visual evidence in the timeline", () => {
+  it("keeps build visual evidence out of the timeline card", () => {
     render(
       <AgentActivityTimeline
         build={build()}
@@ -182,12 +182,12 @@ describe("AgentActivityTimeline", () => {
       />,
     );
 
-    expect(screen.getByText("视觉证据")).toBeInTheDocument();
+    expect(screen.queryByText("视觉证据")).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", {
+      screen.queryByRole("button", {
         name: "查看商品页截图：product-viewport.png",
       }),
-    ).toBeInTheDocument();
+    ).not.toBeInTheDocument();
   });
 
   it("expands reasoning and tool details by default", () => {
