@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "source": "github",
-  "ref": "97dd3617e50c918fae74e799f635d5cab6371b03",
-  "archiveSha256": "280d355ba176f8b88100a3ebaebbc28a7927390b1652fd3ef7c25bbc30b84db8",
-  "archiveUrl": "https://gh-proxy.com/https://github.com/xuchaoxin1375/skills-for-developer/archive/97dd3617e50c918fae74e799f635d5cab6371b03.zip",
-  "fallbackUrl": "https://github.com/xuchaoxin1375/skills-for-developer/archive/97dd3617e50c918fae74e799f635d5cab6371b03.zip",
+  "ref": "edd7410b2e9a576f1f2aa1b648b4902a9cfc83dd",
+  "archiveSha256": "ae3e38544baf4e6bf899affdebf30d3614aa38436368971d4f9ff30da1fdc54c",
+  "archiveUrl": "https://gh-proxy.com/https://github.com/xuchaoxin1375/skills-for-developer/archive/edd7410b2e9a576f1f2aa1b648b4902a9cfc83dd.zip",
+  "fallbackUrl": "https://github.com/xuchaoxin1375/skills-for-developer/archive/edd7410b2e9a576f1f2aa1b648b4902a9cfc83dd.zip",
   "submodules": [
     "skills/codex-model-config"
   ],
