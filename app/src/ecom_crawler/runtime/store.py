@@ -6,7 +6,7 @@ import json
 import sqlite3
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -4333,6 +4333,39 @@ class TaskStore:
             raise RuntimeError("task ledger is read-only")
         with self._connect() as connection:
             connection.execute("DELETE FROM app_settings WHERE key = ?", (key,))
+
+    def apply_settings(self, changes: Mapping[str, str | None]) -> None:
+        """Apply several setting values in one transaction.
+
+        ``None`` deletes the key. The caller validates every value first; a
+        failure here rolls back all keys so a settings import cannot leave a
+        partially applied section behind.
+        """
+        if self.read_only:
+            raise RuntimeError("task ledger is read-only")
+        if not changes:
+            return
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                for key, value in changes.items():
+                    if value is None:
+                        connection.execute(
+                            "DELETE FROM app_settings WHERE key = ?", (key,)
+                        )
+                    else:
+                        connection.execute(
+                            "INSERT INTO app_settings (key, value, updated_at) "
+                            "VALUES (?, ?, ?) "
+                            "ON CONFLICT(key) DO UPDATE SET "
+                            "value = excluded.value, "
+                            "updated_at = excluded.updated_at",
+                            (key, value, utc_now()),
+                        )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
 
     def update_build(self, build_id: str, **fields: Any) -> BuildRecord:
         allowed = {

@@ -2,7 +2,7 @@
 title: 配置偏好导出与导入
 spec_id: SPEC-107
 document_type: spec
-status: draft
+status: implemented
 owner: OpenCode
 design: ../106-配置偏好导出与导入设计.md
 updated: 2026-12-04
@@ -81,4 +81,10 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 
 ## 证据
 
-待实现。预计记录后端测试数、前端测试数、OpenAPI 差异、临时账本走查结果和仓库外证据目录。
+- 后端：完整 `all` 810 项（分片 201／195／193／221）通过；`api` 分组 241 项，其中 `test_preferences.py` 15 项覆盖导出白名单、schema／版本／分区校验、模型池与预算、原子写入、备份可再次导入恢复、只读和 API；`ruff check app` 通过。
+- 前端：82 个测试文件、499 项通过；`lint`、`typecheck`、`format:check` 和 `build` 通过；新增模型页和设置页入口断言。
+- 契约：`app/schemas/openapi.json` 已重新生成，`test_feedback` 快照校验通过。
+- 8765 走查：`/settings/data` 显示“配置迁移”卡片，1280／390 无页面级横向溢出；导出文件 823 字节，不含访问密钥或路径；`/models` 的“导入／导出”快捷入口预选模型和预算分区；控制台无项目错误。
+- 临时账本 8891：导入模型池、接入预算、采集计划和预览 4 个分区，校验通过、自动备份、配置回读一致；模型池热生效；未调用模型；临时实例已停止。
+- 证据在仓库外 `workbench/preferences-transfer-20261204/`。
+- 未覆盖：真实跨设备、目标设备模型不可用提示、图片代理实际导入、只读实例页面走查。

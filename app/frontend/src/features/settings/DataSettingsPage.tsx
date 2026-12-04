@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { Trash2 } from "lucide-react";
+import { Download, Trash2, Upload } from "lucide-react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { getTrashSummary } from "../../lib/api";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { formatBytes, formatNumber, formatTime } from "../../lib/format";
+import { PreferencesTransferDialog } from "./PreferencesTransferDialog";
 import { SettingsPageHeader } from "./SettingsPageHeader";
 import { useSettingsOutlet } from "./settingsContext";
 import { CopyButton } from "./settingsShared";
@@ -33,6 +35,7 @@ function PathRow({
 
 export function DataSettingsPage() {
   const { system: data, readOnly } = useSettingsOutlet();
+  const [transfer, setTransfer] = useState<"export" | "import" | null>(null);
   const trashQuery = useQuery({
     queryKey: ["trash-summary"],
     queryFn: ({ signal }) => getTrashSummary(signal),
@@ -150,12 +153,48 @@ export function DataSettingsPage() {
         </section>
       </div>
 
+      <section className="rounded-panel border border-line bg-surface">
+        <header className="border-b border-line px-4 py-4 sm:px-6">
+          <h2 className="text-[17px] leading-6 font-semibold text-ink">配置迁移</h2>
+          <p className="mt-1 text-sm leading-6 text-ink-2">
+            导出或导入模型池、接入预算、采集计划和预览设置。文件不包含访问密钥、路径、任务数据或
+            OpenCode 凭据。
+          </p>
+        </header>
+        <div className="flex flex-wrap gap-2 px-4 py-4 sm:px-6">
+          <Button size="sm" variant="secondary" onClick={() => setTransfer("export")}>
+            <Download size={14} aria-hidden="true" />
+            导出配置
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={readOnly}
+            onClick={() => setTransfer("import")}
+          >
+            <Upload size={14} aria-hidden="true" />
+            导入配置
+          </Button>
+        </div>
+      </section>
+
       <section className="space-y-2 text-xs leading-5 text-ink-3">
         <p>
           路径来自启动配置；需要在系统层面迁移数据时，先停止服务并备份账本与输出目录。
         </p>
         <p>回收站条目按保留期清理；彻底删除不可恢复，清理前先确认不再需要还原。</p>
       </section>
+
+      {transfer !== null ? (
+        <PreferencesTransferDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setTransfer(null);
+          }}
+          initialTab={transfer}
+          canImport={!readOnly}
+        />
+      ) : null}
     </>
   );
 }

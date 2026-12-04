@@ -145,6 +145,7 @@ describe("model settings", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage("/models", "/models", <ModelSettingsPage />);
 
+    expect(await screen.findByRole("button", { name: /导入／导出/ })).toBeVisible();
     const preset = await screen.findByLabelText("预设模型");
     fireEvent.change(preset, { target: { value: terra } });
     await waitFor(() =>

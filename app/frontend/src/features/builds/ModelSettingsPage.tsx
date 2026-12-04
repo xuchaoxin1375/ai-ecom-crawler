@@ -2,6 +2,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowDownUp,
   ChevronLeft,
   ChevronRight,
   Plus,
@@ -22,7 +23,9 @@ import {
   type BuildModelHealth,
   type BuildModelOption,
   type OnboardingBudget,
+  type PreferenceSection,
 } from "../../lib/api";
+import { PreferencesTransferDialog } from "../settings/PreferencesTransferDialog";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -275,6 +278,7 @@ function ModelSettingsForm({ config, refreshing, onRefresh }: ModelSettingsFormP
   const [resetting, setResetting] = useState(false);
   const [checking, setChecking] = useState("");
   const [checks, setChecks] = useState<Record<string, BuildModelHealth>>({});
+  const [transferOpen, setTransferOpen] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [preset, setPreset] = useState("");
@@ -681,6 +685,10 @@ function ModelSettingsForm({ config, refreshing, onRefresh }: ModelSettingsFormP
             </p>
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button onClick={() => setTransferOpen(true)}>
+              <ArrowDownUp size={14} aria-hidden="true" />
+              导入／导出
+            </Button>
             <Button
               onClick={() => void reset()}
               disabled={!editable || busy || !hasOverride}
@@ -1403,9 +1411,22 @@ function ModelSettingsForm({ config, refreshing, onRefresh }: ModelSettingsFormP
           探测会发送一个有界的合成文本请求，不包含构建提示、规则或站点信息，可能产生少量模型调用费用。
         </p>
       </section>
+
+      {transferOpen ? (
+        <PreferencesTransferDialog
+          open
+          onOpenChange={setTransferOpen}
+          initialSections={MODEL_TRANSFER_SECTIONS}
+          initialTab="export"
+          buildConfig={config}
+          canImport={editable}
+        />
+      ) : null}
     </div>
   );
 }
+
+const MODEL_TRANSFER_SECTIONS: PreferenceSection[] = ["model_pool", "build_budget"];
 
 export function ModelSettingsPage() {
   const query = useQuery({

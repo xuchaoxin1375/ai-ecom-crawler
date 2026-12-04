@@ -6540,6 +6540,174 @@
         "summary": "System Resource Metrics"
       }
     },
+    "/api/system/preferences": {
+      "get": {
+        "operationId": "get_preferences_api_system_preferences_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Preferences Api System Preferences Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Preferences"
+      }
+    },
+    "/api/system/preferences/export": {
+      "get": {
+        "operationId": "export_preferences_api_system_preferences_export_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Include"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Preferences"
+      }
+    },
+    "/api/system/preferences/import": {
+      "post": {
+        "operationId": "import_system_preferences_api_system_preferences_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "bundle": {
+                    "additionalProperties": true,
+                    "title": "Bundle",
+                    "type": "object"
+                  },
+                  "sections": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 5,
+                    "minItems": 1,
+                    "title": "Sections",
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "bundle",
+                  "sections"
+                ],
+                "title": "PreferencesRequest",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Import System Preferences Api System Preferences Import Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Import System Preferences"
+      }
+    },
+    "/api/system/preferences/validate": {
+      "post": {
+        "operationId": "validate_preferences_api_system_preferences_validate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "bundle": {
+                    "additionalProperties": true,
+                    "title": "Bundle",
+                    "type": "object"
+                  },
+                  "sections": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 5,
+                    "minItems": 1,
+                    "title": "Sections",
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "bundle",
+                  "sections"
+                ],
+                "title": "PreferencesRequest",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Validate Preferences Api System Preferences Validate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Validate Preferences"
+      }
+    },
     "/api/system/preview-settings": {
       "get": {
         "operationId": "get_preview_settings_api_system_preview_settings_get",

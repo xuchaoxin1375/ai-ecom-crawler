@@ -158,6 +158,60 @@ export interface PreviewSettings {
   source_link_mode: "window" | "tab";
 }
 
+export type PreferenceSection =
+  | "model_pool"
+  | "build_budget"
+  | "collection_policy"
+  | "preview_settings"
+  | "image_proxy";
+
+export interface PreferenceModelPool {
+  refs: string[];
+  default_ref: string | null;
+}
+
+export interface PreferencesSections {
+  model_pool?: PreferenceModelPool;
+  build_budget?: OnboardingBudget | null;
+  collection_policy?: CollectionPolicy;
+  preview_settings?: PreviewSettings;
+  image_proxy?: Pick<ImageProxySettings, "mode" | "proxy">;
+}
+
+export interface PreferencesBundle {
+  schema: "ai-ecom-crawler.preferences";
+  version: 1;
+  exported_at?: string | null;
+  app_version?: string | null;
+  sections: PreferencesSections;
+}
+
+export interface PreferenceIssue {
+  section?: string;
+  code: string;
+  message: string;
+}
+
+export interface PreferencesValidation {
+  valid: boolean;
+  sections: PreferencesSections;
+  warnings: PreferenceIssue[];
+  errors: PreferenceIssue[];
+}
+
+export interface PreferencesImportResult {
+  applied: PreferenceSection[];
+  warnings: PreferenceIssue[];
+  backup: string;
+  settings: PreferencesBundle;
+}
+
+export interface PreferencesSnapshot {
+  bundle: PreferencesBundle;
+  warnings: PreferenceIssue[];
+  model_available: boolean;
+}
+
 export type PagePreviewStrategy = "frame" | "source";
 export type PagePreviewOrigin = "archive" | "live";
 export type PagePreviewSource = "auto" | "live" | "archive";
@@ -2135,6 +2189,14 @@ async function errorMessage(response: Response): Promise<string> {
       error?: { message?: unknown };
     };
     if (typeof body.error?.message === "string") return body.error.message;
+    if (
+      typeof body.detail === "object" &&
+      body.detail !== null &&
+      "message" in body.detail &&
+      typeof (body.detail as { message?: unknown }).message === "string"
+    ) {
+      return (body.detail as { message: string }).message;
+    }
     if (typeof body.detail === "string") return body.detail;
     if (Array.isArray(body.detail)) {
       return body.detail
@@ -2234,6 +2296,56 @@ export function setPreviewSettings(
   settings: PreviewSettings,
 ): Promise<PreviewSettings> {
   return sendJson<PreviewSettings>("/api/system/preview-settings", "PUT", settings);
+}
+
+export function getPreferences(signal?: AbortSignal): Promise<PreferencesSnapshot> {
+  return getJson<PreferencesSnapshot>("/api/system/preferences", signal);
+}
+
+export async function exportPreferences(
+  sections: PreferenceSection[],
+): Promise<{ blob: Blob; filename: string }> {
+  const response = await fetch(
+    `/api/system/preferences/export${query({ include: sections.join(",") })}`,
+    {
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: {
+        Accept: "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+    },
+  );
+  if (!response.ok) {
+    if (response.status === 401) redirectToLogin();
+    throw new ApiError(await errorMessage(response), response.status);
+  }
+  const disposition = response.headers.get("content-disposition") ?? "";
+  const match = /filename="([^"]+)"/.exec(disposition);
+  return {
+    blob: await response.blob(),
+    filename: match?.[1] ?? "ai-ecom-crawler-preferences.json",
+  };
+}
+
+export function validatePreferences(
+  bundle: PreferencesBundle,
+  sections: PreferenceSection[],
+): Promise<PreferencesValidation> {
+  return sendJson<PreferencesValidation>("/api/system/preferences/validate", "POST", {
+    bundle,
+    sections,
+  });
+}
+
+export function importPreferences(
+  bundle: PreferencesBundle,
+  sections: PreferenceSection[],
+): Promise<PreferencesImportResult> {
+  return sendJson<PreferencesImportResult>("/api/system/preferences/import", "POST", {
+    bundle,
+    sections,
+  });
 }
 
 export function setSystemCollectionSlots(

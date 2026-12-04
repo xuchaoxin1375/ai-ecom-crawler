@@ -28,6 +28,7 @@ GROUPS = {
         "test_image_proxy",
         "test_migrate_rules",
         "test_page_preview",
+        "test_preferences",
         "test_preview_settings",
         "test_workbench",
         "test_run_config",

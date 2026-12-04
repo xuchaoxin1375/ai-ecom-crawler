@@ -2017,6 +2017,18 @@ class BuildManager:
         else:
             self.store.set_setting(ONBOARDING_BUDGET_SETTING, json.dumps(budget))
 
+    def _install_model_pool(self, candidate: BuildModelPool) -> None:
+        self.model_pool = candidate
+        self._model_pool_source = "settings"
+        self._model_pool_override = True
+
+    def install_model_pool(self, candidate: BuildModelPool) -> None:
+        """Hot-apply a validated pool after settings were written elsewhere."""
+        if self.read_only:
+            raise BuildError("build manager is read-only")
+        with self._lock:
+            self._install_model_pool(candidate)
+
     def update_model_pool(
         self, refs: list[str], default_ref: str | None = None,
     ) -> None:
@@ -2034,9 +2046,7 @@ class BuildManager:
                 self.store.set_setting(MODEL_DEFAULT_SETTING, candidate.default_ref)
             else:
                 self.store.delete_setting(MODEL_DEFAULT_SETTING)
-            self.model_pool = candidate
-            self._model_pool_source = "settings"
-            self._model_pool_override = True
+            self._install_model_pool(candidate)
 
     def reset_model_pool(self) -> None:
         if self.read_only:

@@ -262,6 +262,17 @@ describe("access settings", () => {
   });
 });
 
+describe("data settings", () => {
+  it("offers portable configuration transfer", async () => {
+    stubFetch(systemInfo());
+    renderSettings("/settings/data");
+
+    expect(await screen.findByRole("heading", { name: "配置迁移" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /导出配置/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /导入配置/ })).toBeVisible();
+  });
+});
+
 describe("runtime settings", () => {
   it("renders resources and queue statistics", async () => {
     stubFetch(systemInfo());
