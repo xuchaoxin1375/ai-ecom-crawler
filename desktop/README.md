@@ -64,9 +64,11 @@ npm test
 npm run build
 ```
 
-E2E 使用 Electron + Playwright：
+E2E 使用 Electron + Playwright。启动工作台的用例需要指向一个已安装运行环境的托管目录；缺省时该用例会跳过：
 
 ```powershell
+$env:ECOM_E2E_HOME = "C:\path\to\desktop-home"
+$env:ECOM_E2E_PACKAGED = "C:\path\to\release\win-unpacked\AI Ecom Crawler.exe"
 npm run test:e2e
 ```
 
