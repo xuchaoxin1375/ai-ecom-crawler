@@ -290,6 +290,50 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def _image_selector_from_checks(values: list[str] | None) -> str | None:
+    for raw in values or []:
+        _, _, selector = raw.partition("=")
+        candidate = (selector or raw).strip()
+        if candidate.lower().startswith("img"):
+            return candidate
+    return None
+
+
+def _wait_for_visible_images(
+    page: Any, timeout_ms: int, selector: str | None = None
+) -> bool:
+    """Wait until the relevant product image has decoded pixels."""
+
+    try:
+        if selector:
+            page.wait_for_function(
+                """(selector) => {
+                  const img = document.querySelector(selector);
+                  return !img ||
+                    (img.naturalWidth > 0 && img.naturalHeight > 0);
+                }""",
+                arg=selector,
+                timeout=min(timeout_ms, 15000),
+            )
+        else:
+            page.wait_for_function(
+                """() => {
+                  const images = Array.from(document.images).filter((img) => {
+                    const rect = img.getBoundingClientRect();
+                    return rect.width >= 80 && rect.height >= 80 &&
+                      rect.bottom > 0 && rect.top < window.innerHeight;
+                  });
+                  return images.every(
+                    (img) => img.naturalWidth > 0 && img.naturalHeight > 0
+                  );
+                }""",
+                timeout=min(timeout_ms, 15000),
+            )
+    except Exception:  # noqa: BLE001 - screenshot can still be useful
+        return False
+    return True
+
+
 def _capture_boxes(page: Any, values: list[str] | None) -> dict[str, Any]:
     boxes: dict[str, Any] = {}
     for raw in values or []:
@@ -466,6 +510,10 @@ def cmd_capture(args: argparse.Namespace) -> int:
 
                 page.route("**/*", route_handler)
                 page.goto(args.url, wait_until="commit", timeout=args.timeout_ms)
+                with contextlib.suppress(Exception):
+                    page.wait_for_load_state(
+                        "load", timeout=min(args.timeout_ms, 30000)
+                    )
                 if args.wait_selector:
                     page.wait_for_selector(args.wait_selector, timeout=args.timeout_ms)
                 for selector in args.dismiss_selector:
@@ -477,6 +525,13 @@ def cmd_capture(args: argparse.Namespace) -> int:
                 page.wait_for_timeout(args.settle_ms)
                 page.evaluate("window.scrollTo(0, 0)")
                 page.wait_for_timeout(200)
+                wait_image = args.image_selector or _image_selector_from_checks(
+                    args.check_selector
+                )
+                if not _wait_for_visible_images(page, args.timeout_ms, wait_image):
+                    warnings.append(
+                        "visible images did not finish loading before screenshot"
+                    )
 
                 boxes = _capture_boxes(page, args.check_selector)
                 screenshot_mode = _capture_screenshot(

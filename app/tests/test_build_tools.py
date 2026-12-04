@@ -10,6 +10,7 @@ from typing import ClassVar
 from unittest.mock import patch
 
 from ecom_crawler.build_tools import (
+    _image_selector_from_checks,
     build_parser,
     image_file_name,
     main,
@@ -88,6 +89,13 @@ class BuildToolsTest(unittest.TestCase):
             suffix_for_content_type("text/html")
         self.assertEqual(image_file_name("product-image", ".jpg"), "product-image.jpg")
         self.assertEqual(image_file_name("product-image.png", ".jpg"), "product-image.jpg")
+
+    def test_selects_product_image_wait_target(self) -> None:
+        self.assertEqual(
+            _image_selector_from_checks(["name=h1", "image=img.pro_gallery_item"]),
+            "img.pro_gallery_item",
+        )
+        self.assertIsNone(_image_selector_from_checks(["name=h1", "price=.price"]))
 
     def test_title_redaction_and_parser(self) -> None:
         self.assertEqual(
