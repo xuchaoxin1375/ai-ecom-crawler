@@ -68,9 +68,10 @@ python probe.py sitemap --url <sitemap-url> --engine stealth \
 - 后端 `build` 174 项（`test_build_tools` 13 项、`test_build_check` 7 项）通过；`all` 841 项（分片 220／184／231／206）和 `ruff` 通过。
 - 单测覆盖：warm 后 context request、`.xml.gz` 不调用页面导航、warm 挑战返回 `challenge_unresolved`、`--header` 被拒、Scrapling 缺失返回 `stealth_unavailable`、非 `.gz` 上下文失败后页面回退。
 - 本地真实 Scrapling 复核：`--engine stealth --warm-url http://127.0.0.1:<port>/` 读取 gzip 子图，`warm_status=200`、118 字节压缩、157 字节 XML、2 条 loc，退出码 0；证据在仓库外 `workbench/spec-111-stealth-sitemap-20261204/`。
+- 真实 Cloudflare 尝试（2026-12-04，`partsfornissans.com`）：warm 首页在 Turnstile managed 阶段循环约 13 分钟未通过，人工终止；未发出 sitemap 请求，`index.json` 未生成。日志在仓库外 `workbench/spec-111-stealth-cf-20261204-214707/`。
 - 工作区 `probe.py --help` 和 `work/AGENTS.md` 已加入 stealth sitemap 示例；profile 保持复用，不保存或导入 Cookie／凭据。
 - 前端 82 个测试文件 503 项及 lint／typecheck／format／build 通过；文档链接、示例和导出复核通过。
-- 未覆盖：真实 Cloudflare 站点的通过率、冷启动耗时、操作员有头点击和跨任务凭据复用。
+- 未覆盖／未通过：真实 Cloudflare 站点通过率、冷启动耗时、操作员有头点击、切换出口和跨任务凭据复用。`partsfornissans.com` 本轮没有可用的通过证据，不能据此判断所有 CF 站点不可用。
 
 ## 风险与回滚
 
