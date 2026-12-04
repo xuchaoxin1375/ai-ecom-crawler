@@ -43,6 +43,7 @@ updated: 2026-12-04
 | [SPEC-99](SPEC-99.md) | Agent 时间线专注模式 | verified | OpenCode | [99](../99-Agent时间线专注模式设计.md) | 已验收（2026-12-04）；本切片收口 | 前端 476 项、8765 1280／390 与任务详情走查 |
 | [SPEC-100](SPEC-100.md) | Agent 时间线输入指令折叠与中文回复 | verified | OpenCode | [100](../100-Agent时间线输入指令折叠与中文回复设计.md) | 已验收（2026-12-04）；本切片收口 | 后端 `build` 151 项、前端 476 项、8765 指令卡走查 |
 | [SPEC-101](SPEC-101.md) | Agent 时间线代码块分级与语法高亮 | verified | OpenCode | [101](../101-Agent时间线代码块分级与语法高亮设计.md) | 已验收（2026-12-04）；本切片收口 | 前端 483 项、8765 `build-6da867b17452` 与受控围栏走查 |
+| [SPEC-102](SPEC-102.md) | Electron 核心壳与环境自检 | draft | OpenCode | [102](../102-Electron核心打包与环境部署设计.md) | 按 spec 任务表 | 待评审；P1 便携版壳、环境检查、runtime／browser 部署脚本和 sidecar 启动链 | 设计阶段，未实现 |
 | [SPEC-90](SPEC-90.md) | 前端路径式路由切换 | verified | OpenCode | [ADR 0041](../adr/0041-前端路由切换为路径式.md) | 已验收（2026-12-03）；实际 Electron 待补 | `workbench` 现行入口与 spec 证据段 |
 | [SPEC-91](SPEC-91.md) | 运行详情下载菜单与数据目录打开 | implemented | OpenCode | [91](../91-运行详情下载菜单设计.md) | 待用户验收；下载拆分、本机目录打开、测试和 8765 走查已完成 | `web-d8ac108a2eed` 只读走查 |
 | [SPEC-89](SPEC-89.md) | 页眉运行时间与资源历史 | verified | OpenCode | [89](../89-页眉运行时间与资源历史设计.md) | 按 spec 任务表 | 已验收（2026-12-03）；页眉运行时间／启动时间、Agent 状态、5 分钟历史与 ECharts 曲线已落地 | 会话截图与 `/api/system/metrics` |
