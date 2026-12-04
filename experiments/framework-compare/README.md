@@ -25,6 +25,8 @@
 
 浏览器安装在用户级 `ms-playwright` 缓存，三个环境共用；`scrapling install-deps` 未执行（Windows 不需要）。以上只证明依赖可导入、浏览器可启动，不代表站点可采。
 
+2026-12-04：`scrapling/uv.lock` 已升到 Scrapling 0.5.2（lxml 6.2.1、msgspec 0.23.0）；上表保留 2026-11-19 对比时的版本记录，历史探测结果不回写。
+
 ## 目录约定
 
 | 路径 | 用途 |

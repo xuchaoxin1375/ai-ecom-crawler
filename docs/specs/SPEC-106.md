@@ -94,7 +94,7 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 浏览器配置：`app/tests/run.py browser -k BrowserConfigTests` 9 项通过，覆盖 `ECOM_BROWSER_EXECUTABLE` 和规则显式 `executable_path` 优先级；`ruff check` 通过。
 - Electron E2E：6 项（托管环境启动、空托管目录复用 `app/.venv`、代理与浏览器下载源保存、技能同步、打包版启动、无 Python 环境阻断）通过；自动复用用例断言检查页显示 `app/.venv` 路径且启动按钮可用，网络设置用例读取 `desktop-config.json` 验证地址补全为 http／https。
 - 浏览器下载源：`PLAYWRIGHT_DOWNLOAD_HOST=https://cdn.npmmirror.com/binaries/playwright` 的 Playwright dry-run 显示 cft 156.0.8078.4／159.0.8154.6 下载路径；这两个 `chrome-win64.zip` 的 HEAD 返回 200。代理地址和下载源参数已接入 CLI／安装子进程，未用真实代理做完整下载。
-- 未覆盖：通过代理真实下载、系统 Chrome／Edge 的真实页面采集、Scrapling Playwright 缓存与 Patchright revision 的实际兼容性、手动选择后的重启持久化走查、NSIS 安装器实际安装。未写入正式账本，未调用真实模型。
+- 未覆盖：通过代理真实下载、系统 Chrome／Edge 的真实页面采集、已有 Playwright／Patchright 缓存与 Patchright revision 的实际兼容性、手动选择后的重启持久化走查、NSIS 安装器实际安装。未写入正式账本，未调用真实模型。
 
 ## 风险与回滚
 

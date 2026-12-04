@@ -19,10 +19,13 @@ Boundaries:
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Self
@@ -38,8 +41,34 @@ from .telemetry import RequestRecorder, utc_now_ms
 DEFAULT_PROFILE_NAME = "stealth-profile"
 DEFAULT_TIMEOUT_MS = 240_000
 DEFAULT_CHALLENGE_WAIT_MS = 180_000
+_SCRAPLING_EXECUTABLE_ENV = "SCRAPLING_EXECUTABLE_PATH"
+_SCRAPLING_ENV_LOCK = threading.Lock()
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _scrapling_executable(path: str | None) -> Iterator[None]:
+    """Expose one task's browser binary to Scrapling while it starts.
+
+    Scrapling 0.5.2 removed the per-session ``executable_path`` argument and
+    reads ``SCRAPLING_EXECUTABLE_PATH`` when the session is constructed.  The
+    lock covers the short construct/start window so concurrent tasks cannot
+    pick up each other's process-wide value; the previous value is restored
+    afterwards.
+    """
+
+    with _SCRAPLING_ENV_LOCK:
+        previous = os.environ.get(_SCRAPLING_EXECUTABLE_ENV)
+        if path:
+            os.environ[_SCRAPLING_EXECUTABLE_ENV] = path
+        try:
+            yield
+        finally:
+            if previous is None:
+                os.environ.pop(_SCRAPLING_EXECUTABLE_ENV, None)
+            else:
+                os.environ[_SCRAPLING_EXECUTABLE_ENV] = previous
 
 
 @dataclass(frozen=True)
@@ -400,21 +429,21 @@ class StealthFetcher:
             )
             from scrapling.fetchers import StealthySession
 
-            session = StealthySession(
-                headless=self.config.headless,
-                real_chrome=self.config.real_chrome,
-                executable_path=self.config.executable_path,
-                extra_flags=list(self.config.extra_flags),
-                useragent=self.config.user_agent,
-                locale=self.config.locale,
-                timezone_id=self.config.timezone,
-                proxy=self.config.proxy,
-                user_data_dir=str(self._profile_dir),
-                disable_resources=self.config.disable_resources,
-                solve_cloudflare=self.config.solve_cloudflare,
-                retries=1,
-            )
-            session.start()
+            with _scrapling_executable(self.config.executable_path):
+                session = StealthySession(
+                    headless=self.config.headless,
+                    real_chrome=self.config.real_chrome,
+                    extra_flags=list(self.config.extra_flags),
+                    useragent=self.config.user_agent,
+                    locale=self.config.locale,
+                    timezone_id=self.config.timezone,
+                    proxy=self.config.proxy,
+                    user_data_dir=str(self._profile_dir),
+                    disable_resources=self.config.disable_resources,
+                    solve_cloudflare=self.config.solve_cloudflare,
+                    retries=1,
+                )
+                session.start()
             self._session = session
             self._started = True
 

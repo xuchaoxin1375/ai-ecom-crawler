@@ -2,7 +2,7 @@
 title: Stealth 挑战引擎
 document_type: adr
 status: provisional
-updated: 2026-11-26
+updated: 2026-12-04
 ---
 
 ## 状态与适用范围
@@ -15,7 +15,7 @@ updated: 2026-11-26
 
 - 现有 `browser` 引擎基于 Patchright，设计边界明确不求解挑战，只允许有头人工等待；`static` 引擎是 curl_cffi，也不执行挑战。
 - `partsfornissans.com` 在 2026-11-19 和 2026-11-26 两次探测中都需要 Cloudflare 验证：静态请求 403，普通 Playwright／Patchright 有头样本仍被拒；Scrapling 0.5.1 的 stealth 会话可以返回 200。
-- 项目已经依赖 `scrapling[fetchers]==0.5.1`，`StealthySession` 和 `solve_cloudflare` 不需要新增依赖；缺的是运行期引擎、构建简报、验证预算和清理路径。
+- 项目已经依赖 `scrapling[fetchers]==0.5.2`，`StealthySession` 和 `solve_cloudflare` 不需要新增依赖；缺的是运行期引擎、构建简报、验证预算和清理路径。0.5.2 移除了每会话 `executable_path` 参数，运行期改为在构造会话时短暂设置 `SCRAPLING_EXECUTABLE_PATH`，见 `app/src/ecom_crawler/runtime/stealth.py`。
 - 构建 Agent 环境里的 `browse` relay 在 2026-11-26 复测时停在“正在进行安全验证”，不能作为无人值守的挑战样本路径；构建侧应使用同一 Scrapling 栈。
 - 2026-11-26 真实探测：独立 Scrapling 会话冷启动约 157 秒，同一 profile 第二次 10.8 秒；运行期 `StealthFetcher` 冷启动 341.5 秒，紧接着的 sitemap 请求 5.6 秒。冷启动耗时波动较大，验证预算必须按最坏情况留余量。
 

@@ -19,7 +19,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BASELINE_DIR = REPO_ROOT / "baseline"
-BASELINE_VERSION = "2026.11.20"
+BASELINE_VERSION = "2026.12.04"
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

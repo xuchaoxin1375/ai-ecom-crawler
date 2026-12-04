@@ -51,11 +51,11 @@ idna==3.20
     #   anyio
     #   httpx
     #   requests
-lxml==6.1.3
+lxml==6.2.1
     # via
     #   -r baseline/requirements.txt
     #   scrapling
-msgspec==0.22.0
+msgspec==0.23.0
     # via scrapling
 orjson==3.13.0
     # via scrapling
@@ -81,7 +81,7 @@ pyyaml==6.0.3
     # via -r baseline/requirements.txt
 requests==2.34.2
     # via -r baseline/requirements.txt
-scrapling==0.5.1
+scrapling==0.5.2
     # via -r baseline/requirements.txt
 selectolax==0.4.13
     # via -r baseline/requirements.txt

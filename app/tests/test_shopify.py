@@ -142,7 +142,7 @@ task_defaults:
 compatibility:
   os: ["windows", "linux", "wsl2"]
   runtime: "python>=3.11"
-  dependencies: ["scrapling==0.5.1", "pyyaml==6.0.3", "lxml"]
+  dependencies: ["scrapling==0.5.2", "pyyaml==6.0.3", "lxml"]
   browser: "none for static"
 
 evidence:

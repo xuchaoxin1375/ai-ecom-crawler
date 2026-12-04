@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -151,6 +152,50 @@ class BrowserAssistTests(unittest.TestCase):
         )
         self.assertFalse(headful.config.launch.headless)
         self.assertTrue(forbidden.config.launch.headless)
+
+
+class ScraplingExecutableEnvTests(unittest.TestCase):
+    def test_executable_path_is_exposed_to_scrapling_and_restored(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        seen: dict[str, Any] = {}
+
+        class FakeStealthySession:
+            def __init__(self, **kwargs: Any) -> None:
+                seen.update(kwargs)
+                seen["env"] = os.environ.get("SCRAPLING_EXECUTABLE_PATH")
+
+            def start(self) -> None:
+                seen["started"] = True
+
+            def fetch(self, url: str, **kwargs: Any) -> Any:
+                raise AssertionError("fetch is not expected in this test")
+
+            def close(self) -> None:
+                seen["closed"] = True
+
+        fetcher = StealthFetcher(
+            mock.Mock(),
+            task_id="task-executable",
+            out_root=root,
+            config=StealthConfig(executable_path="C:/browser/msedge.exe"),
+        )
+        with mock.patch.dict(
+            os.environ, {"SCRAPLING_EXECUTABLE_PATH": "C:/browser/chrome.exe"}
+        ):
+            with mock.patch(
+                "scrapling.fetchers.StealthySession", FakeStealthySession
+            ):
+                fetcher._ensure_started()
+            self.assertEqual(
+                os.environ["SCRAPLING_EXECUTABLE_PATH"], "C:/browser/chrome.exe"
+            )
+        self.assertEqual(seen["env"], "C:/browser/msedge.exe")
+        self.assertNotIn("executable_path", seen)
+        self.assertTrue(seen["started"])
+        fetcher.close()
+        self.assertTrue(seen["closed"])
 
 
 class StealthFetcherTests(unittest.TestCase):

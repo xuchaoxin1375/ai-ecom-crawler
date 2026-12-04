@@ -14,6 +14,7 @@ import re
 import time
 from pathlib import Path
 
+import scrapling
 from scrapling.fetchers import FetcherSession
 
 SITE = "https://www.sixmoondesigns.com"
@@ -81,7 +82,7 @@ def main() -> int:
     started = time.monotonic()
     audit: dict = {
         "framework": "scrapling",
-        "version": "0.5.1",
+        "version": getattr(scrapling, "__version__", "unknown"),
         "site": SITE,
         "url": API,
         "proxy": PROXY,

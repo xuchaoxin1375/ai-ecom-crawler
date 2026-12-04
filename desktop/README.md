@@ -74,7 +74,7 @@ node dist/setup/cli.js check --python "C:\path\to\venv\Scripts\python.exe" `
 
 - 检查页中的“依赖位置”显示最终路径和来源（手动选择／托管目录／自动检测／PATH／系统浏览器）。
 - Python 只接受能导入 `ecom_crawler`、`fastapi`、`uvicorn` 的环境；外部 venv 标记“未记录锁文件哈希”，但不阻断启动。
-- `scrapling install` 安装的是 Playwright 浏览器，落在 `%LOCALAPPDATA%\ms-playwright`；本应用浏览器适配器和 Scrapling stealth 使用 Patchright。检测到缓存目录后会按目录识别为可用；如果运行时 Patchright 找不到对应版本，应改选系统 Chrome／Edge 或补齐 Patchright 浏览器。
+- `scrapling install` 从 0.5.2 起执行 `python -m patchright install chromium`，浏览器落在 `%LOCALAPPDATA%\ms-playwright`；本应用浏览器适配器和 Scrapling stealth 都使用 Patchright。检测到缓存目录后会按目录识别为可用；如果运行时 Patchright 找不到对应版本，应改选系统 Chrome／Edge 或补齐 Patchright 浏览器。
 - “选 Chrome／Edge”保存系统浏览器可执行文件；sidecar 设置 `ECOM_BROWSER_EXECUTABLE` 和 `SCRAPLING_EXECUTABLE_PATH`，应用和 Scrapling 配置默认使用它，规则中显式设置的 `executable_path`／`real_chrome` 仍优先。
 - 浏览器下载源可填 `https://cdn.npmmirror.com/binaries/playwright`（2026-12-04 核对 cft 156.0.8078.4 与 159.0.8154.6 可下载）。镜像可能落后于未来版本，失败时改用官方源或代理。
 - 网络代理写入 `desktop-config.json`，通过子进程环境传给 uv、技能和浏览器安装；不会写系统代理、Git、npm 或 pip 全局配置。日志不打印带认证信息的代理 URL。
