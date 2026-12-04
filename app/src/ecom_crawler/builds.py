@@ -3877,6 +3877,10 @@ from scratch. The previous rule is available at
 - Host validation sample: `{task.limits.get("max_products")}` products
 - Repair reason: {reason_text}
 
+## Operator note
+
+{site.note or "No operator note."}
+
 ## Current task evidence
 
 {runtime_lines}
@@ -4013,6 +4017,10 @@ prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
 - Existing managed versions: {version_text}
 - Host validation sample: `{task.limits.get("max_products")}` products
 - Rebuild reason: {reason_text}
+
+## Operator note
+
+{site.note or "No operator note."}
 
 ## Current task evidence
 
@@ -4584,7 +4592,12 @@ by the host and can automatically queue collection for the site.
   do not spend budget verifying it or reject a product only because it is out
   of stock. Price and currency must match; minor price differences between
   requests are acceptable.
-{catalog_lines}- Model time budget: `{task.limits.get("max_seconds")}` seconds
+{catalog_lines}
+## Operator note
+
+{site.note or "No operator note."}
+
+- Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
 {format_brief_line(self.build_python)}
 {self._workspace_tools_line()}

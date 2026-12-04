@@ -1395,6 +1395,26 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertNotIn("If it disallows", brief)
         manager.shutdown()
 
+    def test_build_brief_includes_the_operator_note(self) -> None:
+        self.store.update_workbench_task(
+            self.node_id,
+            utc_now(),
+            note="必须优先使用 sitemap.xml，并验证路径式类目分页。",
+        )
+        self.target = BuildTarget.from_workbench_definition(
+            self.store.get_workbench_task_def(self.node_id)
+        )
+        self.target.collection_mode = None
+        adapter = FakeBuildAdapter(self.root)
+        manager = self._manager(adapter)
+        record = manager.start(self.target)
+        workspace = Path(adapter.sessions[record.build_id].workspace.root)
+        brief = (workspace / "input" / "build-brief.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("必须优先使用 sitemap.xml", brief)
+        manager.shutdown()
+
     def test_build_id_includes_the_site_slug(self) -> None:
         adapter = FakeBuildAdapter(self.root, hang=True)
         manager = self._manager(adapter)
