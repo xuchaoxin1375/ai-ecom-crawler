@@ -10,7 +10,11 @@ import {
   formatTime,
 } from "../../lib/format";
 import { buildIsActive } from "../sites/site";
-import { buildCandidateBlocked, buildModeLabel } from "../sites/build";
+import {
+  buildCandidateBlocked,
+  buildDisplayName,
+  buildModeLabel,
+} from "../sites/build";
 import { useDelayedFlag, useManualRefresh } from "../../lib/liveRefresh";
 import { rememberListReturn, useListReturnRestore } from "../../lib/listReturn";
 import { Badge } from "../../components/ui/Badge";
@@ -143,7 +147,7 @@ export function BuildsPage() {
       header: "构建",
       label: "构建",
       sortable: true,
-      sortValue: (build) => build.origin_task?.name || build.site_key || build.build_id,
+      sortValue: (build) => buildDisplayName(build),
       width: 270,
       minWidth: 190,
       maxWidth: 720,
@@ -155,12 +159,10 @@ export function BuildsPage() {
             onClick={(event) => openBuild(build, event)}
             data-return-focus={build.build_id}
             title={
-              compact
-                ? `${build.origin_task?.name || build.site_key || "未关联任务"} · ${build.build_id}`
-                : undefined
+              compact ? `${buildDisplayName(build)} · ${build.build_id}` : undefined
             }
           >
-            {build.origin_task?.name || build.site_key || "未关联任务"}
+            {buildDisplayName(build)}
           </Link>
           {compact ? null : (
             <>
@@ -190,12 +192,12 @@ export function BuildsPage() {
     },
     {
       key: "site",
-      header: "任务／规则",
+      header: "站点／规则",
       compactHeader: "规则",
-      label: "任务／规则",
+      label: "站点／规则",
       hideable: true,
       sortable: true,
-      sortValue: (build) => build.origin_task?.name || build.site_key || "",
+      sortValue: (build) => build.site_key || "",
       width: 230,
       minWidth: 160,
       maxWidth: 400,
@@ -205,12 +207,12 @@ export function BuildsPage() {
           : build.mode === "repair" && build.source_rule?.rule_version
             ? `源规则 @${build.source_rule.rule_version}`
             : "尚未安装规则";
-        const taskText = build.origin_task?.name || build.site_key || "未关联任务";
+        const siteText = build.site_key || "未关联站点";
         if (compact) {
           return (
             <span
               className="block truncate font-mono text-xs text-ink-2"
-              title={`${taskText}：${ruleText}`}
+              title={`${siteText}：${ruleText}`}
             >
               {ruleText}
             </span>
@@ -218,7 +220,7 @@ export function BuildsPage() {
         }
         return (
           <div className="min-w-0">
-            <span className="block truncate text-sm text-ink">{taskText}</span>
+            <span className="block truncate text-sm text-ink">{siteText}</span>
             <span className="mt-0.5 block truncate font-mono text-[11px] text-ink-3">
               {ruleText}
             </span>

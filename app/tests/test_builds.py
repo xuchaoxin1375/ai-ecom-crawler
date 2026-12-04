@@ -2539,6 +2539,48 @@ class BuildWorkflowTests(unittest.TestCase):
                 self.assertIn("cancel", (result.get("error") or "").lower())
 
 
+    def test_pausing_build_can_be_cancelled_from_api(self) -> None:
+        adapter = FakeBuildAdapter(self.root, hang=True)
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            record = manager.start(self.target)
+            self._wait_for_build_state(client, record.build_id, "RUNNING")
+            paused = client.post(f"/api/builds/{record.build_id}/pause")
+            self.assertEqual(paused.status_code, 202, paused.text)
+            self._wait_for_build_state(
+                client, record.build_id, "PAUSING", "PAUSED", timeout=10
+            )
+            cancelled = client.post(f"/api/builds/{record.build_id}/cancel")
+            self.assertEqual(cancelled.status_code, 202, cancelled.text)
+            result = self._wait_for_build_state(
+                client, record.build_id, "CANCELLED", "FINISHED", timeout=10
+            )
+            self.assertIn(result["state"], {"CANCELLED", "FINISHED"})
+            if result["state"] == "FINISHED":
+                self.assertIn("cancel", (result.get("error") or "").lower())
+
+    def test_paused_build_can_receive_an_interjection(self) -> None:
+        adapter = FakeBuildAdapter(self.root, hang=True)
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            record = manager.start(self.target)
+            self._wait_for_build_state(client, record.build_id, "RUNNING")
+            paused = client.post(f"/api/builds/{record.build_id}/pause")
+            self.assertEqual(paused.status_code, 202, paused.text)
+            self._wait_for_build_state(
+                client, record.build_id, "PAUSING", "PAUSED", timeout=10
+            )
+            response = client.post(
+                f"/api/builds/{record.build_id}/interject",
+                json={"message": "把价格口径固定为页面公开价"},
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            self.assertEqual(
+                adapter.prompts[-1],
+                (record.build_id, "把价格口径固定为页面公开价"),
+            )
+            self.assertEqual(response.json()["build"]["state"], "RUNNING")
+
     def test_harness_log_endpoint_requires_a_persisted_file(self) -> None:
         workspace = self.root / "build-log-workspace"
         (workspace / "logs").mkdir(parents=True)

@@ -483,7 +483,9 @@ it("shows build status for a task that already has a rule", async () => {
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
   expect(await screen.findByText("构建失败")).toBeVisible();
-  expect(screen.getByRole("link", { name: "查看构建 build-repair" })).toBeVisible();
+  expect(
+    screen.getByRole("link", { name: "查看「fixture.example」的构建" }),
+  ).toBeVisible();
 });
 
 it("does not mark an already active successful build as pending", async () => {

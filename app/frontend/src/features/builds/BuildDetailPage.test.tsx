@@ -122,6 +122,12 @@ async function renderBuild(
         build: { ...build, state: "PAUSED" },
       });
     }
+    if (path === "/api/builds/build-1/interject" && init?.method === "POST") {
+      return Response.json({
+        accepted: true,
+        build: { ...build, state: "RUNNING" },
+      });
+    }
     if (
       (path === "/api/builds/build-1/rebuild" ||
         path === "/api/builds/build-1/rewrite" ||
@@ -237,6 +243,91 @@ it("does not render an empty approvals module", async () => {
   expect(
     screen.queryByRole("region", { name: "构建等待审批" }),
   ).not.toBeInTheDocument();
+});
+
+it("uses the origin task name as the build title", async () => {
+  const build = buildFixture({
+    origin_task: { node_id: "n-1", name: "SkatePro España" },
+  });
+  await renderBuild(build, {
+    available: true,
+    reasoning_capture_enabled: false,
+    max_repair_rounds: 0,
+  });
+
+  expect(await screen.findByRole("heading", { name: "SkatePro España" })).toBeVisible();
+});
+
+it("shows resume and cancel controls while a build is pausing", async () => {
+  const build = buildFixture({ state: "PAUSING" });
+  await renderBuild(build, {
+    available: true,
+    reasoning_capture_enabled: false,
+    max_repair_rounds: 0,
+  });
+
+  expect(await screen.findByRole("button", { name: "继续构建" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "取消构建" })).toBeVisible();
+});
+
+it("shows pause and cancel controls while a build is running", async () => {
+  const build = buildFixture({ state: "RUNNING" });
+  await renderBuild(build, {
+    available: true,
+    reasoning_capture_enabled: false,
+    max_repair_rounds: 0,
+  });
+
+  expect(await screen.findByRole("button", { name: "暂停构建" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "取消构建" })).toBeVisible();
+});
+
+it("sends an interjection when the build is paused", async () => {
+  const build = buildFixture({
+    state: "PAUSING",
+    session_id: "ses-fixture",
+    workspace: "C:/tmp/build-fixture",
+  });
+  const fetchMock = await renderBuild(build, {
+    available: true,
+    reasoning_capture_enabled: false,
+    max_repair_rounds: 0,
+  });
+
+  fireEvent.click(await screen.findByRole("tab", { name: /Agent 活动/ }));
+  const shell = await screen.findByTestId("agent-composer-input-shell");
+  const input = shell.querySelector("textarea") as HTMLTextAreaElement;
+  expect(input).toBeTruthy();
+  fireEvent.change(input, {
+    target: { value: "把价格口径固定为页面公开价" },
+  });
+  const send = await screen.findByRole("button", { name: "发送插话" });
+  expect(send).toBeEnabled();
+  fireEvent.click(send);
+
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/builds/build-1/interject",
+      expect.objectContaining({ method: "POST" }),
+    ),
+  );
+});
+
+it("blocks resume while an approval is pending", async () => {
+  const build = buildFixture({
+    state: "PAUSING",
+    pending_permissions: [
+      { id: "perm-1", action: "shell", resources: ["npm install"] },
+    ],
+  });
+  await renderBuild(build, {
+    available: true,
+    reasoning_capture_enabled: false,
+    max_repair_rounds: 0,
+  });
+
+  expect(await screen.findByRole("button", { name: "继续构建" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "取消构建" })).toBeEnabled();
 });
 
 it("shows the visible-browser assistance notice when enabled", async () => {
@@ -497,7 +588,7 @@ it("explains why a cancelled build cannot receive another instruction", async ()
   expect(input).not.toHaveFocus();
 });
 
-it("stops the current turn from the conversation composer", async () => {
+it("pauses the current turn from the conversation composer", async () => {
   const build = buildFixture({
     state: "RUNNING",
     outcome: null,
@@ -511,7 +602,7 @@ it("stops the current turn from the conversation composer", async () => {
   });
 
   fireEvent.click(await screen.findByRole("tab", { name: /Agent 活动/ }));
-  const stop = await screen.findByRole("button", { name: "停止本轮" });
+  const stop = await screen.findByRole("button", { name: "暂停本轮" });
   expect(stop).toBeEnabled();
   fireEvent.click(stop);
 

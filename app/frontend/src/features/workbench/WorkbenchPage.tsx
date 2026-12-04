@@ -2947,7 +2947,7 @@ export function WorkbenchPage() {
                               ? "text-accent"
                               : "text-warning",
                         )}
-                        title={`查看构建 ${build.build_id}`}
+                        title={`查看「${node.name}」的构建 ${build.build_id}`}
                       >
                         {buildStatusText}
                       </span>
@@ -2982,7 +2982,7 @@ export function WorkbenchPage() {
                   ? "text-danger hover:text-danger"
                   : "text-ink-3 hover:text-accent",
               )}
-              aria-label={`查看构建 ${build.build_id}`}
+              aria-label={`查看「${node.name}」的构建`}
               title={
                 buildActive
                   ? "接入构建进行中"

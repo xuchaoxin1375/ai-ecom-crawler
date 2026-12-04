@@ -72,6 +72,15 @@ export function buildEventTone(
   return "neutral";
 }
 
+type BuildNameLike = {
+  site_key?: string | null;
+  origin_task?: { node_id: string; name: string } | null;
+};
+
+export function buildDisplayName(build: BuildNameLike | null | undefined): string {
+  return build?.origin_task?.name?.trim() || build?.site_key?.trim() || "未关联任务";
+}
+
 export function buildModelLabel(build: BuildStatus | null): string {
   if (!build?.model) return "";
   const provider = build.model.providerID ?? build.model.provider_id ?? "";

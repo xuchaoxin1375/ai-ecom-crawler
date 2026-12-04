@@ -20,6 +20,7 @@ import {
   RotateCcw,
   Send,
   ShieldAlert,
+  Square,
 } from "lucide-react";
 import {
   cancelBuild,
@@ -28,6 +29,7 @@ import {
   getBuildConfig,
   getBuildMessages,
   getBuildSessionLink,
+  interjectBuild,
   pauseBuild,
   replyBuildDependency,
   replyBuildPermission,
@@ -60,6 +62,7 @@ import {
   validationActivationBlockedReason,
 } from "../sites/site";
 import {
+  buildDisplayName,
   buildEventText,
   buildEventTone,
   buildModeLabel,
@@ -734,6 +737,27 @@ export function BuildDetailPage() {
     }
   }
 
+  async function runInterject() {
+    if (!build) return;
+    const message = continueDraft.trim();
+    if (!message) {
+      setError("插话需要一条具体指令。");
+      return;
+    }
+    setContinueBusy(true);
+    setError("");
+    try {
+      const response = await interjectBuild(build.build_id, { message });
+      apply(response);
+      setContinueDraft("");
+      setNotice("插话已发送，构建已恢复。");
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : String(exc));
+    } finally {
+      setContinueBusy(false);
+    }
+  }
+
   const active = build ? buildIsActive(build) : false;
   const queued = build?.state === "QUEUED";
   const interrupted = build?.outcome === "interrupted";
@@ -743,20 +767,29 @@ export function BuildDetailPage() {
     Boolean(build.workspace);
   const cancelled = build?.state === "CANCELLED";
   const continueDisabled = continueBusy || Boolean(configBlockReason);
+  const permissions = permissionItems(build);
+  const pendingApprovals =
+    permissions.length +
+    (build?.pending_dependencies?.length ?? 0) +
+    (build?.pending_dependency_requests?.length ?? 0);
+  const pausedForInterject = build?.state === "PAUSING" || build?.state === "PAUSED";
   const composerBlockReason =
     configBlockReason ??
     (!build
       ? "正在读取构建…"
-      : buildIsActive(build)
-        ? "构建进行中；结束后可在同一会话继续。"
-        : build.state === "CANCELLED"
-          ? "这次构建已取消，原 OpenCode 会话已结束，不能继续输入；请重新构建。"
-          : !build.session_id || !build.workspace
-            ? "原会话或工作区不可用；请重新构建。"
-            : "");
+      : pausedForInterject
+        ? pendingApprovals > 0
+          ? "请先处理待审批权限或依赖请求，再发送插话。"
+          : ""
+        : buildIsActive(build)
+          ? "构建进行中；可先点「暂停本轮」，再发送插话。"
+          : build.state === "CANCELLED"
+            ? "这次构建已取消，原 OpenCode 会话已结束，不能继续输入；请重新构建。"
+            : !build.session_id || !build.workspace
+              ? "原会话或工作区不可用；请重新构建。"
+              : "");
   const canPause = build?.state === "RUNNING";
-  const canResume = build?.state === "PAUSED";
-  const permissions = permissionItems(build);
+  const canResume = pausedForInterject;
   const dependencyDetails = new Map(
     (build?.pending_dependency_requests ?? []).map((item) => [item.request_id, item]),
   );
@@ -792,7 +825,9 @@ export function BuildDetailPage() {
     );
   }
 
-  const canCancel = ["QUEUED", "CREATED", "RUNNING", "PAUSED"].includes(build.state);
+  const canCancel = ["QUEUED", "CREATED", "RUNNING", "PAUSING", "PAUSED"].includes(
+    build.state,
+  );
   const events = visibleBuildEvents(build).slice(-4);
   const candidateVersion =
     build.candidate_rule?.rule_version ??
@@ -1438,20 +1473,25 @@ export function BuildDetailPage() {
         composer={{
           value: continueDraft,
           onChange: setContinueDraft,
-          onSend: () => void runContinue(),
+          onSend: () => void (pausedForInterject ? runInterject() : runContinue()),
           busy: continueBusy,
           disabled: Boolean(composerBlockReason),
           disabledReason: composerBlockReason || undefined,
           allowEmpty: interrupted,
+          sendLabel: pausedForInterject ? "发送插话" : "发送并继续",
           onStop:
             build.state === "RUNNING" ? () => void runControl("pause") : undefined,
           stopBusy: busy === "pause",
-          stopLabel: "停止本轮",
+          stopLabel: "暂停本轮",
           stopReason: "暂停当前模型轮次；会话和工作区保留，可继续。",
-          placeholder: interrupted
-            ? "留空会发送默认指令：检查工作区已有产物，从中断处继续，不重复已完成部分。"
-            : "例如：把描述改成只保留 specifications 区块；其他字段和已确认的选择器不变。",
-          hint: "沿用当前构建记录、会话和工作区；主机重新验证后写回本次构建，不创建新 build。",
+          placeholder: pausedForInterject
+            ? "输入插话；发送后构建会自动恢复。"
+            : interrupted
+              ? "留空会发送默认指令：检查工作区已有产物，从中断处继续，不重复已完成部分。"
+              : "例如：把描述改成只保留 specifications 区块；其他字段和已确认的选择器不变。",
+          hint: pausedForInterject
+            ? "发送后会恢复构建并让 Agent 读取这条指令；不会创建新 build。"
+            : "沿用当前构建记录、会话和工作区；主机重新验证后写回本次构建，不创建新 build。",
         }}
       />
       {messages?.visual_evidence ? (
@@ -1519,7 +1559,7 @@ export function BuildDetailPage() {
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-[24px] leading-8 font-semibold tracking-[-0.02em] break-words text-ink sm:text-[28px] sm:leading-9">
-                {build.site_key || "未关联站点"}
+                {buildDisplayName(build)}
               </h1>
               <Badge tone="neutral" dot={false}>
                 {buildModeLabel(build.mode)}
@@ -1576,7 +1616,14 @@ export function BuildDetailPage() {
                 variant={primary.kind === "cancel" ? "danger" : "primary"}
                 onClick={handlePrimary}
                 disabled={
-                  Boolean(busy) || (primary.kind === "continue" && continueDisabled)
+                  Boolean(busy) ||
+                  (primary.kind === "continue" && continueDisabled) ||
+                  (primary.kind === "resume" && pendingApprovals > 0)
+                }
+                title={
+                  primary.kind === "resume" && pendingApprovals > 0
+                    ? "请先处理待审批权限或依赖请求"
+                    : undefined
                 }
               >
                 {primary.kind === "pause" ? (
@@ -1585,6 +1632,19 @@ export function BuildDetailPage() {
                   <Play size={14} aria-hidden="true" />
                 ) : null}
                 {busy && primary.kind !== "continue" ? "处理中…" : primary.label}
+              </Button>
+            ) : null}
+            {canCancel && primary?.kind !== "cancel" ? (
+              <Button
+                variant="danger"
+                onClick={() => {
+                  setConfirmError("");
+                  setConfirmCancel(true);
+                }}
+                disabled={Boolean(busy)}
+              >
+                <Square size={13} aria-hidden="true" />
+                取消构建
               </Button>
             ) : null}
             <RowActionsMenu

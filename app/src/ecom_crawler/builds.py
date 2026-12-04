@@ -4195,20 +4195,28 @@ expand engine capabilities.
   `htmlmini`, `scrapling-official`, ...) are available when relevant. For
   Scrapling API or version questions, load `scrapling-official`; it describes
   the framework, not a promise that this runtime supports the same features.
-- Use `resource-inventory` when you need local runtimes, browsers, Python
-  engines or proxy availability. Its proxy probes are discovery only: at most
-  3 candidates and 5 seconds total, counted against the brief's budget.
+- Use `resource-inventory` and `network-access` to inspect local runtimes,
+  browsers, the proxy registry and running mihomo/Clash instances. A missing
+  registry does not mean direct is required: run
+  `inspect_mihomo.py --list-instances` and inspect a loopback listener before
+  choosing direct. Proxy probes are discovery only: at most 3 candidates and
+  5 seconds total, counted against the brief's budget.
 - Before the first target request, choose one egress and write
   `../out/plan/egress.json`:
   `{"mode": "proxy", "proxy": "http://127.0.0.1:17211", "name": "...",
   "reason": "...", "evidence": {...}}` or `{"mode": "direct", "reason": "..."}`.
-  Use that egress for all target requests and price/currency checks. The host
-  validates and collects through the same egress. Do not switch silently; if
-  you change it, rewrite the file and explain why.
+  If the registry is absent, a loopback listener from a running instance is a
+  valid choice; record its listener/group name and verify the actual exit with
+  one target request. Use that egress for all target requests and
+  price/currency checks. The host validates and collects through the same
+  egress. Do not switch silently; if you change it, rewrite the file and
+  explain why.
 - Only a registry-listed proxy or a loopback proxy can be bound by the host.
-  Do not route build traffic through an arbitrary remote proxy. `browse` uses
-  the operator's browser and may not follow the build egress; use static
-  requests with the chosen egress for price and currency checks.
+  Do not route build traffic through an arbitrary remote proxy. Keep usernames
+  and passwords out of the rule, `egress.json` and logs; use the local listener
+  URL without credentials. `browse` uses the operator's browser and may not
+  follow the build egress; use static requests with the chosen egress for price
+  and currency checks.
 - In `../out/evidence/build-notes.md`, state which skills you loaded and which
   discovery, field and challenge rules you applied.
 - The `browse` and `htmlmini` MCP tools are available. Other MCP servers are
@@ -4233,8 +4241,11 @@ expand engine capabilities.
   from the entry page.
 - Use the recorded exit for target requests, host validation and collection.
   Keep proxy settings out of the candidate rule.
-  On 429, honor Retry-After within budget. If access stays limited, report it
-  so the operator can retry with a different recorded exit.
+  On 429, honor Retry-After within budget and reduce pressure. If access stays
+  limited and another registry-listed or loopback exit is available, record the
+  switch and its actual exit; otherwise report it so the operator can retry.
+  401/403 or challenge pages are not solved by switching exits; do not use 429
+  as a reason to bypass them.
 - Do not use archive.org, caches, search snippets, or a different origin as a
   substitute for the live target.
 - Logins, payments and personal-data submission are outside this build unless
@@ -7441,6 +7452,44 @@ correct the rule; a currency or market mismatch fails host validation.
         )
         thread.start()
         return described
+
+    def interject(self, build_id: str, message: str) -> dict[str, Any]:
+        """Attach a user message to a paused build and resume it.
+
+        The running-turn composer stays locked until the operator pauses.  Once
+        the build is PAUSING or PAUSED, this path resumes the session and sends
+        the message as a new prompt.  Pending approvals are deliberately not
+        auto-approved here; resolve them first.
+        """
+        record = self.store.get_build(build_id)
+        if record is None:
+            raise KeyError(f"unknown build: {build_id}")
+        if record.state not in {"PAUSING", "PAUSED"}:
+            raise BuildError(
+                f"build {build_id} is {record.state}; pause it before interjecting"
+            )
+        if not record.session_id or not record.workspace:
+            raise BuildError(
+                "build session is no longer available; start a new build instead"
+            )
+        described = self.describe(build_id)
+        if (
+            described.get("pending_permissions")
+            or described.get("pending_dependencies")
+            or described.get("pending_dependency_requests")
+        ):
+            raise BuildError("resolve pending approvals before interjecting")
+        service = self._service_for(build_id)
+        service.resume(build_id)
+        try:
+            service.send_prompt(build_id, message)
+        except Exception:
+            try:
+                service.pause(build_id)
+            except Exception:
+                logger.debug("re-pause after interject failure failed", exc_info=True)
+            raise
+        return self.describe(build_id)
 
     def pause(self, build_id: str) -> dict[str, Any]:
         record = self.store.get_build(build_id)

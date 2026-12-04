@@ -3658,6 +3658,17 @@ export function continueBuild(
   );
 }
 
+export function interjectBuild(
+  buildId: string,
+  body: { message: string },
+): Promise<BuildResponse> {
+  return sendJson<BuildResponse>(
+    `/api/builds/${encodeURIComponent(buildId)}/interject`,
+    "POST",
+    body,
+  );
+}
+
 export function replyBuildDependency(
   buildId: string,
   requestId: string,

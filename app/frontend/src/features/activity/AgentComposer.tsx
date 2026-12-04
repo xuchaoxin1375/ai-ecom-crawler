@@ -15,6 +15,7 @@ export interface AgentComposerProps {
   hint?: string;
   maxLength?: number;
   allowEmpty?: boolean;
+  sendLabel?: string;
   onStop?: () => void;
   stopBusy?: boolean;
   stopLabel?: string;
@@ -32,6 +33,7 @@ export function AgentComposerForm({
   hint,
   maxLength = 4000,
   allowEmpty = false,
+  sendLabel = "发送并继续",
   onStop,
   stopBusy = false,
   stopLabel = "停止本轮",
@@ -160,7 +162,7 @@ export function AgentComposerForm({
           ) : null}
           <Button size="sm" type="submit" variant="primary" disabled={!canSend}>
             <Send size={13} aria-hidden="true" />
-            {busy ? "发送中…" : "发送并继续"}
+            {busy ? "发送中…" : sendLabel}
           </Button>
         </div>
       </div>

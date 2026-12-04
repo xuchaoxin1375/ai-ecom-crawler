@@ -832,6 +832,10 @@ class BuildContinueRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
 
 
+class BuildInterjectRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=4000)
+
+
 class BuildDependencyRequest(BaseModel):
     decision: Literal["once", "reject"] = "once"
     message: str | None = Field(default=None, max_length=2000)
@@ -13104,6 +13108,25 @@ def create_app(
         except (HarnessStateError, ValueError) as exc:
             raise build_failure(exc) from exc
         return {"accepted": True, "build": payload}
+
+    @app.post("/api/builds/{build_id}/interject", status_code=202)
+    def interject_build(
+        build_id: str, payload: BuildInterjectRequest
+    ) -> dict[str, Any]:
+        if build_manager is None:
+            raise _error("BUILD_UNAVAILABLE", "build agent is not configured", 409)
+        if builds_disabled:
+            raise _error(
+                "BUILD_UNAVAILABLE",
+                "build agent is disabled in read-only preview",
+                409,
+            )
+        require_build(build_id)
+        try:
+            described = build_manager.interject(build_id, payload.message)
+        except (BuildError, HarnessStateError, KeyError) as exc:
+            raise build_failure(exc) from exc
+        return {"accepted": True, "build": described}
 
     @app.post("/api/builds/{build_id}/continue", status_code=202)
     def continue_build(
