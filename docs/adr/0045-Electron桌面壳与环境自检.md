@@ -10,7 +10,7 @@ updated: 2026-12-04
 
 ## 状态与适用范围
 
-**Accepted（2026-12-04，P1／P2、依赖扫描和未签名 NSIS 已实现待验收）**。项目方确认：采用 Electron 作为可选的桌面外壳；Electron 核心包只包含壳、前端构建、后端源码和环境清单；Python、uv、Chromium、OpenCode 和构建技能由部署脚本安装；Electron 提供只读环境检查，缺失时给出反馈和引导安装；首版只做 Windows。P1（核心壳、环境检查、runtime／browser）见 [SPEC-102](../specs/SPEC-102.md)，P2（技能同步、OpenCode 引导、已有数据目录）见 [SPEC-104](../specs/SPEC-104.md)，蜘蛛图标和未签名 NSIS 见 [SPEC-105](../specs/SPEC-105.md)，已有依赖扫描、系统浏览器和网络设置见 [SPEC-106](../specs/SPEC-106.md)。
+**Accepted（2026-12-04，P1／P2、依赖扫描和未签名 NSIS 已实现待验收；本机安装、静默安装和卸载已实测）**。项目方确认：采用 Electron 作为可选的桌面外壳；Electron 核心包只包含壳、前端构建、后端源码和环境清单；Python、uv、Chromium、OpenCode 和构建技能由部署脚本安装；Electron 提供只读环境检查，缺失时给出反馈和引导安装；首版只做 Windows。P1（核心壳、环境检查、runtime／browser）见 [SPEC-102](../specs/SPEC-102.md)，P2（技能同步、OpenCode 引导、已有数据目录）见 [SPEC-104](../specs/SPEC-104.md)，蜘蛛图标和未签名 NSIS 见 [SPEC-105](../specs/SPEC-105.md)，已有依赖扫描、系统浏览器和网络设置见 [SPEC-106](../specs/SPEC-106.md)。
 
 本 ADR 取代 [ADR 0004](0004-任务粒度、资源配额与Web界面.md) 和 [ADR 0008](0008-前端技术栈与本地Web形态.md) 中“v1 不做桌面壳”的部分，保留两者关于本地 Web、单机单用户和 FastAPI 静态托管的其余结论。[ADR 0041](0041-前端路由切换为路径式.md) 继续有效：Electron 通过本地 FastAPI URL 加载页面，不使用 `file://` 或自定义协议。
 

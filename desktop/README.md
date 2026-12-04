@@ -4,7 +4,7 @@
 
 ## 当前切片
 
-> 状态：P1／P2、图标、未签名 NSIS，以及依赖扫描／位置选择已实现待验收（2026-12-04）。开发与打包版 E2E 通过；干净机器安装、真实采集／AI 构建、代码签名和自动更新未验证。
+> 状态：P1／P2、图标、未签名 NSIS，以及依赖扫描／位置选择已实现待验收（2026-12-04）。开发与打包版 E2E 通过；本机 NSIS 安装、静默安装、启动和卸载已实测，清理环境后 `/S` 默认按当前用户安装。干净机器、升级、真实采集／AI 构建、代码签名和自动更新未验证。
 
 - Windows 10／11 x64 便携目录。
 - 首次运行环境检查：必需项阻断启动，可选项显示降级。
@@ -126,4 +126,4 @@ $env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-
 npm run package:win
 ```
 
-产物是 `release/AI Ecom Crawler-Setup-<version>-x64.exe` 和 `.blockmap`。安装器按当前用户安装，不自动提权；未签名时 Windows SmartScreen 会提示。干净机器安装、升级、卸载和静默安装尚未验证。
+产物是 `release/AI Ecom Crawler-Setup-<version>-x64.exe` 和 `.blockmap`。安装器按当前用户安装，不自动提权；未签名时 Windows SmartScreen 会提示。2026-12-04 本机实测 `/S`、`/S /currentuser` 安装、启动、关闭回收和卸载通过，卸载保留 `%LOCALAPPDATA%\ai-ecom-crawler` 数据与 `%APPDATA%\ai-ecom-crawler-desktop` 配置；干净机器、升级和图形向导尚未验证。

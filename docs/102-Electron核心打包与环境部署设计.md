@@ -7,7 +7,7 @@ updated: 2026-12-04
 
 # Electron 核心打包与环境部署设计
 
-> **状态（2026-12-04）**：方向已由项目方确认；P1 已实现待验收（[SPEC-102](specs/SPEC-102.md) `implemented`），P2 技能同步、OpenCode 引导和已有数据目录确认已实现待验收（[SPEC-104](specs/SPEC-104.md) `implemented`），蜘蛛图标和未签名 NSIS 安装包已实现待验收（[SPEC-105](specs/SPEC-105.md) `implemented`），已有依赖扫描、系统浏览器和网络设置已实现待验收（[SPEC-106](specs/SPEC-106.md) `implemented`）。首版只做 Windows；Python、Chromium、OpenCode 和构建技能不由 Electron 包内置。代码签名和自动更新仍为后续切片。
+> **状态（2026-12-04）**：方向已由项目方确认；P1 已实现待验收（[SPEC-102](specs/SPEC-102.md) `implemented`），P2 技能同步、OpenCode 引导和已有数据目录确认已实现待验收（[SPEC-104](specs/SPEC-104.md) `implemented`），蜘蛛图标和未签名 NSIS 安装包已实现待验收（[SPEC-105](specs/SPEC-105.md) `implemented`；本机安装、静默安装和卸载已实测），已有依赖扫描、系统浏览器和网络设置已实现待验收（[SPEC-106](specs/SPEC-106.md) `implemented`）。首版只做 Windows；Python、Chromium、OpenCode 和构建技能不由 Electron 包内置。代码签名和自动更新仍为后续切片。
 
 ## 用途与边界
 
@@ -347,7 +347,7 @@ sequenceDiagram
 
 ## Windows 打包与分发
 
-- 已交付便携目录、蜘蛛图标和未签名 NSIS 安装包：Electron 可执行文件、`resources/`、setup 资源和按用户安装的安装器；安装器实际装卸、代码签名和自动更新仍需后续验收。
+- 已交付便携目录、蜘蛛图标和未签名 NSIS 安装包：Electron 可执行文件、`resources/`、setup 资源和按用户安装的安装器；2026-12-04 本机安装、静默安装、启动和卸载已实测，代码签名、自动更新、干净机器和升级仍需后续验收。
 - 安装包使用 `electron-builder`，`asar` 打包壳，`extraResources` 放后端源码、前端构建和 setup 资源。
 - 首版不做代码签名和自动更新；安装包会触发 Windows SmartScreen 提示，发布说明必须写明。
 - 卸载默认保留 `tasks.db`、`rules/`、`out/` 和用户配置；runtime、缓存和技能可另行清理。
@@ -382,7 +382,7 @@ sequenceDiagram
 - Electron E2E：使用 Playwright 的 Electron 支持启动应用，验证环境缺失页、安装入口、sidecar 启停、登录 Cookie、窗口加载、单实例和退出回收。
 - 手动验收：Windows 10／11 干净环境安装便携版，至少验证静态任务、浏览器任务、历史导出和可选 AI 构建；AI 构建按模型费用授权另测。
 - 安全验收：哈希不匹配不执行、日志无 token、无静默提权、无全局 PATH 修改、导入不覆盖旧数据。
-- 真实安装包、签名、自动更新和 SmartScreen 行为不在本切片验收；另立规格。
+- 真实安装包由 [SPEC-105](specs/SPEC-105.md) 承接；2026-12-04 本机安装、静默安装和卸载已实测，签名、自动更新、干净机器和升级不在本切片验收。
 
 ## 分阶段实施
 
@@ -393,7 +393,7 @@ sequenceDiagram
 | P2 | 部署脚本 runtime／browser、技能同步、OpenCode 引导、已有数据目录确认 | 干净机器可安装 Python、venv、Chromium；技能固定版本可同步；已有账本可确认后原地使用 |
 | P2.5 | 已有依赖扫描、手动位置、系统浏览器、代理与浏览器下载源 | 空托管目录可复用现有 venv／技能／浏览器；可选择系统 Chrome／Edge；网络设置可保存 |
 | P3 | OpenCode 自动安装、数据复制迁移、技能增量更新 | 另行规格；不默认静默下载或覆盖用户数据 |
-| P4 | 蜘蛛图标、未签名 NSIS 安装包 | 图标与安装器可生成；安装、升级和卸载仍需干净机器验收 |
+| P4 | 蜘蛛图标、未签名 NSIS 安装包 | 图标与安装器可生成；本机安装／静默安装／卸载已实测，升级和干净机器验收仍需 |
 | P5 | 代码签名、自动更新 | 另行规格和发布验收 |
 
 ## 未决项
