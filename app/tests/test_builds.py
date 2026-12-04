@@ -1395,6 +1395,17 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertNotIn("If it disallows", brief)
         manager.shutdown()
 
+    def test_build_id_includes_the_site_slug(self) -> None:
+        adapter = FakeBuildAdapter(self.root, hang=True)
+        manager = self._manager(adapter)
+        record = manager.start(self.target)
+        self.assertRegex(
+            record.build_id,
+            r"^build-example\.fr-[0-9a-f]{12}$",
+        )
+        manager.cancel(record.build_id)
+        manager.shutdown()
+
     def test_build_prompt_and_agent_rules_use_chinese(self) -> None:
         adapter = FakeBuildAdapter(self.root)
         manager = self._manager(adapter)

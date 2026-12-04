@@ -618,6 +618,15 @@ def _safe_filename(value: str) -> str:
     return cleaned or "rule"
 
 
+def _build_id_slug(target: BuildTarget) -> str:
+    """Return a short, path-safe site label for a human-readable build id."""
+    raw = (target.site_key or target.domain or "").strip().lower()
+    raw = raw.removeprefix("www.")
+    slug = re.sub(r"[^a-z0-9.-]+", "-", raw)
+    slug = re.sub(r"-{2,}", "-", slug).strip("-.")
+    return slug[:40].strip("-.")
+
+
 def _seconds_since(value: str | None, *, end: str | None = None) -> float | None:
     if not value:
         return None
@@ -2388,7 +2397,13 @@ class BuildManager:
             except ModelPoolError as exc:
                 raise BuildError(str(exc)) from exc
 
-            build_id = f"build-{uuid.uuid4().hex[:12]}"
+            build_slug = _build_id_slug(target)
+            build_suffix = uuid.uuid4().hex[:12]
+            build_id = (
+                f"build-{build_slug}-{build_suffix}"
+                if build_slug
+                else f"build-{build_suffix}"
+            )
             trace_reasoning = (
                 self.reasoning_capture_enabled
                 if capture_reasoning is None
