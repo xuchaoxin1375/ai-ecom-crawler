@@ -4163,6 +4163,11 @@ expand engine capabilities.
   through the same browser context. Keep `--profile-dir work/stealth-profile`
   for reuse across probes. The profile is not a credential store; do not copy
   cookies or credentials into the workspace.
+- If the stealth probe still loops on Turnstile but the site opens in the
+  operator's system Edge/Chrome, stop retrying early-attach engines. Use the
+  `resilient-browser-fetch` skill with `--engine chrome-late --browser-brand edge`
+  (or the brand that works) to read the sitemap, or record the challenge as a
+  build-time gap.
 - `capture` writes `product-viewport.png`, the product image and
   `capture.json` under `../out/evidence/visual/`; still write `baseline.json`
   and `compare.md` from the captured values.
@@ -4485,7 +4490,10 @@ candidate; the host validates and installs it.
             "to inspect index／urlset counts, language prefixes and full-URL "
             "pattern matches before choosing filters. For a challenge site, add "
             "`--engine stealth --warm-url <entry-url> --profile-dir work/stealth-profile` "
-            "so the probe passes the entry page first. If the "
+            "so the probe passes the entry page first. If that still loops but the "
+            "site opens in the operator's system Edge/Chrome, use the "
+            "`resilient-browser-fetch` skill with `--engine chrome-late --browser-brand edge` "
+            "instead of retrying early-attach engines. If the "
             "stealth sample returns the real product title and price, "
             "set `fetch.default_engine: stealth`, `fetch.timeout_ms: 240000`, "
             "`fetch.browser.challenge_wait_ms: 180000` and a stable "

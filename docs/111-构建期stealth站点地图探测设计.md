@@ -25,6 +25,7 @@ updated: 2026-12-04
 - 不替代运行期 `stealth` 引擎；探针只用于构建期读取和统计。
 - 不递归抓取 sitemap index 的所有子图；Agent 对需要的子图再次调用。
 - 不新增 Python 依赖；使用构建基线已有的 Scrapling。
+- `probe.py` 不内置 `chrome-late`／CDP 晚接入；已知早期接入仍被 Turnstile 挡住、而系统 Edge/Chrome 能打开时，构建期改用 `resilient-browser-fetch` 的 `--engine chrome-late --browser-brand edge`，不重复实现浏览器生命周期。
 
 ## 设计
 

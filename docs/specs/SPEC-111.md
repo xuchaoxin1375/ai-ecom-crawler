@@ -72,7 +72,7 @@ python probe.py sitemap --url <sitemap-url> --engine stealth \
 - 同日用系统 Edge（`chrome-late`，独立临时 profile）+ 同一 7897 出口：首页 10.1 秒、161,709 字节；sitemap 62.9 秒、19,008 字节、21 个 loc（16 个 `products-2026-*` 子图）。`htmlmini` + crawl-base Scrapling + 同代理也取得真实首页标题。结论：站点本身可用，失败集中在探针的 Scrapling 早期接入会话／指纹，不能判站点不可用。证据在仓库外 `workbench/spec-111-stealth-cf-20261204-214707/`。
 - 工作区 `probe.py --help` 和 `work/AGENTS.md` 已加入 stealth sitemap 示例；profile 保持复用，不保存或导入 Cookie／凭据。
 - 前端 82 个测试文件 503 项及 lint／typecheck／format／build 通过；文档链接、示例和导出复核通过。
-- 未覆盖／未通过：构建探针在早期接入会话下的真实 CF 通过率、冷启动耗时、操作员有头点击和跨任务凭据复用。`partsfornissans.com` 的站点本身已由系统 Edge 和 htmlmini + Scrapling 在同一代理下确认可用；不能据此判断所有 CF 站点不可用，也不能把探针失败写成站点不可采。
+- 未覆盖／未通过：构建探针在早期接入会话下的真实 CF 通过率、冷启动耗时、操作员有头点击和跨任务凭据复用。探针不内置 `chrome-late`；已知同类站点改用 `resilient-browser-fetch --engine chrome-late --browser-brand edge`。`partsfornissans.com` 的站点本身已由系统 Edge 和 htmlmini + Scrapling 在同一代理下确认可用；不能据此判断所有 CF 站点不可用，也不能把探针失败写成站点不可采。
 
 ## 风险与回滚
 
