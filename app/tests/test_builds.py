@@ -1454,6 +1454,8 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertIn("probe.py capture", agents)
         brief = (workspace / "input" / "build-brief.md").read_text(encoding="utf-8")
         self.assertIn("Workspace tools", brief)
+        self.assertIn("\n- Workspace tools", brief)
+        self.assertNotIn("packages.- Workspace", brief)
         manager.shutdown()
 
     def test_efficiency_report_api_reads_build_trace(self) -> None:

@@ -3855,7 +3855,8 @@ from scratch. The previous rule is available at
 - Market / locale: `{site.market or "unknown"}` / `{site.language or "unknown"}`
 - Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
-{format_brief_line(self.build_python)}{self._workspace_tools_line()}
+{format_brief_line(self.build_python)}
+{self._workspace_tools_line()}
 - Previous rule: `{site.rule_id or "?"}@{site.rule_version or "?"}`
 - Existing managed versions: {version_text}
 - Host validation sample: `{task.limits.get("max_products")}` products
@@ -3991,7 +3992,8 @@ prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
 - Market / locale: `{site.market or "unknown"}` / `{site.language or "unknown"}`
 - Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
-{format_brief_line(self.build_python)}{self._workspace_tools_line()}
+{format_brief_line(self.build_python)}
+{self._workspace_tools_line()}
 - Previous rule: `{site.rule_id or "?"}@{site.rule_version or "?"}`
 - Existing managed versions: {version_text}
 - Host validation sample: `{task.limits.get("max_products")}` products
@@ -4533,7 +4535,8 @@ by the host and can automatically queue collection for the site.
   requests are acceptable.
 {catalog_lines}- Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
-{format_brief_line(self.build_python)}{self._workspace_tools_line()}
+{format_brief_line(self.build_python)}
+{self._workspace_tools_line()}
 Budget: follow the budget checkpoints in `AGENTS.md`; the host runs its own
 bounded validation. Write the minimal valid rule first, then improve it only
 while the self-check remains green.
