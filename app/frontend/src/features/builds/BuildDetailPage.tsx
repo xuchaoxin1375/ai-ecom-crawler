@@ -36,7 +36,9 @@ import {
   rebuildBuild,
   repairCandidateBuild,
   rewriteBuild,
+  buildHarnessLogUrl,
   buildTraceUrl,
+  diagnosticsUrl,
   type BuildMessages,
   type BuildRepair,
   type BuildResponse,
@@ -841,6 +843,26 @@ export function BuildDetailPage() {
     link.remove();
   }
 
+  function downloadHarnessLog() {
+    if (!build) return;
+    const link = document.createElement("a");
+    link.href = buildHarnessLogUrl(build.build_id);
+    link.download = "";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
+  function downloadBuildDiagnostics() {
+    if (!build) return;
+    const link = document.createElement("a");
+    link.href = diagnosticsUrl({ buildId: build.build_id });
+    link.download = "";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
   const summary = (
     <section
       aria-label="构建概览"
@@ -964,6 +986,12 @@ export function BuildDetailPage() {
       icon: <FileText size={14} />,
       onSelect: () => void copyId(),
     },
+    {
+      key: "diagnostics",
+      label: "下载诊断包（ZIP）",
+      icon: <FileText size={14} />,
+      onSelect: () => downloadBuildDiagnostics(),
+    },
   ];
   if (build.trace_available) {
     utilityActions.push(
@@ -980,6 +1008,14 @@ export function BuildDetailPage() {
         onSelect: () => downloadTrace("json"),
       },
     );
+  }
+  if (build.harness_log_available) {
+    utilityActions.push({
+      key: "harness-log",
+      label: "下载 Harness 日志",
+      icon: <FileText size={14} />,
+      onSelect: () => downloadHarnessLog(),
+    });
   }
   moreGroups.push(utilityActions);
 
@@ -1348,18 +1384,26 @@ export function BuildDetailPage() {
               可能包含页面或提示内容，按证据文件管理。
             </p>
           </div>
-          {build.trace_available ? (
-            <div className="flex flex-wrap gap-2">
-              <Button size="sm" onClick={() => downloadTrace("md")}>
+          <div className="flex flex-wrap gap-2">
+            {build.trace_available ? (
+              <>
+                <Button size="sm" onClick={() => downloadTrace("md")}>
+                  <FileText size={13} aria-hidden="true" />
+                  下载构建过程
+                </Button>
+                <Button size="sm" onClick={() => downloadTrace("json")}>
+                  <Download size={13} aria-hidden="true" />
+                  trace.json
+                </Button>
+              </>
+            ) : null}
+            {build.harness_log_available ? (
+              <Button size="sm" onClick={downloadHarnessLog}>
                 <FileText size={13} aria-hidden="true" />
-                下载构建过程
+                Harness 日志
               </Button>
-              <Button size="sm" onClick={() => downloadTrace("json")}>
-                <Download size={13} aria-hidden="true" />
-                trace.json
-              </Button>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </div>
       </section>
       {cancelled ? (

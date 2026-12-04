@@ -152,6 +152,21 @@ python scripts/serve_dev.py prune --ports 8775,8877-8879
 
 详细决策与失败边界见[开发实例管理与前端热更新](../docs/50-开发实例与前端热更新.md)。
 
+### 日志与诊断
+
+应用默认在 `<db 所在目录>/logs` 写 `app.log`、`access.log` 和 `startup.ndjson`，按大小轮转；`serve` 可用 `--log-dir`、`--log-level`、`--no-access-log` 或 `ECOM_LOG_DIR`、`ECOM_LOG_LEVEL`、`ECOM_ACCESS_LOG` 调整。日志目录不可写时只回退控制台，不阻断启动。
+
+```powershell
+python -m uv run --project app --frozen --no-sync ecom-crawler serve `
+  --db "$data\tasks.db" --out-root "$data\out" --rules-dir "$data\rules" `
+  --port 8765 --log-dir "$data\logs" --log-level INFO
+```
+
+- `startup.ndjson` 记录每次启动的 `starting`、`started`、`failed` 和 `stopped`；启动失败包含阶段、错误摘要和有界回溯。
+- `scripts/serve_dev.py` 的进程日志在 `.runtime/serve-<port>.log`，启动失败还会写 `.runtime/serve-<port>-failures.ndjson`；`status` 显示上次失败。
+- 系统设置「数据与环境」的“下载诊断包”调用 `GET /api/system/diagnostics`，可带 `task_id` 或 `build_id` 收集单次运行／构建证据；诊断包不包含数据库、规则、商品 CSV、Cookie 或访问密钥。
+- 每个构建的 harness 原始输出在 `out/builds/<build_id>/logs/opencode.log`，构建详情可下载。设计见[运行日志与启动诊断设计](../docs/107-运行日志与启动诊断设计.md)。
+
 ### 结构化探测与证据输出
 
 读取任务、构建或页面 JSON-LD 时，优先用 `scripts/live_probe.py`，不要直接打印完整 API JSON 或整页 HTML。stdout 固定输出一个 JSON 报告，进度写 stderr，原始响应通过 `--out` 落盘；空结果、HTTP 错误和等待超时都返回 `ok: false` 与非零退出码。

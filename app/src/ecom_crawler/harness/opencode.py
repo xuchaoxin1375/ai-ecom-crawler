@@ -23,13 +23,18 @@ import urllib.parse
 import urllib.request
 from collections import deque
 from collections.abc import Iterator, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Self
 
+from ..runtime.redaction import redact_text
 from ..runtime.resources import terminate_process
 
 OPENCODE_USERNAME = "opencode"
 SERVER_LOG_LINES = 200
+SERVER_LOG_MAX_BYTES = 5 * 1024 * 1024
+SERVER_LOG_BACKUPS = 2
+SERVER_LOG_LINE_LIMIT = 4000
 
 # A clean build server still needs the OS/runtime basics (PATH, temp and the
 # account's own config directories).  Ambient tokens, browser profiles and
@@ -571,6 +576,9 @@ class OpenCodeServer:
         env: dict[str, str] | None = None,
         inherit_env: bool = True,
         cwd: str | Path | None = None,
+        log_path: str | Path | None = None,
+        log_max_bytes: int = SERVER_LOG_MAX_BYTES,
+        log_backups: int = SERVER_LOG_BACKUPS,
     ) -> None:
         self.command = list(command) if command else None
         self.host = host
@@ -580,6 +588,9 @@ class OpenCodeServer:
         self.extra_env = dict(env or {})
         self.inherit_env = inherit_env
         self.cwd = Path(cwd).resolve() if cwd is not None else None
+        self.log_path = Path(log_path) if log_path is not None else None
+        self.log_max_bytes = max(1024, int(log_max_bytes))
+        self.log_backups = max(1, int(log_backups))
         self.process: subprocess.Popen[str] | None = None
         self.client: OpenCodeClient | None = None
         self.base_url: str | None = None
@@ -587,6 +598,7 @@ class OpenCodeServer:
         self.info: dict[str, Any] = {}
         self.logs: deque[str] = deque(maxlen=SERVER_LOG_LINES)
         self._reader: threading.Thread | None = None
+        self._log_lock = threading.Lock()
         self._lock = threading.RLock()
 
     def start(self) -> OpenCodeClient:
@@ -651,12 +663,58 @@ class OpenCodeServer:
                 f"opencode serve did not become ready: {last_error}"
             )
 
+    def _write_log(self, line: str) -> None:
+        path = self.log_path
+        if path is None:
+            return
+        text = redact_text(line.rstrip("\r\n"))[:SERVER_LOG_LINE_LIMIT]
+        if not text:
+            return
+        stamp = (
+            datetime.now(UTC)
+            .isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z")
+        )
+        try:
+            with self._log_lock:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    current = path.stat().st_size
+                except OSError:
+                    current = 0
+                if current and current > self.log_max_bytes:
+                    self._rotate_log_locked()
+                with path.open("a", encoding="utf-8", newline="\n") as handle:
+                    handle.write(f"{stamp} {text}\n")
+        except OSError:
+            # Harness logging is diagnostic only; never change the build state.
+            return
+
+    def _rotate_log_locked(self) -> None:
+        path = self.log_path
+        if path is None:
+            return
+        for index in range(self.log_backups - 1, 0, -1):
+            source = path.with_name(f"{path.name}.{index}")
+            target = path.with_name(f"{path.name}.{index + 1}")
+            if source.is_file():
+                try:
+                    source.replace(target)
+                except OSError:
+                    pass
+        try:
+            path.replace(path.with_name(f"{path.name}.1"))
+        except OSError:
+            pass
+
     def _read_output(self) -> None:
         process = self.process
         if process is None or process.stdout is None:
             return
         for line in process.stdout:
-            self.logs.append(line.rstrip())
+            text = line.rstrip()
+            self.logs.append(text)
+            self._write_log(text)
         try:
             process.stdout.close()
         except OSError:

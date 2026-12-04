@@ -67,6 +67,15 @@ export interface SystemPaths {
   db: string | null;
   out_root: string | null;
   rules_dir: string | null;
+  log_dir: string | null;
+}
+
+export interface SystemLogs {
+  dir: string | null;
+  app: string | null;
+  access: string | null;
+  startup: string | null;
+  file_logging: boolean;
 }
 
 export interface SystemResources {
@@ -92,6 +101,7 @@ export interface SystemInfo {
   resources: SystemResources;
   storage: SystemStorage;
   paths: SystemPaths;
+  logs: SystemLogs;
 }
 
 export interface SystemMetricPoint {
@@ -1892,6 +1902,7 @@ export interface BuildStatus {
   pending_dependency_requests?: BuildDependencyRequest[];
   dependency_installer_configured?: boolean;
   trace_available: boolean;
+  harness_log_available?: boolean;
   reasoning_capture_enabled: boolean;
   reasoning_live: boolean;
   reasoning_retained: boolean;
@@ -3677,4 +3688,40 @@ export function replyBuildPermission(
 
 export function buildTraceUrl(buildId: string, format: "json" | "md" = "md"): string {
   return `/api/builds/${encodeURIComponent(buildId)}/trace?format=${format}`;
+}
+
+export function buildHarnessLogUrl(buildId: string): string {
+  return `/api/builds/${encodeURIComponent(buildId)}/harness-log`;
+}
+
+export function diagnosticsUrl(
+  params: { taskId?: string; buildId?: string } = {},
+): string {
+  return `/api/system/diagnostics${query({
+    task_id: params.taskId,
+    build_id: params.buildId,
+  })}`;
+}
+
+export async function downloadDiagnostics(
+  params: { taskId?: string; buildId?: string } = {},
+): Promise<{ blob: Blob; filename: string }> {
+  const response = await fetch(diagnosticsUrl(params), {
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: {
+      Accept: "application/zip",
+      "X-Requested-With": "XMLHttpRequest",
+    },
+  });
+  if (!response.ok) {
+    if (response.status === 401) redirectToLogin();
+    throw new ApiError(await errorMessage(response), response.status);
+  }
+  const disposition = response.headers.get("content-disposition") ?? "";
+  const match = /filename="([^"]+)"/.exec(disposition);
+  return {
+    blob: await response.blob(),
+    filename: match?.[1] ?? "ai-ecom-crawler-diagnostics.zip",
+  };
 }

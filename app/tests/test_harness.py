@@ -1043,5 +1043,25 @@ server.serve_forever()
         self.assertIsNone(server.process)
 
 
+    def test_harness_log_is_persisted_redacted_and_rotated(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            log_path = Path(temporary) / "logs" / "opencode.log"
+            server = OpenCodeServer(
+                log_path=log_path,
+                log_max_bytes=256,
+                log_backups=2,
+            )
+            try:
+                for index in range(20):
+                    server._write_log(f"line {index} " + "x" * 20)
+                server._write_log("Authorization: Bearer secret-token")
+            finally:
+                server.stop()
+            text = log_path.read_text(encoding="utf-8")
+            self.assertIn("Authorization: Bearer ***", text)
+            self.assertNotIn("secret-token", text)
+            self.assertTrue(log_path.with_name("opencode.log.1").is_file())
+
+
 if __name__ == "__main__":
     unittest.main()

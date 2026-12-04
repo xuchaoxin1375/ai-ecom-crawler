@@ -2522,6 +2522,32 @@ class BuildWorkflowTests(unittest.TestCase):
                 self.assertIn("cancel", (result.get("error") or "").lower())
 
 
+    def test_harness_log_endpoint_requires_a_persisted_file(self) -> None:
+        workspace = self.root / "build-log-workspace"
+        (workspace / "logs").mkdir(parents=True)
+        self.store.create_build(
+            BuildRecord(
+                build_id="build-log",
+                site_key="example.fr",
+                state="FINISHED",
+                outcome="succeeded",
+                workspace=str(workspace),
+            )
+        )
+        manager = self._manager(FakeBuildAdapter(self.root))
+        self.addCleanup(manager.shutdown)
+        with self._client(manager) as client:
+            missing = client.get("/api/builds/build-log/harness-log")
+            self.assertEqual(missing.status_code, 404)
+            log = workspace / "logs" / "opencode.log"
+            log.write_text("started\n", encoding="utf-8")
+            response = client.get("/api/builds/build-log/harness-log")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("started", response.text)
+            described = client.get("/api/builds/build-log").json()["build"]
+            self.assertTrue(described["harness_log_available"])
+
+
 class DuplicateProductSampleTests(unittest.TestCase):
     def test_rejects_identical_names(self) -> None:
         samples = [

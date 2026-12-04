@@ -6943,6 +6943,10 @@ correct the rule; a currency or market mismatch fails host validation.
                 bool(record.workspace)
                 and (Path(record.workspace) / "out" / "trace.json").is_file()
             ),
+            "harness_log_available": (
+                bool(record.workspace)
+                and (Path(record.workspace) / "logs" / "opencode.log").is_file()
+            ),
             "reasoning_capture_enabled": self.reasoning_capture_enabled,
             "reasoning_live": bool(self._trace_reasoning.get(build_id, False)),
             "reasoning_retained": bool(trace_meta.get("reasoning_retained")),
@@ -6963,6 +6967,17 @@ correct the rule; a currency or market mismatch fails host validation.
                 else None
             ),
         }
+
+    def harness_log(self, build_id: str) -> Path:
+        """Return the persisted OpenCode server log for one build."""
+
+        record = self.store.get_build(build_id)
+        if record is None or not record.workspace:
+            raise KeyError(f"unknown build workspace: {build_id}")
+        path = Path(record.workspace) / "logs" / "opencode.log"
+        if not path.is_file():
+            raise KeyError(f"harness log is not available: {build_id}")
+        return path
 
     def visual_file(self, build_id: str, filename: str) -> tuple[Path, str]:
         """Resolve one visual-evidence image without leaving its directory."""

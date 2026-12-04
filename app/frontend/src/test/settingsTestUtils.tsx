@@ -89,6 +89,14 @@ export function systemInfo(
       db: "~/data/tasks.db",
       out_root: "~/data/out",
       rules_dir: "~/data/rules",
+      log_dir: "~/data/logs",
+    },
+    logs: {
+      dir: "~/data/logs",
+      app: "~/data/logs/app.log",
+      access: "~/data/logs/access.log",
+      startup: "~/data/logs/startup.ndjson",
+      file_logging: true,
     },
     ...overrides,
   };
@@ -138,6 +146,16 @@ export function stubFetch(
   let previewSourceLinkMode: "window" | "tab" = "window";
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];
+    if (path === "/api/system/diagnostics") {
+      return new Response(new Blob(["zip"]), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/zip",
+          "Content-Disposition":
+            'attachment; filename="ai-ecom-crawler-diagnostics-test.zip"',
+        },
+      });
+    }
     if (path === "/api/system" && (!init?.method || init.method === "GET")) {
       return Response.json(current);
     }

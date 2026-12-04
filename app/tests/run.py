@@ -20,6 +20,7 @@ GROUPS = {
         "test_normalize",
         "test_csv_contract",
         "test_rule_diff",
+        "test_logging_setup",
     ),
     "api": (
         "test_web",
@@ -33,6 +34,7 @@ GROUPS = {
         "test_workbench",
         "test_run_config",
         "test_system_metrics",
+        "test_diagnostics",
     ),
     "build": (
         "test_builds",

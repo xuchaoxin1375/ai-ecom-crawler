@@ -388,6 +388,8 @@ class OpenCodeHttpAdapter(HarnessAdapter):
                 self.server = OpenCodeServer(cwd=cwd)
             elif cwd is not None and self.server.cwd is None:
                 self.server.cwd = cwd
+            if cwd is not None and self.server.log_path is None:
+                self.server.log_path = Path(cwd).resolve().parent / "logs" / "opencode.log"
             self.client = self.server.start()
             return self.client
 

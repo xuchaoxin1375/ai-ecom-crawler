@@ -96,6 +96,33 @@ describe("RunDownloadActions", () => {
     );
   });
 
+  it("downloads a task diagnostics bundle from the menu", async () => {
+    const fetchMock = vi.fn(async () => {
+      return new Response("zip", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/zip",
+          "Content-Disposition": 'attachment; filename="web-1-diagnostics.zip"',
+        },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { showToast } = renderActions();
+
+    openDownloadMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "下载诊断包（ZIP）" }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/system/diagnostics?task_id=web-1",
+        expect.objectContaining({ credentials: "same-origin" }),
+      ),
+    );
+    expect(showToast).toHaveBeenCalledWith(
+      "success",
+      expect.stringContaining("web-1-diagnostics.zip"),
+    );
+  });
+
   it("falls back to a readable site-and-run filename", async () => {
     const fetchMock = vi.fn(async () => {
       return new Response("name\nSample\n", {
@@ -142,6 +169,7 @@ describe("RunDownloadActions", () => {
     expect(
       screen.getByRole("menuitem", { name: "下载本次运行规则（YAML）" }),
     ).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "下载诊断包（ZIP）" })).toBeVisible();
     expect(screen.getByRole("menuitem", { name: "打开运行数据目录" })).toBeVisible();
     expect(screen.getByRole("menuitem", { name: "复制数据目录路径" })).toBeVisible();
 

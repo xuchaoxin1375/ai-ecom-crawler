@@ -69,6 +69,7 @@ export async function startSidecar(options: SidecarOptions): Promise<Sidecar> {
         ...process.env,
         PYTHONUTF8: "1",
         PYTHONIOENCODING: "utf-8",
+        ECOM_LOG_DIR: options.logsRoot,
         ...(options.skillsRoot ? { ECOM_BUILD_SKILLS_DIR: options.skillsRoot } : {}),
         ...(options.browserRoot ? { PLAYWRIGHT_BROWSERS_PATH: options.browserRoot } : {}),
         ...(options.browserExecutable

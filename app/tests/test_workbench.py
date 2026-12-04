@@ -818,6 +818,35 @@ class WorkbenchApiTests(unittest.TestCase):
             any(item["rule_version"] == version for item in rules_body["versions"])
         )
 
+    def test_task_rules_endpoint_handles_a_candidate(self) -> None:
+        origin = "http://fixture.example"
+        (self.rules_dir / "fixture.yaml").write_text(
+            RULE_TEMPLATE.replace("__BASE__", origin), encoding="utf-8"
+        )
+        self.seed_active_rule("fixture.example")
+        _, node_id = self.create_task_node(input_url=f"{origin}/")
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        digest = hashlib.sha256(
+            (self.rules_dir / "fixture.yaml").read_bytes()
+        ).hexdigest()
+        self.store.create_rule_version(
+            RuleVersion(
+                rule_id=definition.rule_id,
+                rule_version="2026.11.22-1",
+                sha256=digest,
+                path=definition.rule_path,
+                status="candidate",
+                created_at=utc_now(),
+            )
+        )
+
+        response = self.client.get(f"/api/workbench/tasks/{node_id}/rules")
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertTrue(body["needs_update"])
+        self.assertEqual(body["candidates"][0]["rule_version"], "2026.11.22-1")
+
     def test_task_rule_source_returns_empty_template_without_rule(self) -> None:
         group_id = self.create_group("空模板")
         created = self.client.post(

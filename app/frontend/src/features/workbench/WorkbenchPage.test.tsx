@@ -264,6 +264,14 @@ function systemInfo(readOnly = false): SystemInfo {
       db: "~/tasks.db",
       out_root: "~/out",
       rules_dir: "~/rules",
+      log_dir: "~/logs",
+    },
+    logs: {
+      dir: "~/logs",
+      app: "~/logs/app.log",
+      access: "~/logs/access.log",
+      startup: "~/logs/startup.ndjson",
+      file_logging: true,
     },
   };
 }

@@ -49,6 +49,10 @@ START_TIMEOUT = 30.0
 STOP_TIMEOUT = 10.0
 HEALTH_TIMEOUT = 0.8
 SUBPROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+PROCESS_LOG_MAX_BYTES = 10 * 1024 * 1024
+PROCESS_LOG_BACKUPS = 5
+FAILURE_LOG_MAX_BYTES = 1024 * 1024
+FAILURE_LOG_BACKUPS = 3
 
 logger = logging.getLogger("serve_dev")
 
@@ -153,6 +157,122 @@ def state_ports() -> list[int]:
         if match:
             ports.append(int(match.group(1)))
     return sorted(set(ports))
+
+
+def failure_path(port: int) -> Path:
+    return RUNTIME_DIR / f"serve-{port}-failures.ndjson"
+
+
+def rotate_file(path: Path, *, max_bytes: int, backups: int) -> bool:
+    """Rotate one file if it exceeds the size cap; return whether it moved."""
+
+    try:
+        if not path.is_file() or path.stat().st_size <= max_bytes:
+            return False
+    except OSError:
+        return False
+    for index in range(max(1, backups) - 1, 0, -1):
+        source = path.with_name(f"{path.name}.{index}")
+        target = path.with_name(f"{path.name}.{index + 1}")
+        if source.is_file():
+            try:
+                source.replace(target)
+            except OSError:
+                pass
+    try:
+        path.replace(path.with_name(f"{path.name}.1"))
+        return True
+    except OSError:
+        return False
+
+
+def record_failure(
+    port: int,
+    *,
+    reason: str,
+    exit_code: int | None = None,
+    log: str | None = None,
+    tail: str = "",
+    detail: str | None = None,
+) -> None:
+    """Persist one failed start without overwriting the previous start args."""
+
+    record: dict[str, Any] = {
+        "ts": now_iso(),
+        "port": port,
+        "event": "failed",
+        "reason": reason,
+    }
+    if exit_code is not None:
+        record["exit_code"] = exit_code
+    if log:
+        record["log"] = log
+    if detail:
+        record["detail"] = str(detail)[-4000:]
+    if tail:
+        record["tail"] = tail[-4000:]
+    try:
+        path = failure_path(port)
+        rotate_file(
+            path,
+            max_bytes=FAILURE_LOG_MAX_BYTES,
+            backups=FAILURE_LOG_BACKUPS,
+        )
+        RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        logger.warning("写入启动失败记录失败: %s", exc)
+    try:
+        state = load_state(port) or {"port": port}
+        state["last_failure"] = record
+        save_state(state)
+    except OSError as exc:
+        logger.warning("更新启动失败状态失败: %s", exc)
+
+
+def record_success(port: int, *, pid: int, log: str | None = None) -> None:
+    """Mark the latest start as healthy so older failures stop being shown."""
+
+    record: dict[str, Any] = {
+        "ts": now_iso(),
+        "port": port,
+        "event": "started",
+        "pid": pid,
+    }
+    if log:
+        record["log"] = log
+    try:
+        path = failure_path(port)
+        rotate_file(
+            path,
+            max_bytes=FAILURE_LOG_MAX_BYTES,
+            backups=FAILURE_LOG_BACKUPS,
+        )
+        RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        logger.warning("写入启动成功记录失败: %s", exc)
+
+
+def read_last_failure(port: int) -> dict[str, Any] | None:
+    try:
+        lines = failure_path(port).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        try:
+            payload = json.loads(line)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        if payload.get("event") == "started":
+            return None
+        if payload.get("event") == "failed" or "reason" in payload:
+            return payload
+    return None
 
 
 def health(port: int, timeout: float = HEALTH_TIMEOUT) -> dict[str, Any] | None:
@@ -559,6 +679,10 @@ def status_rows(ports: list[int]) -> list[dict[str, Any]]:
             restart, refresh = stale_reasons(payload, current)
         elif pids:
             ecom_serve = any(is_ecom_serve(pid) for pid in pids)
+        last_failure = read_last_failure(port)
+        if last_failure is None and state is not None:
+            saved = state.get("last_failure")
+            last_failure = saved if isinstance(saved, dict) else None
         row = {
             "port": port,
             "canonical": port == CANONICAL_PORT,
@@ -567,6 +691,7 @@ def status_rows(ports: list[int]) -> list[dict[str, Any]]:
             "listener_pids": pids,
             "ecom_serve": ecom_serve,
             "state": state,
+            "last_failure": last_failure,
             "restart_reasons": restart,
             "refresh_hints": refresh,
             "ok": payload is not None and not restart,
@@ -597,6 +722,14 @@ def print_status(rows: list[dict[str, Any]], current: dict[str, Any]) -> None:
                 print(f"   端口被 PID {', '.join(str(pid) for pid in pids)} 占用；不是 ecom-crawler")
             else:
                 print("   未运行")
+            failure = row.get("last_failure")
+            if isinstance(failure, dict):
+                print(
+                    "   上次启动失败 "
+                    f"{failure.get('ts') or '-'}  {failure.get('reason') or '-'}"
+                )
+                if failure.get("log"):
+                    print(f"   日志 {failure.get('log')}")
             continue
         frontend = payload.get("frontend") or {}
         git = payload.get("git") or {}
@@ -701,6 +834,11 @@ def start_command(args: argparse.Namespace) -> int:
     db_value = resolve_value(args.db, state, "db")
     out_value = resolve_value(args.out_root, state, "out_root")
     if not db_value or not out_value:
+        record_failure(
+            port,
+            reason="missing_args",
+            detail="missing --db or --out-root",
+        )
         print(
             "缺少 --db 或 --out-root；第一次启动需要同时提供，"
             "之后 restart 会复用 .runtime 中的参数。",
@@ -722,6 +860,11 @@ def start_command(args: argparse.Namespace) -> int:
     if not extra and state is not None:
         extra = list(state.get("extra") or [])
     if any(item == "--access-token" or item.startswith("--access-token=") for item in extra):
+        record_failure(
+            port,
+            reason="unsafe_args",
+            detail="--access-token must be passed through ECOM_SERVE_TOKEN",
+        )
         print(
             "不要把 --access-token 放在脚本参数里；请用 ECOM_SERVE_TOKEN 环境变量，"
             "脚本不会持久化密钥。",
@@ -764,11 +907,21 @@ def start_command(args: argparse.Namespace) -> int:
     log_path = RUNTIME_DIR / f"serve-{port}.log"
     environment = os.environ.copy()
     environment["PYTHONUTF8"] = "1"
+    environment["ECOM_SERVE_LOG"] = str(log_path)
     existing_path = environment.get("PYTHONPATH")
     environment["PYTHONPATH"] = (
         str(APP_SRC) if not existing_path else str(APP_SRC) + os.pathsep + existing_path
     )
+    rotate_file(
+        log_path,
+        max_bytes=PROCESS_LOG_MAX_BYTES,
+        backups=PROCESS_LOG_BACKUPS,
+    )
     log_file = log_path.open("a", encoding="utf-8", errors="replace")
+    log_file.write(
+        f"\n=== {now_iso()} start port={port} db={db} ===\n"
+    )
+    log_file.flush()
     kwargs: dict[str, Any] = {
         "cwd": str(REPO_ROOT),
         "env": environment,
@@ -786,8 +939,16 @@ def start_command(args: argparse.Namespace) -> int:
         process = subprocess.Popen(command, **kwargs)
     except OSError as exc:
         log_file.close()
+        record_failure(
+            port,
+            reason="popen_error",
+            log=str(log_path),
+            detail=f"{type(exc).__name__}: {exc}",
+        )
         print(f"启动失败: {exc}", file=sys.stderr)
         return 1
+    log_file.write(f"=== pid={process.pid} ===\n")
+    log_file.flush()
     save_state(
         {
             "pid": process.pid,
@@ -814,6 +975,7 @@ def start_command(args: argparse.Namespace) -> int:
         payload = health(port)
         if payload is not None:
             log_file.close()
+            record_success(port, pid=process.pid, log=str(log_path))
             print(f"已启动 http://127.0.0.1:{port}/")
             if dev_no_auth:
                 print("开发者模式：本机回环请求跳过访问密钥；局域网仍需密钥。")
@@ -827,6 +989,14 @@ def start_command(args: argparse.Namespace) -> int:
         if process.poll() is None:
             terminate_pid(process.pid, force=True)
     tail = read_log_tail(log_path)
+    exit_code = process.poll()
+    record_failure(
+        port,
+        reason="exit" if exit_code is not None else "timeout",
+        exit_code=exit_code,
+        log=str(log_path),
+        tail=tail,
+    )
     print(f"启动失败或健康检查超时；日志 {log_path}", file=sys.stderr)
     if tail:
         print(tail, file=sys.stderr)

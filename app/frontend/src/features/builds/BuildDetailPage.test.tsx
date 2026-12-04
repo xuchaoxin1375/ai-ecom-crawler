@@ -42,6 +42,7 @@ function buildFixture(overrides: Partial<BuildStatus> = {}): BuildStatus {
     pending_permissions: [],
     pending_dependencies: [],
     trace_available: false,
+    harness_log_available: false,
     reasoning_capture_enabled: false,
     reasoning_live: false,
     reasoning_retained: false,
@@ -323,6 +324,7 @@ it("switches between build status, evidence, repairs and logs", async () => {
       },
     ],
     trace_available: true,
+    harness_log_available: true,
   });
   await renderBuild(build, {
     available: true,
@@ -340,6 +342,11 @@ it("switches between build status, evidence, repairs and logs", async () => {
   expect(
     within(screen.getByRole("tabpanel")).getByRole("button", {
       name: "下载构建过程",
+    }),
+  ).toBeVisible();
+  expect(
+    within(screen.getByRole("tabpanel")).getByRole("button", {
+      name: "Harness 日志",
     }),
   ).toBeVisible();
 });
@@ -493,6 +500,7 @@ it("keeps continuing the session separate from rebuilding", async () => {
     button: 0,
   });
   expect(await screen.findByRole("menuitem", { name: /重新构建…/ })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "下载诊断包（ZIP）" })).toBeVisible();
 });
 
 it("rebuilds from the build detail and opens the new build", async () => {

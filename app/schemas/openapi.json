@@ -4445,6 +4445,43 @@
         "summary": "Get Build File"
       }
     },
+    "/api/builds/{build_id}/harness-log": {
+      "get": {
+        "operationId": "get_build_harness_log_api_builds__build_id__harness_log_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "build_id",
+            "required": true,
+            "schema": {
+              "title": "Build Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Build Harness Log"
+      }
+    },
     "/api/builds/{build_id}/messages": {
       "get": {
         "operationId": "get_build_messages_api_builds__build_id__messages_get",
@@ -6460,6 +6497,66 @@
           }
         },
         "summary": "Update Collection Slots"
+      }
+    },
+    "/api/system/diagnostics": {
+      "get": {
+        "operationId": "system_diagnostics_api_system_diagnostics_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Task Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "build_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Build Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "System Diagnostics"
       }
     },
     "/api/system/image-proxy": {

@@ -11,6 +11,8 @@ import signal
 import socket
 import sys
 import threading
+import time
+import traceback
 from collections.abc import Sequence
 from contextlib import nullcontext
 from datetime import UTC, datetime
@@ -353,6 +355,25 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     serve.add_argument(
+        "--log-dir",
+        type=Path,
+        default=None,
+        help=(
+            "application log directory; defaults to <db parent>/logs or "
+            "ECOM_LOG_DIR"
+        ),
+    )
+    serve.add_argument(
+        "--log-level",
+        default=None,
+        help="application log level (default: INFO or ECOM_LOG_LEVEL)",
+    )
+    serve.add_argument(
+        "--no-access-log",
+        action="store_true",
+        help="disable the separate HTTP access log",
+    )
+    serve.add_argument(
         "--max-tasks",
         type=int,
         default=None,
@@ -627,77 +648,164 @@ def _serve_urls(host: str, port: int, allowed_hosts: frozenset[str]) -> list[str
 
 
 def _serve(args: argparse.Namespace) -> int:
-    host, token, allowed_hosts = _resolve_serve_access(
-        args.host,
-        args.access_token,
-        args.allow_host,
-        stored_token=stored_token_available(args.db),
-    )
-    if args.read_only and not args.db.is_file():
-        raise ContractError(
-            f"--read-only requires an existing task ledger: {args.db}"
-        )
     import uvicorn
+    from uvicorn.config import LOGGING_CONFIG
 
+    from .runtime.logging_setup import configure_logging
     from .web.app import create_app
 
-    urls = _serve_urls(host, args.port, allowed_hosts)
-    app = create_app(
-        args.db,
-        args.out_root,
-        args.rules_dir,
-        manage_worker=not args.no_worker and not args.read_only,
-        max_tasks=args.max_tasks,
-        max_builds=args.max_builds,
-        max_browser_tasks=args.max_browser_tasks,
-        per_domain_rps=args.per_domain_rps,
-        lease_ttl_seconds=args.lease_ttl,
-        heartbeat_interval=args.heartbeat_interval,
-        proxy=args.proxy,
-        read_only=args.read_only,
-        access_token=token,
-        dev_no_auth=bool(args.dev_no_auth),
-        allowed_hosts=allowed_hosts,
-        serve_host=host,
-        serve_port=args.port,
-        access_urls=urls,
-    )
-    if args.read_only:
-        mode = "read-only"
-    elif args.no_worker:
-        mode = "external worker"
-    else:
-        mode = "managed worker"
-    if args.allow_multi_worker and not args.read_only:
-        mode += ", shared ledger"
-    if app.state.auth_required:
-        mode += ", token auth"
-    print(f"serving {urls[0]} ({mode})")
-    for url in urls[1:]:
-        print(f"also serving {url}")
-    if app.state.auth_required:
-        print(
-            "access: browser login page (username ecom); "
-            "CLI HTTP Basic username any, password = access key"
+    log_handle = None
+    try:
+        log_handle = configure_logging(
+            db_path=args.db,
+            log_dir=args.log_dir,
+            level=args.log_level,
+            access_log=False if args.no_access_log else None,
         )
-    if app.state.dev_no_auth_active and app.state.auth_required:
-        source = "startup flag" if app.state.dev_no_auth_forced else "saved setting"
-        print(
-            f"warning: developer mode ({source}) skips access-key checks for "
-            "loopback requests; LAN clients still require the key"
+    except Exception as exc:  # noqa: BLE001 - logging must not block startup
+        print(f"warning: file logging disabled: {exc}", file=sys.stderr)
+
+    startup = log_handle.startup if log_handle is not None else None
+    started_monotonic = time.monotonic()
+    if startup is not None:
+        startup.record(
+            "starting",
+            version=__version__,
+            pid=os.getpid(),
+            host=args.host,
+            port=args.port,
+            db=str(Path(args.db).expanduser().resolve()),
+            out_root=str(Path(args.out_root).expanduser().resolve()),
+            rules_dir=(
+                str(Path(args.rules_dir).expanduser().resolve())
+                if args.rules_dir is not None
+                else None
+            ),
+            log_dir=str(log_handle.paths.log_dir),
+            worker=(
+                "read-only"
+                if args.read_only
+                else "external"
+                if args.no_worker
+                else "managed"
+            ),
+            access_log=bool(log_handle.access_log),
         )
-    if host in WILDCARD_HOSTS and urls[0] == (
-        f"http://{_format_url_host(host)}:{args.port}/"
-    ):
-        print("warning: no LAN address detected; pass --allow-host or use a detected address")
-    lock = (
-        nullcontext()
-        if args.read_only or args.no_worker or args.allow_multi_worker
-        else worker_lock(args.db)
-    )
-    with lock:
-        uvicorn.run(app, host=host, port=args.port, log_level="info")
-    return 0
+    try:
+        host, token, allowed_hosts = _resolve_serve_access(
+            args.host,
+            args.access_token,
+            args.allow_host,
+            stored_token=stored_token_available(args.db),
+        )
+        if args.read_only and not args.db.is_file():
+            raise ContractError(
+                f"--read-only requires an existing task ledger: {args.db}"
+            )
+        urls = _serve_urls(host, args.port, allowed_hosts)
+        app = create_app(
+            args.db,
+            args.out_root,
+            args.rules_dir,
+            manage_worker=not args.no_worker and not args.read_only,
+            max_tasks=args.max_tasks,
+            max_builds=args.max_builds,
+            max_browser_tasks=args.max_browser_tasks,
+            per_domain_rps=args.per_domain_rps,
+            lease_ttl_seconds=args.lease_ttl,
+            heartbeat_interval=args.heartbeat_interval,
+            proxy=args.proxy,
+            read_only=args.read_only,
+            access_token=token,
+            dev_no_auth=bool(args.dev_no_auth),
+            allowed_hosts=allowed_hosts,
+            serve_host=host,
+            serve_port=args.port,
+            access_urls=urls,
+            logging_handle=log_handle,
+        )
+        if startup is not None:
+            startup.record("app_created", urls=list(urls))
+        if args.read_only:
+            mode = "read-only"
+        elif args.no_worker:
+            mode = "external worker"
+        else:
+            mode = "managed worker"
+        if args.allow_multi_worker and not args.read_only:
+            mode += ", shared ledger"
+        if app.state.auth_required:
+            mode += ", token auth"
+        print(f"serving {urls[0]} ({mode})")
+        for url in urls[1:]:
+            print(f"also serving {url}")
+        if log_handle is not None:
+            print(f"logs {log_handle.paths.log_dir}")
+        if app.state.auth_required:
+            print(
+                "access: browser login page (username ecom); "
+                "CLI HTTP Basic username any, password = access key"
+            )
+        if app.state.dev_no_auth_active and app.state.auth_required:
+            source = "startup flag" if app.state.dev_no_auth_forced else "saved setting"
+            print(
+                f"warning: developer mode ({source}) skips access-key checks for "
+                "loopback requests; LAN clients still require the key"
+            )
+        if host in WILDCARD_HOSTS and urls[0] == (
+            f"http://{_format_url_host(host)}:{args.port}/"
+        ):
+            print(
+                "warning: no LAN address detected; pass --allow-host or use a detected address"
+            )
+        lock = (
+            nullcontext()
+            if args.read_only or args.no_worker or args.allow_multi_worker
+            else worker_lock(args.db)
+        )
+        with lock:
+            uvicorn.run(
+                app,
+                host=host,
+                port=args.port,
+                log_config=None if log_handle is not None else LOGGING_CONFIG,
+                access_log=bool(log_handle.access_log) if log_handle is not None else True,
+                log_level=None if log_handle is not None else "info",
+            )
+        if startup is not None:
+            uptime = round(time.monotonic() - started_monotonic, 3)
+            if startup.started and not startup.stopped and not startup.failed:
+                startup.record("stopped", uptime_seconds=uptime)
+            elif not startup.started and not startup.failed:
+                startup.record(
+                    "failed",
+                    phase="serve",
+                    error_type="ServerExitedBeforeReady",
+                    error="server exited before the lifespan reported ready",
+                    uptime_seconds=uptime,
+                )
+        return 0
+    except KeyboardInterrupt:
+        if startup is not None:
+            startup.record(
+                "interrupted",
+                uptime_seconds=round(time.monotonic() - started_monotonic, 3),
+            )
+        return 0
+    except BaseException as exc:
+        if startup is not None and not startup.failed:
+            startup.record(
+                "failed",
+                phase="serve",
+                error_type=type(exc).__name__,
+                error=str(exc)[:2000],
+                traceback=traceback.format_exc(limit=20)[-8000:],
+                uptime_seconds=round(time.monotonic() - started_monotonic, 3),
+            )
+        raise
+    finally:
+        if log_handle is not None:
+            log_handle.close()
 
 
 def _task_payload(store: TaskStore, task: Task) -> dict[str, Any]:

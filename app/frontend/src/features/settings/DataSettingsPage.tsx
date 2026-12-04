@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Download, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { getTrashSummary } from "../../lib/api";
+import { downloadDiagnostics, getTrashSummary } from "../../lib/api";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { formatBytes, formatNumber, formatTime } from "../../lib/format";
@@ -36,11 +36,36 @@ function PathRow({
 export function DataSettingsPage() {
   const { system: data, readOnly } = useSettingsOutlet();
   const [transfer, setTransfer] = useState<"export" | "import" | null>(null);
+  const [diagnosing, setDiagnosing] = useState(false);
+  const [diagnosticError, setDiagnosticError] = useState("");
+  const [diagnosticNotice, setDiagnosticNotice] = useState("");
   const trashQuery = useQuery({
     queryKey: ["trash-summary"],
     queryFn: ({ signal }) => getTrashSummary(signal),
     refetchOnWindowFocus: false,
   });
+
+  async function handleDiagnostics(): Promise<void> {
+    setDiagnosing(true);
+    setDiagnosticError("");
+    setDiagnosticNotice("");
+    try {
+      const { blob, filename } = await downloadDiagnostics();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setDiagnosticNotice(`已下载 ${filename}`);
+    } catch (error) {
+      setDiagnosticError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setDiagnosing(false);
+    }
+  }
 
   return (
     <>
@@ -68,6 +93,11 @@ export function DataSettingsPage() {
               label="规则目录"
               value={data.paths.rules_dir}
               copyLabel="规则目录路径"
+            />
+            <PathRow
+              label="日志目录"
+              value={data.paths.log_dir}
+              copyLabel="日志目录路径"
             />
           </dl>
           <div className="border-t border-line px-4 py-3 sm:px-6">
@@ -176,6 +206,42 @@ export function DataSettingsPage() {
             导入配置
           </Button>
         </div>
+      </section>
+
+      <section className="rounded-panel border border-line bg-surface">
+        <header className="border-b border-line px-4 py-4 sm:px-6">
+          <h2 className="text-[17px] leading-6 font-semibold text-ink">运行诊断</h2>
+          <p className="mt-1 text-sm leading-6 text-ink-2">
+            下载最近的健康摘要、应用日志、访问日志和启动记录。诊断包不包含数据库、规则、
+            商品 CSV、Cookie 或访问密钥；任务或构建证据可从对应详情页单独下载。
+          </p>
+        </header>
+        <div className="flex flex-wrap items-center gap-2 px-4 py-4 sm:px-6">
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => void handleDiagnostics()}
+            disabled={diagnosing}
+          >
+            <Download size={14} aria-hidden="true" />
+            {diagnosing ? "打包中…" : "下载诊断包"}
+          </Button>
+          {!data.logs.file_logging ? (
+            <span className="text-xs leading-5 text-warning">
+              文件日志未启用，诊断包可能只有控制台之外的部分证据。
+            </span>
+          ) : null}
+        </div>
+        {diagnosticNotice ? (
+          <p className="px-4 pb-4 text-xs leading-5 text-success sm:px-6" role="status">
+            {diagnosticNotice}
+          </p>
+        ) : null}
+        {diagnosticError ? (
+          <p className="px-4 pb-4 text-xs leading-5 text-danger sm:px-6" role="alert">
+            {diagnosticError}
+          </p>
+        ) : null}
       </section>
 
       <section className="space-y-2 text-xs leading-5 text-ink-3">

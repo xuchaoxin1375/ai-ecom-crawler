@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import threading
 import time
+import traceback
 import uuid
 import zipfile
 from collections import Counter
@@ -4882,6 +4883,7 @@ def create_app(
     serve_host: str = "127.0.0.1",
     serve_port: int = 8765,
     access_urls: Iterable[str] | None = None,
+    logging_handle: Any | None = None,
 ) -> FastAPI:
     if read_only and manage_worker:
         raise ValueError("read_only mode cannot manage a worker")
@@ -4915,6 +4917,12 @@ def create_app(
     if not read_only:
         root.mkdir(parents=True, exist_ok=True)
     rules = Path(rules_dir).resolve() if rules_dir is not None else None
+    if logging_handle is not None:
+        log_paths = logging_handle.paths
+    else:
+        from ..runtime.logging_setup import default_log_paths
+
+        log_paths = default_log_paths(store.path)
     builds_disabled = os.environ.get("ECOM_BUILD_DISABLED") == "1"
 
     stored_token = parse_token_setting(store.get_setting(SETTING_TOKEN))
@@ -5030,42 +5038,73 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> Any:
-        if build_manager is not None and not read_only:
-            build_manager.reconcile()
-        if not read_only:
-            _reconcile_trash(store, root, rules)
-        system_metrics.start()
-        stop = threading.Event() if manage_worker else None
+        startup = logging_handle.startup if logging_handle is not None else None
+        started_monotonic = time.monotonic()
+        stop: threading.Event | None = None
         thread: threading.Thread | None = None
         trash_stop: threading.Event | None = None
         trash_thread: threading.Thread | None = None
-        if stop is not None:
-            worker = Worker(
-                store,
-                out_root=root,
-                max_tasks=max_tasks,
-                max_browser_tasks=max_browser_tasks,
-                per_domain_rps=per_domain_rps,
-                lease_ttl_seconds=lease_ttl_seconds,
-                heartbeat_interval=heartbeat_interval,
-                proxy=proxy,
-            )
-            thread = threading.Thread(
-                target=worker.run_forever,
-                kwargs={"stop_event": stop},
-                name="managed-worker",
-                daemon=True,
-            )
-            thread.start()
-        if manage_worker and not read_only:
-            trash_stop = threading.Event()
-            trash_thread = threading.Thread(
-                target=_trash_janitor,
-                args=(store, root, rules, trash_stop),
-                name="trash-janitor",
-                daemon=True,
-            )
-            trash_thread.start()
+        try:
+            if build_manager is not None and not read_only:
+                build_manager.reconcile()
+            if not read_only:
+                _reconcile_trash(store, root, rules)
+            system_metrics.start()
+            stop = threading.Event() if manage_worker else None
+            if stop is not None:
+                worker = Worker(
+                    store,
+                    out_root=root,
+                    max_tasks=max_tasks,
+                    max_browser_tasks=max_browser_tasks,
+                    per_domain_rps=per_domain_rps,
+                    lease_ttl_seconds=lease_ttl_seconds,
+                    heartbeat_interval=heartbeat_interval,
+                    proxy=proxy,
+                )
+                thread = threading.Thread(
+                    target=worker.run_forever,
+                    kwargs={"stop_event": stop},
+                    name="managed-worker",
+                    daemon=True,
+                )
+                thread.start()
+            if manage_worker and not read_only:
+                trash_stop = threading.Event()
+                trash_thread = threading.Thread(
+                    target=_trash_janitor,
+                    args=(store, root, rules, trash_stop),
+                    name="trash-janitor",
+                    daemon=True,
+                )
+                trash_thread.start()
+            if startup is not None:
+                startup.record(
+                    "started",
+                    pid=os.getpid(),
+                    host=serve_host,
+                    port=serve_port,
+                    worker=worker_label,
+                    urls=list(urls),
+                    frontend_mounted=frontend_mounted,
+                    uptime_seconds=round(
+                        time.monotonic() - started_monotonic, 3
+                    ),
+                )
+            logger.info("service ready: %s", urls[0] if urls else "-")
+        except BaseException as exc:
+            if startup is not None and not startup.failed:
+                startup.record(
+                    "failed",
+                    phase="lifespan",
+                    error_type=type(exc).__name__,
+                    error=str(exc)[:2000],
+                    traceback=traceback.format_exc(limit=20)[-8000:],
+                    uptime_seconds=round(
+                        time.monotonic() - started_monotonic, 3
+                    ),
+                )
+            raise
         try:
             yield
         finally:
@@ -5084,6 +5123,14 @@ def create_app(
                 trash_thread.join(timeout=5)
                 if trash_thread.is_alive():
                     logger.warning("trash janitor did not stop within 5s")
+            logger.info("service stopped")
+            if startup is not None and not startup.stopped and not startup.failed:
+                startup.record(
+                    "stopped",
+                    uptime_seconds=round(
+                        time.monotonic() - started_monotonic, 3
+                    ),
+                )
 
     app = FastAPI(
         title="ecom-crawler",
@@ -5112,6 +5159,8 @@ def create_app(
     app.state.access_urls = tuple(urls)
     app.state.allowed_hosts = tuple(sorted(allowed))
     app.state.session_ttl_seconds = SESSION_TTL_SECONDS
+    app.state.logging_handle = logging_handle
+    app.state.log_paths = log_paths
 
     def rule_error(exc: Exception) -> HTTPException:
         if isinstance(exc, RuleActivationConflictError):
@@ -5218,7 +5267,7 @@ def create_app(
                 latest_production = task
                 break
         needs_update = any(
-            item.rule_version != current_version for item in candidates
+            item["rule_version"] != current_version for item in candidates
         )
         result_stale = bool(
             current_version
@@ -5804,6 +5853,16 @@ def create_app(
                 "db": _display_path(db_path),
                 "out_root": _display_path(root),
                 "rules_dir": _display_path(rules),
+                "log_dir": _display_path(log_paths.log_dir),
+            },
+            "logs": {
+                "dir": _display_path(log_paths.log_dir),
+                "app": _display_path(log_paths.app),
+                "access": _display_path(log_paths.access),
+                "startup": _display_path(log_paths.startup),
+                "file_logging": bool(
+                    logging_handle is not None and logging_handle.file_logging
+                ),
             },
         }
 
@@ -6042,6 +6101,83 @@ def create_app(
             "storage": _storage_payload(),
             "history": history,
         }
+
+    @app.get("/api/system/diagnostics")
+    def system_diagnostics(
+        task_id: str | None = None,
+        build_id: str | None = None,
+    ) -> Response:
+        from ..runtime.diagnostics import build_diagnostics_bundle
+
+        task_payload: dict[str, Any] | None = None
+        task_dir: Path | None = None
+        if task_id:
+            task = require_task(task_id)
+            task_payload = {
+                "task_id": task.task_id,
+                "task_type": task.task_type,
+                "site_key": task.site_key,
+                "state": task.state,
+                "outcome": task.outcome,
+                "stop_reason": task.stop_reason,
+                "plan_id": task.plan_id,
+                "plan_version": task.plan_version,
+                "created_at": task.created_at,
+                "started_at": task.started_at,
+                "finished_at": task.finished_at,
+            }
+            task_dir = root / task.task_id
+        build_payload: dict[str, Any] | None = None
+        build_dir: Path | None = None
+        if build_id:
+            described = require_build(build_id)
+            record = store.get_build(build_id)
+            if record is None:
+                raise _error("NOT_FOUND", f"unknown build: {build_id}", 404)
+            build_payload = {
+                key: described.get(key)
+                for key in (
+                    "build_id",
+                    "site_key",
+                    "state",
+                    "outcome",
+                    "mode",
+                    "rule",
+                    "error",
+                    "validation",
+                    "created_at",
+                    "started_at",
+                    "finished_at",
+                    "repair_round",
+                    "trace_available",
+                    "harness_log_available",
+                )
+            }
+            build_dir = Path(record.workspace) if record.workspace else None
+        payload = build_diagnostics_bundle(
+            app_version=__version__,
+            identity=identity_fields(),
+            health=health(),
+            system=_system_payload(),
+            log_paths=app.state.log_paths,
+            process_log=os.environ.get("ECOM_SERVE_LOG"),
+            task=task_payload,
+            task_dir=task_dir,
+            build=build_payload,
+            build_dir=build_dir,
+        )
+        filename = (
+            "ai-ecom-crawler-diagnostics-"
+            f"{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}.zip"
+        )
+        return Response(
+            content=payload,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+            },
+        )
 
     @app.get("/api/system/collection-policy")
     def get_collection_policy() -> dict[str, Any]:
@@ -12933,6 +13069,22 @@ def create_app(
             if format == "md"
             else "application/json",
             filename=f"{build_id}-{name}",
+        )
+
+    @app.get("/api/builds/{build_id}/harness-log")
+    def get_build_harness_log(build_id: str) -> FileResponse:
+        require_build(build_id)
+        if build_manager is None:
+            raise _error("BUILD_UNAVAILABLE", "build agent is not configured", 409)
+        try:
+            path = build_manager.harness_log(build_id)
+        except KeyError as exc:
+            raise _error("NOT_FOUND", str(exc), 404) from exc
+        return FileResponse(
+            path,
+            media_type="text/plain; charset=utf-8",
+            filename=f"{build_id}-opencode.log",
+            headers={"Cache-Control": "no-store"},
         )
 
     @app.post("/api/builds/{build_id}/pause", status_code=202)

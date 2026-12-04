@@ -518,5 +518,28 @@ describe("data settings", () => {
       "/settings/trash",
     );
     expect(await screen.findByText(/2 项/)).toBeVisible();
+    expect(screen.getByText("~/data/logs")).toBeVisible();
+  });
+
+  it("downloads a diagnostics bundle", async () => {
+    const createObjectURL = vi.fn(() => "blob:diagnostics");
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: createObjectURL,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: revokeObjectURL,
+    });
+    stubFetch(systemInfo());
+    renderSettings("/settings/data");
+
+    fireEvent.click(await screen.findByRole("button", { name: "下载诊断包" }));
+    expect(
+      await screen.findByText(/已下载 ai-ecom-crawler-diagnostics-test\.zip/),
+    ).toBeVisible();
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:diagnostics");
   });
 });

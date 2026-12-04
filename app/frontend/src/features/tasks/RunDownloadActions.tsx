@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { TaskSummary } from "../../lib/api";
 import {
+  diagnosticsUrl,
   getRuleVersionSource,
   getTaskDataDirectory,
   openTaskDataDirectory,
@@ -176,6 +177,21 @@ export function RunDownloadActions({
     }
   }
 
+  async function downloadDiagnosticsBundle() {
+    setBusy(true);
+    try {
+      const filename = await saveDownload(
+        diagnosticsUrl({ taskId: task.task_id }),
+        `${filenameStem(task)}-diagnostics.zip`,
+      );
+      showToast("success", `已开始下载诊断包：${filename}`);
+    } catch (error) {
+      showToast("error", `诊断包下载失败：${errorText(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function openDirectory() {
     setBusy(true);
     try {
@@ -235,12 +251,20 @@ export function RunDownloadActions({
       onSelect: () => void download("summary", "运行摘要"),
     });
   }
-  downloadItems.push({
-    key: "rule",
-    label: "下载本次运行规则（YAML）",
-    icon: <FileCode2 size={14} />,
-    onSelect: () => void downloadRule(),
-  });
+  downloadItems.push(
+    {
+      key: "rule",
+      label: "下载本次运行规则（YAML）",
+      icon: <FileCode2 size={14} />,
+      onSelect: () => void downloadRule(),
+    },
+    {
+      key: "diagnostics",
+      label: "下载诊断包（ZIP）",
+      icon: <FileText size={14} />,
+      onSelect: () => void downloadDiagnosticsBundle(),
+    },
+  );
 
   const openDisabledReason = readOnly
     ? "只读服务不能打开服务器目录"

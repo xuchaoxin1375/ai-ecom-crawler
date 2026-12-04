@@ -16,12 +16,8 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
-ANSI_RE = re.compile(r"\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
-SECRET_RE = re.compile(
-    r"(?i)(authorization|api[_-]?key|access[_-]?token|password|secret|bearer)"
-    r"(\s*[:=]\s*|\s+)([^\s\"']+)"
-)
-BEARER_RE = re.compile(r"(?i)\bbearer\s+[^\s\"']+")
+from ..runtime.redaction import ANSI_RE, redact_text
+
 OUTPUT_LIMIT = 2000
 MESSAGE_LIMIT = 4000
 COMMAND_LIMIT = 2000
@@ -73,9 +69,7 @@ def strip_ansi(value: Any) -> Any:
 
 
 def _redact(text: str) -> str:
-    text = ANSI_RE.sub("", text)
-    text = BEARER_RE.sub("Bearer ***", text)
-    return SECRET_RE.sub(lambda match: f"{match.group(1)}{match.group(2)}***", text)
+    return redact_text(text)
 
 
 def sanitize_visible_text(value: Any, limit: int = MESSAGE_LIMIT) -> str:
