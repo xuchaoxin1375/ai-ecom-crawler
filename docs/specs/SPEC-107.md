@@ -2,7 +2,7 @@
 title: 配置偏好导出与导入
 spec_id: SPEC-107
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../106-配置偏好导出与导入设计.md
 updated: 2026-12-04
@@ -87,4 +87,5 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 8765 走查：`/settings/data` 显示“配置迁移”卡片，1280／390 无页面级横向溢出；导出文件 823 字节，不含访问密钥或路径；`/models` 的“导入／导出”快捷入口预选模型和预算分区；控制台无项目错误。
 - 临时账本 8891：导入模型池、接入预算、采集计划和预览 4 个分区，校验通过、自动备份、配置回读一致；模型池热生效；未调用模型；临时实例已停止。
 - 证据在仓库外 `workbench/preferences-transfer-20261204/`。
+- 项目方 2026-12-04 验收通过。
 - 未覆盖：真实跨设备、目标设备模型不可用提示、图片代理实际导入、只读实例页面走查。
