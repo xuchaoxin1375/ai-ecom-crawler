@@ -111,7 +111,7 @@ export function AgentActivityTimeline({
         focus && "h-[calc(100dvh-3.5rem)] min-h-[320px] scroll-mt-14 -mb-6 lg:-mb-8",
       )}
     >
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3 sm:px-5 sm:py-4">
+      <div className="sticky top-14 z-20 flex flex-wrap items-start justify-between gap-3 rounded-t-panel border-b border-line bg-surface px-4 py-3 sm:px-5 sm:py-4">
         <div className="min-w-0 flex-1 basis-full sm:basis-auto">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-[17px] leading-6 font-semibold text-ink">{heading}</h2>

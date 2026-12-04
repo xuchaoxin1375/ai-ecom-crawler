@@ -152,7 +152,7 @@ export function AgentConversationNext({
           : "h-[calc(100dvh-2rem)] min-h-[520px]",
       )}
     >
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3 sm:px-5 sm:py-4">
+      <div className="sticky top-14 z-20 flex flex-wrap items-start justify-between gap-3 rounded-t-panel border-b border-line bg-surface px-4 py-3 sm:px-5 sm:py-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-[17px] font-semibold leading-6 text-ink">{heading}</h2>
