@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, Timer } from "lucide-react";
 import type { BuildMessages, BuildStatus, BuildTimelineItem } from "../../lib/api";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -10,6 +10,10 @@ import {
 } from "./AgentActivityRows";
 import { AgentComposerForm, type AgentComposerProps } from "./AgentComposer";
 import { AgentSourceDialog } from "./AgentSourceDialog";
+import { BuildVisualEvidence } from "./BuildVisualEvidence";
+import { TimelineJumpButton } from "./TimelineJumpButton";
+import { useAgentElapsed } from "./useAgentElapsed";
+import { formatElapsedSeconds } from "../sites/buildTimelineModel";
 import { timelineTime } from "../sites/build";
 import type { TimelineExpandMode } from "../sites/buildTimelineModel";
 
@@ -89,6 +93,7 @@ export function AgentConversationNext({
   const [follow, setFollow] = useState(autoFollow);
   const [expandMode, setExpandMode] = useState<TimelineExpandMode>("smart");
   const [source, setSource] = useState<AgentSourceRequest | null>(null);
+  const elapsed = useAgentElapsed(build);
   const fullyExpanded = expandMode === "all";
   const finished = ended || build?.state === "FINISHED" || build?.state === "CANCELLED";
   const turns = useMemo(
@@ -115,7 +120,7 @@ export function AgentConversationNext({
   }
 
   return (
-    <section className="flex min-h-[420px] max-h-[min(82vh,900px)] min-w-0 flex-col rounded-panel border border-line bg-surface">
+    <section className="flex h-[calc(100dvh-2rem)] min-h-[520px] min-w-0 flex-col rounded-panel border border-line bg-surface">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3 sm:px-5 sm:py-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -129,6 +134,15 @@ export function AgentConversationNext({
                 {build?.state === "CANCELLED" ? "已取消" : "已结束"}
               </Badge>
             )}
+            {elapsed !== null ? (
+              <span
+                className="inline-flex items-center gap-1 text-xs tabular-nums text-ink-3"
+                title="从构建开始累计的 Agent 工作时间"
+              >
+                <Timer size={13} aria-hidden="true" />
+                累计 {formatElapsedSeconds(elapsed)}
+              </span>
+            ) : null}
           </div>
           <p className="mt-0.5 text-xs leading-5 text-ink-3">
             按轮次分组，智能展开；输入框固定在底部。切换到经典版不会丢失构建数据。
@@ -149,96 +163,101 @@ export function AgentConversationNext({
             )}
             {fullyExpanded ? "收起全部" : "展开全部"}
           </Button>
-          {!follow ? (
-            <Button size="sm" variant="ghost" onClick={scrollToLatest}>
-              <ArrowDown size={13} aria-hidden="true" />
-              回到最新
-            </Button>
-          ) : null}
         </div>
       </div>
 
-      <div
-        ref={scrollRef}
-        className="relative min-h-0 flex-1 overflow-y-auto"
-        role="log"
-        aria-label="Agent 对话"
-        onScroll={handleScroll}
-      >
-        {!turns.length ? (
-          <p className="px-4 py-10 text-center text-sm text-ink-3">
-            {build?.state === "QUEUED"
-              ? "排队中的构建尚未创建会话；开始后会显示第一轮指令和模型活动。"
-              : "这次构建还没有可见对话。"}
-          </p>
-        ) : null}
-        {turns.map((turn, turnIndex) => {
-          const current = live && turnIndex === turns.length - 1;
-          const failed = turnHasFailure(turn);
-          const status = current
-            ? "进行中"
-            : build?.state === "CANCELLED"
-              ? "已取消"
-              : failed
-                ? "有失败"
-                : "已结束";
-          const turnMessages: BuildMessages | null = messages
-            ? {
-                ...messages,
-                timeline: turn.items,
-                timeline_truncated: false,
-              }
-            : null;
-          return (
-            <section
-              key={turn.id}
-              aria-label={`第 ${turn.index} 轮${
-                turn.prompt?.label ? ` · ${turn.prompt.label}` : ""
-              }`}
-              className="border-b border-line last:border-b-0"
-            >
-              <header className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-line bg-surface/95 px-4 py-2 backdrop-blur sm:px-5">
-                <span className="font-mono text-[11px] text-ink-3">#{turn.index}</span>
-                <span className="text-[13px] font-semibold text-ink">
-                  {turn.prompt?.label || "过程"}
-                </span>
-                {turn.prompt ? (
-                  <span className="text-[11px] text-ink-3">
-                    {timelineTime(turn.prompt)}
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={scrollRef}
+          className="absolute inset-0 overflow-y-auto"
+          role="log"
+          aria-label="Agent 对话"
+          onScroll={handleScroll}
+        >
+          {!turns.length ? (
+            <p className="px-4 py-10 text-center text-sm text-ink-3">
+              {build?.state === "QUEUED"
+                ? "排队中的构建尚未创建会话；开始后会显示第一轮指令和模型活动。"
+                : "这次构建还没有可见对话。"}
+            </p>
+          ) : null}
+          {turns.map((turn, turnIndex) => {
+            const current = live && turnIndex === turns.length - 1;
+            const failed = turnHasFailure(turn);
+            const status = current
+              ? "进行中"
+              : build?.state === "CANCELLED"
+                ? "已取消"
+                : failed
+                  ? "有失败"
+                  : "已结束";
+            const turnMessages: BuildMessages | null = messages
+              ? {
+                  ...messages,
+                  timeline: turn.items,
+                  timeline_truncated: false,
+                  visual_evidence: null,
+                }
+              : null;
+            return (
+              <section
+                key={turn.id}
+                aria-label={`第 ${turn.index} 轮${
+                  turn.prompt?.label ? ` · ${turn.prompt.label}` : ""
+                }`}
+                className="border-b border-line last:border-b-0"
+              >
+                <header className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-line bg-surface/95 px-4 py-2 backdrop-blur sm:px-5">
+                  <span className="font-mono text-[11px] text-ink-3">
+                    #{turn.index}
                   </span>
-                ) : null}
-                <Badge
-                  tone={
-                    current
-                      ? "info"
-                      : failed && build?.state !== "CANCELLED"
-                        ? "danger"
-                        : "neutral"
-                  }
-                  dot={current}
-                >
-                  {status}
-                </Badge>
-              </header>
-              <div className="px-4 py-3 sm:px-5">
-                <AgentSourceContext.Provider value={(request) => setSource(request)}>
-                  <AgentActivityRows
-                    build={build}
-                    messages={turnMessages}
-                    live={current && !finished}
-                    expandMode={expandMode}
-                    showStatus={false}
-                  />
-                </AgentSourceContext.Provider>
-              </div>
-            </section>
-          );
-        })}
-        {messages?.timeline_truncated ? (
-          <p className="border-t border-line px-4 py-2 text-xs text-ink-3 sm:px-5">
-            时间线只显示最近 200 条记录；完整内容请下载 trace。
-          </p>
-        ) : null}
+                  <span className="text-[13px] font-semibold text-ink">
+                    {turn.prompt?.label || "过程"}
+                  </span>
+                  {turn.prompt ? (
+                    <span className="text-[11px] text-ink-3">
+                      {timelineTime(turn.prompt)}
+                    </span>
+                  ) : null}
+                  <Badge
+                    tone={
+                      current
+                        ? "info"
+                        : failed && build?.state !== "CANCELLED"
+                          ? "danger"
+                          : "neutral"
+                    }
+                    dot={current}
+                  >
+                    {status}
+                  </Badge>
+                </header>
+                <div className="px-4 py-3 sm:px-5">
+                  <AgentSourceContext.Provider value={(request) => setSource(request)}>
+                    <AgentActivityRows
+                      build={build}
+                      messages={turnMessages}
+                      live={current && !finished}
+                      expandMode={expandMode}
+                      showStatus={false}
+                    />
+                  </AgentSourceContext.Provider>
+                </div>
+              </section>
+            );
+          })}
+          {messages?.visual_evidence ? (
+            <div className="px-4 py-3 sm:px-5">
+              <BuildVisualEvidence evidence={messages.visual_evidence} />
+            </div>
+          ) : null}
+          {messages?.timeline_truncated ? (
+            <p className="border-t border-line px-4 py-2 text-xs text-ink-3 sm:px-5">
+              时间线只显示最近 200 条记录；完整内容请下载 trace。
+            </p>
+          ) : null}
+        </div>
+        <TimelineJumpButton visible={!follow} onClick={scrollToLatest} />
       </div>
 
       {streamError ? (

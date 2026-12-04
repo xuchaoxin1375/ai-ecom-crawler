@@ -115,6 +115,79 @@ describe("AgentActivityTimeline", () => {
     expect(screen.getByText("工具活动")).toBeInTheDocument();
     expect(screen.getByText("正在生成候选规则。")).toBeInTheDocument();
     expect(screen.getByText("已完成，用时 1 分 5 秒")).toBeInTheDocument();
+    expect(screen.getByText("累计 1 分 5 秒")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "跳到时间线底部" })).toBeInTheDocument();
+  });
+
+  it("shows an image read inline at the tool action", () => {
+    render(
+      <AgentActivityTimeline
+        build={build()}
+        messages={messages({
+          timeline: [
+            {
+              kind: "tool",
+              created_at: "2026-11-23T10:00:02Z",
+              name: "read",
+              status: "completed",
+              input: { path: "out/evidence/visual/product-viewport.png" },
+              output: "",
+              duration_ms: 12,
+              images: [
+                {
+                  kind: "image",
+                  name: "out/evidence/visual/product-viewport.png",
+                  url: "/api/builds/build-1/file?path=out/evidence/visual/product-viewport.png",
+                  bytes: 105538,
+                  content_type: "image/png",
+                },
+              ],
+            },
+          ],
+        })}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    expect(screen.getByText("读取")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "查看图片：out/evidence/visual/product-viewport.png",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("shows build visual evidence in the timeline", () => {
+    render(
+      <AgentActivityTimeline
+        build={build()}
+        messages={messages({
+          visual_evidence: {
+            available: true,
+            status: "complete",
+            items: [
+              {
+                kind: "screenshot",
+                name: "product-viewport.png",
+                url: "/api/builds/build-1/visual/product-viewport.png",
+                bytes: 1200,
+                content_type: "image/png",
+              },
+            ],
+          },
+        })}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    expect(screen.getByText("视觉证据")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "查看商品页截图：product-viewport.png",
+      }),
+    ).toBeInTheDocument();
   });
 
   it("expands reasoning and tool details by default", () => {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowDown, ChevronsDownUp, ChevronsUpDown } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown, Timer } from "lucide-react";
 import type { BuildMessages, BuildStatus } from "../../lib/api";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -10,6 +10,9 @@ import {
 } from "./AgentActivityRows";
 import { AgentComposerForm, type AgentComposerProps } from "./AgentComposer";
 import { AgentSourceDialog } from "./AgentSourceDialog";
+import { TimelineJumpButton } from "./TimelineJumpButton";
+import { useAgentElapsed } from "./useAgentElapsed";
+import { formatElapsedSeconds } from "../sites/buildTimelineModel";
 import { formatTime } from "../../lib/format";
 
 export type { AgentComposerProps } from "./AgentComposer";
@@ -43,6 +46,7 @@ export function AgentActivityTimeline({
   const [follow, setFollow] = useState(autoFollow);
   const [expandAll, setExpandAll] = useState(true);
   const [source, setSource] = useState<AgentSourceRequest | null>(null);
+  const elapsed = useAgentElapsed(build);
   const queued = build?.state === "QUEUED";
   const finished = ended || build?.state === "FINISHED" || build?.state === "CANCELLED";
   const reasoningEnabled = Boolean(build?.reasoning_capture_enabled);
@@ -103,6 +107,15 @@ export function AgentActivityTimeline({
                 {build?.state === "CANCELLED" ? "已取消" : "已结束"}
               </Badge>
             )}
+            {elapsed !== null ? (
+              <span
+                className="inline-flex items-center gap-1 text-xs tabular-nums text-ink-3"
+                title="从构建开始累计的 Agent 工作时间"
+              >
+                <Timer size={13} aria-hidden="true" />
+                累计 {formatElapsedSeconds(elapsed)}
+              </span>
+            ) : null}
           </div>
           <p className="mt-0.5 text-xs leading-5 text-ink-3">
             {queued
@@ -129,44 +142,36 @@ export function AgentActivityTimeline({
             )}
             {expandAll ? "收起全部" : "展开全部"}
           </Button>
-          {!follow ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={scrollToLatest}
-              className="shrink-0"
-            >
-              <ArrowDown size={13} aria-hidden="true" />
-              回到最新
-            </Button>
-          ) : null}
         </div>
       </div>
 
-      <div
-        ref={scrollRef}
-        className="relative max-h-[min(72vh,760px)] min-h-[360px] overflow-y-auto px-4 py-3 sm:px-5 sm:py-4"
-        role="log"
-        aria-label="Agent 活动时间线"
-        onScroll={handleScroll}
-      >
-        <div className="mx-auto w-full max-w-[900px]">
-          <AgentSourceContext.Provider value={(request) => setSource(request)}>
-            <AgentActivityRows
-              build={build}
-              messages={messages}
-              live={live && !finished}
-              expandAll={expandAll}
-              emptyNote={
-                queued
-                  ? "排队中的构建尚未创建会话；开始后会在这里显示模型输出和工具调用。"
-                  : live
-                    ? "等待模型输出…"
-                    : "这次构建没有可见输出；可下载 trace 查看工具调用和错误。"
-              }
-            />
-          </AgentSourceContext.Provider>
+      <div className="relative">
+        <div
+          ref={scrollRef}
+          className="max-h-[calc(100dvh-14rem)] min-h-[420px] overflow-y-auto px-4 py-3 sm:px-5 sm:py-4"
+          role="log"
+          aria-label="Agent 活动时间线"
+          onScroll={handleScroll}
+        >
+          <div className="mx-auto w-full max-w-[900px]">
+            <AgentSourceContext.Provider value={(request) => setSource(request)}>
+              <AgentActivityRows
+                build={build}
+                messages={messages}
+                live={live && !finished}
+                expandAll={expandAll}
+                emptyNote={
+                  queued
+                    ? "排队中的构建尚未创建会话；开始后会在这里显示模型输出和工具调用。"
+                    : live
+                      ? "等待模型输出…"
+                      : "这次构建没有可见输出；可下载 trace 查看工具调用和错误。"
+                }
+              />
+            </AgentSourceContext.Provider>
+          </div>
         </div>
+        <TimelineJumpButton visible={!follow} onClick={scrollToLatest} />
       </div>
 
       {messages?.timeline_truncated ? (

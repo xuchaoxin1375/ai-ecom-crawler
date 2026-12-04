@@ -34,7 +34,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import yaml
 
@@ -1121,6 +1121,249 @@ def _apply_change_budget(
         entry.pop("change", None)
 
     return entries
+
+
+VISUAL_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+VISUAL_IMAGE_TYPES = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+}
+VISUAL_MAX_ITEMS = 20
+VISUAL_MAX_BYTES = 15 * 1024 * 1024
+VISUAL_BASELINE_MAX_BYTES = 64 * 1024
+IMAGE_PATH_RE = re.compile(
+    r"[^\s\"'<>]+\.(?:png|jpe?g|webp|gif)", re.IGNORECASE
+)
+
+
+def _visual_text(value: Any, limit: int = 300) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text[:limit] if text else None
+
+
+def _visual_baseline(root: Path) -> dict[str, Any] | None:
+    path = root / "baseline.json"
+    try:
+        if not path.is_file() or path.stat().st_size > VISUAL_BASELINE_MAX_BYTES:
+            return None
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    viewport = payload.get("viewport")
+    viewport = viewport if isinstance(viewport, dict) else {}
+    expected = payload.get("expected")
+    expected = expected if isinstance(expected, dict) else {}
+    width = viewport.get("width")
+    height = viewport.get("height")
+    price = expected.get("price_amount")
+    return {
+        "product_url": _visual_text(payload.get("product_url"), limit=500),
+        "viewport": {
+            "width": width if isinstance(width, int) and not isinstance(width, bool) else None,
+            "height": height if isinstance(height, int) and not isinstance(height, bool) else None,
+        },
+        "expected": {
+            "name": _visual_text(expected.get("name"), limit=200),
+            "price_amount": price
+            if isinstance(price, (int, float)) and not isinstance(price, bool)
+            else None,
+            "price_currency": _visual_text(expected.get("price_currency"), limit=12),
+        },
+    }
+
+
+def _visual_payload(record: BuildRecord) -> dict[str, Any]:
+    if not record.workspace:
+        return {
+            "available": False,
+            "status": "unavailable",
+            "items": [],
+            "missing": ["workspace"],
+            "blocker": None,
+            "review_status": "",
+            "baseline": None,
+        }
+    status = _visual_evidence_status(record.workspace)
+    root_value = str(status.get("root") or "").strip()
+    root = Path(root_value) if root_value else Path("__missing_visual_root__")
+    screenshot = str(status.get("screenshot") or "").replace("\\", "/")
+    product_image = str(status.get("product_image") or "").replace("\\", "/")
+    items: list[dict[str, Any]] = []
+    if root.is_dir():
+        for path in sorted(root.rglob("*")):
+            if len(items) >= VISUAL_MAX_ITEMS:
+                break
+            if path.is_symlink() or not path.is_file():
+                continue
+            suffix = path.suffix.casefold()
+            if suffix not in VISUAL_IMAGE_SUFFIXES:
+                continue
+            try:
+                relative = path.relative_to(root).as_posix()
+                size = path.stat().st_size
+                modified = datetime.fromtimestamp(
+                    path.stat().st_mtime, UTC
+                ).isoformat(timespec="seconds").replace("+00:00", "Z")
+            except OSError:
+                continue
+            if size > VISUAL_MAX_BYTES:
+                continue
+            kind = (
+                "screenshot"
+                if relative == screenshot
+                else "product_image"
+                if relative == product_image
+                else "image"
+            )
+            items.append(
+                {
+                    "kind": kind,
+                    "name": relative,
+                    "url": (
+                        f"/api/builds/{quote(record.build_id, safe='')}"
+                        f"/visual/{quote(relative, safe='/')}"
+                    ),
+                    "bytes": size,
+                    "content_type": VISUAL_IMAGE_TYPES[suffix],
+                    "modified_at": modified,
+                }
+            )
+    return {
+        "available": True,
+        "status": str(status.get("status") or "missing"),
+        "items": items,
+        "missing": list(status.get("missing") or []),
+        "blocker": _visual_text(status.get("blocker"), limit=300),
+        "review_status": _visual_text(status.get("review_status"), limit=40) or "",
+        "baseline": _visual_baseline(root),
+    }
+
+
+def _value_strings(value: Any, *, limit: int = 40) -> list[str]:
+    result: list[str] = []
+    stack = [value]
+    while stack and len(result) < limit:
+        current = stack.pop()
+        if isinstance(current, str):
+            result.append(current)
+        elif isinstance(current, dict):
+            stack.extend(current.values())
+        elif isinstance(current, (list, tuple)):
+            stack.extend(current)
+    return result
+
+
+def _image_tokens(value: str) -> list[str]:
+    text = value.strip()
+    if not text:
+        return []
+    whole = text.strip("\"'`").strip()
+    tokens: list[str] = []
+    if len(whole) <= 1000 and Path(whole).suffix.casefold() in VISUAL_IMAGE_SUFFIXES:
+        tokens.append(whole)
+    tokens.extend(IMAGE_PATH_RE.findall(text[:4000]))
+    return list(dict.fromkeys(tokens))[:8]
+
+
+def _workspace_image(
+    root: Path,
+    candidate: str,
+    *,
+    base: Path | None = None,
+) -> Path | None:
+    value = candidate.strip().strip("\"'`")
+    if not value or len(value) > 1000:
+        return None
+    if value.lower().startswith(("http://", "https://", "data:", "file://")):
+        return None
+    root = root.resolve()
+    raw = Path(value).expanduser()
+    candidates = [raw] if raw.is_absolute() else [root / raw]
+    if base is not None and not raw.is_absolute():
+        candidates.append(base / raw)
+    for path in candidates:
+        try:
+            if path.is_symlink():
+                continue
+            resolved = path.resolve()
+            resolved.relative_to(root)
+            if not resolved.is_file():
+                continue
+            suffix = resolved.suffix.casefold()
+            if suffix not in VISUAL_IMAGE_SUFFIXES:
+                continue
+            if resolved.stat().st_size > VISUAL_MAX_BYTES:
+                continue
+            return resolved
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def _timeline_images(record: BuildRecord, timeline: list[dict[str, Any]]) -> None:
+    if not record.workspace:
+        return
+    root = Path(record.workspace)
+    visual_root = root / "out" / "evidence" / "visual"
+    for item in timeline:
+        if not isinstance(item, dict) or item.get("kind") != "tool":
+            continue
+        if item.get("images"):
+            continue
+        name = str(item.get("name") or "").lower()
+        values: list[str] = []
+        if "read" in name:
+            values = _value_strings(item.get("input"))
+        elif any(token in name for token in ("browse", "screenshot", "capture")):
+            values = _value_strings(item.get("input")) + _value_strings(
+                item.get("output")
+            )
+        elif any(token in name for token in ("shell", "execute")):
+            output = str(item.get("output") or "")
+            output_text = output.lower()
+            if "image:" not in output_text and "saved" not in output_text:
+                continue
+            values = _value_strings(item.get("output")) + _value_strings(
+                item.get("input")
+            )
+        else:
+            continue
+        images: list[dict[str, Any]] = []
+        seen: set[Path] = set()
+        for value in values:
+            for token in _image_tokens(value):
+                path = _workspace_image(root, token, base=visual_root)
+                if path is None or path in seen:
+                    continue
+                seen.add(path)
+                relative = path.relative_to(root).as_posix()
+                images.append(
+                    {
+                        "kind": "image",
+                        "name": relative,
+                        "url": (
+                            f"/api/builds/{quote(record.build_id, safe='')}"
+                            f"/file?path={quote(relative, safe='/')}"
+                        ),
+                        "bytes": path.stat().st_size,
+                        "content_type": VISUAL_IMAGE_TYPES[
+                            path.suffix.casefold()
+                        ],
+                    }
+                )
+                if len(images) >= 4:
+                    break
+            if len(images) >= 4:
+                break
+        if images:
+            item["images"] = images
 
 
 def _trace_timeline(
@@ -6689,6 +6932,61 @@ correct the rule; a currency or market mismatch fails host validation.
             ),
         }
 
+    def visual_file(self, build_id: str, filename: str) -> tuple[Path, str]:
+        """Resolve one visual-evidence image without leaving its directory."""
+
+        record = self.store.get_build(build_id)
+        if record is None or not record.workspace:
+            raise KeyError(f"unknown build workspace: {build_id}")
+        root = Path(record.workspace) / "out" / "evidence" / "visual"
+        if not root.is_dir():
+            raise KeyError("visual evidence directory is missing")
+        if not filename or filename != filename.strip():
+            raise KeyError("invalid visual filename")
+        if "\\" in filename or "\x00" in filename:
+            raise KeyError("invalid visual filename")
+        relative = Path(filename)
+        if (
+            relative.is_absolute()
+            or relative.drive
+            or not relative.name
+            or relative.name in {".", ".."}
+            or ".." in relative.parts
+        ):
+            raise KeyError("invalid visual filename")
+        path = (root / relative).resolve()
+        try:
+            path.relative_to(root.resolve())
+        except ValueError as exc:
+            raise KeyError("visual file is outside the evidence directory") from exc
+        suffix = path.suffix.casefold()
+        if not path.is_file() or suffix not in VISUAL_IMAGE_SUFFIXES:
+            raise KeyError("visual file not found")
+        try:
+            if path.stat().st_size > VISUAL_MAX_BYTES:
+                raise KeyError("visual file is too large")
+        except OSError as exc:
+            raise KeyError("visual file is not readable") from exc
+        return path, VISUAL_IMAGE_TYPES[suffix]
+
+    def build_image(self, build_id: str, relative_path: str) -> tuple[Path, str]:
+        """Resolve a workspace image used by a timeline tool action."""
+
+        record = self.store.get_build(build_id)
+        if record is None or not record.workspace:
+            raise KeyError(f"unknown build workspace: {build_id}")
+        root = Path(record.workspace)
+        if (
+            not relative_path
+            or Path(relative_path).is_absolute()
+            or ".." in Path(relative_path).parts
+        ):
+            raise KeyError("invalid workspace image path")
+        path = _workspace_image(root, relative_path, base=root)
+        if path is None:
+            raise KeyError("workspace image not found")
+        return path, VISUAL_IMAGE_TYPES[path.suffix.casefold()]
+
     def messages(self, build_id: str, *, limit: int = 80) -> dict[str, Any]:
         """Return visible staged output, and reasoning only if retained.
 
@@ -6699,6 +6997,7 @@ correct the rule; a currency or market mismatch fails host validation.
         record = self.store.get_build(build_id)
         if record is None:
             raise KeyError(f"unknown build: {build_id}")
+        visual_evidence = _visual_payload(record)
         trace_path = (
             Path(record.workspace) / "out" / "trace.json"
             if record.workspace
@@ -6750,6 +7049,7 @@ correct the rule; a currency or market mismatch fails host validation.
                 timeline, prompts
             )
             timeline_truncated = timeline_truncated or prompts_truncated
+            _timeline_images(record, timeline)
             return {
                 "build_id": build_id,
                 "state": record.state,
@@ -6763,6 +7063,7 @@ correct the rule; a currency or market mismatch fails host validation.
                 "reasoning_retained": bool(trace.get("reasoning_retained")),
                 "timeline": self._clean_display_items(timeline),
                 "timeline_truncated": timeline_truncated,
+                "visual_evidence": visual_evidence,
                 "truncated": False,
             }
         events: list[Any] = []
@@ -6791,6 +7092,7 @@ correct the rule; a currency or market mismatch fails host validation.
             timeline, prompts
         )
         timeline_truncated = timeline_truncated or prompts_truncated
+        _timeline_images(record, timeline)
         return {
             "build_id": build_id,
             "state": record.state,
@@ -6800,6 +7102,7 @@ correct the rule; a currency or market mismatch fails host validation.
             "reasoning_retained": bool(reasoning),
             "timeline": self._clean_display_items(timeline),
             "timeline_truncated": timeline_truncated,
+            "visual_evidence": visual_evidence,
             "truncated": any(
                 bool((event.data or {}).get("truncated")) for event in events
             ),

@@ -26,9 +26,9 @@ export function groupBuildTimeline(items: BuildTimelineItem[]): BuildTimelineEnt
 
   items.forEach((item, index) => {
     if (item.kind === "tool") {
-      if (isFileEditTool(item.name)) {
-        // File edits are high-signal rows: keep each one readable instead of
-        // burying it among reads and shell calls.
+      if (isFileEditTool(item.name) || isImageTool(item)) {
+        // File edits and image reads are high-signal rows: keep each one
+        // readable instead of burying it among reads and shell calls.
         flush();
         entries.push({
           kind: "activity",
@@ -58,6 +58,10 @@ export function groupBuildTimeline(items: BuildTimelineItem[]): BuildTimelineEnt
 export function isFileEditTool(name: string | undefined): boolean {
   const value = (name || "").toLowerCase();
   return value.includes("edit") || value.includes("patch") || value.includes("write");
+}
+
+export function isImageTool(item: BuildTimelineItem): boolean {
+  return Boolean(item.images?.length);
 }
 
 export function isEditDiffTool(name: string | undefined): boolean {

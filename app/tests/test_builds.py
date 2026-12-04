@@ -1468,6 +1468,130 @@ class BuildWorkflowTests(unittest.TestCase):
             )
         manager.shutdown()
 
+    def test_build_visual_evidence_manifest_and_image(self) -> None:
+        adapter = FakeBuildAdapter(self.root, hang=True)
+        manager = self._manager(adapter)
+        record = manager.start(self.target)
+        workspace = Path(adapter.sessions[record.build_id].workspace.root)
+        visual = workspace / "out" / "evidence" / "visual"
+        visual.mkdir(parents=True)
+        (visual / "baseline.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "product_url": "https://example.fr/p/1",
+                    "viewport": {"width": 800, "height": 600},
+                    "capture": {
+                        "screenshot": "product-viewport.png",
+                        "product_image": "product-image.jpg",
+                    },
+                    "expected": {
+                        "name": "Example Product",
+                        "price_amount": 12.5,
+                        "price_currency": "EUR",
+                    },
+                    "review": {"status": "pending_manual"},
+                }
+            ),
+            encoding="utf-8",
+        )
+        (visual / "compare.md").write_text("# compare\n", encoding="utf-8")
+        (visual / "product-viewport.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+        (visual / "product-image.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+        with self._client(manager) as client:
+            response = client.get(f"/api/builds/{record.build_id}/messages")
+            self.assertEqual(response.status_code, 200, response.text)
+            evidence = response.json()["visual_evidence"]
+            self.assertTrue(evidence["available"])
+            self.assertEqual(evidence["status"], "complete")
+            kinds = {item["kind"]: item for item in evidence["items"]}
+            self.assertEqual(set(kinds), {"screenshot", "product_image"})
+            self.assertEqual(
+                evidence["baseline"]["expected"]["name"], "Example Product"
+            )
+            image = client.get(kinds["screenshot"]["url"])
+            self.assertEqual(image.status_code, 200, image.text)
+            self.assertEqual(image.headers["content-type"], "image/png")
+            baseline_route = client.get(
+                f"/api/builds/{record.build_id}/visual/baseline.json"
+            )
+            self.assertEqual(baseline_route.status_code, 404)
+        with self.assertRaises(KeyError):
+            manager.visual_file(record.build_id, "../secret.txt")
+        manager.shutdown()
+
+    def test_messages_attach_inline_images_to_tool_actions(self) -> None:
+        adapter = FakeBuildAdapter(self.root, hang=True)
+        manager = self._manager(adapter)
+        record = manager.start(self.target)
+        workspace = Path(adapter.sessions[record.build_id].workspace.root)
+        visual = workspace / "out" / "evidence" / "visual"
+        visual.mkdir(parents=True)
+        image = visual / "product-viewport.png"
+        image.write_bytes(b"\x89PNG\r\n\x1a\n")
+        (workspace / "out" / "trace.json").write_text(
+            json.dumps(
+                {
+                    "tools": [
+                        {
+                            "name": "read",
+                            "status": "completed",
+                            "input": {"path": str(image)},
+                            "output": "",
+                            "duration_ms": 5,
+                        },
+                        {
+                            "name": "shell",
+                            "status": "completed",
+                            "input": {"command": "python capture.py"},
+                            "output": "saved image: product-viewport.png",
+                            "duration_ms": 10,
+                        },
+                    ],
+                    "messages": [],
+                    "reasoning": [],
+                    "time": {
+                        "created_at": "2026-12-04T00:00:00Z",
+                        "updated_at": "2026-12-04T00:00:01Z",
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        payload = manager.messages(record.build_id)
+        tools = {
+            item["name"]: item
+            for item in payload["timeline"]
+            if item["kind"] == "tool"
+        }
+        self.assertEqual(
+            tools["read"]["images"][0]["name"],
+            "out/evidence/visual/product-viewport.png",
+        )
+        self.assertEqual(
+            tools["shell"]["images"][0]["url"],
+            tools["read"]["images"][0]["url"],
+        )
+        with self._client(manager) as client:
+            response = client.get(tools["read"]["images"][0]["url"])
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.headers["content-type"], "image/png")
+            self.assertEqual(
+                client.get(
+                    f"/api/builds/{record.build_id}/file?path=../secret.png"
+                ).status_code,
+                404,
+            )
+            self.assertEqual(
+                client.get(
+                    f"/api/builds/{record.build_id}/file"
+                    "?path=out/plan/rule.yaml"
+                ).status_code,
+                404,
+            )
+        manager.shutdown()
+
     def test_build_assist_adds_operator_guidance(self) -> None:
         adapter = FakeBuildAdapter(self.root)
         manager = self._manager(adapter)

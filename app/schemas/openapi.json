@@ -4398,6 +4398,53 @@
         "summary": "Build Events"
       }
     },
+    "/api/builds/{build_id}/file": {
+      "get": {
+        "operationId": "get_build_file_api_builds__build_id__file_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "build_id",
+            "required": true,
+            "schema": {
+              "title": "Build Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Build File"
+      }
+    },
     "/api/builds/{build_id}/messages": {
       "get": {
         "operationId": "get_build_messages_api_builds__build_id__messages_get",
@@ -4886,6 +4933,52 @@
           }
         },
         "summary": "Get Build Trace"
+      }
+    },
+    "/api/builds/{build_id}/visual/{filename}": {
+      "get": {
+        "operationId": "get_build_visual_api_builds__build_id__visual__filename__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "build_id",
+            "required": true,
+            "schema": {
+              "title": "Build Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "filename",
+            "required": true,
+            "schema": {
+              "title": "Filename",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Build Visual"
       }
     },
     "/api/feedback": {

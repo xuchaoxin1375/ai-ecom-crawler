@@ -156,6 +156,8 @@ describe("AgentConversationNext smart expansion", () => {
     expect(screen.getByText(/small added/)).toBeInTheDocument();
     expect(screen.queryByText(/large added/)).not.toBeInTheDocument();
     expect(screen.queryByText("brief body")).not.toBeInTheDocument();
+    expect(screen.getByText("累计 1 分 0 秒")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "跳到时间线底部" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "展开全部活动" }));
 

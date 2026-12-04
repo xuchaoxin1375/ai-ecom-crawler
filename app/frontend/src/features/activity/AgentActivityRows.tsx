@@ -37,6 +37,7 @@ import {
   formatTimelineDuration,
   groupBuildTimeline,
   isEditDiffTool,
+  isImageTool,
   isSmallChange,
   isWriteTool,
   toolSubject,
@@ -48,6 +49,8 @@ import { formatTimelineValue, timelineTime } from "../sites/build";
 import { stripAnsi } from "../../lib/format";
 import { Button } from "../../components/ui/Button";
 import { AgentMarkdown } from "./AgentMarkdown";
+import { AgentImageRow } from "./AgentImageRow";
+import { BuildVisualEvidence } from "./BuildVisualEvidence";
 
 export interface AgentSourceRequest {
   title: string;
@@ -825,6 +828,7 @@ export function AgentActivityRows({
     if (running || failed) return true;
     if (entry.items.length === 1) {
       const item = entry.items[0];
+      if (item && isImageTool(item)) return true;
       if (item && isWriteTool(item.name)) {
         return Boolean(
           item.write &&
@@ -886,6 +890,15 @@ export function AgentActivityRows({
         if (entry.items.length === 1) {
           const item = entry.items[0];
           if (!item) return null;
+          if (isImageTool(item)) {
+            return (
+              <AgentImageRow
+                key={`${entry.id}:${mode}`}
+                item={item}
+                defaultOpen={defaultOpenFor(entry, index)}
+              />
+            );
+          }
           if (isWriteTool(item.name)) {
             return (
               <AgentWriteRow
@@ -921,6 +934,9 @@ export function AgentActivityRows({
           />
         );
       })}
+      {!compact && messages?.visual_evidence ? (
+        <BuildVisualEvidence evidence={messages.visual_evidence} />
+      ) : null}
       {!compact && showStatus ? (
         <AgentStatusLine build={build} entries={entries} />
       ) : null}

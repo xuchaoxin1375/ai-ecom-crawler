@@ -12659,6 +12659,45 @@ def create_app(
         except KeyError as exc:
             raise _error("NOT_FOUND", str(exc), 404) from exc
 
+    @app.get("/api/builds/{build_id}/visual/{filename:path}")
+    def get_build_visual(build_id: str, filename: str) -> FileResponse:
+        require_build(build_id)
+        if build_manager is None:
+            raise _error("BUILD_UNAVAILABLE", "build agent is not configured", 409)
+        try:
+            path, media_type = build_manager.visual_file(build_id, filename)
+        except KeyError as exc:
+            raise _error("NOT_FOUND", "visual evidence not found", 404) from exc
+        return FileResponse(
+            path,
+            media_type=media_type,
+            headers={
+                "Cache-Control": "private, max-age=60",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @app.get("/api/builds/{build_id}/file")
+    def get_build_file(
+        build_id: str,
+        file_path: str = Query(..., alias="path", min_length=1),
+    ) -> FileResponse:
+        require_build(build_id)
+        if build_manager is None:
+            raise _error("BUILD_UNAVAILABLE", "build agent is not configured", 409)
+        try:
+            path, media_type = build_manager.build_image(build_id, file_path)
+        except KeyError as exc:
+            raise _error("NOT_FOUND", "workspace image not found", 404) from exc
+        return FileResponse(
+            path,
+            media_type=media_type,
+            headers={
+                "Cache-Control": "private, max-age=60",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
     @app.get("/api/builds/{build_id}/events")
     async def build_events(build_id: str, request: Request) -> StreamingResponse:
         """Stream the visible build timeline as it grows.

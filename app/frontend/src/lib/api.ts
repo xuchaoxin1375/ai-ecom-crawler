@@ -2057,6 +2057,34 @@ export interface BuildTimelineItem {
   duration_ms?: number | null;
   change?: ToolChange;
   write?: ToolWrite;
+  images?: BuildVisualItem[];
+}
+
+export interface BuildVisualItem {
+  kind: "screenshot" | "product_image" | "image";
+  name: string;
+  url: string;
+  bytes: number;
+  content_type: string;
+  modified_at?: string | null;
+}
+
+export interface BuildVisualEvidence {
+  available: boolean;
+  status: "complete" | "missing" | "blocked" | "unavailable" | string;
+  items: BuildVisualItem[];
+  missing?: string[];
+  blocker?: string | null;
+  review_status?: string;
+  baseline?: {
+    product_url?: string | null;
+    viewport?: { width?: number | null; height?: number | null };
+    expected?: {
+      name?: string | null;
+      price_amount?: number | null;
+      price_currency?: string | null;
+    };
+  } | null;
 }
 
 export interface BuildMessages {
@@ -2068,6 +2096,7 @@ export interface BuildMessages {
   reasoning_retained: boolean;
   timeline: BuildTimelineItem[];
   timeline_truncated: boolean;
+  visual_evidence?: BuildVisualEvidence | null;
   truncated: boolean;
 }
 
