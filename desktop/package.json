@@ -11,6 +11,7 @@
     "build:setup": "tsc -p tsconfig.setup.json",
     "build:assets": "node scripts/copy-assets.cjs",
     "build": "npm run clean && npm run build:main && npm run build:setup && npm run build:assets",
+    "generate:icon": "uv run scripts/generate_icon.py",
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.setup.json --noEmit",
     "start": "npm run build && electron .",
     "dev": "npm run build && electron . --dev",

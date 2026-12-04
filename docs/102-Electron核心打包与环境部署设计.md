@@ -7,7 +7,7 @@ updated: 2026-12-04
 
 # Electron 核心打包与环境部署设计
 
-> **状态（2026-12-04）**：方向已由项目方确认；P1 已实现待验收（[SPEC-102](specs/SPEC-102.md) `implemented`），P2 技能同步、OpenCode 引导和已有数据目录确认已实现待验收（[SPEC-104](specs/SPEC-104.md) `implemented`）。首版只做 Windows；Python、Chromium、OpenCode 和构建技能不由 Electron 包内置。NSIS、签名和自动更新仍为后续切片。
+> **状态（2026-12-04）**：方向已由项目方确认；P1 已实现待验收（[SPEC-102](specs/SPEC-102.md) `implemented`），P2 技能同步、OpenCode 引导和已有数据目录确认已实现待验收（[SPEC-104](specs/SPEC-104.md) `implemented`），蜘蛛图标和未签名 NSIS 安装包已实现待验收（[SPEC-105](specs/SPEC-105.md) `implemented`）。首版只做 Windows；Python、Chromium、OpenCode 和构建技能不由 Electron 包内置。代码签名和自动更新仍为后续切片。
 
 ## 用途与边界
 
@@ -346,7 +346,7 @@ sequenceDiagram
 
 ## Windows 打包与分发
 
-- 首版先交付便携目录：Electron 可执行文件、`resources/` 和 setup 资源；验证启动链后再做 NSIS 安装包。
+- 已交付便携目录、蜘蛛图标和未签名 NSIS 安装包：Electron 可执行文件、`resources/`、setup 资源和按用户安装的安装器；安装器实际装卸、代码签名和自动更新仍需后续验收。
 - 安装包使用 `electron-builder`，`asar` 打包壳，`extraResources` 放后端源码、前端构建和 setup 资源。
 - 首版不做代码签名和自动更新；安装包会触发 Windows SmartScreen 提示，发布说明必须写明。
 - 卸载默认保留 `tasks.db`、`rules/`、`out/` 和用户配置；runtime、缓存和技能可另行清理。
@@ -391,7 +391,8 @@ sequenceDiagram
 | P1 | Electron 空壳、本地检查页、sidecar 启停、登录和工作台加载 | 便携目录可启动，必需项缺失时阻断，退出无孤儿进程 |
 | P2 | 部署脚本 runtime／browser、技能同步、OpenCode 引导、已有数据目录确认 | 干净机器可安装 Python、venv、Chromium；技能固定版本可同步；已有账本可确认后原地使用 |
 | P3 | OpenCode 自动安装、数据复制迁移、技能增量更新 | 另行规格；不默认静默下载或覆盖用户数据 |
-| P4 | NSIS 安装包、签名和自动更新 | 另行规格和发布验收 |
+| P4 | 蜘蛛图标、未签名 NSIS 安装包 | 图标与安装器可生成；安装、升级和卸载仍需干净机器验收 |
+| P5 | 代码签名、自动更新 | 另行规格和发布验收 |
 
 ## 未决项
 
@@ -399,7 +400,7 @@ sequenceDiagram
 - 技能仓库的 Gitee 归档匿名下载会返回登录页，当前固定使用 GitHub 归档加 `gh-proxy.com` 镜像；`codex-model-config` 是空子模块，尚未自动拉取。归档中的许可证和技能数量已在同步日志和契约中记录。
 - Python 镜像、PyPI 镜像和 Patchright 下载镜像的默认值需要按目标网络环境确认。
 - Windows 代码签名证书、SmartScreen 和自动更新渠道尚未确定。
-- 安装页的视觉和信息层级需要在 P1 前单独做界面设计。
+- 安装页的视觉和信息层级已随 P1 落地，仍待用户验收；错误态、窄屏和安装进度细节未单独走查。
 - 后端源码随包分发是否符合最终闭源分发策略，需要项目方确认；若不允许，再评估 PyInstaller／Nuitka。
 
 ## 关联文档

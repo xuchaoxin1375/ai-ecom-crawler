@@ -42,6 +42,11 @@ function resolveSetupDir(): string {
   return path.join(app.getAppPath(), "resources", "setup");
 }
 
+function windowIconPath(): string {
+  if (app.isPackaged) return path.join(process.resourcesPath, "icon.png");
+  return path.join(app.getAppPath(), "resources", "icon.png");
+}
+
 function logsRoot(): string {
   return path.join(home, "logs");
 }
@@ -201,6 +206,7 @@ async function startWorkbench(): Promise<void> {
       backgroundColor: "#f7f8fa",
       show: false,
       title: "AI Ecom Crawler",
+      icon: windowIconPath(),
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
@@ -240,6 +246,7 @@ function createSetupWindow(): void {
     backgroundColor: "#f7f8fa",
     show: false,
     title: "AI Ecom Crawler - 环境检查",
+    icon: windowIconPath(),
     webPreferences: {
       preload: path.join(__dirname, "..", "preload", "preload.js"),
       contextIsolation: true,
@@ -331,6 +338,8 @@ async function bootstrap(): Promise<void> {
   registerIpc();
   createSetupWindow();
 }
+
+app.setAppUserModelId("com.xuchaoxin.ai-ecom-crawler");
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {

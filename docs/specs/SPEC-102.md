@@ -14,13 +14,13 @@ updated: 2026-12-04
 
 交付 Windows 便携版 Electron 核心壳：包含 Electron 运行时、前端构建、后端源码和环境清单；首次运行先做环境检查，必需项缺失时阻止启动并引导安装，可选项缺失时允许降级；检查通过后从托管虚拟环境启动 FastAPI，使用随机回环端口和访问密钥，登录后加载 `/workbench`。
 
-本规格是 P1 切片，只验证“壳 + 检查 + 启动链 + runtime／browser 安装”。NSIS 安装包、代码签名、自动更新、技能同步和完整数据迁移向导另立后续规格。
+本规格是 P1 切片，只验证“壳 + 检查 + 启动链 + runtime／browser 安装”。NSIS 安装包、代码签名、自动更新、技能同步和完整数据迁移向导另立后续规格；技能同步见 [SPEC-104](SPEC-104.md)，图标与未签名 NSIS 见 [SPEC-105](SPEC-105.md)。
 
 ## 非目标
 
 - 不把 Python、Chromium、OpenCode 或模型 API Key 打进 Electron 核心包。
 - 不实现静默提权、自动修改系统 PATH 或全局 Python 环境。
-- 不实现 NSIS 安装包、代码签名、自动更新或 Windows 服务。
+- 不实现 NSIS 安装包、代码签名、自动更新或 Windows 服务；NSIS 与图标由 [SPEC-105](SPEC-105.md) 单独承接。
 - 不实现 Linux／macOS 安装包和完整跨平台验收。
 - 不实现技能自动更新、完整数据迁移向导或 OpenCode 会话迁移。
 - 不改变现有 Web／局域网入口、FastAPI API、任务账本、认证模型或前端页面。
@@ -104,7 +104,7 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 环境安装冒烟（2026-12-04，临时托管目录）：uv 0.13.9 经 SHA256 校验安装；托管 Python 3.13.18；`uv sync --frozen` 安装 40 个包；`install --profile browser` 下载 Chrome for Testing 156.0.8078.4 和 headless shell；`repair --component venv` 通过；`--dry-run --json` 返回计划且退出 0。
 - 环境检查：必需项通过、可选项缺失时 `ok=true`、`degraded=true`；缺少 venv 时阻止启动；`uv.lock` 变化时标记 `outdated`。单元测试覆盖上述分支。
 - E2E（Electron + Playwright）：开发模式和 `release/win-unpacked` 打包版各通过“环境检查后启动工作台”；空托管目录通过“必需项未通过、启动按钮禁用”。打包版使用 `resources/backend/app`、`app.asar` 内 CLI 和随机回环端口，登录后 URL 为 `/workbench`。
-- 未覆盖：干净 Windows 机器、真实浏览器采集任务、真实 AI 构建、NSIS 安装包、代码签名、自动更新和卸载残留；技能同步和已有数据目录已由 [SPEC-104](SPEC-104.md) 补齐。未调用真实模型，未写入正式账本。
+- 未覆盖：干净 Windows 机器、真实浏览器采集任务、真实 AI 构建、代码签名、自动更新和卸载残留；技能同步和已有数据目录已由 [SPEC-104](SPEC-104.md) 补齐，蜘蛛图标与未签名 NSIS 已由 [SPEC-105](SPEC-105.md) 补齐。未调用真实模型，未写入正式账本。
 
 ## 风险与回滚
 

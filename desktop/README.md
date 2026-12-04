@@ -4,7 +4,7 @@
 
 ## 当前切片
 
-> 状态：P1／P2 已实现待验收（2026-12-04）。开发与打包版 E2E 通过；干净机器、真实采集／AI 构建和 NSIS 安装包未验证。
+> 状态：P1／P2、蜘蛛图标和未签名 NSIS 安装包已实现待验收（2026-12-04）。开发与打包版 E2E 通过；干净机器安装、真实采集／AI 构建、代码签名和自动更新未验证。
 
 - Windows 10／11 x64 便携目录。
 - 首次运行环境检查：必需项阻断启动，可选项显示降级。
@@ -12,8 +12,9 @@
 - 技能同步：固定 GitHub 提交、镜像回退、归档 SHA256 校验，只安装 `skills/` 到托管目录。
 - 已有数据目录：识别 `tasks.db`，用户确认后原地使用，不移动或覆盖。
 - OpenCode 缺失时给出官方安装说明入口，不自动下载或保存密钥。
+- 应用图标：蜘蛛与蛛网，窗口和安装包使用同一图标；任务栏图标随 exe。
 - sidecar：随机回环端口、随机访问密钥、健康检查、登录、`ECOM_BUILD_SKILLS_DIR` 和退出回收。
-- 不包含 NSIS 安装包、代码签名、自动更新和 OpenCode 自动安装。
+- 不包含代码签名、自动更新和 OpenCode 自动安装。
 
 ## 开发
 
@@ -78,10 +79,32 @@ npm run test:e2e
 
 没有 Windows 干净环境或真实模型凭据时，只运行单元测试和便携目录走查；不要用 mock 结果替代手工验收。
 
+## 图标
+
+图标由 `scripts/generate_icon.py` 生成；脚本用 PEP 723 声明 Pillow，不写入后端运行依赖：
+
+```powershell
+npm run generate:icon
+```
+
+输出 `build/icon.png`、`build/icon.ico` 和 `resources/icon.png`。修改图形后重新生成再打包，不直接手改 ICO。
+
 ## 打包
+
+便携目录：
 
 ```powershell
 npm run package:dir
 ```
 
-产物在 `desktop/release/`。首版只生成便携目录，不生成签名安装器。
+产物是 `release/win-unpacked/AI Ecom Crawler.exe`。
+
+未签名 NSIS 安装包：
+
+```powershell
+$env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
+$env:ELECTRON_BUILDER_BINARIES_MIRROR = "https://npmmirror.com/mirrors/electron-builder-binaries/"
+npm run package:win
+```
+
+产物是 `release/AI Ecom Crawler-Setup-<version>-x64.exe` 和 `.blockmap`。安装器按当前用户安装，不自动提权；未签名时 Windows SmartScreen 会提示。干净机器安装、升级、卸载和静默安装尚未验证。

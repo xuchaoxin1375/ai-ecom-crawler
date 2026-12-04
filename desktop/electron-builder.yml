@@ -19,9 +19,20 @@ extraResources:
       - "!**/*.pyc"
   - from: resources/setup
     to: setup
+  - from: resources/icon.png
+    to: icon.png
 win:
+  icon: build/icon.ico
   target:
-    - target: dir
+    - target: nsis
       arch:
         - x64
   artifactName: "${productName}-${version}-${arch}.${ext}"
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: AI Ecom Crawler
+  artifactName: "${productName}-Setup-${version}-${arch}.${ext}"
