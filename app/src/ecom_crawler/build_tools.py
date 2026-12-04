@@ -23,6 +23,7 @@ import zlib
 from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -261,29 +262,252 @@ def _url_language_prefix(url: str) -> str:
     return first if _LANGUAGE_PREFIX_RE.fullmatch(first) else ""
 
 
-def cmd_sitemap(args: argparse.Namespace) -> int:
-    requests = _require("requests", "sitemap")
-    session = requests.Session()
-    headers = {"User-Agent": args.user_agent, **_header_pairs(args.header)}
-    proxies = {"http": args.proxy, "https": args.proxy} if args.proxy else None
+class SitemapProbeError(RuntimeError):
+    """A sitemap fetch failure with a stable reason for the build agent."""
+
+    def __init__(
+        self,
+        reason: str,
+        error: str,
+        *,
+        exit_code: int = 1,
+        status: int | None = None,
+        final_url: str | None = None,
+        title: str | None = None,
+    ) -> None:
+        super().__init__(error)
+        self.reason = reason
+        self.error = error
+        self.exit_code = exit_code
+        self.status = status
+        self.final_url = final_url
+        self.title = title
+
+
+def _is_challenge_body(body: bytes) -> bool:
     try:
-        response = session.get(
-            args.url,
-            headers=headers,
-            proxies=proxies,
-            timeout=args.timeout,
-            allow_redirects=True,
+        from ecom_crawler.runtime.browser import is_challenge_title
+    except Exception:  # noqa: BLE001 - optional runtime import
+        return False
+    return is_challenge_title(read_title(body))
+
+
+def _stealth_page_fetch(
+    session: Any, url: str, timeout_ms: int
+) -> tuple[int, str, bytes, dict[str, Any]]:
+    response = session.fetch(url, timeout=timeout_ms, solve_cloudflare=True)
+    body = getattr(response, "body", b"") or b""
+    if isinstance(body, str):
+        body = body.encode("utf-8")
+    return (
+        int(getattr(response, "status", 0) or 0),
+        str(getattr(response, "url", url)),
+        bytes(body),
+        getattr(response, "headers", {}) or {},
+    )
+
+
+def _stealth_context_fetch(
+    session: Any, url: str, timeout_ms: int
+) -> tuple[int, str, bytes, dict[str, Any]]:
+    context = getattr(session, "context", None)
+    request = getattr(context, "request", None) if context is not None else None
+    if request is None:
+        raise SitemapProbeError(
+            "stealth_unavailable",
+            "StealthySession has no context request API",
+            exit_code=2,
         )
-    except requests.RequestException as exc:
-        _print_json(
-            {
-                "ok": False,
-                "command": "sitemap",
-                "url": args.url,
-                "error": redact_text(f"{type(exc).__name__}: {exc}"),
-            }
+    response = request.get(
+        url,
+        timeout=timeout_ms,
+        headers={"Accept": "*/*"},
+    )
+    body = response.body() or b""
+    if isinstance(body, str):
+        body = body.encode("utf-8")
+    return (
+        int(getattr(response, "status", 0) or 0),
+        str(getattr(response, "url", url)),
+        bytes(body),
+        getattr(response, "headers", {}) or {},
+    )
+
+
+def _stealth_document_fetch(
+    session: Any, url: str, timeout_ms: int, *, is_gz: bool
+) -> tuple[int, str, bytes, dict[str, Any]]:
+    try:
+        result = _stealth_context_fetch(session, url, timeout_ms)
+    except Exception as exc:
+        if is_gz:
+            raise SitemapProbeError(
+                "stealth_request_error",
+                f"context request failed for {url}: {type(exc).__name__}: {exc}",
+            ) from exc
+        return _stealth_page_fetch(session, url, timeout_ms)
+    if _is_challenge_body(result[2]):
+        if is_gz:
+            raise SitemapProbeError(
+                "challenge_unresolved",
+                f"sitemap still returned a challenge for {result[1]}",
+                status=result[0],
+                final_url=result[1],
+                title=read_title(result[2]),
+            )
+        return _stealth_page_fetch(session, url, timeout_ms)
+    return result
+
+
+def _stealth_fetch_sitemap(
+    args: argparse.Namespace,
+) -> tuple[Any, dict[str, Any]]:
+    if args.header:
+        raise SitemapProbeError(
+            "unsupported_option",
+            "--header is not supported with --engine stealth",
+            exit_code=2,
         )
-        return 2
+    try:
+        from scrapling.fetchers import StealthySession
+    except ImportError as exc:
+        raise SitemapProbeError(
+            "stealth_unavailable",
+            f"Scrapling StealthySession is unavailable: {type(exc).__name__}: {exc}",
+            exit_code=2,
+        ) from exc
+
+    profile_dir = str(Path(args.profile_dir or "stealth-profile").expanduser())
+    warm_url = str(args.warm_url or "").strip() or None
+    path = urlsplit(args.url).path.lower()
+    if warm_url is None and path.endswith(".gz"):
+        parsed = urlsplit(args.url)
+        warm_url = f"{parsed.scheme}://{parsed.netloc}/"
+    info: dict[str, Any] = {
+        "engine": "stealth",
+        "warm_url": warm_url,
+        "profile_dir": profile_dir,
+        "headful": bool(args.headful),
+    }
+    session = StealthySession(
+        headless=not args.headful,
+        real_chrome=bool(getattr(args, "real_chrome", False)),
+        useragent=args.user_agent,
+        locale=args.locale,
+        proxy=args.proxy,
+        user_data_dir=profile_dir,
+        solve_cloudflare=True,
+        retries=1,
+    )
+    try:
+        session.start()
+        if warm_url:
+            status, final_url, body, _ = _stealth_page_fetch(
+                session, warm_url, args.timeout_ms
+            )
+            info["warm_status"] = status
+            if not 200 <= status < 400 or _is_challenge_body(body):
+                raise SitemapProbeError(
+                    "challenge_unresolved",
+                    f"warm URL returned HTTP {status} for {final_url}",
+                    status=status,
+                    final_url=final_url,
+                    title=read_title(body),
+                )
+            status, final_url, body, headers = _stealth_document_fetch(
+                session,
+                args.url,
+                args.timeout_ms,
+                is_gz=path.endswith(".gz"),
+            )
+            if _is_challenge_body(body):
+                raise SitemapProbeError(
+                    "challenge_unresolved",
+                    f"sitemap still returned a challenge for {final_url}",
+                    status=status,
+                    final_url=final_url,
+                    title=read_title(body),
+                )
+        else:
+            status, final_url, body, headers = _stealth_page_fetch(
+                session, args.url, args.timeout_ms
+            )
+            if _is_challenge_body(body):
+                raise SitemapProbeError(
+                    "challenge_unresolved",
+                    f"sitemap returned a challenge for {final_url}",
+                    status=status,
+                    final_url=final_url,
+                    title=read_title(body),
+                )
+        if not 200 <= status < 400:
+            raise SitemapProbeError(
+                "http_error",
+                f"HTTP {status} for {final_url}",
+                status=status,
+                final_url=final_url,
+            )
+        return (
+            SimpleNamespace(
+                content=body,
+                status_code=status,
+                headers=headers,
+                url=final_url,
+                encoding=None,
+            ),
+            info,
+        )
+    finally:
+        with contextlib.suppress(Exception):
+            session.close()
+
+
+def cmd_sitemap(args: argparse.Namespace) -> int:
+    engine_info: dict[str, Any] = {"engine": "static"}
+    if args.engine == "stealth":
+        try:
+            response, engine_info = _stealth_fetch_sitemap(args)
+        except SitemapProbeError as exc:
+            _print_json(
+                {
+                    "ok": False,
+                    "command": "sitemap",
+                    "url": args.url,
+                    "engine": "stealth",
+                    "reason": exc.reason,
+                    "error": redact_text(exc.error),
+                    "status": exc.status,
+                    "final_url": exc.final_url,
+                    "title": exc.title,
+                    "warm_url": args.warm_url,
+                    "profile_dir": args.profile_dir,
+                }
+            )
+            return exc.exit_code
+    else:
+        requests = _require("requests", "sitemap")
+        session = requests.Session()
+        headers = {"User-Agent": args.user_agent, **_header_pairs(args.header)}
+        proxies = {"http": args.proxy, "https": args.proxy} if args.proxy else None
+        try:
+            response = session.get(
+                args.url,
+                headers=headers,
+                proxies=proxies,
+                timeout=args.timeout,
+                allow_redirects=True,
+            )
+        except requests.RequestException as exc:
+            _print_json(
+                {
+                    "ok": False,
+                    "command": "sitemap",
+                    "url": args.url,
+                    "engine": "static",
+                    "error": redact_text(f"{type(exc).__name__}: {exc}"),
+                }
+            )
+            return 2
 
     body = response.content or b""
     status = int(getattr(response, "status_code", 0) or 0)
@@ -302,6 +526,7 @@ def cmd_sitemap(args: argparse.Namespace) -> int:
         "sha256": sha256_hex(body),
         "compressed": body[:2] == b"\x1f\x8b",
         "compression": "gzip" if body[:2] == b"\x1f\x8b" else "none",
+        **engine_info,
     }
     if len(body) > args.max_bytes:
         payload.update(
@@ -828,6 +1053,26 @@ def build_parser() -> argparse.ArgumentParser:
         "sitemap", help="inspect a sitemap XML or .xml.gz without hand-written parsing"
     )
     sitemap.add_argument("--url", required=True)
+    sitemap.add_argument(
+        "--engine",
+        choices=["static", "stealth"],
+        default="static",
+        help="static requests (default) or Scrapling stealth for challenge sites",
+    )
+    sitemap.add_argument(
+        "--warm-url",
+        default=None,
+        help="page URL opened first to pass a challenge; defaults to the origin for .gz",
+    )
+    sitemap.add_argument(
+        "--profile-dir",
+        default="stealth-profile",
+        help="persistent profile directory for --engine stealth (kept after the probe)",
+    )
+    sitemap.add_argument("--headful", action="store_true")
+    sitemap.add_argument("--real-chrome", action="store_true")
+    sitemap.add_argument("--timeout-ms", type=int, default=240000)
+    sitemap.add_argument("--locale", default=None)
     sitemap.add_argument("--out", default=None, help="optional raw response file")
     sitemap.add_argument(
         "--xml-out", default=None, help="optional decompressed XML file"

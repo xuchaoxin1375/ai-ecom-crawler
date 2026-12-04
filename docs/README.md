@@ -179,6 +179,7 @@ updated: 2026-12-04
 | 按需 | [构建工作区常用动作与时间线即时高亮](108-构建工作区常用动作与时间线即时高亮设计.md) | 构建工作区新增宿主维护的 `probe.py`，统一 `fetch`／`inspect`／`capture`；截图处理字体等待、CDP 回退、商品图和 `capture.json`；时间线在 live 状态预热 Shiki 并补 YAML 围栏回归；不安装新包、不改生产 worker；SPEC-BUILD-TOOLS 已实现待验收 |
 | 按需 | [站点地图压缩与浏览器文档读取加固](109-站点地图压缩与浏览器文档读取加固设计.md) | browser 引擎的文档 URL 走浏览器上下文 request，避免 `.xml.gz` 导航触发下载；截断／损坏 gzip 返回 `sitemap_gzip_error`，超过 50 MiB 返回 `sitemap_too_large`；不改规则 schema、API 字段和界面；SPEC-109 已实现待验收 |
 | 按需 | [构建工作区站点地图探测工具](110-构建工作区站点地图探测工具设计.md) | `probe.py sitemap` 直接读取 XML／`.xml.gz`，输出 index／urlset、loc 数、gzip、语言前缀和完整 URL 正则匹配样例；不递归子图、不抓商品页、不改运行期；SPEC-110 已实现待验收 |
+| 按需 | [构建期 stealth 站点地图探测](111-构建期stealth站点地图探测设计.md) | `probe.py sitemap --engine stealth --warm-url ... --profile-dir ...` 先过首页验证，再通过同一浏览器上下文读取 sitemap；支持 `.xml.gz`、挑战失败和 profile 复用，不保存或导入 Cookie／凭据；SPEC-111 已实现待验收 |
 | 按需 | [引擎能力卡](engine/engine-capabilities.md) | 构建 Agent 的短小能力摘要：发现来源、推进方式、获取引擎、提取／校验／输出、已知缺口和来源；宿主注入构建 `input/`；修改运行时能力时同步升版本 |
 | 按需 | [规格索引与并行边界](specs/README.md) | 当前切片的 spec、AC、任务边界、RTM 和证据索引；多 agent 开工前先读，历史验收见[交接归档](15-交接-归档.md) |
 | 按需 | [方案 manifest JSON Schema](schema/manifest.schema.json) | 规则包（`rule_*`）与方案包（`plan_*`）的机器可校验结构；跨字段约束仍由执行器校验 |

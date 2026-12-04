@@ -7,7 +7,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 from unittest.mock import patch
 
 from ecom_crawler.build_tools import (
@@ -75,6 +75,64 @@ class FakeSitemapRequests(types.SimpleNamespace):
 
     def __init__(self, response: FakeSitemapResponse) -> None:
         self.Session = lambda: FakeSitemapSession(response)
+
+
+class FakePageResponse:
+    def __init__(
+        self,
+        body: bytes,
+        *,
+        status: int = 200,
+        url: str = "https://example.test/",
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.body = body
+        self.status = status
+        self.url = url
+        self.headers = headers or {"content-type": "text/html"}
+
+
+class FakeApiResponse:
+    def __init__(
+        self,
+        body: bytes,
+        *,
+        status: int = 200,
+        url: str = "https://example.test/sitemap.xml",
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self._body = body
+        self.status = status
+        self.url = url
+        self.headers = headers or {"content-type": "application/xml"}
+
+    def body(self) -> bytes:
+        return self._body
+
+
+class FakeContextRequest:
+    def __init__(
+        self,
+        response: FakeApiResponse | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        self.response = response
+        self.error = error
+        self.calls: list[dict[str, object]] = []
+
+    def get(self, url: str, **kwargs):
+        self.calls.append({"url": url, **kwargs})
+        if self.error is not None:
+            raise self.error
+        return self.response
+
+
+def stealth_modules(session_class: type) -> dict[str, types.ModuleType]:
+    scrapling = types.ModuleType("scrapling")
+    fetchers = types.ModuleType("scrapling.fetchers")
+    fetchers.StealthySession = session_class
+    scrapling.fetchers = fetchers
+    return {"scrapling": scrapling, "scrapling.fetchers": fetchers}
 
 
 class FakeNode:
@@ -300,6 +358,200 @@ class BuildToolsTest(unittest.TestCase):
         self.assertEqual(args.command, "sitemap")
         self.assertEqual(args.patterns, ["/de/"])
         self.assertEqual(args.limit, 3)
+
+    def test_sitemap_stealth_warms_then_uses_context(self) -> None:
+        url = "https://example.test/sitemap.xml.gz"
+        xml = (
+            b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            b"<url><loc>https://example.test/de/p1</loc></url>"
+            b"</urlset>"
+        )
+        gz_body = gzip.compress(xml)
+
+        class Session:
+            def __init__(self, **kwargs: Any) -> None:
+                self.kwargs = kwargs
+                self.page_calls: list[str] = []
+                self.context = types.SimpleNamespace(
+                    request=FakeContextRequest(
+                        FakeApiResponse(
+                            gz_body,
+                            url=url,
+                            headers={"content-type": "application/gzip"},
+                        )
+                    )
+                )
+                self.closed = False
+
+            def start(self) -> None:
+                pass
+
+            def close(self) -> None:
+                self.closed = True
+
+            def fetch(self, target: str, **kwargs: Any) -> FakePageResponse:
+                self.page_calls.append(target)
+                return FakePageResponse(
+                    b"<html><title>Home</title></html>",
+                    url=target,
+                )
+
+        stdout = io.StringIO()
+        with (
+            patch.dict(sys.modules, stealth_modules(Session)),
+            contextlib.redirect_stdout(stdout),
+        ):
+            code = main(
+                [
+                    "sitemap",
+                    "--url",
+                    url,
+                    "--engine",
+                    "stealth",
+                    "--warm-url",
+                    "https://example.test/",
+                ]
+            )
+        self.assertEqual(code, 0)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(payload["engine"], "stealth")
+        self.assertEqual(payload["warm_status"], 200)
+        self.assertTrue(payload["compressed"])
+        self.assertEqual(payload["sitemap_type"], "urlset")
+        self.assertEqual(payload["locations"], 1)
+        self.assertEqual(payload["profile_dir"], "stealth-profile")
+        self.assertEqual(payload["warm_url"], "https://example.test/")
+
+    def test_sitemap_stealth_challenge_and_header_gate(self) -> None:
+        class Session:
+            def __init__(self, **kwargs: Any) -> None:
+                self.page_calls: list[str] = []
+                self.context = types.SimpleNamespace(request=FakeContextRequest())
+
+            def start(self) -> None:
+                pass
+
+            def close(self) -> None:
+                pass
+
+            def fetch(self, target: str, **kwargs: Any) -> FakePageResponse:
+                self.page_calls.append(target)
+                return FakePageResponse(
+                    b"<html><title>Just a moment...</title></html>",
+                    url=target,
+                )
+
+        stdout = io.StringIO()
+        with (
+            patch.dict(sys.modules, stealth_modules(Session)),
+            contextlib.redirect_stdout(stdout),
+        ):
+            code = main(
+                [
+                    "sitemap",
+                    "--url",
+                    "https://example.test/sitemap.xml",
+                    "--engine",
+                    "stealth",
+                    "--warm-url",
+                    "https://example.test/",
+                ]
+            )
+        self.assertEqual(code, 1)
+        payload = json.loads(stdout.getvalue())
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["reason"], "challenge_unresolved")
+        self.assertEqual(payload["engine"], "stealth")
+
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            code = main(
+                [
+                    "sitemap",
+                    "--url",
+                    "https://example.test/sitemap.xml",
+                    "--engine",
+                    "stealth",
+                    "--header",
+                    "Cookie: secret",
+                ]
+            )
+        self.assertEqual(code, 2)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(payload["reason"], "unsupported_option")
+
+        stdout = io.StringIO()
+        with (
+            patch.dict(sys.modules, {"scrapling.fetchers": None}),
+            contextlib.redirect_stdout(stdout),
+        ):
+            code = main(
+                [
+                    "sitemap",
+                    "--url",
+                    "https://example.test/sitemap.xml",
+                    "--engine",
+                    "stealth",
+                ]
+            )
+        self.assertEqual(code, 2)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(payload["reason"], "stealth_unavailable")
+
+    def test_sitemap_stealth_falls_back_to_page_for_non_gzip(self) -> None:
+        url = "https://example.test/sitemap.xml"
+        xml = (
+            b'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            b"<sitemap><loc>https://example.test/child.xml</loc></sitemap>"
+            b"</sitemapindex>"
+        )
+
+        class Session:
+            def __init__(self, **kwargs: Any) -> None:
+                self.page_calls: list[str] = []
+                self.context = types.SimpleNamespace(
+                    request=FakeContextRequest(error=RuntimeError("context failed"))
+                )
+
+            def start(self) -> None:
+                pass
+
+            def close(self) -> None:
+                pass
+
+            def fetch(self, target: str, **kwargs: Any) -> FakePageResponse:
+                self.page_calls.append(target)
+                if target == "https://example.test/":
+                    return FakePageResponse(
+                        b"<html><title>Home</title></html>",
+                        url=target,
+                    )
+                return FakePageResponse(
+                    xml,
+                    url=target,
+                    headers={"content-type": "application/xml"},
+                )
+
+        stdout = io.StringIO()
+        with (
+            patch.dict(sys.modules, stealth_modules(Session)),
+            contextlib.redirect_stdout(stdout),
+        ):
+            code = main(
+                [
+                    "sitemap",
+                    "--url",
+                    url,
+                    "--engine",
+                    "stealth",
+                    "--warm-url",
+                    "https://example.test/",
+                ]
+            )
+        self.assertEqual(code, 0)
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(payload["sitemap_type"], "index")
+        self.assertEqual(payload["children"], 1)
 
     def test_inspect_counts_matches_and_missing_selector(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -4149,6 +4149,7 @@ expand engine capabilities.
   python probe.py fetch --url <url> --out samples/<slug>.html
   python probe.py sitemap --url <sitemap-url> --limit 5
   python probe.py sitemap --url <sitemap-url> --pattern "/de/" --pattern "[?&]lang=de"
+  python probe.py sitemap --url <sitemap-url> --engine stealth --warm-url <entry-url> --profile-dir work/stealth-profile
   python probe.py inspect --html samples/<slug>.html --selector "h1.product_name"
   python probe.py capture --url <product-url> --wait-selector "h1.product_name" --image-url <image-url>
   ```
@@ -4157,6 +4158,11 @@ expand engine capabilities.
   URL language-prefix counts; `--pattern` matches the full loc URL, including
   query parameters. Use it before writing a sitemap parser or deciding
   `sitemap_patterns`／`scope` regexes.
+- For a Cloudflare-style challenge, add `--engine stealth` and pass the entry
+  page as `--warm-url`; the probe walks that page first, then reads the sitemap
+  through the same browser context. Keep `--profile-dir work/stealth-profile`
+  for reuse across probes. The profile is not a credential store; do not copy
+  cookies or credentials into the workspace.
 - `capture` writes `product-viewport.png`, the product image and
   `capture.json` under `../out/evidence/visual/`; still write `baseline.json`
   and `compare.md` from the captured values.
@@ -4477,7 +4483,9 @@ candidate; the host validates and installs it.
             "`sitemap_patterns` (for example `/sitemaps/products/`); the host "
             "handles `.xml.gz`. Use `python probe.py sitemap --url <sitemap-url>` "
             "to inspect index／urlset counts, language prefixes and full-URL "
-            "pattern matches before choosing filters. If the "
+            "pattern matches before choosing filters. For a challenge site, add "
+            "`--engine stealth --warm-url <entry-url> --profile-dir work/stealth-profile` "
+            "so the probe passes the entry page first. If the "
             "stealth sample returns the real product title and price, "
             "set `fetch.default_engine: stealth`, `fetch.timeout_ms: 240000`, "
             "`fetch.browser.challenge_wait_ms: 180000` and a stable "
