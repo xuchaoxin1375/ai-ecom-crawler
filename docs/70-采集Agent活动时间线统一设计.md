@@ -27,6 +27,8 @@ updated: 2026-12-04
 
 > 2026-12-04 更新：构建详情和任务详情的时间线新增 URL 驱动的专注模式（`focus=1`），把时间线面板扩展到视口高度，保留全局页眉、侧栏、时间线头部和输入框；页面级构建页头不删除，专注时滚到其下方。实现见[99](99-Agent时间线专注模式设计.md)。
 
+> 2026-12-04 更新：输入指令卡改为默认收起，点击卡片或“展开全部活动”展开；构建 Agent 的可见活动和总结使用中文，代码、路径、YAML 键和选择器保持原样。实现见[100](100-Agent时间线输入指令折叠与中文回复设计.md)。
+
 ## 结论
 
 **推荐采用 shadcn/ui 新版 AI Elements 的 `Trace` 作为行原语（copy-in），配合现有 React/Tailwind/Radix 组件，做一层领域适配。** 不引入 assistant-ui 运行时、Ant Design X、CopilotKit 或 OpenCode session-ui。

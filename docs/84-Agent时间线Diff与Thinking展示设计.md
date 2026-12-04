@@ -2,10 +2,12 @@
 title: Agent 时间线 Diff 与 Thinking 展示设计
 document_type: design
 status: verified
-updated: 2026-12-02
+updated: 2026-12-04
 ---
 
 # Agent 时间线 Diff 与 Thinking 展示设计
+
+> 2026-12-04 更新：输入指令卡改为默认收起，点击卡片或“展开全部活动”展开；见[100](100-Agent时间线输入指令折叠与中文回复设计.md)。
 
 ## 用途与边界
 
@@ -294,7 +296,7 @@ def summarize_tool_change(
 
 ### 智能展开
 
-新版时间线（`AgentConversationNext`）使用智能展开；经典版（`AgentActivityTimeline`）保持现有全部展开。
+新版时间线（`AgentConversationNext`）使用智能展开；经典版（`AgentActivityTimeline`）其他行保持现有全部展开。2026-12-04 起，两个版本的输入指令卡都默认收起。
 
 | 内容 | 默认 |
 | --- | --- |
@@ -305,7 +307,7 @@ def summarize_tool_change(
 | 失败工具 | 展开 |
 | 运行中工具组 | 展开 |
 | 低信号工具组 | 收起 |
-| 用户／修复指令 | 展开 |
+| 用户／修复／重写／补充指令 | 收起，点击卡片展开；全局展开可打开 |
 | 构建简报 | 收起，保留标题和字数 |
 
 `expandAll` 按钮仍可覆盖默认值；用户手动展开后不因新事件自动收起。切换经典版/新版不丢失构建数据。

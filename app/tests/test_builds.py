@@ -1395,6 +1395,22 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertNotIn("If it disallows", brief)
         manager.shutdown()
 
+    def test_build_prompt_and_agent_rules_use_chinese(self) -> None:
+        adapter = FakeBuildAdapter(self.root)
+        manager = self._manager(adapter)
+        record = manager.start(self.target)
+        workspace = Path(adapter.sessions[record.build_id].workspace.root)
+
+        prompt = adapter.prompts[-1][1]
+        self.assertIn("构建规则包", prompt)
+        self.assertIn("build-brief.md", prompt)
+
+        agents = (workspace / "work" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("## 语言", agents)
+        self.assertIn("简体中文", agents)
+        self.assertIn("build-notes.md", agents)
+        manager.shutdown()
+
     def test_build_injects_engine_capabilities(self) -> None:
         adapter = FakeBuildAdapter(self.root)
         manager = self._manager(adapter)

@@ -1,7 +1,16 @@
-import { createContext, Fragment, useContext, useState } from "react";
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import {
   Brain,
   Check,
+  ChevronDown,
   CircleAlert,
   CircleSlash,
   Code2,
@@ -47,6 +56,7 @@ import {
 } from "../sites/buildTimelineModel";
 import { formatTimelineValue, timelineTime } from "../sites/build";
 import { stripAnsi } from "../../lib/format";
+import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
 import { AgentMarkdown } from "./AgentMarkdown";
 import { AgentImageRow } from "./AgentImageRow";
@@ -628,17 +638,66 @@ export function AgentPromptRow({
   compact?: boolean;
 }) {
   const item = entry.item;
-  const [open, setOpen] = useState(defaultOpen);
+  const contentId = useId();
+  const [open, setOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const previousDefaultOpen = useRef(defaultOpen);
   const label = item.label || PROMPT_KIND_LABEL[item.prompt_kind ?? ""] || "指令";
   const detail = stripAnsi(item.detail ?? "");
   const text = stripAnsi(item.text ?? "");
+
+  useEffect(() => {
+    if (previousDefaultOpen.current === defaultOpen) return;
+    previousDefaultOpen.current = defaultOpen;
+    setOpen(defaultOpen);
+    setDetailOpen(defaultOpen);
+  }, [defaultOpen]);
+
+  if (compact) {
+    return (
+      <article
+        aria-label={`${label}${timelineTime(item) ? ` · ${timelineTime(item)}` : ""}`}
+        className="my-2 min-w-0 overflow-hidden rounded-panel border border-accent/25 bg-accent-soft/35"
+      >
+        <header className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-accent/15 px-3 py-2">
+          <span className="rounded bg-accent/10 px-1.5 py-0.5 text-[11px] font-semibold text-accent">
+            {label}
+          </span>
+          {timelineTime(item) ? (
+            <span className="text-[11px] text-ink-3">{timelineTime(item)}</span>
+          ) : null}
+          <span className="ml-auto text-[11px] text-ink-3">{text.length} 字</span>
+        </header>
+        <div className="px-3 py-2">
+          {item.unavailable ? (
+            <p className="text-[12px] leading-5 text-ink-3">
+              历史补充指令的正文未保留；当时只记录了长度和哈希。
+            </p>
+          ) : text ? (
+            <div className="text-[13px] leading-6 text-ink">
+              <AgentMarkdown text={text} compact />
+            </div>
+          ) : null}
+        </div>
+      </article>
+    );
+  }
 
   return (
     <article
       aria-label={`${label}${timelineTime(item) ? ` · ${timelineTime(item)}` : ""}`}
       className="my-2 min-w-0 overflow-hidden rounded-panel border border-accent/25 bg-accent-soft/35"
     >
-      <header className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-accent/15 px-3 py-2">
+      <button
+        type="button"
+        className={cn(
+          "flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-left transition-colors hover:bg-accent/5 focus-visible:ring-2 focus-visible:ring-focus/40 focus-visible:outline-none",
+          open && "border-b border-accent/15",
+        )}
+        aria-expanded={open}
+        aria-controls={contentId}
+        onClick={() => setOpen((value) => !value)}
+      >
         <span className="rounded bg-accent/10 px-1.5 py-0.5 text-[11px] font-semibold text-accent">
           {label}
         </span>
@@ -646,38 +705,50 @@ export function AgentPromptRow({
           <span className="text-[11px] text-ink-3">{timelineTime(item)}</span>
         ) : null}
         <span className="ml-auto text-[11px] text-ink-3">{text.length} 字</span>
-      </header>
-      <div className="px-3 py-2">
-        {item.unavailable ? (
-          <p className="text-[12px] leading-5 text-ink-3">
-            历史补充指令的正文未保留；当时只记录了长度和哈希。
-          </p>
-        ) : text ? (
-          <div className="text-[13px] leading-6 text-ink">
-            <AgentMarkdown text={text} compact={compact} />
-          </div>
-        ) : null}
-        {!compact && detail ? (
-          <TraceCollapsible open={open} onOpenChange={setOpen}>
-            <TraceCollapsibleTrigger>
-              <TraceLine>
-                <TraceIcon>
-                  <FileText size={15} aria-hidden="true" />
-                </TraceIcon>
-                <TraceTitle>{item.detail_label || "构建简报"}</TraceTitle>
-                <TraceDescription>
-                  {detail.length} 字{item.detail_truncated ? " · 已截断" : ""}
-                </TraceDescription>
-              </TraceLine>
-            </TraceCollapsibleTrigger>
-            <TraceCollapsibleContent>
-              <div className="agent-markdown text-[13px] leading-6 text-ink-2">
-                <AgentMarkdown text={detail} />
-              </div>
-            </TraceCollapsibleContent>
-          </TraceCollapsible>
-        ) : null}
-      </div>
+        <ChevronDown
+          className={cn(
+            "shrink-0 text-ink-3 transition-transform",
+            open && "rotate-180",
+          )}
+          size={14}
+          aria-hidden="true"
+        />
+      </button>
+      {open ? (
+        <div id={contentId} className="px-3 py-2">
+          {item.unavailable ? (
+            <p className="text-[12px] leading-5 text-ink-3">
+              历史补充指令的正文未保留；当时只记录了长度和哈希。
+            </p>
+          ) : text ? (
+            <div className="text-[13px] leading-6 text-ink">
+              <AgentMarkdown text={text} />
+            </div>
+          ) : null}
+          {detail ? (
+            <TraceCollapsible open={detailOpen} onOpenChange={setDetailOpen}>
+              <TraceCollapsibleTrigger>
+                <TraceLine>
+                  <TraceIcon>
+                    <FileText size={15} aria-hidden="true" />
+                  </TraceIcon>
+                  <TraceTitle>{item.detail_label || "构建简报"}</TraceTitle>
+                  <TraceDescription>
+                    {detail.length} 字{item.detail_truncated ? " · 已截断" : ""}
+                  </TraceDescription>
+                </TraceLine>
+              </TraceCollapsibleTrigger>
+              <TraceCollapsibleContent>
+                <div className="agent-markdown text-[13px] leading-6 text-ink-2">
+                  <AgentMarkdown text={detail} />
+                </div>
+              </TraceCollapsibleContent>
+            </TraceCollapsible>
+          ) : null}
+        </div>
+      ) : (
+        <div id={contentId} hidden />
+      )}
     </article>
   );
 }
@@ -821,7 +892,7 @@ export function AgentActivityRows({
     if (entry.kind === "reasoning") return index === lastReasoningIndex;
     if (entry.kind === "text") {
       if (entry.item.role !== "user") return true;
-      return entry.item.prompt_kind !== "build";
+      return false;
     }
     const running = entry.items.some((item) => statusKind(item.status) === "running");
     const failed = entry.items.some((item) => statusKind(item.status) === "error");
@@ -870,7 +941,7 @@ export function AgentActivityRows({
           if (!entry.item.text?.trim() && !entry.item.detail) return null;
           return (
             <AgentTextRow
-              key={`${entry.id}:${mode}`}
+              key={entry.item.role === "user" ? entry.id : `${entry.id}:${mode}`}
               entry={entry}
               live={live && !compact}
               defaultOpen={defaultOpenFor(entry, index)}

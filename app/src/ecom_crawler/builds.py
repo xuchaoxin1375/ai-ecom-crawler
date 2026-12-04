@@ -2980,9 +2980,9 @@ class BuildManager:
                 and str(request.get("context_mode") or "") == "replay"
             ):
                 prompt += (
-                    " Also read ../input/previous-build/summary.md and the files "
-                    "listed there as prior-build reference. They are a host-generated "
-                    "replay, not the original conversation; verify before relying on them."
+                    " 另外阅读 ../input/previous-build/summary.md 及其列出的文件，"
+                    "作为上次构建的参考。它们是主机生成的回放，不是原始会话；"
+                    "依赖前先核实。"
                 )
             with self._install_lock:
                 current = self.store.get_build(build_id)
@@ -3210,6 +3210,48 @@ class BuildManager:
             return "input/rebuild-brief.md"
         return "input/build-brief.md"
 
+    @staticmethod
+    def _prompt_text(mode: str, site_key: str) -> str:
+        if mode == "repair":
+            return (
+                "阅读 AGENTS.md、../input/repair-brief.md 和 "
+                "../input/existing-rule.yaml，然后修复 "
+                f"{site_key} 的现有规则。按修复简报的范围执行，"
+                "并写出简报指定的产物。"
+            )
+        if mode == "rebuild":
+            return (
+                "阅读 AGENTS.md、../input/rebuild-brief.md 和 "
+                "../input/existing-rule.yaml，为 "
+                f"{site_key} 从头重写规则。按重写简报的范围执行，"
+                "并写出简报指定的产物；候选激活前旧规则继续生效。"
+            )
+        return (
+            "阅读 AGENTS.md 和 ../input/build-brief.md，"
+            f"按简报中的范围、参考规则和输出路径为 {site_key} 构建规则包。"
+        )
+
+    @staticmethod
+    def _legacy_prompt_text(mode: str, site_key: str) -> str:
+        """Keep the old English approximation for builds without prompt history."""
+        if mode == "repair":
+            return (
+                "Read AGENTS.md, ../input/repair-brief.md and "
+                "../out/plan/rule.yaml, then repair the rule package for "
+                f"{site_key}."
+            )
+        if mode == "rebuild":
+            return (
+                "Read AGENTS.md, ../input/rebuild-brief.md and "
+                "../out/plan/rule.yaml, then rewrite the rule package for "
+                f"{site_key}."
+            )
+        return (
+            "Read AGENTS.md and ../input/build-brief.md, then build "
+            f"the rule package for {site_key} using the brief's "
+            "scope, reference rule and output paths."
+        )
+
     def _read_prompt_history(self, record: BuildRecord) -> list[dict[str, Any]]:
         """Read persisted prompts and backfill the initial prompt for old builds."""
         rows: list[dict[str, Any]] = []
@@ -3238,21 +3280,7 @@ class BuildManager:
         if not any(str(item.get("id") or "") == "prompt-initial" for item in rows):
             mode = str(record.mode or "build")
             started = record.started_at or record.created_at
-            text = (
-                f"Read AGENTS.md, ../input/repair-brief.md and "
-                f"../out/plan/rule.yaml, then repair the rule package for "
-                f"{record.site_key}."
-                if mode == "repair"
-                else (
-                    f"Read AGENTS.md, ../input/rebuild-brief.md and "
-                    f"../out/plan/rule.yaml, then rewrite the rule package for "
-                    f"{record.site_key}."
-                    if mode == "rebuild"
-                    else f"Read AGENTS.md and ../input/build-brief.md, then build "
-                    f"the rule package for {record.site_key} using the brief's "
-                    "scope, reference rule and output paths."
-                )
-            )
+            text = self._legacy_prompt_text(mode, record.site_key)
             rows.append(
                 {
                     "id": "prompt-initial",
@@ -3850,12 +3878,7 @@ Use these URLs only if relevant to the repair.
 """
 
     def _repair_run_prompt(self, site: BuildTarget) -> str:
-        return (
-            "Read AGENTS.md, ../input/repair-brief.md and "
-            "../input/existing-rule.yaml, then "
-            f"repair the existing rule for {site.site_key}. "
-            "Follow the repair scope and write the outputs specified in the brief."
-        )
+        return self._prompt_text("repair", site.site_key)
 
     def _rebuild_brief(
         self,
@@ -3990,13 +4013,7 @@ Use these URLs only if relevant to the rebuild.
 """
 
     def _rebuild_run_prompt(self, site: BuildTarget) -> str:
-        return (
-            "Read AGENTS.md, ../input/rebuild-brief.md and "
-            "../input/existing-rule.yaml, then rewrite the rule for "
-            f"{site.site_key} from scratch. Follow the rebuild scope and write "
-            "the outputs specified in the brief. The old rule stays active "
-            "until the candidate is activated."
-        )
+        return self._prompt_text("rebuild", site.site_key)
 
     def _agent_rules(self) -> str:
         rules = """# Build agent operating rules
@@ -4010,6 +4027,15 @@ Read first, in this order:
 4. `../input/engine-capabilities.md` when present. Record its `version` in
    `../out/evidence/build-notes.md` before planning discovery. It is a summary,
    not a substitute for the brief or the rule contract.
+
+## 语言
+
+- 所有给操作员看的自然语言内容使用简体中文：思考摘要、工具之间的进度说明、
+  最终回复、`build-notes.md`、`compare.md`，以及 `change-summary` 中供人阅读的说明。
+- 代码、路径、命令、YAML 键、选择器、URL、商品名和站点原文保持原样；
+  不要翻译规则键、字段名或证据值。需要引用原文时，保留原文并用中文解释。
+- 即使输入指令、简报或工具输出是英文，也用中文回复；不要因为工具输出是英文
+  就切回英文。
 
 ## Source of truth and precedence
 
@@ -4697,11 +4723,7 @@ correct the rule; a currency or market mismatch fails host validation.
 """
 
     def _prompt(self, site: BuildTarget) -> str:
-        return (
-            "Read AGENTS.md and ../input/build-brief.md, "
-            f"then build the rule package for {site.site_key} using the brief's "
-            "scope, reference rule and output paths."
-        )
+        return self._prompt_text("build", site.site_key)
 
     # ------------------------------------------------------------------ watch
     def _start_watcher(self, build_id: str) -> None:

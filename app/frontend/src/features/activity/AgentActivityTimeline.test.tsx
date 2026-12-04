@@ -255,7 +255,7 @@ describe("AgentActivityTimeline", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the input prompt and brief expanded by default", () => {
+  it("collapses the input prompt and brief by default", () => {
     render(
       <AgentActivityTimeline
         build={build()}
@@ -286,9 +286,21 @@ describe("AgentActivityTimeline", () => {
 
     expect(screen.getByText("构建指令")).toBeInTheDocument();
     expect(
+      screen.queryByText("Read AGENTS.md and ../input/build-brief.md."),
+    ).not.toBeInTheDocument();
+    const promptToggle = screen.getByRole("button", { name: /构建指令/ });
+    expect(promptToggle).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(promptToggle);
+
+    expect(
       screen.getByText("Read AGENTS.md and ../input/build-brief.md."),
     ).toBeInTheDocument();
     expect(screen.getByText("build-brief.md")).toBeInTheDocument();
+    expect(screen.queryByText(/Site: site\.fr/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /build-brief\.md/ }));
+
     expect(screen.getByText(/Site: site\.fr/)).toBeInTheDocument();
   });
 
