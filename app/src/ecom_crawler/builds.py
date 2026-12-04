@@ -5281,7 +5281,7 @@ correct the rule; a currency or market mismatch fails host validation.
                 catalog = self._catalog_configs.get(build_id, {})
                 catalog_scope = str(catalog.get("catalog_scope"))
                 if catalog_scope in {"full", "target"}:
-                    target = int(
+                    catalog_target = int(
                         catalog.get("catalog_products")
                         or (2000 if catalog_scope == "full" else 1)
                     )
@@ -5289,8 +5289,8 @@ correct the rule; a currency or market mismatch fails host validation.
                     scope = payload.setdefault("scope", {}) if isinstance(payload, dict) else {}
                     if isinstance(scope, dict):
                         changed = False
-                        if int(scope.get("max_products") or 0) < target:
-                            scope["max_products"] = target
+                        if int(scope.get("max_products") or 0) < catalog_target:
+                            scope["max_products"] = catalog_target
                             changed = True
                         if (
                             catalog_scope == "full"

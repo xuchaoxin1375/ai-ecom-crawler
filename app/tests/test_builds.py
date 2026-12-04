@@ -2495,11 +2495,19 @@ class BuildWorkflowTests(unittest.TestCase):
             self._wait_ready(client, rebuilt_id)
 
     def test_rewrite_can_request_full_catalog_scope(self) -> None:
+        full_rule = rule_payload(version="2026.11.23-2")
+        full_rule["discovery"]["sources"] = [
+            {
+                "type": "listing",
+                "url": "https://example.fr/products",
+                "product_link_selector": "a.product",
+            }
+        ]
         adapter = FakeBuildAdapter(
             self.root,
             rule_payloads=[
                 rule_payload(version="2026.11.23-1"),
-                rule_payload(version="2026.11.23-2"),
+                full_rule,
             ],
         )
         manager = self._manager(adapter)
@@ -2526,7 +2534,8 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertEqual(
                 rewritten_record.request["catalog"]["catalog_products"], 6596
             )
-            self._wait_ready(client, rewrite_id)
+            result = self._wait_ready(client, rewrite_id)
+            self.assertEqual(result["outcome"], "succeeded", result.get("error"))
 
     def test_rewrite_creates_candidate_without_changing_active_rule(self) -> None:
         adapter = FakeBuildAdapter(
