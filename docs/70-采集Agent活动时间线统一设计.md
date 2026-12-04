@@ -350,7 +350,8 @@ export function AgentActivityTimeline(props: AgentActivityTimelineProps) {
 - `prefers-reduced-motion: reduce` 时，`Trace` 的 shimmer 已停止；自动跟随用即时滚动。
 - 390/320：工具元数据换行，长 URL/命令在自身容器内滚动，不产生页面级横向溢出；compact 的思考预览最多 3 行。
 - 性能：full 最多 200 条，行/组 `memo`；compact 最多 3 段思考 + 8 次工具；大输出只在 full 展开时渲染。首期不引入虚拟列表；超过 500 行再评估已有 `@tanstack/react-virtual`。
-- 2026-12-02 修订：Markdown 改用 Streamdown 2.x + `@streamdown/cjk`，不再维护 `react-markdown` 自定义映射；不启用 Shiki 代码高亮分块，也不引入 `ai`/`@ai-sdk/react`。人工补充指令、全部展开和会话输入框见 [83](83-Agent对话时间线与输入提示词设计.md)。
+- 2026-12-02 修订：Markdown 改用 Streamdown 2.x + `@streamdown/cjk`，不再维护 `react-markdown` 自定义映射；当时不启用 Shiki 代码高亮分块，也不引入 `ai`/`@ai-sdk/react`。人工补充指令、全部展开和会话输入框见 [83](83-Agent对话时间线与输入提示词设计.md)。
+- 2026-12-04 修订：代码块改为 L0／L1／L2／L3 + D 分级；围栏、`write` 和 `edit`／`patch` 使用精细 Shiki 分包补上行号和高亮；完整源码仍用 CodeViewer。见 [101](101-Agent时间线代码块分级与语法高亮设计.md)。
 
 ## 实施切片
 

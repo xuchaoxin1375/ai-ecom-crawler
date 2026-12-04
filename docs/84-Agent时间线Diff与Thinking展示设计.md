@@ -7,7 +7,7 @@ updated: 2026-12-04
 
 # Agent 时间线 Diff 与 Thinking 展示设计
 
-> 2026-12-04 更新：输入指令卡改为默认收起，点击卡片或“展开全部活动”展开；见[100](100-Agent时间线输入指令折叠与中文回复设计.md)。
+> 2026-12-04 更新：输入指令卡改为默认收起，点击卡片或“展开全部活动”展开；见[100](100-Agent时间线输入指令折叠与中文回复设计.md)。`write` 改为独立文件卡并显示行号／语法高亮；`edit`／`patch` 在保留增删语义的前提下叠加精细 Shiki 高亮，见[101](101-Agent时间线代码块分级与语法高亮设计.md)。
 
 ## 用途与边界
 
@@ -83,11 +83,11 @@ result[f"{key}_chars"] = len(str(input_value[key] or ""))
 | Diff 传输 | 内嵌在 `/api/builds/{id}/messages` 的 `timeline[].change`，不新增 sidecar API |
 | Diff 脱敏 | 本切片不新增脱敏；只做 ANSI 清理、行长和总量截断；后续可复用现有 `_redact` |
 | 旧构建 | 没有 `change` 时显示“历史构建未记录编辑内容”，不伪造 diff |
-| Edit 行 | `edit`／`patch` 独立成行；`write` 先保留摘要，不做正文 diff |
+| Edit 行 | `edit`／`patch` 独立成行；`write` 使用独立文件卡，不做正文 diff |
 | 工具分组 | `read`／`grep`／`glob`／`shell`／`webfetch` 继续分组；文件编辑拆出 |
 | Thinking | 使用 `AgentMarkdown`（Streamdown）渲染，正文限高滚动 |
 | 默认展开 | 新版智能展开；经典版保持全部展开 |
-| 前端依赖 | 不新增 diff 库；新增自有 `AgentDiff` 渲染组件 |
+| 前端依赖 | 不新增 diff 库；保留自有 `AgentDiff`，L2 高亮使用精细 Shiki 分包 |
 
 ## 数据契约
 

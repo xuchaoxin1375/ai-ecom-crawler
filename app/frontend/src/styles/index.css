@@ -429,6 +429,25 @@
   margin: 0.55em 0;
 }
 
+.agent-markdown [data-streamdown="code-block-body"] {
+  font-size: 11px;
+  line-height: 1.25rem;
+}
+
+.agent-markdown [data-streamdown="code-block-body"] pre,
+.agent-markdown [data-streamdown="code-block-body"] code {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.agent-markdown [data-streamdown="code-block-body"] code > span::before {
+  font-size: 10px;
+}
+
+.agent-markdown [data-streamdown="code-block-header"] {
+  font-size: 10px;
+}
+
 .agent-markdown img {
   max-width: 100%;
   height: auto;

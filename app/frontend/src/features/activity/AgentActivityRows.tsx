@@ -1,12 +1,4 @@
-import {
-  createContext,
-  Fragment,
-  useContext,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import {
   Brain,
   Check,
@@ -59,8 +51,15 @@ import { stripAnsi } from "../../lib/format";
 import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
 import { AgentMarkdown } from "./AgentMarkdown";
+import { AgentCodeBlock } from "./AgentCodeBlock";
 import { AgentImageRow } from "./AgentImageRow";
 import { BuildVisualEvidence } from "./BuildVisualEvidence";
+import {
+  CodeTokens,
+  languageFromPath,
+  useHighlightedCode,
+  type CodeHighlight,
+} from "./agentCode";
 
 export interface AgentSourceRequest {
   title: string;
@@ -229,8 +228,91 @@ function ToolDetail({ item }: { item: BuildTimelineItem }) {
   );
 }
 
+function diffLineTokens(
+  hunk: ToolChange["hunks"][number],
+  oldHighlight: CodeHighlight | null,
+  newHighlight: CodeHighlight | null,
+) {
+  let oldIndex = 0;
+  let newIndex = 0;
+  return hunk.lines.map((line) => {
+    const tokens =
+      line.type === "remove"
+        ? oldHighlight?.tokens[oldIndex]
+        : newHighlight?.tokens[newIndex];
+    if (line.type !== "add") oldIndex += 1;
+    if (line.type !== "remove") newIndex += 1;
+    return tokens;
+  });
+}
+
+function AgentDiffHunk({
+  hunk,
+  language,
+}: {
+  hunk: ToolChange["hunks"][number];
+  language: string | null;
+}) {
+  const oldLines = hunk.lines.filter((line) => line.type !== "add");
+  const newLines = hunk.lines.filter((line) => line.type !== "remove");
+  const oldHighlight = useHighlightedCode(
+    language ? oldLines.map((line) => line.text).join("\n") : "",
+    language,
+  );
+  const newHighlight = useHighlightedCode(
+    language ? newLines.map((line) => line.text).join("\n") : "",
+    language,
+  );
+  const lineTokens = diffLineTokens(hunk, oldHighlight, newHighlight);
+
+  return (
+    <div className="min-w-max">
+      <div className="border-b border-line bg-surface px-2 py-0.5 text-[10px] text-ink-3">
+        {hunk.header}
+      </div>
+      {hunk.lines.map((line, lineIndex) => {
+        const prefix = line.type === "add" ? "+" : line.type === "remove" ? "−" : " ";
+        const tone =
+          line.type === "add"
+            ? "bg-success-soft/70"
+            : line.type === "remove"
+              ? "bg-danger-soft/70"
+              : "";
+        const tokens = lineTokens[lineIndex];
+        return (
+          <div
+            key={`${line.old_line}:${line.new_line}:${lineIndex}`}
+            className={`grid grid-cols-[minmax(1.5rem,max-content)_1.25rem_auto] items-start ${tone}`}
+          >
+            <span
+              aria-hidden="true"
+              className="select-none pl-1 pr-1 text-right text-[10px] text-ink-3/70"
+            >
+              {line.type === "remove" ? line.old_line : line.new_line}
+            </span>
+            <span aria-hidden="true" className="select-none text-center text-ink-3">
+              {prefix}
+            </span>
+            <span className="whitespace-pre pr-2">
+              <span className="sr-only">
+                {line.type === "add"
+                  ? "新增行："
+                  : line.type === "remove"
+                    ? "删除行："
+                    : "上下文："}
+              </span>
+              <CodeTokens tokens={tokens} fallback={line.text} />
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function AgentDiff({ change }: { change: ToolChange }) {
   const name = fileName(change.path);
+  const language = languageFromPath(change.path);
 
   return (
     <div
@@ -245,65 +327,33 @@ export function AgentDiff({ change }: { change: ToolChange }) {
         >
           {change.path}
         </span>
-        <Button
-          size="sm"
-          variant="ghost"
-          className="h-6 shrink-0 px-1.5 text-[10px] text-accent max-sm:h-10"
-          aria-label={`复制 ${name} 的完整路径`}
-          onClick={() => void navigator.clipboard.writeText(change.path)}
-        >
-          <Copy size={12} aria-hidden="true" />
-          复制路径
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          {language ? (
+            <span className="rounded bg-surface px-1.5 py-0.5 text-[9px] uppercase tracking-wide text-ink-3">
+              {language}
+            </span>
+          ) : null}
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-6 shrink-0 px-1.5 text-[10px] text-accent max-sm:h-10"
+            aria-label={`复制 ${name} 的完整路径`}
+            onClick={() => void navigator.clipboard.writeText(change.path)}
+          >
+            <Copy size={12} aria-hidden="true" />
+            复制路径
+          </Button>
+        </div>
       </div>
 
       <div className="max-h-80 overflow-auto font-mono text-[11px] leading-5">
         {change.hunks.length ? (
           change.hunks.map((hunk, hunkIndex) => (
-            <div key={`${hunk.header}:${hunkIndex}`} className="min-w-max">
-              <div className="border-b border-line bg-surface px-2 py-0.5 text-[10px] text-ink-3">
-                {hunk.header}
-              </div>
-              {hunk.lines.map((line, lineIndex) => {
-                const prefix =
-                  line.type === "add" ? "+" : line.type === "remove" ? "−" : " ";
-                const tone =
-                  line.type === "add"
-                    ? "bg-success-soft/70"
-                    : line.type === "remove"
-                      ? "bg-danger-soft/70"
-                      : "";
-                return (
-                  <div
-                    key={`${line.old_line}:${line.new_line}:${lineIndex}`}
-                    className={`grid grid-cols-[3rem_1.25rem_auto] items-start ${tone}`}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="select-none border-r border-line/70 pr-1 text-right text-[10px] text-ink-3/70"
-                    >
-                      {line.type === "remove" ? line.old_line : line.new_line}
-                    </span>
-                    <span
-                      aria-hidden="true"
-                      className="select-none text-center text-ink-3"
-                    >
-                      {prefix}
-                    </span>
-                    <span className="whitespace-pre pr-2">
-                      <span className="sr-only">
-                        {line.type === "add"
-                          ? "新增行："
-                          : line.type === "remove"
-                            ? "删除行："
-                            : "上下文："}
-                      </span>
-                      {line.text || " "}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
+            <AgentDiffHunk
+              key={`${hunk.header}:${hunkIndex}`}
+              hunk={hunk}
+              language={language}
+            />
           ))
         ) : (
           <p className="px-2 py-2 text-[12px] text-ink-3">
@@ -380,36 +430,17 @@ export function AgentChangeRow({
 }
 
 export function AgentWriteView({ write }: { write: ToolWrite }) {
-  const lines = write.content ? write.content.split("\n") : [""];
   return (
-    <div className="overflow-hidden rounded-md border border-line bg-surface-muted">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-3 py-1.5">
-        <span className="text-[11px] font-medium text-ink-2">代码</span>
-        <span className="text-[10px] text-ink-3">
-          {write.line_count} 行{write.truncated ? "（已截断）" : ""}
-        </span>
-      </div>
-      <div className="max-h-[360px] overflow-auto">
-        <div className="grid min-w-max grid-cols-[3rem_1fr] font-mono text-[11px] leading-5">
-          {lines.map((line, index) => (
-            <Fragment key={`${index}:${line}`}>
-              <span
-                aria-hidden="true"
-                className="select-none border-r border-line/70 bg-surface px-1 text-right text-[10px] text-ink-3/70"
-              >
-                {index + 1}
-              </span>
-              <span className="whitespace-pre px-2 text-ink-2">{line || " "}</span>
-            </Fragment>
-          ))}
-        </div>
-      </div>
-      {write.truncated ? (
-        <p className="border-t border-line px-3 py-1 text-[10px] text-ink-3">
-          代码预览已截断；完整内容未写入时间线。
-        </p>
-      ) : null}
-    </div>
+    <AgentCodeBlock
+      code={write.content}
+      language={languageFromPath(write.path)}
+      fileName={write.path}
+      lineCount={write.line_count}
+      additions={write.line_count}
+      deletions={0}
+      truncated={write.truncated}
+      ariaLabel={`${fileName(write.path)} 写入代码，共 ${write.line_count} 行`}
+    />
   );
 }
 

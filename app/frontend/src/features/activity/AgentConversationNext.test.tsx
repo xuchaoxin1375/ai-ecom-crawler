@@ -249,7 +249,7 @@ describe("AgentConversationNext smart expansion", () => {
     );
 
     expect(screen.getByText("写入")).toBeInTheDocument();
-    expect(screen.getByText("fetch.py")).toBeInTheDocument();
+    expect(screen.getAllByText("fetch.py").length).toBeGreaterThan(0);
     expect(screen.getAllByText("2 行").length).toBeGreaterThan(0);
     expect(screen.getByText("import requests")).toBeInTheDocument();
     expect(screen.getByText("print('ok')")).toBeInTheDocument();
