@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { BuildMessages, BuildStatus, ToolChange } from "../../lib/api";
 import { AgentConversationNext } from "./AgentConversationNext";
@@ -68,7 +68,7 @@ function change(
   };
 }
 
-function messages(): BuildMessages {
+function messages(overrides: Partial<BuildMessages> = {}): BuildMessages {
   return {
     build_id: "build-1",
     state: "FINISHED",
@@ -133,6 +133,7 @@ function messages(): BuildMessages {
     ],
     timeline_truncated: false,
     truncated: false,
+    ...overrides,
   };
 }
 
@@ -152,7 +153,7 @@ describe("AgentConversationNext smart expansion", () => {
     renderNext();
 
     expect(screen.getByText("最新思考正文")).toBeInTheDocument();
-    expect(screen.queryByText("旧思考正文")).not.toBeInTheDocument();
+    expect(screen.getByText("旧思考正文").closest(".agent-markdown")).toBeNull();
     expect(screen.getByText(/small added/)).toBeInTheDocument();
     expect(screen.queryByText(/large added/)).not.toBeInTheDocument();
     expect(screen.queryByText("Read the build brief.")).not.toBeInTheDocument();
@@ -160,12 +161,335 @@ describe("AgentConversationNext smart expansion", () => {
     expect(screen.getByText("累计 1 分 0 秒")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "跳到时间线底部" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "展开全部活动" }));
+    fireEvent.click(screen.getByRole("button", { name: "详细" }));
 
-    expect(screen.getByText("旧思考正文")).toBeInTheDocument();
+    expect(screen.getByText("旧思考正文").closest(".agent-markdown")).not.toBeNull();
     expect(screen.getByText(/large added/)).toBeInTheDocument();
     expect(screen.getByText("Read the build brief.")).toBeInTheDocument();
     expect(screen.getByText("brief body")).toBeInTheDocument();
+  });
+
+  it("switches between compact, standard and detailed timeline levels", async () => {
+    render(
+      <AgentConversationNext
+        build={build()}
+        messages={messages({
+          timeline: [
+            {
+              kind: "tool",
+              created_at: "2026-12-02T10:00:00Z",
+              name: "read",
+              status: "completed",
+              input: { path: "work/AGENTS.md" },
+              output: "AGENTS",
+              duration_ms: 12,
+            },
+            {
+              kind: "tool",
+              created_at: "2026-12-02T10:00:01Z",
+              name: "shell",
+              status: "completed",
+              input: { command: "python check_rule.py" },
+              output: "ok",
+              duration_ms: 80,
+            },
+          ],
+        })}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "标准" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByText("工具活动")).toBeInTheDocument();
+    expect(screen.getByText("运行 1 · 读取 1")).toBeInTheDocument();
+    expect(screen.queryByText("读取")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "精简" }));
+    expect(screen.getByText("工具活动")).toBeInTheDocument();
+    const compactGroup = screen.getByRole("button", { name: /工具活动/ });
+    expect(compactGroup).toBeInTheDocument();
+    expect(screen.queryByText("读取")).not.toBeInTheDocument();
+    const compactRoot = compactGroup.closest('[data-slot="trace-collapsible"]');
+    fireEvent.mouseEnter(compactRoot as HTMLElement);
+    await waitFor(() => expect(screen.getByText("读取")).toBeInTheDocument());
+    fireEvent.mouseLeave(compactRoot as HTMLElement);
+    expect(screen.queryByText("读取")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "详细" }));
+    expect(screen.getByRole("button", { name: "详细" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByText("读取")).toBeInTheDocument();
+    expect(screen.getByText("运行")).toBeInTheDocument();
+    expect(screen.getByText("AGENTS")).toBeInTheDocument();
+    expect(screen.getByText("ok")).toBeInTheDocument();
+  });
+
+  it("labels skill loads and shortens shell commands", () => {
+    render(
+      <AgentConversationNext
+        build={build()}
+        messages={messages({
+          timeline: [
+            {
+              kind: "tool",
+              created_at: "2026-12-02T10:00:00Z",
+              name: "skill",
+              status: "completed",
+              input: { id: "product-crawl-workflow" },
+              duration_ms: 2,
+            },
+            {
+              kind: "text",
+              created_at: "2026-12-02T10:00:01Z",
+              role: "assistant",
+              text: "继续。",
+            },
+            {
+              kind: "tool",
+              created_at: "2026-12-02T10:00:02Z",
+              name: "shell",
+              status: "completed",
+              input: {
+                command:
+                  "& 'C:\\Python\\python.exe' 'C:\\repos\\site\\work\\check_rule.py'",
+              },
+              output: "ok",
+              duration_ms: 80,
+            },
+          ],
+        })}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    expect(screen.getByText("加载技能")).toBeInTheDocument();
+    expect(screen.getByText("product-crawl-workflow")).toBeInTheDocument();
+    expect(screen.getByText("运行")).toBeInTheDocument();
+    expect(screen.getByText("python work/check_rule.py")).toBeInTheDocument();
+    expect(
+      screen.getByTitle(
+        "& 'C:\\Python\\python.exe' 'C:\\repos\\site\\work\\check_rule.py'",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("limits long tool groups and reveals the rest on demand", () => {
+    const timeline = Array.from({ length: 10 }, (_, index) => ({
+      kind: "tool" as const,
+      created_at: `2026-12-02T10:00:${String(index).padStart(2, "0")}Z`,
+      name: "shell",
+      status: "completed",
+      input: { command: `python step${index}.py` },
+      output: "ok",
+      duration_ms: 10,
+    }));
+    render(
+      <AgentConversationNext
+        build={build()}
+        messages={messages({ timeline })}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /工具活动/ }));
+
+    expect(screen.getAllByText("运行")).toHaveLength(8);
+    fireEvent.click(screen.getByRole("button", { name: "显示其余 2 次调用" }));
+    expect(screen.getAllByText("运行")).toHaveLength(10);
+  });
+
+  it("keeps a failed tool beyond the group row limit", () => {
+    const timeline = Array.from({ length: 10 }, (_, index) => ({
+      kind: "tool" as const,
+      created_at: `2026-12-02T10:01:${String(index).padStart(2, "0")}Z`,
+      name: "shell",
+      status: index === 9 ? "failed" : "completed",
+      input: { command: `python step${index}.py` },
+      output: index === 9 ? "boom" : "ok",
+      duration_ms: 10,
+    }));
+    render(
+      <AgentConversationNext
+        build={build()}
+        messages={messages({ timeline })}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    expect(screen.getByText("boom")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "显示其余 1 次调用" }),
+    ).toBeInTheDocument();
+  });
+
+  it("previews a collapsed tool group on hover and pins it on click", async () => {
+    render(
+      <AgentConversationNext
+        build={build()}
+        messages={messages({
+          timeline: [
+            {
+              kind: "tool",
+              created_at: "2026-12-02T10:02:00Z",
+              name: "read",
+              status: "completed",
+              input: { path: "work/AGENTS.md" },
+              output: "AGENTS",
+              duration_ms: 12,
+            },
+            {
+              kind: "tool",
+              created_at: "2026-12-02T10:02:01Z",
+              name: "shell",
+              status: "completed",
+              input: { command: "python check_rule.py" },
+              output: "ok",
+              duration_ms: 80,
+            },
+          ],
+        })}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    const groupButton = screen.getByRole("button", { name: /工具活动/ });
+    const groupRoot = groupButton.closest('[data-slot="trace-collapsible"]');
+    expect(groupRoot).not.toBeNull();
+    expect(screen.queryByText("读取")).not.toBeInTheDocument();
+
+    fireEvent.mouseEnter(groupRoot as HTMLElement);
+    expect(screen.queryByText("读取")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("读取")).toBeInTheDocument());
+
+    fireEvent.mouseLeave(groupRoot as HTMLElement);
+    expect(screen.queryByText("读取")).not.toBeInTheDocument();
+
+    fireEvent.mouseEnter(groupRoot as HTMLElement);
+    await waitFor(() => expect(screen.getByText("读取")).toBeInTheDocument());
+    fireEvent.click(groupButton);
+    fireEvent.mouseLeave(groupRoot as HTMLElement);
+    expect(screen.getByText("读取")).toBeInTheDocument();
+
+    fireEvent.click(groupButton);
+    expect(screen.queryByText("读取")).not.toBeInTheDocument();
+  });
+
+  it("previews a single tool detail on hover", async () => {
+    render(
+      <AgentConversationNext
+        build={build()}
+        messages={messages({
+          timeline: [
+            {
+              kind: "tool",
+              created_at: "2026-12-02T10:03:00Z",
+              name: "shell",
+              status: "completed",
+              input: { command: "python check_rule.py" },
+              output: "ok",
+              duration_ms: 80,
+            },
+          ],
+        })}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    expect(screen.queryByText("ok")).not.toBeInTheDocument();
+    const rowButton = screen.getByRole("button", { name: /运行/ });
+    const rowRoot = rowButton.closest('[data-slot="trace-collapsible"]');
+    expect(rowRoot).not.toBeNull();
+
+    fireEvent.mouseEnter(rowRoot as HTMLElement);
+    expect(screen.queryByText("ok")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText("ok")).toBeInTheDocument());
+    const commandBlock = screen.getByRole("group", { name: /命令，共 1 行/ });
+    expect(commandBlock).toHaveTextContent("python check_rule.py");
+    expect(commandBlock).not.toHaveTextContent('"command"');
+    fireEvent.mouseLeave(rowRoot as HTMLElement);
+    expect(screen.queryByText("ok")).not.toBeInTheDocument();
+  });
+
+  it("renders a Python shell heredoc as a highlighted script block", () => {
+    render(
+      <AgentConversationNext
+        build={build()}
+        messages={messages({
+          timeline: [
+            {
+              kind: "tool",
+              created_at: "2026-12-02T10:05:00Z",
+              name: "shell",
+              status: "completed",
+              input: { command: "python - <<'PY'\nprint('ok')\nPY" },
+              output: "ok",
+              duration_ms: 80,
+            },
+          ],
+        })}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /运行/ }));
+    const block = screen.getByRole("group", { name: "python 脚本，共 3 行" });
+    expect(block).toHaveTextContent("python - <<'PY'");
+    expect(block).toHaveTextContent("print('ok')");
+    expect(block).not.toHaveTextContent('"command"');
+  });
+
+  it("previews a collapsed thinking block on hover", async () => {
+    render(
+      <AgentConversationNext
+        build={build()}
+        messages={messages({
+          timeline: [
+            {
+              kind: "reasoning",
+              created_at: "2026-12-02T10:04:00Z",
+              text: "旧思考正文",
+            },
+            {
+              kind: "text",
+              created_at: "2026-12-02T10:04:01Z",
+              role: "assistant",
+              text: "继续。",
+            },
+            {
+              kind: "reasoning",
+              created_at: "2026-12-02T10:04:02Z",
+              text: "最新思考正文",
+            },
+          ],
+        })}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    expect(screen.getByText("旧思考正文").closest(".agent-markdown")).toBeNull();
+    const oldThinking = screen.getByRole("button", { name: /旧思考正文/ });
+    const oldRoot = oldThinking.closest('[data-slot="trace-collapsible"]');
+    expect(oldRoot).not.toBeNull();
+
+    fireEvent.mouseEnter(oldRoot as HTMLElement);
+    await waitFor(() =>
+      expect(screen.getByText("旧思考正文").closest(".agent-markdown")).not.toBeNull(),
+    );
+    fireEvent.mouseLeave(oldRoot as HTMLElement);
+    expect(screen.getByText("旧思考正文").closest(".agent-markdown")).toBeNull();
   });
 
   it("opens a failed edit even when its diff is large", () => {
@@ -202,7 +526,7 @@ describe("AgentConversationNext smart expansion", () => {
     expect(smallRow).not.toBeNull();
     expect(within(smallRow as HTMLElement).getByText("1")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "展开全部活动" }));
+    fireEvent.click(screen.getByRole("button", { name: "详细" }));
     expect(screen.getAllByText(/diff 已截断，仅显示前/).length).toBeGreaterThan(0);
   });
 
@@ -251,8 +575,11 @@ describe("AgentConversationNext smart expansion", () => {
     expect(screen.getByText("写入")).toBeInTheDocument();
     expect(screen.getAllByText("fetch.py").length).toBeGreaterThan(0);
     expect(screen.getAllByText("2 行").length).toBeGreaterThan(0);
-    expect(screen.getByText("import requests")).toBeInTheDocument();
-    expect(screen.getByText("print('ok')")).toBeInTheDocument();
+    const block = screen.getByRole("group", {
+      name: "fetch.py 写入代码，共 2 行",
+    });
+    expect(block).toHaveTextContent("import requests");
+    expect(block).toHaveTextContent("print('ok')");
   });
 
   it("explains a write without a recorded preview", () => {

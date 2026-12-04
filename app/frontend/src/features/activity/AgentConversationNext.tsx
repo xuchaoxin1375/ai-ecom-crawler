@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronsDownUp, ChevronsUpDown, Timer } from "lucide-react";
+import { Timer } from "lucide-react";
 import type { BuildMessages, BuildStatus, BuildTimelineItem } from "../../lib/api";
 import { Badge } from "../../components/ui/Badge";
-import { Button } from "../../components/ui/Button";
 import {
   AgentActivityRows,
   AgentSourceContext,
@@ -17,7 +16,17 @@ import { useAgentElapsed } from "./useAgentElapsed";
 import { formatElapsedSeconds } from "../sites/buildTimelineModel";
 import { timelineTime } from "../sites/build";
 import { cn } from "../../lib/cn";
-import type { TimelineExpandMode } from "../sites/buildTimelineModel";
+import type { TimelineDetailLevel } from "../sites/buildTimelineModel";
+
+const DETAIL_LEVELS: Array<{
+  value: TimelineDetailLevel;
+  label: string;
+  title: string;
+}> = [
+  { value: "compact", label: "精简", title: "只保留关键动作和工具汇总" },
+  { value: "smart", label: "标准", title: "关键动作展开，过程工具按需查看" },
+  { value: "all", label: "详细", title: "展开全部工具、思考和细节" },
+];
 
 interface Turn {
   id: string;
@@ -98,10 +107,9 @@ export function AgentConversationNext({
   const sectionRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [follow, setFollow] = useState(autoFollow);
-  const [expandMode, setExpandMode] = useState<TimelineExpandMode>("smart");
+  const [detailLevel, setDetailLevel] = useState<TimelineDetailLevel>("smart");
   const [source, setSource] = useState<AgentSourceRequest | null>(null);
   const elapsed = useAgentElapsed(build);
-  const fullyExpanded = expandMode === "all";
   const finished = ended || build?.state === "FINISHED" || build?.state === "CANCELLED";
   const turns = useMemo(
     () => splitTurns(messages?.timeline ?? []),
@@ -183,7 +191,7 @@ export function AgentConversationNext({
           >
             {focus
               ? "专注模式：时间线按视口高度展开，按 Esc 或右侧按钮退出。"
-              : "按轮次分组，智能展开；输入框固定在底部。切换到经典版不会丢失构建数据。"}
+              : "按轮次分组，可切换精简／标准／详细显示；输入框固定在底部。切换到经典版不会丢失构建数据。"}
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
@@ -191,19 +199,32 @@ export function AgentConversationNext({
           {onToggleFocus ? (
             <AgentFocusButton focus={focus} onToggle={onToggleFocus} />
           ) : null}
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => setExpandMode(fullyExpanded ? "none" : "all")}
-            aria-label={fullyExpanded ? "收起全部活动" : "展开全部活动"}
+          <div
+            role="group"
+            aria-label="时间线详细等级"
+            className="inline-flex h-10 items-center rounded-control border border-line-strong bg-surface p-0.5 lg:h-8"
           >
-            {fullyExpanded ? (
-              <ChevronsDownUp size={13} aria-hidden="true" />
-            ) : (
-              <ChevronsUpDown size={13} aria-hidden="true" />
-            )}
-            {fullyExpanded ? "收起全部" : "展开全部"}
-          </Button>
+            {DETAIL_LEVELS.map((option) => {
+              const active = detailLevel === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={active}
+                  title={option.title}
+                  onClick={() => setDetailLevel(option.value)}
+                  className={cn(
+                    "h-full rounded-[3px] px-2.5 text-xs font-medium transition-colors",
+                    active
+                      ? "bg-accent-soft text-accent"
+                      : "text-ink-3 hover:bg-surface-muted hover:text-ink",
+                  )}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
@@ -282,7 +303,7 @@ export function AgentConversationNext({
                         build={build}
                         messages={turnMessages}
                         live={current && !finished}
-                        expandMode={expandMode}
+                        expandMode={detailLevel}
                         showStatus={false}
                       />
                     </AgentSourceContext.Provider>

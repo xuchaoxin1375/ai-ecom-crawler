@@ -88,8 +88,8 @@ describe("BuildTimeline", () => {
 
     expect(screen.getByText("Agent 对话")).toBeInTheDocument();
     expect(screen.getByText("先检查站点结构和分页。")).toBeInTheDocument();
-    expect(screen.getByText(/^抓取 /)).toBeInTheDocument();
-    expect(screen.getAllByText(/https:\/\/site\.fr\//).length).toBeGreaterThan(0);
+    expect(screen.getByText("抓取")).toBeInTheDocument();
+    expect(screen.getByTitle("https://site.fr/")).toBeInTheDocument();
     expect(screen.getByText("正在生成候选规则。")).toBeInTheDocument();
     expect(screen.getByText("实时")).toBeInTheDocument();
     expect(screen.getByText("思考仅实时展示，不写入 trace。")).toBeInTheDocument();

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BuildTimelineItem } from "../../lib/api";
 import {
+  displayPath,
   formatElapsedSeconds,
   formatTimelineDuration,
   groupBuildTimeline,
@@ -8,6 +9,10 @@ import {
   isFileEditTool,
   isSmallChange,
   isWriteTool,
+  shellCommandSummary,
+  toolAction,
+  toolDisplaySubject,
+  toolGroupSummary,
   toolSubject,
   toolVerb,
 } from "./buildTimelineModel";
@@ -113,6 +118,65 @@ describe("toolSubject", () => {
         }),
       ),
     ).toBe("out/plan/rule.yaml");
+  });
+});
+
+describe("tool display summaries", () => {
+  it("shortens shell commands and absolute paths", () => {
+    expect(
+      shellCommandSummary(
+        "& 'C:\\Python\\python.exe' 'C:\\repos\\site\\work\\check_rule.py'",
+      ),
+    ).toBe("python work/check_rule.py");
+    expect(shellCommandSummary("& 'C:\\Python\\python.exe' -c \"print(1)\"")).toBe(
+      "python -c",
+    );
+    expect(shellCommandSummary("python - <<'PY'\nprint(1)\nPY")).toBe(
+      "python 内联脚本",
+    );
+    expect(
+      shellCommandSummary("Get-ChildItem -Force | Select-Object Name,Length"),
+    ).toBe("Get-ChildItem -Force | Select-Object Name,Length");
+    expect(shellCommandSummary("x".repeat(100))).toHaveLength(73);
+    expect(displayPath("C:\\repos\\evidence\\work\\AGENTS.md")).toBe("work/AGENTS.md");
+  });
+
+  it("uses readable actions and targets for skill, read and shell calls", () => {
+    const skill = tool({ name: "skill", input: { id: "product-crawl-workflow" } });
+    expect(toolSubject(skill)).toBe("product-crawl-workflow");
+    expect(toolAction(skill)).toBe("加载技能");
+    expect(toolDisplaySubject(skill)).toBe("product-crawl-workflow");
+
+    const read = tool({
+      name: "read",
+      input: { path: "C:\\repos\\evidence\\work\\AGENTS.md" },
+    });
+    expect(toolAction(read)).toBe("读取");
+    expect(toolDisplaySubject(read)).toBe("work/AGENTS.md");
+
+    const shell = tool({
+      name: "shell",
+      input: { command: "& 'C:\\Python\\python.exe' check_rule.py" },
+    });
+    expect(toolAction(shell)).toBe("运行");
+    expect(toolDisplaySubject(shell)).toBe("python check_rule.py");
+
+    const search = tool({
+      name: "grep",
+      input: { path: "app/src", pattern: "compose|parts:" },
+    });
+    expect(toolAction(search)).toBe("搜索");
+    expect(toolDisplaySubject(search)).toBe("compose|parts:");
+  });
+
+  it("summarizes a tool group by category", () => {
+    expect(
+      toolGroupSummary([
+        tool({ name: "read", input: { path: "a.md" } }),
+        tool({ name: "shell", input: { command: "python check.py" } }),
+        tool({ name: "skill", input: { id: "crawler" } }),
+      ]),
+    ).toBe("运行 1 · 读取 1 · 技能 1");
   });
 });
 

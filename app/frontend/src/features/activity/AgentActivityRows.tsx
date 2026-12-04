@@ -12,6 +12,7 @@ import {
   Loader2,
   Pencil,
   Search,
+  Sparkles,
   Terminal,
   Wrench,
   X,
@@ -34,6 +35,7 @@ import {
   TraceTitle,
 } from "../../components/ui/trace";
 import {
+  fileName,
   formatElapsedSeconds,
   formatTimelineDuration,
   groupBuildTimeline,
@@ -41,6 +43,10 @@ import {
   isImageTool,
   isSmallChange,
   isWriteTool,
+  toolAction,
+  toolCategory,
+  toolDisplaySubject,
+  toolGroupSummary,
   toolSubject,
   toolVerb,
   type BuildTimelineEntry,
@@ -91,6 +97,9 @@ type ActivityEntry = Extract<BuildTimelineEntry, { kind: "activity" }>;
 function toolIcon(name?: string) {
   const value = (name || "").toLowerCase();
   const props = { size: 15, strokeWidth: 1.75 } as const;
+  if (value.includes("skill")) {
+    return <Sparkles {...props} />;
+  }
   if (value.includes("execute")) {
     return <Code2 {...props} />;
   }
@@ -137,9 +146,87 @@ function clipText(value: string, max: number): string {
   return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
-function fileName(path: string): string {
-  const normalized = path.replace(/\\/g, "/");
-  return normalized.split("/").filter(Boolean).pop() || path;
+function summaryLine(value: string, max = 90): string {
+  const line = value
+    .split(/\r?\n/)
+    .map((part) => part.trim())
+    .find(Boolean);
+  return clipText(line || "", max);
+}
+
+const HOVER_PEEK_DELAY_MS = 160;
+
+/**
+ * Opens a collapsed row while the pointer is over it, then restores the user's
+ * pinned state on leave. A short delay prevents accidental previews while the
+ * pointer crosses the timeline; a click during the preview pins it open.
+ */
+function useHoverPeek(
+  open: boolean,
+  setOpen: (value: boolean) => void,
+  enabled: boolean,
+) {
+  const [peek, setPeek] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const expanded = open || (enabled && peek);
+
+  function clearTimer() {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) clearTimeout(timerRef.current);
+    },
+    [],
+  );
+
+  function onOpenChange(next: boolean) {
+    clearTimer();
+    if (!enabled) {
+      setOpen(next);
+      return;
+    }
+    if (next) {
+      setOpen(true);
+      return;
+    }
+    if (open) {
+      setOpen(false);
+      setPeek(false);
+      return;
+    }
+    // The click landed while the pointer preview was open; turn it into a
+    // pinned expansion instead of closing the transient preview.
+    setOpen(true);
+  }
+
+  function onMouseEnter() {
+    if (!enabled || open || timerRef.current !== null) return;
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      setPeek(true);
+    }, HOVER_PEEK_DELAY_MS);
+  }
+
+  function onMouseLeave() {
+    clearTimer();
+    setPeek(false);
+  }
+
+  return {
+    expanded,
+    onOpenChange,
+    hoverProps: enabled
+      ? {
+          onMouseEnter,
+          onMouseLeave,
+        }
+      : undefined,
+  };
 }
 
 function traceStatus(
@@ -152,25 +239,46 @@ function traceStatus(
   return undefined;
 }
 
+function shellCommandLanguage(command: string): string {
+  return /\bpython(?:\.exe)?\b[\s\S]*?(?:\s-c\b|\s-\s*<<)/i.test(command)
+    ? "python"
+    : "shellscript";
+}
+
+function shellCommandLabel(command: string): string {
+  return shellCommandLanguage(command) === "python" ? "python 脚本" : "命令";
+}
+
 function ToolDetail({ item }: { item: BuildTimelineItem }) {
   const openSource = useContext(AgentSourceContext);
   const input = formatTimelineValue(item.input);
   const output = item.output ? stripAnsi(item.output) : "";
   const running = item.status === "running";
+  const shell = toolCategory(item) === "shell";
+  const command = shell ? stripAnsi(toolSubject(item)) : "";
+  const commandLabel = command ? shellCommandLabel(command) : "";
+  const commandLanguage = command ? shellCommandLanguage(command) : null;
 
-  if (!input && !output) {
+  if (!command && !input && !output) {
     return (
       <p className="text-[12px] leading-5 text-ink-3">
         {running
-          ? "运行中，结束后可查看完整入参和输出。"
-          : "这次调用没有记录入参或输出。"}
+          ? "运行中，结束后可查看完整命令和输出。"
+          : "这次调用没有记录命令或输出。"}
       </p>
     );
   }
 
   return (
     <div className="space-y-2">
-      {input ? (
+      {command ? (
+        <AgentCodeBlock
+          code={command}
+          language={commandLanguage}
+          fileName={commandLabel}
+          ariaLabel={`${commandLabel}，共 ${command.split("\n").length} 行`}
+        />
+      ) : input ? (
         <div>
           <div className="mb-1 flex items-center justify-between gap-2">
             <p className="text-[10px] font-semibold text-ink-3">入参</p>
@@ -499,35 +607,28 @@ export function AgentToolRow({
   item,
   compact = false,
   defaultOpen = true,
+  hoverPeek = false,
 }: {
   item: BuildTimelineItem;
   compact?: boolean;
   defaultOpen?: boolean;
+  hoverPeek?: boolean;
 }) {
   const failed = statusKind(item.status) === "error";
   const hasDetail = Boolean(formatTimelineValue(item.input) || item.output);
   const [open, setOpen] = useState(defaultOpen || failed);
-  const subject = stripAnsi(toolSubject(item));
-  const title = `${toolVerb(item.name)} ${subject}`.trim();
+  const peek = useHoverPeek(open, setOpen, hoverPeek && hasDetail && !compact);
+  const action = toolAction(item);
+  const subject = stripAnsi(toolDisplaySubject(item));
+  const fullSubject = stripAnsi(toolSubject(item));
 
-  const line = compact ? (
+  const line = (
     <TraceLine status={traceStatus(item.status)}>
       <TraceIcon>{toolIcon(item.name)}</TraceIcon>
-      <TraceTitle>{toolVerb(item.name)}</TraceTitle>
-      <TraceTitle className="flex-1 text-ink-3" title={subject}>
+      <TraceTitle className="shrink-0">{action}</TraceTitle>
+      <TraceTitle className="flex-1 text-ink-3" title={fullSubject || subject}>
         {subject}
       </TraceTitle>
-      <TraceDescription>
-        {formatTimelineDuration(item.duration_ms) || "—"}
-      </TraceDescription>
-      <TraceIcon>
-        <AgentStatusIcon status={item.status} />
-      </TraceIcon>
-    </TraceLine>
-  ) : (
-    <TraceLine status={traceStatus(item.status)}>
-      <TraceIcon>{toolIcon(item.name)}</TraceIcon>
-      <TraceTitle title={title}>{title}</TraceTitle>
       <TraceDescription>
         {formatTimelineDuration(item.duration_ms) || "—"}
       </TraceDescription>
@@ -542,7 +643,11 @@ export function AgentToolRow({
   }
 
   return (
-    <TraceCollapsible open={open} onOpenChange={setOpen}>
+    <TraceCollapsible
+      open={peek.expanded}
+      onOpenChange={peek.onOpenChange}
+      {...peek.hoverProps}
+    >
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
       <TraceCollapsibleContent>
         <ToolDetail item={item} />
@@ -555,20 +660,44 @@ export function AgentToolGroup({
   entry,
   defaultOpen = true,
   childDefaultOpen = true,
+  rowLimit,
+  hoverPeek = false,
+  rowHoverPeek = false,
 }: {
   entry: ActivityEntry;
   defaultOpen?: boolean;
   childDefaultOpen?: boolean;
+  rowLimit?: number;
+  hoverPeek?: boolean;
+  rowHoverPeek?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const [showAllRows, setShowAllRows] = useState(false);
+  const peek = useHoverPeek(open, setOpen, hoverPeek);
   const tools = entry.items;
   const running = tools.some((item) => statusKind(item.status) === "running");
   const failed = tools.some((item) => statusKind(item.status) === "error");
   const duration = tools.reduce((total, item) => total + (item.duration_ms || 0), 0);
-  const names = Array.from(new Set(tools.map((item) => toolVerb(item.name))));
+  const summary = toolGroupSummary(tools) || "工具调用";
+  const names = Array.from(new Set(tools.map((item) => toolAction(item))));
+  const limit = rowLimit && rowLimit > 0 ? rowLimit : tools.length;
+  const visibleTools = tools
+    .map((item, index) => ({ item, index }))
+    .filter(({ item, index }) => {
+      if (showAllRows || !rowLimit) return true;
+      if (index < limit) return true;
+      return (
+        statusKind(item.status) === "running" || statusKind(item.status) === "error"
+      );
+    });
+  const hiddenCount = tools.length - visibleTools.length;
 
   return (
-    <TraceCollapsible open={open} onOpenChange={setOpen}>
+    <TraceCollapsible
+      open={peek.expanded}
+      onOpenChange={peek.onOpenChange}
+      {...peek.hoverProps}
+    >
       <TraceCollapsibleTrigger>
         <TraceLine status={running ? "running" : failed ? "error" : undefined}>
           <TraceIcon>
@@ -578,7 +707,10 @@ export function AgentToolGroup({
               <Wrench size={15} />
             )}
           </TraceIcon>
-          <TraceTitle>工具活动</TraceTitle>
+          <TraceTitle className="shrink-0">工具活动</TraceTitle>
+          <TraceTitle className="flex-1 text-ink-3" title={names.join(" · ")}>
+            {summary}
+          </TraceTitle>
           <TraceDescription>
             {tools.length} 次 · {formatTimelineDuration(duration) || "—"}
           </TraceDescription>
@@ -590,15 +722,35 @@ export function AgentToolGroup({
         </TraceLine>
       </TraceCollapsibleTrigger>
       <TraceCollapsibleContent>
-        <p className="mb-1 text-[11px] text-ink-3">{names.join(" · ")}</p>
         <Trace>
-          {tools.map((item, index) => (
+          {visibleTools.map(({ item, index }) => (
             <AgentToolRow
               key={`${entry.id}:${index}`}
               item={item}
               defaultOpen={childDefaultOpen}
+              hoverPeek={rowHoverPeek}
             />
           ))}
+          {hiddenCount > 0 ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 w-fit px-2 text-[11px] text-accent"
+              onClick={() => setShowAllRows(true)}
+            >
+              显示其余 {hiddenCount} 次调用
+            </Button>
+          ) : null}
+          {showAllRows && tools.length > limit ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 w-fit px-2 text-[11px] text-ink-3"
+              onClick={() => setShowAllRows(false)}
+            >
+              收起其余调用
+            </Button>
+          ) : null}
         </Trace>
       </TraceCollapsibleContent>
     </TraceCollapsible>
@@ -610,18 +762,26 @@ export function AgentReasoningRow({
   live = false,
   defaultOpen = true,
   compact = false,
+  hoverPeek = false,
 }: {
   entry: ReasoningEntry;
   live?: boolean;
   defaultOpen?: boolean;
   compact?: boolean;
+  hoverPeek?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const text = stripAnsi(entry.item.text ?? "");
   const visibleText = compact ? clipText(text, 600) : text;
+  const preview = summaryLine(text);
+  const peek = useHoverPeek(open, setOpen, hoverPeek && Boolean(text));
 
   return (
-    <TraceCollapsible open={open} onOpenChange={setOpen}>
+    <TraceCollapsible
+      open={peek.expanded}
+      onOpenChange={peek.onOpenChange}
+      {...peek.hoverProps}
+    >
       <TraceCollapsibleTrigger>
         <TraceLine status={live ? "running" : undefined}>
           <TraceIcon>
@@ -631,7 +791,12 @@ export function AgentReasoningRow({
               <Brain size={15} />
             )}
           </TraceIcon>
-          <TraceTitle>{live ? "正在思考" : "思考"}</TraceTitle>
+          <TraceTitle className="shrink-0">{live ? "正在思考" : "思考"}</TraceTitle>
+          {!peek.expanded ? (
+            <TraceTitle className="flex-1 text-ink-3" title={clipText(text, 500)}>
+              {preview || "等待第一个词…"}
+            </TraceTitle>
+          ) : null}
           <TraceDescription>
             {compact
               ? `${text.length} 字`
@@ -871,7 +1036,7 @@ export function AgentStatusLine({
         <TraceIcon>
           <Loader2 className="animate-spin" size={14} />
         </TraceIcon>
-        <TraceTitle>工具执行中 · {toolVerb(runningTool.name)}</TraceTitle>
+        <TraceTitle>工具执行中 · {toolAction(runningTool)}</TraceTitle>
         <TraceDescription>{elapsed}</TraceDescription>
       </TraceLine>
     );
@@ -920,6 +1085,13 @@ export function AgentActivityRows({
   function defaultOpenFor(entry: BuildTimelineEntry, index: number): boolean {
     if (mode === "all") return true;
     if (mode === "none") return false;
+    if (mode === "compact") {
+      if (entry.kind === "reasoning" || entry.kind === "text") return false;
+      const running = entry.items.some((item) => statusKind(item.status) === "running");
+      const failed = entry.items.some((item) => statusKind(item.status) === "error");
+      if (running || failed) return true;
+      return Boolean(entry.items.length === 1 && isImageTool(entry.items[0]!));
+    }
     if (entry.kind === "reasoning") return index === lastReasoningIndex;
     if (entry.kind === "text") {
       if (entry.item.role !== "user") return true;
@@ -965,6 +1137,7 @@ export function AgentActivityRows({
                 compact ? index === entries.length - 1 : defaultOpenFor(entry, index)
               }
               compact={compact}
+              hoverPeek={!compact && (mode === "smart" || mode === "compact")}
             />
           );
         }
@@ -989,6 +1162,10 @@ export function AgentActivityRows({
             />
           );
         }
+        const running = entry.items.some(
+          (item) => statusKind(item.status) === "running",
+        );
+        const failed = entry.items.some((item) => statusKind(item.status) === "error");
         if (entry.items.length === 1) {
           const item = entry.items[0];
           if (!item) return null;
@@ -1024,6 +1201,9 @@ export function AgentActivityRows({
               key={`${entry.id}:${mode}`}
               item={item}
               defaultOpen={defaultOpenFor(entry, index)}
+              hoverPeek={
+                (mode === "smart" || mode === "compact") && !running && !failed
+              }
             />
           );
         }
@@ -1033,6 +1213,9 @@ export function AgentActivityRows({
             entry={entry}
             defaultOpen={defaultOpenFor(entry, index)}
             childDefaultOpen={mode === "all"}
+            rowLimit={mode === "smart" || mode === "compact" ? 8 : undefined}
+            hoverPeek={mode === "smart" || mode === "compact"}
+            rowHoverPeek={mode === "smart" || mode === "compact"}
           />
         );
       })}
