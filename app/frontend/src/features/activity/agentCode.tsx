@@ -34,10 +34,30 @@ const PLAIN_LANGUAGES = new Set(["", "text", "txt", "plaintext", "plain"]);
 
 let plugin: CodeHighlighterPlugin | null = null;
 let started = false;
+let preloadLanguages: string[] | null = null;
 const listeners = new Set<() => void>();
 
 function notify() {
   for (const listener of listeners) listener();
+}
+
+function warmPreloadLanguages(instance: CodeHighlighterPlugin) {
+  if (!preloadLanguages) return;
+  for (const language of preloadLanguages) {
+    try {
+      instance.highlight(
+        {
+          code: "",
+          language: language as BundledLanguage,
+          themes: instance.getThemes(),
+          isIncomplete: false,
+        },
+        () => undefined,
+      );
+    } catch {
+      // A missing language chunk must not block the timeline.
+    }
+  }
 }
 
 function startLoading() {
@@ -46,6 +66,7 @@ function startLoading() {
   void import("./agentCodePlugin")
     .then(({ agentCodePlugin }) => {
       plugin = agentCodePlugin;
+      warmPreloadLanguages(agentCodePlugin);
       notify();
     })
     .catch(() => {
@@ -77,6 +98,20 @@ export function useCodePlugin(enabled = true) {
     () => plugin,
     () => null,
   );
+}
+
+/**
+ * Start the highlighter before the first code block arrives. The build
+ * timeline calls this while a build is live so YAML and Python snippets do not
+ * wait for the lazy chunk at the moment the model starts streaming.
+ */
+export function preloadAgentCode(languages: string[] = ["yaml", "python"]): void {
+  preloadLanguages = languages;
+  if (plugin) {
+    warmPreloadLanguages(plugin);
+    return;
+  }
+  startLoading();
 }
 
 export function languageFromPath(path: string): string | null {

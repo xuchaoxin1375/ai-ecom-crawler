@@ -10,6 +10,7 @@ import {
 import { AgentComposerForm, type AgentComposerProps } from "./AgentComposer";
 import { AgentFocusButton } from "./AgentFocusButton";
 import { AgentSourceDialog } from "./AgentSourceDialog";
+import { preloadAgentCode } from "./agentCode";
 import { BuildVisualEvidence } from "./BuildVisualEvidence";
 import { TimelineJumpButton } from "./TimelineJumpButton";
 import { useAgentElapsed } from "./useAgentElapsed";
@@ -129,6 +130,12 @@ export function AgentConversationNext({
       element.scrollIntoView({ block: "start", behavior: "auto" });
     }
   }, [focus]);
+
+  useEffect(() => {
+    if (!live || finished) return;
+    const timer = window.setTimeout(() => preloadAgentCode(), 0);
+    return () => window.clearTimeout(timer);
+  }, [live, finished]);
 
   function handleScroll() {
     const element = scrollRef.current;

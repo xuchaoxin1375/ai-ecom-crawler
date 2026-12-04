@@ -3482,6 +3482,51 @@ raise SystemExit(
 )
 '''
         (workspace.work_dir / "check_rule.py").write_text(script, encoding="utf-8")
+        probe_script = f'''#!/usr/bin/env python3
+"""Host-provided build workspace probe helpers.
+
+Run ``python probe.py --help`` for fetch, inspect and capture.
+"""
+
+import os
+import sys
+from pathlib import Path
+
+BUILD_PYTHON = Path({str(target_python)!r})
+if BUILD_PYTHON.is_file():
+    target = BUILD_PYTHON.resolve()
+    if Path(sys.executable).resolve() != target:
+        try:
+            os.execv(
+                str(target),
+                [str(target), str(Path(__file__).resolve()), *sys.argv[1:]],
+            )
+        except OSError as exc:
+            print(
+                f"probe.py: cannot switch to build Python {{target}}: {{exc}}",
+                file=sys.stderr,
+            )
+else:
+    print(
+        f"probe.py: build Python not found: {{BUILD_PYTHON}}",
+        file=sys.stderr,
+    )
+
+SOURCE_ROOT = Path({str(source_root)!r})
+if str(SOURCE_ROOT) not in sys.path:
+    sys.path.insert(0, str(SOURCE_ROOT))
+
+try:
+    from ecom_crawler.build_tools import main
+except ModuleNotFoundError as exc:
+    raise SystemExit(
+        f"probe.py: missing module {{exc.name!r}}; run it with the build "
+        f"Python {{BUILD_PYTHON}} or put its directory first on PATH"
+    )
+
+raise SystemExit(main(sys.argv[1:]))
+'''
+        (workspace.work_dir / "probe.py").write_text(probe_script, encoding="utf-8")
 
     def _write_repair_inputs(
         self,
@@ -3810,7 +3855,7 @@ from scratch. The previous rule is available at
 - Market / locale: `{site.market or "unknown"}` / `{site.language or "unknown"}`
 - Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
-{format_brief_line(self.build_python)}
+{format_brief_line(self.build_python)}{self._workspace_tools_line()}
 - Previous rule: `{site.rule_id or "?"}@{site.rule_version or "?"}`
 - Existing managed versions: {version_text}
 - Host validation sample: `{task.limits.get("max_products")}` products
@@ -3946,7 +3991,7 @@ prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
 - Market / locale: `{site.market or "unknown"}` / `{site.language or "unknown"}`
 - Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
-{format_brief_line(self.build_python)}
+{format_brief_line(self.build_python)}{self._workspace_tools_line()}
 - Previous rule: `{site.rule_id or "?"}@{site.rule_version or "?"}`
 - Existing managed versions: {version_text}
 - Host validation sample: `{task.limits.get("max_products")}` products
@@ -4092,6 +4137,27 @@ expand engine capabilities.
   reports `ERROR`: the host rejects the same rule and the build loses its one
   repair round.
 
+## Workspace tools
+
+- `probe.py` is host-provided. Run `python probe.py --help` for the full
+  argument list.
+- Common calls:
+
+  ```text
+  python probe.py fetch --url <url> --out samples/<slug>.html
+  python probe.py inspect --html samples/<slug>.html --selector "h1.product_name"
+  python probe.py capture --url <product-url> --wait-selector "h1.product_name" --image-url <image-url>
+  ```
+
+- `capture` writes `product-viewport.png`, the product image and
+  `capture.json` under `../out/evidence/visual/`; still write `baseline.json`
+  and `compare.md` from the captured values.
+- Pass `--locale` for a non-default market (for example `fr-FR`) so the
+  rendered page matches the task language.
+- Do not write a new fetch, inspect or capture script for each selector or
+  screenshot question. Only write a one-off script when the helper lacks a
+  required capability, and record that gap in `build-notes.md`.
+
 ## Local files, network and tools
 
 - Read local files from `../input`, `../out`, `work/`, the host skills
@@ -4224,6 +4290,13 @@ candidate; the host validates and installs it.
             "## Source of truth and precedence",
             runtime_rules + "\n## Source of truth and precedence",
             1,
+        )
+
+    @staticmethod
+    def _workspace_tools_line() -> str:
+        return (
+            "- Workspace tools: run `python probe.py --help`; prefer `fetch`, "
+            "`inspect` and `capture` over new one-off scripts.\n"
         )
 
     def _resource_section(self, task: BuildTask) -> str:
@@ -4460,7 +4533,7 @@ by the host and can automatically queue collection for the site.
   requests are acceptable.
 {catalog_lines}- Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
-{format_brief_line(self.build_python)}
+{format_brief_line(self.build_python)}{self._workspace_tools_line()}
 Budget: follow the budget checkpoints in `AGENTS.md`; the host runs its own
 bounded validation. Write the minimal valid rule first, then improve it only
 while the self-check remains green.

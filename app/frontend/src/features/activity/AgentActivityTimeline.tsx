@@ -11,6 +11,7 @@ import {
 import { AgentComposerForm, type AgentComposerProps } from "./AgentComposer";
 import { AgentFocusButton } from "./AgentFocusButton";
 import { AgentSourceDialog } from "./AgentSourceDialog";
+import { preloadAgentCode } from "./agentCode";
 import { TimelineJumpButton } from "./TimelineJumpButton";
 import { useAgentElapsed } from "./useAgentElapsed";
 import { formatElapsedSeconds } from "../sites/buildTimelineModel";
@@ -78,6 +79,12 @@ export function AgentActivityTimeline({
       element.scrollIntoView({ block: "start", behavior: "auto" });
     }
   }, [focus]);
+
+  useEffect(() => {
+    if (!live || finished) return;
+    const timer = window.setTimeout(() => preloadAgentCode(), 0);
+    return () => window.clearTimeout(timer);
+  }, [live, finished]);
 
   function scrollToLatest() {
     const element = scrollRef.current;

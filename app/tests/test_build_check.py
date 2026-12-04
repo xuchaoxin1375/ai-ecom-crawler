@@ -251,6 +251,26 @@ class BuildCheckTest(unittest.TestCase):
             )
             self.assertIn("os.execv", script)
             self.assertIn(repr(str(Path(sys.executable))), script)
+            probe = workspace.work_dir / "probe.py"
+            self.assertTrue(probe.is_file())
+            probe_script = probe.read_text(encoding="utf-8")
+            self.assertIn("ecom_crawler.build_tools", probe_script)
+            help_result = subprocess.run(
+                [sys.executable, str(probe), "--help"],
+                cwd=workspace.work_dir,
+                capture_output=True,
+                text=True,
+                env={**os.environ},
+                timeout=120,
+                check=False,
+            )
+            self.assertEqual(
+                help_result.returncode,
+                0,
+                f"{help_result.stdout}\n{help_result.stderr}",
+            )
+            self.assertIn("capture", help_result.stdout)
+            self.assertIn("inspect", help_result.stdout)
 
             result = subprocess.run(
                 [sys.executable, str(workspace.work_dir / "check_rule.py")],

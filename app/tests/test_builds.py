@@ -1441,6 +1441,21 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertIn(str(runtime["build_python"]), agents)
         manager.shutdown()
 
+    def test_build_workspace_includes_probe_tools(self) -> None:
+        adapter = FakeBuildAdapter(self.root)
+        manager = self._manager(adapter)
+        record = manager.start(self.target)
+        workspace = Path(adapter.sessions[record.build_id].workspace.root)
+        probe = workspace / "work" / "probe.py"
+        self.assertTrue(probe.is_file())
+        self.assertIn("ecom_crawler.build_tools", probe.read_text(encoding="utf-8"))
+        agents = (workspace / "work" / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("## Workspace tools", agents)
+        self.assertIn("probe.py capture", agents)
+        brief = (workspace / "input" / "build-brief.md").read_text(encoding="utf-8")
+        self.assertIn("Workspace tools", brief)
+        manager.shutdown()
+
     def test_efficiency_report_api_reads_build_trace(self) -> None:
         adapter = FakeBuildAdapter(self.root, hang=True)
         manager = self._manager(adapter)
