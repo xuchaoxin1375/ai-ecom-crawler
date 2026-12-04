@@ -1,6 +1,13 @@
 {
   "skills": {
-    "gitee": "https://gitee.com/xuchaoxin1375/skills-for-developer",
-    "github": "https://github.com/xuchaoxin1375/skills-for-developer"
+    "browse": {
+      "gitee": "https://gitee.com/xuchaoxin1375/skills-for-developer",
+      "github": "https://github.com/xuchaoxin1375/skills-for-developer"
+    },
+    "archive": {
+      "primary": "https://gh-proxy.com/https://github.com/xuchaoxin1375/skills-for-developer/archive/<commit>.zip",
+      "fallback": "https://github.com/xuchaoxin1375/skills-for-developer/archive/<commit>.zip"
+    },
+    "note": "Gitee 匿名归档下载返回登录页，归档只走 GitHub；Gitee 仅用于浏览和 clone。"
   }
 }
