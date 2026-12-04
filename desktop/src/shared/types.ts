@@ -1,6 +1,46 @@
 export type CheckLevel = "required" | "feature" | "optional";
 export type CheckStatus = "ok" | "missing" | "outdated" | "unverified" | "blocked";
 
+export type ResourceKind =
+  | "python"
+  | "skills"
+  | "browser"
+  | "browser-executable"
+  | "opencode"
+  | "uv";
+export type ResourceSource = "override" | "managed" | "auto" | "path" | "system";
+
+export interface ResourceOverrides {
+  pythonPath?: string;
+  venvRoot?: string;
+  skillsRoot?: string;
+  browserRoot?: string;
+  browserExecutable?: string;
+  opencodePath?: string;
+  uvPath?: string;
+}
+
+export interface NetworkSettings {
+  proxy?: string;
+  browserDownloadHost?: string;
+}
+
+export interface ResolvedResource {
+  path: string | null;
+  source: ResourceSource | null;
+  label?: string;
+}
+
+export interface ResolvedResources {
+  uv: ResolvedResource;
+  python: ResolvedResource;
+  venv: ResolvedResource;
+  skills: ResolvedResource;
+  browser: ResolvedResource;
+  browserExecutable: ResolvedResource;
+  opencode: ResolvedResource;
+}
+
 export interface EnvCheck {
   id: string;
   label: string;
@@ -21,6 +61,7 @@ export interface EnvReport {
   ok: boolean;
   degraded: boolean;
   checks: EnvCheck[];
+  resolved?: ResolvedResources;
 }
 
 export interface EnvironmentManifest {

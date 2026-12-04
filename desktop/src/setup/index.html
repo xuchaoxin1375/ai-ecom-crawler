@@ -12,7 +12,7 @@
         <div>
           <p class="eyebrow">AI Ecom Crawler</p>
           <h1>运行环境检查</h1>
-          <p class="subtitle">Electron 只负责桌面入口；Python、浏览器和构建工具按需安装到本机托管目录。</p>
+          <p class="subtitle">Electron 只负责桌面入口；已有依赖优先复用，缺失时再按需安装到本机托管目录。</p>
         </div>
         <button id="quit" class="button ghost" type="button">退出</button>
       </header>
@@ -41,6 +41,32 @@
           <span id="paths" class="paths"></span>
         </div>
         <div id="checks" class="checks"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="resources-title">
+        <div class="panel-heading">
+          <h2 id="resources-title">依赖位置</h2>
+          <button id="reset-resources" class="button ghost small" type="button">恢复自动检测</button>
+        </div>
+        <div id="resources" class="resources"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="network-title">
+        <div class="panel-heading">
+          <h2 id="network-title">网络与下载</h2>
+          <button id="save-network" class="button secondary small" type="button">保存设置</button>
+        </div>
+        <div class="network-grid">
+          <label>
+            <span>网络代理</span>
+            <input id="proxy" type="text" autocomplete="off" placeholder="http://127.0.0.1:7890；留空直连" />
+          </label>
+          <label>
+            <span>浏览器下载源</span>
+            <input id="browser-download-host" type="text" autocomplete="off" placeholder="https://cdn.npmmirror.com/binaries/playwright；留空官方源" />
+          </label>
+        </div>
+        <p id="network-status" class="hint">代理只作用于本次安装和下载，不写系统代理或全局包管理器配置。浏览器下载源可填国内镜像；留空使用官方源。</p>
       </section>
 
       <section id="log-panel" class="panel log-panel" hidden aria-labelledby="log-title">

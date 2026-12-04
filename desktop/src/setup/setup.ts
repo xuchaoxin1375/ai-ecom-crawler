@@ -1,5 +1,11 @@
 import type { InstallProfile } from "../shared/desktop-api";
-import type { CheckLevel, EnvCheck, EnvReport } from "../shared/types";
+import type {
+  CheckLevel,
+  EnvCheck,
+  EnvReport,
+  ResourceKind,
+  ResolvedResource,
+} from "../shared/types";
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const element = document.getElementById(id);
@@ -12,6 +18,12 @@ const summaryTitle = $("summary-title");
 const summaryDetail = $("summary-detail");
 const checksRoot = $("checks");
 const paths = $("paths");
+const resourcesRoot = $("resources");
+const resetResourcesButton = $<HTMLButtonElement>("reset-resources");
+const saveNetworkButton = $<HTMLButtonElement>("save-network");
+const proxyInput = $<HTMLInputElement>("proxy");
+const browserDownloadHostInput = $<HTMLInputElement>("browser-download-host");
+const networkStatus = $("network-status");
 const logPanel = $("log-panel");
 const log = $<HTMLPreElement>("log");
 const startButton = $<HTMLButtonElement>("start");
@@ -47,6 +59,13 @@ function setBusy(next: boolean): void {
   installBrowserButton.disabled = next;
   syncSkillsButton.disabled = next;
   chooseDataButton.disabled = next;
+  resetResourcesButton.disabled = next;
+  saveNetworkButton.disabled = next;
+  proxyInput.disabled = next;
+  browserDownloadHostInput.disabled = next;
+  for (const button of document.querySelectorAll<HTMLButtonElement>(".resource-button")) {
+    button.disabled = next;
+  }
   startButton.disabled = next || !current?.ok;
 }
 
@@ -66,6 +85,91 @@ function levelLabel(level: CheckLevel): string {
     feature: "按功能需要",
     optional: "可选",
   }[level];
+}
+
+function sourceLabel(source: ResolvedResource["source"] | undefined): string {
+  if (!source) return "未找到";
+  return {
+    override: "手动选择",
+    managed: "托管目录",
+    auto: "自动检测",
+    path: "PATH",
+    system: "系统浏览器",
+  }[source];
+}
+
+function renderResourceRow(
+  label: string,
+  resource: ResolvedResource | undefined,
+  detail: string,
+  actions: Array<{ kind: ResourceKind; label: string }>,
+): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "resource-row";
+
+  const name = document.createElement("div");
+  name.className = "resource-label";
+  name.textContent = label;
+
+  const main = document.createElement("div");
+  main.className = "resource-main";
+  const pathElement = document.createElement("div");
+  pathElement.className = "resource-path";
+  pathElement.textContent = resource?.path ?? "未找到";
+  const meta = document.createElement("div");
+  meta.className = "resource-meta";
+  meta.textContent = [sourceLabel(resource?.source), detail].filter(Boolean).join(" · ");
+  main.append(pathElement, meta);
+
+  const actionRoot = document.createElement("div");
+  actionRoot.className = "resource-actions";
+  for (const action of actions) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button secondary small resource-button";
+    button.textContent = action.label;
+    button.addEventListener("click", () => void chooseResource(action.kind));
+    actionRoot.append(button);
+  }
+
+  row.append(name, main, actionRoot);
+  return row;
+}
+
+function renderResources(report: EnvReport): void {
+  const resolved = report.resolved;
+  const browser = resolved?.browserExecutable?.path
+    ? resolved.browserExecutable
+    : resolved?.browser;
+  const browserDetail = resolved?.browserExecutable?.path
+    ? "系统 Chrome／Edge"
+    : "Scrapling／Playwright／Patchright 缓存目录；应用运行需要 Patchright 兼容版本";
+  const rows = [
+    renderResourceRow(
+      "Python 环境",
+      resolved?.python,
+      resolved?.venv?.path ? `虚拟环境：${resolved.venv.path}` : "选择包含 Scripts/python.exe 的目录",
+      [{ kind: "python", label: "选择虚拟环境" }],
+    ),
+    renderResourceRow("uv", resolved?.uv, "安装与修复工具", []),
+    renderResourceRow(
+      "构建技能",
+      resolved?.skills,
+      "读取 SKILL.md 的目录",
+      [{ kind: "skills", label: "选择技能目录" }],
+    ),
+    renderResourceRow("浏览器", browser, browserDetail, [
+      { kind: "browser", label: "选目录" },
+      { kind: "browser-executable", label: "选 Chrome／Edge" },
+    ]),
+    renderResourceRow(
+      "OpenCode",
+      resolved?.opencode,
+      "AI 构建只检查现有安装，不自动下载",
+      [{ kind: "opencode", label: "选择程序" }],
+    ),
+  ];
+  resourcesRoot.replaceChildren(...rows);
 }
 
 function appendLog(line: string): void {
@@ -112,18 +216,52 @@ function render(report: EnvReport): void {
   const degraded = report.checks.filter(
     (item) => item.level === "feature" && item.status !== "ok",
   ).length;
+  const usingExisting = Boolean(
+    report.resolved &&
+      [
+        report.resolved.python,
+        report.resolved.skills,
+        report.resolved.browser,
+        report.resolved.browserExecutable,
+        report.resolved.opencode,
+      ].some((item) => item.path && item.source !== "managed"),
+  );
 
   if (!report.ok) {
     setSummary("error", "还有必需项未通过", `请先处理 ${failed} 个启动必需项，再启动工作台。`);
   } else if (report.degraded) {
-    setSummary("warn", "可以使用，但有降级项", `有 ${degraded} 个功能项缺失；相关功能会不可用。`);
+    setSummary(
+      "warn",
+      "可以使用，但有降级项",
+      usingExisting
+        ? `已复用本机已有依赖；有 ${degraded} 个功能项缺失。`
+        : `有 ${degraded} 个功能项缺失；相关功能会不可用。`,
+    );
   } else {
-    setSummary("ok", "环境已就绪", "必需项和功能项均通过，可以启动工作台。");
+    setSummary(
+      "ok",
+      "环境已就绪",
+      usingExisting
+        ? "已复用本机已有依赖，无需重新安装。"
+        : "必需项和功能项均通过，可以启动工作台。",
+    );
   }
 
   paths.textContent = `托管目录：${report.home} · 数据：${report.dataRoot}`;
   dataRoot.textContent = report.dataRoot;
+  installRuntimeButton.textContent =
+    report.resolved?.python.path && report.resolved.python.source !== "managed"
+      ? "改用托管环境"
+      : "安装运行环境";
+  installBrowserButton.textContent =
+    report.resolved?.browser.path || report.resolved?.browserExecutable.path
+      ? "安装到托管目录"
+      : "安装浏览器";
+  syncSkillsButton.textContent = report.resolved?.skills.path
+    ? "同步到托管目录"
+    : "同步技能";
   checksRoot.replaceChildren();
+  renderResources(report);
 
   for (const level of ["required", "feature", "optional"] as const) {
     const items = report.checks.filter((item) => item.level === level);
@@ -218,6 +356,54 @@ async function chooseDataDir(): Promise<void> {
   }
 }
 
+async function chooseResource(kind: ResourceKind): Promise<void> {
+  if (busy) return;
+  setBusy(true);
+  try {
+    const report = await window.desktop.chooseResource(kind);
+    if (report) render(report);
+  } catch (error) {
+    renderFailure(error);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function resetResources(): Promise<void> {
+  if (busy) return;
+  setBusy(true);
+  try {
+    render(await window.desktop.resetResources());
+    networkStatus.textContent = "已恢复自动检测；手动选择的位置已清除。";
+  } catch (error) {
+    renderFailure(error);
+  } finally {
+    setBusy(false);
+  }
+}
+
+async function saveNetwork(): Promise<void> {
+  if (busy) return;
+  setBusy(true);
+  try {
+    const saved = await window.desktop.saveNetworkSettings({
+      proxy: proxyInput.value,
+      browserDownloadHost: browserDownloadHostInput.value,
+    });
+    proxyInput.value = saved.proxy ?? "";
+    browserDownloadHostInput.value = saved.browserDownloadHost ?? "";
+    networkStatus.textContent = saved.proxy || saved.browserDownloadHost
+      ? "网络设置已保存。安装和下载会使用这些设置。"
+      : "已清空桌面网络设置；安装将使用环境变量或默认源。";
+    appendLog("网络设置已保存。");
+  } catch (error) {
+    renderFailure(error);
+    networkStatus.textContent = "网络设置保存失败，请检查地址格式。";
+  } finally {
+    setBusy(false);
+  }
+}
+
 async function init(): Promise<void> {
   if (!window.desktop) {
     setSummary("error", "桌面桥接不可用", "请通过 Electron 启动本页面。");
@@ -226,11 +412,15 @@ async function init(): Promise<void> {
   const config = await window.desktop.getConfig();
   version.textContent = `版本 ${config.version}`;
   dataRoot.textContent = config.dataRoot;
+  proxyInput.value = config.proxy ?? "";
+  browserDownloadHostInput.value = config.browserDownloadHost ?? "";
   recheckButton.addEventListener("click", () => void runCheck());
   installRuntimeButton.addEventListener("click", () => void install("runtime"));
   installBrowserButton.addEventListener("click", () => void install("browser"));
   syncSkillsButton.addEventListener("click", () => void syncSkills());
   chooseDataButton.addEventListener("click", () => void chooseDataDir());
+  resetResourcesButton.addEventListener("click", () => void resetResources());
+  saveNetworkButton.addEventListener("click", () => void saveNetwork());
   opencodeDocsButton.addEventListener("click", () => void window.desktop.openOpencodeDocs());
   openLogsButton.addEventListener("click", () => void window.desktop.openLogs());
   clearLogButton.addEventListener("click", () => {

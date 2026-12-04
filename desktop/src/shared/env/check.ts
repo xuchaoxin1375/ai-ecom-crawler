@@ -1,11 +1,27 @@
 import fs from "node:fs/promises";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 
 import { findExecutable, runCommand } from "../exec";
 import { sha256Text } from "../manifest";
 import { desktopPaths } from "../paths";
 import type { CheckStatus, CommandResult, EnvCheck, EnvironmentManifest, EnvReport } from "../types";
+import {
+  browserCandidates,
+  browserExecutableCandidates,
+  emptyResolvedResources,
+  opencodeCandidates,
+  pythonCandidates,
+  skillsCandidates,
+  uvCandidates,
+  venvRootForPython,
+  type ResourceCandidate,
+  type ResourceOverrides,
+  type ResourceSearchOptions,
+  type ResolvedResource,
+  type ResolvedResources,
+} from "./resources";
 
 export interface CheckDeps {
   platform: NodeJS.Platform;
@@ -25,6 +41,9 @@ export interface CheckOptions {
   home: string;
   dataRoot: string;
   backendRoot: string;
+  overrides?: ResourceOverrides;
+  userHome?: string;
+  env?: NodeJS.ProcessEnv;
 }
 
 export function createDefaultCheckDeps(): CheckDeps {
@@ -105,6 +124,12 @@ function executableCall(file: string, args: string[]): [string, string[]] {
   if (process.platform === "win32" && /\.(cmd|bat)$/i.test(file)) {
     return [process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", file, ...args]];
   }
+  if (process.platform === "win32" && /\.ps1$/i.test(file)) {
+    return [
+      "powershell.exe",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file, ...args],
+    ];
+  }
   return [file, args];
 }
 
@@ -119,11 +144,63 @@ function check(
   return { id, label, level, status, detail, ...(action ? { action } : {}) };
 }
 
+function respectOverride(candidates: ResourceCandidate[]): ResourceCandidate[] {
+  const overrides = candidates.filter((candidate) => candidate.source === "override");
+  return overrides.length > 0 ? overrides : candidates;
+}
+
+function resolved(candidate: ResourceCandidate): ResolvedResource {
+  return {
+    path: candidate.path,
+    source: candidate.source,
+    label: candidate.label,
+  };
+}
+
+function appendExecutableCandidate(
+  candidates: ResourceCandidate[],
+  executable: string | null,
+  label: string,
+): void {
+  if (!executable) return;
+  if (candidates.some((candidate) => candidate.path.toLowerCase() === executable.toLowerCase())) {
+    return;
+  }
+  candidates.push({ path: executable, source: "path", label });
+}
+
+async function countSkillFiles(deps: CheckDeps, root: string, depth = 0): Promise<number> {
+  if (depth > 3) return 0;
+  const entries = await deps.listDir(root);
+  let count = 0;
+  for (const name of entries) {
+    const full = path.join(root, name);
+    if (await deps.isFile(path.join(full, "SKILL.md"))) {
+      count += 1;
+      continue;
+    }
+    if (await deps.exists(full)) {
+      count += await countSkillFiles(deps, full, depth + 1);
+    }
+  }
+  return count;
+}
+
 export async function checkEnvironment(
   options: CheckOptions,
   deps: CheckDeps = createDefaultCheckDeps(),
 ): Promise<EnvReport> {
   const paths = desktopPaths(options.home, options.backendRoot, options.dataRoot, deps.platform);
+  const search: ResourceSearchOptions = {
+    home: options.home,
+    backendRoot: options.backendRoot,
+    platform: deps.platform,
+    userHome: options.userHome ?? os.homedir(),
+    env: options.env ?? process.env,
+    overrides: options.overrides,
+  };
+  const resolvedResources: ResolvedResources = emptyResolvedResources();
+  const env = search.env ?? process.env;
   const checks: EnvCheck[] = [];
   const add = (item: EnvCheck) => checks.push(item);
 
@@ -179,47 +256,94 @@ export async function checkEnvironment(
       `可用约 ${Math.floor(freeBytes / 1024 / 1024 / 1024)} GB。`));
   }
 
-  let uvPath: string | null = (await deps.isFile(paths.uvPath)) ? paths.uvPath : null;
-  if (!uvPath) uvPath = await deps.findExecutable("uv");
-  if (!uvPath) {
-    add(check("uv", "uv", "required", "missing", "未找到 uv。", "运行环境安装"));
+  const uvChoices = respectOverride(uvCandidates(search));
+  if (!uvChoices.some((candidate) => candidate.source === "override")) {
+    appendExecutableCandidate(uvChoices, await deps.findExecutable("uv"), "PATH");
+  }
+  let uvCandidate: ResourceCandidate | null = null;
+  let uvVersion = "";
+  for (const candidate of uvChoices) {
+    if (!(await deps.isFile(candidate.path))) continue;
+    const result = await deps.run(candidate.path, ["--version"], { timeoutMs: 5_000 });
+    if (result.code === 0) {
+      uvCandidate = candidate;
+      uvVersion = firstLine(result.stdout || result.stderr);
+      break;
+    }
+  }
+  if (!uvCandidate) {
+    add(check("uv", "uv", "required", "missing",
+      "未找到可用的 uv；已检查托管目录和 PATH。", "安装 uv 或恢复自动检测"));
   } else {
-    const result = await deps.run(uvPath, ["--version"], { timeoutMs: 5_000 });
-    add(
-      result.code === 0
-        ? check("uv", "uv", "required", "ok", firstLine(result.stdout || result.stderr))
-        : check("uv", "uv", "required", "missing", `uv 无法执行：${firstLine(result.stderr)}`, "修复 uv"),
-    );
+    resolvedResources.uv = resolved(uvCandidate);
+    add(check("uv", "uv", "required", "ok",
+      `${uvVersion}（${uvCandidate.label}）`));
   }
 
-  const pythonExists = await deps.isFile(paths.venvPython);
-  if (!pythonExists) {
-    add(check("python", "托管 Python", "required", "missing",
-      `虚拟环境不存在：${paths.venvPython}`, "运行环境安装"));
-    add(check("venv", "后端依赖", "required", "missing", "虚拟环境尚未创建。", "运行环境安装"));
-  } else {
-    const version = await deps.run(paths.venvPython, ["--version"], { timeoutMs: 5_000 });
-    if (version.code !== 0) {
-      add(check("python", "托管 Python", "required", "missing",
-        `Python 无法执行：${firstLine(version.stderr)}`, "修复 Python"));
-    } else {
-      const text = firstLine(version.stdout || version.stderr);
-      add(
-        versionAtLeast(text, 3, 11)
-          ? check("python", "托管 Python", "required", "ok", text)
-          : check("python", "托管 Python", "required", "outdated", text, "安装 Python 3.11+"),
-      );
+  const pythonChoices = respectOverride(pythonCandidates(search));
+  if (!pythonChoices.some((candidate) => candidate.source === "override")) {
+    appendExecutableCandidate(pythonChoices, await deps.findExecutable("python"), "PATH");
+  }
+  let pythonCandidate: ResourceCandidate | null = null;
+  let pythonVersion = "";
+  const pythonErrors: string[] = [];
+  for (const candidate of pythonChoices) {
+    if (!(await deps.isFile(candidate.path))) {
+      if (candidate.source === "override") {
+        pythonErrors.push(`手动选择的解释器不存在：${candidate.path}`);
+      }
+      continue;
     }
-
+    const version = await deps.run(candidate.path, ["--version"], { timeoutMs: 5_000 });
+    if (version.code !== 0) {
+      if (candidate.source === "override") {
+        pythonErrors.push(`Python 无法执行：${firstLine(version.stderr)}`);
+      }
+      continue;
+    }
+    const text = firstLine(version.stdout || version.stderr);
+    if (!versionAtLeast(text, 3, 11)) {
+      if (candidate.source === "override") {
+        pythonErrors.push(`Python 版本低于 3.11：${text}`);
+      }
+      continue;
+    }
     const imports = await deps.run(
-      paths.venvPython,
+      candidate.path,
       ["-c", "import ecom_crawler, fastapi, uvicorn; print('ok')"],
       { timeoutMs: 15_000 },
     );
     if (imports.code !== 0) {
-      add(check("venv", "后端依赖", "required", "missing",
-        `后端依赖不可导入：${firstLine(imports.stderr)}`, "重新同步后端依赖"));
-    } else {
+      if (candidate.source === "override") {
+        pythonErrors.push(`后端依赖不可导入：${firstLine(imports.stderr)}`);
+      }
+      continue;
+    }
+    pythonCandidate = candidate;
+    pythonVersion = text;
+    break;
+  }
+
+  let pythonPath: string | null = null;
+  if (!pythonCandidate) {
+    const detail = pythonErrors.length > 0
+      ? pythonErrors.join("；")
+      : "未找到可用的 Python 3.11+ 虚拟环境；已检查托管目录、app/.venv、仓库根 .venv、crawl-base 和 PATH。";
+    add(check("python", "Python 环境", "required", "missing", detail, "选择虚拟环境或安装运行环境"));
+    add(check("venv", "后端依赖", "required", "missing", "没有可导入后端依赖的 Python 环境。", "选择虚拟环境或安装运行环境"));
+  } else {
+    pythonPath = pythonCandidate.path;
+    const venvRoot = pythonCandidate.root ?? venvRootForPython(pythonCandidate.path);
+    resolvedResources.python = resolved(pythonCandidate);
+    resolvedResources.venv = {
+      path: venvRoot,
+      source: pythonCandidate.source,
+      label: pythonCandidate.label,
+    };
+    add(check("python", "Python 环境", "required", "ok",
+      `${pythonVersion}（${pythonCandidate.label}：${pythonCandidate.path}）`));
+
+    if (pythonCandidate.source === "managed") {
       let manifest: EnvironmentManifest | null = null;
       try {
         const parsed = JSON.parse(
@@ -243,6 +367,10 @@ export async function checkEnvironment(
         add(check("venv", "后端依赖", "required", "unverified",
           "依赖可导入，但尚未记录锁文件哈希。", "运行环境修复"));
       }
+    } else {
+      add(check("venv", "后端依赖", "required", "unverified",
+        `使用已有虚拟环境：${venvRoot}；依赖可导入，但未记录 uv.lock 哈希。`,
+        "需要严格校验时改用托管环境"));
     }
   }
 
@@ -252,60 +380,148 @@ export async function checkEnvironment(
       : check("port", "本机端口", "required", "blocked", "无法绑定回环端口。", "检查网络或安全软件"),
   );
 
-  const browserEntries = await deps.listDir(paths.browserRoot);
-  const hasManagedBrowser = browserEntries.some((name) =>
-    /^(chromium|chrome)-/i.test(name),
-  );
-  const systemBrowsers = deps.platform === "win32"
-    ? [
-        path.join(process.env.PROGRAMFILES || "C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe"),
-        path.join(process.env["PROGRAMFILES(X86)"] || "C:\\Program Files (x86)", "Microsoft", "Edge", "Application", "msedge.exe"),
-      ]
-    : [
-        "/usr/bin/google-chrome",
-        "/usr/bin/chromium",
-        "/usr/bin/chromium-browser",
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-      ];
-  let systemBrowser: string | null = null;
-  for (const candidate of systemBrowsers) {
-    if (await deps.isFile(candidate)) {
-      systemBrowser = candidate;
+  const browserExeChoices = respectOverride(browserExecutableCandidates(search));
+  let browserExeCandidate: ResourceCandidate | null = null;
+  for (const candidate of browserExeChoices) {
+    if (await deps.isFile(candidate.path)) {
+      browserExeCandidate = candidate;
       break;
     }
   }
-  add(
-    hasManagedBrowser || systemBrowser
-      ? check("browser", "浏览器采集", "feature", "ok",
-        hasManagedBrowser ? "已安装托管 Chromium。" : `使用系统浏览器：${systemBrowser}`)
-      : check("browser", "浏览器采集", "feature", "missing",
-        "未找到 Patchright Chromium 或系统 Chrome／Edge。", "安装浏览器环境"),
-  );
+  if (browserExeCandidate) {
+    resolvedResources.browserExecutable = resolved(browserExeCandidate);
+    add(check("browser", "浏览器采集", "feature", "ok",
+      `使用系统浏览器：${browserExeCandidate.path}（${browserExeCandidate.label}）`));
+  } else if (browserExeChoices.some((candidate) => candidate.source === "override")) {
+    add(check("browser", "浏览器采集", "feature", "missing",
+      `手动选择的浏览器不可用：${browserExeChoices[0]?.path ?? ""}`, "重新选择或恢复自动检测"));
+  } else {
+    const browserChoices = respectOverride(browserCandidates(search));
+    let browserCandidate: ResourceCandidate | null = null;
+    for (const candidate of browserChoices) {
+      const entries = await deps.listDir(candidate.path);
+      if (entries.some((name) => /^(chromium|chrome)-/i.test(name))) {
+        browserCandidate = candidate;
+        break;
+      }
+    }
+    if (browserCandidate) {
+      resolvedResources.browser = resolved(browserCandidate);
+      add(check("browser", "浏览器采集", "feature", "ok",
+        `使用已有 Playwright／Patchright 浏览器：${browserCandidate.path}（${browserCandidate.label}）`));
+    } else if (browserChoices.some((candidate) => candidate.source === "override")) {
+      add(check("browser", "浏览器采集", "feature", "missing",
+        `手动选择的浏览器目录不可用：${browserChoices[0]?.path ?? ""}`, "重新选择或恢复自动检测"));
+    } else {
+      const systemBrowsers = deps.platform === "win32"
+        ? [
+            path.join(env.PROGRAMFILES || "C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe"),
+            path.join(env.PROGRAMFILES || "C:\\Program Files", "Microsoft", "Edge", "Application", "msedge.exe"),
+            path.join(env["PROGRAMFILES(X86)"] || "C:\\Program Files (x86)", "Google", "Chrome", "Application", "chrome.exe"),
+            path.join(env["PROGRAMFILES(X86)"] || "C:\\Program Files (x86)", "Microsoft", "Edge", "Application", "msedge.exe"),
+            path.join(env.LOCALAPPDATA || "", "Google", "Chrome", "Application", "chrome.exe"),
+            path.join(env.LOCALAPPDATA || "", "Microsoft", "Edge", "Application", "msedge.exe"),
+          ]
+        : [
+            "/usr/bin/google-chrome",
+            "/usr/bin/chromium",
+            "/usr/bin/chromium-browser",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+          ];
+      let systemBrowser: string | null = null;
+      for (const candidate of systemBrowsers) {
+        if (candidate && (await deps.isFile(candidate))) {
+          systemBrowser = candidate;
+          break;
+        }
+      }
+      if (!systemBrowser) {
+        for (const name of ["chrome", "msedge"]) {
+          const found = await deps.findExecutable(name);
+          if (found && (await deps.isFile(found))) {
+            systemBrowser = found;
+            break;
+          }
+        }
+      }
+      if (systemBrowser) {
+        resolvedResources.browserExecutable = {
+          path: systemBrowser,
+          source: "system",
+          label: "系统浏览器",
+        };
+        add(check("browser", "浏览器采集", "feature", "ok", `使用系统浏览器：${systemBrowser}`));
+      } else {
+        add(check("browser", "浏览器采集", "feature", "missing",
+          "未找到 Patchright Chromium、Playwright 浏览器或系统 Chrome／Edge。", "安装浏览器环境"));
+      }
+    }
+  }
 
-  let opencodePath: string | null = (await deps.isFile(paths.opencodePath)) ? paths.opencodePath : null;
-  if (!opencodePath) opencodePath = await deps.findExecutable("opencode");
-  if (!opencodePath) {
+  const opencodeChoices = respectOverride(opencodeCandidates(search));
+  if (!opencodeChoices.some((candidate) => candidate.source === "override")) {
+    appendExecutableCandidate(opencodeChoices, await deps.findExecutable("opencode"), "PATH");
+  }
+  let opencodeCandidate: ResourceCandidate | null = null;
+  let opencodeVersion = "";
+  for (const candidate of opencodeChoices) {
+    if (!(await deps.isFile(candidate.path))) continue;
+    const [command, commandArgs] = executableCall(candidate.path, ["--version"]);
+    const version = await deps.run(command, commandArgs, { timeoutMs: 8_000 });
+    if (version.code === 0) {
+      opencodeCandidate = candidate;
+      opencodeVersion = firstLine(version.stdout || version.stderr);
+      break;
+    }
+  }
+  if (!opencodeCandidate) {
     add(check("opencode", "AI 构建", "feature", "missing",
       "未找到 OpenCode；已有规则仍可运行。安装与配置见 https://opencode.ai/docs/，也可设置 OPENCODE_BIN。",
       "打开官方安装说明"));
   } else {
-    const [command, commandArgs] = executableCall(opencodePath, ["--version"]);
-    const version = await deps.run(command, commandArgs, { timeoutMs: 8_000 });
-    add(
-      version.code === 0
-        ? check("opencode", "AI 构建", "feature", "ok", firstLine(version.stdout || version.stderr))
-        : check("opencode", "AI 构建", "feature", "missing",
-          `OpenCode 无法执行：${firstLine(version.stderr)}`, "检查 OpenCode 安装"),
-    );
+    resolvedResources.opencode = resolved(opencodeCandidate);
+    add(check("opencode", "AI 构建", "feature", "ok",
+      `${opencodeVersion}（${opencodeCandidate.label}：${opencodeCandidate.path}）`));
   }
 
-  const skillEntries = await deps.listDir(paths.skillsRoot);
-  add(
-    skillEntries.length > 0
-      ? check("skills", "构建技能", "feature", "ok", `已找到 ${skillEntries.length} 个技能条目。`)
-      : check("skills", "构建技能", "feature", "missing",
-        "未同步构建技能；AI 构建可能缺少分析方法。", "同步技能"),
-  );
+  const skillChoices = respectOverride(skillsCandidates(search));
+  if (!skillChoices.some((candidate) => candidate.source === "override")) {
+    const repoParent = path.dirname(path.resolve(options.backendRoot, ".."));
+    const currentRepo = path.basename(path.resolve(options.backendRoot, ".."));
+    for (const name of await deps.listDir(repoParent)) {
+      if (name === currentRepo) continue;
+      const candidatePath = path.join(repoParent, name, "skills");
+      if (skillChoices.some((candidate) => candidate.path.toLowerCase() === candidatePath.toLowerCase())) {
+        continue;
+      }
+      skillChoices.push({
+        path: candidatePath,
+        source: "auto",
+        label: `${name}/skills`,
+      });
+    }
+  }
+  let skillsCandidate: ResourceCandidate | null = null;
+  let skillsCount = 0;
+  for (const candidate of skillChoices) {
+    const count = await countSkillFiles(deps, candidate.path);
+    if (count > 0) {
+      skillsCandidate = candidate;
+      skillsCount = count;
+      break;
+    }
+  }
+  if (skillsCandidate) {
+    resolvedResources.skills = resolved(skillsCandidate);
+    add(check("skills", "构建技能", "feature", "ok",
+      `使用${skillsCandidate.label}：${skillsCandidate.path}（${skillsCount} 个 SKILL.md）`));
+  } else if (skillChoices.some((candidate) => candidate.source === "override")) {
+    add(check("skills", "构建技能", "feature", "missing",
+      `手动选择的技能目录不可用：${skillChoices[0]?.path ?? ""}`, "重新选择或恢复自动检测"));
+  } else {
+    add(check("skills", "构建技能", "feature", "missing",
+      "未找到构建技能；已扫描托管目录、项目 skills、OpenCode／Claude／Agents／Codex 技能目录。", "同步技能"));
+  }
 
   const requiredTools = ["git", "curl", "rg", "jq"];
   const missingTools: string[] = [];
@@ -322,11 +538,11 @@ export async function checkEnvironment(
   const dbPath = path.join(paths.dataRoot, "tasks.db");
   if (!(await deps.isFile(dbPath))) {
     add(check("database", "任务账本", "required", "ok", "尚未创建账本，首次运行会新建。"));
-  } else if (!pythonExists) {
-    add(check("database", "任务账本", "required", "unverified", "账本存在，但虚拟环境缺失，暂不能检查。"));
+  } else if (!pythonPath) {
+    add(check("database", "任务账本", "required", "unverified", "账本存在，但 Python 环境缺失，暂不能检查。"));
   } else {
     const result = await deps.run(
-      paths.venvPython,
+      pythonPath,
       [
         "-c",
         "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print(c.execute('PRAGMA quick_check').fetchone()[0]); c.close()",
@@ -364,5 +580,6 @@ export async function checkEnvironment(
     ok: !requiredFailed,
     degraded,
     checks,
+    resolved: resolvedResources,
   };
 }

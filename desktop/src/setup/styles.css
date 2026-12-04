@@ -275,6 +275,80 @@ h2 {
   letter-spacing: 0.04em;
 }
 
+.resources {
+  display: grid;
+}
+
+.resource-row {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.resource-row:first-child {
+  border-top: 0;
+}
+
+.resource-label {
+  font-weight: 600;
+}
+
+.resource-path {
+  color: var(--text);
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.resource-meta {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.resource-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.network-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.network-grid label {
+  display: grid;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.network-grid input {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.network-grid input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.hint {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
 .log-panel {
   padding-bottom: 14px;
 }
@@ -326,6 +400,14 @@ h2 {
   }
 
   .check-detail {
+    grid-column: 1 / -1;
+  }
+
+  .resource-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .resource-main {
     grid-column: 1 / -1;
   }
 

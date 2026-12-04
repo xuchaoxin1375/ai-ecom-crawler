@@ -78,7 +78,7 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 图标脚本：`desktop/scripts/generate_icon.py`，PEP 723 声明 Pillow；`npm run generate:icon` 生成 `desktop/build/icon.png`、`desktop/build/icon.ico` 和 `desktop/resources/icon.png`。ICO 包含 16／24／32／48／64／128／256 七种尺寸。
 - 图标视觉：蜘蛛身体和八条腿经过 Catmull-Rom 平滑，腿部和关节为圆角；蛛网使用低透明度青色八边形环和辐条。16／24 像素下仍可识别主体。
 - 窗口图标：`desktop/src/main/main.ts` 的环境检查窗口和工作台窗口都设置 `icon: windowIconPath()`；开发版读取 `resources/icon.png`，打包版读取 `resources/icon.png`。
-- 打包：`npm run package:dir` 通过；`npm run package:win` 通过，生成 `desktop/release/win-unpacked/AI Ecom Crawler.exe`（250,842,112 字节）和 `desktop/release/AI Ecom Crawler-Setup-0.1.0-x64.exe`（123,591,105 字节，SHA256 `D19FA96D9D9073821BF7FA257CB07688C25984F30FFE84F3FD9152E9980A1879`），以及 `.blockmap`。
+- 打包：`npm run package:dir` 通过；`npm run package:win` 通过，生成 `desktop/release/win-unpacked/AI Ecom Crawler.exe`（250,842,112 字节）和 `desktop/release/AI Ecom Crawler-Setup-0.1.0-x64.exe`（123,602,570 字节，SHA256 `08A8F1A5154EC57013596E6474E9EE61BE8CFBF98D1A1F1C2FF7C7B96DBDECD7`），以及 `.blockmap`。
 - 图标嵌入：用 `System.Drawing.Icon.ExtractAssociatedIcon` 提取便携版 exe 和安装器图标，均显示蜘蛛／蛛网图案；预览只写入仓库外临时目录。
 - 测试：`npm run typecheck` 通过；`npm test` 3 个测试文件、10 项通过；Electron E2E 4 项通过（开发版启动、检查页技能同步、打包版启动、缺运行环境阻断）。
 - 未覆盖：安装器启动、安装目录选择、升级、卸载、静默安装、干净 Windows 机器、SmartScreen 实际提示、任务栏／Alt-Tab 图标视觉走查、代码签名和自动更新。未调用真实模型，未写入正式账本。

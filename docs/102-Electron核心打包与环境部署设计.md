@@ -7,7 +7,7 @@ updated: 2026-12-04
 
 # Electron 核心打包与环境部署设计
 
-> **状态（2026-12-04）**：方向已由项目方确认；P1 已实现待验收（[SPEC-102](specs/SPEC-102.md) `implemented`），P2 技能同步、OpenCode 引导和已有数据目录确认已实现待验收（[SPEC-104](specs/SPEC-104.md) `implemented`），蜘蛛图标和未签名 NSIS 安装包已实现待验收（[SPEC-105](specs/SPEC-105.md) `implemented`）。首版只做 Windows；Python、Chromium、OpenCode 和构建技能不由 Electron 包内置。代码签名和自动更新仍为后续切片。
+> **状态（2026-12-04）**：方向已由项目方确认；P1 已实现待验收（[SPEC-102](specs/SPEC-102.md) `implemented`），P2 技能同步、OpenCode 引导和已有数据目录确认已实现待验收（[SPEC-104](specs/SPEC-104.md) `implemented`），蜘蛛图标和未签名 NSIS 安装包已实现待验收（[SPEC-105](specs/SPEC-105.md) `implemented`），已有依赖扫描、系统浏览器和网络设置已实现待验收（[SPEC-106](specs/SPEC-106.md) `implemented`）。首版只做 Windows；Python、Chromium、OpenCode 和构建技能不由 Electron 包内置。代码签名和自动更新仍为后续切片。
 
 ## 用途与边界
 
@@ -21,6 +21,7 @@ updated: 2026-12-04
 - 托管 Python、虚拟环境、Chromium、OpenCode 和技能的目录与清单。
 - Electron 启动 FastAPI、登录、加载工作台和退出回收。
 - 数据目录选择、旧数据导入和升级边界。
+- 已有依赖扫描、手动位置、系统浏览器、安装代理和浏览器下载源。
 - Windows 便携目录到 NSIS 安装包的交付顺序。
 
 不覆盖：
@@ -390,6 +391,7 @@ sequenceDiagram
 | P0 | ADR、设计、SPEC-102 | 边界、检查项、目录和 AC 可评审 |
 | P1 | Electron 空壳、本地检查页、sidecar 启停、登录和工作台加载 | 便携目录可启动，必需项缺失时阻断，退出无孤儿进程 |
 | P2 | 部署脚本 runtime／browser、技能同步、OpenCode 引导、已有数据目录确认 | 干净机器可安装 Python、venv、Chromium；技能固定版本可同步；已有账本可确认后原地使用 |
+| P2.5 | 已有依赖扫描、手动位置、系统浏览器、代理与浏览器下载源 | 空托管目录可复用现有 venv／技能／浏览器；可选择系统 Chrome／Edge；网络设置可保存 |
 | P3 | OpenCode 自动安装、数据复制迁移、技能增量更新 | 另行规格；不默认静默下载或覆盖用户数据 |
 | P4 | 蜘蛛图标、未签名 NSIS 安装包 | 图标与安装器可生成；安装、升级和卸载仍需干净机器验收 |
 | P5 | 代码签名、自动更新 | 另行规格和发布验收 |

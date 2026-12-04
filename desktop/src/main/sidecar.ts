@@ -9,6 +9,8 @@ export interface SidecarOptions {
   dataRoot: string;
   logsRoot: string;
   skillsRoot?: string;
+  browserRoot?: string;
+  browserExecutable?: string;
   port: number;
   token: string;
 }
@@ -68,6 +70,13 @@ export async function startSidecar(options: SidecarOptions): Promise<Sidecar> {
         PYTHONUTF8: "1",
         PYTHONIOENCODING: "utf-8",
         ...(options.skillsRoot ? { ECOM_BUILD_SKILLS_DIR: options.skillsRoot } : {}),
+        ...(options.browserRoot ? { PLAYWRIGHT_BROWSERS_PATH: options.browserRoot } : {}),
+        ...(options.browserExecutable
+          ? {
+              ECOM_BROWSER_EXECUTABLE: options.browserExecutable,
+              SCRAPLING_EXECUTABLE_PATH: options.browserExecutable,
+            }
+          : {}),
       },
       stdio: ["ignore", logFd, logFd],
       windowsHide: true,

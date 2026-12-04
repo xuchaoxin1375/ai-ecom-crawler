@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import time
 from datetime import UTC, datetime
@@ -145,8 +146,12 @@ def audit_urls(
     from patchright.sync_api import sync_playwright
 
     results: list[dict[str, Any]] = []
+    executable = os.environ.get("ECOM_BROWSER_EXECUTABLE", "").strip() or None
+    launch_options: dict[str, Any] = {"headless": headless}
+    if executable:
+        launch_options["executable_path"] = executable
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=headless)
+        browser = playwright.chromium.launch(**launch_options)
         page = browser.new_page()
         try:
             for url in urls:

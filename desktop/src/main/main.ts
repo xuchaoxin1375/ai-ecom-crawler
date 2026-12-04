@@ -1,18 +1,30 @@
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
 import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
 
 import { checkEnvironment, createDefaultCheckDeps } from "../shared/env/check";
-import { defaultDesktopHome, desktopPaths } from "../shared/paths";
-import type { EnvReport } from "../shared/types";
+import { runCommand } from "../shared/exec";
+import { normalizeNetworkSettings } from "../shared/network";
+import { defaultDesktopHome } from "../shared/paths";
+import { countSkillFiles } from "../shared/skills";
+import type {
+  EnvReport,
+  NetworkSettings,
+  ResourceKind,
+  ResourceOverrides,
+} from "../shared/types";
 import { inspectDataRoot } from "./data-root";
 import { findFreePort, startSidecar, type Sidecar } from "./sidecar";
 
 interface DesktopConfig {
   dataRoot?: string;
+  resources?: ResourceOverrides;
+  proxy?: string;
+  browserDownloadHost?: string;
 }
 
 type InstallProfile = "runtime" | "browser" | "build" | "full";
@@ -27,10 +39,14 @@ let sidecar: Sidecar | null = null;
 let quitting = false;
 
 function configPath(): string {
+  const configured = process.env.ECOM_DESKTOP_CONFIG?.trim();
+  if (configured) return path.resolve(configured);
   return path.join(app.getPath("userData"), "desktop-config.json");
 }
 
 function resolveBackendRoot(): string {
+  const configured = process.env.ECOM_DESKTOP_BACKEND?.trim();
+  if (configured) return path.resolve(configured);
   if (app.isPackaged) {
     return path.join(process.resourcesPath, "backend", "app");
   }
@@ -64,8 +80,159 @@ async function saveConfig(): Promise<void> {
   await fs.writeFile(configPath(), `${JSON.stringify(config, null, 2)}\n`, "utf8");
 }
 
+function executableCommand(file: string, args: string[]): [string, string[]] {
+  if (process.platform === "win32" && /\.(cmd|bat)$/i.test(file)) {
+    return [process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", file, ...args]];
+  }
+  if (process.platform === "win32" && /\.ps1$/i.test(file)) {
+    return [
+      "powershell.exe",
+      ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file, ...args],
+    ];
+  }
+  return [file, args];
+}
+
 async function runCheck(): Promise<EnvReport> {
-  return checkEnvironment({ home, dataRoot, backendRoot }, createDefaultCheckDeps());
+  return checkEnvironment(
+    { home, dataRoot, backendRoot, overrides: config.resources },
+    createDefaultCheckDeps(),
+  );
+}
+
+function pythonFromDirectory(directory: string): string | null {
+  const candidates = process.platform === "win32"
+    ? [path.join(directory, "Scripts", "python.exe"), path.join(directory, "python.exe")]
+    : [path.join(directory, "bin", "python"), path.join(directory, "python")];
+  return candidates.find((candidate) => existsSync(candidate)) ?? null;
+}
+
+async function describeExecutable(file: string): Promise<string | null> {
+  const [command, args] = executableCommand(file, ["--version"]);
+  const result = await runCommand(command, args, { timeoutMs: 8_000 });
+  if (result.code !== 0) return null;
+  return (result.stdout || result.stderr).trim().split(/\r?\n/)[0] || "可执行";
+}
+
+async function chooseResource(kind: ResourceKind): Promise<EnvReport | null> {
+  const parent = setupWindow && !setupWindow.isDestroyed() ? setupWindow : undefined;
+  const dialogOptions: Electron.OpenDialogOptions = {
+    title: "选择依赖位置",
+    properties: ["openDirectory"],
+  };
+  if (kind === "opencode") {
+    dialogOptions.properties = ["openFile"];
+    dialogOptions.filters = [{ name: "OpenCode", extensions: ["exe", "cmd", "bat", "ps1"] }];
+    dialogOptions.title = "选择 OpenCode 可执行文件";
+  } else if (kind === "browser-executable") {
+    dialogOptions.properties = ["openFile"];
+    dialogOptions.filters = [{ name: "Chrome／Edge", extensions: ["exe"] }];
+    dialogOptions.title = "选择系统浏览器可执行文件";
+  }
+  const result = parent
+    ? await dialog.showOpenDialog(parent, dialogOptions)
+    : await dialog.showOpenDialog(dialogOptions);
+  if (result.canceled || !result.filePaths[0]) return null;
+  const selected = result.filePaths[0];
+  const next: ResourceOverrides = { ...config.resources };
+
+  if (kind === "python") {
+    const pythonPath = pythonFromDirectory(selected);
+    if (!pythonPath) {
+      await dialog.showMessageBox({
+        type: "error",
+        title: "虚拟环境不可用",
+        message: "所选目录中没有找到虚拟环境 Python。",
+        detail: "请选择包含 Scripts/python.exe 或 bin/python 的虚拟环境目录。",
+      });
+      return null;
+    }
+    next.pythonPath = pythonPath;
+    next.venvRoot = selected;
+  } else if (kind === "skills") {
+    const count = await countSkillFiles(selected);
+    if (count === 0) {
+      await dialog.showMessageBox({
+        type: "error",
+        title: "技能目录不可用",
+        message: "所选目录中没有找到 SKILL.md。",
+        detail: selected,
+      });
+      return null;
+    }
+    next.skillsRoot = selected;
+  } else if (kind === "browser") {
+    const entries = await fs.readdir(selected).catch(() => [] as string[]);
+    if (!entries.some((entry) => /^(chromium|chrome)-/i.test(entry))) {
+      await dialog.showMessageBox({
+        type: "error",
+        title: "浏览器目录不可用",
+        message: "所选目录中没有找到 Chromium 或 Chrome。",
+        detail: "请选择 ms-playwright、Patchright 或托管浏览器根目录。",
+      });
+      return null;
+    }
+    next.browserRoot = selected;
+    delete next.browserExecutable;
+  } else if (kind === "browser-executable") {
+    if (!existsSync(selected)) {
+      await dialog.showMessageBox({
+        type: "error",
+        title: "浏览器不可用",
+        message: "所选文件不存在。",
+        detail: selected,
+      });
+      return null;
+    }
+    next.browserExecutable = selected;
+    delete next.browserRoot;
+  } else if (kind === "opencode") {
+    const version = await describeExecutable(selected);
+    if (!version) {
+      await dialog.showMessageBox({
+        type: "error",
+        title: "OpenCode 不可用",
+        message: "所选文件无法执行 --version。",
+        detail: selected,
+      });
+      return null;
+    }
+    next.opencodePath = selected;
+  } else {
+    return null;
+  }
+
+  config = { ...config, resources: next };
+  if (Object.keys(next).length === 0) delete config.resources;
+  await saveConfig();
+  return runCheck();
+}
+
+async function resetResources(): Promise<EnvReport> {
+  config = {
+    dataRoot: config.dataRoot,
+    ...(config.proxy ? { proxy: config.proxy } : {}),
+    ...(config.browserDownloadHost
+      ? { browserDownloadHost: config.browserDownloadHost }
+      : {}),
+  };
+  await saveConfig();
+  return runCheck();
+}
+
+async function saveNetworkSettings(settings: NetworkSettings): Promise<NetworkSettings> {
+  const normalized = normalizeNetworkSettings(settings);
+  config = {
+    ...config,
+    ...(normalized.proxy ? { proxy: normalized.proxy } : {}),
+    ...(normalized.browserDownloadHost
+      ? { browserDownloadHost: normalized.browserDownloadHost }
+      : {}),
+  };
+  if (!normalized.proxy) delete config.proxy;
+  if (!normalized.browserDownloadHost) delete config.browserDownloadHost;
+  await saveConfig();
+  return normalized;
 }
 
 function sendSetupLine(line: string): void {
@@ -74,16 +241,56 @@ function sendSetupLine(line: string): void {
   }
 }
 
-function runSetup(profile: InstallProfile): Promise<EnvReport> {
+async function clearResources(kinds: ResourceKind[]): Promise<void> {
+  if (!config.resources) return;
+  const next: ResourceOverrides = { ...config.resources };
+  for (const kind of kinds) {
+    if (kind === "python") {
+      delete next.pythonPath;
+      delete next.venvRoot;
+    } else if (kind === "skills") {
+      delete next.skillsRoot;
+    } else if (kind === "browser") {
+      delete next.browserRoot;
+      delete next.browserExecutable;
+    } else if (kind === "opencode") {
+      delete next.opencodePath;
+    } else if (kind === "uv") {
+      delete next.uvPath;
+    }
+  }
+  config = { ...config, resources: next };
+  if (Object.keys(next).length === 0) delete config.resources;
+  await saveConfig();
+}
+
+async function runSetup(profile: InstallProfile): Promise<EnvReport> {
+  if (profile === "runtime" || profile === "full") await clearResources(["python"]);
+  if (profile === "browser" || profile === "full") await clearResources(["browser"]);
   return runCli(["install", "--profile", profile]);
 }
 
-function runSkillsSync(): Promise<EnvReport> {
+async function runSkillsSync(): Promise<EnvReport> {
+  await clearResources(["skills"]);
   return runCli(["skills", "sync"]);
 }
 
 function runCli(commandArgs: string[]): Promise<EnvReport> {
   const cli = path.join(app.getAppPath(), "dist", "setup", "cli.js");
+  const resourceArgs: string[] = [];
+  if (config.resources?.pythonPath) resourceArgs.push("--python", config.resources.pythonPath);
+  if (config.resources?.venvRoot) resourceArgs.push("--venv", config.resources.venvRoot);
+  if (config.resources?.skillsRoot) resourceArgs.push("--skills-dir", config.resources.skillsRoot);
+  if (config.resources?.browserRoot) resourceArgs.push("--browser-dir", config.resources.browserRoot);
+  if (config.resources?.browserExecutable) {
+    resourceArgs.push("--browser-executable", config.resources.browserExecutable);
+  }
+  if (config.resources?.opencodePath) resourceArgs.push("--opencode", config.resources.opencodePath);
+  if (config.resources?.uvPath) resourceArgs.push("--uv", config.resources.uvPath);
+  if (config.proxy) resourceArgs.push("--proxy", config.proxy);
+  if (config.browserDownloadHost) {
+    resourceArgs.push("--browser-download-host", config.browserDownloadHost);
+  }
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
@@ -96,6 +303,7 @@ function runCli(commandArgs: string[]): Promise<EnvReport> {
         dataRoot,
         "--backend",
         backendRoot,
+        ...resourceArgs,
         "--json",
       ],
       {
@@ -169,15 +377,22 @@ async function startWorkbench(): Promise<void> {
     return;
   }
 
-  const paths = desktopPaths(home, backendRoot, dataRoot);
+  const pythonPath = report.resolved?.python.path;
+  if (!pythonPath) throw new Error("没有解析到可用的 Python 环境。");
+  const browserExecutable = report.resolved?.browserExecutable.path ?? undefined;
+  const browserRoot = browserExecutable
+    ? undefined
+    : report.resolved?.browser.path ?? undefined;
   const port = await findFreePort();
   const token = crypto.randomBytes(32).toString("base64url");
   const current = await startSidecar({
-    pythonPath: paths.venvPython,
+    pythonPath,
     backendRoot,
     dataRoot,
     logsRoot: logsRoot(),
-    skillsRoot: paths.skillsRoot,
+    skillsRoot: report.resolved?.skills.path ?? undefined,
+    browserRoot,
+    browserExecutable,
     port,
     token,
   });
@@ -269,6 +484,8 @@ function registerIpc(): void {
     dataRoot,
     backendRoot,
     version: app.getVersion(),
+    proxy: config.proxy,
+    browserDownloadHost: config.browserDownloadHost,
   }));
   ipcMain.handle("desktop:check", () => runCheck());
   ipcMain.handle("desktop:install", (_event, profile: InstallProfile) => runSetup(profile));
@@ -318,6 +535,13 @@ function registerIpc(): void {
     await saveConfig();
     return runCheck();
   });
+  ipcMain.handle("desktop:choose-resource", (_event, kind: ResourceKind) =>
+    chooseResource(kind),
+  );
+  ipcMain.handle("desktop:reset-resources", () => resetResources());
+  ipcMain.handle("desktop:save-network", (_event, settings: NetworkSettings) =>
+    saveNetworkSettings(settings),
+  );
   ipcMain.handle("desktop:start", async () => {
     await startWorkbench();
     return { ok: true };

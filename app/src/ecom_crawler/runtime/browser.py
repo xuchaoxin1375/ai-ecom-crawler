@@ -144,10 +144,20 @@ class BrowserConfig:
                 if not isinstance(value, dict):
                     continue
                 page_by_type[str(item_type)] = _page_override(base_page, value)
+        env_executable = (
+            os.environ.get("ECOM_BROWSER_EXECUTABLE", "").strip() or None
+        )
+        env_real_chrome = os.environ.get("ECOM_BROWSER_REAL_CHROME", "").strip().lower() in {
+            "1",
+            "true",
+            "yes",
+        }
         launch = LaunchOptions(
             headless=bool(browser.get("headless", True)),
-            real_chrome=bool(browser.get("real_chrome", False)),
-            executable_path=_optional_string(browser.get("executable_path")),
+            real_chrome=bool(browser.get("real_chrome", env_real_chrome)),
+            executable_path=(
+                _optional_string(browser.get("executable_path")) or env_executable
+            ),
             extra_flags=tuple(
                 str(flag) for flag in browser.get("extra_flags", []) if str(flag).strip()
             ),

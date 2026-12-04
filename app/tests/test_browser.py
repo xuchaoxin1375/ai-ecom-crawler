@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import unittest
 import urllib.request
@@ -10,6 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import patch
 
 from ecom_crawler.execution import run_and_export
 from ecom_crawler.runtime.browser import (
@@ -307,6 +309,29 @@ class BrowserConfigTests(unittest.TestCase):
         self.assertEqual(config.page.wait_selector, "main")
         self.assertEqual(config.page_by_type["product"].wait_selector, "#ready")
         self.assertEqual(config.page_by_type["product"].wait_ms, 250)
+
+    def test_browser_env_supplies_system_executable(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"ECOM_BROWSER_EXECUTABLE": "C:/Program Files/Google/Chrome/Application/chrome.exe"},
+            clear=False,
+        ):
+            config = BrowserConfig.from_fetch({"browser": {}})
+        self.assertEqual(
+            config.launch.executable_path,
+            "C:/Program Files/Google/Chrome/Application/chrome.exe",
+        )
+
+    def test_rule_executable_overrides_environment(self) -> None:
+        with patch.dict(
+            os.environ,
+            {"ECOM_BROWSER_EXECUTABLE": "C:/system/chrome.exe"},
+            clear=False,
+        ):
+            config = BrowserConfig.from_fetch(
+                {"browser": {"executable_path": "C:/rule/msedge.exe"}}
+            )
+        self.assertEqual(config.launch.executable_path, "C:/rule/msedge.exe")
 
     def test_rule_accepts_browser_engines(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
