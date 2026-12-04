@@ -34,6 +34,25 @@ test("setup page checks the environment and opens the workbench", async () => {
   await app.close();
 });
 
+test.skip(!process.env.ECOM_E2E_SKILLS, "设置 ECOM_E2E_SKILLS=1 运行技能同步 UI 用例");
+test("setup page can sync skills from the pinned archive", async () => {
+  const app = await electron.launch({
+    args: [path.resolve(__dirname, "..")],
+    env: {
+      ...process.env,
+      ECOM_DESKTOP_HOME: home,
+      ECOM_DESKTOP_DATA: dataRoot,
+    },
+  });
+  const page = await app.firstWindow();
+  const sync = page.getByRole("button", { name: "同步技能" });
+  await expect(sync).toBeEnabled({ timeout: 60_000 });
+  await sync.click();
+  await expect(page.getByText(/已同步 \d+ 个技能/)).toBeVisible({ timeout: 180_000 });
+  await expect(page.getByText("环境已就绪")).toBeVisible({ timeout: 60_000 });
+  await app.close();
+});
+
 test.skip(!packaged, "设置 ECOM_E2E_PACKAGED 指向已打包的 exe 后运行");
 test("packaged app loads the local setup page and starts the sidecar", async () => {
   const app = await electron.launch({

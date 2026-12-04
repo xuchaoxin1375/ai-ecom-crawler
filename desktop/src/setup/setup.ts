@@ -18,7 +18,9 @@ const startButton = $<HTMLButtonElement>("start");
 const recheckButton = $<HTMLButtonElement>("recheck");
 const installRuntimeButton = $<HTMLButtonElement>("install-runtime");
 const installBrowserButton = $<HTMLButtonElement>("install-browser");
+const syncSkillsButton = $<HTMLButtonElement>("sync-skills");
 const chooseDataButton = $<HTMLButtonElement>("choose-data");
+const opencodeDocsButton = $<HTMLButtonElement>("opencode-docs");
 const openLogsButton = $<HTMLButtonElement>("open-logs");
 const clearLogButton = $<HTMLButtonElement>("clear-log");
 const quitButton = $<HTMLButtonElement>("quit");
@@ -43,6 +45,7 @@ function setBusy(next: boolean): void {
   recheckButton.disabled = next;
   installRuntimeButton.disabled = next;
   installBrowserButton.disabled = next;
+  syncSkillsButton.disabled = next;
   chooseDataButton.disabled = next;
   startButton.disabled = next || !current?.ok;
 }
@@ -172,6 +175,25 @@ async function install(profile: InstallProfile): Promise<void> {
   }
 }
 
+async function syncSkills(): Promise<void> {
+  if (busy) return;
+  setBusy(true);
+  setSummary("pending", "正在同步构建技能…", "下载固定提交的技能归档并校验 SHA256。");
+  appendLog("开始同步构建技能。");
+  unsubscribe?.();
+  unsubscribe = window.desktop.onSetupOutput((line) => appendLog(line));
+  try {
+    render(await window.desktop.syncSkills());
+  } catch (error) {
+    renderFailure(error);
+    setSummary("error", "技能同步失败", error instanceof Error ? error.message : String(error));
+  } finally {
+    unsubscribe?.();
+    unsubscribe = null;
+    setBusy(false);
+  }
+}
+
 async function start(): Promise<void> {
   if (busy || !current?.ok) return;
   setBusy(true);
@@ -207,7 +229,9 @@ async function init(): Promise<void> {
   recheckButton.addEventListener("click", () => void runCheck());
   installRuntimeButton.addEventListener("click", () => void install("runtime"));
   installBrowserButton.addEventListener("click", () => void install("browser"));
+  syncSkillsButton.addEventListener("click", () => void syncSkills());
   chooseDataButton.addEventListener("click", () => void chooseDataDir());
+  opencodeDocsButton.addEventListener("click", () => void window.desktop.openOpencodeDocs());
   openLogsButton.addEventListener("click", () => void window.desktop.openLogs());
   clearLogButton.addEventListener("click", () => {
     log.textContent = "";

@@ -8,6 +8,7 @@ import { app, BrowserWindow, dialog, ipcMain, session, shell } from "electron";
 import { checkEnvironment, createDefaultCheckDeps } from "../shared/env/check";
 import { defaultDesktopHome, desktopPaths } from "../shared/paths";
 import type { EnvReport } from "../shared/types";
+import { inspectDataRoot } from "./data-root";
 import { findFreePort, startSidecar, type Sidecar } from "./sidecar";
 
 interface DesktopConfig {
@@ -69,15 +70,21 @@ function sendSetupLine(line: string): void {
 }
 
 function runSetup(profile: InstallProfile): Promise<EnvReport> {
+  return runCli(["install", "--profile", profile]);
+}
+
+function runSkillsSync(): Promise<EnvReport> {
+  return runCli(["skills", "sync"]);
+}
+
+function runCli(commandArgs: string[]): Promise<EnvReport> {
   const cli = path.join(app.getAppPath(), "dist", "setup", "cli.js");
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
       [
         cli,
-        "install",
-        "--profile",
-        profile,
+        ...commandArgs,
         "--home",
         home,
         "--data-root",
@@ -113,14 +120,14 @@ function runSetup(profile: InstallProfile): Promise<EnvReport> {
     child.once("error", (error) => reject(error));
     child.once("close", (code) => {
       if (code !== 0) {
-        reject(new Error(stderr.trim() || `环境安装失败（退出码 ${code}）`));
+        reject(new Error(stderr.trim() || `环境命令失败（退出码 ${code}）`));
         return;
       }
       try {
         const report = JSON.parse(stdout.trim()) as EnvReport;
         resolve(report);
       } catch {
-        reject(new Error("环境安装完成，但没有返回可读的检查结果。"));
+        reject(new Error("环境命令完成，但没有返回可读的检查结果。"));
       }
     });
   });
@@ -165,6 +172,7 @@ async function startWorkbench(): Promise<void> {
     backendRoot,
     dataRoot,
     logsRoot: logsRoot(),
+    skillsRoot: paths.skillsRoot,
     port,
     token,
   });
@@ -257,6 +265,10 @@ function registerIpc(): void {
   }));
   ipcMain.handle("desktop:check", () => runCheck());
   ipcMain.handle("desktop:install", (_event, profile: InstallProfile) => runSetup(profile));
+  ipcMain.handle("desktop:sync-skills", () => runSkillsSync());
+  ipcMain.handle("desktop:open-opencode-docs", () =>
+    shell.openExternal("https://opencode.ai/docs/"),
+  );
   ipcMain.handle("desktop:choose-data-dir", async () => {
     const options: Electron.OpenDialogOptions = {
       title: "选择数据目录",
@@ -266,7 +278,35 @@ function registerIpc(): void {
       ? await dialog.showOpenDialog(setupWindow, options)
       : await dialog.showOpenDialog(options);
     if (result.canceled || !result.filePaths[0]) return null;
-    dataRoot = result.filePaths[0];
+    const selected = result.filePaths[0];
+    const inspection = await inspectDataRoot(selected);
+    if (!inspection.readable) {
+      await dialog.showMessageBox({
+        type: "error",
+        title: "数据目录不可读",
+        message: "无法读取所选目录，请检查权限后重试。",
+        detail: selected,
+      });
+      return null;
+    }
+    if (inspection.hasLedger) {
+      const confirmOptions: Electron.MessageBoxOptions = {
+        type: "question",
+        buttons: ["直接使用此目录", "取消"],
+        defaultId: 0,
+        cancelId: 1,
+        title: "检测到已有数据",
+        message: "检测到已有任务账本",
+        detail:
+          `将直接使用 ${selected}，不会移动或覆盖其中的 tasks.db、rules/ 和 out/。` +
+          "如果原目录仍被另一个服务使用，请先停止原服务，避免两个进程同时写账本。",
+      };
+      const confirm = setupWindow
+        ? await dialog.showMessageBox(setupWindow, confirmOptions)
+        : await dialog.showMessageBox(confirmOptions);
+      if (confirm.response !== 0) return null;
+    }
+    dataRoot = selected;
     config = { ...config, dataRoot };
     await saveConfig();
     return runCheck();

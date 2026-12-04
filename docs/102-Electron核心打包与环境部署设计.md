@@ -7,7 +7,7 @@ updated: 2026-12-04
 
 # Electron 核心打包与环境部署设计
 
-> **状态（2026-12-04）**：方向已由项目方确认；P1 已实现待验收（[SPEC-102](specs/SPEC-102.md) `implemented`），覆盖 Windows 便携版壳、环境检查、runtime／browser 安装和 sidecar 启动链。首版只做 Windows；Python、Chromium、OpenCode 和构建技能不由 Electron 包内置。NSIS、签名、自动更新和技能同步仍为后续切片。
+> **状态（2026-12-04）**：方向已由项目方确认；P1 已实现待验收（[SPEC-102](specs/SPEC-102.md) `implemented`），P2 技能同步、OpenCode 引导和已有数据目录确认已实现待验收（[SPEC-104](specs/SPEC-104.md) `implemented`）。首版只做 Windows；Python、Chromium、OpenCode 和构建技能不由 Electron 包内置。NSIS、签名和自动更新仍为后续切片。
 
 ## 用途与边界
 
@@ -152,7 +152,7 @@ desktop/
   "venv": { "path": "runtime/venv", "lock_sha256": "...", "synced_at": "..." },
   "browser": { "kind": "patchright", "path": "runtime/browsers", "version": "..." },
   "opencode": { "path": "runtime/opencode/opencode.exe", "version": "2.3.2", "status": "ok" },
-  "skills": { "source": "gitee", "ref": "<commit>", "sha256": "...", "path": "skills" },
+  "skills": { "source": "github", "ref": "<commit>", "sha256": "...", "path": "skills" },
   "checks": { "runtime": "ok", "browser": "ok", "build": "missing" }
 }
 ```
@@ -238,14 +238,14 @@ setup check --json
 setup install --profile runtime
 setup install --profile browser
 setup install --profile build
-setup repair --component python|venv|browser|opencode|skills
-setup skills sync --source gitee --ref <commit>
+setup repair --component uv|python|venv|browser
+setup skills sync
 ```
 
 - `runtime`：uv、托管 Python、虚拟环境、后端依赖。
 - `browser`：`runtime` + Patchright Chromium。
-- `build`：`runtime` + OpenCode + 构建技能；没有模型凭据时仍算安装成功，只标记未配置。
-- `full`：`runtime` + `browser` + `build`。
+- `build`：在 `runtime` 基础上检查 OpenCode 并给出安装引导；构建技能用独立的 `skills sync` 安装。没有模型凭据时仍算环境可用，只标记构建未配置。
+- `full`：`runtime` + `browser` + `build` 检查；技能仍需显式同步。
 - 所有命令支持 `--json`、`--dry-run`、`--force`、`--proxy`、`--home` 和 `--log`；默认不删除用户数据。
 
 ### 安装步骤
@@ -272,7 +272,7 @@ setup skills sync --source gitee --ref <commit>
 
 - `manifest.json` 固定组件版本、URL、SHA256 和允许的域名；脚本不接受任意 URL。
 - `uv`、Python、PyPI、Playwright／Patchright 和技能源分别支持镜像或代理配置；镜像只影响下载，不改变校验。
-- 技能源：Gitee `https://gitee.com/xuchaoxin1375/skills-for-developer` 为主，GitHub `https://github.com/xuchaoxin1375/skills-for-developer` 为回退；固定提交，不使用浮动分支。
+- 技能源：GitHub `https://github.com/xuchaoxin1375/skills-for-developer` 的固定提交归档为主，`gh-proxy.com` 镜像优先、GitHub 原站回退；Gitee `https://gitee.com/xuchaoxin1375/skills-for-developer` 可用于浏览和 clone，但匿名归档下载返回登录页，不作为归档源。固定提交，不使用浮动分支，安装前校验归档 SHA256。
 - 下载失败按错误类型分流：超时、403、429、5xx、哈希不匹配分别记录，不无限重试，不在失败后静默换到未登记源。
 
 ### 安全边界
@@ -389,14 +389,14 @@ sequenceDiagram
 | --- | --- | --- |
 | P0 | ADR、设计、SPEC-102 | 边界、检查项、目录和 AC 可评审 |
 | P1 | Electron 空壳、本地检查页、sidecar 启停、登录和工作台加载 | 便携目录可启动，必需项缺失时阻断，退出无孤儿进程 |
-| P2 | 部署脚本 runtime／browser 安装、清单、日志和回滚 | 干净机器可安装 Python、venv 和 Chromium；重复执行安全 |
-| P3 | OpenCode／技能同步、数据导入和降级提示 | 构建环境可检查，技能固定版本可同步，旧数据可只读核对 |
+| P2 | 部署脚本 runtime／browser、技能同步、OpenCode 引导、已有数据目录确认 | 干净机器可安装 Python、venv、Chromium；技能固定版本可同步；已有账本可确认后原地使用 |
+| P3 | OpenCode 自动安装、数据复制迁移、技能增量更新 | 另行规格；不默认静默下载或覆盖用户数据 |
 | P4 | NSIS 安装包、签名和自动更新 | 另行规格和发布验收 |
 
 ## 未决项
 
 - OpenCode 的固定下载地址、版本矩阵和二进制哈希需要按发布渠道核实；首版可以先检测已有安装，缺失时给出官方安装引导。
-- 技能仓库的归档格式、内容哈希和许可证信息需要按 Gitee／GitHub 实际发布核对。
+- 技能仓库的 Gitee 归档匿名下载会返回登录页，当前固定使用 GitHub 归档加 `gh-proxy.com` 镜像；`codex-model-config` 是空子模块，尚未自动拉取。归档中的许可证和技能数量已在同步日志和契约中记录。
 - Python 镜像、PyPI 镜像和 Patchright 下载镜像的默认值需要按目标网络环境确认。
 - Windows 代码签名证书、SmartScreen 和自动更新渠道尚未确定。
 - 安装页的视觉和信息层级需要在 P1 前单独做界面设计。

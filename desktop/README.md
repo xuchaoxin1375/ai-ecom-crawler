@@ -4,13 +4,16 @@
 
 ## 当前切片
 
-> 状态：P1 已实现待验收（2026-12-04）。开发与打包版 E2E 通过；干净机器、真实采集／AI 构建和 NSIS 安装包未验证。
+> 状态：P1／P2 已实现待验收（2026-12-04）。开发与打包版 E2E 通过；干净机器、真实采集／AI 构建和 NSIS 安装包未验证。
 
 - Windows 10／11 x64 便携目录。
 - 首次运行环境检查：必需项阻断启动，可选项显示降级。
 - `runtime`／`browser` 安装：uv、托管 Python、虚拟环境、后端依赖和 Patchright Chromium。
-- sidecar：随机回环端口、随机访问密钥、健康检查、登录和退出回收。
-- 不包含 NSIS 安装包、代码签名、自动更新、OpenCode 下载和技能同步（后续切片）。
+- 技能同步：固定 GitHub 提交、镜像回退、归档 SHA256 校验，只安装 `skills/` 到托管目录。
+- 已有数据目录：识别 `tasks.db`，用户确认后原地使用，不移动或覆盖。
+- OpenCode 缺失时给出官方安装说明入口，不自动下载或保存密钥。
+- sidecar：随机回环端口、随机访问密钥、健康检查、登录、`ECOM_BUILD_SKILLS_DIR` 和退出回收。
+- 不包含 NSIS 安装包、代码签名、自动更新和 OpenCode 自动安装。
 
 ## 开发
 
@@ -50,11 +53,12 @@ node dist/setup/cli.js install --profile runtime --dry-run
 node dist/setup/cli.js install --profile runtime
 node dist/setup/cli.js install --profile browser
 node dist/setup/cli.js repair --component venv
+node dist/setup/cli.js skills sync
 ```
 
 默认托管目录在 Windows 是 `%LOCALAPPDATA%\ai-ecom-crawler`；可用 `--home` 或 `ECOM_DESKTOP_HOME` 覆盖。数据目录默认是 `<home>\data`，可用 `--data-root` 或 `ECOM_DESKTOP_DATA` 覆盖。
 
-安装清单在 `resources/setup/manifest.json`。uv 下载地址和 SHA256 必须固定；技能同步的提交和归档哈希在后续切片补齐前保持空值，脚本会拒绝安装未校验内容。
+安装清单在 `resources/setup/manifest.json`。uv 下载地址和 SHA256 必须固定；技能来源、提交和归档哈希在 `resources/setup/skills.lock.json` 固定，默认使用 GitHub 归档和 `gh-proxy.com` 镜像，失败时回退原站。Gitee 归档匿名下载会返回登录页，因此不作为归档源；Gitee 仍可用于浏览和 clone。`codex-model-config` 是归档中的空子模块，脚本会保留空目录并在日志中提示。
 
 ## 测试
 

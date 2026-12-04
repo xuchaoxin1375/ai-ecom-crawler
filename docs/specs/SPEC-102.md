@@ -104,7 +104,7 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 环境安装冒烟（2026-12-04，临时托管目录）：uv 0.13.9 经 SHA256 校验安装；托管 Python 3.13.18；`uv sync --frozen` 安装 40 个包；`install --profile browser` 下载 Chrome for Testing 156.0.8078.4 和 headless shell；`repair --component venv` 通过；`--dry-run --json` 返回计划且退出 0。
 - 环境检查：必需项通过、可选项缺失时 `ok=true`、`degraded=true`；缺少 venv 时阻止启动；`uv.lock` 变化时标记 `outdated`。单元测试覆盖上述分支。
 - E2E（Electron + Playwright）：开发模式和 `release/win-unpacked` 打包版各通过“环境检查后启动工作台”；空托管目录通过“必需项未通过、启动按钮禁用”。打包版使用 `resources/backend/app`、`app.asar` 内 CLI 和随机回环端口，登录后 URL 为 `/workbench`。
-- 未覆盖：干净 Windows 机器、真实浏览器采集任务、真实 AI 构建、NSIS 安装包、代码签名、自动更新、卸载残留和技能同步；技能同步按设计留在 P3。未调用真实模型，未写入正式账本。
+- 未覆盖：干净 Windows 机器、真实浏览器采集任务、真实 AI 构建、NSIS 安装包、代码签名、自动更新和卸载残留；技能同步和已有数据目录已由 [SPEC-104](SPEC-104.md) 补齐。未调用真实模型，未写入正式账本。
 
 ## 风险与回滚
 

@@ -8,6 +8,7 @@ export interface SidecarOptions {
   backendRoot: string;
   dataRoot: string;
   logsRoot: string;
+  skillsRoot?: string;
   port: number;
   token: string;
 }
@@ -66,6 +67,7 @@ export async function startSidecar(options: SidecarOptions): Promise<Sidecar> {
         ...process.env,
         PYTHONUTF8: "1",
         PYTHONIOENCODING: "utf-8",
+        ...(options.skillsRoot ? { ECOM_BUILD_SKILLS_DIR: options.skillsRoot } : {}),
       },
       stdio: ["ignore", logFd, logFd],
       windowsHide: true,

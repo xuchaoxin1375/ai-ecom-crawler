@@ -7,7 +7,13 @@ import { checkEnvironment, createDefaultCheckDeps } from "../shared/env/check";
 import { readEnvironmentManifest, sha256File, writeEnvironmentManifest } from "../shared/manifest";
 import { defaultDesktopHome, desktopPaths } from "../shared/paths";
 import { runCommand } from "../shared/exec";
-import type { CommandResult, EnvReport, EnvironmentManifest } from "../shared/types";
+import {
+  countSkillFiles,
+  findSkillsDirectory,
+  skillsArchiveUrls,
+  type SkillsLock,
+} from "../shared/skills";
+import type { EnvReport, EnvironmentManifest } from "../shared/types";
 
 interface SetupManifest {
   schema: number;
@@ -50,7 +56,8 @@ function parseArgs(argv: string[]): CliArgs {
     proxy: process.env.ECOM_SETUP_PROXY || process.env.HTTPS_PROXY || null,
     log: null,
   };
-  for (let index = 1; index < argv.length; index += 1) {
+  const startIndex = argv[0] === "skills" && argv[1] === "sync" ? 2 : 1;
+  for (let index = startIndex; index < argv.length; index += 1) {
     const value = argv[index];
     if (value === "--json") args.json = true;
     else if (value === "--dry-run") args.dryRun = true;
@@ -83,7 +90,7 @@ function printHelp(): void {
       "  install --profile runtime    安装 uv、托管 Python 和虚拟环境",
       "  install --profile browser    安装 runtime + Patchright Chromium",
       "  repair --component venv      修复指定组件",
-      "  skills sync                  同步固定版本的构建技能（当前 P1 未实现）",
+      "  skills sync                  同步固定版本的构建技能",
       "",
       "Options:",
       "  --home <dir>                 托管目录",
@@ -423,6 +430,80 @@ async function executeRepair(args: CliArgs, log: (line: string) => void): Promis
   );
 }
 
+async function executeSkills(args: CliArgs, log: (line: string) => void): Promise<EnvReport> {
+  const lock = loadJson<SkillsLock>(path.join(setupDir(), "skills.lock.json"));
+  if (!lock.ref || !lock.archiveSha256) {
+    throw new Error("skills.lock.json 尚未固定提交或归档 SHA256");
+  }
+  const urls = skillsArchiveUrls(lock);
+  if (urls.length === 0) throw new Error("skills.lock.json 没有归档下载地址");
+  if (args.dryRun) {
+    log(`[dry-run] 同步技能 ${lock.source}@${lock.ref} -> ${desktopPaths(args.home, args.backendRoot, args.dataRoot).skillsRoot}`);
+    return plannedReport(args);
+  }
+
+  const cache = path.join(args.home, "cache", `skills-${lock.ref}.zip`);
+  let lastError: unknown = null;
+  for (const url of urls) {
+    try {
+      await download(url, cache, args.proxy, log);
+      lastError = null;
+      break;
+    } catch (error) {
+      lastError = error;
+      log(`技能归档下载失败：${error instanceof Error ? error.message : String(error)}`);
+      await fsp.rm(cache, { force: true });
+    }
+  }
+  if (lastError) throw lastError;
+  await verifyHash(cache, lock.archiveSha256, "skills archive");
+
+  const temp = path.join(args.home, "cache", `skills-extract-${Date.now()}`);
+  await extractZip(cache, temp, log);
+  const source = await findSkillsDirectory(temp);
+  if (!source) throw new Error("技能归档中没有找到 skills/ 目录");
+  const count = await countSkillFiles(source);
+  if (count === 0) throw new Error("技能归档中没有任何 SKILL.md");
+
+  const paths = desktopPaths(args.home, args.backendRoot, args.dataRoot);
+  const target = paths.skillsRoot;
+  const backup = `${target}.bak`;
+  await fsp.rm(backup, { recursive: true, force: true });
+  if (fs.existsSync(target)) await fsp.rename(target, backup);
+  try {
+    await fsp.mkdir(target, { recursive: true });
+    await fsp.cp(source, target, { recursive: true });
+    await fsp.rm(backup, { recursive: true, force: true });
+  } catch (error) {
+    await fsp.rm(target, { recursive: true, force: true });
+    if (fs.existsSync(backup)) await fsp.rename(backup, target);
+    throw error;
+  } finally {
+    await fsp.rm(temp, { recursive: true, force: true });
+  }
+
+  const previous = (await readEnvironmentManifest(args.home)) || { schema: 1, updatedAt: "" };
+  await writeEnvironmentManifest(args.home, {
+    ...previous,
+    schema: 1,
+    updatedAt: new Date().toISOString(),
+    skills: {
+      source: lock.source,
+      ref: lock.ref,
+      sha256: lock.archiveSha256,
+      path: target,
+    },
+  });
+  log(`已同步 ${count} 个技能到 ${target}`);
+  if (lock.submodules?.length) {
+    log(`注意：归档中的子模块可能为空：${lock.submodules.join("、")}`);
+  }
+  return checkEnvironment(
+    { home: args.home, dataRoot: args.dataRoot, backendRoot: args.backendRoot },
+    createDefaultCheckDeps(),
+  );
+}
+
 function printReport(report: EnvReport, asJson: boolean): void {
   if (asJson) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
@@ -460,8 +541,9 @@ async function main(): Promise<number> {
       return report.ok ? 0 : 2;
     }
     if (args.command === "skills") {
-      log("skills sync 属于 P3，本切片未实现；未修改现有技能目录。");
-      return 2;
+      const report = await executeSkills(args, log);
+      printReport(report, args.json);
+      return report.ok ? 0 : 2;
     }
     printHelp();
     return 2;

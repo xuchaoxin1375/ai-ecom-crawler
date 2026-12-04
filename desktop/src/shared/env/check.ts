@@ -286,7 +286,8 @@ export async function checkEnvironment(
   if (!opencodePath) opencodePath = await deps.findExecutable("opencode");
   if (!opencodePath) {
     add(check("opencode", "AI 构建", "feature", "missing",
-      "未找到 OpenCode；已有规则仍可运行。", "安装 build 环境或配置 OPENCODE_BIN"));
+      "未找到 OpenCode；已有规则仍可运行。安装与配置见 https://opencode.ai/docs/，也可设置 OPENCODE_BIN。",
+      "打开官方安装说明"));
   } else {
     const [command, commandArgs] = executableCall(opencodePath, ["--version"]);
     const version = await deps.run(command, commandArgs, { timeoutMs: 8_000 });

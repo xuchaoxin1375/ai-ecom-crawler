@@ -10,7 +10,7 @@ updated: 2026-12-04
 
 ## 状态与适用范围
 
-**Accepted（2026-12-04，实现未开始）**。项目方确认：采用 Electron 作为可选的桌面外壳；Electron 核心包只包含壳、前端构建、后端源码和环境清单；Python、uv、Chromium、OpenCode 和构建技能由部署脚本安装；Electron 提供只读环境检查，缺失时给出反馈和引导安装；首版只做 Windows。
+**Accepted（2026-12-04，P1／P2 已实现待验收）**。项目方确认：采用 Electron 作为可选的桌面外壳；Electron 核心包只包含壳、前端构建、后端源码和环境清单；Python、uv、Chromium、OpenCode 和构建技能由部署脚本安装；Electron 提供只读环境检查，缺失时给出反馈和引导安装；首版只做 Windows。P1（核心壳、环境检查、runtime／browser）见 [SPEC-102](../specs/SPEC-102.md)，P2（技能同步、OpenCode 引导、已有数据目录）见 [SPEC-104](../specs/SPEC-104.md)。
 
 本 ADR 取代 [ADR 0004](0004-任务粒度、资源配额与Web界面.md) 和 [ADR 0008](0008-前端技术栈与本地Web形态.md) 中“v1 不做桌面壳”的部分，保留两者关于本地 Web、单机单用户和 FastAPI 静态托管的其余结论。[ADR 0041](0041-前端路由切换为路径式.md) 继续有效：Electron 通过本地 FastAPI URL 加载页面，不使用 `file://` 或自定义协议。
 
@@ -55,7 +55,7 @@ updated: 2026-12-04
 - 环境安装使用 `uv` 管理的 Python 和虚拟环境，不写全局 `site-packages`。
 - 部署脚本必须可重复执行、可断点续跑、可回滚，并支持 `check`、`install`、`repair` 和 `skills sync` 等显式动作。
 - 所有下载固定版本并校验 SHA256；不使用 `curl | sh`、不执行任意远程脚本、不静默提权。
-- 下载源、镜像和代理可配置；Gitee 作为技能主源，GitHub 作为回退源，固定提交并记录内容哈希。
+- 下载源、镜像和代理可配置；技能固定使用 GitHub 提交归档，优先经已核验镜像、失败回退原站，安装前校验归档 SHA256。Gitee 可用于浏览和 clone，但匿名归档下载返回登录页，不作为归档源。
 - 环境状态写入原子清单，Electron 只读清单和实时检查结果，不根据目录“看起来存在”判断可用。
 
 ### 环境检查只读，安装由用户确认

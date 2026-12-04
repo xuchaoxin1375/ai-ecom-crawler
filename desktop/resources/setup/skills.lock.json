@@ -1,7 +1,12 @@
 {
   "schema": 1,
-  "source": "gitee",
-  "ref": null,
-  "archiveSha256": null,
-  "files": []
+  "source": "github",
+  "ref": "97dd3617e50c918fae74e799f635d5cab6371b03",
+  "archiveSha256": "280d355ba176f8b88100a3ebaebbc28a7927390b1652fd3ef7c25bbc30b84db8",
+  "archiveUrl": "https://gh-proxy.com/https://github.com/xuchaoxin1375/skills-for-developer/archive/97dd3617e50c918fae74e799f635d5cab6371b03.zip",
+  "fallbackUrl": "https://github.com/xuchaoxin1375/skills-for-developer/archive/97dd3617e50c918fae74e799f635d5cab6371b03.zip",
+  "submodules": [
+    "skills/codex-model-config"
+  ],
+  "note": "codex-model-config is a git submodule; the archive may contain an empty directory. Gitee archive downloads require login, so the pinned archive is served from GitHub with a gh-proxy mirror and SHA256 verification."
 }
