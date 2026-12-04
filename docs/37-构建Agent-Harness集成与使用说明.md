@@ -69,7 +69,7 @@ updated: 2026-12-04
 
 当前常用的技能包括 `product-crawl-workflow`、`resilient-browser-fetch`、`browser-automation`、`network-access`、`htmlmini`、`scrapling-official`、`resource-inventory` 等。它们和宿主安装的版本共用；换机器或改技能目录会改变构建可用上下文，需要把 manifest 当作构建输入的一部分。
 
-Scrapling 升级时，`scrapling-official` Skill 的版本不一定和库同步；如果本地还使用 Scrapling MCP，也要核对工具名、参数和启动方式。先核对 Skill 来源提交与 `SKILL.md` 中的命令／示例，升级后用一次 harness smoke 验证 Skill 能加载，用到 MCP 时同时验证 MCP 能调用，并在 `build-task.json` 中核对实际 Skill 哈希。操作清单见[构建环境与依赖基线](20-构建环境与依赖基线.md#快速演进依赖的升级清单)。
+当前本机 `scrapling-official` 已按 skills 仓库的 `config/upstream-skills.json` 固定到 Scrapling v0.5.2 并链接到 OpenCode；通用 `resilient-browser-fetch` 已按版本兼容 0.4.x 的 `executable_path` 与 0.5.2 的 `SCRAPLING_EXECUTABLE_PATH`／`extract fetch`，其中 0.5.2 已实测，0.4.x 分支未在本轮实跑。Scrapling 升级时仍要按同一流程核对：如果本地还使用 Scrapling MCP，核对工具名、参数和启动方式；核对 Skill 来源提交与 `SKILL.md` 中的命令／示例；升级后用一次 harness smoke 验证 Skill 能加载，用到 MCP 时同时验证 MCP 能调用，并在 `build-task.json` 中核对实际 Skill 哈希。操作清单见[构建环境与依赖基线](20-构建环境与依赖基线.md#快速演进依赖的升级清单)。
 
 `resource-inventory` 用于按需盘点本机运行时、Python 引擎、浏览器和代理；代理登记文件是单个只读例外，路径写在 `build-task.json` 的 `resources.proxy_registry`，Agent 也可按技能说明传 `--registry`。环境结论只写入 `build-notes.md`，不进入规则包。
 
