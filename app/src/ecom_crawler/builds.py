@@ -3889,9 +3889,17 @@ from scratch. The previous rule is available at
 
 ## Scope of this repair
 
-- Keep the existing discovery sources, scope, market, locale, currency and
-  five core fields unless the evidence shows a clear bug.
-- Do not enumerate the whole catalog again.
+- Keep the existing scope, market, locale, currency and five core fields unless
+  the evidence shows a clear bug.
+- Keep existing discovery sources only when they already cover the task note
+  and the known product count. If the operator note, a sitemap count or the task
+  evidence shows coverage is materially incomplete, add or replace discovery
+  sources (for example `sitemap` or path pagination). Do not crawl the whole
+  catalog during the repair; fix the source and verify a bounded sample.
+- Verify discovery with `probe.py sitemap --engine browser` or
+  `probe.py fetch --engine browser`; record the expected product count and the
+  sources you checked. A discovery change must appear in `change_summary` and
+  explain why the old source was insufficient.
 - The host validates the repair. A passing repair normally remains a candidate
   for operator activation; legacy activation mode can activate it automatically.
 - Inspect 3–5 representative product pages, including at least one page whose
@@ -4033,6 +4041,9 @@ prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
 - Re-analyze the entry page, discovery sources, scope, field sources and
   selectors. You may change the discovery sources and scope when the old rule
   is structurally wrong.
+- If the operator note provides a sitemap URL or a known product count, verify
+  it with `probe.py sitemap --engine browser` and add a `sitemap` source; keep a
+  listing source as fallback when the sitemap is unavailable at runtime.
 - Keep the market, locale and currency unchanged. The host rejects changes.
 - Keep the existing `rule_id`; bump `rule_version` to a new unique value that
   is not in the existing managed versions list. The host rejects collisions.
@@ -4170,13 +4181,24 @@ expand engine capabilities.
 
   ```text
   python probe.py fetch --url <url> --out samples/<slug>.html
+  python probe.py fetch --engine browser --url <url> --wait-selector "h1" --out samples/<slug>.html
   python probe.py sitemap --url <sitemap-url> --limit 5
+  python probe.py sitemap --url <sitemap-url> --engine browser --limit 5
   python probe.py sitemap --url <sitemap-url> --pattern "/de/" --pattern "[?&]lang=de"
   python probe.py sitemap --url <sitemap-url> --engine stealth --warm-url <entry-url> --profile-dir work/stealth-profile
   python probe.py inspect --html samples/<slug>.html --selector "h1.product_name"
-  python probe.py capture --url <product-url> --wait-selector "h1.product_name" --image-url <image-url>
+  python probe.py capture --url <product-url> --wait-selector "h1.product_name" --image-url <image-url> --image-timeout-ms 30000
   ```
 
+- `fetch --engine browser` saves the rendered DOM through Chromium; use it when
+  a static request returns a WAF 403/429 but the page opens in a browser. Pass
+  the recorded `--proxy`, the task `--locale`, and a page-level
+  `--wait-selector` when the content is client-rendered. Do not write a separate
+  Playwright fetch script for this.
+- `sitemap --engine browser` reads the XML through a browser-context request
+  after the same proxy/locale setup; use it when static sitemap requests are
+  blocked but the browser can reach the document. `--engine stealth` remains
+  for challenge pages.
 - `sitemap` reports gzip／plain form, urlset／index counts, bounded samples and
   URL language-prefix counts; `--pattern` matches the full loc URL, including
   query parameters. Use it before writing a sitemap parser or deciding
@@ -4349,8 +4371,11 @@ candidate; the host validates and installs it.
     @staticmethod
     def _workspace_tools_line() -> str:
         return (
-            "- Workspace tools: run `python probe.py --help`; prefer `fetch`, "
-            "`inspect` and `capture` over new one-off scripts.\n"
+            "- Workspace tools: run `python probe.py --help`; prefer `fetch` "
+            "(add `--engine browser` for rendered HTML), `sitemap` "
+            "(`--engine browser` or `--engine stealth`), `inspect` and "
+            "`capture` over new one-off scripts. Keep image downloads bounded "
+            "with `--image-timeout-ms`.\n"
         )
 
     def _resource_section(self, task: BuildTask) -> str:
@@ -4441,11 +4466,14 @@ candidate; the host validates and installs it.
             )
             discovery_instruction = (
                 "This build targets the **full catalog**, not a single entry-page sample. "
-                "Inspect the homepage navigation and, when available, the site map page "
-                "(for PrestaShop, `/plan-site`). Enumerate the top-level product "
-                "categories, then use `discovery.sources` entries of type `listing` "
-                "with `product_link_selector` and `advance: {type: page_param, param: "
-                "\"p\"}` (or `next_link` when the category exposes rel=next). When "
+                "Use the operator note first: if it provides a sitemap URL or a known "
+                "product count, verify it with `probe.py sitemap --engine browser` and "
+                "add a `discovery.sources` entry of type `sitemap`. Inspect the homepage "
+                "navigation and, when available, the site map page (for PrestaShop, "
+                "`/plan-site`). Enumerate the top-level product categories, then use "
+                "`discovery.sources` entries of type `listing` with "
+                "`product_link_selector` and `advance: {type: page_param, param: \"p\"}` "
+                "(or `next_link` when the category exposes rel=next). When "
                 "`discovery.sources` is present, `discovery.strategies` must be "
                 "`['entry_links']` (schema constraint), even though the actual sources "
                 "are listings. Leave `max_pages` unset so formal runs follow the "

@@ -2494,6 +2494,40 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertEqual(rebuilt_record.proxy, "http://127.0.0.1:17397")
             self._wait_ready(client, rebuilt_id)
 
+    def test_rewrite_can_request_full_catalog_scope(self) -> None:
+        adapter = FakeBuildAdapter(
+            self.root,
+            rule_payloads=[
+                rule_payload(version="2026.11.23-1"),
+                rule_payload(version="2026.11.23-2"),
+            ],
+        )
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            record = manager.start(self.target)
+            self._wait_ready(client, record.build_id)
+            rewritten = client.post(
+                f"/api/builds/{record.build_id}/rewrite",
+                json={
+                    "request_id": "rewrite-full-scope",
+                    "catalog_scope": "full",
+                    "catalog_products": 6596,
+                },
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(rewritten.status_code, 202, rewritten.text)
+            rewrite_id = rewritten.json()["build"]["build_id"]
+            rewritten_record = self.store.get_build(rewrite_id)
+            self.assertIsNotNone(rewritten_record)
+            assert rewritten_record is not None
+            self.assertEqual(
+                rewritten_record.request["catalog"]["catalog_scope"], "full"
+            )
+            self.assertEqual(
+                rewritten_record.request["catalog"]["catalog_products"], 6596
+            )
+            self._wait_ready(client, rewrite_id)
+
     def test_rewrite_creates_candidate_without_changing_active_rule(self) -> None:
         adapter = FakeBuildAdapter(
             self.root,
@@ -2574,6 +2608,14 @@ class BuildWorkflowTests(unittest.TestCase):
                 reason="description only contains composition",
                 origin_task_id=self.node_id,
             )
+            repair_brief = (
+                Path(adapter.sessions[repair.build_id].workspace.root)
+                / "input"
+                / "repair-brief.md"
+            ).read_text(encoding="utf-8")
+            self.assertIn("add or replace discovery", repair_brief)
+            self.assertIn("Do not crawl the whole", repair_brief)
+            self.assertNotIn("Do not enumerate the whole catalog again", repair_brief)
             result = self._wait_ready(client, repair.build_id)
             self.assertEqual(result["outcome"], "succeeded", result.get("error"))
             definition = self.store.get_workbench_task_def(self.node_id)

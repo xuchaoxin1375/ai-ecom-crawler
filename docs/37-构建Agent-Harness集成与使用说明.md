@@ -220,7 +220,7 @@ python -m uv run --project app ecom-crawler serve `
 - 挑战页识别同时看本地化标题和响应头：`browser.py` 的 `CHALLENGE_TITLE_MARKERS` 覆盖德、法、西、荷、中、日、韩等语言的 Cloudflare 提示；403／429／503 响应带 `cf-mitigated: challenge` 时也视为挑战。仅标题本地化导致漏判的站点（如 `greentradingxxl.com`）会因此正确进入等待和 `challenge_suspected` 记录。
 - 挑战站的 XML sitemap 可能在已预热会话中仍 403，而 HTML listing 正常；规则把入口或 listing 放在首个发现请求，sitemap 后置，并在 sitemap 失败时改用 listing，不判站点不可采。商品页专属的 `wait_selector` 放在 `fetch.per_url_type.product`；全局选择器会作用于导航页并可能耗尽验证预算。
 
-入口：`http://127.0.0.1:8765/workbench`。站点级构建启动／修复入口暂未迁入任务工作台；构建记录和详情仍可查看时间线、暂停／恢复／取消、处理权限和依赖请求。运行中的构建可先暂停本轮，再在 Agent 活动输入框发送插话；发送会恢复同一会话并让 Agent 读取这条指令，不创建新 build，也不会自动放行待审批权限或依赖。超过构建槽位数的请求进入 `QUEUED` 队列，构建列表／详情显示排队位置并支持取消排队。重启会保留排队项；运行中的模型会话标为 `FINISHED/interrupted` 并保留，用户可在构建详情继续。新建构建的 `build_id` 形如 `build-<site_key>-<12位哈希>`（例如 `build-skatepro.es-…`），站点键只保留路径安全字符；旧记录保留原 `build-<哈希>`，不重命名，避免工作区路径和外部链接失效。构建简报会把任务备注原样带入 `## Operator note`，修复和重建同样可见；操作员可在备注里补充 sitemap、类目分页或排除规则等发现线索。
+入口：`http://127.0.0.1:8765/workbench`。站点级构建启动／修复入口暂未迁入任务工作台；构建记录和详情仍可查看时间线、暂停／恢复／取消、处理权限和依赖请求。运行中的构建可先暂停本轮，再在 Agent 活动输入框发送插话；发送会恢复同一会话并让 Agent 读取这条指令，不创建新 build，也不会自动放行待审批权限或依赖。超过构建槽位数的请求进入 `QUEUED` 队列，构建列表／详情显示排队位置并支持取消排队。重启会保留排队项；运行中的模型会话标为 `FINISHED/interrupted` 并保留，用户可在构建详情继续。新建构建的 `build_id` 形如 `build-<site_key>-<12位哈希>`（例如 `build-skatepro.es-…`），站点键只保留路径安全字符；旧记录保留原 `build-<哈希>`，不重命名，避免工作区路径和外部链接失效。构建简报会把任务备注原样带入 `## Operator note`，修复和重建同样可见；操作员可在备注里补充 sitemap、类目分页或排除规则等发现线索。全量目录重写使用 `POST /api/builds/{build_id}/rewrite` 并传 `catalog_scope: full`（可选 `catalog_products`）；已有规则时 `rebuild` 走的是定向修复，不应作为全量发现入口。
 
 ### 构建模型池
 

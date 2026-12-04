@@ -24,6 +24,55 @@ from ecom_crawler.build_tools import (
 )
 
 
+class BuildToolParserTests(unittest.TestCase):
+    def test_fetch_accepts_browser_engine_options(self) -> None:
+        args = build_parser().parse_args(
+            [
+                "fetch",
+                "--url",
+                "https://example.test/product",
+                "--out",
+                "samples/product.html",
+                "--engine",
+                "browser",
+                "--wait-selector",
+                "h1",
+                "--locale",
+                "es-ES",
+                "--timeout-ms",
+                "12345",
+            ]
+        )
+        self.assertEqual(args.engine, "browser")
+        self.assertEqual(args.wait_selector, "h1")
+        self.assertEqual(args.locale, "es-ES")
+        self.assertEqual(args.timeout_ms, 12345)
+
+    def test_sitemap_accepts_browser_engine(self) -> None:
+        args = build_parser().parse_args(
+            [
+                "sitemap",
+                "--url",
+                "https://example.test/sitemap.xml",
+                "--engine",
+                "browser",
+            ]
+        )
+        self.assertEqual(args.engine, "browser")
+
+    def test_capture_has_bounded_image_timeout(self) -> None:
+        args = build_parser().parse_args(
+            [
+                "capture",
+                "--url",
+                "https://example.test/product",
+                "--image-timeout-ms",
+                "15000",
+            ]
+        )
+        self.assertEqual(args.image_timeout_ms, 15000)
+
+
 class FakeResponse:
     status_code = 200
     url = "https://example.test/product"

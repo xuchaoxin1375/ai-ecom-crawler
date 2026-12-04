@@ -170,6 +170,8 @@ def _write_bytes(path: Path, data: bytes) -> None:
 
 
 def cmd_fetch(args: argparse.Namespace) -> int:
+    if getattr(args, "engine", "static") == "browser":
+        return _cmd_fetch_browser(args)
     requests = _require("requests", "fetch")
     session = requests.Session()
     headers = {"User-Agent": args.user_agent, **_header_pairs(args.header)}
@@ -236,6 +238,170 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         }
     )
     return 0 if ok else 1
+
+
+def _cmd_fetch_browser(args: argparse.Namespace) -> int:
+    """Fetch the rendered DOM through Chromium when static requests are blocked."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ModuleNotFoundError:
+        _print_json(
+            {
+                "ok": False,
+                "command": "fetch",
+                "engine": "browser",
+                "url": args.url,
+                "error": "playwright is not installed in the build Python",
+            }
+        )
+        return 2
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context_kwargs: dict[str, Any] = {"user_agent": args.user_agent}
+            if args.proxy:
+                context_kwargs["proxy"] = {"server": args.proxy}
+            if args.locale:
+                context_kwargs["locale"] = args.locale
+            context = browser.new_context(**context_kwargs)
+            if args.header:
+                context.set_extra_http_headers(_header_pairs(args.header))
+            page = context.new_page()
+            response = page.goto(
+                args.url,
+                wait_until="domcontentloaded",
+                timeout=args.timeout_ms,
+            )
+            if args.wait_selector:
+                page.wait_for_selector(
+                    args.wait_selector, timeout=args.timeout_ms
+                )
+            if args.settle_ms > 0:
+                page.wait_for_timeout(args.settle_ms)
+            body = page.content().encode("utf-8")
+            status = response.status if response is not None else None
+            final_url = page.url
+            content_type = (
+                response.headers.get("content-type") if response is not None else None
+            )
+            title = page.title()
+            context.close()
+            browser.close()
+    except Exception as exc:  # noqa: BLE001 - report a stable build error
+        _print_json(
+            {
+                "ok": False,
+                "command": "fetch",
+                "engine": "browser",
+                "url": args.url,
+                "error": redact_text(f"{type(exc).__name__}: {exc}"),
+            }
+        )
+        return 2
+
+    if len(body) > args.max_bytes:
+        _print_json(
+            {
+                "ok": False,
+                "command": "fetch",
+                "engine": "browser",
+                "url": args.url,
+                "status": status,
+                "error": f"response exceeds --max-bytes ({len(body)} > {args.max_bytes})",
+            }
+        )
+        return 2
+    out = _output_path(args.out)
+    try:
+        _write_bytes(out, body)
+    except OSError as exc:
+        _print_json(
+            {
+                "ok": False,
+                "command": "fetch",
+                "engine": "browser",
+                "url": args.url,
+                "error": f"cannot write {out}: {exc}",
+            }
+        )
+        return 2
+
+    ok = status is None or 200 <= status < 400
+    _print_json(
+        {
+            "ok": ok,
+            "command": "fetch",
+            "engine": "browser",
+            "url": args.url,
+            "final_url": final_url,
+            "status": status,
+            "content_type": content_type,
+            "bytes": len(body),
+            "sha256": sha256_hex(body),
+            "title": title,
+            "out": str(out),
+        }
+    )
+    return 0 if ok else 1
+
+
+def _browser_document(args: argparse.Namespace) -> SimpleNamespace:
+    """Fetch a raw document (for example sitemap XML) in a browser context."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        context_kwargs: dict[str, Any] = {"user_agent": args.user_agent}
+        if args.proxy:
+            context_kwargs["proxy"] = {"server": args.proxy}
+        if getattr(args, "locale", None):
+            context_kwargs["locale"] = args.locale
+        context = browser.new_context(**context_kwargs)
+        if getattr(args, "header", None):
+            context.set_extra_http_headers(_header_pairs(args.header))
+        page = context.new_page()
+        is_gzip = urlsplit(args.url).path.lower().endswith(".gz")
+        if is_gzip:
+            response = context.request.get(args.url, timeout=args.timeout_ms)
+            body = response.body()
+            result = SimpleNamespace(
+                content=body,
+                status_code=response.status,
+                headers=response.headers,
+                url=response.url,
+            )
+        else:
+            try:
+                navigation = page.goto(
+                    args.url,
+                    wait_until="domcontentloaded",
+                    timeout=args.timeout_ms,
+                )
+                body = navigation.body() if navigation is not None else b""
+                result = SimpleNamespace(
+                    content=body,
+                    status_code=(
+                        navigation.status if navigation is not None else 0
+                    ),
+                    headers=(
+                        navigation.headers if navigation is not None else {}
+                    ),
+                    url=page.url,
+                )
+            except Exception:  # noqa: BLE001 - navigation fallback
+                response = context.request.get(
+                    args.url, timeout=args.timeout_ms
+                )
+                result = SimpleNamespace(
+                    content=response.body(),
+                    status_code=response.status,
+                    headers=response.headers,
+                    url=response.url,
+                )
+        context.close()
+        browser.close()
+    return result
 
 
 def _decompress_sitemap(
@@ -464,7 +630,22 @@ def _stealth_fetch_sitemap(
 
 def cmd_sitemap(args: argparse.Namespace) -> int:
     engine_info: dict[str, Any] = {"engine": "static"}
-    if args.engine == "stealth":
+    if args.engine == "browser":
+        try:
+            response = _browser_document(args)
+            engine_info = {"engine": "browser"}
+        except Exception as exc:  # noqa: BLE001 - browser request boundary
+            _print_json(
+                {
+                    "ok": False,
+                    "command": "sitemap",
+                    "url": args.url,
+                    "engine": "browser",
+                    "error": redact_text(f"{type(exc).__name__}: {exc}"),
+                }
+            )
+            return 2
+    elif args.engine == "stealth":
         try:
             response, engine_info = _stealth_fetch_sitemap(args)
         except SitemapProbeError as exc:
@@ -833,7 +1014,9 @@ def _capture_image(
 
     if image_url:
         try:
-            response = context.request.get(image_url, timeout=args.timeout_ms)
+            response = context.request.get(
+                image_url, timeout=args.image_timeout_ms
+            )
             if response.ok:
                 body = response.body()
                 suffix = suffix_for_content_type(
@@ -1034,9 +1217,31 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    fetch = subparsers.add_parser("fetch", help="download one URL and save raw bytes")
+    fetch = subparsers.add_parser(
+        "fetch",
+        help="download one URL and save raw bytes or rendered HTML",
+    )
     fetch.add_argument("--url", required=True)
     fetch.add_argument("--out", required=True, help="output HTML file")
+    fetch.add_argument(
+        "--engine",
+        choices=["static", "browser"],
+        default="static",
+        help="static requests (default) or Chromium-rendered DOM",
+    )
+    fetch.add_argument(
+        "--wait-selector",
+        default=None,
+        help="browser engine: wait for this selector before saving",
+    )
+    fetch.add_argument(
+        "--settle-ms",
+        type=int,
+        default=1500,
+        help="browser engine: extra wait after load (default 1500 ms)",
+    )
+    fetch.add_argument("--locale", default=None, help="browser locale, e.g. es-ES")
+    fetch.add_argument("--timeout-ms", type=int, default=60000)
     fetch.add_argument("--proxy", default=None)
     fetch.add_argument("--timeout", type=float, default=45.0)
     fetch.add_argument("--max-bytes", type=int, default=MAX_FETCH_BYTES)
@@ -1055,9 +1260,12 @@ def build_parser() -> argparse.ArgumentParser:
     sitemap.add_argument("--url", required=True)
     sitemap.add_argument(
         "--engine",
-        choices=["static", "stealth"],
+        choices=["static", "stealth", "browser"],
         default="static",
-        help="static requests (default) or Scrapling stealth for challenge sites",
+        help=(
+            "static requests (default), Scrapling stealth for challenge sites, "
+            "or Chromium browser context for WAF-blocked documents"
+        ),
     )
     sitemap.add_argument(
         "--warm-url",
@@ -1131,6 +1339,7 @@ def build_parser() -> argparse.ArgumentParser:
     capture.add_argument("--dismiss-selector", action="append", default=[])
     capture.add_argument("--image-url", default=None)
     capture.add_argument("--image-selector", default=None)
+    capture.add_argument("--image-timeout-ms", type=int, default=30000)
     capture.add_argument("--screenshot-name", default="product-viewport.png")
     capture.add_argument("--image-name", default="product-image")
     capture.add_argument("--proxy", default=None)

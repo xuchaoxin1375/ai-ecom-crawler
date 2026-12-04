@@ -50,6 +50,21 @@
         "title": "BuildDependencyRequest",
         "type": "object"
       },
+      "BuildInterjectRequest": {
+        "properties": {
+          "message": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "BuildInterjectRequest",
+        "type": "object"
+      },
       "BuildModelCheckRequest": {
         "properties": {
           "model_ref": {
@@ -207,6 +222,35 @@
       },
       "BuildRewriteRequest": {
         "properties": {
+          "catalog_products": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Products"
+          },
+          "catalog_scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sample",
+                  "target",
+                  "full"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Scope"
+          },
           "currency": {
             "anyOf": [
               {
@@ -4480,6 +4524,57 @@
           }
         },
         "summary": "Get Build Harness Log"
+      }
+    },
+    "/api/builds/{build_id}/interject": {
+      "post": {
+        "operationId": "interject_build_api_builds__build_id__interject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "build_id",
+            "required": true,
+            "schema": {
+              "title": "Build Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildInterjectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Interject Build Api Builds  Build Id  Interject Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Interject Build"
       }
     },
     "/api/builds/{build_id}/messages": {

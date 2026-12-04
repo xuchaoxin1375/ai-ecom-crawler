@@ -797,6 +797,8 @@ class BuildRewriteRequest(BaseModel):
     currency: str | None = Field(default=None, max_length=10)
     max_seconds: int | None = Field(default=None, ge=60, le=3600)
     max_total_seconds: int | None = Field(default=None, ge=60, le=7200)
+    catalog_scope: Literal["sample", "target", "full"] | None = None
+    catalog_products: int | None = Field(default=None, ge=1, le=1000000)
 
 
 class BuildRepairCandidateRequest(BaseModel):
@@ -12631,9 +12633,16 @@ def create_app(
         archive_mode = str(archive.get("mode") or "off").lower()
         if archive_mode not in {"off", "sample", "full"}:
             archive_mode = "off"
-        catalog_scope = str(catalog.get("catalog_scope") or "sample").lower()
+        catalog_scope = request.catalog_scope or str(
+            catalog.get("catalog_scope") or "sample"
+        ).lower()
         if catalog_scope not in {"sample", "target", "full"}:
             catalog_scope = "sample"
+        catalog_products = (
+            request.catalog_products
+            if request.catalog_products is not None
+            else catalog.get("catalog_products")
+        )
         try:
             rewritten = build_manager.rebuild(
                 target,
@@ -12659,7 +12668,7 @@ def create_app(
                 archive_sample_limit=archive.get("sample_limit"),
                 archive_max_bytes=archive.get("max_bytes"),
                 catalog_scope=catalog_scope,
-                catalog_products=catalog.get("catalog_products"),
+                catalog_products=catalog_products,
                 request_id=request.request_id,
                 origin_task_id=record.origin_task_id,
             )
