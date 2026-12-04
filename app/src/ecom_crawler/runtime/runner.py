@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
+import zlib
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Any
@@ -64,7 +65,7 @@ def _decompress_sitemap(body: bytes) -> tuple[bytes | None, str | None, str | No
     try:
         with gzip.GzipFile(fileobj=io.BytesIO(body)) as handle:
             data = handle.read(MAX_SITEMAP_XML_BYTES + 1)
-    except (OSError, EOFError) as exc:
+    except (OSError, EOFError, zlib.error) as exc:
         return None, "sitemap_gzip_error", str(exc)
     if len(data) > MAX_SITEMAP_XML_BYTES:
         return (

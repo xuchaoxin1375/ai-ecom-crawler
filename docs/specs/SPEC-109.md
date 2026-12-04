@@ -69,7 +69,7 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 
 ## 验证记录
 
-- 后端 `all` 835 项（分片 243／190／184／218）、`runtime` 130 项、`browser` 26 项和 `ruff` 通过；新增截断 gzip、损坏／超大 gzip、未压缩超限用例。
+- 后端 `all` 835 项（分片 243／190／184／218）、`runtime` 131 项、`browser` 26 项和 `ruff` 通过；新增截断 gzip、损坏／超大 gzip、未压缩超限用例。
 - `browser` 新增 fake page／context 用例，确认 `.xml.gz` 走上下文 request 且不调用 `page.goto`；现有真实 Chromium HTML／listing 用例无回归。
 - 前端 82 个测试文件 503 项及 lint／typecheck／format／build 通过，构建无 500 kB 警告。
 - 文档链接 227 个文件 2565 条、示例、导出 237 个文件复核通过。

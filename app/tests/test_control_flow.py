@@ -647,8 +647,11 @@ class ControlFlowTests(unittest.TestCase):
             discovered_from="sitemap",
             result={"origin": "rule", "sitemap_patterns": []},
         )
+        corrupt_stream = bytearray(gzip.compress(b"hello" * 1000))
+        corrupt_stream[15] ^= 0xFF
         cases = {
-            "corrupt": (b"\x1f\x8bnot-gzip", "sitemap_gzip_error"),
+            "corrupt_header": (b"\x1f\x8bnot-gzip", "sitemap_gzip_error"),
+            "corrupt_stream": (bytes(corrupt_stream), "sitemap_gzip_error"),
             "oversized": (gzip.compress(b"x" * 64), "sitemap_too_large"),
         }
 
