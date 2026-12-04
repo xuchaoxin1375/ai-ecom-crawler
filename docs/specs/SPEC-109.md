@@ -73,8 +73,9 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - `browser` 新增 fake page／context 用例，确认 `.xml.gz` 走上下文 request 且不调用 `page.goto`；现有真实 Chromium HTML／listing 用例无回归。
 - 前端 82 个测试文件 503 项及 lint／typecheck／format／build 通过，构建无 500 kB 警告。
 - 文档链接 227 个文件 2565 条、示例、导出 237 个文件复核通过。
-- 8765 已重启并加载新代码，`/api/health` 200、`/workbench` 200，当前任务数为 0；未创建真实压缩 sitemap 运行。
-- 未覆盖：真实 browser 引擎访问真实 `.xml.gz` 站点；本轮用 fake context 和本地 fixture 验证请求路径，Modellbahn 真实 gzip 证据仍是 static／文件级样本。
+- 8765 已重启并加载新代码，`/api/health` 200、`/workbench` 200，当前任务数为 0。
+- 真实站点 Modellbahn 复核通过：static 与 browser 各 2 个导航项、30 个有效 URL、0 失败；子图解压后 28,070 条 loc、23,413 个商品候选。browser 子图请求 26,361 ms、439,023 字节，真实走通 `page.context.request` 文档读取；证据在仓库外 `workbench/spec-109-sitemap-gzip-20261204/`。
+- 未覆盖：Modellbahn 另外 3 个子图、商品页字段、挑战页、登录和 50 MiB 以上 sitemap。
 
 ## 风险与回滚
 
