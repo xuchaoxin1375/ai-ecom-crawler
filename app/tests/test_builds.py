@@ -2430,6 +2430,39 @@ class BuildWorkflowTests(unittest.TestCase):
             second = self._wait_ready(client, rebuilt_id)
             self.assertEqual(second["outcome"], "succeeded", second.get("error"))
 
+    def test_rebuild_uses_the_current_task_proxy(self) -> None:
+        adapter = FakeBuildAdapter(
+            self.root,
+            rule_payloads=[
+                rule_payload(version="2026.11.23-1"),
+                rule_payload(version="2026.11.23-2"),
+            ],
+        )
+        manager = self._manager(adapter, max_repair_rounds=1)
+        with self._client(manager) as client:
+            record = manager.start(self.target)
+            first = self._wait_ready(client, record.build_id)
+            self.assertEqual(first["outcome"], "succeeded", first.get("error"))
+            self.store.update_workbench_task(
+                self.node_id,
+                utc_now(),
+                proxy="http://127.0.0.1:17397",
+            )
+            self.store.update_build(record.build_id, proxy="http://127.0.0.1:7890")
+
+            rebuilt = client.post(
+                f"/api/builds/{record.build_id}/rebuild",
+                json={"request_id": "rebuild-task-proxy"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(rebuilt.status_code, 202, rebuilt.text)
+            rebuilt_id = rebuilt.json()["build"]["build_id"]
+            rebuilt_record = self.store.get_build(rebuilt_id)
+            self.assertIsNotNone(rebuilt_record)
+            assert rebuilt_record is not None
+            self.assertEqual(rebuilt_record.proxy, "http://127.0.0.1:17397")
+            self._wait_ready(client, rebuilt_id)
+
     def test_rewrite_creates_candidate_without_changing_active_rule(self) -> None:
         adapter = FakeBuildAdapter(
             self.root,
