@@ -106,3 +106,4 @@ flowchart LR
   - `Esc` 后 URL 回到 `?view=logs`，按钮恢复“专注模式”。
 - 工作台任务详情 `n-b45f411d1099?view=agent`：经典版专注面板 `top=56`、`height=844`，日志区 537px；构建详情和任务详情共用同一组件。
 - 不调用模型；未改后端接口和数据。
+- 项目方 2026-12-04 验收通过；提交 `e8b511f` 已推送 `exp/framework-compare`。

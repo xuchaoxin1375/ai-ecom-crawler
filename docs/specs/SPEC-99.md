@@ -1,7 +1,10 @@
 ---
 title: Agent 时间线专注模式
+spec_id: SPEC-99
 document_type: spec
-status: implemented
+status: verified
+owner: OpenCode
+design: ../99-Agent时间线专注模式设计.md
 updated: 2026-12-04
 ---
 
