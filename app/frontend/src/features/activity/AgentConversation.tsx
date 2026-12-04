@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { Sparkles, Undo2 } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import {
@@ -21,6 +22,16 @@ function readVersion(): AgentTimelineVersion {
 
 export function AgentConversation(props: AgentActivityTimelineProps) {
   const [version, setVersion] = useState<AgentTimelineVersion>(readVersion);
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const focus = searchParams.get("focus") === "1";
+
+  function toggleFocus() {
+    const next = new URLSearchParams(searchParams);
+    if (focus) next.delete("focus");
+    else next.set("focus", "1");
+    setSearchParams(next, { replace: true, state: location.state });
+  }
 
   useEffect(() => {
     try {
@@ -29,6 +40,21 @@ export function AgentConversation(props: AgentActivityTimelineProps) {
       // localStorage can be unavailable in private or embedded contexts.
     }
   }, [version]);
+
+  useEffect(() => {
+    if (!focus) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      // Radix dialogs own Escape while one is open.
+      if (document.querySelector('[role="dialog"][data-state="open"]')) return;
+      event.preventDefault();
+      const next = new URLSearchParams(searchParams);
+      next.delete("focus");
+      setSearchParams(next, { replace: true, state: location.state });
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [focus, location.state, searchParams, setSearchParams]);
 
   const switchButton = (
     <Button
@@ -48,8 +74,18 @@ export function AgentConversation(props: AgentActivityTimelineProps) {
   );
 
   return version === "next" ? (
-    <AgentConversationNext {...props} versionSwitch={switchButton} />
+    <AgentConversationNext
+      {...props}
+      versionSwitch={switchButton}
+      focus={focus}
+      onToggleFocus={toggleFocus}
+    />
   ) : (
-    <AgentActivityTimeline {...props} versionSwitch={switchButton} />
+    <AgentActivityTimeline
+      {...props}
+      versionSwitch={switchButton}
+      focus={focus}
+      onToggleFocus={toggleFocus}
+    />
   );
 }

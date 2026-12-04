@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { BuildMessages, BuildStatus } from "../../lib/api";
 import { AgentConversation } from "./AgentConversation";
@@ -91,20 +92,40 @@ function messages(): BuildMessages {
   };
 }
 
+function LocationStateProbe() {
+  const location = useLocation();
+  return <output data-testid="location-state">{JSON.stringify(location.state)}</output>;
+}
+
+function renderConversation(
+  initialEntry:
+    | string
+    | {
+        pathname: string;
+        search?: string;
+        state?: unknown;
+      } = "/builds/build-1?view=logs",
+) {
+  return render(
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <AgentConversation
+        build={build()}
+        messages={messages()}
+        live={false}
+        autoFollow={false}
+      />
+      <LocationStateProbe />
+    </MemoryRouter>,
+  );
+}
+
 describe("AgentConversation version switch", () => {
   beforeEach(() => {
     window.localStorage.clear();
   });
 
   it("defaults to the new version and switches to classic", () => {
-    render(
-      <AgentConversation
-        build={build()}
-        messages={messages()}
-        live={false}
-        autoFollow={false}
-      />,
-    );
+    renderConversation();
 
     expect(screen.getByRole("heading", { name: "Agent 对话" })).toBeInTheDocument();
     expect(screen.queryByText("新版预览")).not.toBeInTheDocument();
@@ -132,14 +153,7 @@ describe("AgentConversation version switch", () => {
 
   it("keeps an explicit classic choice", () => {
     window.localStorage.setItem("ecom.agentTimeline.version", "classic");
-    render(
-      <AgentConversation
-        build={build()}
-        messages={messages()}
-        live={false}
-        autoFollow={false}
-      />,
-    );
+    renderConversation();
     expect(screen.getByRole("log", { name: "Agent 活动时间线" })).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "返回新版 Agent 对话" }),
@@ -149,15 +163,61 @@ describe("AgentConversation version switch", () => {
 
   it("uses the new default for an invalid stored value", () => {
     window.localStorage.setItem("ecom.agentTimeline.version", "unknown");
-    render(
-      <AgentConversation
-        build={build()}
-        messages={messages()}
-        live={false}
-        autoFollow={false}
-      />,
-    );
+    renderConversation();
     expect(screen.getByRole("log", { name: "Agent 对话" })).toBeInTheDocument();
     expect(window.localStorage.getItem("ecom.agentTimeline.version")).toBe("next");
+  });
+});
+
+describe("AgentConversation focus mode", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it("enters from the timeline and exits with Escape", () => {
+    renderConversation();
+    const section = screen
+      .getByRole("heading", { name: "Agent 对话" })
+      .closest("section");
+    expect(section).not.toBeNull();
+    expect(section).not.toHaveClass("h-[calc(100dvh-3.5rem)]");
+
+    fireEvent.click(screen.getByRole("button", { name: "进入专注模式" }));
+
+    expect(screen.getByRole("button", { name: "退出专注模式" })).toBeInTheDocument();
+    expect(screen.getByText(/专注模式：时间线按视口高度展开/)).toBeInTheDocument();
+    expect(section).toHaveClass("h-[calc(100dvh-3.5rem)]");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expect(screen.getByRole("button", { name: "进入专注模式" })).toBeInTheDocument();
+    expect(section).not.toHaveClass("h-[calc(100dvh-3.5rem)]");
+  });
+
+  it("keeps route state while toggling focus", () => {
+    renderConversation({
+      pathname: "/builds/build-1",
+      search: "?view=logs",
+      state: { listReturn: { href: "/builds?q=site", label: "构建记录" } },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "进入专注模式" }));
+
+    expect(screen.getByTestId("location-state")).toHaveTextContent("/builds?q=site");
+  });
+
+  it("leaves Escape to an open dialog", () => {
+    renderConversation();
+    fireEvent.click(screen.getByRole("button", { name: "进入专注模式" }));
+
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("data-state", "open");
+    document.body.appendChild(dialog);
+
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expect(screen.getByRole("button", { name: "退出专注模式" })).toBeInTheDocument();
+    dialog.remove();
   });
 });

@@ -307,4 +307,24 @@ describe("AgentConversationNext smart expansion", () => {
     expect(scroller?.className).toContain("max-h-[360px]");
     expect(scroller?.className).toContain("overflow-auto");
   });
+
+  it("expands the panel to the viewport in focus mode", () => {
+    render(
+      <AgentConversationNext
+        build={build()}
+        messages={messages()}
+        live={false}
+        autoFollow={false}
+        focus
+        onToggleFocus={() => undefined}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "退出专注模式" })).toBeInTheDocument();
+    expect(screen.getByText(/专注模式：时间线按视口高度展开/)).toBeInTheDocument();
+    const section = screen
+      .getByRole("heading", { name: "Agent 对话" })
+      .closest("section");
+    expect(section).toHaveClass("h-[calc(100dvh-3.5rem)]");
+  });
 });

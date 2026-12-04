@@ -302,6 +302,24 @@ describe("AgentActivityTimeline", () => {
     expect(screen.getByRole("button", { name: "收起全部活动" })).toBeInTheDocument();
   });
 
+  it("expands the timeline to the viewport in focus mode", () => {
+    render(
+      <AgentActivityTimeline
+        build={build()}
+        messages={messages()}
+        live={false}
+        autoFollow={false}
+        focus
+        onToggleFocus={() => undefined}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "退出专注模式" })).toBeInTheDocument();
+    expect(screen.getByText(/专注模式：时间线按视口高度展开/)).toBeInTheDocument();
+    const section = screen.getByText("Agent 对话").closest("section");
+    expect(section).toHaveClass("h-[calc(100dvh-3.5rem)]");
+  });
+
   it("has no axe violations", async () => {
     const { container } = renderTimeline();
     const results = await axe.run(container, {

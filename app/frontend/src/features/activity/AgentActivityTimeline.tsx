@@ -9,11 +9,13 @@ import {
   type AgentSourceRequest,
 } from "./AgentActivityRows";
 import { AgentComposerForm, type AgentComposerProps } from "./AgentComposer";
+import { AgentFocusButton } from "./AgentFocusButton";
 import { AgentSourceDialog } from "./AgentSourceDialog";
 import { TimelineJumpButton } from "./TimelineJumpButton";
 import { useAgentElapsed } from "./useAgentElapsed";
 import { formatElapsedSeconds } from "../sites/buildTimelineModel";
 import { formatTime } from "../../lib/format";
+import { cn } from "../../lib/cn";
 
 export type { AgentComposerProps } from "./AgentComposer";
 
@@ -28,6 +30,8 @@ export interface AgentActivityTimelineProps {
   heading?: string;
   composer?: AgentComposerProps;
   versionSwitch?: ReactNode;
+  focus?: boolean;
+  onToggleFocus?: () => void;
 }
 
 export function AgentActivityTimeline({
@@ -41,7 +45,10 @@ export function AgentActivityTimeline({
   heading = "Agent 对话",
   composer,
   versionSwitch,
+  focus = false,
+  onToggleFocus,
 }: AgentActivityTimelineProps) {
+  const sectionRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [follow, setFollow] = useState(autoFollow);
   const [expandAll, setExpandAll] = useState(true);
@@ -63,6 +70,14 @@ export function AgentActivityTimeline({
     if (!element || !follow) return;
     element.scrollTop = element.scrollHeight;
   }, [messages?.timeline, follow]);
+
+  useEffect(() => {
+    if (!focus) return;
+    const element = sectionRef.current;
+    if (element && typeof element.scrollIntoView === "function") {
+      element.scrollIntoView({ block: "start", behavior: "auto" });
+    }
+  }, [focus]);
 
   function scrollToLatest() {
     const element = scrollRef.current;
@@ -89,11 +104,25 @@ export function AgentActivityTimeline({
           : "实时思考已开启，等待模型返回思考内容。";
 
   return (
-    <section className="min-w-0 rounded-panel border border-line bg-surface">
-      <div className="flex items-start justify-between gap-4 border-b border-line px-4 py-3 sm:px-5 sm:py-4">
-        <div className="min-w-0">
+    <section
+      ref={sectionRef}
+      className={cn(
+        "flex min-w-0 flex-col rounded-panel border border-line bg-surface",
+        focus && "h-[calc(100dvh-3.5rem)] min-h-[320px] scroll-mt-14 -mb-6 lg:-mb-8",
+      )}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3 sm:px-5 sm:py-4">
+        <div className="min-w-0 flex-1 basis-full sm:basis-auto">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-[17px] leading-6 font-semibold text-ink">{heading}</h2>
+            {focus && build?.site_key ? (
+              <span
+                className="hidden max-w-[240px] truncate font-mono text-[11px] text-ink-3 sm:inline"
+                title={build.site_key}
+              >
+                {build.site_key}
+              </span>
+            ) : null}
             {queued ? (
               <Badge tone="warning" dot={false}>
                 排队中
@@ -117,18 +146,28 @@ export function AgentActivityTimeline({
               </span>
             ) : null}
           </div>
-          <p className="mt-0.5 text-xs leading-5 text-ink-3">
-            {queued
-              ? "排队中的构建尚未创建模型会话。"
-              : live
-                ? connected
-                  ? "实时接收构建事件"
-                  : "正在轮询构建输出"
-                : "构建已结束，按 trace 复盘"}
+          <p
+            className={cn(
+              "mt-0.5 text-xs leading-5 text-ink-3",
+              focus && "hidden sm:block",
+            )}
+          >
+            {focus
+              ? "专注模式：时间线按视口高度展开，按 Esc 或右侧按钮退出。"
+              : queued
+                ? "排队中的构建尚未创建模型会话。"
+                : live
+                  ? connected
+                    ? "实时接收构建事件"
+                    : "正在轮询构建输出"
+                  : "构建已结束，按 trace 复盘"}
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+        <div className="flex w-full shrink-0 flex-wrap items-center justify-start gap-1 sm:w-auto sm:justify-end">
           {versionSwitch}
+          {onToggleFocus ? (
+            <AgentFocusButton focus={focus} onToggle={onToggleFocus} />
+          ) : null}
           <Button
             size="sm"
             variant="ghost"
@@ -145,15 +184,20 @@ export function AgentActivityTimeline({
         </div>
       </div>
 
-      <div className="relative">
+      <div className={cn("relative", focus && "min-h-0 flex-1")}>
         <div
           ref={scrollRef}
-          className="max-h-[calc(100dvh-14rem)] min-h-[420px] overflow-y-auto px-4 py-3 sm:px-5 sm:py-4"
+          className={cn(
+            "overflow-y-auto px-4 py-3 sm:px-5 sm:py-4",
+            focus ? "absolute inset-0" : "max-h-[calc(100dvh-14rem)] min-h-[420px]",
+          )}
           role="log"
           aria-label="Agent 活动时间线"
           onScroll={handleScroll}
         >
-          <div className="mx-auto w-full max-w-[900px]">
+          <div
+            className={cn("mx-auto w-full", focus ? "max-w-[1100px]" : "max-w-[900px]")}
+          >
             <AgentSourceContext.Provider value={(request) => setSource(request)}>
               <AgentActivityRows
                 build={build}
@@ -191,7 +235,12 @@ export function AgentActivityTimeline({
 
       {composer ? <AgentComposerForm {...composer} /> : null}
 
-      <p className="border-t border-line px-4 py-3 text-xs leading-5 text-ink-3 sm:px-5">
+      <p
+        className={cn(
+          "border-t border-line px-4 py-3 text-xs leading-5 text-ink-3 sm:px-5",
+          focus && "hidden sm:block",
+        )}
+      >
         {reasoningNote}
         {build?.reasoning_retained ? (
           <span className="ml-1 text-ink-3">

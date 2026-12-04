@@ -479,6 +479,7 @@ export function BuildDetailPage() {
     const params = new URLSearchParams(searchParams);
     if (next === "status") params.delete("view");
     else params.set("view", next);
+    params.delete("focus");
     setSearchParams(params, { replace: true, state: location.state });
   }
 

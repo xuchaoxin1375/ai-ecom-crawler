@@ -481,6 +481,7 @@ export function WorkbenchTaskDetailPage() {
     const next = new URLSearchParams(searchParams);
     if (view === "agent") next.set("view", "agent");
     else next.delete("view");
+    next.delete("focus");
     setSearchParams(next, { replace: true });
   }
   const detailQuery = useQuery({
