@@ -2,7 +2,7 @@
 title: 构建 Agent Harness 集成与使用说明
 document_type: technical-guide
 status: provisional
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 ## 目的与范围
@@ -68,6 +68,8 @@ updated: 2026-12-03
 `build-task.json` 的 `skills` 字段记录 `roots` 和每个 `SKILL.md` 的 `id`／`sha256`，便于复盘“这次构建看到了哪些技能”。技能通过 OpenCode 的 skill 工具加载；技能内的 `references/`、`scripts/` 可以读取，但 skills 根不可写。
 
 当前常用的技能包括 `product-crawl-workflow`、`resilient-browser-fetch`、`browser-automation`、`network-access`、`htmlmini`、`scrapling-official`、`resource-inventory` 等。它们和宿主安装的版本共用；换机器或改技能目录会改变构建可用上下文，需要把 manifest 当作构建输入的一部分。
+
+Scrapling 升级时，`scrapling-official` Skill 的版本不一定和库同步；如果本地还使用 Scrapling MCP，也要核对工具名、参数和启动方式。先核对 Skill 来源提交与 `SKILL.md` 中的命令／示例，升级后用一次 harness smoke 验证 Skill 能加载，用到 MCP 时同时验证 MCP 能调用，并在 `build-task.json` 中核对实际 Skill 哈希。操作清单见[构建环境与依赖基线](20-构建环境与依赖基线.md#快速演进依赖的升级清单)。
 
 `resource-inventory` 用于按需盘点本机运行时、Python 引擎、浏览器和代理；代理登记文件是单个只读例外，路径写在 `build-task.json` 的 `resources.proxy_registry`，Agent 也可按技能说明传 `--registry`。环境结论只写入 `build-notes.md`，不进入规则包。
 
