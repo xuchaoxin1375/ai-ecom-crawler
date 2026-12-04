@@ -79,7 +79,7 @@ npm run test:e2e
 ## 证据
 
 - 技能锁：GitHub 提交 `97dd3617e50c918fae74e799f635d5cab6371b03`，归档 SHA256 `280d355ba176f8b88100a3ebaebbc28a7927390b1652fd3ef7c25bbc30b84db8`；默认 `gh-proxy.com` 镜像，失败回退 GitHub 原站。Gitee 归档匿名下载返回登录页，因此不使用 Gitee 归档。
-- 技能同步冒烟（2026-12-04，临时托管目录）：下载、SHA256 校验、解压和原子安装通过，安装 47 个 `SKILL.md`，顶层 48 个技能条目；`skills/codex-model-config` 是空子模块，日志已提示。
+- 技能同步冒烟（2026-12-04，临时托管目录）：下载、SHA256 校验、解压和原子安装通过，安装 47 个 `SKILL.md`，顶层 49 个条目（含 `LICENSE` 和空子模块 `codex-model-config`）；日志已提示空子模块。
 - 错误哈希冒烟：将锁文件 SHA256 改为 `deadbeef` 后命令退出 2，旧技能目录前后均为 48 个条目，未被覆盖。
 - 数据目录：`inspectDataRoot` 覆盖已有 `tasks.db`、无账本目录和不可读目录三种单元测试；选择已有账本时由 Electron 原生对话框确认，取消不修改当前数据根。原生对话框未自动化点击。
 - 桌面测试：3 个测试文件、10 项通过；`npm run typecheck`、`npm run build`、`npm run package:dir` 通过；Electron E2E 4 项通过（开发版启动、检查页技能同步 UI、打包版启动、缺运行环境阻断）。技能同步 UI 用例实际下载并安装固定归档，耗时约 45 秒。

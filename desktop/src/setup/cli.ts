@@ -462,6 +462,7 @@ async function executeSkills(args: CliArgs, log: (line: string) => void): Promis
   await extractZip(cache, temp, log);
   const source = await findSkillsDirectory(temp);
   if (!source) throw new Error("技能归档中没有找到 skills/ 目录");
+  const sourceRoot = path.dirname(source);
   const count = await countSkillFiles(source);
   if (count === 0) throw new Error("技能归档中没有任何 SKILL.md");
 
@@ -473,6 +474,13 @@ async function executeSkills(args: CliArgs, log: (line: string) => void): Promis
   try {
     await fsp.mkdir(target, { recursive: true });
     await fsp.cp(source, target, { recursive: true });
+    for (const name of ["LICENSE", "LICENSE.md", "COPYING"]) {
+      const license = path.join(sourceRoot, name);
+      if (fs.existsSync(license)) {
+        await fsp.copyFile(license, path.join(target, name));
+        break;
+      }
+    }
     await fsp.rm(backup, { recursive: true, force: true });
   } catch (error) {
     await fsp.rm(target, { recursive: true, force: true });
