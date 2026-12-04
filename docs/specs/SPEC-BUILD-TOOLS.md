@@ -67,12 +67,15 @@ python "C:\repos\ai-ecom-crawler-evidence\workbench\model-pool-config-2026-11-24
 
 ## 验证记录
 
-- 后端 `build` 分组：165 项通过（新增 `test_build_tools` 6 项和 `test_build_check` 的 probe 生成检查）。
+- 后端 `build` 分组：168 项通过（新增 `test_build_tools` 7 项和 `test_build_check` 的 probe 生成检查）。
 - `ruff check app`：通过。
-- 前端：500 项测试（`--maxWorkers=2`）、lint、typecheck、format:check、build 通过；无 500 kB 警告。
+- 前端：502 项测试（`--maxWorkers=2`）、lint、typecheck、format:check、build 通过；无 500 kB 警告。
 - 工作区冒烟：用 crawl-base Python 生成 `probe.py`，`--help`、`fetch`、`inspect`、`capture` 在本机 HTTP fixture 上通过；`capture` 生成 `product-viewport.png`、`product-image.png` 和 `capture.json`。
+- 真实构建 `build-8bb2c9f96581`：Agent 已实际使用 `probe.py fetch` 和 `inspect`；旧版 `capture` 在商品图未解码时截图，Agent 因此写了临时 `shot.py`，构建在 751 秒取消。修正后 `capture` 等待可见商品图 `naturalWidth/naturalHeight`，本机真实商品页截图从 91 KB 的空白图恢复为 240 KB 的已绘制图，且无警告。
+- 最终真实构建 `build-15f4fec19f1f`：`FINISHED / succeeded`、`PASSED`、6/6、0 回归、437 秒；Agent 使用 `probe.py fetch`／`inspect`／`capture`，没有再写临时截图脚本；`capture` 截图 265,567 字节、商品图 26,924 字节、`warnings` 为空。效率报告 56 次工具调用、1 次失败、成本约 0.0483。
+- 时间线：live `write` 代码块展开后 1 个代码块、68 个着色 token；组件测试覆盖 live YAML Markdown 围栏。本次规则 YAML 通过 `edit` 修改，实时显示为 diff，未覆盖完整 YAML 写入卡。
 - 文档：`check_docs_links.py --require-tracked`、`check_examples.py`、`export_docs.py` 和导出复核通过。
-- 未覆盖：合并到主工作区后尚未用真实模型构建走查 `probe.py`；真实站点截图和 live 时间线仍需 8765 验收。
+- 未覆盖：项目方 8765 视觉验收、完整 YAML `write` 卡和 `crawl_baseline_missing` 真实回退路径。
 
 ## 风险与回滚
 
