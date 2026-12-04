@@ -290,12 +290,24 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+_CHECK_LABEL_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _split_check_selector(raw: str) -> tuple[str, str]:
+    """Accept ``label=selector`` but keep selectors containing ``=`` intact."""
+
+    label, separator, selector = raw.partition("=")
+    if separator and _CHECK_LABEL_RE.match(label.strip()):
+        return label.strip(), selector.strip()
+    value = raw.strip()
+    return value, value
+
+
 def _image_selector_from_checks(values: list[str] | None) -> str | None:
     for raw in values or []:
-        _, _, selector = raw.partition("=")
-        candidate = (selector or raw).strip()
-        if candidate.lower().startswith("img"):
-            return candidate
+        _, selector = _split_check_selector(raw)
+        if selector.lower().startswith("img"):
+            return selector
     return None
 
 
@@ -337,11 +349,7 @@ def _wait_for_visible_images(
 def _capture_boxes(page: Any, values: list[str] | None) -> dict[str, Any]:
     boxes: dict[str, Any] = {}
     for raw in values or []:
-        label, _, selector = raw.partition("=")
-        if not selector:
-            selector = label
-            label = selector
-        label = label.strip() or selector
+        label, selector = _split_check_selector(raw)
         try:
             element = page.query_selector(selector)
             boxes[label] = element.bounding_box() if element else None

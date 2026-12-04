@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from ecom_crawler.build_tools import (
     _image_selector_from_checks,
+    _split_check_selector,
     build_parser,
     image_file_name,
     main,
@@ -96,6 +97,17 @@ class BuildToolsTest(unittest.TestCase):
             "img.pro_gallery_item",
         )
         self.assertIsNone(_image_selector_from_checks(["name=h1", "price=.price"]))
+        self.assertEqual(
+            _split_check_selector("div.current-price span[itemprop='price']"),
+            (
+                "div.current-price span[itemprop='price']",
+                "div.current-price span[itemprop='price']",
+            ),
+        )
+        self.assertEqual(
+            _split_check_selector("image=img.pro_gallery_item"),
+            ("image", "img.pro_gallery_item"),
+        )
 
     def test_title_redaction_and_parser(self) -> None:
         self.assertEqual(
