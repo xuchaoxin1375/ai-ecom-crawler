@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI Ecom Crawler - 环境检查</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="page-header">
+        <div>
+          <p class="eyebrow">AI Ecom Crawler</p>
+          <h1>运行环境检查</h1>
+          <p class="subtitle">Electron 只负责桌面入口；Python、浏览器和构建工具按需安装到本机托管目录。</p>
+        </div>
+        <button id="quit" class="button ghost" type="button">退出</button>
+      </header>
+
+      <section id="summary" class="summary" aria-live="polite">
+        <div>
+          <p id="summary-title" class="summary-title">正在检查环境…</p>
+          <p id="summary-detail" class="summary-detail">请稍候。</p>
+        </div>
+        <button id="recheck" class="button secondary" type="button">重新检查</button>
+      </section>
+
+      <section class="actions" aria-label="环境操作">
+        <button id="install-runtime" class="button primary" type="button">安装运行环境</button>
+        <button id="install-browser" class="button secondary" type="button">安装浏览器</button>
+        <button id="choose-data" class="button ghost" type="button">选择数据目录</button>
+        <button id="open-logs" class="button ghost" type="button">打开日志</button>
+        <button id="start" class="button primary" type="button" disabled>启动工作台</button>
+      </section>
+
+      <section class="panel" aria-labelledby="checks-title">
+        <div class="panel-heading">
+          <h2 id="checks-title">检查项</h2>
+          <span id="paths" class="paths"></span>
+        </div>
+        <div id="checks" class="checks"></div>
+      </section>
+
+      <section id="log-panel" class="panel log-panel" hidden aria-labelledby="log-title">
+        <div class="panel-heading">
+          <h2 id="log-title">安装日志</h2>
+          <button id="clear-log" class="button ghost small" type="button">清空</button>
+        </div>
+        <pre id="log" class="log" aria-live="polite"></pre>
+      </section>
+
+      <footer class="footer">
+        <span id="version">版本未知</span>
+        <span>数据目录：<code id="data-root">—</code></span>
+      </footer>
+    </main>
+    <script type="module" src="./setup.js"></script>
+  </body>
+</html>

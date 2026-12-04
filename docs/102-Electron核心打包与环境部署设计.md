@@ -1,13 +1,13 @@
 ---
 title: Electron 核心打包与环境部署设计
 document_type: design
-status: draft
+status: accepted
 updated: 2026-12-04
 ---
 
 # Electron 核心打包与环境部署设计
 
-> **状态（2026-12-04）**：方向已由项目方确认，本文和 [SPEC-102](specs/SPEC-102.md) 是设计与实现规格草案，尚未开始编码。首版只做 Windows；Python、Chromium、OpenCode 和构建技能不由 Electron 包内置。
+> **状态（2026-12-04）**：方向已由项目方确认；P1 已实现待验收（[SPEC-102](specs/SPEC-102.md) `implemented`），覆盖 Windows 便携版壳、环境检查、runtime／browser 安装和 sidecar 启动链。首版只做 Windows；Python、Chromium、OpenCode 和构建技能不由 Electron 包内置。NSIS、签名、自动更新和技能同步仍为后续切片。
 
 ## 用途与边界
 

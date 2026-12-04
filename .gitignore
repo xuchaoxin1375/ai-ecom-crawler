@@ -28,6 +28,9 @@ browser-profile/
 Thumbs.db
 .DS_Store
 dist/
+desktop/release/
+desktop/test-results/
+desktop/playwright-report/
 /storage/
 
 # 实验目录只保留源码、规则、README 与合成 fixture

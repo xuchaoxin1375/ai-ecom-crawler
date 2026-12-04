@@ -29,6 +29,7 @@
 | --- | --- |
 | `AGENTS.md` | 代理执行约定：站点评估入口、已有结论复用与探测预算 |
 | `app/` | 生产应用承载目录（monorepo）；含 D02 数据合同与导出 CLI、静态／浏览器／hybrid 执行、SQLite 任务账本、任务工作台、构建与规则版本管理；不进入文档导出包 |
+| `desktop/` | 可选 Electron 桌面壳与环境检查（P1）；核心包不含 Python／Chromium／OpenCode，环境依赖由部署脚本安装 |
 | `docs/` | 业务核心：需求、数据标准、流程、交付、验收、界面、Agent 约定、方案契约、状态契约、实施路线、需求对照、验收基准站点、框架对比实验、技术选型 ADR、方法指导、合成示例 |
 | `scripts/export_docs.py` | 生成可分发的文档 ZIP 与 `manifest.json`，并可按清单复核 |
 | `scripts/setup_crawl_env.py` | 创建仓库外的共享 uv venv，安装采集基线并执行冒烟 |

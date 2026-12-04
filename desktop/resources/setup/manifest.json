@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "coreVersion": "0.1.0",
+  "uv": {
+    "version": "0.13.9",
+    "platforms": {
+      "win32-x64": {
+        "url": "https://github.com/astral-sh/uv/releases/download/0.13.9/uv-x86_64-pc-windows-msvc.zip",
+        "sha256": "edd61f7f5728a56cc62455386661860bdfc7bab65872f39b0c25bdcc1d8e1beb"
+      }
+    }
+  },
+  "python": {
+    "version": "3.13"
+  },
+  "browser": {
+    "engine": "patchright"
+  },
+  "opencode": {
+    "optional": true,
+    "version": "2.3.2",
+    "url": null,
+    "sha256": null
+  },
+  "skills": {
+    "source": "gitee",
+    "ref": null,
+    "archiveSha256": null
+  }
+}

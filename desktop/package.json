@@ -1,0 +1,30 @@
+{
+  "name": "ai-ecom-crawler-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Electron shell and environment bootstrap for ai-ecom-crawler",
+  "main": "dist/main/main.js",
+  "scripts": {
+    "postinstall": "node scripts/install-electron.cjs",
+    "clean": "node scripts/clean.cjs",
+    "build:main": "tsc -p tsconfig.main.json",
+    "build:setup": "tsc -p tsconfig.setup.json",
+    "build:assets": "node scripts/copy-assets.cjs",
+    "build": "npm run clean && npm run build:main && npm run build:setup && npm run build:assets",
+    "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.setup.json --noEmit",
+    "start": "npm run build && electron .",
+    "dev": "npm run build && electron . --dev",
+    "test": "vitest run",
+    "test:e2e": "npm run build && playwright test",
+    "package:dir": "npm run build && electron-builder --dir",
+    "package:win": "npm run build && electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^24.0.0",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
+    "typescript": "^6.0.3",
+    "vitest": "^5.1.2"
+  }
+}

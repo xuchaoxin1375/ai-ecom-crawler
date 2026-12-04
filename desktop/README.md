@@ -1,0 +1,81 @@
+# Desktop（Electron）
+
+这是 `ai-ecom-crawler` 的可选 Electron 桌面壳。它只承载窗口、首次运行环境检查和 FastAPI 子进程；Python、Chromium、OpenCode 和构建技能由 `resources/setup` 的部署脚本安装到托管目录。
+
+## 当前切片
+
+> 状态：P1 已实现待验收（2026-12-04）。开发与打包版 E2E 通过；干净机器、真实采集／AI 构建和 NSIS 安装包未验证。
+
+- Windows 10／11 x64 便携目录。
+- 首次运行环境检查：必需项阻断启动，可选项显示降级。
+- `runtime`／`browser` 安装：uv、托管 Python、虚拟环境、后端依赖和 Patchright Chromium。
+- sidecar：随机回环端口、随机访问密钥、健康检查、登录和退出回收。
+- 不包含 NSIS 安装包、代码签名、自动更新、OpenCode 下载和技能同步（后续切片）。
+
+## 开发
+
+从仓库根目录执行：
+
+```powershell
+cd desktop
+# 国内网络下载 Electron 时先设置镜像；海外环境可省略
+$env:ELECTRON_MIRROR = "https://npmmirror.com/mirrors/electron/"
+npm install
+npm run build
+npm start
+```
+
+首次运行会打开环境检查页。需要先安装运行环境时，点击“安装运行环境”；Chromium 需要“安装浏览器”。调试时可以用独立的托管目录，避免污染本机数据：
+
+```powershell
+$env:ECOM_DESKTOP_HOME = "C:\path\to\desktop-home"
+npm start
+```
+
+后端源码默认使用仓库的 `app/`；打包后使用 `resources/backend/app`。前端 `dist` 必须已存在：
+
+```powershell
+cd app/frontend
+npm run build
+cd ..\..
+```
+
+## 检查与安装脚本
+
+脚本编译到 `dist/setup/cli.js`，也可以直接用 Node 运行：
+
+```powershell
+node dist/setup/cli.js check --json
+node dist/setup/cli.js install --profile runtime --dry-run
+node dist/setup/cli.js install --profile runtime
+node dist/setup/cli.js install --profile browser
+node dist/setup/cli.js repair --component venv
+```
+
+默认托管目录在 Windows 是 `%LOCALAPPDATA%\ai-ecom-crawler`；可用 `--home` 或 `ECOM_DESKTOP_HOME` 覆盖。数据目录默认是 `<home>\data`，可用 `--data-root` 或 `ECOM_DESKTOP_DATA` 覆盖。
+
+安装清单在 `resources/setup/manifest.json`。uv 下载地址和 SHA256 必须固定；技能同步的提交和归档哈希在后续切片补齐前保持空值，脚本会拒绝安装未校验内容。
+
+## 测试
+
+```powershell
+npm run typecheck
+npm test
+npm run build
+```
+
+E2E 使用 Electron + Playwright：
+
+```powershell
+npm run test:e2e
+```
+
+没有 Windows 干净环境或真实模型凭据时，只运行单元测试和便携目录走查；不要用 mock 结果替代手工验收。
+
+## 打包
+
+```powershell
+npm run package:dir
+```
+
+产物在 `desktop/release/`。首版只生成便携目录，不生成签名安装器。

@@ -1,0 +1,27 @@
+appId: com.xuchaoxin.ai-ecom-crawler
+productName: AI Ecom Crawler
+asar: true
+directories:
+  output: release
+files:
+  - dist/**/*
+  - package.json
+extraResources:
+  - from: ../app
+    to: backend/app
+    filter:
+      - src/**
+      - pyproject.toml
+      - uv.lock
+      - schemas/**
+      - frontend/dist/**
+      - "!**/__pycache__/**"
+      - "!**/*.pyc"
+  - from: resources/setup
+    to: setup
+win:
+  target:
+    - target: dir
+      arch:
+        - x64
+  artifactName: "${productName}-${version}-${arch}.${ext}"
