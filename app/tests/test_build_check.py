@@ -271,6 +271,7 @@ class BuildCheckTest(unittest.TestCase):
             )
             self.assertIn("capture", help_result.stdout)
             self.assertIn("inspect", help_result.stdout)
+            self.assertIn("sitemap", help_result.stdout)
 
             result = subprocess.run(
                 [sys.executable, str(workspace.work_dir / "check_rule.py")],

@@ -86,5 +86,5 @@ python "C:\repos\ai-ecom-crawler-evidence\workbench\model-pool-config-2026-11-24
 ## 未覆盖项
 
 - 真实站点上 `capture` 对字体、第三方 CSS、挑战页和多语言页面的覆盖；需要在合并后的 8765 用一个真实构建复核。
-- `fetch`／`inspect` 对超大数据、压缩响应和异常编码的覆盖；首版只保证 JSON 摘要和有界输出。
+- `fetch`／`inspect` 对超大数据、压缩响应和异常编码的覆盖；首版只保证 JSON 摘要和有界输出。压缩站点地图已由 [SPEC-110](SPEC-110.md) 的 `sitemap` 子命令覆盖，通用压缩响应仍未覆盖。
 - 时间线问题若来自特定构建的 SSE 事件顺序，组件测试不能替代真实构建走查。

@@ -10,12 +10,17 @@ from __future__ import annotations
 import argparse
 import base64
 import contextlib
+import gzip
 import hashlib
 import html
 import importlib
+import io
 import json
 import re
 import sys
+import xml.etree.ElementTree as ET
+import zlib
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -29,9 +34,13 @@ DEFAULT_USER_AGENT = (
     "Chrome/131.0.0.0 Safari/537.36"
 )
 MAX_FETCH_BYTES = 20 * 1024 * 1024
+MAX_SITEMAP_XML_BYTES = 50 * 1024 * 1024
+DEFAULT_SITEMAP_SAMPLES = 10
+MAX_SITEMAP_SAMPLES = 50
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".avif"}
 _TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 _VIEWPORT_RE = re.compile(r"^\s*(\d+)\s*[xX]\s*(\d+)\s*$")
+_LANGUAGE_PREFIX_RE = re.compile(r"[A-Za-z]{2}(?:[-_][A-Za-z]{2})?")
 _SECRET_RE = re.compile(
     r"(?i)(authorization|cookie|token|api[_-]?key|password)=([^\s;&]+)"
 )
@@ -226,6 +235,200 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         }
     )
     return 0 if ok else 1
+
+
+def _decompress_sitemap(
+    body: bytes, limit: int
+) -> tuple[bytes | None, str | None, str | None]:
+    """Read a gzip sitemap without expanding it past ``limit`` bytes."""
+
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(body)) as handle:
+            data = handle.read(limit + 1)
+    except (OSError, EOFError, zlib.error) as exc:
+        return None, "gzip_error", str(exc)
+    if len(data) > limit:
+        return None, "too_large", f"decompressed sitemap exceeds {limit} bytes"
+    return data, None, None
+
+
+def _local_name(tag: Any) -> str:
+    return str(tag).rsplit("}", 1)[-1].lower()
+
+
+def _url_language_prefix(url: str) -> str:
+    first = urlsplit(url).path.strip("/").split("/", 1)[0]
+    return first if _LANGUAGE_PREFIX_RE.fullmatch(first) else ""
+
+
+def cmd_sitemap(args: argparse.Namespace) -> int:
+    requests = _require("requests", "sitemap")
+    session = requests.Session()
+    headers = {"User-Agent": args.user_agent, **_header_pairs(args.header)}
+    proxies = {"http": args.proxy, "https": args.proxy} if args.proxy else None
+    try:
+        response = session.get(
+            args.url,
+            headers=headers,
+            proxies=proxies,
+            timeout=args.timeout,
+            allow_redirects=True,
+        )
+    except requests.RequestException as exc:
+        _print_json(
+            {
+                "ok": False,
+                "command": "sitemap",
+                "url": args.url,
+                "error": redact_text(f"{type(exc).__name__}: {exc}"),
+            }
+        )
+        return 2
+
+    body = response.content or b""
+    status = int(getattr(response, "status_code", 0) or 0)
+    response_headers = getattr(response, "headers", {}) or {}
+    content_type = response_headers.get("content-type")
+    content_encoding = response_headers.get("content-encoding")
+    payload: dict[str, Any] = {
+        "ok": False,
+        "command": "sitemap",
+        "url": args.url,
+        "final_url": str(getattr(response, "url", args.url)),
+        "status": status,
+        "content_type": content_type,
+        "content_encoding": content_encoding,
+        "bytes": len(body),
+        "sha256": sha256_hex(body),
+        "compressed": body[:2] == b"\x1f\x8b",
+        "compression": "gzip" if body[:2] == b"\x1f\x8b" else "none",
+    }
+    if len(body) > args.max_bytes:
+        payload.update(
+            reason="too_large",
+            error=f"response exceeds --max-bytes ({len(body)} > {args.max_bytes})",
+        )
+        _print_json(payload)
+        return 2
+    if not 200 <= status < 400:
+        payload.update(
+            reason="http_error",
+            error=f"HTTP {status} for {payload['final_url']}",
+        )
+        _print_json(payload)
+        return 1
+
+    if args.out:
+        try:
+            _write_bytes(_output_path(args.out), body)
+        except OSError as exc:
+            payload.update(reason="write_error", error=f"cannot write {args.out}: {exc}")
+            _print_json(payload)
+            return 2
+
+    xml_body = body
+    if payload["compressed"]:
+        xml_body, reason, error = _decompress_sitemap(body, args.max_xml_bytes)
+        if reason is not None:
+            payload.update(reason=reason, error=error)
+            _print_json(payload)
+            return 1
+    if len(xml_body) > args.max_xml_bytes:
+        payload.update(
+            reason="too_large",
+            error=f"sitemap XML exceeds --max-xml-bytes ({len(xml_body)} > {args.max_xml_bytes})",
+        )
+        _print_json(payload)
+        return 1
+    if args.xml_out:
+        try:
+            _write_bytes(_output_path(args.xml_out), xml_body)
+        except OSError as exc:
+            payload.update(
+                reason="write_error",
+                error=f"cannot write {args.xml_out}: {exc}",
+            )
+            _print_json(payload)
+            return 2
+
+    payload["xml_bytes"] = len(xml_body)
+    try:
+        root = ET.fromstring(xml_body)
+    except ET.ParseError as exc:
+        payload.update(
+            reason="not_xml",
+            error=str(exc),
+            title=read_title(xml_body, getattr(response, "encoding", None)),
+        )
+        _print_json(payload)
+        return 1
+
+    root_name = _local_name(root.tag)
+    if root_name == "html":
+        payload.update(
+            reason="not_xml",
+            error="response is an HTML document, not a sitemap",
+            title=read_title(xml_body, getattr(response, "encoding", None)),
+            root=root_name,
+        )
+        _print_json(payload)
+        return 1
+    if root_name not in {"sitemapindex", "urlset"}:
+        payload.update(
+            reason="unsupported_sitemap_root",
+            error=f"unsupported sitemap root: {root_name or 'unknown'}",
+            root=root_name or None,
+        )
+        _print_json(payload)
+        return 1
+
+    locations = [
+        element.text.strip()
+        for element in root.iter()
+        if _local_name(element.tag) == "loc" and element.text
+    ]
+    try:
+        patterns = [re.compile(pattern) for pattern in args.patterns]
+    except re.error as exc:
+        payload.update(reason="invalid_pattern", error=str(exc))
+        _print_json(payload)
+        return 2
+
+    limit = max(1, min(int(args.limit), MAX_SITEMAP_SAMPLES))
+    matched = (
+        [url for url in locations if any(pattern.search(url) for pattern in patterns)]
+        if patterns
+        else []
+    )
+    samples_source = matched if patterns else locations
+    samples = [redact_text(url) for url in samples_source[:limit]]
+    language_counts = Counter(
+        prefix for prefix in (_url_language_prefix(url) for url in locations) if prefix
+    )
+    payload.update(
+        ok=True,
+        sitemap_type="index" if root_name == "sitemapindex" else "urlset",
+        locations=len(locations),
+        limit=limit,
+        samples=samples,
+        samples_truncated=len(samples_source) > limit,
+        language_prefixes=dict(sorted(language_counts.items())),
+    )
+    if root_name == "sitemapindex":
+        payload["children"] = len(locations)
+        payload["child_samples"] = samples
+    if patterns:
+        payload["matches"] = len(matched)
+        payload["matched_samples"] = samples
+        payload["pattern_counts"] = [
+            {
+                "pattern": raw,
+                "matches": sum(1 for url in locations if pattern.search(url)),
+            }
+            for raw, pattern in zip(args.patterns, patterns, strict=True)
+        ]
+    _print_json(payload)
+    return 0
 
 
 def cmd_inspect(args: argparse.Namespace) -> int:
@@ -596,7 +799,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="probe.py",
         description=(
             "Host-provided build workspace helper for fetching samples, "
-            "inspecting saved HTML and capturing visual evidence."
+            "inspecting sitemaps and saved HTML, and capturing visual evidence."
         ),
     )
     parser.add_argument(
@@ -620,6 +823,42 @@ def build_parser() -> argparse.ArgumentParser:
         help="extra request header in 'Name: value' form; repeatable",
     )
     fetch.set_defaults(handler=cmd_fetch)
+
+    sitemap = subparsers.add_parser(
+        "sitemap", help="inspect a sitemap XML or .xml.gz without hand-written parsing"
+    )
+    sitemap.add_argument("--url", required=True)
+    sitemap.add_argument("--out", default=None, help="optional raw response file")
+    sitemap.add_argument(
+        "--xml-out", default=None, help="optional decompressed XML file"
+    )
+    sitemap.add_argument(
+        "--pattern",
+        action="append",
+        default=[],
+        dest="patterns",
+        help="regex matched against each full loc URL; repeatable",
+    )
+    sitemap.add_argument(
+        "--limit",
+        type=int,
+        default=DEFAULT_SITEMAP_SAMPLES,
+        help=f"samples per result (default {DEFAULT_SITEMAP_SAMPLES}, max {MAX_SITEMAP_SAMPLES})",
+    )
+    sitemap.add_argument("--max-bytes", type=int, default=MAX_FETCH_BYTES)
+    sitemap.add_argument(
+        "--max-xml-bytes", type=int, default=MAX_SITEMAP_XML_BYTES
+    )
+    sitemap.add_argument("--proxy", default=None)
+    sitemap.add_argument("--timeout", type=float, default=45.0)
+    sitemap.add_argument("--user-agent", default=DEFAULT_USER_AGENT)
+    sitemap.add_argument(
+        "--header",
+        action="append",
+        default=[],
+        help="extra request header in 'Name: value' form; repeatable",
+    )
+    sitemap.set_defaults(handler=cmd_sitemap)
 
     inspect = subparsers.add_parser(
         "inspect", help="query a saved HTML page with CSS selectors"

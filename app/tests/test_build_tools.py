@@ -1,4 +1,5 @@
 import contextlib
+import gzip
 import io
 import json
 import sys
@@ -41,6 +42,39 @@ class FakeSession:
 class FakeRequests(types.SimpleNamespace):
     RequestException = RuntimeError
     Session = FakeSession
+
+
+class FakeSitemapResponse:
+    def __init__(
+        self,
+        content: bytes,
+        *,
+        status_code: int = 200,
+        headers: dict[str, str] | None = None,
+        url: str = "https://example.test/sitemap.xml",
+    ) -> None:
+        self.content = content
+        self.status_code = status_code
+        self.headers = headers or {"content-type": "application/xml"}
+        self.url = url
+        self.encoding = "utf-8"
+
+
+class FakeSitemapSession:
+    def __init__(self, response: FakeSitemapResponse) -> None:
+        self.response = response
+        self.calls: list[dict[str, object]] = []
+
+    def get(self, *args, **kwargs):
+        self.calls.append({"args": args, "kwargs": kwargs})
+        return self.response
+
+
+class FakeSitemapRequests(types.SimpleNamespace):
+    RequestException = RuntimeError
+
+    def __init__(self, response: FakeSitemapResponse) -> None:
+        self.Session = lambda: FakeSitemapSession(response)
 
 
 class FakeNode:
@@ -154,6 +188,118 @@ class BuildToolsTest(unittest.TestCase):
             self.assertEqual(payload["status"], 200)
             self.assertEqual(payload["title"], "Demo & Co")
             self.assertEqual(len(payload["sha256"]), 64)
+
+    def test_sitemap_gzip_urlset_filters_full_urls(self) -> None:
+        xml = (
+            b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            b"<url><loc>https://example.test/de/p1</loc></url>"
+            b"<url><loc>https://example.test/fr/p2</loc></url>"
+            b"<url><loc>https://example.test/product?lang=de</loc></url>"
+            b"</urlset>"
+        )
+        response = FakeSitemapResponse(
+            gzip.compress(xml),
+            headers={"content-type": "application/gzip", "content-encoding": "gzip"},
+            url="https://example.test/sitemap.xml.gz",
+        )
+        stdout = io.StringIO()
+        with (
+            patch.dict(sys.modules, {"requests": FakeSitemapRequests(response)}),
+            contextlib.redirect_stdout(stdout),
+        ):
+            code = main(
+                [
+                    "sitemap",
+                    "--url",
+                    "https://example.test/sitemap.xml.gz",
+                    "--pattern",
+                    "/de/",
+                    "--pattern",
+                    r"[?&]lang=de(?:&|$)",
+                ]
+            )
+        self.assertEqual(code, 0)
+        payload = json.loads(stdout.getvalue())
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["compressed"])
+        self.assertEqual(payload["compression"], "gzip")
+        self.assertEqual(payload["sitemap_type"], "urlset")
+        self.assertEqual(payload["locations"], 3)
+        self.assertEqual(payload["matches"], 2)
+        self.assertEqual(payload["language_prefixes"], {"de": 1, "fr": 1})
+        self.assertEqual(len(payload["pattern_counts"]), 2)
+
+    def test_sitemap_index_and_structured_failures(self) -> None:
+        index_xml = (
+            b'<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            b"<sitemap><loc>https://example.test/sitemap-de.xml</loc></sitemap>"
+            b"<sitemap><loc>https://example.test/sitemap-fr.xml</loc></sitemap>"
+            b"</sitemapindex>"
+        )
+        cases = [
+            (FakeSitemapResponse(index_xml), {}, 0, None),
+            (
+                FakeSitemapResponse(b"\x1f\x8bnot-gzip"),
+                {},
+                1,
+                "gzip_error",
+            ),
+            (
+                FakeSitemapResponse(b"<html><title>Challenge</title></html>"),
+                {},
+                1,
+                "not_xml",
+            ),
+            (
+                FakeSitemapResponse(gzip.compress(b"x" * 64)),
+                {"--max-xml-bytes": "32"},
+                1,
+                "too_large",
+            ),
+            (
+                FakeSitemapResponse(b"x" * 64),
+                {"--max-bytes": "32"},
+                2,
+                "too_large",
+            ),
+        ]
+        for response, extra, expected_code, expected_reason in cases:
+            with self.subTest(reason=expected_reason or "index"):
+                argv = ["sitemap", "--url", "https://example.test/sitemap.xml"]
+                for key, value in extra.items():
+                    argv.extend([key, value])
+                stdout = io.StringIO()
+                with (
+                    patch.dict(sys.modules, {"requests": FakeSitemapRequests(response)}),
+                    contextlib.redirect_stdout(stdout),
+                ):
+                    code = main(argv)
+                payload = json.loads(stdout.getvalue())
+                self.assertEqual(code, expected_code)
+                if expected_reason is None:
+                    self.assertTrue(payload["ok"])
+                    self.assertEqual(payload["sitemap_type"], "index")
+                    self.assertEqual(payload["children"], 2)
+                else:
+                    self.assertFalse(payload["ok"])
+                    self.assertEqual(payload["reason"], expected_reason)
+
+    def test_sitemap_parser_accepts_pattern_and_limit(self) -> None:
+        parser = build_parser()
+        args = parser.parse_args(
+            [
+                "sitemap",
+                "--url",
+                "https://example.test/sitemap.xml",
+                "--pattern",
+                "/de/",
+                "--limit",
+                "3",
+            ]
+        )
+        self.assertEqual(args.command, "sitemap")
+        self.assertEqual(args.patterns, ["/de/"])
+        self.assertEqual(args.limit, 3)
 
     def test_inspect_counts_matches_and_missing_selector(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

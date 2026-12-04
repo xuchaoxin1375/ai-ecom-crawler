@@ -3485,7 +3485,7 @@ raise SystemExit(
         probe_script = f'''#!/usr/bin/env python3
 """Host-provided build workspace probe helpers.
 
-Run ``python probe.py --help`` for fetch, inspect and capture.
+Run ``python probe.py --help`` for fetch, sitemap, inspect and capture.
 """
 
 import os
@@ -4147,18 +4147,25 @@ expand engine capabilities.
 
   ```text
   python probe.py fetch --url <url> --out samples/<slug>.html
+  python probe.py sitemap --url <sitemap-url> --limit 5
+  python probe.py sitemap --url <sitemap-url> --pattern "/de/" --pattern "[?&]lang=de"
   python probe.py inspect --html samples/<slug>.html --selector "h1.product_name"
   python probe.py capture --url <product-url> --wait-selector "h1.product_name" --image-url <image-url>
   ```
 
+- `sitemap` reports gzip／plain form, urlset／index counts, bounded samples and
+  URL language-prefix counts; `--pattern` matches the full loc URL, including
+  query parameters. Use it before writing a sitemap parser or deciding
+  `sitemap_patterns`／`scope` regexes.
 - `capture` writes `product-viewport.png`, the product image and
   `capture.json` under `../out/evidence/visual/`; still write `baseline.json`
   and `compare.md` from the captured values.
 - Pass `--locale` for a non-default market (for example `fr-FR`) so the
   rendered page matches the task language.
-- Do not write a new fetch, inspect or capture script for each selector or
-  screenshot question. Only write a one-off script when the helper lacks a
-  required capability, and record that gap in `build-notes.md`.
+- Do not write a new fetch, sitemap, inspect or capture script for each
+  selector, sitemap or screenshot question. Only write a one-off script when
+  the helper lacks a required capability, and record that gap in
+  `build-notes.md`.
 
 ## Local files, network and tools
 
@@ -4468,7 +4475,9 @@ candidate; the host validates and installs it.
             "Pass the same proxy and reuse `work/stealth-profile` for the next "
             "sample. If the sitemap is an index, select product children with "
             "`sitemap_patterns` (for example `/sitemaps/products/`); the host "
-            "handles `.xml.gz`. If the "
+            "handles `.xml.gz`. Use `python probe.py sitemap --url <sitemap-url>` "
+            "to inspect index／urlset counts, language prefixes and full-URL "
+            "pattern matches before choosing filters. If the "
             "stealth sample returns the real product title and price, "
             "set `fetch.default_engine: stealth`, `fetch.timeout_ms: 240000`, "
             "`fetch.browser.challenge_wait_ms: 180000` and a stable "
