@@ -43,7 +43,7 @@ updated: 2026-12-04
 - `python -m uv run --project app --extra dev --frozen ruff check app`：通过。
 - `python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py build -q`：150 项通过。
 - `python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py api -q`：226 项通过；OpenAPI 快照已重生成。
-- 2026-12-04 位置调整：视觉证据汇总移到 Agent 对话卡片下方，时间线内移除汇总块；`BuildDetailPage` 新增“visual evidence below the agent conversation”回归。前端 503 项、lint／typecheck／format／build 通过。
+- 2026-12-04 位置调整：视觉证据汇总移到 Agent 对话卡片下方，时间线内移除汇总块；`BuildDetailPage` 新增“visual evidence below the agent conversation”回归。前端 503 项、lint／typecheck／format／build 通过。项目方 2026-12-04 确认“下方 + 默认展开”位置通过；本切片其余 AC 沿用原证据。
 - 前端：78 个测试文件、471 项通过；lint、typecheck、format:check、build 通过。
 - 8765 用 `build-6da867b17452` 走查：`visual_evidence.status=complete`，商品图 43,465 字节、商品页截图 105,538 字节；汇总和工具行图片接口 200；商品页截图 1704×903，商品图 642×642；成功截图命令行和两次 `read` 图片行动作内联显示图片（默认展开），末尾汇总仍完整；新版和经典版均显示累计用时；对话面板 1280 为 868px（日志 606px）、390 为 812px（日志 430px）；滚动离开底部出现悬浮按钮，点击后 `scrollTop=9513` 并隐藏；1280／390 无页面级横向滚动。
 - 证据在仓库外 `workbench/timeline-visual-20261204/`（新版／经典版／390 截图、悬浮按钮、图片弹窗和 messages 响应）。
