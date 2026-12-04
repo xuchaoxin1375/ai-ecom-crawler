@@ -48,6 +48,7 @@ updated: 2026-12-04
 | [SPEC-104](SPEC-104.md) | Electron 环境扩展：技能同步、OpenCode 引导与数据导入 | implemented | OpenCode | [102](../102-Electron核心打包与环境部署设计.md) | 待用户验收；技能同步、OpenCode 引导和已有数据目录确认已完成 | 技能归档 SHA256、47 个 SKILL.md、错误哈希回滚、数据目录 3 项单测、桌面 10 项测试和 4 项 E2E；技能目录保留 LICENSE |
 | [SPEC-105](SPEC-105.md) | Electron 应用图标与未签名 NSIS 安装包 | implemented | OpenCode | [102](../102-Electron核心打包与环境部署设计.md) | 待用户验收；蜘蛛图标、窗口图标和未签名 NSIS 已完成；本机安装、静默安装和卸载实测（17:06 构建），18:05 重建版未复测安装链 | 图标 16–256、exe 250,842,112 字节、安装器 123,602,564 字节、10 项单测、4 项 E2E |
 | [SPEC-106](SPEC-106.md) | Electron 依赖扫描与位置选择 | implemented | OpenCode | [105](../105-依赖扫描与位置选择设计.md) | 待用户验收；已有 venv／技能／浏览器自动复用、手动位置、系统浏览器和代理已完成 | 空托管目录 CLI 检查、15 项单测、浏览器配置 9 项、6 项 E2E |
+| [SPEC-107](SPEC-107.md) | 配置偏好导出与导入 | draft | OpenCode | [106](../106-配置偏好导出与导入设计.md) | 待用户确认；模型池、预算、采集计划和预览设置的可移植 JSON、校验预览、覆盖导入和备份回滚已设计 | 设计、AC 和排除项已明确；待实现 |
 | [SPEC-90](SPEC-90.md) | 前端路径式路由切换 | verified | OpenCode | [ADR 0041](../adr/0041-前端路由切换为路径式.md) | 已验收（2026-12-03）；实际 Electron 待补 | `workbench` 现行入口与 spec 证据段 |
 | [SPEC-91](SPEC-91.md) | 运行详情下载菜单与数据目录打开 | implemented | OpenCode | [91](../91-运行详情下载菜单设计.md) | 待用户验收；下载拆分、本机目录打开、测试和 8765 走查已完成 | `web-d8ac108a2eed` 只读走查 |
 | [SPEC-89](SPEC-89.md) | 页眉运行时间与资源历史 | verified | OpenCode | [89](../89-页眉运行时间与资源历史设计.md) | 按 spec 任务表 | 已验收（2026-12-03）；页眉运行时间／启动时间、Agent 状态、5 分钟历史与 ECharts 曲线已落地 | 会话截图与 `/api/system/metrics` |
