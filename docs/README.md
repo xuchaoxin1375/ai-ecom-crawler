@@ -177,6 +177,7 @@ updated: 2026-12-04
 | 按需 | [配置偏好导出与导入设计](106-配置偏好导出与导入设计.md) | 版本化 JSON 导出模型池、默认模型、接入预算、采集计划和预览设置；可选图片代理；白名单校验、覆盖选中分区、原子导入和备份回滚；不导出访问密钥、路径和 OpenCode 凭据；SPEC-107 已验收 |
 | 按需 | [运行日志与启动诊断设计](107-运行日志与启动诊断设计.md) | 应用／访问／启动日志落盘与轮转、`serve_dev` 失败记录、构建 harness 日志、诊断包和排障入口；不包含跨运行趋势和 AI 复盘；SPEC-108 已验收 |
 | 按需 | [构建工作区常用动作与时间线即时高亮](108-构建工作区常用动作与时间线即时高亮设计.md) | 构建工作区新增宿主维护的 `probe.py`，统一 `fetch`／`inspect`／`capture`；截图处理字体等待、CDP 回退、商品图和 `capture.json`；时间线在 live 状态预热 Shiki 并补 YAML 围栏回归；不安装新包、不改生产 worker；SPEC-BUILD-TOOLS 已实现待验收 |
+| 按需 | [站点地图压缩与浏览器文档读取加固](109-站点地图压缩与浏览器文档读取加固设计.md) | browser 引擎的文档 URL 走浏览器上下文 request，避免 `.xml.gz` 导航触发下载；截断／损坏 gzip 返回 `sitemap_gzip_error`，超过 50 MiB 返回 `sitemap_too_large`；不改规则 schema、API 字段和界面；SPEC-109 已实现待验收 |
 | 按需 | [引擎能力卡](engine/engine-capabilities.md) | 构建 Agent 的短小能力摘要：发现来源、推进方式、获取引擎、提取／校验／输出、已知缺口和来源；宿主注入构建 `input/`；修改运行时能力时同步升版本 |
 | 按需 | [规格索引与并行边界](specs/README.md) | 当前切片的 spec、AC、任务边界、RTM 和证据索引；多 agent 开工前先读，历史验收见[交接归档](15-交接-归档.md) |
 | 按需 | [方案 manifest JSON Schema](schema/manifest.schema.json) | 规则包（`rule_*`）与方案包（`plan_*`）的机器可校验结构；跨字段约束仍由执行器校验 |

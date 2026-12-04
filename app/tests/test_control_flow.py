@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Self
+from unittest.mock import patch
 
 from ecom_crawler.cli import main
 from ecom_crawler.execution import build_task, submit_task
@@ -588,6 +589,115 @@ class ControlFlowTests(unittest.TestCase):
         self.assertEqual(result["product_candidates"], 1)
         self.assertEqual(result["excluded"], 1)
         self.assertEqual(products, ["https://fixture.test/p1.html"])
+
+    def test_truncated_sitemap_gzip_reports_gzip_error(self) -> None:
+        runner = TaskRunner.__new__(TaskRunner)
+        runner.task = Task(
+            task_id="sitemap-truncated",
+            plan_id="fixture",
+            plan_version="1",
+            task_type="product",
+        )
+        runner._max_sitemaps = None
+        item = WorkItem(
+            task_id="sitemap-truncated",
+            item_id="nav-sitemap",
+            item_type="navigation",
+            url="https://fixture.test/sitemap.xml.gz",
+            normalized_url="https://fixture.test/sitemap.xml.gz",
+            state="PENDING",
+            stage="discover",
+            discovered_from="sitemap",
+            result={"origin": "rule", "sitemap_patterns": []},
+        )
+        body = gzip.compress(
+            b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            b"<url><loc>https://fixture.test/p1.html</loc></url>"
+            b"</urlset>"
+        )[:-8]
+
+        state, result = runner._process_sitemap(
+            item,
+            FetchResult(status=200, url=item.url, body=body),
+        )
+
+        self.assertEqual(state, "FAILED")
+        self.assertEqual(result["reason"], "sitemap_gzip_error")
+        self.assertEqual(result["failure_class"], "permanent")
+        self.assertTrue(result["compressed"])
+        self.assertEqual(result["compression"], "gzip")
+
+    def test_bad_and_oversized_gzip_sitemaps_fail_cleanly(self) -> None:
+        runner = TaskRunner.__new__(TaskRunner)
+        runner.task = Task(
+            task_id="sitemap-bad-gzip",
+            plan_id="fixture",
+            plan_version="1",
+            task_type="product",
+        )
+        runner._max_sitemaps = None
+        item = WorkItem(
+            task_id="sitemap-bad-gzip",
+            item_id="nav-sitemap",
+            item_type="navigation",
+            url="https://fixture.test/sitemap.xml.gz",
+            normalized_url="https://fixture.test/sitemap.xml.gz",
+            state="PENDING",
+            stage="discover",
+            discovered_from="sitemap",
+            result={"origin": "rule", "sitemap_patterns": []},
+        )
+        cases = {
+            "corrupt": (b"\x1f\x8bnot-gzip", "sitemap_gzip_error"),
+            "oversized": (gzip.compress(b"x" * 64), "sitemap_too_large"),
+        }
+
+        with patch("ecom_crawler.runtime.runner.MAX_SITEMAP_XML_BYTES", 32):
+            for name, (body, reason) in cases.items():
+                with self.subTest(case=name):
+                    state, result = runner._process_sitemap(
+                        item,
+                        FetchResult(status=200, url=item.url, body=body),
+                    )
+                    self.assertEqual(state, "FAILED")
+                    self.assertEqual(result["reason"], reason)
+                    self.assertEqual(result["failure_class"], "permanent")
+                    self.assertTrue(result["compressed"])
+
+    def test_oversized_sitemap_is_rejected_before_parse(self) -> None:
+        runner = TaskRunner.__new__(TaskRunner)
+        runner.task = Task(
+            task_id="sitemap-too-large",
+            plan_id="fixture",
+            plan_version="1",
+            task_type="product",
+        )
+        runner._max_sitemaps = None
+        item = WorkItem(
+            task_id="sitemap-too-large",
+            item_id="nav-sitemap",
+            item_type="navigation",
+            url="https://fixture.test/sitemap.xml",
+            normalized_url="https://fixture.test/sitemap.xml",
+            state="PENDING",
+            stage="discover",
+            discovered_from="sitemap",
+            result={"origin": "rule", "sitemap_patterns": []},
+        )
+
+        with patch(
+            "ecom_crawler.runtime.runner.MAX_SITEMAP_XML_BYTES",
+            32,
+        ):
+            state, result = runner._process_sitemap(
+                item,
+                FetchResult(status=200, url=item.url, body=b"x" * 64),
+            )
+
+        self.assertEqual(state, "FAILED")
+        self.assertEqual(result["reason"], "sitemap_too_large")
+        self.assertEqual(result["failure_class"], "permanent")
+        self.assertFalse(result["compressed"])
 
     def test_sitemap_index_children_record_index_origin(self) -> None:
         runner = TaskRunner.__new__(TaskRunner)

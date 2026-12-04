@@ -32,7 +32,7 @@ from typing import Any, Self
 from urllib.parse import urlparse
 
 from .browser import header_marks_challenge, is_challenge_title
-from .fetcher import DomainLimiter, UnsupportedAdvanceError, retry_after_seconds
+from .fetcher import DomainLimiter, UnsupportedAdvanceError, is_document_url, retry_after_seconds
 from .models import FetchResult
 from .resources import register_path
 from .store import TaskStore
@@ -344,7 +344,7 @@ class StealthFetcher:
         navigation still goes through the page: the context request alone does
         not run the Cloudflare solver.
         """
-        document = _is_document_url(url)
+        document = is_document_url(url)
         if document and self._warmed:
             result = self._fetch_document(url)
             if not _is_challenge(result[2]):
@@ -471,22 +471,6 @@ class StealthFetcher:
     def _sleep_backoff(self, attempt: int) -> None:
         if self.backoff > 0:
             time.sleep(min(self.backoff * (2 ** (attempt - 1)), 5.0))
-
-
-def _is_document_url(url: str) -> bool:
-    path = urlparse(url).path.lower()
-    return path.endswith(
-        (
-            ".xml",
-            ".xml.gz",
-            ".gz",
-            ".json",
-            ".ndjson",
-            ".txt",
-            ".csv",
-            ".tsv",
-        )
-    )
 
 
 def _is_challenge(body: bytes) -> bool:

@@ -55,6 +55,24 @@ RUNTIME_VERSION = "r06-runtime/0.3"
 UNLIMITED_ITEMS = 2**31 - 1
 UNLIMITED_BATCHES = 100000
 ADAPTER_SAFETY_SECONDS = 7 * 24 * 3600
+MAX_SITEMAP_XML_BYTES = 50 * 1024 * 1024
+
+
+def _decompress_sitemap(body: bytes) -> tuple[bytes | None, str | None, str | None]:
+    """Read a gzip sitemap with a bounded decompressed size."""
+
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(body)) as handle:
+            data = handle.read(MAX_SITEMAP_XML_BYTES + 1)
+    except (OSError, EOFError) as exc:
+        return None, "sitemap_gzip_error", str(exc)
+    if len(data) > MAX_SITEMAP_XML_BYTES:
+        return (
+            None,
+            "sitemap_too_large",
+            f"decompressed sitemap exceeds {MAX_SITEMAP_XML_BYTES} bytes",
+        )
+    return data, None, None
 
 
 class StopTask(Exception):
@@ -1171,15 +1189,21 @@ class TaskRunner:
             ),
         }
         if compressed:
-            try:
-                body = gzip.decompress(body)
-            except OSError as exc:
+            body, gzip_reason, gzip_error = _decompress_sitemap(body)
+            if gzip_reason is not None:
                 return "FAILED", {
                     **sitemap_evidence,
-                    "reason": "sitemap_gzip_error",
+                    "reason": gzip_reason,
                     "failure_class": "permanent",
-                    "error": str(exc),
+                    "error": gzip_error,
                 }
+        if len(body) > MAX_SITEMAP_XML_BYTES:
+            return "FAILED", {
+                **sitemap_evidence,
+                "reason": "sitemap_too_large",
+                "failure_class": "permanent",
+                "error": f"sitemap exceeds {MAX_SITEMAP_XML_BYTES} bytes",
+            }
         try:
             root = ET.fromstring(body)
         except ET.ParseError as exc:

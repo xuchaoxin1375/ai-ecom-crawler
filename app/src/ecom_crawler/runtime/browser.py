@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -38,7 +39,7 @@ from pathlib import Path
 from typing import Any, Self
 
 from ..executor.selector import to_playwright_selector
-from .fetcher import DomainLimiter
+from .fetcher import DomainLimiter, is_document_url
 from .models import FetchResult
 from .resources import register_path, register_process, terminate_process
 from .store import TaskStore
@@ -382,6 +383,10 @@ class BrowserFetcher:
     ) -> FetchResult:
         page = self._ensure_page(options)
         self._apply_resource_policy(page, options)
+        if advance is None and is_document_url(url):
+            document = self._fetch_document(page, url, options)
+            if document is not None:
+                return document
         response = page.goto(
             url,
             wait_until=options.wait_until,
@@ -422,6 +427,60 @@ class BrowserFetcher:
         ):
             meta["challenge_suspected"] = True
         return FetchResult(status=status, url=final_url, body=body, meta=meta)
+
+    def _fetch_document(
+        self,
+        page: Any,
+        url: str,
+        options: PageOptions,
+    ) -> FetchResult | None:
+        """Read a document through the browser context instead of navigating.
+
+        ``page.goto`` treats ``.xml.gz`` and other attachment responses as
+        downloads, so the response body is not available to the runner.  The
+        context request keeps browser cookies and proxy settings while reading
+        the raw document bytes.  HTML pages and listing actions still use the
+        page navigation path.
+        """
+        context = getattr(page, "context", None)
+        request = getattr(context, "request", None) if context is not None else None
+        if request is None:
+            return None
+        response = request.get(
+            url,
+            timeout=options.timeout_ms,
+            headers={"Accept": "*/*"},
+        )
+        body = response.body() or b""
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        headers = getattr(response, "headers", {}) or {}
+        status = int(getattr(response, "status", 0) or 0)
+        final_url = str(getattr(response, "url", url))
+        content_type = ""
+        try:
+            content_type = str(
+                headers.get("content-type") or headers.get("Content-Type") or ""
+            )
+        except AttributeError:
+            content_type = ""
+        title = _response_title(body)
+        challenge = is_challenge_title(title) or (
+            status in {403, 429, 503} and header_marks_challenge(headers)
+        )
+        meta: dict[str, Any] = {
+            "engine": "browser",
+            "content_type": content_type,
+        }
+        if challenge:
+            meta["challenge_suspected"] = True
+            meta["challenge_title"] = title[:200]
+        return FetchResult(
+            status=status,
+            url=final_url,
+            body=bytes(body),
+            meta=meta,
+        )
 
     def _rendered_status(self, page: Any) -> int:
         """Read the status of the document that actually rendered.
@@ -963,6 +1022,15 @@ def _block_heavy_resources(route: Any) -> None:
         route.abort()
     else:
         route.continue_()
+
+
+def _response_title(body: bytes) -> str:
+    match = re.search(rb"<title[^>]*>(.*?)</title>", body, re.DOTALL | re.IGNORECASE)
+    if not match:
+        return ""
+    return re.sub(
+        r"\s+", " ", match.group(1).decode("utf-8", errors="replace")
+    ).strip()
 
 
 def is_challenge_title(title: str) -> bool:

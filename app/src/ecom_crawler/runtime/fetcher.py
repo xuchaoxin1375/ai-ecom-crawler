@@ -24,6 +24,24 @@ RATE_LIMIT_MAX_RPS = 10.0
 RATE_LIMIT_MAX_RETRY_AFTER = 300.0
 RATE_LIMIT_RECOVERY_SUCCESSES = 20
 
+DOCUMENT_SUFFIXES = (
+    ".xml",
+    ".xml.gz",
+    ".gz",
+    ".json",
+    ".ndjson",
+    ".txt",
+    ".csv",
+    ".tsv",
+)
+
+
+def is_document_url(url: str) -> bool:
+    """Return whether the URL path points at a document rather than a page."""
+
+    path = urlparse(url).path.lower()
+    return path.endswith(DOCUMENT_SUFFIXES)
+
 
 def retry_after_seconds(headers: Any) -> float | None:
     """Read ``Retry-After`` as seconds or an HTTP date."""

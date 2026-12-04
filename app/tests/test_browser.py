@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gzip
 import json
 import os
 import tempfile
@@ -11,11 +12,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest import mock
 from unittest.mock import patch
 
 from ecom_crawler.execution import run_and_export
 from ecom_crawler.runtime.browser import (
     BrowserConfig,
+    BrowserFetcher,
     header_marks_challenge,
     is_challenge_title,
     response_marks_challenge,
@@ -480,6 +483,66 @@ class HybridRoutingTests(unittest.TestCase):
             [("static", None)],
         )
         router.close()
+
+
+class BrowserDocumentTests(unittest.TestCase):
+    def test_gzipped_sitemap_uses_context_request(self) -> None:
+        url = "https://fixture.test/sitemap.xml.gz"
+        body = gzip.compress(
+            b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            b"<url><loc>https://fixture.test/p1.html</loc></url>"
+            b"</urlset>"
+        )
+
+        class FakeResponse:
+            status = 200
+
+            def __init__(self) -> None:
+                self.url = url
+                self.headers = {"content-type": "application/gzip"}
+
+            def body(self) -> bytes:
+                return body
+
+        class FakeRequest:
+            def __init__(self) -> None:
+                self.calls: list[dict[str, Any]] = []
+
+            def get(self, target: str, **kwargs: Any) -> FakeResponse:
+                self.calls.append({"url": target, **kwargs})
+                return FakeResponse()
+
+        class FakePage:
+            def __init__(self) -> None:
+                self.context = SimpleNamespace(request=FakeRequest())
+                self.goto_calls: list[str] = []
+
+            def is_closed(self) -> bool:
+                return False
+
+            def goto(self, target: str, **kwargs: Any) -> None:
+                self.goto_calls.append(target)
+                raise AssertionError("page.goto must not be used for document URLs")
+
+        page = FakePage()
+        with tempfile.TemporaryDirectory() as tmp:
+            fetcher = BrowserFetcher(
+                mock.Mock(),
+                task_id="document-fixture",
+                out_root=tmp,
+                page=page,
+                max_attempts=1,
+                backoff_ms=0,
+            )
+            result = fetcher.get(url)
+
+        self.assertEqual(result.status, 200)
+        self.assertEqual(result.body, body)
+        self.assertEqual(result.meta["engine"], "browser")
+        self.assertEqual(result.meta["content_type"], "application/gzip")
+        self.assertEqual(page.goto_calls, [])
+        self.assertEqual(page.context.request.calls[0]["url"], url)
+        self.assertEqual(page.context.request.calls[0]["timeout"], 45000)
 
 
 @unittest.skipUnless(BROWSER_AVAILABLE, "Patchright Chromium is not installed")

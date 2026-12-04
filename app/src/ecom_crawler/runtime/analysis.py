@@ -46,6 +46,7 @@ FAILURE_REASON_LABELS = {
     "public_json_items_not_found": "公开 JSON 未找到商品",
     "sitemap_parse_error": "站点地图解析失败",
     "sitemap_gzip_error": "站点地图解压失败",
+    "sitemap_too_large": "站点地图过大",
     "source_url_not_allowed": "来源网址不在允许范围",
     "task_cancelled": "任务取消",
     "unknown": "未知失败",
