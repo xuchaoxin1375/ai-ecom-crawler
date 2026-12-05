@@ -149,7 +149,9 @@ export function stubFetch(
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];
     if (path === "/api/system/diagnostics") {
-      return new Response(new Blob(["zip"]), {
+      // Use a string body: Node 22's undici rejects jsdom's Blob as a Response
+      // body ("object.stream is not a function"), while Node 24 accepts it.
+      return new Response("zip", {
         status: 200,
         headers: {
           "Content-Type": "application/zip",
