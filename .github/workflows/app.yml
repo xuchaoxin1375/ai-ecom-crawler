@@ -37,7 +37,7 @@ jobs:
       - name: Set up Node for dependency bridge tests
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version-file: ".nvmrc"
 
       - name: Install uv
         # 固定本机验证过的版本；升级时同时复跑 --frozen 检查。
@@ -65,7 +65,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version-file: ".nvmrc"
           cache: "npm"
           cache-dependency-path: app/frontend/package-lock.json
 

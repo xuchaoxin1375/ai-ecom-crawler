@@ -67,7 +67,7 @@
 
 ## 环境与测试
 
-从仓库根目录运行。先准备 Python 3.11+ 和 `uv`，首次运行或锁文件变化后用 `python -m uv sync --project app --extra dev --frozen` 安装开发依赖。全量测试还需要 Node.js 和 Patchright Chromium，安装 Chromium 的命令见下方。
+从仓库根目录运行。先准备 Python 3.11+ 和 `uv`，首次运行或锁文件变化后用 `python -m uv sync --project app --extra dev --frozen` 安装开发依赖。全量测试还需要 Node.js 24（仓库根 `.nvmrc`）和 Patchright Chromium，安装 Chromium 的命令见下方。
 
 ```powershell
 python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py
@@ -113,6 +113,8 @@ npm install
 npm run build
 cd ..\..
 ```
+
+Node 版本以仓库根 `.nvmrc` 为准（当前 24），CI 也从该文件读取。前端改动提交前用 `npm --prefix app/frontend run verify` 跑与 CI 相同的 lint、typecheck、test、format 检查和 build。
 
 启动服务（数据放仓库外，路径替换为本机证据库）：
 
@@ -680,4 +682,4 @@ CSV 对以 `=`、`+`、`-`、`@` 开头的文本单元格加单引号，防止�
 - `discovered_urls`、待处理数和导航数由调用方或运行时提供；导出层不构造全站分母。
 - `outcome` 是推导值，不接受调用方直接覆盖。
 - `schemas/` 目前随仓库分发，尚未打进 wheel；安装包与 schema 分发在 R14 处理。
-- 任务工作台已实现并验收；任务节点直接拥有规则、运行和接入状态，批次对象与批次目录已删除。构建 Agent 从任务节点启动，一次一个构建；验证失败默认自动修复 1 轮，失败后可手动继续同一会话，真实模型修复构建与手动继续已于 2026-11-24 走查；自动修复轮次只在自身后续运行成功时标记已解决。构建记录列表／详情已展示多轮修复、审批和 trace。任务详情已提供思考／工具／文本合并的详细时间线；trace 默认不含 reasoning，只有显式开启才保留。`frontend/dist/` 不提交，部署前需 `npm run build`；Node 建议 24.15+（本机 24.14.1 有 EBADENGINE 警告但构建通过）。
+- 任务工作台已实现并验收；任务节点直接拥有规则、运行和接入状态，批次对象与批次目录已删除。构建 Agent 从任务节点启动，一次一个构建；验证失败默认自动修复 1 轮，失败后可手动继续同一会话，真实模型修复构建与手动继续已于 2026-11-24 走查；自动修复轮次只在自身后续运行成功时标记已解决。构建记录列表／详情已展示多轮修复、审批和 trace。任务详情已提供思考／工具／文本合并的详细时间线；trace 默认不含 reasoning，只有显式开启才保留。`frontend/dist/` 不提交，部署前需 `npm run build`；Node 使用 24（仓库根 `.nvmrc`，CI 与本地同一大版本）。
