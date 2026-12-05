@@ -2938,6 +2938,22 @@ export function WorkbenchPage() {
                     >
                       {node.run_count ? `运行 ${node.run_count}` : "未运行"}
                     </span>
+                    {node.data_count !== undefined ? (
+                      <span
+                        className="shrink-0 tabular-nums"
+                        title={`任务当前数据 ${formatNumber(node.data_count)} 条`}
+                      >
+                        数据 {formatNumber(node.data_count)}
+                      </span>
+                    ) : null}
+                    {node.data_validity === "STALE_RULE" ? (
+                      <span
+                        className="shrink-0 font-medium text-warning"
+                        title="任务当前数据来自旧规则"
+                      >
+                        旧规则数据
+                      </span>
+                    ) : null}
                     {definition.rule_version ? (
                       <span
                         className="shrink-0 rounded bg-surface-sunken px-1 py-0.5 font-mono"
@@ -2965,17 +2981,17 @@ export function WorkbenchPage() {
                     {node.needs_update ? (
                       <span
                         className="shrink-0 font-medium text-warning"
-                        title="任务有新的候选规则；当前绑定版本仍在使用"
+                        title="任务有已验证的规则更新待确认；当前规则仍在使用"
                       >
-                        有候选
+                        规则更新
                       </span>
                     ) : null}
                     {node.result_stale ? (
                       <span
                         className="shrink-0 font-medium text-danger"
-                        title="最近生产结果基于旧规则，仅供对照"
+                        title="任务当前数据基于旧规则，仅供对照"
                       >
-                        旧结果
+                        旧数据
                       </span>
                     ) : null}
                   </span>
@@ -4093,20 +4109,25 @@ export function WorkbenchPage() {
                           "规则",
                           selectedDefinition
                             ? selectedDefinition.rule_version
-                              ? `${selectedDefinition.rule_id} · ${selectedDefinition.rule_version}`
+                              ? `${selectedDefinition.rule_id} · 已就绪`
                               : `${selectedDefinition.rule_id}（待接入）`
                             : "—",
                         ],
-                        ["任务版本", selectedNode?.active_rule_version ?? "—"],
                         [
-                          "版本状态",
-                          selectedNode?.needs_update
-                            ? "有候选"
-                            : selectedNode?.result_stale
-                              ? "结果基于旧规则"
-                              : selectedDefinition?.rule_version
-                                ? "当前"
-                                : "—",
+                          "当前数据",
+                          `${formatNumber(Number(selectedNode?.data_count ?? 0))} 条`,
+                        ],
+                        [
+                          "数据状态",
+                          selectedNode?.data_validity === "STALE_RULE"
+                            ? "旧规则数据"
+                            : selectedNode?.data_validity === "PARTIAL"
+                              ? "部分数据"
+                              : selectedNode?.data_validity === "EMPTY"
+                                ? "暂无数据"
+                                : selectedNode?.data_validity === "CURRENT"
+                                  ? "当前数据"
+                                  : "—",
                         ],
                         ["最近样本", selectedNode?.latest_sample_run?.task_id ?? "—"],
                         [

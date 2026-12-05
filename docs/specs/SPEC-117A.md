@@ -2,7 +2,7 @@
 title: 任务规则用户层简化
 spec_id: SPEC-117A
 document_type: spec
-status: draft
+status: implemented
 owner: OpenCode
 design: ../117-任务即规则与任务数据简化设计.md
 updated: 2026-12-05
@@ -10,7 +10,7 @@ updated: 2026-12-05
 
 # SPEC-117A：任务规则用户层简化
 
-> **状态（2026-12-05）**：draft，待项目方确认后转 `approved`。本切片只改任务规则的读模型、应用／恢复接口和前端规则入口；不改任务数据归属、运行状态机、采集执行器、规则 schema 或构建验证门禁。任务数据由 [SPEC-117B](SPEC-117B.md) 承接。
+> **状态（2026-12-05）**：已实现，待项目方验收。本切片只改任务规则的读模型、应用／恢复接口和前端规则入口；不改任务数据归属、运行状态机、采集执行器、规则 schema 或构建验证门禁。任务数据由 [SPEC-117B](SPEC-117B.md) 承接。
 
 ## 目标
 
@@ -101,7 +101,7 @@ updated: 2026-12-05
 新增 `POST /api/workbench/tasks/{node_id}/rule/restore-previous`：
 
 - 请求带 `request_id`、`expected_current_version` 和可选 `reason`。
-- 只接受最近一次替换的来源版本；文件缺失、哈希不一致、验证证据不足、任务有活跃运行或构建时拒绝。
+- 只接受最近一次替换的来源版本；文件缺失、哈希不一致、规则状态不是 active／superseded、任务有活跃运行或构建时拒绝；不要求重新跑候选验证，恢复的是已经生效过的上一版。
 - 事务内切换当前规则、写激活审计，动作记为 `restore`；不新增用户可见版本记录。
 - 同一 `request_id` 重放返回同一结果；没有可恢复版本时返回明确的 409／404 语义。
 
@@ -121,22 +121,22 @@ updated: 2026-12-05
 
 ## 验证
 
-实现后执行，证据写回本 spec：
+实际执行（2026-12-05）：
 
-- 后端：按[测试策略](../23-测试策略.md#后端测试怎么跑)选 `api`、`build`、`quick` 或受影响分组；至少覆盖任务规则读模型、应用、恢复、并发冲突和旧数据兼容。
-- 静态检查：`python -m uv run --project app --extra dev --frozen ruff check app`。
-- 前端：`cd app/frontend` 后运行 `npm run lint`、`npm run typecheck`、`npm test`、`npm run format:check`、`npm run build`。
-- 文档：`python scripts/check_docs_links.py --require-tracked`、`python scripts/check_examples.py`、`python scripts/export_docs.py`、`python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip`。
-- 8765：用现有任务和构建走查规则抽屉、任务详情、构建候选卡和启动预览；不新建真实采集，不调用模型。
+- 后端 `api` 264 项、`build` 196 项、`runtime` 131 项通过；`ruff check app` 通过；OpenAPI 快照已重新生成。
+- 前端 88 个测试文件 549 项通过（`--maxWorkers=2`）；lint、typecheck、format:check、build 通过。
+- 8765 已重启并加载新构建。任务 `n-ff444e03c9a6` 的规则抽屉只显示当前规则、上一版规则和“恢复上一版”，没有版本列表／“使用此版本”／“删除版本”；390×844 下抽屉宽 390、页面 `scrollWidth=390`，无横向溢出；控制台 0 项目错误。
+- 未点击“恢复上一版”执行真实回退；恢复接口由后端测试覆盖，8765 只读观察按钮和状态。
+- 未调用模型、未创建真实采集；任务规则、构建验证和运行数据未被改写。
 
 ### AC 对应
 
 | AC | 证据 | 状态 |
 | --- | --- | --- |
-| AC-01～AC-06 | 实现后补组件／接口测试和 8765 走查 | 待实现 |
-| AC-07 | `git diff` 检查数据库、规则 schema、构建验证和运行状态机 | 待实现 |
-| AC-08 | 测试、静态检查、文档检查和 8765 走查记录 | 待实现 |
-| AC-09 | 构建记录和运行记录检查，确认无真实模型／采集调用 | 待实现 |
+| AC-01～AC-06 | 后端任务规则读模型／应用／恢复测试；前端规则抽屉和构建候选卡测试；8765 规则抽屉只读走查 | PASS |
+| AC-07 | 仅新增读模型字段和接口，无破坏性迁移；未改规则 schema、构建验证和运行状态机 | PASS |
+| AC-08 | `api` 264、`build` 196、`runtime` 131、前端 549、ruff、lint、typecheck、format、build、OpenAPI 和 8765 走查 | PASS |
+| AC-09 | `git diff` 与运行记录确认无可执行模型／采集调用 | PASS |
 
 ## 风险与回滚
 

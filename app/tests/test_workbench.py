@@ -341,6 +341,58 @@ class WorkbenchApiTests(unittest.TestCase):
             )
         return target.relative_to(self.rules_dir).as_posix()
 
+    def attach_passed_candidate(
+        self,
+        node_id: str,
+        *,
+        version: str,
+        build_id: str,
+        parent_version: str | None = None,
+    ) -> RuleVersion:
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        self.attach_fixture_rule(
+            node_id,
+            version=version,
+            status="candidate",
+            activate=False,
+            source_build_id=build_id,
+            parent_version=parent_version,
+        )
+        target = self.store.get_rule_version(definition.rule_id, version)
+        assert target is not None
+        evidence = "e" * 64
+        self.store.create_build(
+            BuildRecord(
+                build_id=build_id,
+                site_key=definition.site_key,
+                origin_task_id=node_id,
+                state="FINISHED",
+                outcome="succeeded",
+                rule_id=definition.rule_id,
+                rule_version=version,
+                target_rule_version=version,
+                target_rule_sha256=target.sha256,
+                evidence_sha256=evidence,
+                validation={
+                    "status": "PASSED",
+                    "evidence_sha256": evidence,
+                    "candidate_smoke": {
+                        "executed": True,
+                        "valid_products": 1,
+                        "failed_products": 0,
+                    },
+                    "regression": {
+                        "required": False,
+                        "executed": False,
+                        "checked": 0,
+                        "regressions": [],
+                    },
+                },
+            )
+        )
+        return target
+
     def create_group(self, name: str, *, parent_id: str | None = None) -> str:
         payload: dict[str, object] = {"name": name}
         if parent_id is not None:
@@ -635,11 +687,10 @@ class WorkbenchApiTests(unittest.TestCase):
 
     def test_start_preview_requires_stale_rule_ack(self) -> None:
         _, node_id = self.create_task_node()
-        self.attach_fixture_rule(
+        self.attach_passed_candidate(
             node_id,
             version="2026.11.29-1",
-            status="candidate",
-            activate=False,
+            build_id="build-stale-ack",
         )
 
         preview = self.client.get(
@@ -732,6 +783,7 @@ class WorkbenchApiTests(unittest.TestCase):
             )
             self.assertFalse(task.input.get("discover", True))
             self.assertTrue(task.input.get("targeted_retry"))
+            self.assertEqual(task.input.get("run_scope"), "targeted")
             self.assertGreaterEqual(task.limits.get("max_seconds", 0), 600)
 
             worker = Worker(self.store, out_root=self.out_root, per_domain_rps=50)
@@ -920,6 +972,102 @@ class WorkbenchApiTests(unittest.TestCase):
             any(item["rule_version"] == version for item in rules_body["versions"])
         )
 
+    def test_task_rules_reports_pending_update(self) -> None:
+        _, node_id = self.create_task_node()
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        version = "2026.11.29-2"
+        self.attach_passed_candidate(
+            node_id,
+            version=version,
+            build_id="build-task-pending",
+            parent_version=definition.rule_version,
+        )
+
+        response = self.client.get(f"/api/workbench/tasks/{node_id}/rules")
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["pending_update"]["rule_version"], version)
+        self.assertEqual(body["latest_candidate"]["rule_version"], version)
+        self.assertIsNone(body["previous"])
+        self.assertFalse(body["can_restore"])
+        self.assertTrue(body["needs_update"])
+
+    def test_task_rule_restore_previous_restores_pointer_and_audit(self) -> None:
+        _, node_id = self.create_task_node()
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        original_version = definition.rule_version
+        version = "2026.11.29-3"
+        self.attach_passed_candidate(
+            node_id,
+            version=version,
+            build_id="build-task-restore",
+            parent_version=definition.rule_version,
+        )
+
+        activated = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/activate",
+            json={
+                "request_id": "task-activate-before-restore",
+                "rule_version": version,
+                "expected_current_version": original_version,
+            },
+        )
+        self.assertEqual(activated.status_code, 200, activated.text)
+
+        rules = self.client.get(f"/api/workbench/tasks/{node_id}/rules")
+        self.assertEqual(rules.status_code, 200, rules.text)
+        rules_body = rules.json()
+        self.assertEqual(rules_body["current"]["rule_version"], version)
+        self.assertEqual(rules_body["previous"]["rule_version"], original_version)
+        self.assertTrue(rules_body["can_restore"])
+
+        restore_payload = {
+            "request_id": "task-rule-restore-1",
+            "expected_current_version": version,
+        }
+        restored = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/restore-previous",
+            json=restore_payload,
+        )
+        self.assertEqual(restored.status_code, 200, restored.text)
+        restored_body = restored.json()
+        self.assertTrue(restored_body["restored"])
+        self.assertEqual(
+            restored_body["task"]["current"]["rule_version"], original_version
+        )
+        self.assertEqual(restored_body["activation"]["action"], "restore")
+        self.assertEqual(restored_body["activation"]["from_version"], version)
+        self.assertEqual(restored_body["activation"]["to_version"], original_version)
+        self.assertEqual(
+            self.store.get_workbench_task_def(node_id).rule_version,
+            original_version,
+        )
+
+        replay = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/restore-previous",
+            json=restore_payload,
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(
+            replay.json()["activation"]["activation_id"],
+            restored_body["activation"]["activation_id"],
+        )
+        self.assertEqual(
+            len(self.store.list_task_rule_activations(node_id)), 2
+        )
+
+        _, no_history_node = self.create_task_node()
+        no_previous = self.client.post(
+            f"/api/workbench/tasks/{no_history_node}/rule/restore-previous",
+            json={"request_id": "task-rule-restore-none"},
+        )
+        self.assertEqual(no_previous.status_code, 409, no_previous.text)
+        self.assertEqual(
+            no_previous.json()["error"]["code"], "NO_PREVIOUS_RULE"
+        )
+
     def test_task_rules_endpoint_handles_a_candidate(self) -> None:
         origin = "http://fixture.example"
         (self.rules_dir / "fixture.yaml").write_text(
@@ -946,7 +1094,8 @@ class WorkbenchApiTests(unittest.TestCase):
         response = self.client.get(f"/api/workbench/tasks/{node_id}/rules")
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
-        self.assertTrue(body["needs_update"])
+        self.assertFalse(body["needs_update"])
+        self.assertIsNone(body["pending_update"])
         self.assertEqual(body["candidates"][0]["rule_version"], "2026.11.22-1")
 
     def test_task_rule_source_returns_empty_template_without_rule(self) -> None:
@@ -1021,6 +1170,152 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(detail["current_result_run"]["task_id"], first_id)
         self.assertEqual(detail["actions"]["export_run_id"], first_id)
         self.assertEqual(detail["latest_production_run"]["task_id"], second_id)
+
+    def test_task_data_prefers_formal_full_run_and_keeps_auxiliary(self) -> None:
+        origin = "http://fixture.example"
+        (self.rules_dir / "fixture.yaml").write_text(
+            RULE_TEMPLATE.replace("__BASE__", origin), encoding="utf-8"
+        )
+        self.seed_active_rule("fixture.example")
+        _, node_id = self.create_task_node(input_url=f"{origin}/")
+
+        full = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(full.status_code, 202, full.text)
+        full_id = full.json()["task"]["task_id"]
+        self.store.update_task(
+            full_id,
+            state="FINISHED",
+            outcome="COMPLETED",
+            counters={"valid_products": 5, "failed_products": 1},
+            finished_at="2026-12-01T00:00:00Z",
+        )
+
+        targeted = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"seed_urls": [f"{origin}/p1.html", f"{origin}/p2.html"]},
+        )
+        self.assertEqual(targeted.status_code, 202, targeted.text)
+        targeted_id = targeted.json()["task"]["task_id"]
+        self.store.update_task(
+            targeted_id,
+            state="FINISHED",
+            outcome="COMPLETED",
+            counters={"valid_products": 2, "failed_products": 0},
+            finished_at="2026-12-02T00:00:00Z",
+        )
+
+        sample = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"sample_url": f"{origin}/p1.html"},
+        )
+        self.assertEqual(sample.status_code, 202, sample.text)
+        sample_id = sample.json()["task"]["task_id"]
+        self.store.update_task(
+            sample_id,
+            state="FINISHED",
+            outcome="COMPLETED",
+            counters={"valid_products": 1, "failed_products": 0},
+            finished_at="2026-12-03T00:00:00Z",
+        )
+
+        detail = self.client.get(f"/api/workbench/tasks/{node_id}").json()
+        data = detail["data"]
+        self.assertEqual(data["validity"], "CURRENT")
+        self.assertEqual(data["current"]["task_id"], full_id)
+        self.assertEqual(data["current"]["counts"]["valid_products"], 5)
+        self.assertEqual(data["auxiliary"]["targeted"]["task_id"], targeted_id)
+        self.assertEqual(data["auxiliary"]["sample"]["task_id"], sample_id)
+
+        tree = self.client.get("/api/workbench/tree").json()
+        node = next(item for item in tree["nodes"] if item["node_id"] == node_id)
+        self.assertEqual(node["data_count"], 5)
+        self.assertEqual(node["data_validity"], "CURRENT")
+
+    def test_task_data_keeps_finished_partial_as_partial_current(self) -> None:
+        origin = "http://fixture.example"
+        (self.rules_dir / "fixture.yaml").write_text(
+            RULE_TEMPLATE.replace("__BASE__", origin), encoding="utf-8"
+        )
+        self.seed_active_rule("fixture.example")
+        _, node_id = self.create_task_node(input_url=f"{origin}/")
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        run_id = started.json()["task"]["task_id"]
+        self.store.update_task(
+            run_id,
+            state="FINISHED",
+            outcome="PARTIAL",
+            counters={"valid_products": 6518, "failed_products": 77},
+            finished_at="2026-12-01T00:00:00Z",
+        )
+
+        data = self.client.get(f"/api/workbench/tasks/{node_id}").json()["data"]
+        self.assertEqual(data["validity"], "PARTIAL")
+        self.assertEqual(data["current"]["task_id"], run_id)
+        self.assertEqual(data["current"]["counts"]["valid_products"], 6518)
+        self.assertEqual(data["export_run_id"], run_id)
+        self.assertTrue(data["exportable"])
+
+        tree = self.client.get("/api/workbench/tree").json()
+        node = next(item for item in tree["nodes"] if item["node_id"] == node_id)
+        self.assertEqual(node["data_count"], 6518)
+        self.assertEqual(node["data_validity"], "PARTIAL")
+
+    def test_task_data_marks_old_rule_stale_and_clears(self) -> None:
+        origin = "http://fixture.example"
+        (self.rules_dir / "fixture.yaml").write_text(
+            RULE_TEMPLATE.replace("__BASE__", origin), encoding="utf-8"
+        )
+        self.seed_active_rule("fixture.example")
+        _, node_id = self.create_task_node(input_url=f"{origin}/")
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        run_id = started.json()["task"]["task_id"]
+        self.store.update_task(
+            run_id,
+            state="FINISHED",
+            outcome="COMPLETED",
+            counters={"valid_products": 3, "failed_products": 0},
+            finished_at="2026-12-01T00:00:00Z",
+        )
+
+        self.attach_fixture_rule(node_id, version="2026.12.05-1", activate=True)
+        stale = self.client.get(f"/api/workbench/tasks/{node_id}").json()["data"]
+        self.assertEqual(stale["validity"], "STALE_RULE")
+        self.assertEqual(stale["current"]["task_id"], run_id)
+        self.assertIsNone(stale["export_run_id"])
+        self.assertEqual(stale["stale_export_run_id"], run_id)
+        self.assertEqual(
+            self.client.get(f"/api/workbench/tasks/{node_id}").json()["actions"][
+                "export_run_id"
+            ],
+            None,
+        )
+
+        cleared = self.client.post(
+            f"/api/workbench/tasks/{node_id}/data/clear",
+            json={"request_id": "task-data-clear-1"},
+        )
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+        cleared_body = cleared.json()
+        self.assertTrue(cleared_body["cleared"])
+        self.assertEqual(cleared_body["cleanup"]["status"], "DONE")
+        self.assertIsNotNone(cleared_body["dataset_reset_at"])
+
+        empty = self.client.get(f"/api/workbench/tasks/{node_id}").json()["data"]
+        self.assertEqual(empty["validity"], "EMPTY")
+        self.assertIsNone(empty["current"])
+        self.assertIsNotNone(self.store.get_task(run_id))
+
+        replay = self.client.post(
+            f"/api/workbench/tasks/{node_id}/data/clear",
+            json={"request_id": "task-data-clear-1"},
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(
+            replay.json()["cleanup"]["cleanup_id"],
+            cleared_body["cleanup"]["cleanup_id"],
+        )
 
     def test_start_blocks_when_site_has_active_build(self) -> None:
         origin = "http://fixture.example"
@@ -3494,12 +3789,12 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertFalse(node["result_stale"])
 
         task_id = self.start_finished_run(node_id)
-        candidate_path = self.attach_fixture_rule(
+        candidate = self.attach_passed_candidate(
             node_id,
             version="2026.11.29-1",
-            status="candidate",
-            activate=False,
+            build_id="build-tree-candidate",
         )
+        candidate_path = candidate.path
         tree = self.client.get("/api/workbench/tree")
         node = next(
             item for item in tree.json()["nodes"] if item["node_id"] == node_id

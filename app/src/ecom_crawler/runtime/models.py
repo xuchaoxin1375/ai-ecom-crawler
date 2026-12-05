@@ -141,6 +141,7 @@ class WorkbenchTaskDef:
     rule_id: str
     rule_version: str
     rule_path: str
+    dataset_reset_at: str | None = None
     task_type: str = "product"
     collection_mode: str = "sample"
     browser_assist: bool = False
@@ -449,7 +450,7 @@ class TaskRuleActivation:
     created_at: str = field(default_factory=utc_now)
 
     def __post_init__(self) -> None:
-        if self.action not in {"activate", "rollback"}:
+        if self.action not in {"activate", "rollback", "restore"}:
             raise ValueError(f"unsupported task rule action: {self.action!r}")
 
 

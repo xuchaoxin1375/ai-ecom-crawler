@@ -241,6 +241,29 @@ function renderDrawer(
         },
       });
     }
+    if (
+      value.includes(`/api/workbench/tasks/${TASK_NODE}/rule/restore-previous`) &&
+      init?.method === "POST"
+    ) {
+      return json({
+        restored: true,
+        task: rulesData,
+        activation: {
+          activation_id: "tra-restore-1",
+          request_id: "req-restore-1",
+          node_id: TASK_NODE,
+          rule_id: RULE_ID,
+          action: "restore",
+          from_version: rulesData.current?.rule_version ?? null,
+          from_sha256: null,
+          to_version: "2026.11.27-1",
+          to_sha256: "c".repeat(64),
+          reason: null,
+          actor: "local-user",
+          created_at: "2026-11-29T02:10:00Z",
+        },
+      });
+    }
     if (value.includes(`/api/workbench/tasks/${TASK_NODE}/rules`)) {
       return json(rulesData);
     }
@@ -358,16 +381,16 @@ function renderDrawer(
 }
 
 describe("WorkbenchRuleDrawer", () => {
-  it("activates a candidate and updates the task definition", async () => {
+  it("updates the task rule from a pending update", async () => {
     const { fetchMock, onChanged } = renderDrawer(taskRules(), build());
 
-    expect(await screen.findByText("有候选规则")).toBeInTheDocument();
+    expect(await screen.findByText("规则更新待确认")).toBeInTheDocument();
     expect((await screen.findAllByText("2026.11.29-1")).length).toBeGreaterThan(0);
     expect(screen.queryByText("Agent 活动摘要")).not.toBeInTheDocument();
     expect(screen.queryByText(/检查依赖属性组/)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "激活候选为任务规则" }));
-    fireEvent.click(screen.getByRole("button", { name: "确认" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "更新任务规则" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "确认更新" }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
@@ -375,64 +398,56 @@ describe("WorkbenchRuleDrawer", () => {
         expect.objectContaining({ method: "POST" }),
       );
     });
-    expect(
-      await screen.findByText(/任务规则已更新到 2026.11.29-1/),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/任务规则已更新；/)).toBeInTheDocument();
     expect(onChanged).toHaveBeenCalled();
   });
 
-  it("switches the task to a historical task rule version", async () => {
-    const { fetchMock } = renderDrawer(
-      taskRules({
-        current: {
-          rule_id: RULE_ID,
-          rule_version: "2026.11.29-1",
-          sha256: "b".repeat(64),
-          path: "example-2026.11.29-1.yaml",
-          activated_at: "2026-11-29T02:00:00Z",
-        },
-        candidates: [],
-        needs_update: false,
-      }),
-      build(),
-    );
+  it("restores the previous task rule", async () => {
+    const rulesData = taskRules({
+      previous: {
+        rule_version: "2026.11.27-1",
+        sha256: "c".repeat(64),
+        source_build_id: null,
+        activated_at: "2026-11-27T02:00:00Z",
+      },
+      can_restore: true,
+    });
+    const { fetchMock } = renderDrawer(rulesData, build());
 
-    expect(
-      await screen.findByRole("heading", { name: "规则版本" }),
-    ).toBeInTheDocument();
-    expect(await screen.findByText("2026.11.27-1")).toBeInTheDocument();
-    expect(screen.getByText("已被替换")).toBeInTheDocument();
-    expect(screen.getAllByText("任务当前").length).toBeGreaterThan(0);
-
-    fireEvent.click(screen.getAllByRole("button", { name: "使用此版本" })[1]);
-    expect(screen.getByText("切换任务当前规则？")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "确认" }));
+    expect(await screen.findByText(/上一版规则/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "恢复上一版" }));
+    expect(screen.getByText("恢复上一版任务规则？")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "确认恢复" }));
 
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(
         ([url, init]) =>
-          String(url).includes(`/api/workbench/tasks/${TASK_NODE}/rule/activate`) &&
-          init?.method === "POST",
+          String(url).includes(
+            `/api/workbench/tasks/${TASK_NODE}/rule/restore-previous`,
+          ) && init?.method === "POST",
       );
       expect(call).toBeTruthy();
       expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
-        rule_version: "2026.11.27-1",
+        expected_current_version: "2026.11.28-1",
       });
     });
     expect(
-      await screen.findByText(/任务当前规则已切换到 2026.11.27-1/),
+      await screen.findByText(/已恢复上一版任务规则 2026.11.27-1/),
     ).toBeInTheDocument();
   });
 
-  it("lists all task rule versions and marks the current one", async () => {
+  it("shows one current rule without a version list", async () => {
     renderDrawer(taskRules(), build());
 
     expect(
-      await screen.findByRole("heading", { name: "规则版本" }),
+      await screen.findByRole("heading", { name: "规则更新" }),
     ).toBeInTheDocument();
-    expect(await screen.findByText("2026.11.27-1")).toBeInTheDocument();
-    expect(screen.getByText("已被替换")).toBeInTheDocument();
-    expect(screen.getAllByText("任务当前").length).toBeGreaterThan(0);
+    expect(await screen.findByText("规则更新待确认")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "规则版本" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "使用此版本" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /删除版本/ })).not.toBeInTheDocument();
   });
 
   it("starts a single-product sample and compares the same URL", async () => {

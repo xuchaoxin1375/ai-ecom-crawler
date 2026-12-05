@@ -625,6 +625,7 @@ export interface WorkbenchDefinition {
   browser_assist?: boolean;
   rule_id: string;
   rule_version: string;
+  dataset_reset_at?: string | null;
   limits: WorkbenchLimits;
   proxy: string | null;
   note: string | null;
@@ -646,6 +647,35 @@ export interface WorkbenchRunBrief {
   updated_at: string;
   sample_url?: string | null;
   sample_baseline_task_id?: string | null;
+}
+
+export type WorkbenchDataValidity = "CURRENT" | "STALE_RULE" | "PARTIAL" | "EMPTY";
+
+export interface WorkbenchTaskDataSummary {
+  task_id: string;
+  state: string;
+  outcome: string | null;
+  run_scope: "full" | "targeted" | "sample" | string;
+  collection_mode: string | null;
+  rule_version: string;
+  created_at: string;
+  finished_at: string | null;
+  counts: Record<string, number | undefined>;
+}
+
+export interface WorkbenchTaskData {
+  validity: WorkbenchDataValidity;
+  current: WorkbenchTaskDataSummary | null;
+  latest_run?: WorkbenchTaskDataSummary | null;
+  export_run_id: string | null;
+  stale_export_run_id?: string | null;
+  exportable: boolean;
+  reset_at: string | null;
+  auxiliary: {
+    trial: WorkbenchTaskDataSummary | null;
+    targeted: WorkbenchTaskDataSummary | null;
+    sample: WorkbenchTaskDataSummary | null;
+  };
 }
 
 export interface WorkbenchNodeBuild {
@@ -673,6 +703,8 @@ export interface WorkbenchNode {
   active_rule_version?: string | null;
   needs_update?: boolean;
   result_stale?: boolean;
+  data_count?: number;
+  data_validity?: WorkbenchDataValidity | null;
   path?: string | null;
   site_readiness?: string | null;
   url_lock_reason?: string | null;
@@ -716,6 +748,7 @@ export interface WorkbenchTaskRun {
   task_id: string;
   node_id?: string;
   run_kind: WorkbenchRunKind;
+  run_scope?: "full" | "targeted" | "sample" | string;
   state: string;
   outcome: string | null;
   stop_reason: string | null;
@@ -759,6 +792,7 @@ export interface WorkbenchTaskDetail {
     needs_update: boolean;
     result_stale: boolean;
   };
+  data?: WorkbenchTaskData;
   actions: {
     can_start: boolean;
     needs_onboarding: boolean;
@@ -1795,7 +1829,7 @@ export interface TaskRuleActivationRecord {
   request_id: string;
   node_id: string;
   rule_id: string;
-  action: "activate" | "rollback";
+  action: "activate" | "rollback" | "restore";
   from_version: string | null;
   from_sha256: string | null;
   to_version: string;
@@ -1803,6 +1837,13 @@ export interface TaskRuleActivationRecord {
   reason: string | null;
   actor: string;
   created_at: string;
+}
+
+export interface WorkbenchTaskRulePrevious {
+  rule_version: string;
+  sha256: string | null;
+  source_build_id?: string | null;
+  activated_at?: string | null;
 }
 
 export interface WorkbenchTaskRulesResponse {
@@ -1814,7 +1855,13 @@ export interface WorkbenchTaskRulesResponse {
     sha256: string | null;
     path: string;
     activated_at?: string | null;
+    created_at?: string | null;
+    source_build_id?: string | null;
   } | null;
+  pending_update?: WorkbenchTaskRuleRecord | null;
+  latest_candidate?: WorkbenchTaskRuleRecord | null;
+  previous?: WorkbenchTaskRulePrevious | null;
+  can_restore?: boolean;
   versions: WorkbenchTaskRuleRecord[];
   version_total: number;
   candidates: WorkbenchTaskRuleRecord[];
@@ -2974,6 +3021,50 @@ export function activateWorkbenchTaskRule(
   }>(`/api/workbench/tasks/${encodeURIComponent(nodeId)}/rule/activate`, "POST", body);
 }
 
+export function restoreWorkbenchTaskRule(
+  nodeId: string,
+  body: {
+    request_id: string;
+    expected_current_version?: string | null;
+    expected_current_sha256?: string | null;
+    reason?: string | null;
+    actor?: string | null;
+  },
+): Promise<{
+  restored: boolean;
+  task: WorkbenchTaskRulesResponse;
+  activation: TaskRuleActivationRecord;
+}> {
+  return sendJson<{
+    restored: boolean;
+    task: WorkbenchTaskRulesResponse;
+    activation: TaskRuleActivationRecord;
+  }>(
+    `/api/workbench/tasks/${encodeURIComponent(nodeId)}/rule/restore-previous`,
+    "POST",
+    body,
+  );
+}
+
+export function clearWorkbenchTaskData(
+  nodeId: string,
+  body: {
+    request_id: string;
+    reason?: string | null;
+    actor?: string | null;
+  },
+): Promise<{
+  cleared: boolean;
+  dataset_reset_at: string | null;
+  cleanup: Record<string, unknown>;
+}> {
+  return sendJson<{
+    cleared: boolean;
+    dataset_reset_at: string | null;
+    cleanup: Record<string, unknown>;
+  }>(`/api/workbench/tasks/${encodeURIComponent(nodeId)}/data/clear`, "POST", body);
+}
+
 export function getWorkbenchClonePreview(
   nodeId: string,
   signal?: AbortSignal,
@@ -3718,9 +3809,17 @@ export function openTaskDataDirectory(
   );
 }
 
-export function workbenchTaskExportUrl(nodeId: string, partial = false): string {
+export function workbenchTaskExportUrl(
+  nodeId: string,
+  partial = false,
+  runId?: string | null,
+): string {
+  const params = new URLSearchParams();
+  if (partial) params.set("partial", "true");
+  if (runId) params.set("run_id", runId);
+  const query = params.toString();
   return `/api/workbench/tasks/${encodeURIComponent(nodeId)}/export${
-    partial ? "?partial=true" : ""
+    query ? `?${query}` : ""
   }`;
 }
 

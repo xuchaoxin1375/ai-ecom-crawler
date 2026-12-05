@@ -1363,8 +1363,8 @@ export function BuildDetailPage() {
           <FileText className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
           {candidateVersion
             ? candidateBlockedReason
-              ? `构建完成，候选规则已安装；${candidateBlockedReason}。`
-              : "构建完成，候选规则已安装；可在下方核对当前状态和验证证据。"
+              ? `构建完成，${build.origin_task_id ? "规则更新" : "候选规则"}已安装；${candidateBlockedReason}。`
+              : `构建完成，${build.origin_task_id ? "规则更新" : "候选规则"}已安装；可在下方核对当前状态和验证证据。`
             : "构建完成。"}
         </p>
       ) : null}
@@ -1385,7 +1385,8 @@ export function BuildDetailPage() {
             <RuleEvidence change={build.change_summary} validation={build.validation} />
           ) : (
             <p className="text-xs leading-5 text-ink-3">
-              该构建没有记录主机验证摘要。旧构建、取消或未进入候选安装的会话不会伪造验证结果。
+              该构建没有记录主机验证摘要。旧构建、取消或未进入{` `}
+              {build.origin_task_id ? "规则更新" : "候选"}安装的会话不会伪造验证结果。
             </p>
           )}
         </div>
@@ -1687,7 +1688,10 @@ export function BuildDetailPage() {
       </header>
 
       {candidateBlockedReason ? (
-        <InlineNotice tone="warning" title="候选规则不能激活">
+        <InlineNotice
+          tone="warning"
+          title={build.origin_task_id ? "规则更新不能应用" : "候选规则不能激活"}
+        >
           {candidateBlockedReason}
           。现有生效规则不受影响；
           {canContinue

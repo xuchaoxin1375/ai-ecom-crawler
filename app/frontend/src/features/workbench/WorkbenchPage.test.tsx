@@ -1960,8 +1960,8 @@ it("shows task rule version, stale markers and sample-only state", async () => {
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
   expect(await screen.findByText("v2026.11.21-1")).toBeInTheDocument();
-  expect(screen.getByText("有候选")).toBeInTheDocument();
-  expect(screen.getByText("旧结果")).toBeInTheDocument();
+  expect(screen.getByText("规则更新")).toBeInTheDocument();
+  expect(screen.getByText("旧数据")).toBeInTheDocument();
   expect(screen.getByText("仅有样本")).toBeInTheDocument();
 });
 

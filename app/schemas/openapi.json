@@ -2565,6 +2565,45 @@
         "title": "SystemTokenRequest",
         "type": "object"
       },
+      "TaskDataClearRequest": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "request_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "title": "TaskDataClearRequest",
+        "type": "object"
+      },
       "TaskRuleActivateRequest": {
         "properties": {
           "actor": {
@@ -2645,6 +2684,69 @@
           "rule_version"
         ],
         "title": "TaskRuleActivateRequest",
+        "type": "object"
+      },
+      "TaskRuleRestoreRequest": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "expected_current_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Current Sha256"
+          },
+          "expected_current_version": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Current Version"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "request_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "title": "TaskRuleRestoreRequest",
         "type": "object"
       },
       "TrashEmptyRequest": {
@@ -10248,6 +10350,57 @@
         "summary": "Get Workbench Task Clone Preview"
       }
     },
+    "/api/workbench/tasks/{node_id}/data/clear": {
+      "post": {
+        "operationId": "clear_workbench_task_data_api_workbench_tasks__node_id__data_clear_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskDataClearRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Clear Workbench Task Data Api Workbench Tasks  Node Id  Data Clear Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Workbench Task Data"
+      }
+    },
     "/api/workbench/tasks/{node_id}/export": {
       "get": {
         "operationId": "export_workbench_task_api_workbench_tasks__node_id__export_get",
@@ -10401,6 +10554,57 @@
           }
         },
         "summary": "Activate Workbench Task Rule"
+      }
+    },
+    "/api/workbench/tasks/{node_id}/rule/restore-previous": {
+      "post": {
+        "operationId": "restore_workbench_task_rule_api_workbench_tasks__node_id__rule_restore_previous_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskRuleRestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Restore Workbench Task Rule Api Workbench Tasks  Node Id  Rule Restore Previous Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Workbench Task Rule"
       }
     },
     "/api/workbench/tasks/{node_id}/rules": {

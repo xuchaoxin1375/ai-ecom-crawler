@@ -2,16 +2,16 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, CheckCircle2, Play, Trash2, X } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, Play, RotateCcw, X } from "lucide-react";
 import {
   activateWorkbenchTaskRule,
   getBuild,
   getTask,
   getTaskItems,
   getWorkbenchTaskRules,
+  restoreWorkbenchTaskRule,
   startWorkbenchTask,
   type RuleChangeSummary,
-  type RuleVersionRecord,
   type WorkbenchNode,
   type WorkbenchStartResponse,
 } from "../../lib/api";
@@ -26,7 +26,6 @@ import { Button } from "../../components/ui/Button";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InlineNotice } from "../../components/ui/InlineNotice";
 import { cn } from "../../lib/cn";
-import { RuleVersionCleanupDialog } from "../rules/RuleVersionCleanupDialog";
 import { WorkbenchStartDialog } from "./WorkbenchStartDialogs";
 import {
   previewAttributes,
@@ -43,7 +42,7 @@ interface WorkbenchRuleDrawerProps {
   onChanged: () => void;
 }
 
-type PendingAction = "apply" | "activateOnly" | "updateTask";
+type PendingAction = "apply" | "restore";
 
 function requestId(prefix: string): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
@@ -72,24 +71,6 @@ function candidateChangeText(change: RuleChangeSummary | null | undefined): stri
   const fields = change?.changed_fields ?? [];
   if (!fields.length) return "未提供字段级变更摘要。";
   return fields.join("、");
-}
-
-function versionStatusLabel(status: RuleVersionRecord["status"]): string {
-  if (status === "active") return "任务当前";
-  if (status === "candidate") return "候选";
-  if (status === "superseded") return "已被替换";
-  if (status === "rejected") return "已放弃";
-  return "已停用";
-}
-
-function versionStatusTone(
-  status: RuleVersionRecord["status"],
-): "success" | "warning" | "danger" | "neutral" | "info" {
-  if (status === "active") return "success";
-  if (status === "candidate") return "info";
-  if (status === "superseded") return "warning";
-  if (status === "rejected") return "danger";
-  return "neutral";
 }
 
 function runIsActive(state: string | null | undefined): boolean {
@@ -122,11 +103,7 @@ export function WorkbenchRuleDrawer({
   const [sampleBusy, setSampleBusy] = useState(false);
   const [sampleError, setSampleError] = useState("");
   const [sampleNotice, setSampleNotice] = useState("");
-  const [pendingVersion, setPendingVersion] = useState<RuleVersionRecord | null>(null);
-  const [versionBusy, setVersionBusy] = useState(false);
   const [startOpen, setStartOpen] = useState(false);
-  const [cleanupVersion, setCleanupVersion] = useState<RuleVersionRecord | null>(null);
-  const [versionOverride, setVersionOverride] = useState<string | null>(null);
 
   const definition = node?.definition ?? null;
   const taskRulesQuery = useQuery({
@@ -136,13 +113,6 @@ export function WorkbenchRuleDrawer({
   });
   const taskRules = taskRulesQuery.data ?? null;
   const active = taskRules?.current ?? null;
-  const versions = useMemo(
-    () =>
-      [...(taskRules?.versions ?? [])].sort((left, right) =>
-        right.created_at.localeCompare(left.created_at),
-      ),
-    [taskRules?.versions],
-  );
   const candidates = useMemo(
     () =>
       [...(taskRules?.candidates ?? [])]
@@ -150,8 +120,19 @@ export function WorkbenchRuleDrawer({
         .sort((left, right) => right.created_at.localeCompare(left.created_at)),
     [taskRules?.candidates],
   );
-  const candidate = candidates[0] ?? null;
-  const buildId = candidate?.build_id ?? node?.build?.build_id ?? null;
+  const pendingUpdate =
+    taskRules?.pending_update ??
+    candidates.find((item) => item.validation_status === "PASSED") ??
+    null;
+  const latestCandidate = taskRules?.latest_candidate
+    ? {
+        ...taskRules.latest_candidate,
+        build_id: taskRules.latest_candidate.source_build_id,
+      }
+    : (candidates[0] ?? null);
+  const previous = taskRules?.previous ?? null;
+  const candidate = latestCandidate;
+  const buildId = latestCandidate?.build_id ?? node?.build?.build_id ?? null;
   const buildQuery = useQuery({
     queryKey: ["build", buildId],
     queryFn: ({ signal }) => getBuild(buildId ?? "", signal),
@@ -214,20 +195,18 @@ export function WorkbenchRuleDrawer({
     retry: false,
   });
 
-  const taskVersion =
-    versionOverride ?? active?.rule_version ?? definition?.rule_version ?? null;
-  const targetVersion = candidate?.rule_version ?? active?.rule_version ?? null;
-  const needsActivation = Boolean(
-    candidate && candidate.rule_version !== active?.rule_version,
-  );
+  const taskVersion = active?.rule_version ?? definition?.rule_version ?? null;
+  const targetVersion = pendingUpdate?.rule_version ?? null;
+  const needsActivation = Boolean(pendingUpdate);
   const activationBlocked = Boolean(
-    needsActivation && candidate && candidate.validation_status !== "PASSED",
+    pendingUpdate && pendingUpdate.validation_status !== "PASSED",
   );
   const canApply = !readOnly && !busy && !activationBlocked && Boolean(targetVersion);
   const currentRunActive = runIsActive(node?.current_run?.state);
   const canStartRun = Boolean(
-    node && taskVersion && !currentRunActive && !readOnly && !versionBusy,
+    node && taskVersion && !currentRunActive && !readOnly && !busy,
   );
+  const canRestore = Boolean(!readOnly && !busy && taskRules?.can_restore && previous);
 
   async function apply() {
     if (!node || !targetVersion) return;
@@ -240,9 +219,8 @@ export function WorkbenchRuleDrawer({
         rule_version: targetVersion,
         expected_current_version: active?.rule_version ?? null,
         expected_current_sha256: active?.sha256 ?? null,
-        reason: "从工作台规则与修复抽屉激活任务规则",
+        reason: "从工作台规则与修复抽屉更新任务规则",
       });
-      setVersionOverride(targetVersion);
       await Promise.all([
         taskRulesQuery.refetch(),
         buildQuery.refetch(),
@@ -250,9 +228,7 @@ export function WorkbenchRuleDrawer({
       ]);
       onChanged();
       setPending(null);
-      setNotice(
-        `任务规则已更新到 ${targetVersion}；下一次运行使用该版本，历史运行保留。`,
-      );
+      setNotice("任务规则已更新；下一次运行使用当前规则，历史运行和结果保留。");
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
     } finally {
@@ -260,33 +236,30 @@ export function WorkbenchRuleDrawer({
     }
   }
 
-  async function applyVersion(version: RuleVersionRecord) {
-    if (!node) return;
-    setVersionBusy(true);
+  async function restorePrevious() {
+    if (!node || !previous) return;
+    setBusy(true);
     setError("");
     setNotice("");
     try {
-      await activateWorkbenchTaskRule(node.node_id, {
-        request_id: requestId("task-rule-version-activate"),
-        rule_version: version.rule_version,
+      await restoreWorkbenchTaskRule(node.node_id, {
+        request_id: requestId("task-rule-restore"),
         expected_current_version: active?.rule_version ?? null,
         expected_current_sha256: active?.sha256 ?? null,
-        reason: "从任务规则版本列表切换当前规则",
+        reason: "从工作台规则与修复抽屉恢复上一版任务规则",
       });
-      setVersionOverride(version.rule_version);
       await Promise.all([
         taskRulesQuery.refetch(),
+        buildQuery.refetch(),
         queryClient.invalidateQueries({ queryKey: ["workbench-tree"] }),
       ]);
-      setPendingVersion(null);
-      setNotice(
-        `任务当前规则已切换到 ${version.rule_version}；下一次运行使用该版本。历史运行保留。`,
-      );
       onChanged();
+      setPending(null);
+      setNotice(`已恢复上一版任务规则 ${previous.rule_version}；历史运行和结果保留。`);
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
     } finally {
-      setVersionBusy(false);
+      setBusy(false);
     }
   }
 
@@ -299,7 +272,7 @@ export function WorkbenchRuleDrawer({
       queryClient.invalidateQueries({ queryKey: ["workbench-recent"] }),
     ]);
     setNotice(
-      `已创建运行 ${response.task.task_id}，使用任务版本 ${taskVersion}。旧运行和旧结果保留。`,
+      `已创建运行 ${response.task.task_id}，使用任务当前规则。旧运行和旧结果保留。`,
     );
     setError("");
     onChanged();
@@ -378,11 +351,11 @@ export function WorkbenchRuleDrawer({
                     </Badge>
                   ) : needsActivation ? (
                     <Badge tone="warning" dot={false}>
-                      有候选规则
+                      规则更新待确认
                     </Badge>
                   ) : (
                     <Badge tone="success" dot={false}>
-                      任务规则
+                      当前规则
                     </Badge>
                   )}
                 </div>
@@ -419,7 +392,7 @@ export function WorkbenchRuleDrawer({
                     </p>
                   </div>
                   <div>
-                    <p className="text-[11px] text-ink-3">任务当前规则</p>
+                    <p className="text-[11px] text-ink-3">当前规则</p>
                     <p
                       className={cn(
                         "mt-1 font-mono text-sm",
@@ -430,28 +403,47 @@ export function WorkbenchRuleDrawer({
                     </p>
                     <p className="mt-0.5 text-[11px] text-ink-3">
                       {active?.activated_at
-                        ? `激活于 ${formatTime(active.activated_at)}；下一次运行使用该版本`
-                        : "下一次运行使用任务当前版本"}
+                        ? `更新于 ${formatTime(active.activated_at)}；运行自动使用当前规则`
+                        : "运行自动使用当前规则"}
                     </p>
                   </div>
                 </div>
                 {needsActivation ? (
                   <p className="mt-3 rounded-control bg-warning-soft px-3 py-2 text-xs leading-5 text-warning">
-                    任务有新的候选规则 {candidate?.rule_version ?? ""}，当前仍使用{" "}
-                    {taskVersion || "原版本"}。激活后，历史结果不会改写。
+                    任务有新的规则更新 {pendingUpdate?.rule_version ?? ""}，当前仍使用{" "}
+                    {taskVersion || "原规则"}。确认后替换，历史结果不会改写。
                   </p>
+                ) : null}
+                {previous ? (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-xs text-ink-2">
+                    <span>
+                      上一版规则{" "}
+                      <span className="font-mono">{previous.rule_version}</span>
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={!canRestore}
+                      onClick={() => setPending("restore")}
+                    >
+                      <RotateCcw size={13} aria-hidden="true" />
+                      恢复上一版
+                    </Button>
+                  </div>
                 ) : null}
               </section>
 
               <section
-                aria-label="规则版本"
+                aria-label="规则更新"
                 className="mt-4 rounded-panel border border-line p-4"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <h2 className="text-sm font-semibold text-ink">规则版本</h2>
+                    <h2 className="text-sm font-semibold text-ink">规则更新</h2>
                     <p className="mt-0.5 text-[11px] text-ink-3">
-                      共 {versions.length} 个版本；任务当前 {taskVersion || "未绑定"}。
+                      {needsActivation
+                        ? `有 1 条规则更新待确认；当前 ${taskVersion || "未绑定"}。`
+                        : "没有待确认的规则更新。"}
                     </p>
                   </div>
                   {!readOnly ? (
@@ -464,160 +456,88 @@ export function WorkbenchRuleDrawer({
                           ? "当前任务还有未结束的运行"
                           : !taskVersion
                             ? "任务未绑定规则"
-                            : "使用任务当前版本新建运行"
+                            : "使用任务当前规则新建运行"
                       }
                     >
                       <Play size={13} aria-hidden="true" />
                       新建运行
-                      {taskVersion ? `（${taskVersion}）` : ""}
                     </Button>
                   ) : null}
                 </div>
 
                 {taskRulesQuery.isLoading ? (
-                  <p className="mt-2 text-xs text-ink-3">正在读取任务规则版本…</p>
+                  <p className="mt-2 text-xs text-ink-3">正在读取任务规则…</p>
                 ) : taskRulesQuery.isError ? (
                   <p className="mt-2 text-xs text-danger">
-                    规则版本暂时不可读；请打开构建详情或刷新后重试。
+                    任务规则暂时不可读；请打开构建详情或刷新后重试。
                   </p>
-                ) : versions.length === 0 ? (
-                  <p className="mt-2 text-xs text-ink-3">
-                    还没有版本记录；完成一次接入或修复构建后会出现在这里。
-                  </p>
-                ) : (
-                  <div className="mt-3 divide-y divide-line">
-                    {versions.map((version) => {
-                      const isTaskVersion = version.rule_version === taskVersion;
-                      const isActive = version.rule_version === active?.rule_version;
-                      const canUse =
-                        !readOnly &&
-                        !versionBusy &&
-                        !isTaskVersion &&
-                        version.status !== "rejected" &&
-                        version.status !== "retired";
-                      return (
-                        <div key={version.rule_version} className="py-2.5 first:pt-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono text-xs text-ink">
-                              {version.rule_version}
-                            </span>
-                            <Badge tone={versionStatusTone(version.status)} dot={false}>
-                              {versionStatusLabel(version.status)}
-                            </Badge>
-                            {isTaskVersion ? (
-                              <Badge tone="info" dot={false}>
-                                当前任务
-                              </Badge>
-                            ) : null}
-                            {isActive ? (
-                              <Badge tone="success" dot={false}>
-                                任务当前
-                              </Badge>
-                            ) : null}
-                          </div>
-                          <p className="mt-1 text-[11px] leading-5 text-ink-3">
-                            {version.created_at
-                              ? `创建 ${formatTime(version.created_at)}`
-                              : ""}
-                            {version.activated_at
-                              ? ` · 激活 ${formatTime(version.activated_at)}`
-                              : ""}
-                            {version.source_build_id
-                              ? ` · 构建 ${version.source_build_id}`
-                              : ""}
-                          </p>
-                          <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                            {version.status === "candidate" && canUse ? (
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                onClick={() => {
-                                  setPendingVersion(version);
-                                }}
-                              >
-                                激活并设为任务
-                              </Button>
-                            ) : null}
-                            {(version.status === "active" ||
-                              version.status === "superseded") &&
-                            canUse ? (
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                onClick={() => {
-                                  setPendingVersion(version);
-                                }}
-                              >
-                                使用此版本
-                              </Button>
-                            ) : null}
-                            {version.source_build_id ? (
-                              <Link
-                                className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
-                                to={`/builds/${encodeURIComponent(
-                                  version.source_build_id,
-                                )}`}
-                                onClick={onClose}
-                              >
-                                查看构建
-                                <ArrowUpRight size={12} aria-hidden="true" />
-                              </Link>
-                            ) : null}
-                            {!readOnly &&
-                            !isTaskVersion &&
-                            !isActive &&
-                            ["candidate", "rejected", "superseded", "retired"].includes(
-                              version.status,
-                            ) ? (
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                className="text-danger hover:bg-danger-soft hover:text-danger"
-                                onClick={() => setCleanupVersion(version)}
-                              >
-                                <Trash2 size={13} aria-hidden="true" />
-                                删除版本…
-                              </Button>
-                            ) : null}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {pendingVersion ? (
-                  <div
-                    role="alert"
-                    className="mt-3 rounded-control border border-warning/25 bg-warning-soft px-3 py-2 text-xs leading-5"
-                  >
-                    <p className="font-semibold text-warning">切换任务当前规则？</p>
-                    <p className="mt-1 text-ink-2">
-                      将任务从 {taskVersion || "未绑定"} 更新到{" "}
-                      {pendingVersion.rule_version}。历史运行和结果不会改写。
+                ) : pendingUpdate ? (
+                  <div className="mt-3 rounded-control border border-warning/25 bg-warning-soft px-3 py-3 text-xs leading-5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-ink">
+                        {pendingUpdate.rule_version}
+                      </span>
+                      <Badge tone="success" dot={false}>
+                        验证通过
+                      </Badge>
+                    </div>
+                    <p className="mt-1 text-ink-3">
+                      {pendingUpdate.created_at
+                        ? `构建于 ${formatTime(pendingUpdate.created_at)}`
+                        : ""}
+                      {pendingUpdate.source_build_id
+                        ? ` · 构建 ${pendingUpdate.source_build_id}`
+                        : ""}
                     </p>
-                    <div className="mt-2 flex flex-wrap gap-2">
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
                       <Button
                         size="sm"
-                        onClick={() => void applyVersion(pendingVersion)}
-                        disabled={versionBusy}
+                        variant="primary"
+                        disabled={!canApply}
+                        onClick={() => setPending("apply")}
                       >
-                        {versionBusy ? "处理中…" : "确认"}
+                        更新任务规则
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setPendingVersion(null)}
-                        disabled={versionBusy}
-                      >
-                        取消
-                      </Button>
+                      {pendingUpdate.source_build_id ? (
+                        <Link
+                          className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
+                          to={`/builds/${encodeURIComponent(
+                            pendingUpdate.source_build_id,
+                          )}`}
+                          onClick={onClose}
+                        >
+                          查看构建
+                          <ArrowUpRight size={12} aria-hidden="true" />
+                        </Link>
+                      ) : null}
                     </div>
                   </div>
-                ) : null}
+                ) : latestCandidate ? (
+                  <p className="mt-3 text-xs leading-5 text-ink-3">
+                    最近一次构建的规则更新未通过验证；当前规则不变。
+                    {latestCandidate.source_build_id ? (
+                      <>
+                        {" "}
+                        <Link
+                          className="font-medium text-accent hover:underline"
+                          to={`/builds/${encodeURIComponent(
+                            latestCandidate.source_build_id,
+                          )}`}
+                          onClick={onClose}
+                        >
+                          查看构建
+                        </Link>
+                      </>
+                    ) : null}
+                  </p>
+                ) : (
+                  <p className="mt-3 text-xs leading-5 text-ink-3">
+                    完成修复或重写构建并通过验证后，规则更新会出现在这里。
+                  </p>
+                )}
 
                 <p className="mt-3 text-[11px] leading-5 text-ink-3">
-                  历史运行不会改写。需要删除旧版本数据时，先新建运行，成功后在旧运行详情使用“清理数据…”。
+                  历史运行不会改写。需要释放旧数据空间时，在运行详情使用“清理数据…”。
                   {node?.current_run ? (
                     <>
                       {" "}
@@ -658,18 +578,19 @@ export function WorkbenchRuleDrawer({
                   <div className="mt-3 space-y-2 text-xs leading-5 text-ink-2">
                     {candidate ? (
                       <p>
-                        候选 <span className="font-mono">{candidate.rule_version}</span>
+                        规则更新{" "}
+                        <span className="font-mono">{candidate.rule_version}</span>
                         {candidate.created_at
                           ? ` · ${formatTime(candidate.created_at)}`
                           : ""}
                       </p>
                     ) : buildIsActiveCandidate ? (
                       <p>
-                        本次修复已成为当前生效版本{" "}
+                        本次修复已更新当前规则{" "}
                         <span className="font-mono">{active?.rule_version}</span>。
                       </p>
                     ) : (
-                      <p>本次构建没有可激活候选。</p>
+                      <p>本次构建没有可应用的规则更新。</p>
                     )}
                     <p>
                       变更字段：<span className="text-ink">{changedFields}</span>
@@ -692,14 +613,14 @@ export function WorkbenchRuleDrawer({
                     ) : null}
                     {activationBlocked ? (
                       <p className="rounded-control bg-danger-soft px-3 py-2 text-danger">
-                        候选验证状态为 {candidate?.validation_status ?? "未提供"}
-                        ，暂不能激活；请打开构建详情查看原因。
+                        规则更新验证状态为 {candidate?.validation_status ?? "未提供"}
+                        ，暂不能应用；请打开构建详情查看原因。
                       </p>
                     ) : null}
                   </div>
                 ) : (
                   <p className="mt-3 text-xs leading-5 text-ink-3">
-                    还没有关联的修复构建；修复完成后会在这里显示验证和激活入口。
+                    还没有关联的修复构建；修复完成后会在这里显示验证和规则更新入口。
                   </p>
                 )}
 
@@ -843,19 +764,38 @@ export function WorkbenchRuleDrawer({
                   aria-label="确认规则变更"
                   className="mt-4 rounded-panel border border-warning/30 bg-warning-soft p-4"
                 >
-                  <p className="text-sm font-semibold text-ink">激活候选为任务规则？</p>
+                  <p className="text-sm font-semibold text-ink">
+                    {pending === "restore" ? "恢复上一版任务规则？" : "更新任务规则？"}
+                  </p>
                   <p className="mt-1 text-xs leading-5 text-ink-2">
-                    任务规则将切换到 <span className="font-mono">{targetVersion}</span>
-                    ；下一次运行使用该版本。历史运行和导出不会被改写。
+                    {pending === "restore" ? (
+                      <>
+                        任务当前规则将恢复为{" "}
+                        <span className="font-mono">{previous?.rule_version}</span>
+                        ；历史运行和结果不会改写。
+                      </>
+                    ) : (
+                      <>
+                        任务当前规则将更新为{" "}
+                        <span className="font-mono">{targetVersion}</span>
+                        ；下一次运行使用新规则，历史运行和结果不会改写。
+                      </>
+                    )}
                   </p>
                   <div className="mt-3 flex flex-wrap gap-2">
                     <Button
                       size="sm"
                       variant="primary"
                       disabled={busy}
-                      onClick={() => void apply()}
+                      onClick={() =>
+                        pending === "restore" ? void restorePrevious() : void apply()
+                      }
                     >
-                      {busy ? "处理中…" : "确认"}
+                      {busy
+                        ? "处理中…"
+                        : pending === "restore"
+                          ? "确认恢复"
+                          : "确认更新"}
                     </Button>
                     <Button
                       size="sm"
@@ -873,7 +813,7 @@ export function WorkbenchRuleDrawer({
             <footer className="border-t border-line px-4 py-3 sm:px-5">
               {readOnly ? (
                 <p className="text-xs text-ink-3">
-                  当前服务为只读模式，不能激活或更新任务。
+                  当前服务为只读模式，不能更新任务规则。
                 </p>
               ) : (
                 <div className="flex flex-wrap items-center gap-2">
@@ -888,7 +828,7 @@ export function WorkbenchRuleDrawer({
                       disabled={!canApply}
                       onClick={() => setPending("apply")}
                     >
-                      激活候选为任务规则
+                      更新任务规则
                     </Button>
                   ) : (
                     <span className="inline-flex items-center gap-1.5 text-xs text-success">
@@ -911,25 +851,6 @@ export function WorkbenchRuleDrawer({
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>
-      {cleanupVersion ? (
-        <RuleVersionCleanupDialog
-          open={Boolean(cleanupVersion)}
-          ruleId={cleanupVersion.rule_id}
-          ruleVersion={cleanupVersion.rule_version}
-          onOpenChange={(open) => {
-            if (!open) setCleanupVersion(null);
-          }}
-          onCompleted={(result) => {
-            setNotice(
-              result.moved_to_trash
-                ? `规则版本 ${result.rule_version} 已移入回收站。`
-                : `规则版本 ${result.rule_version} 已彻底删除。`,
-            );
-            void taskRulesQuery.refetch();
-            onChanged();
-          }}
-        />
-      ) : null}
       <WorkbenchStartDialog
         open={startOpen}
         nodeId={node?.node_id ?? null}

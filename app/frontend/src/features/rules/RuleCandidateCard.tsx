@@ -158,6 +158,7 @@ export function RuleCandidateCard({
   const canRollback = !originTaskId && isActive && !disabled && !busy;
   const canRetire = !originTaskId && isActive && !disabled && !busy;
   const canCleanup =
+    !originTaskId &&
     !cleaned &&
     !isActive &&
     !isPointerRetired &&
@@ -181,7 +182,7 @@ export function RuleCandidateCard({
             feedback_id: feedbackId ?? null,
             reason: "从构建详情应用到任务",
           });
-          setNotice("候选规则已应用到任务；旧运行会标记为基于旧规则。");
+          setNotice("任务规则已更新；旧运行会标记为基于旧规则。");
         } else {
           await activateSiteRule(siteKey, {
             request_id: requestId("rule-activate"),
@@ -263,7 +264,9 @@ export function RuleCandidateCard({
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line pb-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-[17px] leading-6 font-semibold text-ink">规则候选</h2>
+              <h2 className="text-[17px] leading-6 font-semibold text-ink">
+                {originTaskId ? "规则更新" : "规则候选"}
+              </h2>
               <Badge
                 tone={
                   cleaned
@@ -284,11 +287,11 @@ export function RuleCandidateCard({
                     ? "已停用"
                     : isActive
                       ? originTaskId
-                        ? "任务当前"
+                        ? "当前规则"
                         : "已激活"
                       : candidate
                         ? originTaskId
-                          ? "待应用"
+                          ? "待更新"
                           : "等待激活"
                         : "未安装候选"}
               </Badge>
@@ -297,7 +300,8 @@ export function RuleCandidateCard({
               </Badge>
             </div>
             <p className="mt-1 text-xs leading-5 text-ink-3">
-              来源 {sourceVersion || "—"} → 候选 {ruleVersion}
+              来源 {sourceVersion || "—"} → {originTaskId ? "更新" : "候选"}{" "}
+              {ruleVersion}
               {ruleId ? ` · ${ruleId}` : ""}
               {originTaskId ? ` · 任务 ${originTaskName || originTaskId}` : ""}
             </p>
@@ -313,7 +317,7 @@ export function RuleCandidateCard({
                 }}
               >
                 <ShieldCheck size={13} aria-hidden="true" />
-                {originTaskId ? "应用到任务" : "激活规则"}
+                {originTaskId ? "更新任务规则" : "激活规则"}
               </Button>
             ) : null}
             {canRestore ? (
@@ -410,13 +414,15 @@ export function RuleCandidateCard({
           {isActive ? (
             <p className="text-xs leading-5 text-ink-2">
               {originTaskId
-                ? "任务当前使用这个版本。切换历史版本只改任务规则指针，旧运行、旧规则和候选版本都会保留。"
+                ? "任务当前使用这条规则。历史运行和结果不会改写。"
                 : "站点当前使用这个版本。回滚只改站点指针，旧运行、旧规则和候选版本都会保留。"}
             </p>
           ) : null}
           {candidate && !isActive ? (
             <p className="text-xs leading-5 text-ink-2">
-              激活前旧版本继续生效；激活后旧运行会标记为“结果基于旧规则”，新运行使用新版本。
+              {originTaskId
+                ? "更新前当前规则继续生效；更新后旧运行会标记为基于旧规则，新运行使用当前规则。"
+                : "激活前旧版本继续生效；激活后旧运行会标记为“结果基于旧规则”，新运行使用新版本。"}
             </p>
           ) : null}
           {blocker && !isActive ? (
@@ -446,7 +452,7 @@ export function RuleCandidateCard({
         title={
           pending === "activate"
             ? originTaskId
-              ? "应用候选到任务？"
+              ? "更新任务规则？"
               : "激活候选规则？"
             : pending === "reject"
               ? "放弃候选规则？"
@@ -459,7 +465,7 @@ export function RuleCandidateCard({
         description={
           pending === "activate"
             ? originTaskId
-              ? `任务 ${originTaskName || originTaskId} 将从 ${active?.rule_version || "未配置"} 切换到 ${ruleVersion}。`
+              ? `任务 ${originTaskName || originTaskId} 的当前规则将从 ${active?.rule_version || "未配置"} 更新为 ${ruleVersion}。`
               : `站点将从 ${active?.rule_version || "未配置"} 切换到 ${ruleVersion}。`
             : pending === "reject"
               ? `候选 ${ruleVersion} 会被标记为放弃，不会成为生效版本。`
@@ -472,7 +478,7 @@ export function RuleCandidateCard({
         consequence={
           pending === "activate"
             ? originTaskId
-              ? "只切换任务当前规则；同站其他任务、站点指针和旧运行不变。下一次运行使用新版本，旧结果保留并标记为基于旧规则。"
+              ? "只替换任务当前规则；同站其他任务、站点指针和旧运行不变。下一次运行使用新规则，旧结果保留并标记为基于旧规则。"
               : "激活只切换站点规则指针；任务绑定不会自动更新。要在任务的下一次运行使用新版本，请在任务工作台的「规则与修复」中更新任务。旧运行保留并标记为基于旧规则，不会删除旧结果。"
             : pending === "reject"
               ? "当前生效版本不变；候选文件和历史构建保留，反馈会按放弃结果处理。"
@@ -485,7 +491,7 @@ export function RuleCandidateCard({
         confirmLabel={
           pending === "activate"
             ? originTaskId
-              ? "应用到任务"
+              ? "更新任务规则"
               : "激活规则"
             : pending === "reject"
               ? "放弃候选"

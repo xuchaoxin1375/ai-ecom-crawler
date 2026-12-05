@@ -53,6 +53,7 @@ import { RuleSourceViewer } from "../rules/RuleSourceViewer";
 import { useBuildStream } from "../sites/useBuildStream";
 import { taskTypeLabel } from "../tasks/task";
 import { WorkbenchStartDialog } from "./WorkbenchStartDialogs";
+import { WorkbenchTaskDataTab } from "./WorkbenchTaskDataTab";
 import { WorkbenchTaskDialog } from "./WorkbenchTaskDialog";
 import { taskUrlLockReason } from "./workbenchTaskEdit";
 import { useWorkbenchState } from "./useWorkbenchState";
@@ -529,7 +530,9 @@ export function WorkbenchTaskDetailPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeView = searchParams.get("view") === "agent" ? "agent" : "overview";
+  const viewParam = searchParams.get("view");
+  const activeView: "overview" | "data" | "agent" =
+    viewParam === "agent" || viewParam === "data" ? viewParam : "overview";
   const { toast, showToast, dismissToast } = useToast();
   const [busy, setBusy] = useState(false);
   const [startOpen, setStartOpen] = useState(false);
@@ -537,10 +540,10 @@ export function WorkbenchTaskDetailPage() {
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState("");
 
-  function selectView(view: "overview" | "agent") {
+  function selectView(view: "overview" | "data" | "agent") {
     const next = new URLSearchParams(searchParams);
-    if (view === "agent") next.set("view", "agent");
-    else next.delete("view");
+    if (view === "overview") next.delete("view");
+    else next.set("view", view);
     next.delete("focus");
     setSearchParams(next, { replace: true });
   }
@@ -611,12 +614,7 @@ export function WorkbenchTaskDetailPage() {
     }
   }, [liveNode, queryClient, nodeId, definition?.site_key, refetchDetail]);
   const exportRunId = detail?.actions.export_run_id ?? null;
-  const currentResultRun =
-    detail?.current_result_run ??
-    (exportRunId
-      ? (productionRuns.find((run) => run.task_id === exportRunId) ?? null)
-      : null);
-  const currentResultId = currentResultRun?.task_id ?? exportRunId;
+  const currentResultId = exportRunId;
   const historyRuns = productionRuns.filter((run) => run.task_id !== currentRunId);
   const treeNode =
     treeQuery.data?.nodes.find((node) => node.node_id === nodeId) ?? null;
@@ -823,13 +821,12 @@ export function WorkbenchTaskDetailPage() {
           {definition?.collection_mode === "sample" ? "试采" : "正式采集"}
         </Badge>
         <Badge tone="neutral" dot={false}>
-          任务版本 {detail.rule.task_version || "—"}
+          当前规则 {detail.rule.active_version || "待接入"}
         </Badge>
-        <Badge tone="neutral" dot={false}>
-          任务规则 {detail.rule.active_version || "—"}
-        </Badge>
-        {detail.rule.needs_update ? <Badge tone="warning">有候选规则</Badge> : null}
-        {detail.rule.result_stale ? <Badge tone="warning">结果基于旧规则</Badge> : null}
+        {detail.rule.needs_update ? <Badge tone="warning">规则更新待确认</Badge> : null}
+        {detail.rule.result_stale ? (
+          <Badge tone="warning">当前数据基于旧规则</Badge>
+        ) : null}
         {currentRun ? (
           <Badge tone={taskStateTone(currentRun.state)}>
             {taskStateLabel(currentRun.state)}
@@ -867,6 +864,20 @@ export function WorkbenchTaskDetailPage() {
         <button
           type="button"
           role="tab"
+          aria-selected={activeView === "data"}
+          className={cn(
+            "border-b-2 px-3 py-2 text-xs font-medium transition-colors",
+            activeView === "data"
+              ? "border-accent text-ink"
+              : "border-transparent text-ink-3 hover:text-ink",
+          )}
+          onClick={() => selectView("data")}
+        >
+          数据
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={activeView === "agent"}
           className={cn(
             "border-b-2 px-3 py-2 text-xs font-medium transition-colors",
@@ -900,11 +911,21 @@ export function WorkbenchTaskDetailPage() {
           readOnly={readOnly}
           onStart={() => setStartOpen(true)}
         />
+      ) : activeView === "data" ? (
+        <WorkbenchTaskDataTab
+          nodeId={nodeId}
+          detail={detail}
+          readOnly={readOnly}
+          onChanged={() => {
+            void detailQuery.refetch();
+            void queryClient.invalidateQueries({ queryKey: ["workbench-tree"] });
+          }}
+        />
       ) : (
         <>
           <Section
             title="任务配置"
-            description="每个任务拥有自己的规则、版本和限额；同站其他任务互不影响。"
+            description="每个任务拥有自己的规则、数据和限额；同站其他任务互不影响。"
           >
             <dl className="grid gap-x-6 gap-y-3 px-4 py-4 sm:grid-cols-2 lg:grid-cols-3">
               <Fact label="站点" title={definition?.domain}>
@@ -920,17 +941,13 @@ export function WorkbenchTaskDetailPage() {
                   .join(" · ") || "—"}
               </Fact>
               <Fact label="品类">{definition?.category || "—"}</Fact>
-              <Fact label="规则版本">
-                {definition?.rule_version
-                  ? `${definition.rule_id}@${definition.rule_version}`
-                  : definition?.rule_id
-                    ? `${definition.rule_id}（待接入）`
-                    : "未绑定规则"}
+              <Fact label="当前规则">
+                {definition?.rule_id
+                  ? `${definition.rule_id}${definition.rule_version ? " · 已就绪" : "（待接入）"}`
+                  : "未绑定规则"}
               </Fact>
-              <Fact label="任务规则状态">
-                {ruleStatusLabel(detail.rule.task_status)}
-              </Fact>
-              <Fact label="候选版本">{detail.rule.candidate_count ?? 0}</Fact>
+              <Fact label="规则状态">{ruleStatusLabel(detail.rule.task_status)}</Fact>
+              <Fact label="规则更新">{detail.rule.needs_update ? "待确认" : "无"}</Fact>
               <Fact label="最大 URL">
                 {limitText(definition?.limits.max_urls, " 条")}
               </Fact>

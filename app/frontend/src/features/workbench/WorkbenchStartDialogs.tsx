@@ -170,7 +170,7 @@ export function WorkbenchStartDialog({
                   {title ?? (preview ? kindTitle(preview) : "启动前确认")}
                 </Dialog.Title>
                 <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
-                  启动前核对规则版本、市场、模式、限额和预计范围；不会修改历史运行。
+                  启动前核对当前规则、市场、模式、限额和预计范围；不会修改历史运行。
                 </Dialog.Description>
               </div>
             </div>
@@ -213,7 +213,7 @@ export function WorkbenchStartDialog({
                     <dd className="mt-0.5 font-medium text-ink">{preview.name}</dd>
                   </div>
                   <div>
-                    <dt className="text-ink-3">规则版本</dt>
+                    <dt className="text-ink-3">当前规则</dt>
                     <dd className="mt-0.5 font-mono text-ink">
                       {ruleVersion(preview)}
                     </dd>

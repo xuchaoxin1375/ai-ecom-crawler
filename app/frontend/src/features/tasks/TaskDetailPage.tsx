@@ -910,7 +910,7 @@ export function TaskDetailPage() {
                 variant="secondary"
                 onClick={() => setRuleDrawerTaskId(taskId)}
               >
-                查看规则版本
+                查看任务规则
               </Button>
             </div>
           ) : null}
@@ -1241,7 +1241,7 @@ export function TaskDetailPage() {
                   className="font-medium text-accent hover:underline"
                   onClick={() => setRuleDrawerTaskId(taskId)}
                 >
-                  规则版本
+                  规则与修复
                 </button>
               </div>
             ) : null}

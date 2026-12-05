@@ -27,7 +27,7 @@ import uuid
 import zipfile
 from collections import Counter
 from collections.abc import Iterable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
@@ -630,6 +630,20 @@ class TaskRuleActivateRequest(BaseModel):
     expected_current_version: str | None = Field(default=None, max_length=120)
     expected_current_sha256: str | None = Field(default=None, max_length=64)
     feedback_id: str | None = Field(default=None, max_length=200)
+    reason: str | None = Field(default=None, max_length=2000)
+    actor: str | None = Field(default=None, max_length=120)
+
+
+class TaskRuleRestoreRequest(BaseModel):
+    request_id: str = Field(min_length=1, max_length=200)
+    expected_current_version: str | None = Field(default=None, max_length=120)
+    expected_current_sha256: str | None = Field(default=None, max_length=64)
+    reason: str | None = Field(default=None, max_length=2000)
+    actor: str | None = Field(default=None, max_length=120)
+
+
+class TaskDataClearRequest(BaseModel):
+    request_id: str = Field(min_length=1, max_length=200)
     reason: str | None = Field(default=None, max_length=2000)
     actor: str | None = Field(default=None, max_length=120)
 
@@ -2936,6 +2950,166 @@ def _is_sample_task(task: Task | None) -> bool:
     return bool(task and task.input.get("sample_url"))
 
 
+def _task_run_scope(task: Task) -> str:
+    explicit = str(task.input.get("run_scope") or "")
+    if explicit in {"full", "targeted", "sample"}:
+        return explicit
+    if task.input.get("sample_url"):
+        return "sample"
+    if task.input.get("seed_urls") or task.input.get("discover") is False:
+        return "targeted"
+    return "full"
+
+
+def _is_formal_full_completed(task: Task) -> bool:
+    # A full-scope run that finished with PARTIAL is still the best complete
+    # snapshot we have; the UI marks it as partial instead of hiding it.
+    return bool(
+        _task_run_scope(task) == "full"
+        and task.input.get("collection_mode") == "formal"
+        and task.state == "FINISHED"
+        and task.outcome in {"COMPLETED", "PARTIAL"}
+    )
+
+
+def _task_count(task: Task, key: str) -> int:
+    counts = task.counters if isinstance(task.counters, dict) else {}
+    output = task.output if isinstance(task.output, dict) else {}
+    output_counts = output.get("counts") if isinstance(output.get("counts"), dict) else {}
+    return int(counts.get(key) or output_counts.get(key) or 0)
+
+
+def _task_data_summary(task: Task | None) -> dict[str, Any] | None:
+    if task is None:
+        return None
+    return {
+        "task_id": task.task_id,
+        "state": task.state,
+        "outcome": task.outcome,
+        "run_scope": _task_run_scope(task),
+        "collection_mode": task.input.get("collection_mode"),
+        "rule_version": task.plan_version,
+        "created_at": task.created_at,
+        "finished_at": task.finished_at,
+        "counts": {
+            "valid_products": _task_count(task, "valid_products"),
+            "failed_products": _task_count(task, "failed_products"),
+        },
+    }
+
+
+def _task_data_payload(
+    store: TaskStore,
+    definition: WorkbenchTaskDef,
+    tasks: list[Task],
+) -> dict[str, Any]:
+    reset_at = definition.dataset_reset_at
+    active_version = definition.rule_version or None
+    active_record = (
+        store.get_rule_version(definition.rule_id, active_version)
+        if active_version
+        else None
+    )
+    active_sha = active_record.sha256 if active_record is not None else None
+
+    def after_reset(task: Task) -> bool:
+        return not reset_at or (task.created_at or "") > reset_at
+
+    def newest_first(items: list[Task]) -> list[Task]:
+        return sorted(
+            items,
+            key=lambda item: (
+                item.finished_at or item.created_at or "",
+                item.task_id,
+            ),
+            reverse=True,
+        )
+
+    completed = newest_first(
+        [
+            task
+            for task in tasks
+            if _is_formal_full_completed(task) and after_reset(task)
+        ]
+    )
+    current = next(
+        (
+            task
+            for task in completed
+            if active_version
+            and task.plan_version == active_version
+            and (active_sha is None or task.rule_sha256 == active_sha)
+        ),
+        None,
+    )
+    stale = next((task for task in completed if task is not current), None)
+    partial = newest_first(
+        [
+            task
+            for task in tasks
+            if _task_run_scope(task) == "full"
+            and task.input.get("collection_mode") == "formal"
+            and after_reset(task)
+            and task.state in {"FINISHED", "CANCELLED"}
+            and not _is_formal_full_completed(task)
+        ]
+    )
+    latest_partial = partial[0] if partial else None
+
+    if current is not None:
+        validity = "CURRENT" if current.outcome == "COMPLETED" else "PARTIAL"
+        data_run = current
+    elif stale is not None:
+        validity = "STALE_RULE"
+        data_run = stale
+    elif latest_partial is not None:
+        validity = "PARTIAL"
+        data_run = None
+    else:
+        validity = "EMPTY"
+        data_run = None
+
+    def latest_with_scope(scope: str) -> Task | None:
+        candidates = [
+            task
+            for task in tasks
+            if _task_run_scope(task) == scope and after_reset(task)
+        ]
+        return newest_first(candidates)[0] if candidates else None
+
+    return {
+        "validity": validity,
+        "current": _task_data_summary(data_run),
+        "latest_run": _task_data_summary(latest_partial),
+        "export_run_id": (
+            data_run.task_id
+            if validity in {"CURRENT", "PARTIAL"} and data_run is not None
+            else None
+        ),
+        "stale_export_run_id": (
+            stale.task_id if validity == "STALE_RULE" and stale is not None else None
+        ),
+        "exportable": data_run is not None,
+        "reset_at": reset_at,
+        "auxiliary": {
+            "trial": _task_data_summary(
+                next(
+                    (
+                        task
+                        for task in newest_first(tasks)
+                        if _task_run_scope(task) == "full"
+                        and task.input.get("collection_mode") == "sample"
+                        and after_reset(task)
+                    ),
+                    None,
+                )
+            ),
+            "targeted": _task_data_summary(latest_with_scope("targeted")),
+            "sample": _task_data_summary(latest_with_scope("sample")),
+        },
+    }
+
+
 def _workbench_run_kind(task: Task | None) -> str | None:
     if task is None:
         return None
@@ -2980,6 +3154,7 @@ def _workbench_definition_payload(definition: WorkbenchTaskDef | None) -> dict[s
         "browser_assist": definition.browser_assist,
         "rule_id": definition.rule_id,
         "rule_version": definition.rule_version,
+        "dataset_reset_at": definition.dataset_reset_at,
         "limits": definition.limits,
         "proxy": definition.proxy,
         "note": definition.note,
@@ -3546,6 +3721,29 @@ def _workbench_state_payload(
     return {"revision": f"{latest}:{len(items)}", "nodes": items}
 
 
+def _task_pending_update(
+    store: TaskStore, definition: WorkbenchTaskDef
+) -> bool:
+    """Return whether a validated task rule update is waiting to be applied."""
+    versions, _ = store.list_task_rule_versions(definition.node_id, limit=200)
+    for version in versions:
+        if (
+            version.status != "candidate"
+            or version.rule_version == definition.rule_version
+            or not version.source_build_id
+        ):
+            continue
+        build = store.get_build(version.source_build_id)
+        validation = (
+            build.validation
+            if build is not None and isinstance(build.validation, dict)
+            else {}
+        )
+        if str(validation.get("status") or "") == "PASSED":
+            return True
+    return False
+
+
 def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
     nodes = store.list_workbench_nodes()
     nodes_by_id = {node.node_id: node for node in nodes}
@@ -3562,6 +3760,7 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
     runs = sorted(store.list_workbench_task_runs(), key=lambda item: item.created_at)
     production_by_node: dict[str, Task] = {}
     sample_by_node: dict[str, Task] = {}
+    tasks_by_node: dict[str, list[Task]] = {}
     run_count_by_node: dict[str, int] = {}
     running_count_by_node: dict[str, int] = {}
     active_run_states = {"QUEUED", "RUNNING", "PAUSING", "PAUSED", "CANCELLING"}
@@ -3569,6 +3768,7 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
         task = store.get_task(run.task_id)
         if task is None:
             continue
+        tasks_by_node.setdefault(run.node_id, []).append(task)
         run_count_by_node[run.node_id] = run_count_by_node.get(run.node_id, 0) + 1
         if task.state in active_run_states:
             running_count_by_node[run.node_id] = (
@@ -3607,6 +3807,22 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
             "created_at": node.created_at,
             "updated_at": node.updated_at,
         }
+        if node.node_type == "task":
+            definition_for_data = definitions.get(node.node_id)
+            data = (
+                _task_data_payload(
+                    store,
+                    definition_for_data,
+                    tasks_by_node.get(node.node_id, []),
+                )
+                if definition_for_data is not None
+                else None
+            )
+            current_data = (data or {}).get("current") or {}
+            payload["data_count"] = int(
+                ((current_data.get("counts") or {}).get("valid_products")) or 0
+            )
+            payload["data_validity"] = (data or {}).get("validity")
         if node.node_type == "group":
             payload["task_count"] = task_counts.get(node.node_id, 0)
             payload["running_count"] = running_counts.get(node.node_id, 0)
@@ -3631,17 +3847,11 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
             active_rule_version = (
                 definition.rule_version if definition is not None else None
             )
-            candidate_versions = []
-            if definition is not None:
-                task_versions, _ = store.list_task_rule_versions(node.node_id)
-                candidate_versions = [
-                    item.rule_version
-                    for item in task_versions
-                    if item.status == "candidate"
-                ]
             payload["active_rule_version"] = active_rule_version
-            payload["needs_update"] = any(
-                item != active_rule_version for item in candidate_versions
+            payload["needs_update"] = (
+                _task_pending_update(store, definition)
+                if definition is not None
+                else False
             )
             payload["result_stale"] = bool(
                 active_rule_version
@@ -3690,6 +3900,7 @@ def _workbench_task_run_payload(
     return {
         "task_id": task.task_id,
         "run_kind": _workbench_run_kind(task) or "production",
+        "run_scope": _task_run_scope(task),
         "state": task.state,
         "outcome": task.outcome,
         "stop_reason": task.stop_reason,
@@ -3743,14 +3954,18 @@ def _workbench_task_detail_payload(
         key=lambda item: (item.started_at or item.created_at, item.task_id),
         reverse=True,
     )
-    delivery_task: Task | None = next(
-        (
-            task
-            for task in tasks
-            if not _is_sample_task(task)
-            and task.state in {"FINISHED", "CANCELLED"}
-        ),
+    data_payload = _task_data_payload(store, definition, tasks)
+    data_run_id = (
+        str(data_payload["current"]["task_id"])
+        if data_payload.get("current")
+        else None
+    )
+    data_run = next(
+        (task for task in tasks if task.task_id == data_run_id),
         None,
+    )
+    delivery_task: Task | None = (
+        data_run if data_payload.get("validity") == "CURRENT" else None
     )
     export_source = "latest_production" if delivery_task is not None else None
     delivery_task_id = delivery_task.task_id if delivery_task is not None else None
@@ -3769,12 +3984,8 @@ def _workbench_task_detail_payload(
     candidate_versions = [
         item.rule_version for item in task_versions if item.status == "candidate"
     ]
-    needs_update = any(item != active_version for item in candidate_versions)
-    result_stale = bool(
-        active_version
-        and latest_production is not None
-        and latest_production.plan_version != active_version
-    )
+    needs_update = _task_pending_update(store, definition)
+    result_stale = data_payload.get("validity") == "STALE_RULE"
 
     blocked_reason: str | None = None
     needs_onboarding = False
@@ -3840,6 +4051,7 @@ def _workbench_task_detail_payload(
             "needs_update": needs_update,
             "result_stale": result_stale,
         },
+        "data": data_payload,
         "actions": {
             "can_start": blocked_reason is None,
             "needs_onboarding": needs_onboarding,
@@ -3857,7 +4069,7 @@ def _workbench_task_detail_payload(
         "production_run_total": len(production),
         "sample_run_total": len(samples),
         "current_run": run_payload(latest_production),
-        "current_result_run": run_payload(delivery_task),
+        "current_result_run": run_payload(data_run),
         "latest_production_run": run_payload(latest_production),
         "latest_sample_run": run_payload(latest_sample),
     }
@@ -4006,7 +4218,7 @@ def _workbench_start_preview_payload(
         item.rule_version for item in task_versions if item.status == "candidate"
     ]
     active_version = definition.rule_version or None
-    needs_update = any(item != active_version for item in candidate_versions)
+    needs_update = _task_pending_update(store, definition)
     sample_url = (sample_url or "").strip()
     sample_entry: str | None = None
 
@@ -5726,12 +5938,12 @@ def create_app(
             definition.node_id, limit=200
         )
         current_version = definition.rule_version or None
-        current_sha = None
-        if current_version:
-            current_record = store.get_rule_version(
-                definition.rule_id, current_version
-            )
-            current_sha = current_record.sha256 if current_record else None
+        current_record = (
+            store.get_rule_version(definition.rule_id, current_version)
+            if current_version
+            else None
+        )
+        current_sha = current_record.sha256 if current_record else None
         version_payloads: list[dict[str, Any]] = []
         candidates: list[dict[str, Any]] = []
         for version in versions:
@@ -5753,6 +5965,49 @@ def create_app(
             version_payloads.append(payload)
             if version.status == "candidate":
                 candidates.append(payload)
+        candidates.sort(
+            key=lambda item: str(item.get("created_at") or ""), reverse=True
+        )
+        pending_update = next(
+            (
+                item
+                for item in candidates
+                if item.get("validation_status") == "PASSED"
+            ),
+            None,
+        )
+        activations = store.list_task_rule_activations(
+            definition.node_id, limit=20
+        )
+        previous: dict[str, Any] | None = None
+        if current_version:
+            for activation in activations:
+                if (
+                    activation.to_version == current_version
+                    and activation.from_version
+                ):
+                    previous_record = store.get_rule_version(
+                        definition.rule_id, activation.from_version
+                    )
+                    previous = {
+                        "rule_version": activation.from_version,
+                        "sha256": (
+                            previous_record.sha256
+                            if previous_record is not None
+                            else activation.from_sha256
+                        ),
+                        "source_build_id": (
+                            previous_record.source_build_id
+                            if previous_record is not None
+                            else None
+                        ),
+                        "activated_at": (
+                            previous_record.activated_at
+                            if previous_record is not None
+                            else None
+                        ),
+                    }
+                    break
         latest_production = None
         for run in sorted(
             (item for item in store.list_workbench_task_runs() if item.node_id == definition.node_id),
@@ -5763,9 +6018,7 @@ def create_app(
             if task is not None and not _is_sample_task(task):
                 latest_production = task
                 break
-        needs_update = any(
-            item["rule_version"] != current_version for item in candidates
-        )
+        needs_update = pending_update is not None
         result_stale = bool(
             current_version
             and latest_production is not None
@@ -5783,19 +6036,24 @@ def create_app(
                     "activated_at": (
                         current_record.activated_at if current_record else None
                     ),
+                    "created_at": (
+                        current_record.created_at if current_record else None
+                    ),
+                    "source_build_id": (
+                        current_record.source_build_id if current_record else None
+                    ),
                 }
                 if current_version
                 else None
             ),
+            "pending_update": pending_update,
+            "latest_candidate": candidates[0] if candidates else None,
+            "previous": previous,
+            "can_restore": previous is not None,
             "versions": version_payloads,
             "version_total": total,
             "candidates": candidates,
-            "activations": [
-                asdict(item)
-                for item in store.list_task_rule_activations(
-                    definition.node_id, limit=20
-                )
-            ],
+            "activations": [asdict(item) for item in activations],
             "needs_update": needs_update,
             "result_stale": result_stale,
         }
@@ -9411,6 +9669,168 @@ def create_app(
             "activation": asdict(activation),
         }
 
+    @app.post("/api/workbench/tasks/{node_id}/rule/restore-previous")
+    def restore_workbench_task_rule(
+        node_id: str, payload: TaskRuleRestoreRequest
+    ) -> dict[str, Any]:
+        definition = store.get_workbench_task_def(node_id)
+        if definition is None:
+            raise _error("NOT_FOUND", f"unknown workbench task: {node_id}", 404)
+        existing = store.get_task_rule_activation_by_request(payload.request_id)
+        if existing is not None:
+            if existing.node_id != node_id or existing.action != "restore":
+                raise _error(
+                    "TASK_RULE_CONFLICT",
+                    "request_id belongs to another task rule activation",
+                    409,
+                )
+            current = store.get_workbench_task_def(node_id)
+            return {
+                "restored": True,
+                "task": task_rule_payload(current or definition),
+                "activation": asdict(existing),
+            }
+        current_version = definition.rule_version or None
+        previous_version = None
+        for activation in store.list_task_rule_activations(node_id, limit=50):
+            if (
+                activation.to_version == current_version
+                and activation.from_version
+            ):
+                previous_version = activation.from_version
+                break
+        if not previous_version:
+            raise _error(
+                "NO_PREVIOUS_RULE",
+                "任务没有可恢复的上一版规则",
+                409,
+            )
+        target = store.get_rule_version(definition.rule_id, previous_version)
+        if target is None:
+            raise _error(
+                "RULE_NOT_FOUND",
+                f"上一版规则不在账本中：{definition.rule_id}@{previous_version}",
+                404,
+            )
+        if target.status not in {"active", "superseded"}:
+            raise _error(
+                "RULE_STATUS",
+                f"上一版规则状态为 {target.status}；不能恢复",
+                409,
+            )
+        package_digest = require_file_hash(target)
+        active_runs = [
+            task
+            for run in store.list_workbench_task_runs()
+            if run.node_id == node_id
+            for task in [store.get_task(run.task_id)]
+            if task is not None and task.state not in TERMINAL_TASK_STATES
+        ]
+        if active_runs:
+            raise _error(
+                "TASK_RUN_ACTIVE",
+                f"任务有运行未结束：{active_runs[0].task_id}；请等待或取消后再恢复",
+                409,
+                {"task_id": active_runs[0].task_id},
+            )
+        active_builds = store.list_builds(
+            origin_task_id=node_id, states=ACTIVE_BUILD_STATES, limit=1
+        )
+        if active_builds:
+            raise _error(
+                "BUILD_ACTIVE",
+                f"任务构建进行中：{active_builds[0].build_id}；请等待构建结束后再恢复",
+                409,
+                {"build_id": active_builds[0].build_id},
+            )
+        try:
+            updated, activation = store.activate_task_rule(
+                node_id=node_id,
+                rule_id=definition.rule_id,
+                rule_version=target.rule_version,
+                sha256=target.sha256,
+                package_sha256=package_digest,
+                expected_current_version=payload.expected_current_version,
+                expected_current_sha256=payload.expected_current_sha256,
+                request_id=payload.request_id,
+                reason=payload.reason or "恢复上一版任务规则",
+                actor=payload.actor or "local-user",
+                action="restore",
+            )
+        except RuleActivationConflictError as exc:
+            raise _error("TASK_RULE_CONFLICT", str(exc), 409) from exc
+        except RuleVersionError as exc:
+            raise _error("TASK_RULE_CONFLICT", str(exc), 409) from exc
+        return {
+            "restored": True,
+            "task": task_rule_payload(updated),
+            "activation": asdict(activation),
+        }
+
+    @app.post("/api/workbench/tasks/{node_id}/data/clear")
+    def clear_workbench_task_data(
+        node_id: str, payload: TaskDataClearRequest
+    ) -> dict[str, Any]:
+        definition = store.get_workbench_task_def(node_id)
+        if definition is None:
+            raise _error("NOT_FOUND", f"unknown workbench task: {node_id}", 404)
+        existing = store.get_data_cleanup_by_request(payload.request_id)
+        if existing is not None:
+            if (
+                existing.get("target_type") != "workbench_task_data"
+                or existing.get("target_id") != node_id
+            ):
+                raise _error(
+                    "TASK_DATA_CONFLICT",
+                    "request_id belongs to another cleanup",
+                    409,
+                )
+            current = store.get_workbench_task_def(node_id)
+            return {
+                "cleared": True,
+                "dataset_reset_at": (
+                    current.dataset_reset_at if current is not None else None
+                ),
+                "cleanup": existing,
+            }
+        now = utc_now()
+        cleanup = store.start_data_cleanup(
+            request_id=payload.request_id,
+            target_type="workbench_task_data",
+            target_id=node_id,
+            level="logical_reset",
+            task_ids=[],
+            feedback_ids=[],
+            summary={
+                "previous_reset_at": definition.dataset_reset_at,
+                "reason": payload.reason,
+                "actor": payload.actor or "local-user",
+            },
+            disposition="logical",
+        )
+        try:
+            updated = store.update_workbench_task(
+                node_id, now, dataset_reset_at=now
+            )
+            cleanup = store.finish_data_cleanup(
+                payload.request_id, status="DONE"
+            )
+        except Exception as exc:
+            with suppress(KeyError, RuntimeError, ValueError):
+                store.finish_data_cleanup(
+                    payload.request_id, status="FAILED", error=str(exc)
+                )
+            raise _error(
+                "TASK_DATA_CLEAR_FAILED",
+                f"清空任务数据失败：{exc}",
+                500,
+            ) from exc
+        return {
+            "cleared": True,
+            "dataset_reset_at": updated.dataset_reset_at,
+            "cleanup": cleanup,
+        }
+
     @app.get("/api/workbench/tasks/{node_id}/start-preview")
     def get_workbench_task_start_preview(
         node_id: str,
@@ -10713,6 +11133,9 @@ def create_app(
         task.market = definition.market or task.market
         task.input["collection_mode"] = definition.collection_mode
         task.input["workbench_node_id"] = node_id
+        task.input["run_scope"] = (
+            "sample" if sample_url else ("targeted" if seed_entries else "full")
+        )
         if sample_url:
             task.input["sample_url"] = sample_url
             if latest is not None:

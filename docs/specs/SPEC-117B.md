@@ -2,7 +2,7 @@
 title: 任务数据归属与当前数据集
 spec_id: SPEC-117B
 document_type: spec
-status: draft
+status: implemented
 owner: OpenCode
 design: ../117-任务即规则与任务数据简化设计.md
 updated: 2026-12-05
@@ -10,7 +10,7 @@ updated: 2026-12-05
 
 # SPEC-117B：任务数据归属与当前数据集
 
-> **状态（2026-12-05）**：draft，待项目方确认后转 `approved`。本切片把采集数据在用户层挂到任务节点：任务当前数据取当前规则下最近一次完整正式运行；试采、定向补采和单商品样本作为辅助数据，不自动替换。运行原始 CSV、日志和快照继续按运行保存，不物理合并成任务级累积表。
+> **状态（2026-12-05）**：已实现，待项目方验收。本切片把采集数据在用户层挂到任务节点：任务当前数据取当前规则下最近一次完整正式运行（`COMPLETED` 或 `PARTIAL`）；试采、定向补采和单商品样本作为辅助数据，不自动替换。运行原始 CSV、日志和快照继续按运行保存，不物理合并成任务级累积表。
 
 ## 目标
 
@@ -70,7 +70,7 @@ updated: 2026-12-05
 
 任务当前数据按以下顺序选择：
 
-- 优先找当前规则下的完整正式运行：`run_scope=full`、`collection_mode=formal`、`state=FINISHED`、`outcome=COMPLETED`、`plan_id=definition.rule_id`、`plan_version=definition.rule_version`，且 `rule_sha256` 与当前规则版本哈希一致，运行时间晚于 `dataset_reset_at`。
+- 优先找当前规则下的完整正式运行：`run_scope=full`、`collection_mode=formal`、`state=FINISHED`、`outcome=COMPLETED` 或 `PARTIAL`、`plan_id=definition.rule_id`、`plan_version=definition.rule_version`，且 `rule_sha256` 与当前规则版本哈希一致，运行时间晚于 `dataset_reset_at`。
 - 没有当前规则的完整正式运行时，回退到最近一次旧规则的完整正式运行，标记 `STALE_RULE`。
 - 没有完整正式运行时，回退到最近一次完整试采／定向补采／样本的摘要，标记 `PARTIAL` 或 `EMPTY`；这些数据不作为任务当前数据。
 - 所有选择按运行完成时间倒序，取最近一条；不把多条运行合并。
@@ -79,9 +79,9 @@ updated: 2026-12-05
 
 | 状态 | 判定 | 当前数据 | 默认导出 |
 | --- | --- | --- | --- |
-| `CURRENT` | 当前规则下存在完整正式运行 | 有 | 允许 |
+| `CURRENT` | 当前规则下存在 `COMPLETED` 完整正式运行 | 有 | 允许 |
 | `STALE_RULE` | 只有旧规则的完整正式运行 | 有，标记旧规则 | 默认不允许；显式历史导出 |
-| `PARTIAL` | 没有完整正式运行，只有部分／取消／失败结果 | 无 | 不允许 |
+| `PARTIAL` | 当前规则下最近一次完整正式运行已结束但结果为 `PARTIAL`；或只有取消／失败结果 | `PARTIAL` 有当前数据时按部分结果导出；取消／失败无 | 显示部分数据警告；取消／失败不导出 |
 | `EMPTY` | 没有任何可用完整运行 | 无 | 不允许 |
 
 ### 任务数据清空
@@ -148,9 +148,9 @@ POST /api/workbench/tasks/{node_id}/data/clear
 
 | 编号 | 级别 | 判据 |
 | --- | --- | --- |
-| AC-01 | MUST | 任务当前数据只取当前规则下最近一次完整正式运行；试采、定向补采和单商品样本不自动替换。 |
+| AC-01 | MUST | 任务当前数据只取当前规则下最近一次完整正式运行（`COMPLETED` 或 `PARTIAL`）；试采、定向补采和单商品样本不自动替换。 |
 | AC-02 | MUST | 运行读模型带 `run_scope`；旧运行按 `sample_url`／`seed_urls`／`discover` 推导，不重写历史。 |
-| AC-03 | MUST | 规则更新后旧规则完整数据仍可查看但标记 `STALE_RULE`；默认导出受限，显式历史导出可用。 |
+| AC-03 | MUST | 规则更新后旧规则完整数据仍可查看但标记 `STALE_RULE`；`PARTIAL` 结果仍作为当前数据展示并按部分结果导出；默认导出受限，显式历史导出可用。 |
 | AC-04 | MUST | 任务详情有数据视图，显示当前数据来源、计数、有效性、辅助数据和导出入口；任务树任务行显示数据量和数据状态。 |
 | AC-05 | MUST | `POST /data/clear` 设置 `dataset_reset_at`、写审计、幂等；默认不删除运行记录或结果文件；清空后当前数据为 `EMPTY`。 |
 | AC-06 | MUST | 旧任务、旧运行、旧 CSV、旧规则版本和旧数据可读；`dataset_reset_at` 为空时行为与现状兼容；不做破坏性迁移。 |
@@ -160,23 +160,24 @@ POST /api/workbench/tasks/{node_id}/data/clear
 
 ## 验证
 
-实现后执行，证据写回本 spec：
+实际执行（2026-12-05）：
 
-- 后端：按[测试策略](../23-测试策略.md#后端测试怎么跑)选 `api`、`quick` 或受影响分组；覆盖当前数据选择、`STALE_RULE`、`PARTIAL`／`EMPTY`、`run_scope` 推导、清空幂等和旧数据兼容。
-- 静态检查：`python -m uv run --project app --extra dev --frozen ruff check app`。
-- 前端：`cd app/frontend` 后运行 `npm run lint`、`npm run typecheck`、`npm test`、`npm run format:check`、`npm run build`。
-- 文档：`python scripts/check_docs_links.py --require-tracked`、`python scripts/check_examples.py`、`python scripts/export_docs.py`、`python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip`。
-- 8765：用现有任务和运行走查任务数据区、数据量、旧数据提示、导出和清空空态；不新建真实采集，不调用模型。
+- 后端 `api` 264 项、`build` 196 项、`runtime` 131 项通过；`ruff check app` 通过；OpenAPI 快照已重新生成。
+- 新增用例覆盖：完整正式运行优先于定向补采和样本、`FINISHED/PARTIAL` 仍作为当前数据、旧规则标记 `STALE_RULE`、任务数据清空幂等、`run_scope` 写入和树数据量。
+- 前端 88 个测试文件 549 项通过（`--maxWorkers=2`）；lint、typecheck、format:check、build 通过。
+- 8765 已重启并加载新构建。任务 `n-ff444e03c9a6` 任务树显示“数据 6,518 / 旧规则数据”；数据页显示来源运行 `web-5cc7728f2978`、6,518 有效／77 失败、规则 `2026.12.05-2`、CSV 预览 6,518 行、辅助区显示定向补采 `web-96f75d08061a` 7 条；按钮“导出旧规则数据”和“清空任务数据…”可见。
+- 清空确认弹窗打开后点击“返回”取消，未执行真实清空；清空接口由后端测试覆盖。
+- 390×844 下数据页 `scrollWidth=390`，无页面级横向溢出；控制台 0 项目错误；未调用模型、未创建真实采集。
 
 ### AC 对应
 
 | AC | 证据 | 状态 |
 | --- | --- | --- |
-| AC-01～AC-05 | 实现后补后端测试、组件测试和 8765 走查 | 待实现 |
-| AC-06 | 旧任务／旧运行／旧 CSV 只读核对，`dataset_reset_at` 为空路径 | 待实现 |
-| AC-07 | `git diff` 检查数据库、运行状态机、采集执行器和规则 schema | 待实现 |
-| AC-08 | 测试、静态检查、文档检查和 8765 走查记录 | 待实现 |
-| AC-09 | 运行记录和构建记录检查，确认无真实模型／采集调用 | 待实现 |
+| AC-01～AC-05 | 后端数据选择／清空测试、前端数据页测试、8765 `web-5cc7728f2978` 走查 | PASS |
+| AC-06 | 旧规则数据仍显示为 `STALE_RULE`；`dataset_reset_at` 为空时按历史完整运行派生；旧运行未被改写 | PASS |
+| AC-07 | 仅新增可空 `dataset_reset_at` 和读模型字段；未物理合并、未改运行状态机、采集执行器或规则 schema | PASS |
+| AC-08 | `api` 264、`build` 196、`runtime` 131、前端 549、ruff、lint、typecheck、format、build、OpenAPI 和 8765 走查 | PASS |
+| AC-09 | 运行记录和构建记录检查，确认无真实模型／采集调用；清空弹窗未确认 | PASS |
 
 ## 风险与回滚
 

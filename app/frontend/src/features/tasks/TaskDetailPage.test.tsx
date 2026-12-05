@@ -841,9 +841,9 @@ describe("task detail recovery", () => {
   it("opens the rule drawer in place from the run header", async () => {
     const { unmount } = openTaskPage(workbenchTask);
     try {
-      fireEvent.click(await screen.findByRole("button", { name: "规则版本" }));
+      fireEvent.click(await screen.findByRole("button", { name: "规则与修复" }));
       const dialog = await screen.findByRole("dialog", { name: "规则与修复" });
-      expect(within(dialog).getByRole("heading", { name: "规则版本" })).toBeVisible();
+      expect(within(dialog).getByRole("heading", { name: "规则更新" })).toBeVisible();
       expect(screen.getByText("运行详情")).toBeInTheDocument();
     } finally {
       unmount();

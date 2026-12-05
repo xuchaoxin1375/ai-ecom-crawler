@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS workbench_task_defs (
     rule_id TEXT NOT NULL,
     rule_version TEXT NOT NULL,
     rule_path TEXT NOT NULL,
+    dataset_reset_at TEXT,
     limits_json TEXT NOT NULL DEFAULT '{}',
     proxy TEXT,
     note TEXT,
@@ -636,6 +637,11 @@ class TaskStore:
                 connection.execute(
                     "ALTER TABLE workbench_task_defs ADD COLUMN "
                     "browser_assist INTEGER NOT NULL DEFAULT 0"
+                )
+            if "dataset_reset_at" not in workbench_def_columns:
+                connection.execute(
+                    "ALTER TABLE workbench_task_defs ADD COLUMN "
+                    "dataset_reset_at TEXT"
                 )
             if "batch_id" in workbench_def_columns:
                 connection.execute("DROP INDEX IF EXISTS idx_workbench_task_defs_batch")
@@ -2222,6 +2228,7 @@ class TaskStore:
             "rule_id",
             "rule_version",
             "rule_path",
+            "dataset_reset_at",
             "limits",
             "proxy",
             "note",
@@ -4814,7 +4821,7 @@ class TaskStore:
         actor: str = "local-user",
         action: str = "activate",
     ) -> tuple[WorkbenchTaskDef, TaskRuleActivation]:
-        if action not in {"activate", "rollback"}:
+        if action not in {"activate", "rollback", "restore"}:
             raise RuleVersionError(f"unsupported task rule action: {action}")
         now = utc_now()
         with self._connect() as connection:
@@ -4971,6 +4978,16 @@ class TaskStore:
                     """,
                     (now, actor, rule_id, rule_version),
                 )
+                if action == "activate":
+                    connection.execute(
+                        """
+                        UPDATE rule_versions
+                        SET status = 'superseded'
+                        WHERE rule_id = ? AND status = 'candidate'
+                          AND rule_version != ?
+                        """,
+                        (rule_id, rule_version),
+                    )
                 connection.execute(
                     """
                     UPDATE workbench_task_defs
@@ -6144,6 +6161,7 @@ def _workbench_task_def_from_row(row: sqlite3.Row) -> WorkbenchTaskDef:
         rule_id=row["rule_id"],
         rule_version=row["rule_version"],
         rule_path=row["rule_path"],
+        dataset_reset_at=row["dataset_reset_at"],
         limits=json_loads(row["limits_json"], {}),
         proxy=row["proxy"],
         note=row["note"],

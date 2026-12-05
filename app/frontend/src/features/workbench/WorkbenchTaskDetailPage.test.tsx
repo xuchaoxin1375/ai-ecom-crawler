@@ -95,6 +95,40 @@ function detail(overrides: Partial<WorkbenchTaskDetail> = {}): WorkbenchTaskDeta
       needs_update: true,
       result_stale: false,
     },
+    data: {
+      validity: "CURRENT",
+      current: {
+        task_id: "web-1",
+        state: "FINISHED",
+        outcome: "COMPLETED",
+        run_scope: "full",
+        collection_mode: "formal",
+        rule_version: "2026.11.21-1",
+        created_at: date,
+        finished_at: date,
+        counts: { valid_products: 12, failed_products: 1 },
+      },
+      latest_run: null,
+      export_run_id: "web-1",
+      stale_export_run_id: null,
+      exportable: true,
+      reset_at: null,
+      auxiliary: {
+        trial: null,
+        targeted: null,
+        sample: {
+          task_id: "web-sample",
+          state: "FINISHED",
+          outcome: "PARTIAL",
+          run_scope: "sample",
+          collection_mode: "formal",
+          rule_version: "2026.11.21-1",
+          created_at: date,
+          finished_at: date,
+          counts: { valid_products: 1, failed_products: 0 },
+        },
+      },
+    },
     actions: {
       can_start: true,
       needs_onboarding: false,
@@ -397,6 +431,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("shows task current data and auxiliary data", async () => {
+  stubFetch(detail());
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1" },
+    <WorkbenchTaskDetailPage />,
+    <Route path="/tasks/:taskId" element={<div>运行详情页</div>} />,
+  );
+
+  expect(await screen.findByRole("heading", { name: "fixture.example" })).toBeVisible();
+  fireEvent.click(screen.getByRole("tab", { name: "数据" }));
+  expect(await screen.findByRole("heading", { name: "任务当前数据" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "导出当前数据" })).toBeVisible();
+  expect(screen.getByText("当前数据")).toBeVisible();
+  expect(screen.getByText("单商品样本")).toBeVisible();
+  expect(screen.getByText("web-sample")).toBeVisible();
+});
+
 it("renders task configuration, production history and samples", async () => {
   stubFetch(detail());
   renderPage(
@@ -408,9 +460,8 @@ it("renders task configuration, production history and samples", async () => {
 
   expect(await screen.findByRole("heading", { name: "fixture.example" })).toBeVisible();
   expect(screen.getByText(/英国 \/ fixture\.example/)).toBeVisible();
-  expect(screen.getByText("任务版本 2026.11.21-1")).toBeVisible();
-  expect(screen.getByText("任务规则 2026.11.22-2")).toBeVisible();
-  expect(screen.getByText("有候选规则")).toBeVisible();
+  expect(screen.getByText("当前规则 2026.11.22-2")).toBeVisible();
+  expect(screen.getByText("规则更新待确认")).toBeVisible();
   expect(screen.getAllByText("web-1").length).toBeGreaterThan(0);
   expect(screen.getByText("默认导出")).toBeVisible();
   expect(screen.getByText("最近样本")).toBeVisible();
