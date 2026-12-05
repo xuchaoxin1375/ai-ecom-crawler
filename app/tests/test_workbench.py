@@ -641,6 +641,39 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(page.status_code, 200, page.text)
         self.assertEqual(page.json()["total"], 1)
 
+    def test_start_with_seed_urls_skips_discovery(self) -> None:
+        origin = "http://fixture.example"
+        (self.rules_dir / "fixture.yaml").write_text(
+            RULE_TEMPLATE.replace("__BASE__", origin), encoding="utf-8"
+        )
+        requests: list[str] = []
+        with fixture_server(proxy_origin=origin, requests=requests) as proxy:
+            _, node_id = self.create_task_node(input_url=f"{origin}/", proxy=proxy)
+            started = self.client.post(
+                f"/api/workbench/tasks/{node_id}/start",
+                json={
+                    "seed_urls": [f"{origin}/p1.html", f"{origin}/p2.html"],
+                },
+            )
+            self.assertEqual(started.status_code, 202, started.text)
+            task_id = started.json()["task"]["task_id"]
+            task = self.store.get_task(task_id)
+            self.assertEqual(
+                task.input.get("seed_urls"),
+                [f"{origin}/p1.html", f"{origin}/p2.html"],
+            )
+            self.assertFalse(task.input.get("discover", True))
+            self.assertTrue(task.input.get("targeted_retry"))
+
+            worker = Worker(self.store, out_root=self.out_root, per_domain_rps=50)
+            self.assertEqual(worker.run_once(), 1)
+        self.assertEqual(requests, ["/p1.html", "/p2.html"])
+        self.assertEqual(self.store.get_task(task_id).state, "FINISHED")
+        self.assertEqual(
+            sorted(item.url for item in self.store.items(task_id, "product")),
+            [f"{origin}/p1.html", f"{origin}/p2.html"],
+        )
+
     def test_task_detail_exposes_definition_runs_and_sample(self) -> None:
         origin = "http://fixture.example"
         (self.rules_dir / "fixture.yaml").write_text(
@@ -3032,6 +3065,7 @@ class WorkbenchApiTests(unittest.TestCase):
                     "max_seconds": 90,
                     "max_attempts": 3,
                 },
+                "note": "定向修复：补 options 和价格 fallback",
             },
         )
         self.assertEqual(updated.status_code, 200, updated.text)
@@ -3039,6 +3073,9 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(definition["market"], "FR")
         self.assertEqual(definition["category"], "textile")
         self.assertEqual(definition["limits"]["max_urls"], 30)
+        self.assertEqual(
+            definition["note"], "定向修复：补 options 和价格 fallback"
+        )
 
         missing_rule = self.client.patch(
             f"/api/workbench/tasks/{node_id}",

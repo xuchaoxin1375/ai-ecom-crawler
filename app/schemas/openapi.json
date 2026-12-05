@@ -3360,6 +3360,21 @@
               }
             ],
             "title": "Sample Url"
+          },
+          "seed_urls": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed Urls"
           }
         },
         "title": "WorkbenchStartRequest",

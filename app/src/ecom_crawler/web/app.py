@@ -341,6 +341,7 @@ class WorkbenchRunAttachRequest(BaseModel):
 class WorkbenchStartRequest(BaseModel):
     request_id: str | None = Field(default=None, max_length=200)
     sample_url: str | None = Field(default=None, max_length=2048)
+    seed_urls: list[str] | None = Field(default=None, max_length=100)
     acknowledge_stale: bool = False
     acknowledge_unlimited: bool = False
 
@@ -10335,6 +10336,46 @@ def create_app(
                     "sample_url is not a product URL covered by the bound rule",
                     400,
                 )
+        seed_urls = [
+            value.strip()
+            for value in (payload.seed_urls if payload is not None else None) or []
+            if value.strip()
+        ]
+        if seed_urls and sample_url:
+            raise _error(
+                "INVALID_START_REQUEST",
+                "sample_url and seed_urls cannot be combined",
+                400,
+            )
+        allowed_hosts = {
+            (urlsplit(str(origin)).hostname or "").lower()
+            for origin in package.site.get("allowed_origins") or []
+        }
+        allowed_hosts.add((definition.domain or "").lower())
+        seed_entries: list[str] = []
+        for raw in seed_urls:
+            parsed_seed = urlsplit(raw)
+            if parsed_seed.scheme not in {"http", "https"} or not parsed_seed.netloc:
+                raise _error(
+                    "INVALID_SEED_URL",
+                    f"seed_urls must be absolute http(s) URLs: {raw}",
+                    400,
+                )
+            seed_host = (parsed_seed.hostname or "").lower()
+            if seed_host not in allowed_hosts:
+                raise _error(
+                    "SEED_URL_OUTSIDE_SITE",
+                    f"seed_urls host {seed_host!r} is outside the site",
+                    400,
+                )
+            entry = target_entry(raw)
+            if not entry or target_entry_mode(package, entry) != "product":
+                raise _error(
+                    "SEED_URL_NOT_PRODUCT",
+                    f"seed_urls entry is not a product URL covered by the rule: {raw}",
+                    400,
+                )
+            seed_entries.append(raw)
         preview = _workbench_start_preview_payload(
             store,
             node_id,
@@ -10370,6 +10411,16 @@ def create_app(
         if sample_entry:
             # A sample run deliberately tests one concrete product page.
             definition_limits["max_products"] = 1
+        if seed_entries:
+            # A targeted retry only crawls the supplied product URLs.
+            definition_limits["max_products"] = max(
+                int(definition_limits.get("max_products") or 0),
+                len(seed_entries),
+            )
+            definition_limits["max_urls"] = max(
+                int(definition_limits.get("max_urls") or 0),
+                len(seed_entries),
+            )
         policy = load_collection_policy(store)
         if definition.collection_mode == "formal":
             base_limits = formal_collection_limits(policy)
@@ -10420,6 +10471,8 @@ def create_app(
                 max_attempts=int(max_attempts),
                 proxy=definition.proxy,
                 target_entry=sample_entry or target_entry(definition.input_url),
+                seed_urls=seed_entries or None,
+                discover=not bool(seed_entries),
                 concurrency=rate_policy.get("concurrency"),
                 delay_ms=rate_policy.get("delay_ms"),
                 retry_backoff_ms=rate_policy.get("backoff_ms"),
@@ -10438,6 +10491,8 @@ def create_app(
             task.input["sample_url"] = sample_url
             if latest is not None:
                 task.input["sample_baseline_task_id"] = latest.task_id
+        if seed_entries:
+            task.input["targeted_retry"] = True
         task.state = "QUEUED"
         request_id = (
             payload.request_id
@@ -10453,6 +10508,7 @@ def create_app(
                 "rate_policy": rate_policy,
                 "browser_assist": bool(definition.browser_assist),
                 **({"sample_url": sample_url} if sample_url else {}),
+                **({"seed_urls": seed_entries} if seed_entries else {}),
             },
             ensure_ascii=False,
             sort_keys=True,

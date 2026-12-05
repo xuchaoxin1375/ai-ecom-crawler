@@ -3025,6 +3025,7 @@ export function startWorkbenchTask(
   body?: {
     request_id?: string;
     sample_url?: string;
+    seed_urls?: string[];
     acknowledge_stale?: boolean;
     acknowledge_unlimited?: boolean;
   },
