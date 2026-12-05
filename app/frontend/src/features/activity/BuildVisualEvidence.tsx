@@ -12,13 +12,14 @@ import { visualKindLabel } from "./visualEvidence";
 function statusTone(status: string): "neutral" | "info" | "warning" | "danger" {
   if (status === "complete") return "info";
   if (status === "blocked") return "danger";
-  if (status === "missing") return "warning";
+  if (status === "missing" || status === "partial") return "warning";
   return "neutral";
 }
 
 function statusLabel(status: string): string {
   if (status === "complete") return "完整";
   if (status === "blocked") return "已阻断";
+  if (status === "partial") return "部分";
   if (status === "missing") return "缺失";
   return "不可用";
 }
@@ -62,6 +63,8 @@ export function BuildVisualEvidence({
     );
   }
   const expected = expectedLine(evidence!);
+  const partial = evidence!.status === "missing";
+  const displayStatus = partial ? "partial" : evidence!.status;
 
   return (
     <div className="mt-1 rounded-control border border-line bg-surface-muted/40 px-3 py-3">
@@ -69,8 +72,8 @@ export function BuildVisualEvidence({
         <div className="flex items-center gap-2">
           <ImageIcon size={14} className="text-ink-3" aria-hidden="true" />
           <h3 className="text-xs font-semibold text-ink-2">视觉证据</h3>
-          <Badge tone={statusTone(evidence!.status)} dot={false}>
-            {statusLabel(evidence!.status)}
+          <Badge tone={statusTone(displayStatus)} dot={false}>
+            {statusLabel(displayStatus)}
           </Badge>
         </div>
         <span className="text-[10px] text-ink-3">点击缩略图查看大图</span>
@@ -114,6 +117,16 @@ export function BuildVisualEvidence({
       {expected ? (
         <p className="mt-2 truncate text-[11px] text-ink-3" title={expected}>
           预期：{expected}
+        </p>
+      ) : null}
+      {partial ? (
+        <p className="mt-2 text-[11px] leading-5 text-warning">
+          已捕获图片，清单待补
+          {evidence!.missing?.length
+            ? `：${evidence!.missing.slice(0, 3).join("、")}${
+                evidence!.missing.length > 3 ? " 等" : ""
+              }`
+            : "。"}
         </p>
       ) : null}
       {evidence?.review_status || evidence?.vision_supported ? (

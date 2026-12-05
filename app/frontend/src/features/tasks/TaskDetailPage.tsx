@@ -285,7 +285,7 @@ export function TaskDetailPage() {
       if (!task || !taskIsActive(task)) return false;
       // Reconcile counts even when SSE is connected; a quiet stream must not
       // leave the page showing an old progress snapshot indefinitely.
-      return stream.connected ? 15_000 : 3000;
+      return stream.connected ? 30_000 : 3000;
     },
   });
   const systemQuery = useQuery({

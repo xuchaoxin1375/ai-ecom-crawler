@@ -265,7 +265,7 @@ export function DiscoveryPath({ taskId, taskActive, taskType }: DiscoveryPathPro
     queryKey: ["task-discovery", taskId],
     queryFn: ({ signal }) => getTaskDiscovery(taskId, signal),
     enabled: Boolean(taskId),
-    refetchInterval: taskActive ? 5000 : false,
+    refetchInterval: taskActive ? 15_000 : false,
   });
   const data = discoveryQuery.data;
   const discovery = taskType === "discovery";

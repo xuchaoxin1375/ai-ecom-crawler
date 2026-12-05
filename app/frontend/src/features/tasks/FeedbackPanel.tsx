@@ -99,7 +99,7 @@ function FeedbackCard({
     queryFn: ({ signal }) => getTask(rerunId!, signal),
     enabled: Boolean(rerunId),
     refetchInterval: (query) =>
-      ["FINISHED", "CANCELLED"].includes(query.state.data?.state ?? "") ? false : 2500,
+      ["FINISHED", "CANCELLED"].includes(query.state.data?.state ?? "") ? false : 5_000,
   });
   const rerunTerminal = Boolean(
     rerun.data && ["FINISHED", "CANCELLED"].includes(rerun.data.state),

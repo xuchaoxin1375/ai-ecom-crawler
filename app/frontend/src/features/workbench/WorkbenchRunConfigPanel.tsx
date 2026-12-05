@@ -107,7 +107,7 @@ export function WorkbenchRunConfigPanel({
     refetchInterval: (query) => {
       const state = query.state.data?.state;
       return state === "RUNNING" || state === "PAUSING" || state === "CANCELLING"
-        ? 3000
+        ? 10_000
         : false;
     },
   });

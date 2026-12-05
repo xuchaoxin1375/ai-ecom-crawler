@@ -174,7 +174,7 @@ export function WorkbenchRuleDrawer({
       const state = query.state.data?.state;
       return state && ["FINISHED", "CANCELLED", "FAILED"].includes(state)
         ? false
-        : 3000;
+        : 5_000;
     },
   });
   const sampleItemQuery = useQuery({
@@ -194,7 +194,7 @@ export function WorkbenchRuleDrawer({
     enabled: open && Boolean(sampleTaskId && effectiveSampleUrl),
     retry: false,
     refetchInterval: (query) =>
-      query.state.data?.items.some((item) => item.state === "DONE") ? false : 3000,
+      query.state.data?.items.some((item) => item.state === "DONE") ? false : 5_000,
   });
   const baselineItemQuery = useQuery({
     queryKey: ["baseline-item", baselineTaskId, effectiveSampleUrl],

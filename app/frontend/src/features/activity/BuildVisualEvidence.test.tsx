@@ -67,6 +67,24 @@ describe("BuildVisualEvidence", () => {
     expect(screen.getByText(/视觉证据阻断/)).toHaveTextContent("403");
   });
 
+  it("shows partial evidence when images exist but the manifest is incomplete", () => {
+    render(
+      <BuildVisualEvidence
+        evidence={{
+          ...evidence,
+          status: "missing",
+          missing: ["baseline.json", "compare.md"],
+        }}
+      />,
+    );
+
+    expect(screen.getByText("部分")).toBeVisible();
+    expect(screen.getByText(/已捕获图片/)).toHaveTextContent("baseline.json");
+    expect(
+      screen.getByRole("button", { name: "查看商品页截图：product-viewport.png" }),
+    ).toBeVisible();
+  });
+
   it("renders nothing when the build has no visual evidence", () => {
     const { container } = render(
       <BuildVisualEvidence

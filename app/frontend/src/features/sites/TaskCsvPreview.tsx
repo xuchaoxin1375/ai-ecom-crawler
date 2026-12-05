@@ -620,7 +620,7 @@ export function TaskCsvPreview({
         signal,
       ),
     enabled: Boolean(taskId) && !cleared,
-    refetchInterval: live ? 3000 : false,
+    refetchInterval: live ? 5_000 : false,
     placeholderData: keepPreviousData,
   });
 
@@ -630,7 +630,7 @@ export function TaskCsvPreview({
     queryKey: ["task-url-status", taskId, lookupUrl, live ? "live" : "final"],
     queryFn: ({ signal }) => getTaskUrlStatus(taskId, lookupUrl ?? "", signal),
     enabled: Boolean(taskId) && Boolean(lookupUrl),
-    refetchInterval: live ? 3000 : false,
+    refetchInterval: live ? 5_000 : false,
     retry: false,
   });
 

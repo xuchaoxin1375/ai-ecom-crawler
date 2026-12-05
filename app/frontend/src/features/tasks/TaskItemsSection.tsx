@@ -66,7 +66,7 @@ export function TaskItemsSection({
         sourceFilter || undefined,
       ),
     enabled: Boolean(taskId),
-    refetchInterval: taskActive ? 3000 : false,
+    refetchInterval: taskActive ? 5_000 : false,
   });
 
   const sources = itemsQuery.data?.sources ?? [];

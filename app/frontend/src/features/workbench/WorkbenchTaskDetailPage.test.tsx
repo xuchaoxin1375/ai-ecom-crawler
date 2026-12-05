@@ -174,6 +174,7 @@ function stubFetch(
     readOnly?: boolean;
     startTaskId?: string;
     buildPayload?: unknown;
+    buildState?: string;
     ruleSource?: unknown;
     messagesPayload?: Record<string, unknown>;
   } = {},
@@ -221,7 +222,7 @@ function stubFetch(
           {
             build_id: "build-1",
             site_key: "fixture.example",
-            state: "FINISHED",
+            state: options.buildState ?? "FINISHED",
             outcome: "succeeded",
             mode: "build",
             session_id: "ses-1",
@@ -238,7 +239,7 @@ function stubFetch(
           {
             build_id: "build-0",
             site_key: "fixture.example",
-            state: "FINISHED",
+            state: options.buildState ?? "FINISHED",
             outcome: "failed",
             mode: "build",
             session_id: "ses-0",
@@ -548,6 +549,24 @@ it("shows the agent activity timeline from task builds", async () => {
   expect(await screen.findByText("先检查首页和商品页")).toBeVisible();
   expect(screen.getAllByText(/规则 2026\.11\.21-1/).length).toBeGreaterThan(0);
   expect(screen.getAllByText(/规则 2026\.11\.20-1/).length).toBeGreaterThan(0);
+});
+
+it("shows validating state in the agent build selector and composer", async () => {
+  stubFetch(
+    detail({
+      build: { build_id: "build-1", state: "VALIDATING", outcome: null },
+    }),
+    { buildState: "VALIDATING" },
+  );
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1", search: "?view=agent" },
+    <WorkbenchTaskDetailPage />,
+  );
+
+  expect(await screen.findByText(/build-1 · .* · 验证中/)).toBeVisible();
+  expect(await screen.findByText(/Agent 已完成，主机验证中/)).toBeVisible();
+  expect(screen.queryByText("实时")).not.toBeInTheDocument();
 });
 
 it("opens attribute audit and visual evidence in agent activity tabs", async () => {

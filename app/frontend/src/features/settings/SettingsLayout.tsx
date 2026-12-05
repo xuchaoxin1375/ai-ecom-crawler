@@ -6,7 +6,7 @@ import { getSystemInfo } from "../../lib/api";
 import { useManualRefresh } from "../../lib/liveRefresh";
 import type { SettingsOutletContext } from "./settingsContext";
 
-const AUTO_REFRESH_MS = 15_000;
+const AUTO_REFRESH_MS = 60_000;
 
 export function SettingsLayout() {
   const location = useLocation();

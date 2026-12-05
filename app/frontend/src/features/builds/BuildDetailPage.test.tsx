@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
   BuildAttributeAudit as AttributeAudit,
@@ -79,6 +79,34 @@ function messagesFixture(
     truncated: false,
     ...overrides,
   };
+}
+
+class FakeEventSource {
+  static instances: FakeEventSource[] = [];
+
+  closed = false;
+  onopen: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  private listeners = new Map<string, Array<(event: { data: string }) => void>>();
+
+  constructor(readonly url: string) {
+    FakeEventSource.instances.push(this);
+  }
+
+  addEventListener(type: string, listener: (event: { data: string }) => void) {
+    const list = this.listeners.get(type) ?? [];
+    list.push(listener);
+    this.listeners.set(type, list);
+  }
+
+  close() {
+    this.closed = true;
+  }
+
+  emit(type: string, payload: unknown) {
+    const event = { data: JSON.stringify(payload) };
+    for (const listener of this.listeners.get(type) ?? []) listener(event);
+  }
 }
 
 async function renderBuild(
@@ -451,6 +479,45 @@ it("switches between build status, evidence, repairs and logs", async () => {
       name: "Harness 日志",
     }),
   ).toBeVisible();
+});
+
+it("shows validating as host review and explains the composer lock", async () => {
+  const build = buildFixture({ state: "VALIDATING", finished_at: null });
+  await renderBuild(build, {
+    available: true,
+    reasoning_capture_enabled: false,
+    max_repair_rounds: 1,
+  });
+
+  fireEvent.click(await screen.findByRole("tab", { name: /Agent 活动/ }));
+  expect(await screen.findByText(/Agent 已完成，主机验证中/)).toBeVisible();
+  expect(screen.getAllByText("验证中").length).toBeGreaterThan(0);
+  expect(screen.queryByText("实时")).not.toBeInTheDocument();
+});
+
+it("refreshes the build as soon as the SSE stream ends", async () => {
+  const original = globalThis.EventSource;
+  FakeEventSource.instances = [];
+  globalThis.EventSource = FakeEventSource as unknown as typeof EventSource;
+  try {
+    const build = buildFixture({ state: "RUNNING", session_id: "ses-1" });
+    const fetchMock = await renderBuild(build, {
+      available: true,
+      reasoning_capture_enabled: false,
+      max_repair_rounds: 1,
+    });
+    await screen.findByRole("heading", { name: "构建事实" });
+    await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(0));
+    const buildRequests = () =>
+      fetchMock.mock.calls.filter(
+        ([url]) => String(url).split("?")[0] === "/api/builds/build-1",
+      ).length;
+    const before = buildRequests();
+    act(() => FakeEventSource.instances[0]!.emit("end", {}));
+    await waitFor(() => expect(buildRequests()).toBeGreaterThan(before));
+  } finally {
+    globalThis.EventSource = original;
+  }
 });
 
 it("renders visual evidence in its own agent activity tab", async () => {

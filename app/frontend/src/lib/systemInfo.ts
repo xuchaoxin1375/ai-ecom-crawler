@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { getSystemInfo } from "./api";
 
-export const SYSTEM_INFO_INTERVAL_MS = 15_000;
+export const SYSTEM_INFO_INTERVAL_MS = 60_000;
 
 export function useSystemInfo(
   refetchInterval: number | false = SYSTEM_INFO_INTERVAL_MS,

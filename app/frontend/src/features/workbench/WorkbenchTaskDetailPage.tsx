@@ -30,6 +30,7 @@ import {
   type WorkbenchTaskUpdateRequest,
 } from "../../lib/api";
 import {
+  buildStateLabel,
   formatNumber,
   formatTime,
   outcomeLabel,
@@ -243,7 +244,13 @@ function BuildActivityTab({
     queryKey: ["workbench-task-builds", siteKey],
     queryFn: ({ signal }) => getBuilds({ siteKey, limit: 50 }, signal),
     enabled: Boolean(siteKey),
-    refetchInterval: 10_000,
+    refetchInterval: (query) =>
+      (query.state.data?.builds ?? []).some(
+        (build) => !TERMINAL_BUILD_STATES.has(build.state),
+      )
+        ? 2_000
+        : 10_000,
+    refetchIntervalInBackground: false,
   });
   const builds = buildsQuery.data?.builds ?? [];
   const [selectedBuildId, setSelectedBuildId] = useState("");
@@ -255,7 +262,7 @@ function BuildActivityTab({
     queryKey: ["build-messages", selected?.build_id ?? ""],
     queryFn: ({ signal }) => getBuildMessages(selected!.build_id, signal),
     enabled: Boolean(selected),
-    refetchInterval: active ? 5_000 : false,
+    refetchInterval: active && !stream.connected && !stream.ended ? 3_000 : false,
   });
   const messages: BuildMessages | null = stream.messages ?? messagesQuery.data ?? null;
   const queryClient = useQueryClient();
@@ -267,15 +274,17 @@ function BuildActivityTab({
 
   const composerBlockReason = readOnly
     ? "只读模式不能发送补充指令。"
-    : active
-      ? "构建进行中；结束后可在同一会话继续。"
-      : selected?.state === "CANCELLED"
-        ? "这次构建已取消，原 OpenCode 会话已结束，不能继续输入；请从构建详情重新构建。"
-        : !selected || selected.state !== "FINISHED"
-          ? "当前构建还没有结束，暂时不能继续。"
-          : !selected.session_id || !selected.workspace
-            ? "原会话或工作区不可用；请从构建详情重新构建。"
-            : "";
+    : selected?.state === "VALIDATING"
+      ? "Agent 已完成，主机验证中；结束后可继续。"
+      : active
+        ? "构建进行中；结束后可在同一会话继续。"
+        : selected?.state === "CANCELLED"
+          ? "这次构建已取消，原 OpenCode 会话已结束，不能继续输入；请从构建详情重新构建。"
+          : !selected || selected.state !== "FINISHED"
+            ? "当前构建还没有结束，暂时不能继续。"
+            : !selected.session_id || !selected.workspace
+              ? "原会话或工作区不可用；请从构建详情重新构建。"
+              : "";
 
   async function runContinue() {
     if (!selected || !continueDraft.trim() || composerBlockReason) return;
@@ -328,6 +337,12 @@ function BuildActivityTab({
     // retained trace once so reasoning does not disappear with the live stream.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, selected?.build_id, messagesQuery.refetch]);
+
+  useEffect(() => {
+    if (!stream.ended || !selected) return;
+    void buildsQuery.refetch();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stream.ended, selected?.build_id, buildsQuery.refetch]);
 
   if (buildsQuery.isPending && siteKey) {
     return (
@@ -383,7 +398,8 @@ function BuildActivityTab({
             >
               {builds.map((build) => (
                 <option key={build.build_id} value={build.build_id}>
-                  {build.build_id} · {buildRuleLabel(build)} · {build.state}
+                  {build.build_id} · {buildRuleLabel(build)} ·{" "}
+                  {buildStateLabel(build.state)}
                   {build.outcome ? ` / ${build.outcome}` : ""}
                 </option>
               ))}
@@ -401,7 +417,7 @@ function BuildActivityTab({
         <div className="border-t border-line px-4 py-3 text-[11px] leading-5 text-ink-3">
           <p>
             {selected
-              ? `${buildRuleLabel(selected)} · ${selected.state}${
+              ? `${buildRuleLabel(selected)} · ${buildStateLabel(selected.state)}${
                   selected.outcome ? ` / ${selected.outcome}` : ""
                 } · 开始 ${formatTime(selected.started_at || selected.created_at)}`
               : "—"}
@@ -529,7 +545,7 @@ export function WorkbenchTaskDetailPage() {
     enabled: Boolean(currentRunId),
     refetchInterval:
       currentRun && ["RUNNING", "PAUSING", "CANCELLING"].includes(currentRun.state)
-        ? 5_000
+        ? 10_000
         : false,
     refetchIntervalInBackground: false,
   });

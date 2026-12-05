@@ -474,6 +474,12 @@ export function BuildDetailPage() {
   }, [build, queryClient]);
 
   useEffect(() => {
+    if (!stream.ended) return;
+    void queryClient.invalidateQueries({ queryKey: ["build", buildId] });
+    void queryClient.invalidateQueries({ queryKey: ["builds"] });
+  }, [stream.ended, buildId, queryClient]);
+
+  useEffect(() => {
     const raw = searchParams.get("view");
     if (!raw || BUILD_VIEWS.includes(raw as BuildView)) return;
     const params = new URLSearchParams(searchParams);
@@ -781,13 +787,15 @@ export function BuildDetailPage() {
         ? pendingApprovals > 0
           ? "请先处理待审批权限或依赖请求，再发送插话。"
           : ""
-        : buildIsActive(build)
-          ? "构建进行中；可先点「暂停本轮」，再发送插话。"
-          : build.state === "CANCELLED"
-            ? "这次构建已取消，原 OpenCode 会话已结束，不能继续输入；请重新构建。"
-            : !build.session_id || !build.workspace
-              ? "原会话或工作区不可用；请重新构建。"
-              : "");
+        : build.state === "VALIDATING"
+          ? "Agent 已完成，主机验证中；结束后可继续。"
+          : buildIsActive(build)
+            ? "构建进行中；可先点「暂停本轮」，再发送插话。"
+            : build.state === "CANCELLED"
+              ? "这次构建已取消，原 OpenCode 会话已结束，不能继续输入；请重新构建。"
+              : !build.session_id || !build.workspace
+                ? "原会话或工作区不可用；请重新构建。"
+                : "");
   const canPause = build?.state === "RUNNING";
   const canResume = pausedForInterject;
   const dependencyDetails = new Map(

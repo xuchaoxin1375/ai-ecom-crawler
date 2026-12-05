@@ -60,7 +60,7 @@ function ServicePill() {
   const health = useQuery({
     queryKey: ["health"],
     queryFn: ({ signal }) => getHealth(signal),
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
   });
 
   const tone = health.isError ? "danger" : health.data ? "success" : "neutral";

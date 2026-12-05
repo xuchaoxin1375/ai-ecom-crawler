@@ -133,7 +133,11 @@ export function AgentConversationNext({
   const [detailLevel, setDetailLevel] = useState<TimelineDetailLevel>("smart");
   const [source, setSource] = useState<AgentSourceRequest | null>(null);
   const elapsed = useAgentElapsed(build);
-  const finished = ended || build?.state === "FINISHED" || build?.state === "CANCELLED";
+  const terminal = ended || build?.state === "FINISHED" || build?.state === "CANCELLED";
+  const validating = build?.state === "VALIDATING";
+  // VALIDATING means the agent has finished its turn; the host is still
+  // checking the rule and writing the build result.
+  const finished = terminal || validating;
   const turns = useMemo(
     () => splitTurns(messages?.timeline ?? []),
     [messages?.timeline],
@@ -282,12 +286,37 @@ export function AgentConversationNext({
               </span>
             ) : null}
             {live ? (
-              <Badge tone={connected ? "info" : "warning"} dot>
-                {connected ? "实时" : ended ? "已结束" : "轮询回退"}
+              <Badge
+                tone={
+                  terminal
+                    ? "neutral"
+                    : validating
+                      ? "info"
+                      : connected
+                        ? "info"
+                        : "warning"
+                }
+                dot={!terminal && !validating}
+              >
+                {terminal
+                  ? build?.state === "CANCELLED"
+                    ? "已取消"
+                    : "已结束"
+                  : validating
+                    ? "验证中"
+                    : connected
+                      ? "实时"
+                      : ended
+                        ? "已结束"
+                        : "轮询回退"}
               </Badge>
             ) : (
               <Badge tone="neutral" dot={false}>
-                {build?.state === "CANCELLED" ? "已取消" : "已结束"}
+                {build?.state === "CANCELLED"
+                  ? "已取消"
+                  : build?.state === "VALIDATING"
+                    ? "验证中"
+                    : "已结束"}
               </Badge>
             )}
             {elapsed !== null ? (
@@ -380,7 +409,7 @@ export function AgentConversationNext({
                 </p>
               ) : null}
               {turns.map((turn, turnIndex) => {
-                const current = live && turnIndex === turns.length - 1;
+                const current = live && !finished && turnIndex === turns.length - 1;
                 const failed = turnHasFailure(turn);
                 const status = current
                   ? "进行中"

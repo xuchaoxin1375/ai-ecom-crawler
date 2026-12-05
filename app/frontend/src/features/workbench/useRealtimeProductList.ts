@@ -64,7 +64,7 @@ export function useRealtimeProductList({
         true,
       ),
     enabled: Boolean(taskId) && enabled,
-    refetchInterval: active && enabled ? 3000 : false,
+    refetchInterval: active && enabled ? 5_000 : false,
   });
 
   const liveItems = query.data?.items ?? [];

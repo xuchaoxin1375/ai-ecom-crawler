@@ -769,6 +769,36 @@ describe("AgentConversationNext smart expansion", () => {
     expect(scroller?.className).toContain("overflow-auto");
   });
 
+  it("shows validating after the agent finished and keeps the turn closed", () => {
+    render(
+      <AgentConversationNext
+        build={build({ state: "VALIDATING", finished_at: null })}
+        messages={messages({ state: "VALIDATING" })}
+        live
+        connected
+        autoFollow={false}
+      />,
+    );
+
+    expect(screen.getByText("验证中")).toBeInTheDocument();
+    expect(screen.queryByText("实时")).not.toBeInTheDocument();
+  });
+
+  it("keeps the realtime badge while the agent is still running", () => {
+    render(
+      <AgentConversationNext
+        build={build({ state: "RUNNING", finished_at: null })}
+        messages={messages({ state: "RUNNING", live: true })}
+        live
+        connected
+        autoFollow={false}
+      />,
+    );
+
+    expect(screen.getByText("实时")).toBeInTheDocument();
+    expect(screen.queryByText("验证中")).not.toBeInTheDocument();
+  });
+
   it("has no axe violations with turn navigation", async () => {
     const { container } = render(
       <AgentConversationNext

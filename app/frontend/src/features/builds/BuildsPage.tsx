@@ -65,7 +65,8 @@ export function BuildsPage() {
     queryKey: ["builds", LIMIT],
     queryFn: ({ signal }) => getBuilds({ limit: LIMIT }, signal),
     refetchInterval: (current) =>
-      (current.state.data?.builds ?? []).some(buildIsActive) ? 5000 : false,
+      (current.state.data?.builds ?? []).some(buildIsActive) ? 5_000 : 60_000,
+    refetchIntervalInBackground: false,
   });
 
   const builds = useMemo(() => query.data?.builds ?? [], [query.data?.builds]);

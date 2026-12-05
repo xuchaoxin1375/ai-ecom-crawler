@@ -36,7 +36,7 @@ export function useRunAnalysis(
     placeholderData: keepPreviousData,
     refetchInterval:
       ["RUNNING", "PAUSING", "CANCELLING"].includes(task.state) && !options.frozen
-        ? 5_000
+        ? 10_000
         : false,
     refetchIntervalInBackground: false,
     staleTime: 0,
