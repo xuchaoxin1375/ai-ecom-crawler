@@ -44,8 +44,7 @@ import { InlineNotice } from "../../components/ui/InlineNotice";
 import { Select } from "../../components/ui/Input";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Toast, useToast } from "../../components/ui/Toast";
-import { BuildAttributeAudit } from "../activity/BuildAttributeAudit";
-import { BuildVisualEvidence } from "../activity/BuildVisualEvidence";
+import { AgentActivityTabs } from "../activity/AgentActivityTabs";
 import { TaskRuntimeFacts } from "../tasks/analysis/TaskRuntimeFacts";
 import { LazyAgentConversation } from "../activity/LazyAgentConversation";
 import { RuleSourceViewer } from "../rules/RuleSourceViewer";
@@ -423,41 +422,37 @@ function BuildActivityTab({
           </p>
         </InlineNotice>
       ) : null}
-      <LazyAgentConversation
-        build={selected}
-        messages={messages}
-        live={active}
-        connected={stream.connected}
-        streamError={stream.error}
-        ended={stream.ended}
-        autoFollow={false}
-        heading="Agent 对话"
-        composer={{
-          value: continueDraft,
-          onChange: setContinueDraft,
-          onSend: () => void runContinue(),
-          busy: continueBusy,
-          disabled: Boolean(composerBlockReason),
-          disabledReason: composerBlockReason || undefined,
-          onStop: selected?.state === "RUNNING" ? () => void stopTurn() : undefined,
-          stopBusy,
-          stopLabel: "停止本轮",
-          stopReason: "暂停当前模型轮次；会话和工作区保留，可继续。",
-          placeholder:
-            "例如：把描述改成只保留 specifications 区块；其他字段和已确认的选择器不变。",
-          hint: "沿用当前构建的会话和工作区；主机重新验证后写回本次构建，不创建新 build。",
-        }}
+      <AgentActivityTabs
+        timeline={
+          <LazyAgentConversation
+            build={selected}
+            messages={messages}
+            live={active}
+            connected={stream.connected}
+            streamError={stream.error}
+            ended={stream.ended}
+            autoFollow={false}
+            heading="Agent 对话"
+            composer={{
+              value: continueDraft,
+              onChange: setContinueDraft,
+              onSend: () => void runContinue(),
+              busy: continueBusy,
+              disabled: Boolean(composerBlockReason),
+              disabledReason: composerBlockReason || undefined,
+              onStop: selected?.state === "RUNNING" ? () => void stopTurn() : undefined,
+              stopBusy,
+              stopLabel: "停止本轮",
+              stopReason: "暂停当前模型轮次；会话和工作区保留，可继续。",
+              placeholder:
+                "例如：把描述改成只保留 specifications 区块；其他字段和已确认的选择器不变。",
+              hint: "沿用当前构建的会话和工作区；主机重新验证后写回本次构建，不创建新 build。",
+            }}
+          />
+        }
+        attributeAudit={messages?.attribute_audit}
+        visualEvidence={messages?.visual_evidence}
       />
-      {messages?.attribute_audit ? (
-        <div className="mt-4">
-          <BuildAttributeAudit audit={messages.attribute_audit} />
-        </div>
-      ) : null}
-      {messages?.visual_evidence ? (
-        <div className="mt-4">
-          <BuildVisualEvidence evidence={messages.visual_evidence} />
-        </div>
-      ) : null}
       {continueError ? (
         <p
           className="rounded-panel border border-danger/25 bg-danger-soft px-4 py-2 text-xs text-danger"

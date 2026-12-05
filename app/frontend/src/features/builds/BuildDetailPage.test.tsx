@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
+  BuildAttributeAudit as AttributeAudit,
   BuildMessages,
   BuildStatus,
   BuildVisualEvidence as VisualEvidence,
@@ -452,7 +453,7 @@ it("switches between build status, evidence, repairs and logs", async () => {
   ).toBeVisible();
 });
 
-it("renders visual evidence below the agent conversation", async () => {
+it("renders visual evidence in its own agent activity tab", async () => {
   const visual: VisualEvidence = {
     available: true,
     status: "complete",
@@ -484,9 +485,56 @@ it("renders visual evidence below the agent conversation", async () => {
   );
 
   fireEvent.click(await screen.findByRole("tab", { name: /Agent 活动/ }));
-  const heading = await screen.findByText("视觉证据");
+  const visualTab = await screen.findByRole("tab", { name: "视觉证据" });
   const log = await screen.findByRole("log", { name: "Agent 对话" });
-  expect(log).not.toContainElement(heading);
+  expect(log).not.toContainElement(visualTab);
+
+  fireEvent.click(visualTab);
+  const visualPanel = screen.getByRole("tabpanel", { name: "视觉证据" });
+  expect(
+    within(visualPanel).getByRole("button", {
+      name: "查看商品页截图：product-viewport.png",
+    }),
+  ).toBeVisible();
+});
+
+it("renders attribute audit in its own agent activity tab", async () => {
+  const audit: AttributeAudit = {
+    available: true,
+    status: "complete",
+    groups: [
+      {
+        label: "Talla",
+        kind: "option",
+        values: ["S", "M"],
+        extracted_values: ["S", "M"],
+        status: "complete",
+      },
+    ],
+  };
+  await renderBuild(
+    buildFixture({
+      state: "FINISHED",
+      outcome: "succeeded",
+      trace_available: true,
+    }),
+    {
+      available: true,
+      reasoning_capture_enabled: false,
+      max_repair_rounds: 0,
+    },
+    "/builds/build-1",
+    undefined,
+    { attribute_audit: audit },
+  );
+
+  fireEvent.click(await screen.findByRole("tab", { name: /Agent 活动/ }));
+  fireEvent.click(await screen.findByRole("tab", { name: "属性审阅" }));
+  const auditPanel = screen.getByRole("tabpanel", { name: "属性审阅" });
+  expect(within(auditPanel).getByText("Talla")).toBeVisible();
+
+  fireEvent.click(screen.getByRole("tab", { name: /验证证据/ }));
+  expect(screen.queryByText("属性审阅")).not.toBeInTheDocument();
 });
 
 it("keeps build list filters on the back link", async () => {

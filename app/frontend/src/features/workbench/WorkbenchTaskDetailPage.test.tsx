@@ -2,6 +2,8 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
+  BuildAttributeAudit as AttributeAudit,
+  BuildVisualEvidence as VisualEvidence,
   WorkbenchNode,
   WorkbenchStartPreview,
   WorkbenchTaskDetail,
@@ -173,6 +175,7 @@ function stubFetch(
     startTaskId?: string;
     buildPayload?: unknown;
     ruleSource?: unknown;
+    messagesPayload?: Record<string, unknown>;
   } = {},
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -269,6 +272,7 @@ function stubFetch(
         ],
         timeline_truncated: false,
         truncated: false,
+        ...options.messagesPayload,
       });
     }
     if (url.includes("/api/builds/") && !url.includes("/messages")) {
@@ -544,6 +548,58 @@ it("shows the agent activity timeline from task builds", async () => {
   expect(await screen.findByText("先检查首页和商品页")).toBeVisible();
   expect(screen.getAllByText(/规则 2026\.11\.21-1/).length).toBeGreaterThan(0);
   expect(screen.getAllByText(/规则 2026\.11\.20-1/).length).toBeGreaterThan(0);
+});
+
+it("opens attribute audit and visual evidence in agent activity tabs", async () => {
+  const audit: AttributeAudit = {
+    available: true,
+    status: "complete",
+    groups: [
+      {
+        label: "Talla",
+        kind: "option",
+        values: ["S", "M"],
+        extracted_values: ["S", "M"],
+        status: "complete",
+      },
+    ],
+  };
+  const visual: VisualEvidence = {
+    available: true,
+    status: "complete",
+    items: [
+      {
+        kind: "screenshot",
+        name: "product-viewport.png",
+        url: "/api/builds/build-1/visual/product-viewport.png",
+        bytes: 1200,
+        content_type: "image/png",
+      },
+    ],
+  };
+  stubFetch(
+    detail({
+      build: { build_id: "build-1", state: "FINISHED", outcome: "succeeded" },
+    }),
+    { messagesPayload: { attribute_audit: audit, visual_evidence: visual } },
+  );
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1", search: "?view=agent" },
+    <WorkbenchTaskDetailPage />,
+  );
+
+  fireEvent.click(await screen.findByRole("tab", { name: "属性审阅" }));
+  expect(
+    within(screen.getByRole("tabpanel", { name: "属性审阅" })).getByText("Talla"),
+  ).toBeVisible();
+
+  fireEvent.click(screen.getByRole("tab", { name: "视觉证据" }));
+  expect(
+    within(screen.getByRole("tabpanel", { name: "视觉证据" })).getByRole("button", {
+      name: "查看商品页截图：product-viewport.png",
+    }),
+  ).toBeVisible();
 });
 
 it("starts a new run from the task detail page", async () => {

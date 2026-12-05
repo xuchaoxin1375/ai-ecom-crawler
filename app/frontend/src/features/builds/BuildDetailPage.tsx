@@ -71,8 +71,7 @@ import {
   permissionItems,
   visibleBuildEvents,
 } from "../sites/build";
-import { BuildAttributeAudit } from "../activity/BuildAttributeAudit";
-import { BuildVisualEvidence } from "../activity/BuildVisualEvidence";
+import { AgentActivityTabs } from "../activity/AgentActivityTabs";
 import { LazyAgentConversation } from "../activity/LazyAgentConversation";
 import { useBuildStream } from "../sites/useBuildStream";
 import { BuildEfficiencyCard } from "./BuildEfficiencyCard";
@@ -1381,11 +1380,6 @@ export function BuildDetailPage() {
               该构建没有记录主机验证摘要。旧构建、取消或未进入候选安装的会话不会伪造验证结果。
             </p>
           )}
-          {messages?.attribute_audit ? (
-            <div className="mt-3">
-              <BuildAttributeAudit audit={messages.attribute_audit} />
-            </div>
-          ) : null}
         </div>
       </section>
       <section className="rounded-panel border border-line bg-surface px-4 py-4 sm:px-5">
@@ -1468,48 +1462,44 @@ export function BuildDetailPage() {
           ) : null}
         </InlineNotice>
       ) : null}
-      <LazyAgentConversation
-        build={build}
-        messages={messages}
-        live={active && !queued}
-        connected={stream.connected}
-        streamError={stream.error}
-        ended={stream.ended}
-        autoFollow={false}
-        composer={{
-          value: continueDraft,
-          onChange: setContinueDraft,
-          onSend: () => void (pausedForInterject ? runInterject() : runContinue()),
-          busy: continueBusy,
-          disabled: Boolean(composerBlockReason),
-          disabledReason: composerBlockReason || undefined,
-          allowEmpty: interrupted,
-          sendLabel: pausedForInterject ? "发送插话" : "发送并继续",
-          onStop:
-            build.state === "RUNNING" ? () => void runControl("pause") : undefined,
-          stopBusy: busy === "pause",
-          stopLabel: "暂停本轮",
-          stopReason: "暂停当前模型轮次；会话和工作区保留，可继续。",
-          placeholder: pausedForInterject
-            ? "输入插话；发送后构建会自动恢复。"
-            : interrupted
-              ? "留空会发送默认指令：检查工作区已有产物，从中断处继续，不重复已完成部分。"
-              : "例如：把描述改成只保留 specifications 区块；其他字段和已确认的选择器不变。",
-          hint: pausedForInterject
-            ? "发送后会恢复构建并让 Agent 读取这条指令；不会创建新 build。"
-            : "沿用当前构建记录、会话和工作区；主机重新验证后写回本次构建，不创建新 build。",
-        }}
+      <AgentActivityTabs
+        timeline={
+          <LazyAgentConversation
+            build={build}
+            messages={messages}
+            live={active && !queued}
+            connected={stream.connected}
+            streamError={stream.error}
+            ended={stream.ended}
+            autoFollow={false}
+            composer={{
+              value: continueDraft,
+              onChange: setContinueDraft,
+              onSend: () => void (pausedForInterject ? runInterject() : runContinue()),
+              busy: continueBusy,
+              disabled: Boolean(composerBlockReason),
+              disabledReason: composerBlockReason || undefined,
+              allowEmpty: interrupted,
+              sendLabel: pausedForInterject ? "发送插话" : "发送并继续",
+              onStop:
+                build.state === "RUNNING" ? () => void runControl("pause") : undefined,
+              stopBusy: busy === "pause",
+              stopLabel: "暂停本轮",
+              stopReason: "暂停当前模型轮次；会话和工作区保留，可继续。",
+              placeholder: pausedForInterject
+                ? "输入插话；发送后构建会自动恢复。"
+                : interrupted
+                  ? "留空会发送默认指令：检查工作区已有产物，从中断处继续，不重复已完成部分。"
+                  : "例如：把描述改成只保留 specifications 区块；其他字段和已确认的选择器不变。",
+              hint: pausedForInterject
+                ? "发送后会恢复构建并让 Agent 读取这条指令；不会创建新 build。"
+                : "沿用当前构建记录、会话和工作区；主机重新验证后写回本次构建，不创建新 build。",
+            }}
+          />
+        }
+        attributeAudit={messages?.attribute_audit}
+        visualEvidence={messages?.visual_evidence}
       />
-      {messages?.attribute_audit ? (
-        <div className="mt-4">
-          <BuildAttributeAudit audit={messages.attribute_audit} />
-        </div>
-      ) : null}
-      {messages?.visual_evidence ? (
-        <div className="mt-4">
-          <BuildVisualEvidence evidence={messages.visual_evidence} />
-        </div>
-      ) : null}
     </>
   );
 
