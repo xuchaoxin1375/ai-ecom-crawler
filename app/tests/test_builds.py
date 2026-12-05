@@ -2563,6 +2563,38 @@ class BuildWorkflowTests(unittest.TestCase):
 
 
 
+    def test_summary_returns_list_fields_without_heavy_payload(self) -> None:
+        self.store.create_build(
+            BuildRecord(
+                build_id="build-summary",
+                site_key="example.fr",
+                state="FINISHED",
+                outcome="succeeded",
+                rule_id="rule-summary",
+                rule_version="2026.12.05-1",
+                validation={
+                    "status": "PASSED",
+                    "candidate_smoke": {"valid_products": 6},
+                    "regression": {"checked": 6},
+                },
+                created_at="2026-12-05T10:00:00Z",
+                updated_at="2026-12-05T10:05:00Z",
+                started_at="2026-12-05T10:00:01Z",
+                finished_at="2026-12-05T10:05:00Z",
+            )
+        )
+        manager = self._manager(FakeBuildAdapter(self.root))
+        summary = manager.summary("build-summary")
+
+        self.assertEqual(summary["state"], "FINISHED")
+        self.assertEqual(summary["outcome"], "succeeded")
+        self.assertEqual(summary["validation"], {"status": "PASSED"})
+        self.assertEqual(summary["rule"]["rule_id"], "rule-summary")
+        self.assertNotIn("events", summary)
+        self.assertNotIn("repairs", summary)
+        self.assertNotIn("pending_permissions", summary)
+        self.assertNotIn("candidate_smoke", summary["validation"])
+
     def test_reconcile_marks_session_backed_build_interrupted(self) -> None:
         workspace = self.root / "out" / "builds" / "build-resumable"
         (workspace / "out").mkdir(parents=True)

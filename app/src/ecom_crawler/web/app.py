@@ -3397,6 +3397,155 @@ def _workbench_path(
     return " / ".join(reversed(parts)) if parts else None
 
 
+def _build_list_summary(
+    store: TaskStore,
+    build_manager: BuildManager | None,
+    record: BuildRecord,
+) -> dict[str, Any]:
+    """Return list fields for one build without loading events or trace data."""
+    if build_manager is not None:
+        summary = getattr(build_manager, "summary", None)
+        if callable(summary):
+            try:
+                return summary(record.build_id)
+            except KeyError:
+                pass
+    origin_node = (
+        store.get_workbench_node(record.origin_task_id)
+        if record.origin_task_id
+        else None
+    )
+    validation = record.validation if isinstance(record.validation, dict) else {}
+    validation_status = str(validation.get("status") or "").strip()
+    queue_position: int | None = None
+    if record.state == "QUEUED":
+        queued = store.list_builds(states={"QUEUED"}, limit=500, oldest_first=True)
+        for index, item in enumerate(queued, 1):
+            if item.build_id == record.build_id:
+                queue_position = index
+                break
+    return {
+        "build_id": record.build_id,
+        "site_key": record.site_key,
+        "origin_task_id": record.origin_task_id,
+        "origin_task": (
+            {"node_id": origin_node.node_id, "name": origin_node.name}
+            if origin_node is not None
+            else None
+        ),
+        "state": record.state,
+        "outcome": record.outcome,
+        "queue_position": queue_position,
+        "mode": record.mode,
+        "session_id": record.session_id,
+        "workspace": record.workspace,
+        "reasoning_capture_enabled": bool(
+            getattr(build_manager, "reasoning_capture_enabled", False)
+        ),
+        "error": record.error,
+        "rule": (
+            {
+                "rule_id": record.rule_id,
+                "rule_version": record.rule_version,
+                "path": record.rule_path,
+            }
+            if record.rule_id
+            else None
+        ),
+        "source_rule": (
+            {
+                "rule_version": record.source_rule_version,
+                "sha256": record.source_rule_sha256,
+            }
+            if record.source_rule_version
+            else None
+        ),
+        "candidate_rule": (
+            {
+                "rule_version": record.target_rule_version,
+                "sha256": record.target_rule_sha256,
+            }
+            if record.target_rule_version
+            else None
+        ),
+        "validation": (
+            {"status": validation_status} if validation_status else None
+        ),
+        "created_at": record.created_at,
+        "updated_at": record.updated_at,
+        "started_at": record.started_at,
+        "finished_at": record.finished_at,
+    }
+
+
+def _workbench_state_payload(
+    store: TaskStore, build_manager: BuildManager | None
+) -> dict[str, Any]:
+    """Return task-node live state without the tree structure or definitions."""
+    nodes = [
+        node for node in store.list_workbench_nodes() if node.node_type == "task"
+    ]
+    tasks_by_id = {task.task_id: task for task in store.list_tasks()}
+    production_by_node: dict[str, Task] = {}
+    sample_by_node: dict[str, Task] = {}
+    for run in store.list_workbench_task_runs():
+        task = tasks_by_id.get(run.task_id)
+        if task is None:
+            continue
+        if _is_sample_task(task):
+            sample_by_node[run.node_id] = task
+        else:
+            production_by_node[run.node_id] = task
+    builds_by_node: dict[str, BuildRecord] = {}
+    for record in store.list_builds(limit=None):
+        if record.origin_task_id and record.origin_task_id not in builds_by_node:
+            builds_by_node[record.origin_task_id] = record
+
+    def run_state(task: Task | None) -> dict[str, Any] | None:
+        if task is None:
+            return None
+        return {
+            "task_id": task.task_id,
+            "state": task.state,
+            "outcome": task.outcome,
+            "updated_at": task.updated_at,
+        }
+
+    items: list[dict[str, Any]] = []
+    latest = ""
+    for node in nodes:
+        production = production_by_node.get(node.node_id)
+        sample = sample_by_node.get(node.node_id)
+        build = builds_by_node.get(node.node_id)
+        build_state: dict[str, Any] | None = None
+        if build is not None:
+            summary = _build_list_summary(store, build_manager, build)
+            build_state = {
+                "build_id": summary["build_id"],
+                "state": summary["state"],
+                "outcome": summary["outcome"],
+                "updated_at": summary["updated_at"],
+            }
+        items.append(
+            {
+                "node_id": node.node_id,
+                "parent_id": node.parent_id,
+                "current_run": run_state(production),
+                "latest_sample_run": run_state(sample),
+                "build": build_state,
+            }
+        )
+        for value in (
+            node.updated_at,
+            production.updated_at if production is not None else "",
+            sample.updated_at if sample is not None else "",
+            build.updated_at if build is not None else "",
+        ):
+            if value and value > latest:
+                latest = value
+    return {"revision": f"{latest}:{len(items)}", "nodes": items}
+
+
 def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
     nodes = store.list_workbench_nodes()
     nodes_by_id = {node.node_id: node for node in nodes}
@@ -8911,6 +9060,10 @@ def create_app(
     def get_workbench_tree() -> dict[str, Any]:
         return _workbench_tree_payload(store, root)
 
+    @app.get("/api/workbench/state")
+    def get_workbench_state() -> dict[str, Any]:
+        return _workbench_state_payload(store, build_manager)
+
     @app.post("/api/workbench/groups", status_code=201)
     def create_workbench_group(payload: WorkbenchGroupCreateRequest) -> dict[str, Any]:
         name = payload.name.strip()
@@ -12913,6 +13066,7 @@ def create_app(
         feedback_id: str | None = None,
         state: str | None = None,
         limit: int = Query(default=20, ge=1, le=100),
+        view: Literal["full", "summary"] = "full",
     ) -> dict[str, Any]:
         if build_manager is None:
             raise _error("BUILD_UNAVAILABLE", "build agent is not configured", 409)
@@ -12923,6 +13077,13 @@ def create_app(
             states={state} if state else None,
             limit=limit,
         )
+        if view == "summary":
+            return {
+                "builds": [
+                    _build_list_summary(store, build_manager, record)
+                    for record in records
+                ]
+            }
         return {
             "builds": [
                 build_manager.describe(record.build_id, event_limit=1)

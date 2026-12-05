@@ -7322,6 +7322,96 @@ correct the rule; a currency or market mismatch fails host validation.
             "reason": None,
         }
 
+    def summary(self, build_id: str) -> dict[str, Any]:
+        """Return the list-friendly build state without events or full validation.
+
+        The full ``describe`` payload is deliberately large: it includes
+        events, pending approvals, validation samples, repairs and trace
+        metadata.  Lists that only need a status badge should use this method
+        instead, then load one full build when the operator opens it.
+        """
+        record = self.store.get_build(build_id)
+        if record is None:
+            raise KeyError(f"unknown build: {build_id}")
+        session = self._session(build_id)
+        state = session.state if session is not None else record.state
+        outcome = session.outcome if session is not None else record.outcome
+        if record.state in TERMINAL_BUILD_STATES:
+            state = record.state
+            if record.outcome:
+                outcome = record.outcome
+        elif session is not None and session.state in TERMINAL_BUILD_STATES:
+            state = "VALIDATING" if session.state == "FINISHED" else session.state
+            outcome = None
+        queue_position: int | None = None
+        if state == "QUEUED":
+            queued = self.store.list_builds(
+                states={"QUEUED"}, limit=500, oldest_first=True
+            )
+            for index, item in enumerate(queued, 1):
+                if item.build_id == build_id:
+                    queue_position = index
+                    break
+        origin_node = (
+            self.store.get_workbench_node(record.origin_task_id)
+            if record.origin_task_id
+            else None
+        )
+        validation = (
+            record.validation if isinstance(record.validation, dict) else {}
+        )
+        validation_status = str(validation.get("status") or "").strip()
+        return {
+            "build_id": record.build_id,
+            "site_key": record.site_key,
+            "origin_task_id": record.origin_task_id,
+            "origin_task": (
+                {"node_id": origin_node.node_id, "name": origin_node.name}
+                if origin_node is not None
+                else None
+            ),
+            "state": state,
+            "outcome": outcome,
+            "queue_position": queue_position,
+            "mode": record.mode,
+            "session_id": record.session_id,
+            "workspace": record.workspace,
+            "reasoning_capture_enabled": self.reasoning_capture_enabled,
+            "error": record.error,
+            "rule": (
+                {
+                    "rule_id": record.rule_id,
+                    "rule_version": record.rule_version,
+                    "path": record.rule_path,
+                }
+                if record.rule_id
+                else None
+            ),
+            "source_rule": (
+                {
+                    "rule_version": record.source_rule_version,
+                    "sha256": record.source_rule_sha256,
+                }
+                if record.source_rule_version
+                else None
+            ),
+            "candidate_rule": (
+                {
+                    "rule_version": record.target_rule_version,
+                    "sha256": record.target_rule_sha256,
+                }
+                if record.target_rule_version
+                else None
+            ),
+            "validation": (
+                {"status": validation_status} if validation_status else None
+            ),
+            "created_at": record.created_at,
+            "updated_at": record.updated_at,
+            "started_at": record.started_at,
+            "finished_at": record.finished_at,
+        }
+
     def describe(self, build_id: str, *, event_limit: int = 30) -> dict[str, Any]:
         record = self.store.get_build(build_id)
         if record is None:

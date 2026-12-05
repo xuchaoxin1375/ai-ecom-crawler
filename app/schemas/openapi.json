@@ -3955,6 +3955,20 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "default": "full",
+              "enum": [
+                "full",
+                "summary"
+              ],
+              "title": "View",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -9978,6 +9992,26 @@
           }
         },
         "summary": "Update Workbench Run Config"
+      }
+    },
+    "/api/workbench/state": {
+      "get": {
+        "operationId": "get_workbench_state_api_workbench_state_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Workbench State Api Workbench State Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Workbench State"
       }
     },
     "/api/workbench/tasks": {

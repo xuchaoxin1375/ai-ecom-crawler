@@ -70,7 +70,9 @@ import {
   type WorkbenchAttachUnassignedResult,
   type WorkbenchNode,
   type WorkbenchRecentItem,
+  type WorkbenchRecentPage,
   type WorkbenchRunBrief,
+  type WorkbenchTreePayload,
   type WorkbenchRunConfigResult,
   type WorkbenchStartPreview,
   type WorkbenchStartResponse,
@@ -120,6 +122,8 @@ import {
 } from "../../components/ui/TableViewToggle";
 import { useTablePreferences } from "../../components/ui/tablePreferences";
 import { RealtimeProductTable } from "./RealtimeProductTable";
+import { useWorkbenchState } from "./useWorkbenchState";
+import { mergeWorkbenchRecent, mergeWorkbenchTree } from "./workbenchLive";
 import { Toast, useToast } from "../../components/ui/Toast";
 import { WorkbenchContextMenu } from "./WorkbenchContextMenu";
 import type { WorkbenchMenuItem } from "./WorkbenchContextMenu";
@@ -166,9 +170,6 @@ const ACTIVE_TASK_STATES = new Set([
   "PAUSED",
   "CANCELLING",
 ]);
-
-/** States whose progress can change without a user action; PAUSED is static. */
-const LIVE_TASK_STATES = new Set(["QUEUED", "RUNNING", "PAUSING", "CANCELLING"]);
 
 type RecentView = "standard" | "fields";
 
@@ -488,20 +489,8 @@ export function WorkbenchPage() {
   const treeQuery = useQuery({
     queryKey: ["workbench-tree"],
     queryFn: ({ signal }) => getWorkbenchTree(signal),
-    refetchInterval: (query) => {
-      const treeNodes = query.state.data?.nodes ?? [];
-      const live = treeNodes.some(
-        (node) =>
-          Boolean(node.current_run && LIVE_TASK_STATES.has(node.current_run.state)) ||
-          Boolean(
-            node.build &&
-            ["QUEUED", "RUNNING", "PAUSED", "CANCEL_REQUESTED"].includes(
-              node.build.state,
-            ),
-          ),
-      );
-      return live ? 5000 : 15000;
-    },
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
   });
   const systemQuery = useQuery({
     queryKey: ["system"],
@@ -512,13 +501,34 @@ export function WorkbenchPage() {
     queryKey: ["workbench-recent", scope, queryValue],
     queryFn: ({ signal }) =>
       getWorkbenchRecent({ scope, q: queryValue || undefined }, signal),
-    refetchInterval: (query) => {
-      const items = query.state.data?.items ?? [];
-      const live = items.some((item) => LIVE_TASK_STATES.has(item.state));
-      return live || scope === "running" ? 3000 : 10000;
-    },
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
     placeholderData: (previous) => previous,
   });
+  const liveStateQuery = useWorkbenchState();
+  const liveState = liveStateQuery.data;
+  const knownLiveIds = useRef(new Set<string>());
+
+  useEffect(() => {
+    if (!liveState) return;
+    const treeData = queryClient.getQueryData<WorkbenchTreePayload>(["workbench-tree"]);
+    if (!treeData) return;
+    const merged = mergeWorkbenchTree(treeData, liveState);
+    queryClient.setQueryData(["workbench-tree"], merged.tree);
+    const recentKey = ["workbench-recent", scope, queryValue] as const;
+    const recentData = queryClient.getQueryData<WorkbenchRecentPage>(recentKey);
+    if (recentData) {
+      queryClient.setQueryData(recentKey, mergeWorkbenchRecent(recentData, liveState));
+    }
+    const unseen = [...merged.newRunIds, ...merged.newBuildIds].filter(
+      (id) => id && !knownLiveIds.current.has(id),
+    );
+    if (!unseen.length) return;
+    for (const id of unseen) knownLiveIds.current.add(id);
+    void queryClient.invalidateQueries({ queryKey: ["workbench-tree"] });
+    void queryClient.invalidateQueries({ queryKey: ["workbench-recent"] });
+    void queryClient.invalidateQueries({ queryKey: ["workbench-task-runs"] });
+  }, [liveState, queryClient, scope, queryValue]);
   const nodes = useMemo(() => treeQuery.data?.nodes ?? [], [treeQuery.data]);
   const requestedNodeHandled = useRef(false);
 

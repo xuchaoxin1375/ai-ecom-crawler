@@ -382,6 +382,74 @@ class WorkbenchApiTests(unittest.TestCase):
         )
         return group_id, [node_id, cloned_id]
 
+    def test_workbench_state_returns_task_live_state_without_structure(self) -> None:
+        _, node_id = self.create_task_node()
+        initial = self.client.get("/api/workbench/state")
+        self.assertEqual(initial.status_code, 200, initial.text)
+        payload = initial.json()
+        self.assertEqual(len(payload["nodes"]), 1)
+        node = payload["nodes"][0]
+        self.assertEqual(node["node_id"], node_id)
+        self.assertIsNone(node["current_run"])
+        self.assertIsNone(node["latest_sample_run"])
+        self.assertIsNone(node["build"])
+        self.assertNotIn("name", node)
+        self.assertNotIn("definition", node)
+        self.assertTrue(payload["revision"].endswith(":1"))
+
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        task_id = started.json()["task"]["task_id"]
+        active = self.client.get("/api/workbench/state").json()["nodes"][0]
+        self.assertEqual(active["current_run"]["task_id"], task_id)
+        self.assertEqual(active["current_run"]["state"], "QUEUED")
+
+        self.store.create_build(
+            BuildRecord(
+                build_id="build-state",
+                site_key="fixture.example",
+                origin_task_id=node_id,
+                state="VALIDATING",
+                outcome=None,
+            )
+        )
+        validating = self.client.get("/api/workbench/state").json()["nodes"][0]
+        self.assertEqual(validating["build"]["build_id"], "build-state")
+        self.assertEqual(validating["build"]["state"], "VALIDATING")
+
+    def test_builds_summary_view_is_slim_and_default_stays_full(self) -> None:
+        self.store.create_build(
+            BuildRecord(
+                build_id="build-summary-api",
+                site_key="fixture.example",
+                state="FINISHED",
+                outcome="succeeded",
+                rule_id="rule-summary",
+                rule_version="2026.12.05-1",
+                validation={
+                    "status": "PASSED",
+                    "candidate_smoke": {"valid_products": 6},
+                    "regression": {"checked": 6},
+                },
+            )
+        )
+        summary = self.client.get("/api/builds?view=summary")
+        self.assertEqual(summary.status_code, 200, summary.text)
+        item = summary.json()["builds"][0]
+        self.assertEqual(item["validation"], {"status": "PASSED"})
+        self.assertEqual(item["rule"]["rule_id"], "rule-summary")
+        self.assertNotIn("events", item)
+        self.assertNotIn("repairs", item)
+        self.assertNotIn("pending_permissions", item)
+
+        full = self.client.get("/api/builds")
+        self.assertEqual(full.status_code, 200, full.text)
+        full_item = full.json()["builds"][0]
+        self.assertEqual(
+            full_item["validation"]["candidate_smoke"], {"valid_products": 6}
+        )
+        self.assertIn("events", full_item)
+
     def test_start_collects_only_the_defined_product_entry(self) -> None:
         origin = "http://fixture.example"
         entry = f"{origin}/p1.html"

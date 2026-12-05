@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -13,16 +13,17 @@ import {
 import {
   continueBuild,
   pauseBuild,
+  getBuild,
   getBuildMessages,
-  getBuilds,
+  getBuildsSummary,
   getSystemInfo,
   getTaskAnalysis,
   getWorkbenchTaskDetail,
   getWorkbenchTree,
   updateWorkbenchTask,
   workbenchTaskExportUrl,
+  type BuildListItem,
   type BuildMessages,
-  type BuildStatus,
   type WorkbenchRunKind,
   type WorkbenchStartResponse,
   type WorkbenchTaskDetail,
@@ -54,6 +55,8 @@ import { taskTypeLabel } from "../tasks/task";
 import { WorkbenchStartDialog } from "./WorkbenchStartDialogs";
 import { WorkbenchTaskDialog } from "./WorkbenchTaskDialog";
 import { taskUrlLockReason } from "./workbenchTaskEdit";
+import { useWorkbenchState } from "./useWorkbenchState";
+import { mergeWorkbenchTaskDetail, workbenchStateNode } from "./workbenchLive";
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -218,7 +221,7 @@ function ruleStatusLabel(value: string | null): string {
 
 const TERMINAL_BUILD_STATES = new Set(["FINISHED", "CANCELLED"]);
 
-function buildRuleLabel(build: BuildStatus): string {
+function buildRuleLabel(build: BuildListItem): string {
   const version =
     build.candidate_rule?.rule_version ||
     build.rule?.rule_version ||
@@ -242,26 +245,39 @@ function BuildActivityTab({
 }) {
   const buildsQuery = useQuery({
     queryKey: ["workbench-task-builds", siteKey],
-    queryFn: ({ signal }) => getBuilds({ siteKey, limit: 50 }, signal),
+    queryFn: ({ signal }) => getBuildsSummary({ siteKey, limit: 50 }, signal),
     enabled: Boolean(siteKey),
     refetchInterval: (query) =>
       (query.state.data?.builds ?? []).some(
         (build) => !TERMINAL_BUILD_STATES.has(build.state),
       )
         ? 2_000
-        : 10_000,
+        : 30_000,
     refetchIntervalInBackground: false,
   });
   const builds = buildsQuery.data?.builds ?? [];
   const [selectedBuildId, setSelectedBuildId] = useState("");
-  const selected =
+  const selectedSummary =
     builds.find((build) => build.build_id === selectedBuildId) ?? builds[0] ?? null;
-  const active = Boolean(selected && !TERMINAL_BUILD_STATES.has(selected.state));
-  const stream = useBuildStream(selected?.build_id ?? null, active);
+  const selectedId = selectedSummary?.build_id ?? "";
+  const active = Boolean(
+    selectedSummary && !TERMINAL_BUILD_STATES.has(selectedSummary.state),
+  );
+  const selectedBuildQuery = useQuery({
+    queryKey: ["build", selectedId],
+    queryFn: ({ signal }) => getBuild(selectedId, signal),
+    enabled: Boolean(selectedId),
+    refetchInterval: active ? 2_000 : false,
+    refetchIntervalInBackground: false,
+  });
+  const selected = selectedBuildQuery.data?.build ?? null;
+  const selectedInfo: BuildListItem | null = selected ?? selectedSummary;
+  const selectedState = selectedInfo?.state ?? "";
+  const stream = useBuildStream(selectedId, active);
   const messagesQuery = useQuery({
-    queryKey: ["build-messages", selected?.build_id ?? ""],
-    queryFn: ({ signal }) => getBuildMessages(selected!.build_id, signal),
-    enabled: Boolean(selected),
+    queryKey: ["build-messages", selectedId],
+    queryFn: ({ signal }) => getBuildMessages(selectedId, signal),
+    enabled: Boolean(selectedId),
     refetchInterval: active && !stream.connected && !stream.ended ? 3_000 : false,
   });
   const messages: BuildMessages | null = stream.messages ?? messagesQuery.data ?? null;
@@ -271,28 +287,29 @@ function BuildActivityTab({
   const [continueError, setContinueError] = useState("");
   const [continueNotice, setContinueNotice] = useState("");
   const [stopBusy, setStopBusy] = useState(false);
+  const wasActiveRef = useRef(false);
 
   const composerBlockReason = readOnly
     ? "只读模式不能发送补充指令。"
-    : selected?.state === "VALIDATING"
+    : selectedState === "VALIDATING"
       ? "Agent 已完成，主机验证中；结束后可继续。"
       : active
         ? "构建进行中；结束后可在同一会话继续。"
-        : selected?.state === "CANCELLED"
+        : selectedState === "CANCELLED"
           ? "这次构建已取消，原 OpenCode 会话已结束，不能继续输入；请从构建详情重新构建。"
-          : !selected || selected.state !== "FINISHED"
+          : !selectedInfo || selectedState !== "FINISHED"
             ? "当前构建还没有结束，暂时不能继续。"
-            : !selected.session_id || !selected.workspace
+            : !selectedInfo.session_id || !selectedInfo.workspace
               ? "原会话或工作区不可用；请从构建详情重新构建。"
               : "";
 
   async function runContinue() {
-    if (!selected || !continueDraft.trim() || composerBlockReason) return;
+    if (!selectedId || !continueDraft.trim() || composerBlockReason) return;
     setContinueBusy(true);
     setContinueError("");
     setContinueNotice("");
     try {
-      await continueBuild(selected.build_id, {
+      await continueBuild(selectedId, {
         request_id: newConversationRequest("build-continue"),
         message: continueDraft.trim(),
       });
@@ -300,8 +317,9 @@ function BuildActivityTab({
       setContinueNotice("已继续当前会话；新的模型轮次、验证和候选规则会写回本次构建。");
       await Promise.all([
         buildsQuery.refetch(),
+        selectedBuildQuery.refetch(),
         queryClient.invalidateQueries({
-          queryKey: ["build-messages", selected.build_id],
+          queryKey: ["build-messages", selectedId],
         }),
       ]);
     } catch (error) {
@@ -312,16 +330,17 @@ function BuildActivityTab({
   }
 
   async function stopTurn() {
-    if (!selected) return;
+    if (!selectedId) return;
     setStopBusy(true);
     setContinueError("");
     try {
-      await pauseBuild(selected.build_id);
+      await pauseBuild(selectedId);
       setContinueNotice("已暂停当前模型轮次；会话和工作区保留，可继续。");
       await Promise.all([
         buildsQuery.refetch(),
+        selectedBuildQuery.refetch(),
         queryClient.invalidateQueries({
-          queryKey: ["build-messages", selected.build_id],
+          queryKey: ["build-messages", selectedId],
         }),
       ]);
     } catch (error) {
@@ -332,17 +351,25 @@ function BuildActivityTab({
   }
 
   useEffect(() => {
-    if (!active && selected) void messagesQuery.refetch();
+    if (active) {
+      wasActiveRef.current = true;
+      return;
+    }
+    if (!wasActiveRef.current || !selectedId) return;
+    wasActiveRef.current = false;
+    void messagesQuery.refetch();
+    void selectedBuildQuery.refetch();
     // The build list flips `active` to false when the build finishes; load the
-    // retained trace once so reasoning does not disappear with the live stream.
+    // retained trace and full build once so the header does not stay stale.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, selected?.build_id, messagesQuery.refetch]);
+  }, [active, selectedId, messagesQuery.refetch, selectedBuildQuery.refetch]);
 
   useEffect(() => {
-    if (!stream.ended || !selected) return;
+    if (!stream.ended || !selectedId) return;
     void buildsQuery.refetch();
+    void selectedBuildQuery.refetch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stream.ended, selected?.build_id, buildsQuery.refetch]);
+  }, [stream.ended, selectedId, buildsQuery.refetch, selectedBuildQuery.refetch]);
 
   if (buildsQuery.isPending && siteKey) {
     return (
@@ -393,7 +420,7 @@ function BuildActivityTab({
             </label>
             <Select
               id="workbench-task-build-select"
-              value={selected?.build_id ?? ""}
+              value={selectedId}
               onChange={(event) => setSelectedBuildId(event.target.value)}
             >
               {builds.map((build) => (
@@ -405,9 +432,9 @@ function BuildActivityTab({
               ))}
             </Select>
           </div>
-          {selected ? (
+          {selectedInfo ? (
             <Button asChild variant="secondary">
-              <Link to={`/builds/${encodeURIComponent(selected.build_id)}`}>
+              <Link to={`/builds/${encodeURIComponent(selectedInfo.build_id)}`}>
                 <GitBranchPlus size={14} aria-hidden="true" />
                 构建详情
               </Link>
@@ -416,21 +443,21 @@ function BuildActivityTab({
         </div>
         <div className="border-t border-line px-4 py-3 text-[11px] leading-5 text-ink-3">
           <p>
-            {selected
-              ? `${buildRuleLabel(selected)} · ${buildStateLabel(selected.state)}${
-                  selected.outcome ? ` / ${selected.outcome}` : ""
-                } · 开始 ${formatTime(selected.started_at || selected.created_at)}`
+            {selectedInfo
+              ? `${buildRuleLabel(selectedInfo)} · ${buildStateLabel(selectedInfo.state)}${
+                  selectedInfo.outcome ? ` / ${selectedInfo.outcome}` : ""
+                } · 开始 ${formatTime(selectedInfo.started_at || selectedInfo.created_at)}`
               : "—"}
           </p>
-          {selected && !selected.reasoning_capture_enabled ? (
+          {selectedInfo && !selectedInfo.reasoning_capture_enabled ? (
             <p className="mt-1 text-warning">
               本次构建入队时未开启思考捕获；历史思考可在 OpenCode 会话
-              {selected.session_id ? ` ${selected.session_id}` : ""} 查看。
+              {selectedInfo.session_id ? ` ${selectedInfo.session_id}` : ""} 查看。
             </p>
           ) : null}
         </div>
       </Section>
-      {selected?.state === "CANCELLED" ? (
+      {selectedState === "CANCELLED" ? (
         <InlineNotice tone="warning" title="构建已取消，不能继续输入">
           <p>
             取消会结束原 OpenCode
@@ -438,37 +465,45 @@ function BuildActivityTab({
           </p>
         </InlineNotice>
       ) : null}
-      <AgentActivityTabs
-        timeline={
-          <LazyAgentConversation
-            build={selected}
-            messages={messages}
-            live={active}
-            connected={stream.connected}
-            streamError={stream.error}
-            ended={stream.ended}
-            autoFollow={false}
-            heading="Agent 对话"
-            composer={{
-              value: continueDraft,
-              onChange: setContinueDraft,
-              onSend: () => void runContinue(),
-              busy: continueBusy,
-              disabled: Boolean(composerBlockReason),
-              disabledReason: composerBlockReason || undefined,
-              onStop: selected?.state === "RUNNING" ? () => void stopTurn() : undefined,
-              stopBusy,
-              stopLabel: "停止本轮",
-              stopReason: "暂停当前模型轮次；会话和工作区保留，可继续。",
-              placeholder:
-                "例如：把描述改成只保留 specifications 区块；其他字段和已确认的选择器不变。",
-              hint: "沿用当前构建的会话和工作区；主机重新验证后写回本次构建，不创建新 build。",
-            }}
-          />
-        }
-        attributeAudit={messages?.attribute_audit}
-        visualEvidence={messages?.visual_evidence}
-      />
+      {selected ? (
+        <AgentActivityTabs
+          timeline={
+            <LazyAgentConversation
+              build={selected}
+              messages={messages}
+              live={active}
+              connected={stream.connected}
+              streamError={stream.error}
+              ended={stream.ended}
+              autoFollow={false}
+              heading="Agent 对话"
+              composer={{
+                value: continueDraft,
+                onChange: setContinueDraft,
+                onSend: () => void runContinue(),
+                busy: continueBusy,
+                disabled: Boolean(composerBlockReason),
+                disabledReason: composerBlockReason || undefined,
+                onStop: selectedState === "RUNNING" ? () => void stopTurn() : undefined,
+                stopBusy,
+                stopLabel: "停止本轮",
+                stopReason: "暂停当前模型轮次；会话和工作区保留，可继续。",
+                placeholder:
+                  "例如：把描述改成只保留 specifications 区块；其他字段和已确认的选择器不变。",
+                hint: "沿用当前构建的会话和工作区；主机重新验证后写回本次构建，不创建新 build。",
+              }}
+            />
+          }
+          attributeAudit={messages?.attribute_audit}
+          visualEvidence={messages?.visual_evidence}
+        />
+      ) : selectedSummary ? (
+        <Section title="Agent 活动" description="正在读取构建详情…">
+          <p className="px-4 py-5 text-xs text-ink-3" role="status">
+            正在读取构建详情…
+          </p>
+        </Section>
+      ) : null}
       {continueError ? (
         <p
           className="rounded-panel border border-danger/25 bg-danger-soft px-4 py-2 text-xs text-danger"
@@ -514,6 +549,10 @@ export function WorkbenchTaskDetailPage() {
     queryFn: ({ signal }) => getWorkbenchTaskDetail(nodeId, signal),
     enabled: Boolean(nodeId),
   });
+  const liveStateQuery = useWorkbenchState();
+  const liveNode = workbenchStateNode(liveStateQuery.data, nodeId);
+  const knownLiveIds = useRef(new Set<string>());
+  const refetchDetail = detailQuery.refetch;
   const treeQuery = useQuery({
     queryKey: ["workbench-tree"],
     queryFn: ({ signal }) => getWorkbenchTree(signal),
@@ -549,6 +588,28 @@ export function WorkbenchTaskDetailPage() {
         : false,
     refetchIntervalInBackground: false,
   });
+
+  useEffect(() => {
+    if (!liveNode) return;
+    const current = queryClient.getQueryData<WorkbenchTaskDetail>([
+      "workbench-task-detail",
+      nodeId,
+    ]);
+    if (!current) return;
+    const merged = mergeWorkbenchTaskDetail(current, liveNode);
+    queryClient.setQueryData(["workbench-task-detail", nodeId], merged.detail);
+    const unseen = [...merged.newRunIds, ...merged.newBuildIds].filter(
+      (id) => id && !knownLiveIds.current.has(id),
+    );
+    if (!unseen.length) return;
+    for (const id of unseen) knownLiveIds.current.add(id);
+    void refetchDetail();
+    if (definition?.site_key) {
+      void queryClient.invalidateQueries({
+        queryKey: ["workbench-task-builds", definition.site_key],
+      });
+    }
+  }, [liveNode, queryClient, nodeId, definition?.site_key, refetchDetail]);
   const exportRunId = detail?.actions.export_run_id ?? null;
   const currentResultRun =
     detail?.current_result_run ??

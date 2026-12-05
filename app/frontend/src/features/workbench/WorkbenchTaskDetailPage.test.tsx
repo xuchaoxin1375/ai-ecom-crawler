@@ -186,6 +186,9 @@ function stubFetch(
         runtime: { read_only: Boolean(options.readOnly) },
       });
     }
+    if (url.includes("/api/workbench/state")) {
+      return json({ revision: `${date}:0`, nodes: [] });
+    }
     if (url.includes("/api/workbench/tree")) {
       const node: WorkbenchNode = {
         node_id: value.node.node_id,
@@ -226,15 +229,21 @@ function stubFetch(
             outcome: "succeeded",
             mode: "build",
             session_id: "ses-1",
+            workspace: "C:/tmp/build-1",
             reasoning_capture_enabled: true,
-            reasoning_live: true,
-            reasoning_retained: true,
-            rule: { rule_version: "2026.11.21-1" },
+            rule: {
+              rule_id: "fixture-local",
+              rule_version: "2026.11.21-1",
+              path: "fixture.yaml",
+            },
+            source_rule: null,
+            candidate_rule: null,
+            validation: { status: "PASSED" },
+            error: null,
             created_at: date,
             updated_at: date,
             started_at: date,
             finished_at: date,
-            elapsed_seconds: 12,
           },
           {
             build_id: "build-0",
@@ -243,15 +252,21 @@ function stubFetch(
             outcome: "failed",
             mode: "build",
             session_id: "ses-0",
+            workspace: "C:/tmp/build-0",
             reasoning_capture_enabled: false,
-            reasoning_live: false,
-            reasoning_retained: false,
-            rule: { rule_version: "2026.11.20-1" },
+            rule: {
+              rule_id: "fixture-local",
+              rule_version: "2026.11.20-1",
+              path: "fixture.yaml",
+            },
+            source_rule: null,
+            candidate_rule: null,
+            validation: { status: "FAILED" },
+            error: null,
             created_at: date,
             updated_at: date,
             started_at: date,
             finished_at: date,
-            elapsed_seconds: 9,
           },
         ],
       });
@@ -277,7 +292,45 @@ function stubFetch(
       });
     }
     if (url.includes("/api/builds/") && !url.includes("/messages")) {
-      return json({ build: options.buildPayload ?? {} });
+      const state = options.buildState ?? "FINISHED";
+      return json({
+        build: options.buildPayload ?? {
+          build_id: "build-1",
+          site_key: "fixture.example",
+          state,
+          outcome: state === "FINISHED" ? "succeeded" : null,
+          mode: "build",
+          session_id: "ses-1",
+          workspace: "C:/tmp/build-1",
+          reasoning_capture_enabled: true,
+          rule: {
+            rule_id: "fixture-local",
+            rule_version: "2026.11.21-1",
+            path: "fixture.yaml",
+          },
+          source_rule: null,
+          candidate_rule: null,
+          validation: null,
+          error: null,
+          created_at: date,
+          updated_at: date,
+          started_at: date,
+          finished_at: state === "FINISHED" ? date : null,
+          events: [],
+          pending_permissions: [],
+          pending_dependencies: [],
+          repairs: [],
+          continuations: [],
+          archive: null,
+          archive_stats: null,
+          catalog: null,
+          trace_available: false,
+          reasoning_live: false,
+          reasoning_retained: false,
+          repair_limit: 0,
+          repair_round: 0,
+        },
+      });
     }
     if (url.includes(`/api/workbench/tasks/${value.node.node_id}/start-preview`)) {
       return json(startPreview());

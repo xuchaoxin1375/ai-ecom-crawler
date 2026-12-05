@@ -9,6 +9,7 @@ import type {
   WorkbenchRecentPage,
   WorkbenchRunConfig,
   WorkbenchStartPreview,
+  WorkbenchStatePayload,
   WorkbenchTreePayload,
 } from "../../lib/api";
 import { renderPage } from "../../test/renderPage";
@@ -526,12 +527,14 @@ function stubFetch(
   treePage: WorkbenchTreePayload = tree,
   doneItems: Array<typeof productItem> = [productItem],
   previewOverrides: Partial<WorkbenchStartPreview> = {},
+  statePage: WorkbenchStatePayload = { revision: `${date}:0`, nodes: [] },
 ) {
   let createdGroupCount = 0;
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const path = url.split("?")[0];
     if (path === "/api/workbench/tree") return Response.json(treePage);
+    if (path === "/api/workbench/state") return Response.json(statePage);
     if (path === "/api/rules") return Response.json(rules);
     if (path === "/api/system") {
       return Response.json(systemInfo(systemReadOnly));

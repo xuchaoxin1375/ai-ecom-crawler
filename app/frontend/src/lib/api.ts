@@ -683,6 +683,33 @@ export interface WorkbenchTreePayload {
   nodes: WorkbenchNode[];
 }
 
+export interface WorkbenchStateRun {
+  task_id: string;
+  state: string;
+  outcome: string | null;
+  updated_at: string;
+}
+
+export interface WorkbenchStateBuild {
+  build_id: string;
+  state: string;
+  outcome: string | null;
+  updated_at: string;
+}
+
+export interface WorkbenchStateNode {
+  node_id: string;
+  parent_id: string | null;
+  current_run: WorkbenchStateRun | null;
+  latest_sample_run: WorkbenchStateRun | null;
+  build: WorkbenchStateBuild | null;
+}
+
+export interface WorkbenchStatePayload {
+  revision: string;
+  nodes: WorkbenchStateNode[];
+}
+
 export type WorkbenchRunKind = "production" | "sample" | "rerun";
 
 export interface WorkbenchTaskRun {
@@ -1889,6 +1916,40 @@ export interface BuildSummary {
   updated_at: string;
 }
 
+/** List-friendly build fields from ``GET /api/builds?view=summary``. */
+export interface BuildListItem {
+  build_id: string;
+  site_key: string;
+  origin_task_id?: string | null;
+  origin_task?: { node_id: string; name: string } | null;
+  state: string;
+  outcome: string | null;
+  queue_position?: number | null;
+  mode: "build" | "repair" | "rebuild";
+  session_id?: string | null;
+  workspace?: string | null;
+  reasoning_capture_enabled?: boolean;
+  error: string | null;
+  rule: {
+    rule_id: string;
+    rule_version: string;
+    path?: string | null;
+  } | null;
+  source_rule?: {
+    rule_version: string | null;
+    sha256: string | null;
+  } | null;
+  candidate_rule?: {
+    rule_version: string | null;
+    sha256: string | null;
+  } | null;
+  validation?: { status?: string | null } | null;
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
 export interface BuildEvent {
   type: string;
   source_type: string;
@@ -2779,6 +2840,12 @@ export function bulkControlTasks(
 
 export function getWorkbenchTree(signal?: AbortSignal): Promise<WorkbenchTreePayload> {
   return getJson<WorkbenchTreePayload>("/api/workbench/tree", signal);
+}
+
+export function getWorkbenchState(
+  signal?: AbortSignal,
+): Promise<WorkbenchStatePayload> {
+  return getJson<WorkbenchStatePayload>("/api/workbench/state", signal);
 }
 
 export function getWorkbenchTaskDetail(
@@ -3749,6 +3816,26 @@ export function getBuilds(
   if (params.limit) search.set("limit", String(params.limit));
   const query = search.toString();
   return getJson<BuildListResponse>(`/api/builds${query ? `?${query}` : ""}`, signal);
+}
+
+export function getBuildsSummary(
+  params: {
+    siteKey?: string;
+    originTaskId?: string;
+    state?: string;
+    limit?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<{ builds: BuildListItem[] }> {
+  const search = new URLSearchParams({ view: "summary" });
+  if (params.siteKey) search.set("site_key", params.siteKey);
+  if (params.originTaskId) search.set("origin_task_id", params.originTaskId);
+  if (params.state) search.set("state", params.state);
+  if (params.limit) search.set("limit", String(params.limit));
+  return getJson<{ builds: BuildListItem[] }>(
+    `/api/builds?${search.toString()}`,
+    signal,
+  );
 }
 
 export function getBuildMessages(
