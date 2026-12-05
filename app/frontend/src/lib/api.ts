@@ -2233,6 +2233,7 @@ export interface BuildVisualEvidence {
   missing?: string[];
   blocker?: string | null;
   review_status?: string;
+  vision_supported?: string;
   baseline?: {
     product_url?: string | null;
     viewport?: { width?: number | null; height?: number | null };
@@ -2242,6 +2243,35 @@ export interface BuildVisualEvidence {
       price_currency?: string | null;
     };
   } | null;
+}
+
+export interface BuildAttributeGroup {
+  label: string;
+  kind: string;
+  selector?: string;
+  values: string[];
+  extracted_values: string[];
+  status: string;
+  note?: string;
+}
+
+export interface BuildAttributeAudit {
+  available: boolean;
+  status: "complete" | "partial" | "missing" | "unavailable" | string;
+  groups: BuildAttributeGroup[];
+  category_profile?: {
+    key?: string;
+    expected?: string[];
+    missing?: string[];
+  } | null;
+  summary?: {
+    option_groups?: number;
+    option_values?: number;
+    tables?: number;
+    key_value_blocks?: number;
+  };
+  missing?: string[];
+  notes?: string;
 }
 
 export interface BuildMessages {
@@ -2254,6 +2284,7 @@ export interface BuildMessages {
   timeline: BuildTimelineItem[];
   timeline_truncated: boolean;
   visual_evidence?: BuildVisualEvidence | null;
+  attribute_audit?: BuildAttributeAudit | null;
   truncated: boolean;
 }
 

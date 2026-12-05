@@ -628,6 +628,29 @@ class BuildToolsTest(unittest.TestCase):
             self.assertEqual(payload["results"][0]["count"], 2)
             self.assertEqual(payload["results"][1]["count"], 0)
 
+    def test_attributes_inventory_finds_option_groups(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            html_path = Path(tmp) / "page.html"
+            html_path.write_text(
+                """
+                <html><body>
+                <div role="radiogroup" aria-label="Talla">
+                  <div role="radio" aria-label="XS-S"></div>
+                  <div role="radio" aria-label="S-M"></div>
+                </div>
+                </body></html>
+                """,
+                encoding="utf-8",
+            )
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                code = main(["attributes", "--html", str(html_path)])
+            self.assertEqual(code, 0)
+            payload = json.loads(stdout.getvalue())
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["groups"][0]["label"], "Talla")
+            self.assertEqual(payload["groups"][0]["values"], ["XS-S", "S-M"])
+
     def test_capture_rejects_invalid_output_name_before_browser(self) -> None:
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout):

@@ -71,6 +71,7 @@ import {
   permissionItems,
   visibleBuildEvents,
 } from "../sites/build";
+import { BuildAttributeAudit } from "../activity/BuildAttributeAudit";
 import { BuildVisualEvidence } from "../activity/BuildVisualEvidence";
 import { LazyAgentConversation } from "../activity/LazyAgentConversation";
 import { useBuildStream } from "../sites/useBuildStream";
@@ -1380,6 +1381,11 @@ export function BuildDetailPage() {
               该构建没有记录主机验证摘要。旧构建、取消或未进入候选安装的会话不会伪造验证结果。
             </p>
           )}
+          {messages?.attribute_audit ? (
+            <div className="mt-3">
+              <BuildAttributeAudit audit={messages.attribute_audit} />
+            </div>
+          ) : null}
         </div>
       </section>
       <section className="rounded-panel border border-line bg-surface px-4 py-4 sm:px-5">
@@ -1494,6 +1500,11 @@ export function BuildDetailPage() {
             : "沿用当前构建记录、会话和工作区；主机重新验证后写回本次构建，不创建新 build。",
         }}
       />
+      {messages?.attribute_audit ? (
+        <div className="mt-4">
+          <BuildAttributeAudit audit={messages.attribute_audit} />
+        </div>
+      ) : null}
       {messages?.visual_evidence ? (
         <div className="mt-4">
           <BuildVisualEvidence evidence={messages.visual_evidence} />

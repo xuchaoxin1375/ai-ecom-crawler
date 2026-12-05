@@ -1472,6 +1472,36 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertIn(str(runtime["build_python"]), agents)
         manager.shutdown()
 
+    def test_model_vision_support_reads_discovered_modalities(self) -> None:
+        from unittest.mock import patch
+
+        from ecom_crawler.builds import _model_vision_support
+
+        model = {"providerID": "commandcode", "id": "deepseek/deepseek-v4.1-flash"}
+        with patch(
+            "ecom_crawler.builds.model_metadata",
+            return_value={"capabilities": {"input": ["text", "image"]}},
+        ):
+            self.assertEqual(_model_vision_support(model), "supported")
+        with patch(
+            "ecom_crawler.builds.model_metadata",
+            return_value={"capabilities": {"input": ["text"]}},
+        ):
+            self.assertEqual(_model_vision_support(model), "unsupported")
+        with patch("ecom_crawler.builds.model_metadata", return_value=None):
+            self.assertEqual(
+                _model_vision_support({"providerID": "other", "id": "plain"}),
+                "unknown",
+            )
+
+    def test_attribute_profile_matches_category_family(self) -> None:
+        from ecom_crawler.builds import _attribute_profile
+
+        self.assertEqual(_attribute_profile("体育用品")["key"], "sports")
+        self.assertEqual(_attribute_profile("农业用品")["key"], "agriculture")
+        self.assertEqual(_attribute_profile("服装鞋帽")["key"], "wearables")
+        self.assertEqual(_attribute_profile("家居")["key"], "generic")
+
     def test_build_workspace_includes_probe_tools(self) -> None:
         adapter = FakeBuildAdapter(self.root)
         manager = self._manager(adapter)
@@ -1483,9 +1513,14 @@ class BuildWorkflowTests(unittest.TestCase):
         agents = (workspace / "work" / "AGENTS.md").read_text(encoding="utf-8")
         self.assertIn("## Workspace tools", agents)
         self.assertIn("probe.py capture", agents)
+        self.assertIn("probe.py attributes", agents)
+        self.assertIn("## Attribute audit", agents)
+        self.assertIn("## Model modality", agents)
+        self.assertIn("This build model accepts image input", agents)
         brief = (workspace / "input" / "build-brief.md").read_text(encoding="utf-8")
         self.assertIn("Workspace tools", brief)
         self.assertIn("\n- Workspace tools", brief)
+        self.assertIn("Model input modalities: `text, image`", brief)
         self.assertNotIn("packages.- Workspace", brief)
         manager.shutdown()
 

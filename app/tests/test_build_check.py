@@ -193,6 +193,48 @@ class BuildCheckTest(unittest.TestCase):
             codes = {warning["code"] for warning in report["warnings"]}
             self.assertIn("VISUAL_EVIDENCE_MISSING", codes)
 
+    def test_attribute_audit_evidence_is_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            rule_path = self._workspace(workspace, compose_specs=True)
+            self._sample(workspace)
+            evidence = workspace / "out" / "evidence" / "attributes.json"
+            evidence.parent.mkdir(parents=True)
+            evidence.write_text(
+                """
+                {
+                  "groups": [
+                    {
+                      "label": "Talla",
+                      "kind": "option",
+                      "values": ["S", "M"],
+                      "extracted_values": ["S", "M"],
+                      "status": "complete"
+                    }
+                  ]
+                }
+                """,
+                encoding="utf-8",
+            )
+
+            report = check_workspace(rule_path, workspace)
+
+            self.assertTrue(report["attribute_audit"]["available"])
+            self.assertEqual(report["attribute_audit"]["status"], "complete")
+            codes = {warning["code"] for warning in report["warnings"]}
+            self.assertNotIn("ATTRIBUTE_AUDIT_MISSING", codes)
+
+    def test_missing_attribute_audit_is_a_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            rule_path = self._workspace(workspace, compose_specs=True)
+            self._sample(workspace)
+
+            report = check_workspace(rule_path, workspace)
+
+            codes = {warning["code"] for warning in report["warnings"]}
+            self.assertIn("ATTRIBUTE_AUDIT_MISSING", codes)
+
     def test_audit_blocks_without_samples_is_an_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             workspace = Path(tmp)

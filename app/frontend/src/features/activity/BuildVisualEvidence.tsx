@@ -23,6 +23,19 @@ function statusLabel(status: string): string {
   return "不可用";
 }
 
+function reviewStatusLabel(status?: string): string {
+  if (status === "completed") return "已核对";
+  if (status === "pending_manual") return "待人工复核";
+  if (status === "blocked") return "已阻断";
+  return status || "未记录";
+}
+
+function visionLabel(status?: string): string {
+  if (status === "supported") return "模型支持";
+  if (status === "unsupported") return "模型不支持";
+  return status || "未记录";
+}
+
 function expectedLine(evidence: VisualEvidence): string | null {
   const expected = evidence.baseline?.expected;
   if (!expected?.name) return null;
@@ -101,6 +114,12 @@ export function BuildVisualEvidence({
       {expected ? (
         <p className="mt-2 truncate text-[11px] text-ink-3" title={expected}>
           预期：{expected}
+        </p>
+      ) : null}
+      {evidence?.review_status || evidence?.vision_supported ? (
+        <p className="mt-1 text-[11px] text-ink-3">
+          审阅：{reviewStatusLabel(evidence?.review_status)} · 识图：
+          {visionLabel(evidence?.vision_supported)}
         </p>
       ) : null}
       {evidence?.blocker ? (

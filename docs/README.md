@@ -181,6 +181,7 @@ updated: 2026-12-05
 | 按需 | [构建工作区站点地图探测工具](110-构建工作区站点地图探测工具设计.md) | `probe.py sitemap` 直接读取 XML／`.xml.gz`，输出 index／urlset、loc 数、gzip、语言前缀和完整 URL 正则匹配样例；不递归子图、不抓商品页、不改运行期；SPEC-110 已实现待验收 |
 | 按需 | [构建期 stealth 站点地图探测](111-构建期stealth站点地图探测设计.md) | `probe.py sitemap --engine stealth --warm-url ... --profile-dir ...` 先过首页验证，再通过同一浏览器上下文读取 sitemap；支持 `.xml.gz`、挑战失败和 profile 复用，不保存或导入 Cookie／凭据；SPEC-111 已实现待验收 |
 | 按需 | [CSV 预览搜索与 URL 采集核查](112-CSV预览搜索与URL采集核查设计.md) | CSV 预览新增全量关键词搜索、字段范围、缺图／缺价／缺描述筛选、表头排序和行复制；输入完整 URL 时同时核查 CSV 与本次运行工作项，显示已采集／失败／排除／处理中／未出现；保持现有 Cloudflare 风格紧凑工具栏，不重做页面；SPEC-112 已实现待验收 |
+| 按需 | [属性采集与审阅设计](113-属性采集与审阅设计.md) | 构建期盘点可购买选项、产品规格和变体规格表；`probe.py attributes` 试探，`attributes.json` 记录判断，`check_rule.py` 报告可见组缺失和表格被压平，构建详情显示属性审阅与模型识图状态；CSV 仍 9 列，结构化规格字段留待后续 |
 | 按需 | [引擎能力卡](engine/engine-capabilities.md) | 构建 Agent 的短小能力摘要：发现来源、推进方式、获取引擎、提取／校验／输出、已知缺口和来源；宿主注入构建 `input/`；修改运行时能力时同步升版本 |
 | 按需 | [规格索引与并行边界](specs/README.md) | 当前切片的 spec、AC、任务边界、RTM 和证据索引；多 agent 开工前先读，历史验收见[交接归档](15-交接-归档.md) |
 | 按需 | [方案 manifest JSON Schema](schema/manifest.schema.json) | 规则包（`rule_*`）与方案包（`plan_*`）的机器可校验结构；跨字段约束仍由执行器校验 |

@@ -38,8 +38,9 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 import yaml
 
+from .build_check import attribute_evidence_status as _attribute_evidence_status
 from .build_check import visual_evidence_status as _visual_evidence_status
-from .build_models import BuildModelPool, ModelPoolError
+from .build_models import BuildModelPool, ModelPoolError, model_metadata
 from .collection_policy import (
     default_rate_overrides,
     formal_collection_limits,
@@ -277,6 +278,100 @@ def default_model() -> dict[str, Any] | None:
     if variant:
         model["variant"] = variant
     return model
+
+
+KNOWN_MODEL_INPUT_MODALITIES = {
+    # Fallback for the curated models when OpenCode discovery has not run yet.
+    # Discovered metadata wins; this only avoids turning a known capability
+    # into "unknown" on a fresh process.
+    "commandcode/deepseek/deepseek-v4.1-flash": ("text", "image"),
+    "opencode-go/deepseek-v4.1-flash": ("text", "image"),
+}
+
+
+def _model_input_modalities(model: dict[str, Any] | None) -> list[str]:
+    """Return the discovered input modalities for a selected build model."""
+
+    if not model:
+        return []
+    ref = f"{model.get('providerID') or ''}/{model.get('id') or ''}"
+    metadata = model_metadata(ref) or {}
+    capabilities = metadata.get("capabilities")
+    capabilities = capabilities if isinstance(capabilities, dict) else {}
+    raw = capabilities.get("input")
+    if isinstance(raw, list):
+        values = [str(item) for item in raw if isinstance(item, str) and item]
+        if values:
+            return values
+    return list(KNOWN_MODEL_INPUT_MODALITIES.get(ref, ()))
+
+
+def _model_vision_support(model: dict[str, Any] | None) -> str:
+    """Return ``supported``, ``unsupported`` or ``unknown`` for image input."""
+
+    inputs = _model_input_modalities(model)
+    if not inputs:
+        return "unknown"
+    return "supported" if "image" in inputs else "unsupported"
+
+
+def _attribute_profile(category: str) -> dict[str, Any]:
+    """Return a small expected-attribute checklist for the task category."""
+
+    text = (category or "").strip().casefold()
+    if any(word in text for word in ("农", "园艺", "肥料", "种子", "农药", "agric")):
+        return {
+            "key": "agriculture",
+            "expected": [
+                "net_weight_or_volume",
+                "formulation",
+                "active_ingredient",
+                "application",
+                "safety_interval",
+                "registration",
+            ],
+        }
+    if any(word in text for word in ("服装", "衣", "鞋", "帽", "穿戴", "apparel", "wear")):
+        return {
+            "key": "wearables",
+            "expected": [
+                "size",
+                "color",
+                "material",
+                "fit",
+                "gender",
+                "age",
+                "care",
+            ],
+        }
+    if any(
+        word in text
+        for word in ("运动", "体育", "户外", "骑行", "滑雪", "滑板", "sport", "outdoor")
+    ):
+        return {
+            "key": "sports",
+            "expected": [
+                "size",
+                "color",
+                "material",
+                "certification",
+                "weight",
+                "sport",
+                "skill_level",
+            ],
+        }
+    return {
+        "key": "generic",
+        "expected": [
+            "size",
+            "color",
+            "material",
+            "dimensions",
+            "weight",
+            "model",
+            "certification",
+        ],
+    }
 
 
 def default_permissions(
@@ -1197,6 +1292,7 @@ def _visual_payload(record: BuildRecord) -> dict[str, Any]:
             "missing": ["workspace"],
             "blocker": None,
             "review_status": "",
+            "vision_supported": "",
             "baseline": None,
         }
     status = _visual_evidence_status(record.workspace)
@@ -1251,8 +1347,25 @@ def _visual_payload(record: BuildRecord) -> dict[str, Any]:
         "missing": list(status.get("missing") or []),
         "blocker": _visual_text(status.get("blocker"), limit=300),
         "review_status": _visual_text(status.get("review_status"), limit=40) or "",
+        "vision_supported": (
+            _visual_text(status.get("vision_supported"), limit=40) or ""
+        ),
         "baseline": _visual_baseline(root),
     }
+
+
+def _attribute_payload(record: BuildRecord) -> dict[str, Any]:
+    if not record.workspace:
+        return {
+            "available": False,
+            "status": "unavailable",
+            "groups": [],
+            "category_profile": None,
+            "summary": {},
+            "missing": ["workspace"],
+            "notes": "",
+        }
+    return _attribute_evidence_status(record.workspace)
 
 
 def _value_strings(value: Any, *, limit: int = 40) -> list[str]:
@@ -2855,6 +2968,7 @@ class BuildManager:
     ) -> BuildTask:
         entry_url = _entry_url(site)
         workspace_path = self.workspace_root / record.build_id
+        model = record.model or self.model
         skill_roots = self._skill_roots()
         skill_manifest = self._skill_manifest(skill_roots)
         product_budget = max(
@@ -2915,7 +3029,7 @@ class BuildManager:
                 "max_requests": max(30, product_budget * 6),
             },
             tools=["shell", "read", "write", "edit", "webfetch", "websearch"],
-            model=record.model or self.model,
+            model=model,
             workspace=str(workspace_path),
             output_dir=str(workspace_path / "out" / "plan"),
             notes=(
@@ -2943,6 +3057,13 @@ class BuildManager:
                 "robots_note": str(request.get("robots_note") or ""),
                 "robots_sitemaps": list(request.get("robots_sitemaps") or []),
                 "engine_capabilities": engine_meta,
+                "model_inputs": _model_input_modalities(model),
+                "model_vision_supported": _model_vision_support(model),
+                "category": (
+                    str(origin_task.category or "").strip()
+                    if origin_task is not None
+                    else ""
+                ),
                 **catalog,
                 **archive,
             },
@@ -3172,7 +3293,7 @@ class BuildManager:
             )
         self._write_runtime_inputs(input_dir)
         (session.workspace.work_dir / "AGENTS.md").write_text(
-            self._agent_rules(),
+            self._agent_rules(task),
             encoding="utf-8",
         )
         self._write_workspace_check(session.workspace, self.build_python.path)
@@ -3586,7 +3707,7 @@ raise SystemExit(main(sys.argv[1:]))
         )
         self._write_runtime_inputs(input_dir)
         (session.workspace.work_dir / "AGENTS.md").write_text(
-            self._agent_rules(),
+            self._agent_rules(task),
             encoding="utf-8",
         )
         self._write_workspace_check(session.workspace, self.build_python.path)
@@ -3633,7 +3754,7 @@ raise SystemExit(main(sys.argv[1:]))
         )
         self._write_runtime_inputs(input_dir)
         (session.workspace.work_dir / "AGENTS.md").write_text(
-            self._agent_rules(),
+            self._agent_rules(task),
             encoding="utf-8",
         )
         self._write_workspace_check(session.workspace, self.build_python.path)
@@ -3842,6 +3963,7 @@ raise SystemExit(main(sys.argv[1:]))
         )[:8]
         sample_lines = "\n".join(f"- {url}" for url in sample_urls)
         reason_text = reason.strip() or "Host content audit found description or field gaps."
+        model_inputs = ", ".join(task.extra.get("model_inputs") or []) or "unknown"
         runtime_lines = _runtime_task_lines(runtime)
         version_text = (
             ", ".join(f"`{version}`" for version in existing_versions or [])
@@ -3870,6 +3992,7 @@ from scratch. The previous rule is available at
 - Market / locale: `{site.market or "unknown"}` / `{site.language or "unknown"}`
 - Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
+- Model input modalities: `{model_inputs}`
 {format_brief_line(self.build_python)}
 {self._workspace_tools_line()}
 - Previous rule: `{site.rule_id or "?"}@{site.rule_version or "?"}`
@@ -3904,17 +4027,22 @@ from scratch. The previous rule is available at
   for operator activation; legacy activation mode can activate it automatically.
 - Inspect 3–5 representative product pages, including at least one page whose
   description is split into a narrative block and a specification/feature list.
+- Inventory visible option groups and specification tables with
+  `python probe.py attributes --html samples/<page>.html`, then write
+  `../out/evidence/attributes.json`; see `AGENTS.md` for the shape. Cover color,
+  size, material, certification and other groups the category expects.
 - If descriptions are split, use a `compose` fallback to merge the real blocks
   in DOM order and `exclude_selectors` for promo badges. `compose` uses
   `parts:` (a list of `{{type: css_html, selector: ...}}`); `audit` uses
   `blocks:`. Do not confuse the two. Declare every merged block under
   `extract.fields.description_html.audit.blocks`; the host fails validation
   when a present block is missing from the final HTML.
-- Keep specification tables in `description_html`; `options`/`attributes` are
-  only for purchasable options. Drop placeholder prompts such as `Select`,
-  `Select First:`, `Please select`, `Choose...`, `value=NULL_` and disabled or
-  hidden options; also drop a group when it contains only placeholders.
-  `normalize.options.exclude_placeholders` defaults to true; use
+- Keep specification tables in `description_html`; use `css_html` for a real
+  `<table>` instead of `css_text`, which flattens rows and columns. `options`/
+  `attributes` are only for purchasable options. Drop placeholder prompts such
+  as `Select`, `Select First:`, `Please select`, `Choose...`, `value=NULL_` and
+  disabled or hidden options; also drop a group when it contains only
+  placeholders. `normalize.options.exclude_placeholders` defaults to true; use
   `placeholder_values`/`placeholder_texts` only for site-specific wording.
 - For site-specific text cleanup, use `schema_version: "1.4"`, `"1.5"` or `"1.6"` and field or
   fallback `transforms` (`regex_replace`, `strip_prefix/suffix`,
@@ -3992,6 +4120,7 @@ Use these URLs only if relevant to the repair.
         )[:8]
         sample_lines = "\n".join(f"- {url}" for url in sample_urls)
         reason_text = reason.strip() or "Operator requested a full rule rewrite."
+        model_inputs = ", ".join(task.extra.get("model_inputs") or []) or "unknown"
         runtime_lines = _runtime_task_lines(runtime)
         version_text = (
             ", ".join(f"`{version}`" for version in existing_versions or [])
@@ -4019,6 +4148,7 @@ prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
 - Market / locale: `{site.market or "unknown"}` / `{site.language or "unknown"}`
 - Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
+- Model input modalities: `{model_inputs}`
 {format_brief_line(self.build_python)}
 {self._workspace_tools_line()}
 - Previous rule: `{site.rule_id or "?"}@{site.rule_version or "?"}`
@@ -4049,15 +4179,19 @@ prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
   is not in the existing managed versions list. The host rejects collisions.
 - Do not copy the old selectors blindly. Use the existing rule and task
   evidence to understand what failed, then write a coherent replacement.
-- Inspect the entry page and 3–5 representative product pages. If descriptions
-  are split, use a `compose` fallback to merge the real blocks in DOM order and
+- Inspect the entry page and 3–5 representative product pages. Inventory visible
+  option groups and specification tables with
+  `python probe.py attributes --html samples/<page>.html`, then write
+  `../out/evidence/attributes.json`; see `AGENTS.md` for the shape.
+  If descriptions are split, use a `compose` fallback to merge the real blocks in DOM order and
   `exclude_selectors` for promo badges. Use `parts:` for compose and `blocks:`
   for audit; declare every merged block under
   `extract.fields.description_html.audit.blocks`.
-- Keep specification tables in `description_html`; `options`/`attributes` are
-  only for purchasable options. Drop placeholder prompts such as `Select`,
-  `Select First:`, `Please select`, `Choose...`, `value=NULL_` and disabled or
-  hidden options; drop a group when it contains only placeholders.
+- Keep specification tables in `description_html`; use `css_html` for a real
+  `<table>` instead of `css_text`, which flattens rows and columns. `options`/
+  `attributes` are only for purchasable options. Drop placeholder prompts such
+  as `Select`, `Select First:`, `Please select`, `Choose...`, `value=NULL_` and
+  disabled or hidden options; drop a group when it contains only placeholders.
 - For site-specific text cleanup, use `schema_version: "1.4"`, `"1.5"` or `"1.6"` and
   field or fallback `transforms` (`regex_replace`, `strip_prefix/suffix`,
   `replace_literals`, `reject_if`, `accept_if`, ...). Do not write arbitrary
@@ -4106,7 +4240,7 @@ Use these URLs only if relevant to the rebuild.
     def _rebuild_run_prompt(self, site: BuildTarget) -> str:
         return self._prompt_text("rebuild", site.site_key)
 
-    def _agent_rules(self) -> str:
+    def _agent_rules(self, task: BuildTask | None = None) -> str:
         rules = """# Build agent operating rules
 
 Read first, in this order:
@@ -4361,12 +4495,124 @@ expand engine capabilities.
 Write only the files named in the brief. The rule must remain a declarative
 candidate; the host validates and installs it.
 """
+        rules = rules.replace(
+            "- If the model cannot inspect images, set `review.status` to "
+            "`pending_manual`;\n  never write that visual review passed.",
+            "- Follow the model modality instruction above; never write a visual "
+            "review as passed when the images were not inspected.",
+            1,
+        )
+        if task is not None:
+            rules = rules.replace(
+                "## Visual evidence",
+                self._attribute_rules(task) + "## Visual evidence",
+                1,
+            )
+            rules = rules.replace(
+                "## Visual evidence",
+                self._vision_rules(task) + "## Visual evidence",
+                1,
+            )
         runtime_rules = format_agent_rules(self.build_python)
         return rules.replace(
             "## Source of truth and precedence",
             runtime_rules + "\n## Source of truth and precedence",
             1,
         )
+
+    def _attribute_rules(self, task: BuildTask) -> str:
+        category = str(task.extra.get("category") or "").strip()
+        profile = _attribute_profile(category)
+        expected = ", ".join(f"`{name}`" for name in profile["expected"])
+        expected_json = json.dumps(profile["expected"], ensure_ascii=False)
+        return f"""## Attribute audit
+
+- Before writing or repairing the rule, inventory visible attribute-like
+  groups and specification tables. Run
+  `python probe.py attributes --html samples/<page>.html` on a representative
+  product page. It reports select/radio/swatch groups, tables and key/value
+  blocks; it is a probe, not the final classification.
+- Classify every reported group as one of: `option` (purchasable choice),
+  `product_spec` (one product-level value), `variant_spec` (per-variant table),
+  or `excluded` (promo, recommendation, quantity, filter). Do not silently
+  ignore a group.
+- Write `../out/evidence/attributes.json` with the groups you checked. Keep
+  values short and include the selector and a one-line reason:
+
+  ```json
+  {{
+    "schema_version": "1.0",
+    "sample_url": "https://example.com/product",
+    "category_profile": {{"key": "{profile['key']}", "expected": {expected_json}}},
+    "groups": [
+      {{
+        "label": "Talla",
+        "kind": "option",
+        "selector": ".pi_size_selector [role=radio]",
+        "values": ["XS-S", "S-M", "L-XL"],
+        "extracted_values": ["XS-S", "S-M", "L-XL"],
+        "status": "complete",
+        "note": "radio group in the buy box"
+      }}
+    ],
+    "summary": {{"option_groups": 1, "option_values": 3}}
+  }}
+  ```
+
+- `extract.fields.options` is only for purchasable configuration values.
+  `attributes` in the export remains that same option set; specification
+  values do not belong there. If the page exposes color, size, material, finish
+  or another configuration group, declare it even when it is rendered as
+  swatches or radio cards instead of a native select.
+- If a specification block is a real table (`<table>`), extract it as
+  `css_html` and keep the table. Do not use `css_text` for a table; that
+  flattens rows and columns into one string. If the table is variant-level
+  rather than product-level, record it as `variant_spec` and explain the
+  choice.
+- Category hint: `{category or "unknown"}`. Expected groups for this category:
+  {expected}. Mark each one `complete`, `missing` or `not_applicable` with a
+  short note; use the page evidence, not a generic assumption.
+- Run `python check_rule.py` after writing the audit. Missing or partial
+  attribute evidence is a warning in this pilot, not a silent pass.
+
+"""
+
+    def _vision_rules(self, task: BuildTask) -> str:
+        inputs = list(task.extra.get("model_inputs") or [])
+        support = str(task.extra.get("model_vision_supported") or "unknown")
+        if support == "supported":
+            instruction = (
+                "This build model accepts image input "
+                f"({', '.join(inputs)}). Open "
+                "`../out/evidence/visual/product-viewport.png` and "
+                "`../out/evidence/visual/product-image.webp` with the read tool "
+                "and inspect them directly. In `baseline.json` set "
+                "`review.status` to `completed`, `review.vision_supported` to "
+                "`true`, and add a short `review.notes` describing what you saw. "
+                "If the read tool cannot return the image, set `pending_manual`, "
+                "`vision_supported` to `false`, and record the tool result."
+            )
+        elif support == "unsupported":
+            instruction = (
+                "This build model accepts text input only. Set `review.status` "
+                "to `pending_manual` and `review.vision_supported` to `false`; "
+                "never claim that you inspected the images."
+            )
+        else:
+            instruction = (
+                "The host could not determine whether this model accepts image "
+                "input. Try opening the screenshot with the read tool. If the "
+                "tool returns an image that you can inspect, set `review.status` "
+                "to `completed` and `review.vision_supported` to `true`; if not, "
+                "set `pending_manual`, `vision_supported` to `false`, and record "
+                "the tool result."
+            )
+        return f"""## Model modality
+
+- {instruction}
+- Visual review is evidence, not a substitute for structured extraction.
+
+"""
 
     @staticmethod
     def _workspace_tools_line() -> str:
@@ -4596,6 +4842,7 @@ candidate; the host validates and installs it.
         )
         product_source_currency = expected_currency or "<verified ISO currency>"
         resource_section = self._resource_section(task)
+        model_inputs = ", ".join(task.extra.get("model_inputs") or []) or "unknown"
         task_rule_id = str(task.extra.get("task_rule_id") or "").strip()
         rule_id_line = (
             f"- `rule_id`: must be `{task_rule_id}` for this task; do not invent "
@@ -4627,6 +4874,7 @@ by the host and can automatically queue collection for the site.
 
 - Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
+- Model input modalities: `{model_inputs}`
 {format_brief_line(self.build_python)}
 {self._workspace_tools_line()}
 Budget: follow the budget checkpoints in `AGENTS.md`; the host runs its own
@@ -4795,12 +5043,16 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   images, names, descriptions, categories and every other field.
 - For `options`, first inventory every attribute-like control in the buy box,
   not just `#options`: native selects, radios, swatches, and separate
-  `#additions`/paid-upgrade containers. Use the visible label and container
-  selector for each group; include size, material, colour, finish, frame, and
-  other configuration choices; exclude accessories, services, gift wrap, and
-  warranties. A price delta does not decide inclusion; strip it from the value.
-  `group_selector` may be a comma-separated selector list when a page splits
-  groups across containers.
+  `#additions`/paid-upgrade containers. Run
+  `python probe.py attributes --html samples/<page>.html` and compare its
+  groups with the rule. Use the visible label and container selector for each
+  group; include size, material, colour, finish, frame, and other configuration
+  choices; exclude accessories, services, gift wrap, and warranties. A price
+  delta does not decide inclusion; strip it from the value. `group_selector`
+  may be a comma-separated selector list when a page splits groups across
+  containers. Colour and size cards rendered as `role="radiogroup"` or swatch
+  elements are still purchasable options; do not declare them only when they
+  happen to be native `<select>` elements.
 - Use `option_groups` with `json_ld: true` when the page has a `ProductGroup`
   with `hasVariant` and the static DOM omits dependent variant groups. DOM
   labels and order define the groups; each variant's `additionalProperty` and
@@ -4816,7 +5068,9 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   `{{type: css_html, selector: ...}}`); the description audit uses `blocks:`.
   Add `extract.fields.description_html.audit.blocks` for every block used
   (narrative, feature list, specification tab); the host fails validation when
-  a present block is not represented in the final `description_html`.
+  a present block is not represented in the final `description_html`. Use
+  `css_html` for a real `<table>`; `css_text` collapses rows and columns into
+  one string and loses the specification structure.
   `audit.blocks` is a list of mappings, not selectors:
 
   ```yaml
@@ -4883,9 +5137,14 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
 - `output`: `url_list.enabled: true`, `product_csv.enabled: true`,
   `product_csv.columns: 9`, `task_result: true`.
 
-Inspect a product page to confirm selectors. For catalog scope, include
-representative sample URLs up to the host sample budget. For a single-product
-target, record just the submitted URL. Record any sample limitations.
+Inspect a product page to confirm selectors. Inventory visible groups with
+`python probe.py attributes --html samples/<page>.html`, then write
+`../out/evidence/attributes.json` with `option`, `product_spec`,
+`variant_spec` and `excluded` groups. See the attribute audit section in
+`AGENTS.md` for the shape and the category checklist. For catalog scope,
+include representative sample URLs up to the host sample budget. For a
+single-product target, record just the submitted URL. Record any sample
+limitations.
 
 ## Market and currency check
 
@@ -5269,6 +5528,9 @@ correct the rule; a currency or market mismatch fails host validation.
             validation: dict[str, Any] | None = None
             archive_stats: dict[str, Any] | None = None
             visual_evidence = _visual_evidence_status(Path(session.workspace.root))
+            attribute_evidence = _attribute_evidence_status(
+                Path(session.workspace.root)
+            )
             try:
                 rule_path = self._find_rule(session)
                 rule = load_rule(rule_path)
@@ -5568,6 +5830,7 @@ correct the rule; a currency or market mismatch fails host validation.
             )
             validation = normalize_validation(validation, change_summary)
             validation["visual_evidence"] = visual_evidence
+            validation["attribute_audit"] = attribute_evidence
             with self._install_lock:
                 current = self.store.get_build(build_id)
                 if current is not None and current.state == "VALIDATING" and not self._stopping.is_set():
@@ -5656,6 +5919,11 @@ correct the rule; a currency or market mismatch fails host validation.
         elif visual_evidence["status"] != "complete":
             missing = "、".join(visual_evidence["missing"][:4])
             note += f"；视觉证据缺失：{missing}"
+        attribute_evidence = validation.get("attribute_audit") or {}
+        if attribute_evidence.get("status") == "missing":
+            note += "；属性审阅证据缺失"
+        elif attribute_evidence.get("status") == "partial":
+            note += "；属性审阅不完整"
         if task_definition is not None:
             current_rule = (
                 self.store.get_rule_version(
@@ -7213,6 +7481,7 @@ correct the rule; a currency or market mismatch fails host validation.
         if record is None:
             raise KeyError(f"unknown build: {build_id}")
         visual_evidence = _visual_payload(record)
+        attribute_audit = _attribute_payload(record)
         trace_path = (
             Path(record.workspace) / "out" / "trace.json"
             if record.workspace
@@ -7279,6 +7548,7 @@ correct the rule; a currency or market mismatch fails host validation.
                 "timeline": self._clean_display_items(timeline),
                 "timeline_truncated": timeline_truncated,
                 "visual_evidence": visual_evidence,
+                "attribute_audit": attribute_audit,
                 "truncated": False,
             }
         events: list[Any] = []
@@ -7318,6 +7588,7 @@ correct the rule; a currency or market mismatch fails host validation.
             "timeline": self._clean_display_items(timeline),
             "timeline_truncated": timeline_truncated,
             "visual_evidence": visual_evidence,
+            "attribute_audit": attribute_audit,
             "truncated": any(
                 bool((event.data or {}).get("truncated")) for event in events
             ),

@@ -19,6 +19,11 @@ from typing import Any
 import yaml
 from lxml import html as lxml_html
 
+from .attribute_audit import (
+    compare_option_groups,
+    inventory_html,
+    table_flattening_warnings,
+)
 from .executor.extract import HtmlPage, extract_product
 from .executor.preflight import preflight_rule
 from .runtime.rule import RuleError, load_rule
@@ -55,7 +60,8 @@ def check_workspace(
         skip_reason=None if report.get("ok") else "rule preflight failed",
     )
     visual = visual_evidence_status(root)
-    _merge_workspace_checks(report, samples, visual)
+    attributes = attribute_evidence_status(root)
+    _merge_workspace_checks(report, samples, visual, attributes)
     return report
 
 
@@ -96,7 +102,9 @@ def audit_saved_samples(
     try:
         rule = load_rule(rule_path)
         plan = rule.product_plan()
-    except (RuleError, OSError) as exc:
+        rule_payload = yaml.safe_load(Path(rule_path).read_text(encoding="utf-8"))
+        rule_payload = rule_payload if isinstance(rule_payload, dict) else {}
+    except (RuleError, OSError, yaml.YAMLError) as exc:
         result["ok"] = False
         result["skipped"] = f"{type(exc).__name__}: {exc}"
         return result
@@ -113,6 +121,12 @@ def audit_saved_samples(
             continue
         values = product.values
         amount = values.get("price.amount")
+        page_html = body.decode("utf-8", errors="replace")
+        inventory = inventory_html(page_html, url=url)
+        attribute_gaps = compare_option_groups(
+            inventory, str(values.get("options") or "")
+        )
+        table_warnings = table_flattening_warnings(rule_payload, page_html)
         item.update(
             {
                 "name": str(values.get("name") or ""),
@@ -134,6 +148,9 @@ def audit_saved_samples(
                     ).get("missing_blocks")
                     or []
                 ],
+                "attribute_inventory": inventory.get("summary") or {},
+                "attribute_gaps": attribute_gaps,
+                "table_warnings": table_warnings,
             }
         )
         result["results"].append(item)
@@ -197,6 +214,7 @@ def visual_evidence_status(workspace_root: str | Path) -> dict[str, Any]:
     screenshot = ""
     product_image = ""
     review_status = ""
+    vision_supported = ""
     blocker = ""
     baseline = root / "baseline.json"
     compare = root / "compare.md"
@@ -222,6 +240,11 @@ def visual_evidence_status(workspace_root: str | Path) -> dict[str, Any]:
             review = payload.get("review")
             review = review if isinstance(review, dict) else {}
             review_status = str(review.get("status") or "").strip()
+            raw_vision = review.get("vision_supported")
+            if isinstance(raw_vision, bool):
+                vision_supported = "supported" if raw_vision else "unsupported"
+            elif isinstance(raw_vision, str) and raw_vision.strip():
+                vision_supported = raw_vision.strip()
             for source in (capture, review):
                 raw_blocker = source.get("blocker")
                 if isinstance(raw_blocker, str) and raw_blocker.strip():
@@ -265,8 +288,97 @@ def visual_evidence_status(workspace_root: str | Path) -> dict[str, Any]:
         "screenshot": screenshot,
         "product_image": product_image,
         "review_status": review_status,
+        "vision_supported": vision_supported,
         "blocker": blocker,
     }
+
+
+def attribute_evidence_status(workspace_root: str | Path) -> dict[str, Any]:
+    """Read the agent's attribute audit evidence without failing the build.
+
+    The pilot treats the evidence as a soft requirement: a missing or partial
+    audit becomes a warning so the operator can see what the agent checked,
+    while existing rules keep validating.  The file is ``attributes.json``
+    under ``out/evidence/``; see the build agent rules for its shape.
+    """
+
+    root = Path(workspace_root) / "out" / "evidence"
+    path = root / "attributes.json"
+    empty = {
+        "available": path.is_file(),
+        "status": "missing",
+        "groups": [],
+        "category_profile": None,
+        "summary": {},
+        "missing": ["attributes.json"],
+        "notes": "",
+    }
+    if not path.is_file():
+        return empty
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {
+            **empty,
+            "available": True,
+            "status": "unavailable",
+            "missing": ["attributes.json (unreadable)"],
+        }
+    if not isinstance(payload, dict):
+        return {
+            **empty,
+            "available": True,
+            "status": "unavailable",
+            "missing": ["attributes.json (object expected)"],
+        }
+    raw_groups = payload.get("groups")
+    groups: list[dict[str, Any]] = []
+    if isinstance(raw_groups, list):
+        for raw in raw_groups[:50]:
+            if not isinstance(raw, dict):
+                continue
+            values = _string_list(raw.get("values") or raw.get("visible_values"))
+            extracted = _string_list(
+                raw.get("extracted_values") or raw.get("extracted")
+            )
+            groups.append(
+                {
+                    "label": str(raw.get("label") or raw.get("name") or "").strip(),
+                    "kind": str(raw.get("kind") or "").strip(),
+                    "selector": str(raw.get("selector") or "").strip(),
+                    "values": values[:50],
+                    "extracted_values": extracted[:50],
+                    "status": str(raw.get("status") or "unknown").strip(),
+                    "note": str(raw.get("note") or "").strip()[:500],
+                }
+            )
+    statuses = {group["status"] for group in groups}
+    if not groups:
+        status = "partial"
+        missing = ["groups"]
+    elif statuses & {"missing", "partial", "unknown"}:
+        status = "partial"
+        missing = []
+    else:
+        status = "complete"
+        missing = []
+    summary = payload.get("summary")
+    profile = payload.get("category_profile")
+    return {
+        "available": True,
+        "status": status,
+        "groups": groups,
+        "category_profile": profile if isinstance(profile, dict) else None,
+        "summary": summary if isinstance(summary, dict) else {},
+        "missing": missing,
+        "notes": str(payload.get("notes") or "").strip()[:1000],
+    }
+
+
+def _string_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item).strip() for item in value if str(item).strip()]
 
 
 def _visual_capture_value(
@@ -351,6 +463,7 @@ def _merge_workspace_checks(
     report: dict[str, Any],
     samples: dict[str, Any],
     visual: dict[str, Any],
+    attributes: dict[str, Any],
 ) -> None:
     """Attach local findings to the preflight report and recompute ``ok``."""
 
@@ -358,6 +471,7 @@ def _merge_workspace_checks(
     warnings: list[dict[str, Any]] = report.setdefault("warnings", [])
     report["samples"] = samples
     report["visual"] = visual
+    report["attribute_audit"] = attributes
 
     if samples.get("skipped"):
         errors.append(
@@ -417,6 +531,49 @@ def _merge_workspace_checks(
                     ),
                 }
             )
+        for gap in item.get("attribute_gaps") or []:
+            warnings.append(
+                {
+                    "code": "SAMPLE_ATTRIBUTE_GAP",
+                    "message": (
+                        f"{label}: visible option group "
+                        f"{gap.get('group')!r} is {gap.get('status')}; "
+                        f"visible={len(gap.get('visible_values') or [])}, "
+                        f"extracted={len(gap.get('extracted_values') or [])}"
+                    ),
+                }
+            )
+        for table in item.get("table_warnings") or []:
+            warnings.append(
+                {
+                    "code": "SAMPLE_TABLE_FLATTENED",
+                    "message": (
+                        f"{label}: {table.get('selector')} has a "
+                        f"{table.get('rows')}x{table.get('columns')} table but "
+                        "is extracted as text"
+                    ),
+                }
+            )
+    if attributes.get("status") == "missing":
+        warnings.append(
+            {
+                "code": "ATTRIBUTE_AUDIT_MISSING",
+                "message": (
+                    "attribute audit evidence is missing; write "
+                    "out/evidence/attributes.json with the visible groups"
+                ),
+            }
+        )
+    elif attributes.get("status") == "partial":
+        warnings.append(
+            {
+                "code": "ATTRIBUTE_AUDIT_PARTIAL",
+                "message": (
+                    "attribute audit has missing or partial groups; review "
+                    "out/evidence/attributes.json before finishing"
+                ),
+            }
+        )
     if visual.get("status") == "missing":
         warnings.append(
             {

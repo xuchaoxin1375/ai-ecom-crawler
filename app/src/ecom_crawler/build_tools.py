@@ -899,6 +899,40 @@ def cmd_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_attributes(args: argparse.Namespace) -> int:
+    from .attribute_audit import inventory_html
+
+    path = Path(args.html).expanduser()
+    if not path.is_file():
+        _print_json(
+            {
+                "ok": False,
+                "command": "attributes",
+                "error": f"HTML file not found: {path}",
+            }
+        )
+        return 2
+    try:
+        body = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        _print_json(
+            {
+                "ok": False,
+                "command": "attributes",
+                "error": f"cannot read {path}: {exc}",
+            }
+        )
+        return 2
+    result = inventory_html(
+        body,
+        url=args.url or "",
+        container_selector=args.container or "",
+    )
+    result["html"] = str(path)
+    _print_json(result)
+    return 0
+
+
 _CHECK_LABEL_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
@@ -1207,7 +1241,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="probe.py",
         description=(
             "Host-provided build workspace helper for fetching samples, "
-            "inspecting sitemaps and saved HTML, and capturing visual evidence."
+            "inspecting sitemaps and saved HTML, inventorying attributes, "
+            "and capturing visual evidence."
         ),
     )
     parser.add_argument(
@@ -1327,6 +1362,19 @@ def build_parser() -> argparse.ArgumentParser:
     inspect.add_argument("--limit", type=int, default=5, help="matches per selector")
     inspect.add_argument("--max-chars", type=int, default=500)
     inspect.set_defaults(handler=cmd_inspect)
+
+    attributes = subparsers.add_parser(
+        "attributes",
+        help="inventory visible option groups, tables and key/value specs in saved HTML",
+    )
+    attributes.add_argument("--html", required=True)
+    attributes.add_argument("--url", default="", help="page URL for the report")
+    attributes.add_argument(
+        "--container",
+        default="",
+        help="CSS container selector; defaults to the product/main area",
+    )
+    attributes.set_defaults(handler=cmd_attributes)
 
     capture = subparsers.add_parser(
         "capture", help="capture a product screenshot and image with Playwright"
