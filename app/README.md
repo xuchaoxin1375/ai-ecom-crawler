@@ -39,7 +39,7 @@
 - 前端：`frontend/` 是唯一 React 前端，覆盖任务工作台（任务树、最近任务、运行信息）、任务列表／详情、构建记录／详情、模型配置和系统设置；批次列表、批次详情、站点详情和批次导入弹窗已退役。
 - 任务接入入口：没有规则的任务节点在启动时创建接入构建；构建成功后规则以 `candidate` 安装，任务节点随即拥有可用规则。已有规则的任务可启动运行、查看构建时间线和候选版本；修复默认只产生候选，需在任务详情人工激活。修复 brief 自动带当前任务的计数、覆盖、内容审计、前 10 条质量异常和最多 8 个样本 URL。任务详情提供 SSE 构建时间线（思考、工具调用、可见文本按时间合并；思考默认展开并实时追加）、“验证失败后自动修复 1 轮”、“全量目录”和“归档样例页面”；本地试点默认开启实时思考并写入 trace，`ECOM_BUILD_CAPTURE_REASONING=0`／`ECOM_BUILD_PERSIST_REASONING=0` 可关闭；构建启动前 host 机会式探测 robots.txt，只把 `Sitemap:` URL 注入 brief，失败不阻塞，不读整份、不按 disallow 拦截；构建 workspace 写入 `work/AGENTS.md` 固定阅读顺序和“不要读 robots 全文”的规则；全量目录只提高规则目标商品数，验证仍用少量商品，通过后从任务节点启动全量采集，不设商品数或时长上限。
 - 描述块合成与审计：规则可用 `compose` 按 DOM 顺序合并叙事正文、`ul.feature-list`、规格标签页等多个块，块级去重并支持 `exclude_selectors` 排除促销角标；`extract.fields.description_html.audit.blocks` 声明必须进入最终描述的页面块。主机验证会检查 `content_audit.description_gaps`，有缺口时触发自动修复；任务结果的 `content_audit` 记录审计商品数和缺口样例，任务详情显示“内容完整度”。
-- 已采数据预览：站点详情在任务运行中每 3 秒刷新最近有效商品，展示图片、名称、价格、品牌／分类和来源链接；任务结束后保留最近 10 条预览。下方“CSV 表格预览”按导出 9 列结构分页展示（运行中读 `products.jsonl`，结束后读 `products.csv`）；点击主图在弹窗内查看大图并支持缩放、复制 URL、下载和打开原图，点击“查看全文”在弹窗内查看完整描述并支持复制文本／HTML 和在应用内预览来源页。
+- 已采数据预览：站点详情在任务运行中每 3 秒刷新最近有效商品，展示图片、名称、价格、品牌／分类和来源链接；任务结束后保留最近 10 条预览。下方“CSV 表格预览”按导出 9 列结构分页展示（运行中读 `products.jsonl`，结束后读 `products.csv`），支持关键词搜索、字段范围、缺图／缺价／缺描述筛选、表头排序和行复制；输入完整 URL 可核查本次运行的 CSV 命中与工作项状态；点击主图在弹窗内查看大图并支持缩放、复制 URL、下载和打开原图，点击“查看全文”在弹窗内查看完整描述并支持复制文本／HTML 和在应用内预览来源页。
 - 构建 trace：每次构建在 `out/trace.json`／`out/trace.md` 记录阶段、工具调用、输入摘要、截断输出、可见消息、tokens／费用、主机验证结果、自动修复轮次和样例存档统计；本地试点默认捕获并写入 reasoning，并写 `out/agent-activity.jsonl`；`ECOM_BUILD_CAPTURE_REASONING=0`／`ECOM_BUILD_PERSIST_REASONING=0` 可关闭。模型、provider 和 variant（思考等级）在构建状态和 trace 中标出。验证前先静态编译规则里的 CSS／XPath 选择器，避免把 `plan_error` 拖到真实抓取阶段。
 - Agent 对话时间线：构建和任务详情先显示启动指令、`build-brief.md`、自动修复和人工补充指令；输入指令卡默认收起，点击卡片或全局“展开全部”展开，简报作为二级折叠；输入提示词写在构建工作区 `out/prompts.jsonl`，人工补充指令正文写入 `build_continuations.message_text`。构建、修复、重写启动指令使用中文，`work/AGENTS.md` 要求可见思考摘要、过程说明和总结使用简体中文；代码、路径、YAML 键、选择器、URL 和站点原文保持原样，历史构建不回溯。Markdown 使用 Streamdown（CJK 插件）；代码块按 L0／L1／L2／L3 + D 分级，围栏、`write` 和 `edit`／`patch` 使用行号与精细 Shiki 分包高亮，未知语言回退纯文本，完整源码仍用 CodeViewer；失败、中断和成功构建都可继续同一会话，继续先返回 202、会话连接在后台完成；当前轮耗时由 `turn_elapsed_seconds` 返回。头部可切换经典版和新版预览（新版按轮次分组、固定输入框、Running 可停止本轮），选择存入 `ecom.agentTimeline.version`。设计见 [83](../docs/83-Agent对话时间线与输入提示词设计.md)、[100](../docs/100-Agent时间线输入指令折叠与中文回复设计.md) 和 [101](../docs/101-Agent时间线代码块分级与语法高亮设计.md)。
 - 出口代理：`ECOM_FETCH_PROXY`／`ECOM_BUILD_PROXY`、`--proxy` 和构建 API `proxy` 支持静态／浏览器出口；构建、验证和任务运行沿用同一出口，规则包不写代理 URL。2026-11-23 用 mihomo US 出口将 `sixmoondesigns.com` 的 CNY 样本修正为 USD 3／3。
@@ -437,6 +437,8 @@ runtime:
 - `GET /api/tasks/{id}/analysis`：单次运行聚合，支持 `window_seconds`、`bucket_seconds`、`start`／`end` 和 `ETag`。
 - `GET /api/tasks/{id}/discovery`：规则声明、实际来源贡献、sitemap 压缩／来源、样例 URL 和数据缺口；只读投影。
 - `GET /api/tasks/{id}/items?kind=url|product`：支持 `state`、`order`、`source`、`source_url` 和 `include_description`；返回 `discovered_from`、`parent_url` 与来源分面 `sources`。
+- `GET /api/tasks/{id}/csv`：CSV 表格预览；支持 `q`、`field`、`missing`、`sort`、`order`、`limit`、`offset`；返回 `total`、`matched_total`、`facets`、分页行和数据源。
+- `GET /api/tasks/{id}/url-status?url=`：当前运行的 URL 采集核查；匹配 CSV 行和工作项，返回 `collected`／`failed`／`excluded`／`pending`／`done_without_row`／`not_found`／`unknown`／`unavailable`。
 - `GET /api/tasks/{id}/download/csv|jsonl|summary`：CSV、原始 JSONL 和运行摘要附件。
 - `GET /api/tasks/{id}/data-directory`：运行目录路径与可打开原因。
 - `GET /api/tasks/{id}/export`

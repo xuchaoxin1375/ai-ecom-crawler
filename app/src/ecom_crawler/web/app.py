@@ -7,10 +7,12 @@ import base64
 import binascii
 import csv
 import hashlib
+import html
 import io
 import ipaddress
 import json
 import logging
+import math
 import os
 import platform
 import re
@@ -20,6 +22,7 @@ import subprocess
 import threading
 import time
 import traceback
+import unicodedata
 import uuid
 import zipfile
 from collections import Counter
@@ -30,7 +33,7 @@ from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any, Literal
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import yaml
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -4293,6 +4296,303 @@ def _render_products_csv(records: Iterable[dict[str, Any]]) -> str:
     return buffer.getvalue()
 
 
+CSV_SEARCH_FIELDS = {
+    "all",
+    "name",
+    "source_url",
+    "brand",
+    "category",
+    "description_html",
+    "attributes",
+}
+CSV_MISSING_FILTERS = {"image", "price", "description"}
+CSV_SORT_FIELDS = {"source", "name", "price_amount", "brand", "category"}
+_HTML_TAG_PATTERN = re.compile(r"<[^>]+>")
+
+
+def _plain_text(value: Any) -> str:
+    """Return searchable text for a CSV HTML value without a DOM parser."""
+    text = html.unescape(str(value or ""))
+    text = _HTML_TAG_PATTERN.sub(" ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _search_text(value: Any) -> str:
+    """Case- and accent-insensitive text used by CSV search and sorting."""
+    text = unicodedata.normalize("NFKD", str(value or ""))
+    text = "".join(char for char in text if not unicodedata.combining(char))
+    return text.casefold()
+
+
+def _row_search_haystack(row: dict[str, Any], field: str) -> str:
+    if field == "all":
+        parts = [
+            _plain_text(value) if key == "description_html" else str(value or "")
+            for key, value in row.items()
+        ]
+        return _search_text(" \n ".join(parts))
+    value = row.get(field, "")
+    if field == "description_html":
+        value = _plain_text(value)
+    return _search_text(value)
+
+
+def _missing_flags(row: dict[str, Any]) -> dict[str, bool]:
+    image = str(row.get("primary_image_url") or "").strip()
+    price = str(row.get("price_amount") or "").strip()
+    description = _plain_text(row.get("description_html"))
+    return {
+        "image": not bool(re.match(r"^https?://", image, re.IGNORECASE)),
+        "price": not bool(price),
+        "description": not bool(description),
+    }
+
+
+def _parse_missing_filters(raw: str | None) -> set[str]:
+    if not raw:
+        return set()
+    values = {part.strip().lower() for part in raw.split(",") if part.strip()}
+    invalid = values - CSV_MISSING_FILTERS
+    if invalid:
+        raise ValueError(
+            "不支持的缺失筛选：" + "、".join(sorted(invalid))
+        )
+    return values
+
+
+def _csv_facets(rows: list[dict[str, Any]]) -> dict[str, int]:
+    counts = {
+        "missing_image": 0,
+        "missing_price": 0,
+        "missing_description": 0,
+    }
+    for row in rows:
+        flags = _missing_flags(row)
+        if flags["image"]:
+            counts["missing_image"] += 1
+        if flags["price"]:
+            counts["missing_price"] += 1
+        if flags["description"]:
+            counts["missing_description"] += 1
+    return counts
+
+
+def _csv_sort_value(row: dict[str, Any], field: str) -> str | float | None:
+    if field == "source":
+        field = "source_url"
+    if field == "price_amount":
+        try:
+            value = float(str(row.get(field) or "").strip())
+        except (TypeError, ValueError):
+            return None
+        return value if math.isfinite(value) else None
+    value = _search_text(row.get(field))
+    return value or None
+
+
+def _sort_csv_rows(
+    rows: list[dict[str, Any]],
+    field: str,
+    order: str,
+) -> list[dict[str, Any]]:
+    present: list[tuple[str | float, int, dict[str, Any]]] = []
+    missing: list[dict[str, Any]] = []
+    for index, row in enumerate(rows):
+        value = _csv_sort_value(row, field)
+        if value is None:
+            missing.append(row)
+        else:
+            present.append((value, index, row))
+    present.sort(key=lambda item: item[0], reverse=order == "desc")
+    return [item[2] for item in present] + missing
+
+
+def _read_task_products(
+    task: Task,
+    root: Path,
+) -> tuple[list[str], list[dict[str, Any]], str | None]:
+    """Read the current CSV or live JSONL snapshot without changing task state."""
+    task_dir = root / task.task_id
+    columns: list[str] = list(CSV_COLUMNS)
+    rows: list[dict[str, Any]] = []
+    source: str | None = None
+    terminal = task.state in {"FINISHED", "CANCELLED"}
+    csv_path = task_dir / "products.csv"
+    jsonl_path = task_dir / "products.jsonl"
+    if terminal and csv_path.is_file():
+        try:
+            with csv_path.open(encoding="utf-8", newline="") as handle:
+                reader = csv.DictReader(handle)
+                if reader.fieldnames:
+                    columns = list(reader.fieldnames)
+                rows = [dict(row) for row in reader]
+            source = "products.csv"
+        except OSError:
+            rows = []
+    if source is None and jsonl_path.is_file():
+        try:
+            for line in jsonl_path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if not isinstance(record, dict):
+                    continue
+                rows.append(
+                    {column: record.get(column, "") for column in columns}
+                )
+            source = "products.jsonl"
+        except OSError:
+            rows = []
+    return columns, rows, source
+
+
+def _lookup_url_variants(value: str) -> tuple[str, set[str]]:
+    """Normalize a user URL and keep trailing-slash variants for matching."""
+    text = str(value or "").strip()
+    parsed = urlsplit(text)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("请输入完整的 http(s) URL")
+    if parsed.username or parsed.password:
+        raise ValueError("URL 不能包含账号或密码")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("URL 端口无效") from exc
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError("URL 缺少主机名")
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    default_port = 80 if scheme == "http" else 443
+    netloc = host if port in {None, default_port} else f"{host}:{port}"
+    path = parsed.path or "/"
+    query = parsed.query
+    normalized = urlunsplit((scheme, netloc, path, query, ""))
+    variants = {normalized}
+    if path == "/":
+        variants.add(urlunsplit((scheme, netloc, "", query, "")))
+    else:
+        trimmed = path.rstrip("/") or "/"
+        variants.add(urlunsplit((scheme, netloc, trimmed, query, "")))
+        if trimmed != "/":
+            variants.add(urlunsplit((scheme, netloc, trimmed + "/", query, "")))
+    return normalized, variants
+
+
+def _lookup_url_keys(value: str) -> set[str]:
+    try:
+        _, variants = _lookup_url_variants(value)
+    except ValueError:
+        return set()
+    return variants
+
+
+def _compact_csv_match(row: dict[str, Any], index: int) -> dict[str, Any]:
+    return {
+        "index": index,
+        "name": str(row.get("name") or ""),
+        "price_amount": str(row.get("price_amount") or ""),
+        "price_currency": str(row.get("price_currency") or ""),
+        "brand": str(row.get("brand") or ""),
+        "category": str(row.get("category") or ""),
+        "source_url": str(row.get("source_url") or ""),
+        "primary_image_url": str(row.get("primary_image_url") or ""),
+    }
+
+
+def _compact_item_match(item: WorkItem) -> dict[str, Any]:
+    result = item.result if isinstance(item.result, dict) else {}
+    product = (
+        result.get("product")
+        if isinstance(result.get("product"), dict)
+        else {}
+    )
+    record = (
+        result.get("product_record")
+        if isinstance(result.get("product_record"), dict)
+        else {}
+    )
+    reasons = result.get("reasons")
+    return {
+        "item_id": item.item_id,
+        "item_type": item.item_type,
+        "url": item.url,
+        "state": item.state,
+        "attempts": item.attempts,
+        "failure_class": item.failure_class or result.get("failure_class"),
+        "discovered_from": item.discovered_from,
+        "parent_url": item.parent_url,
+        "updated_at": item.updated_at,
+        "reason": result.get("reason"),
+        "reasons": (
+            [str(value) for value in reasons]
+            if isinstance(reasons, list)
+            else []
+        ),
+        "name": product.get("name")
+        or record.get("name")
+        or result.get("name"),
+        "price_amount": product.get("price_amount")
+        if product.get("price_amount") is not None
+        else record.get("price_amount")
+        or result.get("price_amount"),
+        "price_currency": product.get("price_currency")
+        or record.get("price_currency")
+        or result.get("price_currency"),
+        "status": result.get("status"),
+        "links": result.get("links"),
+        "added": result.get("added"),
+        "error": (
+            str(result.get("error"))[:500]
+            if result.get("error")
+            else None
+        ),
+    }
+
+
+def _item_lookup_keys(item: WorkItem) -> set[str]:
+    result = item.result if isinstance(item.result, dict) else {}
+    values: list[Any] = [item.url, item.normalized_url, result.get("source_url")]
+    for key in ("product", "product_record"):
+        value = result.get(key)
+        if isinstance(value, dict):
+            values.append(value.get("source_url"))
+    keys: set[str] = set()
+    for value in values:
+        if value:
+            keys.update(_lookup_url_keys(str(value)))
+    return keys
+
+
+def _url_lookup_status(
+    *,
+    csv_matched: bool,
+    item_matches: list[dict[str, Any]],
+    csv_available: bool,
+    items_available: bool,
+) -> str:
+    if csv_matched:
+        return "collected"
+    states = {str(match.get("state") or "") for match in item_matches}
+    if "FAILED" in states:
+        return "failed"
+    if "EXCLUDED" in states:
+        return "excluded"
+    if states & {"PENDING", "IN_FLIGHT"}:
+        return "pending"
+    if "DONE" in states:
+        return "done_without_row"
+    if not csv_available and not items_available:
+        return "unavailable"
+    if not csv_available or not items_available:
+        return "unknown"
+    return "not_found"
+
+
 def _read_jsonl_records(path: Path) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     try:
@@ -6778,51 +7078,128 @@ def create_app(
         task_id: str,
         limit: Annotated[int, Query(ge=1, le=200)] = 50,
         offset: Annotated[int, Query(ge=0)] = 0,
+        q: Annotated[str | None, Query(max_length=200)] = None,
+        field: Annotated[
+            Literal[
+                "all",
+                "name",
+                "source_url",
+                "brand",
+                "category",
+                "description_html",
+                "attributes",
+            ],
+            Query(),
+        ] = "all",
+        missing: Annotated[str | None, Query(max_length=60)] = None,
+        sort: Annotated[
+            Literal["source", "name", "price_amount", "brand", "category"],
+            Query(),
+        ] = "source",
+        order: Annotated[Literal["asc", "desc"], Query()] = "asc",
     ) -> dict[str, Any]:
         task = require_task(task_id)
-        task_dir = root / task_id
-        columns: list[str] = list(CSV_COLUMNS)
-        rows: list[dict[str, Any]] = []
-        source: str | None = None
+        columns, rows, source = _read_task_products(task, root)
+        facets = _csv_facets(rows)
+        try:
+            missing_fields = _parse_missing_filters(missing)
+        except ValueError as exc:
+            raise _error("INVALID_MISSING_FILTER", str(exc), 400) from exc
+        needle = _search_text((q or "").strip())
+        filtered = rows
+        if needle:
+            filtered = [
+                row
+                for row in filtered
+                if needle in _row_search_haystack(row, field)
+            ]
+        if missing_fields:
+            filtered = [
+                row
+                for row in filtered
+                if any(
+                    _missing_flags(row)[name]
+                    for name in missing_fields
+                )
+            ]
+        filtered = _sort_csv_rows(filtered, sort, order)
+        return {
+            "task_id": task.task_id,
+            "state": task.state,
+            "live": task.state not in {"FINISHED", "CANCELLED"},
+            "columns": columns,
+            "rows": filtered[offset : offset + limit],
+            "total": len(rows),
+            "matched_total": len(filtered),
+            "source": source,
+            "facets": facets,
+        }
+
+    @app.get("/api/tasks/{task_id}/url-status")
+    def task_url_status(
+        task_id: str,
+        url: Annotated[str, Query(min_length=4, max_length=2048)],
+    ) -> dict[str, Any]:
+        task = require_task(task_id)
+        try:
+            normalized, url_keys = _lookup_url_variants(url)
+        except ValueError as exc:
+            raise _error("INVALID_URL", str(exc), 400) from exc
         terminal = task.state in {"FINISHED", "CANCELLED"}
-        csv_path = task_dir / "products.csv"
-        jsonl_path = task_dir / "products.jsonl"
-        if terminal and csv_path.is_file():
-            try:
-                with csv_path.open(encoding="utf-8", newline="") as handle:
-                    reader = csv.DictReader(handle)
-                    if reader.fieldnames:
-                        columns = list(reader.fieldnames)
-                    rows = [dict(row) for row in reader]
-                source = "products.csv"
-            except OSError:
-                rows = []
-        if source is None and jsonl_path.is_file():
-            try:
-                for line in jsonl_path.read_text(encoding="utf-8").splitlines():
-                    if not line.strip():
-                        continue
-                    try:
-                        record = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    rows.append(
-                        {
-                            column: record.get(column, "")
-                            for column in columns
-                        }
+        csv_available = False
+        source: str | None = None
+        csv_matches: list[dict[str, Any]] = []
+        if task.results_cleared_at is None:
+            _, all_rows, source = _read_task_products(task, root)
+            csv_available = source is not None
+            if csv_available:
+                for index, row in enumerate(all_rows):
+                    row_keys = _lookup_url_keys(
+                        str(row.get("source_url") or "")
                     )
-                source = "products.jsonl"
-            except OSError:
-                rows = []
+                    if row_keys & url_keys:
+                        csv_matches.append(_compact_csv_match(row, index))
+        items_available = task.details_cleared_at is None
+        items = store.items(task_id) if items_available else []
+        item_matches = [
+            _compact_item_match(item)
+            for item in items
+            if _item_lookup_keys(item) & url_keys
+        ]
+        status = _url_lookup_status(
+            csv_matched=bool(csv_matches),
+            item_matches=item_matches,
+            csv_available=csv_available,
+            items_available=items_available,
+        )
+        notes: list[str] = []
+        if task.results_cleared_at:
+            notes.append("results_cleared")
+        if task.details_cleared_at:
+            notes.append("details_cleared")
+        if status == "done_without_row" and not terminal:
+            notes.append("row_pending")
+        if normalized != str(url or "").strip():
+            notes.append("url_normalized")
         return {
             "task_id": task.task_id,
             "state": task.state,
             "live": not terminal,
-            "columns": columns,
-            "rows": rows[offset : offset + limit],
-            "total": len(rows),
-            "source": source,
+            "url": str(url or "").strip(),
+            "normalized_url": normalized,
+            "status": status,
+            "notes": notes,
+            "csv": {
+                "available": csv_available,
+                "source": source,
+                "match_total": len(csv_matches),
+                "matches": csv_matches[:10],
+            },
+            "items": {
+                "available": items_available,
+                "match_total": len(item_matches),
+                "matches": item_matches[:10],
+            },
         }
 
     @app.get("/api/tasks/{task_id}/download/{kind}")

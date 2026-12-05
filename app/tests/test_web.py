@@ -802,6 +802,234 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(payload["rows"][0]["name"], "Sample")
         self.assertFalse(payload["live"])
 
+    def test_csv_preview_search_filter_sort_and_facets(self) -> None:
+        csv_path = self.out_root / "task-1" / "products.csv"
+        csv_path.write_text(
+            "name,price_amount,price_currency,primary_image_url,description_html,"
+            "category,brand,attributes,source_url\n"
+            'Robe été,20,EUR,https://img.test/a.jpg,<p>Description longue</p>,'
+            "Textile,MarqueA,,https://fixture.test/p0.html\n"
+            'Écharpe,,EUR,,,Accessoires,MarqueB,Couleur#Rouge,'
+            "https://fixture.test/p1.html\n"
+            'Robe hiver,100,EUR,,<p>Court</p>,Textile,,,'
+            "https://fixture.test/p2.html\n",
+            encoding="utf-8",
+        )
+
+        payload = self.client.get(
+            "/api/tasks/task-1/csv?limit=10&q=robe"
+        ).json()
+        self.assertEqual(payload["total"], 3)
+        self.assertEqual(payload["matched_total"], 2)
+        self.assertEqual(
+            [row["name"] for row in payload["rows"]],
+            ["Robe été", "Robe hiver"],
+        )
+        self.assertEqual(
+            payload["facets"],
+            {
+                "missing_image": 2,
+                "missing_price": 1,
+                "missing_description": 1,
+            },
+        )
+
+        accented = self.client.get(
+            "/api/tasks/task-1/csv?field=name&q=echarpe"
+        ).json()
+        self.assertEqual(accented["matched_total"], 1)
+        self.assertEqual(accented["rows"][0]["name"], "Écharpe")
+
+        description = self.client.get(
+            "/api/tasks/task-1/csv?field=description_html&q=description"
+        ).json()
+        self.assertEqual(description["matched_total"], 1)
+
+        missing = self.client.get(
+            "/api/tasks/task-1/csv?missing=image,price"
+        ).json()
+        self.assertEqual(
+            {row["name"] for row in missing["rows"]},
+            {"Écharpe", "Robe hiver"},
+        )
+
+        price_asc = self.client.get(
+            "/api/tasks/task-1/csv?sort=price_amount&order=asc"
+        ).json()
+        self.assertEqual(
+            [row["name"] for row in price_asc["rows"]],
+            ["Robe été", "Robe hiver", "Écharpe"],
+        )
+
+        page = self.client.get(
+            "/api/tasks/task-1/csv?limit=1&offset=1&q=robe"
+        ).json()
+        self.assertEqual(page["matched_total"], 2)
+        self.assertEqual([row["name"] for row in page["rows"]], ["Robe hiver"])
+
+        invalid = self.client.get(
+            "/api/tasks/task-1/csv?missing=price,unknown"
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(
+            invalid.json()["error"]["code"], "INVALID_MISSING_FILTER"
+        )
+
+    def test_csv_preview_searches_live_jsonl(self) -> None:
+        self.store.create_task(make_task("running-csv", state="RUNNING"))
+        task_dir = self.out_root / "running-csv"
+        task_dir.mkdir()
+        (task_dir / "products.jsonl").write_text(
+            "\n".join(
+                [
+                    json.dumps(
+                        {
+                            "name": "Robe live",
+                            "price_amount": 20,
+                            "price_currency": "EUR",
+                            "source_url": "https://fixture.test/live-1.html",
+                            "description_html": "<p>Description live</p>",
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "name": "Écharpe live",
+                            "price_amount": 10,
+                            "price_currency": "EUR",
+                            "source_url": "https://fixture.test/live-2.html",
+                            "description_html": "",
+                        }
+                    ),
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+        payload = self.client.get(
+            "/api/tasks/running-csv/csv?q=echarpe&field=name"
+        ).json()
+        self.assertEqual(payload["source"], "products.jsonl")
+        self.assertTrue(payload["live"])
+        self.assertEqual(payload["matched_total"], 1)
+        self.assertEqual(payload["rows"][0]["name"], "Écharpe live")
+        self.assertEqual(payload["facets"]["missing_description"], 1)
+
+    def test_url_status_reports_csv_matches_and_normalization(self) -> None:
+        csv_path = self.out_root / "task-1" / "products.csv"
+        csv_path.write_text(
+            "name,price_amount,price_currency,source_url\n"
+            "Sample,6.45,EUR,https://fixture.test/p0.html\n",
+            encoding="utf-8",
+        )
+
+        payload = self.client.get(
+            "/api/tasks/task-1/url-status?url=HTTPS%3A%2F%2FFIXTURE.TEST%2Fp0.html%23details"
+        ).json()
+        self.assertEqual(payload["status"], "collected")
+        self.assertEqual(payload["normalized_url"], "https://fixture.test/p0.html")
+        self.assertIn("url_normalized", payload["notes"])
+        self.assertEqual(payload["csv"]["match_total"], 1)
+        self.assertEqual(payload["csv"]["matches"][0]["name"], "Sample")
+        self.assertEqual(payload["items"]["match_total"], 1)
+        self.assertEqual(payload["items"]["matches"][0]["state"], "DONE")
+
+        slash = self.client.get(
+            "/api/tasks/task-1/url-status?url=https%3A%2F%2Ffixture.test%2Fp0.html%2F"
+        ).json()
+        self.assertEqual(slash["status"], "collected")
+        self.assertEqual(slash["csv"]["match_total"], 1)
+
+        invalid = self.client.get(
+            "/api/tasks/task-1/url-status?url=ftp%3A%2F%2Ffixture.test%2Fp0"
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(invalid.json()["error"]["code"], "INVALID_URL")
+
+    def test_url_status_distinguishes_failed_excluded_pending_and_missing(self) -> None:
+        self.store.add_item(
+            WorkItem(
+                task_id="task-1",
+                item_id="p-excluded",
+                item_type="product",
+                url="https://fixture.test/excluded.html",
+                normalized_url="https://fixture.test/excluded.html",
+                state="EXCLUDED",
+                stage="product",
+                result={"reasons": ["zero_or_missing_price"]},
+            )
+        )
+        self.store.add_item(
+            WorkItem(
+                task_id="task-1",
+                item_id="p-pending",
+                item_type="product",
+                url="https://fixture.test/pending.html",
+                normalized_url="https://fixture.test/pending.html",
+                state="PENDING",
+                stage="product",
+            )
+        )
+
+        failed = self.client.get(
+            "/api/tasks/task-1/url-status?url=https%3A%2F%2Ffixture.test%2Fp2.html"
+        ).json()
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["items"]["matches"][0]["state"], "FAILED")
+
+        excluded = self.client.get(
+            "/api/tasks/task-1/url-status?url=https%3A%2F%2Ffixture.test%2Fexcluded.html"
+        ).json()
+        self.assertEqual(excluded["status"], "excluded")
+        self.assertEqual(
+            excluded["items"]["matches"][0]["reasons"],
+            ["zero_or_missing_price"],
+        )
+
+        pending = self.client.get(
+            "/api/tasks/task-1/url-status?url=https%3A%2F%2Ffixture.test%2Fpending.html"
+        ).json()
+        self.assertEqual(pending["status"], "pending")
+
+        done_without_row = self.client.get(
+            "/api/tasks/task-1/url-status?url=https%3A%2F%2Ffixture.test%2Fp0.html"
+        ).json()
+        self.assertEqual(done_without_row["status"], "done_without_row")
+        self.assertEqual(done_without_row["csv"]["match_total"], 0)
+
+        not_found = self.client.get(
+            "/api/tasks/task-1/url-status?url=https%3A%2F%2Ffixture.test%2Fabsent.html"
+        ).json()
+        self.assertEqual(not_found["status"], "not_found")
+
+    def test_url_status_reports_cleared_components(self) -> None:
+        self.store.mark_task_components(
+            ["task-1"], components=["results.csv"]
+        )
+        cleared_results = self.client.get(
+            "/api/tasks/task-1/url-status?url=https%3A%2F%2Ffixture.test%2Fp2.html"
+        ).json()
+        self.assertEqual(cleared_results["status"], "failed")
+        self.assertFalse(cleared_results["csv"]["available"])
+        self.assertIn("results_cleared", cleared_results["notes"])
+
+        self.store.mark_task_components(
+            ["task-1"],
+            components=[
+                "process.logs",
+                "process.products",
+                "process.requests",
+                "process.progress",
+                "process.cache",
+            ],
+        )
+        unavailable = self.client.get(
+            "/api/tasks/task-1/url-status?url=https%3A%2F%2Ffixture.test%2Fp2.html"
+        ).json()
+        self.assertEqual(unavailable["status"], "unavailable")
+        self.assertFalse(unavailable["items"]["available"])
+        self.assertIn("details_cleared", unavailable["notes"])
+
     def test_export_zip_uses_allowlist(self) -> None:
         self.store.update_task(
             "task-1",

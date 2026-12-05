@@ -1525,6 +1525,33 @@ export interface TaskRequestPage {
   items: TaskRequestRecord[];
 }
 
+export type TaskCsvField =
+  | "all"
+  | "name"
+  | "source_url"
+  | "brand"
+  | "category"
+  | "description_html"
+  | "attributes";
+
+export type TaskCsvSort = "source" | "name" | "price_amount" | "brand" | "category";
+
+export interface TaskCsvFacets {
+  missing_image: number;
+  missing_price: number;
+  missing_description: number;
+}
+
+export interface TaskCsvQuery {
+  limit?: number;
+  offset?: number;
+  q?: string;
+  field?: TaskCsvField;
+  missing?: string[];
+  sort?: TaskCsvSort;
+  order?: "asc" | "desc";
+}
+
 export interface TaskCsvPage {
   task_id: string;
   state: string;
@@ -1532,7 +1559,72 @@ export interface TaskCsvPage {
   columns: string[];
   rows: Array<Record<string, unknown>>;
   total: number;
+  matched_total: number;
+  facets: TaskCsvFacets;
   source: string | null;
+}
+
+export type TaskUrlStatusValue =
+  | "collected"
+  | "failed"
+  | "excluded"
+  | "pending"
+  | "done_without_row"
+  | "not_found"
+  | "unknown"
+  | "unavailable";
+
+export interface TaskUrlStatusCsvMatch {
+  index: number;
+  name: string;
+  price_amount: string;
+  price_currency: string;
+  brand: string;
+  category: string;
+  source_url: string;
+  primary_image_url: string;
+}
+
+export interface TaskUrlStatusItemMatch {
+  item_id: string;
+  item_type: string;
+  url: string;
+  state: string;
+  attempts: number;
+  failure_class: string | null;
+  discovered_from: string | null;
+  parent_url: string | null;
+  updated_at: string;
+  reason: string | null;
+  reasons: string[];
+  name: string | null;
+  price_amount: string | number | null;
+  price_currency: string | null;
+  status: string | null;
+  links: number | null;
+  added: number | null;
+  error: string | null;
+}
+
+export interface TaskUrlStatus {
+  task_id: string;
+  state: string;
+  live: boolean;
+  url: string;
+  normalized_url: string;
+  status: TaskUrlStatusValue;
+  notes: string[];
+  csv: {
+    available: boolean;
+    source: string | null;
+    match_total: number;
+    matches: TaskUrlStatusCsvMatch[];
+  };
+  items: {
+    available: boolean;
+    match_total: number;
+    matches: TaskUrlStatusItemMatch[];
+  };
 }
 
 export interface RuleRef {
@@ -2513,12 +2605,31 @@ export function getTaskDiscovery(
 
 export function getTaskCsv(
   taskId: string,
-  limit = 50,
-  offset = 0,
+  params: TaskCsvQuery = {},
   signal?: AbortSignal,
 ): Promise<TaskCsvPage> {
+  const missing = params.missing?.length ? params.missing.join(",") : undefined;
   return getJson<TaskCsvPage>(
-    `/api/tasks/${encodeURIComponent(taskId)}/csv${query({ limit, offset })}`,
+    `/api/tasks/${encodeURIComponent(taskId)}/csv${query({
+      limit: params.limit ?? 50,
+      offset: params.offset ?? 0,
+      q: params.q?.trim() || undefined,
+      field: params.field && params.field !== "all" ? params.field : undefined,
+      missing,
+      sort: params.sort && params.sort !== "source" ? params.sort : undefined,
+      order: params.order && params.order !== "asc" ? params.order : undefined,
+    })}`,
+    signal,
+  );
+}
+
+export function getTaskUrlStatus(
+  taskId: string,
+  url: string,
+  signal?: AbortSignal,
+): Promise<TaskUrlStatus> {
+  return getJson<TaskUrlStatus>(
+    `/api/tasks/${encodeURIComponent(taskId)}/url-status${query({ url })}`,
     signal,
   );
 }

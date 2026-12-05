@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PreviewSettingsContext } from "../../lib/previewSettings";
 import { TaskCsvPreview } from "./TaskCsvPreview";
@@ -9,6 +10,17 @@ function renderWithQuery(ui: React.ReactNode) {
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
   return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
+function renderWithRouter(ui: React.ReactNode) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  return render(
+    <MemoryRouter>
+      <QueryClientProvider client={client}>{ui}</QueryClientProvider>
+    </MemoryRouter>,
+  );
 }
 
 afterEach(() => {
@@ -303,5 +315,228 @@ describe("TaskCsvPreview", () => {
       ).not.toBeInTheDocument(),
     );
     expect(screen.getByRole("table", { name: "运行 CSV 预览" })).toBeInTheDocument();
+  });
+
+  it("searches, filters, sorts and clears the CSV query", async () => {
+    const labels = ["name", "price_amount", "source_url"];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname.endsWith("/url-status")) {
+        return Response.json({
+          task_id: "web-1",
+          state: "FINISHED",
+          live: false,
+          url: "",
+          normalized_url: "",
+          status: "not_found",
+          notes: [],
+          csv: { available: true, source: "products.csv", match_total: 0, matches: [] },
+          items: { available: true, match_total: 0, matches: [] },
+        });
+      }
+      const query = url.searchParams.get("q");
+      return Response.json({
+        task_id: "web-1",
+        state: "FINISHED",
+        live: false,
+        columns: labels,
+        rows: [
+          {
+            name: query === "robe" ? "Robe été" : "Écharpe",
+            price_amount: "20",
+            source_url: "https://example.test/p/1",
+          },
+        ],
+        total: 2,
+        matched_total: query === "robe" ? 1 : 2,
+        facets: {
+          missing_image: 1,
+          missing_price: 1,
+          missing_description: 0,
+        },
+        source: "products.csv",
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithQuery(<TaskCsvPreview taskId="web-1" live={false} />);
+    expect(
+      await screen.findByRole("table", { name: "运行 CSV 预览" }),
+    ).toBeInTheDocument();
+
+    const search = screen.getByRole("searchbox", { name: "搜索 CSV 商品" });
+    fireEvent.change(search, { target: { value: "robe" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([input]) => String(input).includes("q=robe")),
+      ).toBe(true),
+    );
+    expect(await screen.findByText(/匹配 1 \/ 共 2 行/)).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: /缺价格/ }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([input]) => String(input).includes("missing=price")),
+      ).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "按「价格」排序" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([input]) => {
+          const request = String(input);
+          return (
+            request.includes("sort=price_amount") && !request.includes("order=desc")
+          );
+        }),
+      ).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "按「价格」排序" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(
+          ([input]) =>
+            String(input).includes("sort=price_amount") &&
+            String(input).includes("order=desc"),
+        ),
+      ).toBe(true),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "清空 CSV 搜索" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([input]) => {
+          const request = String(input);
+          return request.includes("missing=price") && !request.includes("q=");
+        }),
+      ).toBe(true),
+    );
+  });
+
+  it("looks up a complete URL and shows CSV and work-item status", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname.endsWith("/url-status")) {
+        return Response.json({
+          task_id: "web-1",
+          state: "FINISHED",
+          live: false,
+          url: "https://example.test/p/1",
+          normalized_url: "https://example.test/p/1",
+          status: "failed",
+          notes: [],
+          csv: {
+            available: true,
+            source: "products.csv",
+            match_total: 0,
+            matches: [],
+          },
+          items: {
+            available: true,
+            match_total: 1,
+            matches: [
+              {
+                item_id: "p-1",
+                item_type: "product",
+                url: "https://example.test/p/1",
+                state: "FAILED",
+                attempts: 2,
+                failure_class: "permanent",
+                discovered_from: "listing",
+                parent_url: "https://example.test/c/1",
+                updated_at: "2026-12-05T00:00:00+00:00",
+                reason: "validation_error",
+                reasons: ["missing_price"],
+                name: null,
+                price_amount: null,
+                price_currency: null,
+                status: null,
+                links: null,
+                added: null,
+                error: null,
+              },
+            ],
+          },
+        });
+      }
+      return Response.json({
+        task_id: "web-1",
+        state: "FINISHED",
+        live: false,
+        columns: ["name", "source_url"],
+        rows: [],
+        total: 0,
+        matched_total: 0,
+        facets: {
+          missing_image: 0,
+          missing_price: 0,
+          missing_description: 0,
+        },
+        source: "products.csv",
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithRouter(<TaskCsvPreview taskId="web-1" live={false} />);
+    const search = await screen.findByRole("searchbox", {
+      name: "搜索 CSV 商品",
+    });
+    fireEvent.change(search, {
+      target: { value: "https://example.test/p/1" },
+    });
+    fireEvent.keyDown(search, { key: "Enter" });
+
+    expect(await screen.findByText("采集失败")).toBeVisible();
+    expect(screen.getByText("CSV 0 · 工作项 1")).toBeVisible();
+    fireEvent.click(screen.getByText("核查明细"));
+    expect(await screen.findByText("validation_error · missing_price")).toBeVisible();
+    expect(
+      screen.getByRole("link", { name: "查看失败工作项" }).getAttribute("href"),
+    ).toContain("items=failed");
+  });
+
+  it("copies the source URL from the row action menu", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          task_id: "web-1",
+          state: "FINISHED",
+          live: false,
+          columns: ["name", "price_amount", "source_url"],
+          rows: [
+            {
+              name: "CSV 商品",
+              price_amount: "20",
+              source_url: "https://example.test/p/1",
+            },
+          ],
+          total: 1,
+          matched_total: 1,
+          facets: {
+            missing_image: 0,
+            missing_price: 0,
+            missing_description: 0,
+          },
+          source: "products.csv",
+        }),
+      ),
+    );
+
+    renderWithQuery(<TaskCsvPreview taskId="web-1" live={false} />);
+    fireEvent.pointerDown(
+      await screen.findByRole("button", { name: "复制：CSV 商品" }),
+      { button: 0 },
+    );
+    fireEvent.click(await screen.findByRole("menuitem", { name: "复制来源 URL" }));
+
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("https://example.test/p/1"),
+    );
+    expect(await screen.findByText("已复制来源 URL")).toBeInTheDocument();
   });
 });

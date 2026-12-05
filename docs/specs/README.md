@@ -34,6 +34,7 @@ updated: 2026-12-04
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [SPEC-112](SPEC-112.md) | CSV 预览搜索与 URL 采集核查 | implemented | OpenCode | [112](../112-CSV预览搜索与URL采集核查设计.md) | 已实现；待项目方验收 | 后端 `api` 251 项、前端 513 项（2 worker）、8765 `web-5cc7728f2978` 搜索／URL 核查／390 走查 | 证据在仓库外 `workbench/spec-112-csv-search-20261205/` |
 | [SPEC-108](SPEC-108.md) | 运行日志与启动诊断 | verified | OpenCode | [107](../107-运行日志与启动诊断设计.md) | 已验收（2026-12-04）；本切片收口 | 后端 `all` 823 项、`api` 246 项、`build` 153 项、前端 501 项、8765 与临时启动失败演练 |
 | [SPEC-BUILD-TOOLS](SPEC-BUILD-TOOLS.md) | 构建工作区 probe 工具与时间线即时高亮 | implemented | OpenCode | [108](../108-构建工作区常用动作与时间线即时高亮设计.md) | 已合入主工作区；真实构建 `build-15f4fec19f1f` 通过，待 8765 验收 | 后端 `build` 168 项、前端 502 项、真实构建 437 秒、本机 HTTP fixture 和组件测试 |
 | [SPEC-109](SPEC-109.md) | 站点地图压缩与浏览器文档读取加固 | implemented | OpenCode | [109](../109-站点地图压缩与浏览器文档读取加固设计.md) | 已实现；待项目方验收 | 后端 `all` 835 项、`runtime` 131 项、`browser` 26 项、前端 503 项、`ruff`；新增截断／超大 gzip 和 browser 文档 request 用例 |
