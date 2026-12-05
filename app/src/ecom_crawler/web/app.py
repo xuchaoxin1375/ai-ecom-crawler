@@ -10421,6 +10421,10 @@ def create_app(
                 int(definition_limits.get("max_urls") or 0),
                 len(seed_entries),
             )
+            definition_limits["max_seconds"] = max(
+                int(definition_limits.get("max_seconds") or 0),
+                min(3600, max(600, len(seed_entries) * 15)),
+            )
         policy = load_collection_policy(store)
         if definition.collection_mode == "formal":
             base_limits = formal_collection_limits(policy)

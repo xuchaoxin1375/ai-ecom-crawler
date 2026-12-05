@@ -664,6 +664,7 @@ class WorkbenchApiTests(unittest.TestCase):
             )
             self.assertFalse(task.input.get("discover", True))
             self.assertTrue(task.input.get("targeted_retry"))
+            self.assertGreaterEqual(task.limits.get("max_seconds", 0), 600)
 
             worker = Worker(self.store, out_root=self.out_root, per_domain_rps=50)
             self.assertEqual(worker.run_once(), 1)
