@@ -31,8 +31,14 @@ class PreviewSettingsTests(unittest.TestCase):
                 "thumbnails_enabled": False,
                 "realtime_limit": 5,
                 "realtime_batch_size": 50,
-                "source_link_mode": "window",
+                "source_link_mode": "tab",
             },
+        )
+        self.assertEqual(
+            validate_preview_settings({"source_link_mode": "window"})[
+                "source_link_mode"
+            ],
+            "window",
         )
         self.assertEqual(
             validate_preview_settings(
@@ -92,7 +98,7 @@ class PreviewSettingsApiTests(unittest.TestCase):
                 "thumbnails_enabled": True,
                 "realtime_limit": 5,
                 "realtime_batch_size": 50,
-                "source_link_mode": "window",
+                "source_link_mode": "tab",
             },
         )
         saved = self.client.put(
@@ -164,7 +170,7 @@ class PreviewSettingsApiTests(unittest.TestCase):
                 "thumbnails_enabled": False,
                 "realtime_limit": 50,
                 "realtime_batch_size": 50,
-                "source_link_mode": "window",
+                "source_link_mode": "tab",
             },
         )
 

@@ -22,7 +22,7 @@ DEFAULT_PREVIEW_SETTINGS: dict[str, Any] = {
     "thumbnails_enabled": True,
     "realtime_limit": DEFAULT_REALTIME_LIMIT,
     "realtime_batch_size": DEFAULT_REALTIME_BATCH_SIZE,
-    "source_link_mode": "window",
+    "source_link_mode": "tab",
 }
 SOURCE_LINK_MODES = ("window", "tab")
 _FIELDS = set(DEFAULT_PREVIEW_SETTINGS)
@@ -56,7 +56,7 @@ def validate_preview_settings(payload: Mapping[str, Any]) -> dict[str, Any]:
     thumbnails = payload.get("thumbnails_enabled", True)
     if not isinstance(thumbnails, bool):
         raise PreviewSettingsError("thumbnails_enabled 必须是布尔值")
-    mode = str(payload.get("source_link_mode") or "window").strip().lower()
+    mode = str(payload.get("source_link_mode") or "tab").strip().lower()
     if mode not in SOURCE_LINK_MODES:
         raise PreviewSettingsError("source_link_mode 必须是 window 或 tab")
     return {

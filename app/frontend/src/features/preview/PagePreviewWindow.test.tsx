@@ -297,7 +297,7 @@ describe("PagePreviewWindow", () => {
   });
 });
 
-function renderLink(mode: "window" | "tab" = "window") {
+function renderLink(mode: "window" | "tab" = "window", plain = false) {
   const client = newClient();
   return render(
     <QueryClientProvider client={client}>
@@ -311,7 +311,7 @@ function renderLink(mode: "window" | "tab" = "window") {
         }}
       >
         <PagePreviewProvider>
-          <PagePreviewLink href="https://1.1.1.1/item" taskId="task-1">
+          <PagePreviewLink href="https://1.1.1.1/item" taskId="task-1" plain={plain}>
             来源页
           </PagePreviewLink>
         </PagePreviewProvider>
@@ -321,6 +321,16 @@ function renderLink(mode: "window" | "tab" = "window") {
 }
 
 describe("PagePreviewLink", () => {
+  it("renders a plain new-tab link without the preview menu when requested", () => {
+    renderLink("tab", true);
+    const link = screen.getByRole("link", { name: "来源页" });
+
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).not.toHaveAttribute("aria-haspopup");
+    fireEvent.mouseOver(link);
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
   it("opens the floating window and leaves modified clicks native", async () => {
     mockGetPagePreview.mockResolvedValue(preview({ strategy: "source" }));
     renderLink();

@@ -193,7 +193,7 @@ export function PreviewDisplayForm({ readOnly = false }: { readOnly?: boolean })
   const realtimeLimit = query.data?.realtime_limit ?? DEFAULT_REALTIME_LIMIT;
   const realtimeBatchSize =
     query.data?.realtime_batch_size ?? DEFAULT_REALTIME_BATCH_SIZE;
-  const sourceLinkMode = query.data?.source_link_mode ?? "window";
+  const sourceLinkMode = query.data?.source_link_mode ?? "tab";
   const loadError = query.isError && !query.data;
   const disabled = readOnly || query.isPending || loadError || save.isPending;
 
@@ -271,13 +271,13 @@ export function PreviewDisplayForm({ readOnly = false }: { readOnly?: boolean })
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0">
                 <label htmlFor={sourceLinkId} className="text-sm font-medium text-ink">
-                  来源页与图片默认行为
+                  商品页链接与图片默认行为
                 </label>
                 <p
                   id={sourceLinkDescriptionId}
                   className="mt-1 max-w-2xl text-xs leading-5 text-ink-3"
                 >
-                  普通点击来源链接或商品图片时，打开应用内预览（原网页窗口或商品大图），或直接打开新标签页。悬停仍可选择另一种方式；Ctrl／Cmd
+                  普通点击商品页链接或商品图片时，默认在新标签页打开；也可以改为应用内预览（原网页窗口或商品大图）。设置页可随时切换；Ctrl／Cmd
                   点击始终在新标签页打开。
                 </p>
               </div>
@@ -298,8 +298,8 @@ export function PreviewDisplayForm({ readOnly = false }: { readOnly?: boolean })
                   );
                 }}
               >
-                <option value="window">应用内预览</option>
                 <option value="tab">新标签页打开</option>
+                <option value="window">应用内预览</option>
               </Select>
             </div>
           </div>

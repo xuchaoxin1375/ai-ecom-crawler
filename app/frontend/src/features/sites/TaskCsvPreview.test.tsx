@@ -281,13 +281,27 @@ describe("TaskCsvPreview", () => {
     renderWithQuery(<TaskCsvPreview taskId="web-1" live={false} />);
 
     expect(
-      await screen.findByRole("columnheader", { name: /^图片链接/ }),
+      await screen.findByRole("columnheader", { name: /^商品图/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: /^图片链接/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("columnheader", { name: /^商品页链接/ }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("link", {
         name: "https://images.example.test/csv.jpg",
       }),
     ).toHaveAttribute("href", "https://images.example.test/csv.jpg");
+    expect(
+      screen.getByRole("link", {
+        name: "https://example.test/p/1",
+      }),
+    ).toHaveAttribute("href", "https://example.test/p/1");
+    expect(
+      within(screen.getByRole("table", { name: "运行 CSV 预览" })).queryByText(
+        "来源页",
+      ),
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "复制图片链接：CSV 商品" }),
     ).toBeInTheDocument();
@@ -532,11 +546,11 @@ describe("TaskCsvPreview", () => {
       await screen.findByRole("button", { name: "复制：CSV 商品" }),
       { button: 0 },
     );
-    fireEvent.click(await screen.findByRole("menuitem", { name: "复制来源 URL" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "复制商品页链接" }));
 
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith("https://example.test/p/1"),
     );
-    expect(await screen.findByText("已复制来源 URL")).toBeInTheDocument();
+    expect(await screen.findByText("已复制商品页链接")).toBeInTheDocument();
   });
 });

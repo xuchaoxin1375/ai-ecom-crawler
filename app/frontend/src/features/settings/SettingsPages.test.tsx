@@ -422,7 +422,7 @@ describe("display settings", () => {
       thumbnails_enabled: false,
       realtime_limit: 5,
       realtime_batch_size: 50,
-      source_link_mode: "window",
+      source_link_mode: "tab",
     });
   });
 
@@ -430,12 +430,12 @@ describe("display settings", () => {
     const fetchMock = stubFetch(systemInfo());
     renderSettings("/settings/display");
 
-    const select = await screen.findByLabelText("来源页与图片默认行为");
-    expect(select).toHaveValue("window");
-    fireEvent.change(select, { target: { value: "tab" } });
+    const select = await screen.findByLabelText("商品页链接与图片默认行为");
+    expect(select).toHaveValue("tab");
+    fireEvent.change(select, { target: { value: "window" } });
 
     await waitFor(() =>
-      expect(screen.getByText(/已设置为普通点击打开新标签页/)).toBeVisible(),
+      expect(screen.getByText(/已设置为普通点击打开应用内预览/)).toBeVisible(),
     );
     const put = fetchMock.mock.calls.find(
       ([url, init]) => url === "/api/system/preview-settings" && init?.method === "PUT",
@@ -444,9 +444,9 @@ describe("display settings", () => {
       thumbnails_enabled: true,
       realtime_limit: 5,
       realtime_batch_size: 50,
-      source_link_mode: "tab",
+      source_link_mode: "window",
     });
-    expect(select).toHaveValue("tab");
+    expect(select).toHaveValue("window");
   });
 
   it("saves preset preview limits and custom values", async () => {

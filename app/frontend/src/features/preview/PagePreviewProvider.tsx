@@ -452,6 +452,8 @@ export interface PagePreviewLinkProps extends AnchorHTMLAttributes<HTMLAnchorEle
   href: string;
   taskId?: string | null;
   onBeforeOpen?: () => void;
+  /** Render a plain new-tab link without the preview hover menu. */
+  plain?: boolean;
 }
 
 export const PagePreviewLink = forwardRef<HTMLAnchorElement, PagePreviewLinkProps>(
@@ -460,6 +462,7 @@ export const PagePreviewLink = forwardRef<HTMLAnchorElement, PagePreviewLinkProp
       href,
       taskId,
       onBeforeOpen,
+      plain = false,
       onClick,
       onMouseEnter,
       onMouseLeave,
@@ -488,6 +491,24 @@ export const PagePreviewLink = forwardRef<HTMLAnchorElement, PagePreviewLinkProp
       },
       [],
     );
+
+    if (plain) {
+      return (
+        <a
+          ref={ref}
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          onClick={onClick}
+          onMouseEnter={onMouseEnter}
+          onMouseLeave={onMouseLeave}
+          onKeyDown={onKeyDown}
+          {...props}
+        >
+          {children}
+        </a>
+      );
+    }
 
     const openMenu = (anchor: HTMLElement, focusFirst = false) => {
       if (!context) return;

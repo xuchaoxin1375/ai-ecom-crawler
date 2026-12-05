@@ -1,6 +1,7 @@
 import type { RefObject, UIEvent, WheelEvent } from "react";
 import { Copy } from "lucide-react";
 import type { TaskItem } from "../../lib/api";
+import { usePreviewDisplaySettings } from "../../lib/previewSettings";
 import {
   descriptionStatusLabel,
   descriptionStatusTone,
@@ -54,6 +55,7 @@ export function RealtimeProductTable({
   onScrollerWheel,
   fillHeight = false,
 }: RealtimeProductTableProps) {
+  const { sourceLinkMode } = usePreviewDisplaySettings();
   const columns: DataTableColumn<TaskItem>[] = [
     {
       key: "image",
@@ -281,6 +283,7 @@ export function RealtimeProductTable({
           href={item.url}
           taskId={taskId}
           title={item.url}
+          plain={sourceLinkMode === "tab"}
         >
           {item.url}
         </PagePreviewLink>

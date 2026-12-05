@@ -143,7 +143,7 @@ export function stubFetch(
   let previewThumbnailsEnabled = true;
   let previewRealtimeLimit = 5;
   let previewRealtimeBatchSize = 50;
-  let previewSourceLinkMode: "window" | "tab" = "window";
+  let previewSourceLinkMode: "window" | "tab" = "tab";
   let buildTraceReasoningLimit = 12000;
   let buildTraceReasoningTotal = 100000;
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -175,7 +175,7 @@ export function stubFetch(
         previewThumbnailsEnabled = body.thumbnails_enabled;
         previewRealtimeLimit = body.realtime_limit;
         previewRealtimeBatchSize = body.realtime_batch_size;
-        previewSourceLinkMode = body.source_link_mode ?? "window";
+        previewSourceLinkMode = body.source_link_mode ?? "tab";
       }
       return Response.json({
         thumbnails_enabled: previewThumbnailsEnabled,

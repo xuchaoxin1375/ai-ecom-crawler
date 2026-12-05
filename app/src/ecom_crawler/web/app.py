@@ -749,7 +749,7 @@ class PreviewSettingsRequest(BaseModel):
     thumbnails_enabled: StrictBool = True
     realtime_limit: StrictInt = 5
     realtime_batch_size: StrictInt = 50
-    source_link_mode: Literal["window", "tab"] = "window"
+    source_link_mode: Literal["window", "tab"] = "tab"
 
 
 class BuildTraceSettingsRequest(BaseModel):

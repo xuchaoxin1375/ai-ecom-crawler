@@ -27,7 +27,7 @@ const DEFAULT_PREVIEW_DISPLAY_SETTINGS: PreviewDisplaySettings = {
   thumbnailsEnabled: true,
   realtimeLimit: DEFAULT_REALTIME_LIMIT,
   realtimeBatchSize: DEFAULT_REALTIME_BATCH_SIZE,
-  sourceLinkMode: "window",
+  sourceLinkMode: "tab",
   ready: true,
 };
 
@@ -52,7 +52,7 @@ export function PreviewSettingsProvider({ children }: { children: ReactNode }) {
       thumbnailsEnabled: query.data?.thumbnails_enabled ?? true,
       realtimeLimit: query.data?.realtime_limit ?? DEFAULT_REALTIME_LIMIT,
       realtimeBatchSize: query.data?.realtime_batch_size ?? DEFAULT_REALTIME_BATCH_SIZE,
-      sourceLinkMode: query.data?.source_link_mode ?? "window",
+      sourceLinkMode: query.data?.source_link_mode ?? "tab",
       ready: !query.isPending,
     }),
     [query.data, query.isPending],

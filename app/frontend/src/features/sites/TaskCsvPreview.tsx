@@ -40,6 +40,7 @@ import { usePreviewDisplaySettings } from "../../lib/previewSettings";
 const PAGE_SIZE = 20;
 
 const COLUMN_LABELS: Record<string, string> = {
+  __image: "商品图",
   name: "商品名",
   price_amount: "价格",
   price_currency: "币种",
@@ -48,19 +49,20 @@ const COLUMN_LABELS: Record<string, string> = {
   category: "分类",
   brand: "品牌",
   attributes: "属性",
-  source_url: "来源",
+  source_url: "商品页链接",
 };
 
 const COLUMN_WIDTHS: Record<string, { width: number; minWidth: number }> = {
+  __image: { width: 64, minWidth: 42 },
   name: { width: 200, minWidth: 150 },
   price_amount: { width: 100, minWidth: 80 },
   price_currency: { width: 80, minWidth: 70 },
-  primary_image_url: { width: 260, minWidth: 180 },
+  primary_image_url: { width: 260, minWidth: 170 },
   description_html: { width: 320, minWidth: 220 },
   category: { width: 160, minWidth: 120 },
   brand: { width: 140, minWidth: 110 },
   attributes: { width: 180, minWidth: 130 },
-  source_url: { width: 90, minWidth: 80 },
+  source_url: { width: 260, minWidth: 180 },
 };
 
 type CsvSortKey = "source_url" | "name" | "price_amount" | "brand" | "category";
@@ -94,7 +96,7 @@ function displayValue(value: unknown): string {
   return String(value);
 }
 
-function imageUrl(value: unknown): string {
+function httpUrl(value: unknown): string {
   const text = String(value || "");
   return /^https?:\/\//.test(text) ? text : "";
 }
@@ -117,7 +119,7 @@ function csvRowItem(row: Record<string, unknown>, index: number): TaskItem {
     result: {
       product_preview: {
         name: String(row.name || ""),
-        primary_image_url: imageUrl(row.primary_image_url),
+        primary_image_url: httpUrl(row.primary_image_url),
         price_amount: row.price_amount ?? "",
         price_currency: String(row.price_currency || ""),
         description_html: String(row.description_html || ""),
@@ -149,10 +151,10 @@ function CopyRowMenu({
         [
           {
             key: "source-url",
-            label: "复制来源 URL",
+            label: "复制商品页链接",
             icon: <Copy size={13} aria-hidden="true" />,
             disabled: !sourceUrl,
-            onSelect: () => onCopy(sourceUrl, "来源 URL"),
+            onSelect: () => onCopy(sourceUrl, "商品页链接"),
           },
           {
             key: "name",
@@ -219,83 +221,94 @@ function CsvPreviewTable({
   onCopyImageUrl,
   fillHeight = false,
 }: CsvPreviewTableProps) {
+  const { sourceLinkMode } = usePreviewDisplaySettings();
+
   function renderCell(
     column: string,
     row: Record<string, unknown>,
     rowIndex: number,
   ): ReactNode {
     const productName = String(row.name || "商品");
-    if (column === "primary_image_url") {
-      const url = imageUrl(row[column]);
+    if (column === "__image") {
+      const url = httpUrl(row.primary_image_url);
       if (!url) return <span className="text-ink-3">—</span>;
       return (
-        <div className="flex min-w-0 items-start gap-2">
-          <ImagePreviewButton
-            imageUrl={url}
-            className="group relative block h-10 w-10 shrink-0 overflow-hidden rounded-control border border-line bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-            title={`查看大图：${productName}`}
-            aria-label={`查看大图：${productName}`}
-            onOpenInternal={() => {
-              const preview = previewItems[rowIndex];
-              if (preview) onOpenPreview(preview, "image");
-            }}
+        <ImagePreviewButton
+          imageUrl={url}
+          className="group relative block h-8 w-8 overflow-hidden rounded-control border border-line bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+          title={`查看大图：${productName}`}
+          aria-label={`查看大图：${productName}`}
+          onOpenInternal={() => {
+            const preview = previewItems[rowIndex];
+            if (preview) onOpenPreview(preview, "image");
+          }}
+        >
+          <ProductThumb
+            src={url}
+            alt={productName}
+            taskId={taskId}
+            className="h-full w-full transition-transform duration-150 group-hover:scale-105"
+          />
+        </ImagePreviewButton>
+      );
+    }
+
+    if (column === "primary_image_url") {
+      const url = httpUrl(row[column]);
+      if (!url) return <span className="text-ink-3">—</span>;
+      return (
+        <div className="flex min-w-0 flex-col gap-1">
+          <a
+            className="block max-w-full truncate font-mono text-[10px] leading-4 text-accent hover:underline"
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            title={url}
           >
-            <ProductThumb
-              src={url}
-              alt={productName}
-              taskId={taskId}
-              className="h-full w-full transition-transform duration-150 group-hover:scale-105"
-            />
-          </ImagePreviewButton>
-          <div className="min-w-0 flex-1">
-            <a
-              className="block truncate font-mono text-[10px] leading-4 text-accent hover:underline"
-              href={url}
-              target="_blank"
-              rel="noreferrer"
-              title={url}
+            {url}
+          </a>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <button
+              type="button"
+              className="inline-flex items-center gap-0.5 rounded-control px-1 py-0.5 text-[10px] font-medium text-accent hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              title="复制图片链接"
+              aria-label={`复制图片链接：${productName}`}
+              onClick={() => onCopyImageUrl(url)}
             >
-              {url}
-            </a>
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-              <button
-                type="button"
-                className="inline-flex items-center gap-0.5 rounded-control px-1 py-0.5 text-[10px] font-medium text-accent hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-                title="复制图片链接"
-                aria-label={`复制图片链接：${productName}`}
-                onClick={() => onCopyImageUrl(url)}
+              <Copy size={10} aria-hidden="true" />
+              {copiedUrl === url ? "已复制" : "复制"}
+            </button>
+            {showImageLink ? (
+              <ImagePreviewButton
+                imageUrl={url}
+                className="inline-flex items-center text-[10px] font-medium leading-4 text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                title={`查看大图：${productName}`}
+                aria-label={`预览图片：${productName}`}
+                onOpenInternal={() => {
+                  const preview = previewItems[rowIndex];
+                  if (preview) onOpenPreview(preview, "image");
+                }}
               >
-                <Copy size={10} aria-hidden="true" />
-                {copiedUrl === url ? "已复制" : "复制"}
-              </button>
-              {showImageLink ? (
-                <ImagePreviewButton
-                  imageUrl={url}
-                  className="inline-flex items-center text-[10px] font-medium leading-4 text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-                  title={`查看大图：${productName}`}
-                  aria-label={`预览图片：${productName}`}
-                  onOpenInternal={() => {
-                    const preview = previewItems[rowIndex];
-                    if (preview) onOpenPreview(preview, "image");
-                  }}
-                >
-                  图片
-                </ImagePreviewButton>
-              ) : null}
-            </div>
+                图片
+              </ImagePreviewButton>
+            ) : null}
           </div>
         </div>
       );
     }
 
-    if (column === "source_url" && imageUrl(row[column])) {
+    if (column === "source_url") {
+      const url = httpUrl(row[column]);
+      if (!url) return displayValue(row[column]);
       return (
         <PagePreviewLink
-          href={imageUrl(row[column])}
+          href={url}
           taskId={taskId}
-          className="text-accent hover:underline"
+          className="block break-all text-[10px] leading-4 text-accent hover:underline"
+          title={url}
+          plain={sourceLinkMode === "tab"}
         >
-          来源页
+          {url}
         </PagePreviewLink>
       );
     }
@@ -341,7 +354,12 @@ function CsvPreviewTable({
     return displayValue(row[column]);
   }
 
-  const tableColumns: DataTableColumn<Record<string, unknown>>[] = columns.map(
+  const displayColumns = columns.includes("primary_image_url")
+    ? columns.flatMap((column) =>
+        column === "primary_image_url" ? ["__image", column] : [column],
+      )
+    : columns;
+  const tableColumns: DataTableColumn<Record<string, unknown>>[] = displayColumns.map(
     (column) => {
       const label = COLUMN_LABELS[column] || column;
       const size = COLUMN_WIDTHS[column] ?? { width: 160, minWidth: 100 };
@@ -351,6 +369,7 @@ function CsvPreviewTable({
         label,
         width: size.width,
         minWidth: size.minWidth,
+        cellClassName: column === "__image" ? "px-1" : undefined,
         align: column === "price_amount" ? "right" : undefined,
         sortable: Boolean(CSV_SORT_KEYS[column]),
         cell: (row) => renderCell(column, row, rows.indexOf(row)),
@@ -865,7 +884,7 @@ export function TaskCsvPreview({
         <div>
           <h2 className="text-[17px] leading-6 font-semibold text-ink">CSV 表格预览</h2>
           <p className="mt-0.5 text-xs leading-5 text-ink-3">
-            按导出的 9 列结构显示；图片链接单独成列。运行中读取
+            按导出的 9 列结构显示；商品图和图片链接分列，每个字段独立成列。运行中读取
             products.jsonl，结束后读取
             products.csv。描述去标签显示，可切换单行或换行，点击描述查看全文；支持关键词搜索、缺失筛选和表头排序，粘贴完整
             URL 可核查采集状态；拖动表头右缘可调整列宽。
@@ -938,7 +957,7 @@ export function TaskCsvPreview({
           <>
             共 {formatNumber(total)} 行
             {searchActive ? `；匹配 ${formatNumber(matchedTotal)} 行` : ""}；数据源{" "}
-            {payload?.source || "—"}。图片链接单独成列，拖动表头右缘可调整列宽。
+            {payload?.source || "—"}。商品图和图片链接分列，拖动表头右缘可调整列宽。
           </>
         }
         actions={renderToolbarActions(false)}

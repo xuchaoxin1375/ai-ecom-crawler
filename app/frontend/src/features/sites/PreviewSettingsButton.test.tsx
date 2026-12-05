@@ -118,7 +118,7 @@ describe("PreviewSettingsButton", () => {
       thumbnails_enabled: false,
       realtime_limit: 5,
       realtime_batch_size: 50,
-      source_link_mode: "window",
+      source_link_mode: "tab",
     });
   });
 });
