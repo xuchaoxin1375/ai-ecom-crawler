@@ -41,6 +41,7 @@ import yaml
 from .build_check import attribute_evidence_status as _attribute_evidence_status
 from .build_check import visual_evidence_status as _visual_evidence_status
 from .build_models import BuildModelPool, ModelPoolError, model_metadata
+from .build_trace_settings import load_build_trace_settings
 from .collection_policy import (
     default_rate_overrides,
     formal_collection_limits,
@@ -1583,49 +1584,112 @@ def _merge_reasoning_timeline(
     return merged
 
 
+def _timeline_key(item: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        item.get("kind"),
+        item.get("created_at"),
+        item.get("role"),
+        item.get("text"),
+        item.get("name"),
+        item.get("call_id"),
+    )
+
+
+def _merge_timeline_prefix(
+    history: list[dict[str, Any]],
+    live: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Keep trace history when a live event log starts mid-session.
+
+    The normal event log starts with ``build_created`` and already contains the
+    whole conversation, so this is only a recovery path for restarted or
+    truncated logs.  Reading the old trace on every stream tick would be
+    wasteful, so callers only pass history when completeness is in doubt.
+    """
+    if not history:
+        return live
+    if not live:
+        return history
+    first_live = next(
+        (
+            str(item.get("created_at"))
+            for item in live
+            if item.get("created_at")
+        ),
+        "",
+    )
+    if not first_live:
+        return live
+    prefix = [
+        item
+        for item in history
+        if item.get("created_at")
+        and str(item.get("created_at")) < first_live
+    ]
+    if not prefix:
+        return live
+    seen = {_timeline_key(item) for item in live}
+    return [
+        *[item for item in prefix if _timeline_key(item) not in seen],
+        *live,
+    ]
+
+
+def _timeline_text_items(
+    timeline: list[dict[str, Any]], *, limit: int
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "created_at": item.get("created_at"),
+            "role": str(item.get("role") or "assistant"),
+            "text": str(item.get("text") or ""),
+        }
+        for item in timeline
+        if item.get("kind") == "text"
+        and item.get("role") != "user"
+        and item.get("text")
+    ][-limit:]
+
+
+def _timeline_reasoning_items(
+    timeline: list[dict[str, Any]], *, limit: int
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "created_at": item.get("created_at"),
+            "text": str(item.get("text") or ""),
+        }
+        for item in timeline
+        if item.get("kind") == "reasoning" and item.get("text")
+    ][-limit:]
+
+
 def _live_timeline(
-    events: list[Any], *, limit: int = TIMELINE_LIMIT
+    events: list[Any],
+    *,
+    limit: int = TIMELINE_LIMIT,
+    reasoning_cap: int = 12000,
 ) -> tuple[list[dict[str, Any]], bool]:
     """Build the same timeline shape from the in-memory event stream."""
     entries: list[dict[str, Any]] = []
     pending_tools: dict[str, dict[str, Any]] = {}
-    text_buffer: list[str] = []
-    reasoning_buffer: list[str] = []
-    text_started: str | None = None
-    reasoning_started: str | None = None
+    text_entry: dict[str, Any] | None = None
+    reasoning_entry: dict[str, Any] | None = None
+    current_turn_reasoning: dict[str, Any] | None = None
 
     def flush_text() -> None:
-        nonlocal text_started
-        if text_buffer:
-            entries.append(
-                {
-                    "kind": "text",
-                    "role": "assistant",
-                    "created_at": text_started,
-                    "text": "".join(text_buffer),
-                }
-            )
-            text_buffer.clear()
-        text_started = None
+        nonlocal text_entry
+        text_entry = None
 
     def flush_reasoning() -> None:
-        nonlocal reasoning_started
-        if reasoning_buffer:
-            entries.append(
-                {
-                    "kind": "reasoning",
-                    "created_at": reasoning_started,
-                    "text": "".join(reasoning_buffer),
-                }
-            )
-            reasoning_buffer.clear()
-        reasoning_started = None
+        nonlocal reasoning_entry
+        reasoning_entry = None
 
-    def append_bounded(buffer: list[str], value: str, *, cap: int = 8000) -> None:
-        current = sum(len(part) for part in buffer)
-        if current >= cap:
+    def append_bounded(entry: dict[str, Any], value: str, *, cap: int = 8000) -> None:
+        current = str(entry.get("text") or "")
+        if len(current) >= cap:
             return
-        buffer.append(value[: cap - current])
+        entry["text"] = current + value[: cap - len(current)]
 
     def merge_pending(entry: dict[str, Any], call_id: str | None) -> None:
         if not call_id:
@@ -1665,30 +1729,80 @@ def _live_timeline(
         if data.get("write") is not None:
             pending["write"] = data["write"]
 
+    block_boundaries = {
+        "text_started",
+        "text_ended",
+        "step_started",
+        "step_ended",
+        "idle",
+    }
     for event in events:
         event_type = getattr(event, "type", "")
         data = getattr(event, "data", {}) or {}
+        phase = str(data.get("phase") or "")
+        if event_type in {"prompt_sent", "finished", "error"}:
+            flush_text()
+            flush_reasoning()
+            current_turn_reasoning = None
+            continue
+        if event_type == "phase_changed" and phase == "executing":
+            flush_text()
+            flush_reasoning()
+            current_turn_reasoning = None
+            continue
+        if event_type == "progress" and phase in block_boundaries:
+            flush_text()
+            flush_reasoning()
+            continue
         if event_type == "message_delta":
             flush_reasoning()
-            if text_started is None:
-                text_started = getattr(event, "created_at", None)
-            append_bounded(text_buffer, str(data.get("delta") or ""))
-        elif event_type == "reasoning":
-            flush_text()
-            if reasoning_started is None:
-                reasoning_started = getattr(event, "created_at", None)
             value = str(data.get("delta") or "")
             if value:
-                current = "".join(reasoning_buffer)
+                if text_entry is None:
+                    text_entry = {
+                        "kind": "text",
+                        "role": "assistant",
+                        "created_at": getattr(event, "created_at", None),
+                        "text": "",
+                    }
+                    entries.append(text_entry)
+                append_bounded(text_entry, value)
+        elif event_type == "reasoning":
+            value = str(data.get("delta") or "")
+            if value:
+                source_type = str(getattr(event, "source_type", ""))
+                if (
+                    source_type == "session.reasoning.ended"
+                    and current_turn_reasoning is not None
+                ):
+                    # The ended event repeats the complete text after text or
+                    # tool events have already closed the live reasoning block.
+                    # Update the same turn's block instead of adding a duplicate.
+                    current = str(current_turn_reasoning.get("text") or "")
+                    if value == current or current.startswith(value):
+                        continue
+                    if value.startswith(current):
+                        current_turn_reasoning["text"] = value[:reasoning_cap]
+                        continue
+                flush_text()
+                if reasoning_entry is None:
+                    reasoning_entry = {
+                        "kind": "reasoning",
+                        "created_at": getattr(event, "created_at", None),
+                        "text": "",
+                    }
+                    entries.append(reasoning_entry)
+                    current_turn_reasoning = reasoning_entry
+                current = str(reasoning_entry.get("text") or "")
                 # Some harnesses emit both delta chunks and a final full-text
                 # reasoning event.  Keep the longer text instead of appending
                 # the same thought twice.
                 if value == current or current.startswith(value):
                     continue
                 if current and value.startswith(current):
-                    reasoning_buffer[:] = [value]
+                    reasoning_entry["text"] = value[:reasoning_cap]
                 else:
-                    append_bounded(reasoning_buffer, value)
+                    append_bounded(reasoning_entry, value, cap=reasoning_cap)
         elif event_type == "tool_started":
             flush_text()
             flush_reasoning()
@@ -1950,6 +2064,9 @@ class BuildManager:
         # validation must not silently start a new paid repair turn.
         self._recovered_finalize: set[str] = set()
         self._trace_meta_cache: dict[str, dict[str, Any]] = {}
+        self._trace_timeline_cache: dict[
+            str, tuple[int, int, list[dict[str, Any]], bool]
+        ] = {}
         self._archive_configs: dict[str, dict[str, Any]] = {}
         self._catalog_configs: dict[str, dict[str, Any]] = {}
         self._archive_stats: dict[str, dict[str, Any]] = {}
@@ -6630,6 +6747,39 @@ correct the rule; a currency or market mismatch fails host validation.
         self._trace_meta_cache[build_id] = meta
         return meta
 
+    def _cached_trace_timeline(
+        self, build_id: str, path: Path
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Read the trace timeline once per file version.
+
+        Live continuations normally use the full event log.  The trace copy is
+        only merged when the event log looks partial, so this cache keeps that
+        recovery path cheap while SSE polls every few hundred milliseconds.
+        """
+        try:
+            stat = path.stat()
+        except OSError:
+            return [], False
+        cached = self._trace_timeline_cache.get(build_id)
+        if (
+            cached is not None
+            and cached[0] == stat.st_mtime_ns
+            and cached[1] == stat.st_size
+        ):
+            return cached[2], cached[3]
+        try:
+            trace = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            trace = {}
+        timeline, truncated = _trace_timeline(trace)
+        self._trace_timeline_cache[build_id] = (
+            stat.st_mtime_ns,
+            stat.st_size,
+            timeline,
+            truncated,
+        )
+        return timeline, truncated
+
     def _write_trace(
         self,
         build_id: str,
@@ -6639,6 +6789,7 @@ correct the rule; a currency or market mismatch fails host validation.
         error: str | None = None,
     ) -> None:
         self._trace_meta_cache.pop(build_id, None)
+        self._trace_timeline_cache.pop(build_id, None)
         export: dict[str, Any] | None = None
         try:
             client = getattr(self._service_for(build_id).adapter, "client", None)
@@ -6658,6 +6809,7 @@ correct the rule; a currency or market mismatch fails host validation.
             self._trace_reasoning.get(build_id, False)
             and self.persist_reasoning_enabled
         )
+        trace_settings = load_build_trace_settings(self.store)
         trace = build_trace(
             export,
             build_id=build_id,
@@ -6668,13 +6820,18 @@ correct the rule; a currency or market mismatch fails host validation.
             repair_limit=self._repair_limits.get(build_id, 0),
             error=error,
             capture_reasoning=capture_trace_reasoning,
+            reasoning_limit=int(trace_settings["reasoning_limit"]),
+            reasoning_total_limit=int(trace_settings["reasoning_total_limit"]),
         )
         if not trace.get("messages") and not trace.get("tools"):
             # Cancelled or interrupted sessions may export no messages even
             # though session.ndjson has the full event log.  Persist a compact
             # fallback so failure evidence does not become empty.
             fallback_events = _workspace_events(session.workspace)
-            fallback_timeline, _ = _live_timeline(fallback_events)
+            fallback_timeline, _ = _live_timeline(
+                fallback_events,
+                reasoning_cap=int(trace_settings["reasoning_limit"]),
+            )
             if not trace.get("tokens"):
                 for event in reversed(fallback_events):
                     data = getattr(event, "data", {}) or {}
@@ -7470,43 +7627,105 @@ correct the rule; a currency or market mismatch fails host validation.
             raise KeyError("workspace image not found")
         return path, VISUAL_IMAGE_TYPES[path.suffix.casefold()]
 
+    @staticmethod
+    def _event_log_starts_build(events: list[Any]) -> bool:
+        if not events:
+            return False
+        return getattr(events[0], "type", "") in {"build_created", "build_forked"}
+
     def messages(self, build_id: str, *, limit: int = 80) -> dict[str, Any]:
-        """Return visible staged output, and reasoning only if retained.
+        """Return visible output from the live stream or the finished trace.
 
         A finished build reads the sanitized trace so the UI gets complete
-        assistant messages rather than token deltas.  A live build falls back to
-        the in-memory event log and labels the result as stream fragments.
+        assistant messages rather than token deltas.  A running build prefers
+        the event log even when an older trace already exists; otherwise a
+        continuation would keep showing the previous turn until the new trace
+        is written at the end.
         """
         record = self.store.get_build(build_id)
         if record is None:
             raise KeyError(f"unknown build: {build_id}")
         visual_evidence = _visual_payload(record)
         attribute_audit = _attribute_payload(record)
+        events: list[Any] = []
+        try:
+            events = self._service_for(build_id).event_log(build_id)
+        except KeyError:
+            events = []
+        if not events and record.workspace:
+            events = _workspace_events(
+                BuildWorkspace(root=Path(record.workspace), build_id=build_id)
+            )
         trace_path = (
             Path(record.workspace) / "out" / "trace.json"
             if record.workspace
             else None
         )
+        trace_settings = load_build_trace_settings(self.store)
+        reasoning_cap = int(trace_settings["reasoning_limit"])
+        active = record.state not in TERMINAL_BUILD_STATES
+        if active and events:
+            timeline, timeline_truncated = _live_timeline(
+                events,
+                reasoning_cap=reasoning_cap,
+            )
+            if (
+                trace_path is not None
+                and trace_path.is_file()
+                and not self._event_log_starts_build(events)
+            ):
+                # The log may have been trimmed or restored without its first
+                # events.  Keep the old trace turns in front of the new stream.
+                history, history_truncated = self._cached_trace_timeline(
+                    build_id, trace_path
+                )
+                timeline = _merge_timeline_prefix(history, timeline)
+                timeline_truncated = (
+                    timeline_truncated
+                    or history_truncated
+                    or len(timeline) > TIMELINE_LIMIT
+                )
+                timeline = timeline[-TIMELINE_LIMIT:]
+            prompts = self._prompt_timeline(record)
+            timeline, prompts_truncated = self._merge_prompt_timeline(
+                timeline, prompts
+            )
+            timeline_truncated = timeline_truncated or prompts_truncated
+            _timeline_images(record, timeline)
+            messages = _timeline_text_items(timeline, limit=limit)
+            reasoning = _timeline_reasoning_items(timeline, limit=limit)
+            return {
+                "build_id": build_id,
+                "state": record.state,
+                "live": True,
+                "messages": self._clean_display_items(messages),
+                "reasoning": self._clean_display_items(reasoning),
+                "reasoning_retained": bool(reasoning),
+                "timeline": self._clean_display_items(timeline),
+                "timeline_truncated": timeline_truncated,
+                "visual_evidence": visual_evidence,
+                "attribute_audit": attribute_audit,
+                "truncated": any(
+                    bool((event.data or {}).get("truncated")) for event in events
+                ),
+            }
         if trace_path is not None and trace_path.is_file():
             try:
                 trace = json.loads(trace_path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 trace = {}
             timeline, timeline_truncated = _trace_timeline(trace)
-            if not trace.get("reasoning_retained"):
-                try:
-                    live_events = self._service_for(build_id).event_log(build_id)
-                except KeyError:
-                    live_events = []
-                if live_events:
-                    live_timeline, _ = _live_timeline(live_events)
-                    merged = _merge_reasoning_timeline(timeline, live_timeline)
-                    if merged is not timeline:
-                        timeline_truncated = (
-                            timeline_truncated
-                            or len(merged) > TIMELINE_LIMIT
-                        )
-                        timeline = merged[-TIMELINE_LIMIT:]
+            if not trace.get("reasoning_retained") and events:
+                live_timeline, _ = _live_timeline(
+                    events,
+                    reasoning_cap=reasoning_cap,
+                )
+                merged = _merge_reasoning_timeline(timeline, live_timeline)
+                if merged is not timeline:
+                    timeline_truncated = (
+                        timeline_truncated or len(merged) > TIMELINE_LIMIT
+                    )
+                    timeline = merged[-TIMELINE_LIMIT:]
             if not timeline and record.workspace:
                 # A cancelled or interrupted build may have an empty export
                 # even though the workspace event log is complete.  Keep the
@@ -7514,7 +7733,10 @@ correct the rule; a currency or market mismatch fails host validation.
                 fallback_events = _workspace_events(
                     BuildWorkspace(root=Path(record.workspace), build_id=build_id)
                 )
-                fallback_timeline, fallback_truncated = _live_timeline(fallback_events)
+                fallback_timeline, fallback_truncated = _live_timeline(
+                    fallback_events,
+                    reasoning_cap=reasoning_cap,
+                )
                 if fallback_timeline:
                     timeline = fallback_timeline
                     timeline_truncated = fallback_truncated
@@ -7551,39 +7773,24 @@ correct the rule; a currency or market mismatch fails host validation.
                 "attribute_audit": attribute_audit,
                 "truncated": False,
             }
-        events: list[Any] = []
-        try:
-            events = self._service_for(build_id).event_log(build_id)
-        except KeyError:
-            events = []
-        if not events and record.workspace:
-            events = _workspace_events(
-                BuildWorkspace(root=Path(record.workspace), build_id=build_id)
-            )
-        messages: list[dict[str, Any]] = []
-        reasoning: list[dict[str, Any]] = []
-        for event in events:
-            if event.type == "message_delta":
-                text = str(event.data.get("delta") or "")
-                if text:
-                    messages.append({"created_at": event.created_at, "text": text})
-            elif event.type == "reasoning":
-                text = str(event.data.get("delta") or "")
-                if text:
-                    reasoning.append({"created_at": event.created_at, "text": text})
-        timeline, timeline_truncated = _live_timeline(events)
+        timeline, timeline_truncated = _live_timeline(
+            events,
+            reasoning_cap=reasoning_cap,
+        )
         prompts = self._prompt_timeline(record)
         timeline, prompts_truncated = self._merge_prompt_timeline(
             timeline, prompts
         )
         timeline_truncated = timeline_truncated or prompts_truncated
         _timeline_images(record, timeline)
+        messages = _timeline_text_items(timeline, limit=limit)
+        reasoning = _timeline_reasoning_items(timeline, limit=limit)
         return {
             "build_id": build_id,
             "state": record.state,
             "live": record.state != "QUEUED",
-            "messages": self._clean_display_items(messages[-limit:]),
-            "reasoning": self._clean_display_items(reasoning[-limit:]),
+            "messages": self._clean_display_items(messages),
+            "reasoning": self._clean_display_items(reasoning),
             "reasoning_retained": bool(reasoning),
             "timeline": self._clean_display_items(timeline),
             "timeline_truncated": timeline_truncated,

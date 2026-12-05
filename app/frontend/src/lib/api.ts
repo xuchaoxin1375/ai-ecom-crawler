@@ -168,6 +168,11 @@ export interface PreviewSettings {
   source_link_mode: "window" | "tab";
 }
 
+export interface BuildTraceSettings {
+  reasoning_limit: number;
+  reasoning_total_limit: number;
+}
+
 export type PreferenceSection =
   | "model_pool"
   | "build_budget"
@@ -1971,6 +1976,9 @@ export interface BuildStatus {
   proxy: string | null;
   proxy_configured: boolean;
   build_assist?: boolean;
+  context_mode?: string | null;
+  context_source_build_id?: string | null;
+  context_source_session_id?: string | null;
   error: string | null;
   rule: RuleRef | null;
   feedback_id?: string | null;
@@ -2442,6 +2450,22 @@ export function setPreviewSettings(
   settings: PreviewSettings,
 ): Promise<PreviewSettings> {
   return sendJson<PreviewSettings>("/api/system/preview-settings", "PUT", settings);
+}
+
+export function getBuildTraceSettings(
+  signal?: AbortSignal,
+): Promise<BuildTraceSettings> {
+  return getJson<BuildTraceSettings>("/api/system/build-trace-settings", signal);
+}
+
+export function setBuildTraceSettings(
+  settings: BuildTraceSettings,
+): Promise<BuildTraceSettings> {
+  return sendJson<BuildTraceSettings>(
+    "/api/system/build-trace-settings",
+    "PUT",
+    settings,
+  );
 }
 
 export function getPreferences(signal?: AbortSignal): Promise<PreferencesSnapshot> {

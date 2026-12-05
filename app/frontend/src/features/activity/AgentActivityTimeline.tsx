@@ -10,6 +10,7 @@ import {
 } from "./AgentActivityRows";
 import { AgentComposerForm, type AgentComposerProps } from "./AgentComposer";
 import { AgentFocusButton } from "./AgentFocusButton";
+import { AgentSessionMeta } from "./AgentSessionMeta";
 import { AgentSourceDialog } from "./AgentSourceDialog";
 import { preloadAgentCode } from "./agentCode";
 import { TimelineJumpButton } from "./TimelineJumpButton";
@@ -169,6 +170,7 @@ export function AgentActivityTimeline({
                     : "正在轮询构建输出"
                   : "构建已结束，按 trace 复盘"}
           </p>
+          <AgentSessionMeta build={build} />
         </div>
         <div className="flex w-full shrink-0 flex-wrap items-center justify-start gap-1 sm:w-auto sm:justify-end">
           {versionSwitch}

@@ -6,6 +6,7 @@ import { downloadDiagnostics, getTrashSummary } from "../../lib/api";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { formatBytes, formatNumber, formatTime } from "../../lib/format";
+import { BuildTraceLimitsSettings } from "./BuildTraceLimitsSettings";
 import { PreferencesTransferDialog } from "./PreferencesTransferDialog";
 import { SettingsPageHeader } from "./SettingsPageHeader";
 import { useSettingsOutlet } from "./settingsContext";
@@ -71,7 +72,7 @@ export function DataSettingsPage() {
     <>
       <SettingsPageHeader
         title="数据与环境"
-        description="查看数据库、输出和规则路径，管理回收站，并核对当前应用与运行环境。"
+        description="查看数据库、输出和规则路径，管理回收站，核对运行环境，并调整构建 trace 保留限制。"
       />
 
       <div className="grid gap-6 lg:grid-cols-2">
@@ -182,6 +183,8 @@ export function DataSettingsPage() {
           </dl>
         </section>
       </div>
+
+      <BuildTraceLimitsSettings readOnly={readOnly} />
 
       <section className="rounded-panel border border-line bg-surface">
         <header className="border-b border-line px-4 py-4 sm:px-6">

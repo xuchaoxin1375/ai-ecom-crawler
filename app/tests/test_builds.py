@@ -1964,6 +1964,219 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertEqual(timeline[1]["status"], "success")
         self.assertEqual(timeline[2]["text"], "done")
 
+    def test_build_timeline_exposes_partial_text_before_turn_finishes(self) -> None:
+        from types import SimpleNamespace
+
+        events = [
+            SimpleNamespace(
+                type="message_delta",
+                data={"delta": "Hel"},
+                created_at="2026-12-05T04:00:01Z",
+            )
+        ]
+        timeline, _ = _live_timeline(events)
+        self.assertEqual(timeline[0]["text"], "Hel")
+        events.append(
+            SimpleNamespace(
+                type="message_delta",
+                data={"delta": "lo"},
+                created_at="2026-12-05T04:00:02Z",
+            )
+        )
+        timeline, _ = _live_timeline(events)
+        self.assertEqual(len(timeline), 1)
+        self.assertEqual(timeline[0]["text"], "Hello")
+
+    def test_build_timeline_splits_text_and_reasoning_across_turns(self) -> None:
+        from types import SimpleNamespace
+
+        events = [
+            SimpleNamespace(
+                type="reasoning",
+                data={"delta": "旧思考"},
+                created_at="2026-12-05T04:00:01Z",
+            ),
+            SimpleNamespace(
+                type="message_delta",
+                data={"delta": "旧回复"},
+                created_at="2026-12-05T04:00:02Z",
+            ),
+            SimpleNamespace(
+                type="finished",
+                data={"outcome": "succeeded"},
+                created_at="2026-12-05T04:00:03Z",
+            ),
+            SimpleNamespace(
+                type="prompt_sent",
+                data={"characters": 3, "repair": True},
+                created_at="2026-12-05T04:10:00Z",
+            ),
+            SimpleNamespace(
+                type="reasoning",
+                data={"delta": "新思考"},
+                created_at="2026-12-05T04:10:01Z",
+            ),
+            SimpleNamespace(
+                type="message_delta",
+                data={"delta": "新回复"},
+                created_at="2026-12-05T04:10:02Z",
+            ),
+        ]
+        timeline, truncated = _live_timeline(events)
+
+        self.assertFalse(truncated)
+        self.assertEqual(
+            [item["kind"] for item in timeline],
+            ["reasoning", "text", "reasoning", "text"],
+        )
+        self.assertEqual(
+            [item["text"] for item in timeline],
+            ["旧思考", "旧回复", "新思考", "新回复"],
+        )
+        self.assertEqual(timeline[1]["created_at"], "2026-12-05T04:00:02Z")
+        self.assertEqual(timeline[3]["created_at"], "2026-12-05T04:10:02Z")
+
+    def test_build_timeline_keeps_final_reasoning_out_of_text_block(self) -> None:
+        from types import SimpleNamespace
+
+        events = [
+            SimpleNamespace(
+                type="reasoning",
+                source_type="session.reasoning.delta",
+                data={"delta": "think"},
+                created_at="2026-12-05T04:00:01Z",
+            ),
+            SimpleNamespace(
+                type="progress",
+                source_type="session.text.started",
+                data={"phase": "text_started"},
+                created_at="2026-12-05T04:00:02Z",
+            ),
+            SimpleNamespace(
+                type="message_delta",
+                source_type="session.text.delta",
+                data={"delta": "answer"},
+                created_at="2026-12-05T04:00:03Z",
+            ),
+            SimpleNamespace(
+                type="reasoning",
+                source_type="session.reasoning.ended",
+                data={"delta": "think"},
+                created_at="2026-12-05T04:00:04Z",
+            ),
+            SimpleNamespace(
+                type="message_delta",
+                source_type="session.text.delta",
+                data={"delta": " more"},
+                created_at="2026-12-05T04:00:05Z",
+            ),
+            SimpleNamespace(
+                type="progress",
+                source_type="session.text.ended",
+                data={"phase": "text_ended"},
+                created_at="2026-12-05T04:00:06Z",
+            ),
+        ]
+        timeline, truncated = _live_timeline(events)
+
+        self.assertFalse(truncated)
+        self.assertEqual([item["kind"] for item in timeline], ["reasoning", "text"])
+        self.assertEqual(timeline[0]["text"], "think")
+        self.assertEqual(timeline[1]["text"], "answer more")
+
+    def test_messages_prefers_live_events_during_continuation(self) -> None:
+        adapter = FakeBuildAdapter(self.root, hang=True)
+        manager = self._manager(adapter)
+        record = manager.start(self.target)
+        workspace = Path(adapter.sessions[record.build_id].workspace.root)
+        (workspace / "out" / "trace.json").write_text(
+            json.dumps(
+                {
+                    "messages": [
+                        {
+                            "created_at": "2026-12-05T04:00:00Z",
+                            "role": "assistant",
+                            "text": "old trace",
+                        }
+                    ],
+                    "reasoning": [],
+                    "tools": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        service = manager._service_for(record.build_id)
+        service.events[record.build_id].append(
+            HarnessEvent(
+                type="build_created",
+                source_type="build.created",
+                session_id=None,
+                data={},
+                created_at="2026-12-05T04:00:00Z",
+            )
+        )
+        service.events[record.build_id].append(
+            HarnessEvent(
+                type="message_delta",
+                source_type="session.text.delta",
+                session_id=None,
+                data={"delta": "live text"},
+                created_at="2026-12-05T04:00:01Z",
+            )
+        )
+
+        payload = manager.messages(record.build_id)
+
+        self.assertTrue(payload["live"])
+        texts = [
+            item["text"] for item in payload["timeline"] if item["kind"] == "text"
+        ]
+        self.assertIn("live text", texts)
+        self.assertNotIn("old trace", texts)
+        manager.shutdown()
+
+    def test_messages_merges_trace_when_live_log_starts_mid_session(self) -> None:
+        adapter = FakeBuildAdapter(self.root, hang=True)
+        manager = self._manager(adapter)
+        record = manager.start(self.target)
+        workspace = Path(adapter.sessions[record.build_id].workspace.root)
+        (workspace / "out" / "trace.json").write_text(
+            json.dumps(
+                {
+                    "messages": [
+                        {
+                            "created_at": "2026-12-05T04:00:00Z",
+                            "role": "assistant",
+                            "text": "old trace",
+                        }
+                    ],
+                    "reasoning": [],
+                    "tools": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        service = manager._service_for(record.build_id)
+        service.events[record.build_id].append(
+            HarnessEvent(
+                type="message_delta",
+                source_type="session.text.delta",
+                session_id=None,
+                data={"delta": "new turn"},
+                created_at="2026-12-05T04:10:00Z",
+            )
+        )
+
+        payload = manager.messages(record.build_id)
+
+        texts = [
+            item["text"]
+            for item in payload["timeline"]
+            if item["kind"] == "text" and item.get("role") != "user"
+        ]
+        self.assertEqual(texts, ["old trace", "new turn"])
+        manager.shutdown()
+
     def test_build_timeline_merges_live_tool_input_and_output(self) -> None:
         from types import SimpleNamespace
 

@@ -51,6 +51,13 @@ from starlette.middleware.gzip import GZipMiddleware
 from .. import __version__
 from ..bridge import normalize_quality_exception_statuses
 from ..build_models import ModelPoolError, discover_models, known_models
+from ..build_trace_settings import (
+    BUILD_TRACE_SETTINGS_SETTING,
+    BuildTraceSettingsError,
+    dump_build_trace_settings,
+    load_build_trace_settings,
+    validate_build_trace_settings,
+)
 from ..builds import (
     ACTIVE_BUILD_STATES,
     DEFAULT_BUILD_SECONDS,
@@ -743,6 +750,13 @@ class PreviewSettingsRequest(BaseModel):
     realtime_limit: StrictInt = 5
     realtime_batch_size: StrictInt = 50
     source_link_mode: Literal["window", "tab"] = "window"
+
+
+class BuildTraceSettingsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reasoning_limit: StrictInt = 12000
+    reasoning_total_limit: StrictInt = 100000
 
 
 class PreferencesRequest(BaseModel):
@@ -5276,6 +5290,7 @@ def create_app(
     collection_policy_lock = threading.Lock()
     image_proxy_lock = threading.Lock()
     preview_settings_lock = threading.Lock()
+    build_trace_settings_lock = threading.Lock()
 
     def _image_proxy_payload() -> dict[str, Any]:
         setting = load_image_proxy(store)
@@ -6533,6 +6548,25 @@ def create_app(
                 dump_preview_settings(setting),
             )
         return load_preview_settings(store)
+
+    @app.get("/api/system/build-trace-settings")
+    def get_build_trace_settings() -> dict[str, Any]:
+        return load_build_trace_settings(store)
+
+    @app.put("/api/system/build-trace-settings")
+    def put_build_trace_settings(payload: BuildTraceSettingsRequest) -> dict[str, Any]:
+        if read_only:
+            raise _error("READ_ONLY", "read-only mode rejects write operations", 403)
+        try:
+            setting = validate_build_trace_settings(payload.model_dump())
+        except BuildTraceSettingsError as exc:
+            raise _error("VALIDATION_ERROR", str(exc), 422) from exc
+        with build_trace_settings_lock:
+            store.set_setting(
+                BUILD_TRACE_SETTINGS_SETTING,
+                dump_build_trace_settings(setting),
+            )
+        return load_build_trace_settings(store)
 
     def _preferences_model_available() -> bool:
         return build_manager is not None and not builds_disabled

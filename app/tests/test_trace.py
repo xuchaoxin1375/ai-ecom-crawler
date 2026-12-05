@@ -5,6 +5,7 @@ import unittest
 
 from ecom_crawler.harness.opencode_events import normalize_event
 from ecom_crawler.harness.trace import (
+    REASONING_TOTAL_LIMIT,
     build_trace,
     render_trace_markdown,
     strip_ansi,
@@ -147,6 +148,41 @@ class TraceTests(unittest.TestCase):
         markdown = render_trace_markdown(trace)
         self.assertIn("Reasoning (local review only)", markdown)
         self.assertIn("build-1", markdown)
+
+    def test_reasoning_total_cap_keeps_recent_parts(self) -> None:
+        payload = export_payload()
+        payload["messages"] = [
+            {
+                "type": "assistant",
+                "time": {"created": 1795377285000 + index * 1000},
+                "content": [
+                    {
+                        "type": "reasoning",
+                        "text": f"part-{index} " + "x" * 10990,
+                        "time": {"created": 1795377285100 + index * 1000},
+                    }
+                ],
+            }
+            for index in range(10)
+        ]
+        trace = build_trace(
+            payload,
+            build_id="build-1",
+            model=None,
+            capture_reasoning=True,
+        )
+
+        self.assertLessEqual(
+            sum(len(item["text"]) for item in trace["reasoning"]),
+            REASONING_TOTAL_LIMIT,
+        )
+        self.assertEqual(
+            trace["counts"]["reasoning_chars"],
+            sum(len(item["text"]) for item in trace["reasoning"]),
+        )
+        self.assertIn("part-9", trace["reasoning"][-1]["text"])
+        self.assertNotIn("part-0", str(trace["reasoning"]))
+        self.assertTrue(trace["reasoning"][0]["text"].startswith("…"))
 
     def test_trace_records_repair_rounds(self) -> None:
         trace = build_trace(

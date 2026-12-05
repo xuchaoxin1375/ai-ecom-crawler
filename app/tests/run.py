@@ -26,6 +26,7 @@ GROUPS = {
         "test_web",
         "test_target",
         "test_feedback",
+        "test_build_trace_settings",
         "test_image_proxy",
         "test_migrate_rules",
         "test_page_preview",
@@ -105,6 +106,7 @@ _MODULE_SECONDS = {
     "tests.test_runtime_env": 1,
     "tests.test_service": 1,
     "tests.test_preview_settings": 1,
+    "tests.test_build_trace_settings": 1,
     "tests.test_migrate_rules": 1,
 }
 

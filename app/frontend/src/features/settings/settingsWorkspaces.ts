@@ -46,8 +46,9 @@ export const SETTINGS_WORKSPACES: SettingsWorkspace[] = [
     key: "data",
     path: "/settings/data",
     label: "数据与环境",
-    description: "查看数据库、输出和规则路径、回收站与运行环境。",
-    summary: "路径、回收站与运行环境",
+    description:
+      "查看数据库、输出和规则路径、回收站与运行环境，并调整构建 trace 保留上限。",
+    summary: "路径、回收站、Trace 限制与环境",
   },
 ];
 

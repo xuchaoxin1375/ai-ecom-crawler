@@ -119,6 +119,26 @@ describe("AgentActivityTimeline", () => {
     expect(screen.getByRole("button", { name: "跳到时间线底部" })).toBeInTheDocument();
   });
 
+  it("shows model and session context in the header", () => {
+    renderTimeline({
+      model: {
+        id: "deepseek/deepseek-v4.1-flash",
+        providerID: "commandcode",
+        variant: "high",
+      },
+      session_id: "ses_fixture",
+      context_mode: "fork",
+      context_source_build_id: "build-source",
+    });
+
+    expect(screen.getByRole("group", { name: "模型与会话信息" })).toBeInTheDocument();
+    expect(
+      screen.getByText("commandcode/deepseek/deepseek-v4.1-flash (variant high)"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("ses_fixture")).toBeInTheDocument();
+    expect(screen.getByText("沿用旧会话")).toBeInTheDocument();
+  });
+
   it("shows an image read inline at the tool action", () => {
     render(
       <AgentActivityTimeline

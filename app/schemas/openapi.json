@@ -317,6 +317,23 @@
         "title": "BuildRewriteRequest",
         "type": "object"
       },
+      "BuildTraceSettingsRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reasoning_limit": {
+            "default": 12000,
+            "title": "Reasoning Limit",
+            "type": "integer"
+          },
+          "reasoning_total_limit": {
+            "default": 100000,
+            "title": "Reasoning Total Limit",
+            "type": "integer"
+          }
+        },
+        "title": "BuildTraceSettingsRequest",
+        "type": "object"
+      },
       "BulkTaskControlRequest": {
         "properties": {
           "action": {
@@ -6509,6 +6526,64 @@
           }
         },
         "summary": "Update Build Slots"
+      }
+    },
+    "/api/system/build-trace-settings": {
+      "get": {
+        "operationId": "get_build_trace_settings_api_system_build_trace_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Build Trace Settings Api System Build Trace Settings Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Build Trace Settings"
+      },
+      "put": {
+        "operationId": "put_build_trace_settings_api_system_build_trace_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildTraceSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Build Trace Settings Api System Build Trace Settings Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Build Trace Settings"
       }
     },
     "/api/system/collection-policy": {

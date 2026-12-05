@@ -521,6 +521,35 @@ describe("data settings", () => {
     expect(screen.getByText("~/data/logs")).toBeVisible();
   });
 
+  it("saves build trace limits and validates the total", async () => {
+    const fetchMock = stubFetch(systemInfo());
+    renderSettings("/settings/data");
+
+    const reasoning = await screen.findByLabelText("单段思考上限（字符）");
+    expect(reasoning).toHaveValue("12000");
+    fireEvent.change(reasoning, { target: { value: "20000" } });
+    fireEvent.change(screen.getByLabelText("思考总量上限（字符）"), {
+      target: { value: "200000" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存限制" }));
+
+    expect(await screen.findByText(/已保存；之后写入/)).toBeVisible();
+    const put = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        url === "/api/system/build-trace-settings" && init?.method === "PUT",
+    );
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({
+      reasoning_limit: 20000,
+      reasoning_total_limit: 200000,
+    });
+
+    fireEvent.change(screen.getByLabelText("思考总量上限（字符）"), {
+      target: { value: "15000" },
+    });
+    expect(screen.getByText("思考总量上限不能小于单段思考上限。")).toBeVisible();
+    expect(screen.getByRole("button", { name: "保存限制" })).toBeDisabled();
+  });
+
   it("downloads a diagnostics bundle", async () => {
     const createObjectURL = vi.fn(() => "blob:diagnostics");
     const revokeObjectURL = vi.fn();

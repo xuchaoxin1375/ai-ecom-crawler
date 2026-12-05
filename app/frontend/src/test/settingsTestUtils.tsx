@@ -144,6 +144,8 @@ export function stubFetch(
   let previewRealtimeLimit = 5;
   let previewRealtimeBatchSize = 50;
   let previewSourceLinkMode: "window" | "tab" = "window";
+  let buildTraceReasoningLimit = 12000;
+  let buildTraceReasoningTotal = 100000;
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];
     if (path === "/api/system/diagnostics") {
@@ -180,6 +182,20 @@ export function stubFetch(
         realtime_limit: previewRealtimeLimit,
         realtime_batch_size: previewRealtimeBatchSize,
         source_link_mode: previewSourceLinkMode,
+      });
+    }
+    if (path === "/api/system/build-trace-settings") {
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as {
+          reasoning_limit: number;
+          reasoning_total_limit: number;
+        };
+        buildTraceReasoningLimit = body.reasoning_limit;
+        buildTraceReasoningTotal = body.reasoning_total_limit;
+      }
+      return Response.json({
+        reasoning_limit: buildTraceReasoningLimit,
+        reasoning_total_limit: buildTraceReasoningTotal,
       });
     }
     if (path === "/api/system/collection-slots" && init?.method === "PUT") {

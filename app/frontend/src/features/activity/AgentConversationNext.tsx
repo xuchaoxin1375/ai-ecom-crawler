@@ -9,6 +9,7 @@ import {
 } from "./AgentActivityRows";
 import { AgentComposerForm, type AgentComposerProps } from "./AgentComposer";
 import { AgentFocusButton } from "./AgentFocusButton";
+import { AgentSessionMeta } from "./AgentSessionMeta";
 import { AgentSourceDialog } from "./AgentSourceDialog";
 import { preloadAgentCode } from "./agentCode";
 import { TimelineJumpButton } from "./TimelineJumpButton";
@@ -199,6 +200,7 @@ export function AgentConversationNext({
               ? "专注模式：时间线按视口高度展开，按 Esc 或右侧按钮退出。"
               : "按轮次分组，可切换精简／标准／详细显示；输入框固定在底部。切换到经典版不会丢失构建数据。"}
           </p>
+          <AgentSessionMeta build={build} />
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
           {versionSwitch}

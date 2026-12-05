@@ -21,8 +21,8 @@ from ..runtime.redaction import ANSI_RE, redact_text
 OUTPUT_LIMIT = 2000
 MESSAGE_LIMIT = 4000
 COMMAND_LIMIT = 2000
-REASONING_LIMIT = 4000
-REASONING_TOTAL_LIMIT = 20000
+REASONING_LIMIT = 12000
+REASONING_TOTAL_LIMIT = 100000
 CHANGE_MAX_LINES = 120
 CHANGE_MAX_CHARS = 16000
 CHANGE_MAX_HUNKS = 6
@@ -49,6 +49,31 @@ def _truncate(value: Any, limit: int) -> str:
     if len(text) <= limit:
         return text
     return text[:limit] + f"\n… truncated ({len(text)} chars total)"
+
+
+def _trim_reasoning(
+    parts: list[dict[str, Any]],
+    *,
+    limit: int = REASONING_TOTAL_LIMIT,
+) -> list[dict[str, Any]]:
+    """Keep the most recent reasoning when the total review budget is exceeded."""
+    if not parts:
+        return []
+    total = sum(len(str(part.get("text") or "")) for part in parts)
+    if total <= limit:
+        return list(parts)
+    trimmed = [dict(part) for part in parts]
+    while trimmed and total > limit:
+        excess = total - limit
+        first = trimmed[0]
+        text = str(first.get("text") or "")
+        if len(text) <= excess:
+            total -= len(text)
+            trimmed.pop(0)
+            continue
+        first["text"] = "…" + text[excess + 1 :]
+        total = limit
+    return trimmed
 
 
 def strip_ansi(value: Any) -> Any:
@@ -416,6 +441,8 @@ def build_trace(
     repair_limit: int = 0,
     error: str | None = None,
     capture_reasoning: bool = False,
+    reasoning_limit: int = REASONING_LIMIT,
+    reasoning_total_limit: int = REASONING_TOTAL_LIMIT,
 ) -> dict[str, Any]:
     """Convert a raw OpenCode export into a review-safe trace.
 
@@ -430,8 +457,7 @@ def build_trace(
 
     tools: list[dict[str, Any]] = []
     visible: list[dict[str, Any]] = []
-    reasoning: list[dict[str, Any]] = []
-    reasoning_chars = 0
+    reasoning_parts: list[dict[str, Any]] = []
     for message in messages:
         if not isinstance(message, dict):
             continue
@@ -459,18 +485,12 @@ def build_trace(
                         text = str(part.get("text") or "").strip()
                         if not text:
                             continue
-                        clipped = _truncate(_redact(text), REASONING_LIMIT)
-                        remaining = max(0, REASONING_TOTAL_LIMIT - reasoning_chars)
-                        if remaining <= 0:
-                            continue
-                        clipped = clipped[:remaining]
-                        reasoning_chars += len(clipped)
-                        reasoning.append(
+                        reasoning_parts.append(
                             {
                                 "created_at": _iso(
                                     (part.get("time") or {}).get("created")
                                 ),
-                                "text": clipped,
+                                "text": _truncate(_redact(text), reasoning_limit),
                             }
                         )
             continue
@@ -479,6 +499,11 @@ def build_trace(
             if item is not None:
                 visible.append({"role": "user", **item})
 
+    reasoning = _trim_reasoning(
+        reasoning_parts,
+        limit=reasoning_total_limit,
+    )
+    reasoning_chars = sum(len(str(item.get("text") or "")) for item in reasoning)
     by_tool = Counter(tool["name"] for tool in tools)
     failed_tools = sum(1 for tool in tools if tool["status"] not in {"completed", ""})
     phases = [
@@ -522,8 +547,9 @@ def build_trace(
         "repair_limit": int(repair_limit or 0),
         "limitations": [
             (
-                "Trace is sanitized and truncated; reasoning is retained only "
-                "because capture_reasoning was explicitly enabled."
+                "Trace is sanitized and truncated; reasoning from the most "
+                "recent turns is retained only because capture_reasoning was "
+                "explicitly enabled."
                 if reasoning
                 else "Trace is sanitized and truncated; private reasoning is not retained."
             ),

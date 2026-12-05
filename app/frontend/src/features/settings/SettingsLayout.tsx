@@ -62,6 +62,7 @@ export function SettingsLayout() {
           queryClient.invalidateQueries({ queryKey: ["collection-policy"] }),
           queryClient.invalidateQueries({ queryKey: ["image-proxy"] }),
           queryClient.invalidateQueries({ queryKey: ["preview-settings"] }),
+          queryClient.invalidateQueries({ queryKey: ["build-trace-settings"] }),
           queryClient.invalidateQueries({ queryKey: ["trash-summary"] }),
         ]);
       });
