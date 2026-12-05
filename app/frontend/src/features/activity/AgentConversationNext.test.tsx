@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import axe from "axe-core";
 import { describe, expect, it } from "vitest";
 import type { BuildMessages, BuildStatus, ToolChange } from "../../lib/api";
 import { AgentConversationNext } from "./AgentConversationNext";
@@ -137,6 +138,41 @@ function messages(overrides: Partial<BuildMessages> = {}): BuildMessages {
   };
 }
 
+function multiTurnMessages(): BuildMessages {
+  return messages({
+    timeline: [
+      {
+        kind: "text",
+        created_at: "2026-12-02T10:00:00Z",
+        role: "user",
+        prompt_kind: "build",
+        label: "构建指令",
+        text: "Read the build brief.",
+      },
+      {
+        kind: "text",
+        created_at: "2026-12-02T10:00:01Z",
+        role: "assistant",
+        text: "第一轮回复",
+      },
+      {
+        kind: "text",
+        created_at: "2026-12-02T10:01:00Z",
+        role: "user",
+        prompt_kind: "continue",
+        label: "补充指令",
+        text: "再来一轮",
+      },
+      {
+        kind: "text",
+        created_at: "2026-12-02T10:01:01Z",
+        role: "assistant",
+        text: "第二轮回复",
+      },
+    ],
+  });
+}
+
 function renderNext() {
   return render(
     <AgentConversationNext
@@ -167,6 +203,102 @@ describe("AgentConversationNext smart expansion", () => {
     expect(screen.getByText(/large added/)).toBeInTheDocument();
     expect(screen.getByText("Read the build brief.")).toBeInTheDocument();
     expect(screen.getByText("brief body")).toBeInTheDocument();
+  });
+
+  it("navigates between prompt turns from the right rail", () => {
+    render(
+      <AgentConversationNext
+        build={build()}
+        messages={multiTurnMessages()}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    const nav = screen.getByRole("navigation", { name: "轮次导航" });
+    const first = within(nav).getByRole("button", {
+      name: /第 1 轮：构建指令/,
+    });
+    const second = within(nav).getByRole("button", {
+      name: /第 2 轮：补充指令/,
+    });
+    expect(first).toHaveAttribute("aria-current", "location");
+    expect(screen.getByRole("button", { name: "打开轮次导航" })).toBeInTheDocument();
+
+    fireEvent.click(second);
+
+    expect(first).not.toHaveAttribute("aria-current");
+    expect(second).toHaveAttribute("aria-current", "location");
+    expect(screen.getByLabelText("第 2 轮 · 补充指令")).toHaveFocus();
+  });
+
+  it("collapses and expands one turn without hiding the others", () => {
+    render(
+      <AgentConversationNext
+        build={build()}
+        messages={multiTurnMessages()}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    const collapse = screen.getAllByRole("button", { name: "收起本轮回复" })[0]!;
+    fireEvent.click(collapse);
+
+    expect(collapse).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("第一轮回复")).not.toBeVisible();
+    expect(screen.getByText("第二轮回复")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "展开本轮回复" }));
+    expect(screen.getByText("第一轮回复")).toBeVisible();
+  });
+
+  it("expands a collapsed turn when its rail item is selected", async () => {
+    render(
+      <AgentConversationNext
+        build={build()}
+        messages={multiTurnMessages()}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    fireEvent.click(screen.getAllByRole("button", { name: "收起本轮回复" })[0]!);
+    expect(screen.getByText("第一轮回复")).not.toBeVisible();
+
+    const nav = screen.getByRole("navigation", { name: "轮次导航" });
+    fireEvent.click(within(nav).getByRole("button", { name: /第 1 轮：构建指令/ }));
+
+    await waitFor(() => expect(screen.getByText("第一轮回复")).toBeVisible());
+    expect(screen.getAllByRole("button", { name: "收起本轮回复" })[0]).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
+  it("offers the same turn navigation from the narrow-screen menu", async () => {
+    render(
+      <AgentConversationNext
+        build={build()}
+        messages={multiTurnMessages()}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+
+    fireEvent.pointerDown(screen.getByRole("button", { name: "打开轮次导航" }), {
+      button: 0,
+    });
+    fireEvent.click(await screen.findByRole("menuitem", { name: /#2 补充指令/ }));
+
+    expect(screen.getByLabelText("第 2 轮 · 补充指令")).toHaveFocus();
+  });
+
+  it("does not show turn navigation for a single prompt", () => {
+    renderNext();
+    expect(
+      screen.queryByRole("navigation", { name: "轮次导航" }),
+    ).not.toBeInTheDocument();
   });
 
   it("switches between compact, standard and detailed timeline levels", async () => {
@@ -635,6 +767,21 @@ describe("AgentConversationNext smart expansion", () => {
     expect(scroller).not.toBeNull();
     expect(scroller?.className).toContain("max-h-[360px]");
     expect(scroller?.className).toContain("overflow-auto");
+  });
+
+  it("has no axe violations with turn navigation", async () => {
+    const { container } = render(
+      <AgentConversationNext
+        build={build()}
+        messages={multiTurnMessages()}
+        live={false}
+        autoFollow={false}
+      />,
+    );
+    const results = await axe.run(container, {
+      rules: { "color-contrast": { enabled: false } },
+    });
+    expect(results.violations).toEqual([]);
   });
 
   it("expands the panel to the viewport in focus mode", () => {
