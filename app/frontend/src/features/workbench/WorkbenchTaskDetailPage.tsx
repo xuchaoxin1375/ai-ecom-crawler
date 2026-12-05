@@ -16,6 +16,7 @@ import {
   getBuildMessages,
   getBuilds,
   getSystemInfo,
+  getTaskAnalysis,
   getWorkbenchTaskDetail,
   getWorkbenchTree,
   updateWorkbenchTask,
@@ -45,6 +46,7 @@ import { PageHeader } from "../../components/ui/PageHeader";
 import { Toast, useToast } from "../../components/ui/Toast";
 import { BuildAttributeAudit } from "../activity/BuildAttributeAudit";
 import { BuildVisualEvidence } from "../activity/BuildVisualEvidence";
+import { TaskRuntimeFacts } from "../tasks/analysis/TaskRuntimeFacts";
 import { LazyAgentConversation } from "../activity/LazyAgentConversation";
 import { RuleSourceViewer } from "../rules/RuleSourceViewer";
 import { useBuildStream } from "../sites/useBuildStream";
@@ -526,6 +528,16 @@ export function WorkbenchTaskDetailPage() {
   const currentRun =
     detail?.current_run ?? latestProduction ?? productionRuns[0] ?? null;
   const currentRunId = currentRun?.task_id ?? null;
+  const runtimeQuery = useQuery({
+    queryKey: ["task-analysis", currentRunId, "runtime"],
+    queryFn: ({ signal }) => getTaskAnalysis(currentRunId!, {}, signal),
+    enabled: Boolean(currentRunId),
+    refetchInterval:
+      currentRun && ["RUNNING", "PAUSING", "CANCELLING"].includes(currentRun.state)
+        ? 5_000
+        : false,
+    refetchIntervalInBackground: false,
+  });
   const exportRunId = detail?.actions.export_run_id ?? null;
   const currentResultRun =
     detail?.current_result_run ??
@@ -857,7 +869,9 @@ export function WorkbenchTaskDetailPage() {
                 {limitText(definition?.limits.max_seconds, " 秒")}
               </Fact>
               <Fact label="最大尝试">{definition?.limits.max_attempts ?? "—"}</Fact>
-              <Fact label="代理">{definition?.proxy ? "已配置" : "未配置"}</Fact>
+              <Fact label="代理" title={definition?.proxy ?? undefined}>
+                {definition?.proxy || "未配置"}
+              </Fact>
               <Fact label="备注">{definition?.note || "—"}</Fact>
             </dl>
           </Section>
@@ -897,6 +911,13 @@ export function WorkbenchTaskDetailPage() {
               </p>
             ) : null}
           </Section>
+
+          {currentRun ? (
+            <TaskRuntimeFacts
+              analysis={runtimeQuery.data}
+              fallbackProxy={definition?.proxy}
+            />
+          ) : null}
 
           <Section
             title="历史运行"

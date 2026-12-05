@@ -159,6 +159,23 @@ class AnalysisTests(unittest.TestCase):
             **overrides,
         )
 
+    def test_runtime_exposes_proxy_and_rate_policy(self) -> None:
+        self.task.input = {
+            "proxy": "http://user:secret@127.0.0.1:17397",
+            "rate_policy": {
+                "per_domain_rps": 1,
+                "concurrency": 2,
+                "delay_ms": 1200,
+                "max_attempts": 3,
+            },
+        }
+        payload = self.build()
+        self.assertEqual(payload["runtime"]["proxy"], "http://***@127.0.0.1:17397")
+        self.assertTrue(payload["runtime"]["proxy_configured"])
+        self.assertEqual(payload["runtime"]["rate"]["per_domain_rps"], 1)
+        self.assertEqual(payload["runtime"]["rate"]["concurrency"], 2)
+        self.assertEqual(payload["runtime"]["rate"]["delay_ms"], 1200)
+
     def test_item_and_request_series_share_buckets_and_cumulative_values(self) -> None:
         payload = self.build()
         self.assertEqual(payload["summary"]["processed"], 5)

@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from .models import Task
 
@@ -516,6 +517,51 @@ def _empty_response(
     }
 
 
+def _safe_proxy(value: Any) -> str:
+    """Return a display-safe proxy URL without userinfo credentials."""
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = urlsplit(text)
+    except ValueError:
+        return text
+    if not parsed.scheme or not parsed.hostname:
+        return text
+    host = parsed.hostname
+    port = f":{parsed.port}" if parsed.port else ""
+    if parsed.username or parsed.password:
+        return f"{parsed.scheme}://***@{host}{port}"
+    return f"{parsed.scheme}://{host}{port}"
+
+
+def _runtime_payload(task: Task) -> dict[str, Any]:
+    """Expose the configured egress and rate policy for task/workbench views."""
+
+    rate = task.input.get("rate_policy")
+    rate = rate if isinstance(rate, dict) else {}
+    limits = task.limits if isinstance(task.limits, dict) else {}
+    concurrency = rate.get("concurrency")
+    if concurrency is None:
+        concurrency = limits.get("concurrency")
+    delay_ms = rate.get("delay_ms")
+    if delay_ms is None:
+        delay_ms = limits.get("fetch_delay_ms")
+    max_attempts = limits.get("max_attempts")
+    proxy = _safe_proxy(task.input.get("proxy"))
+    return {
+        "proxy": proxy,
+        "proxy_configured": bool(proxy),
+        "rate": {
+            "per_domain_rps": rate.get("per_domain_rps"),
+            "concurrency": concurrency,
+            "delay_ms": delay_ms,
+            "max_attempts": max_attempts,
+        },
+    }
+
+
 def build_analysis(
     task: Task,
     out_dir: str | Path,
@@ -879,6 +925,7 @@ def build_analysis(
         "task_id": task.task_id,
         "generated_at": _iso(now),
         "observed_at": _iso(observed),
+        "runtime": _runtime_payload(task),
         "scope": {
             "task_type": task.task_type,
             "state": task.state,

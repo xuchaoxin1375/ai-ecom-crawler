@@ -535,10 +535,22 @@ export interface AnalysisDiagnostic {
   action_view: string;
 }
 
+export interface TaskRuntime {
+  proxy: string;
+  proxy_configured: boolean;
+  rate: {
+    per_domain_rps?: number | null;
+    concurrency?: number | Record<string, number> | null;
+    delay_ms?: number | null;
+    max_attempts?: number | null;
+  };
+}
+
 export interface TaskAnalysis {
   task_id: string;
   generated_at: string;
   observed_at: string;
+  runtime?: TaskRuntime | null;
   scope: AnalysisScope;
   summary: AnalysisSummary;
   series: { bucket_seconds: number; points: AnalysisPoint[] };

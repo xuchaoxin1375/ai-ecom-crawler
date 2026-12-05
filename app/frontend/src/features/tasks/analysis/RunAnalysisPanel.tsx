@@ -8,6 +8,7 @@ import { AnalysisDataTable } from "./AnalysisDataTable";
 import { DiscoveryBudget } from "./DiscoveryBudget";
 import { DiscoveryPath } from "./DiscoveryPath";
 import { FailureBreakdown } from "./FailureBreakdown";
+import { TaskRuntimeFacts } from "./TaskRuntimeFacts";
 import { ThroughputChart } from "./ThroughputChart";
 import {
   DEFAULT_VISIBILITY,
@@ -551,6 +552,8 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
               )} 已处理`}
             />
           </div>
+
+          <TaskRuntimeFacts analysis={analysis} />
 
           <DiagnosticNotice analysis={analysis} />
           <RequestNotice analysis={analysis} />
