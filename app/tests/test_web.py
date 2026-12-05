@@ -788,6 +788,102 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(preview["description_html"], "<p>Live description</p>")
         self.assertEqual(preview["attributes"], "Taille#L")
 
+    def test_items_match_query_item_to_canonical_product_row(self) -> None:
+        self.store.add_item(
+            WorkItem(
+                task_id="task-1",
+                item_id="p-query",
+                item_type="product",
+                url="https://fixture.test/query.html?stockcode=ABC",
+                normalized_url="https://fixture.test/query.html?stockcode=ABC",
+                state="DONE",
+                stage="product",
+                result={
+                    "status": "valid",
+                    "source_url": "https://fixture.test/query.html",
+                    "product_preview": {
+                        "name": "Query sample",
+                        "description_status": "complete",
+                    },
+                },
+            )
+        )
+        csv_path = self.out_root / "task-1" / "products.csv"
+        csv_path.write_text(
+            "name,price_amount,price_currency,primary_image_url,description_html,"
+            "category,brand,attributes,source_url\n"
+            'Query sample,6.45,EUR,,<p>Query description</p>,Textile,Fixture,'
+            "Color#Red,https://fixture.test/query.html\n",
+            encoding="utf-8",
+        )
+
+        by_canonical = self.client.get(
+            "/api/tasks/task-1/items",
+            params={
+                "kind": "product",
+                "state": "DONE",
+                "include_description": "true",
+                "source_url": "https://fixture.test/query.html",
+            },
+        ).json()
+        self.assertEqual(by_canonical["total"], 1)
+        preview = by_canonical["items"][0]["result"]["product_preview"]
+        self.assertEqual(preview["description_html"], "<p>Query description</p>")
+        self.assertEqual(preview["attributes"], "Color#Red")
+
+        by_query = self.client.get(
+            "/api/tasks/task-1/items",
+            params={
+                "kind": "product",
+                "state": "DONE",
+                "source_url": "https://fixture.test/query.html?stockcode=ABC",
+            },
+        ).json()
+        self.assertEqual(by_query["total"], 1)
+        self.assertEqual(by_query["items"][0]["item_id"], "p-query")
+
+    def test_url_status_matches_csv_row_via_item_canonical_source(self) -> None:
+        self.store.add_item(
+            WorkItem(
+                task_id="task-1",
+                item_id="p-status-query",
+                item_type="product",
+                url="https://fixture.test/status-query.html?stockcode=ABC",
+                normalized_url="https://fixture.test/status-query.html?stockcode=ABC",
+                state="DONE",
+                stage="product",
+                result={
+                    "status": "valid",
+                    "source_url": "https://fixture.test/status-query.html",
+                    "product_preview": {"name": "Status query sample"},
+                },
+            )
+        )
+        csv_path = self.out_root / "task-1" / "products.csv"
+        csv_path.write_text(
+            "name,price_amount,price_currency,source_url\n"
+            "Status query sample,6.45,EUR,https://fixture.test/status-query.html\n",
+            encoding="utf-8",
+        )
+
+        collected = self.client.get(
+            "/api/tasks/task-1/url-status",
+            params={
+                "url": "https://fixture.test/status-query.html?stockcode=ABC"
+            },
+        ).json()
+        self.assertEqual(collected["status"], "collected")
+        self.assertEqual(collected["csv"]["match_total"], 1)
+        self.assertEqual(collected["items"]["match_total"], 1)
+
+        other_variant = self.client.get(
+            "/api/tasks/task-1/url-status",
+            params={
+                "url": "https://fixture.test/status-query.html?stockcode=OTHER"
+            },
+        ).json()
+        self.assertEqual(other_variant["status"], "not_found")
+
     def test_csv_preview_reads_export_header_and_rows(self) -> None:
         csv_path = self.out_root / "task-1" / "products.csv"
         csv_path.write_text(

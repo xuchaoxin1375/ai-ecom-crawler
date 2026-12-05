@@ -4327,8 +4327,8 @@ def _cached_product_index(
                     if not source_url:
                         continue
                     normalized = {key: str(row.get(key) or "") for key in CSV_COLUMNS}
-                    index[source_url] = normalized
-                    index.setdefault(source_url.rstrip("/"), normalized)
+                    for key in _lookup_url_keys(source_url) or {source_url}:
+                        index.setdefault(key, normalized)
         else:
             with path.open(encoding="utf-8") as handle:
                 for line in handle:
@@ -4346,8 +4346,8 @@ def _cached_product_index(
                     normalized = {
                         key: str(record.get(key) or "") for key in CSV_COLUMNS
                     }
-                    index[source_url] = normalized
-                    index.setdefault(source_url.rstrip("/"), normalized)
+                    for key in _lookup_url_keys(source_url) or {source_url}:
+                        index.setdefault(key, normalized)
     except (OSError, csv.Error, UnicodeDecodeError):
         return {}
     return index
@@ -4370,6 +4370,38 @@ def _product_row_index(task: Task, root: Path) -> dict[str, dict[str, str]]:
     return _cached_product_index(str(path), stat.st_mtime_ns, stat.st_size)
 
 
+def _item_url_values(item: WorkItem) -> list[Any]:
+    """Return request and extracted product URLs recorded on a work item."""
+    result = item.result if isinstance(item.result, dict) else {}
+    values: list[Any] = [item.url, item.normalized_url, result.get("source_url")]
+    for key in ("product", "product_record"):
+        value = result.get(key)
+        if isinstance(value, dict):
+            values.append(value.get("source_url"))
+    return values
+
+
+def _product_row_for_item(
+    item: WorkItem,
+    product_index: dict[str, dict[str, str]],
+) -> dict[str, str] | None:
+    """Find an exported product row by request URL or canonical source URL.
+
+    A work item's ``url`` is the discovered request URL and may carry variant or
+    tracking parameters; the product row is keyed by the canonical
+    ``source_url`` extracted from the page. Prefer values already recorded on
+    the item so the join does not guess or strip arbitrary query parameters.
+    """
+    for value in _item_url_values(item):
+        if not value:
+            continue
+        for key in _lookup_url_keys(str(value)):
+            row = product_index.get(key)
+            if row:
+                return row
+    return None
+
+
 def _item_payload(
     item: WorkItem,
     product_index: dict[str, dict[str, str]] | None = None,
@@ -4378,7 +4410,7 @@ def _item_payload(
         key: value for key, value in item.result.items() if key != "product_record"
     }
     if product_index and item.item_type == "product" and item.state == "DONE":
-        row = product_index.get(item.url) or product_index.get(item.url.rstrip("/"))
+        row = _product_row_for_item(item, product_index)
         if row:
             preview = dict(result.get("product_preview") or {})
             for key in ("description_html", "attributes"):
@@ -4719,14 +4751,8 @@ def _compact_item_match(item: WorkItem) -> dict[str, Any]:
 
 
 def _item_lookup_keys(item: WorkItem) -> set[str]:
-    result = item.result if isinstance(item.result, dict) else {}
-    values: list[Any] = [item.url, item.normalized_url, result.get("source_url")]
-    for key in ("product", "product_record"):
-        value = result.get(key)
-        if isinstance(value, dict):
-            values.append(value.get("source_url"))
     keys: set[str] = set()
-    for value in values:
+    for value in _item_url_values(item):
         if value:
             keys.update(_lookup_url_keys(str(value)))
     return keys
@@ -7330,6 +7356,19 @@ def create_app(
         except ValueError as exc:
             raise _error("INVALID_URL", str(exc), 400) from exc
         terminal = task.state in {"FINISHED", "CANCELLED"}
+        items_available = task.details_cleared_at is None
+        items = store.items(task_id) if items_available else []
+        item_matches: list[dict[str, Any]] = []
+        matched_source_keys: set[str] = set()
+        for item in items:
+            if not _item_lookup_keys(item) & url_keys:
+                continue
+            item_matches.append(_compact_item_match(item))
+            if item.item_type != "product" or item.state != "DONE":
+                continue
+            for value in _item_url_values(item):
+                if value:
+                    matched_source_keys.update(_lookup_url_keys(str(value)))
         csv_available = False
         source: str | None = None
         csv_matches: list[dict[str, Any]] = []
@@ -7337,19 +7376,13 @@ def create_app(
             _, all_rows, source = _read_task_products(task, root)
             csv_available = source is not None
             if csv_available:
+                csv_keys = url_keys | matched_source_keys
                 for index, row in enumerate(all_rows):
                     row_keys = _lookup_url_keys(
                         str(row.get("source_url") or "")
                     )
-                    if row_keys & url_keys:
+                    if row_keys & csv_keys:
                         csv_matches.append(_compact_csv_match(row, index))
-        items_available = task.details_cleared_at is None
-        items = store.items(task_id) if items_available else []
-        item_matches = [
-            _compact_item_match(item)
-            for item in items
-            if _item_lookup_keys(item) & url_keys
-        ]
         status = _url_lookup_status(
             csv_matched=bool(csv_matches),
             item_matches=item_matches,
@@ -7545,8 +7578,10 @@ def create_app(
         if source:
             items = [item for item in items if item.discovered_from == source]
         if source_url:
-            wanted = source_url.strip().rstrip("/")
-            items = [item for item in items if item.url.rstrip("/") == wanted]
+            wanted_keys = _lookup_url_keys(source_url)
+            items = [
+                item for item in items if _item_lookup_keys(item) & wanted_keys
+            ]
         if state:
             wanted = state.strip().upper()
             items = [item for item in items if item.state == wanted]

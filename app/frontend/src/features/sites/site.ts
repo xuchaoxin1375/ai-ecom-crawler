@@ -151,6 +151,16 @@ export function previewMeta(item: TaskItem): string {
   return [product.brand, product.category].filter(Boolean).map(String).join(" · ");
 }
 
+export function previewBrand(item: TaskItem): string {
+  const value = productPreview(item).brand;
+  return value ? String(value) : "";
+}
+
+export function previewCategory(item: TaskItem): string {
+  const value = productPreview(item).category;
+  return value ? String(value) : "";
+}
+
 export function previewDescription(item: TaskItem): string {
   const product = productPreview(item);
   return htmlToText(product.description_text || product.description_html || "");

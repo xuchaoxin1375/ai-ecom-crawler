@@ -1001,6 +1001,43 @@ it("shows the image link in its own column and opens fullscreen realtime data", 
   expect(screen.getByText("Fixture product")).toBeInTheDocument();
 });
 
+it("splits realtime product fields into independent columns and shows the product URL", async () => {
+  stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const recentSection = await screen.findByLabelText("最近运行");
+  fireEvent.click(await within(recentSection).findByText(/web-1/));
+  fireEvent.click(screen.getByRole("tab", { name: "实时数据" }));
+  expect(await screen.findByText("Fixture product")).toBeInTheDocument();
+
+  for (const header of [
+    "商品图",
+    "商品名称",
+    "品牌",
+    "分类",
+    "描述",
+    "描述状态",
+    "价格",
+    "属性",
+    "采集时间",
+    "商品页链接",
+  ]) {
+    expect(
+      screen.getByRole("columnheader", {
+        name: new RegExp(`^${header}(?: |$)`),
+      }),
+    ).toBeInTheDocument();
+  }
+
+  expect(screen.getByText("Fixture", { exact: true })).toBeInTheDocument();
+  expect(screen.getByText("toy", { exact: true })).toBeInTheDocument();
+  const region = screen.getByRole("region", { name: "实时数据商品列表" });
+  expect(within(region).getByText("完整")).toBeInTheDocument();
+  expect(
+    screen.getByRole("link", { name: "https://fixture.example/p/1" }),
+  ).toHaveAttribute("href", "https://fixture.example/p/1");
+});
+
 it("loads older products on wheel and returns to the live tail", async () => {
   const doneItems = Array.from({ length: 6 }, (_, index) => ({
     ...productItem,
@@ -1069,7 +1106,8 @@ it("shows live product data and runtime log lines", async () => {
   fireEvent.click(await within(recentSection).findByText(/web-1/));
   fireEvent.click(screen.getByRole("tab", { name: "实时数据" }));
   expect(await screen.findByText("Fixture product")).toBeInTheDocument();
-  expect(screen.getByText("Fixture · toy")).toBeInTheDocument();
+  expect(screen.getByText("Fixture", { exact: true })).toBeInTheDocument();
+  expect(screen.getByText("toy", { exact: true })).toBeInTheDocument();
   expect(
     screen.getByText("Soft cotton fabric for the fixture preview."),
   ).toBeInTheDocument();

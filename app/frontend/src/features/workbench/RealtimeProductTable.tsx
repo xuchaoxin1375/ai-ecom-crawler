@@ -14,10 +14,11 @@ import { ProductThumb } from "../sites/ProductThumb";
 import type { DescriptionMode } from "../sites/descriptionMode";
 import {
   previewAttributes,
+  previewBrand,
+  previewCategory,
   previewDescription,
   previewDescriptionStatusRaw,
   previewImage,
-  previewMeta,
   previewName,
   previewPrice,
 } from "../sites/site";
@@ -37,8 +38,8 @@ interface RealtimeProductTableProps {
 }
 
 /**
- * Workbench realtime products. The image URL has its own column so product
- * identity, description and links stay scannable without sharing a cell.
+ * Workbench realtime products. Each product field has its own column so name,
+ * brand, category, description, status and links do not share a cell.
  */
 export function RealtimeProductTable({
   items,
@@ -55,15 +56,16 @@ export function RealtimeProductTable({
 }: RealtimeProductTableProps) {
   const columns: DataTableColumn<TaskItem>[] = [
     {
-      key: "product",
-      header: "商品",
-      label: "商品",
-      width: 300,
-      minWidth: 220,
+      key: "image",
+      header: "商品图",
+      label: "商品图",
+      width: 64,
+      minWidth: 42,
+      cellClassName: "px-1",
       cell: (item) => (
         <ImagePreviewButton
           imageUrl={previewImage(item)}
-          className="flex w-full min-w-0 items-center gap-2 overflow-hidden rounded-control text-left hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          className="flex h-8 w-8 items-center justify-center overflow-hidden rounded-control text-left hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
           title={`查看大图：${previewName(item)}`}
           aria-label={`查看大图：${previewName(item)}`}
           onOpenInternal={() => onOpenPreview(item)}
@@ -72,28 +74,71 @@ export function RealtimeProductTable({
             src={previewImage(item)}
             alt={previewName(item)}
             taskId={taskId}
-            className="h-9 w-9 shrink-0 rounded-control border border-line bg-surface-muted"
+            className="h-8 w-8 shrink-0 rounded-control border border-line bg-surface-muted"
           />
-          <span className="min-w-0">
-            <span className="block truncate font-medium text-ink">
-              {previewName(item)}
-            </span>
-            <span
-              className="block truncate text-[10.5px] text-ink-3"
-              title={previewMeta(item) || item.url}
-            >
-              {previewMeta(item) || item.url}
-            </span>
-          </span>
         </ImagePreviewButton>
       ),
+    },
+    {
+      key: "name",
+      header: "商品名称",
+      label: "商品名称",
+      width: 220,
+      minWidth: 140,
+      cell: (item) => (
+        <button
+          type="button"
+          className="block w-full min-w-0 rounded-control text-left font-medium text-ink hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          title={previewName(item)}
+          aria-label={`查看商品：${previewName(item)}`}
+          onClick={() => onOpenPreview(item)}
+        >
+          <span className="line-clamp-2 break-words">{previewName(item)}</span>
+        </button>
+      ),
+    },
+    {
+      key: "brand",
+      header: "品牌",
+      label: "品牌",
+      width: 120,
+      minWidth: 70,
+      cell: (item) => {
+        const brand = previewBrand(item);
+        return (
+          <span
+            className="block truncate text-[11px] text-ink-2"
+            title={brand || undefined}
+          >
+            {brand || "—"}
+          </span>
+        );
+      },
+    },
+    {
+      key: "category",
+      header: "分类",
+      label: "分类",
+      width: 180,
+      minWidth: 100,
+      cell: (item) => {
+        const category = previewCategory(item);
+        return (
+          <span
+            className="line-clamp-2 break-words text-[11px] text-ink-2"
+            title={category || undefined}
+          >
+            {category || "—"}
+          </span>
+        );
+      },
     },
     {
       key: "image_url",
       header: "图片链接",
       label: "图片链接",
       width: 260,
-      minWidth: 170,
+      minWidth: 150,
       cell: (item) => {
         const imageUrl = previewImage(item);
         if (!imageUrl) return <span className="text-ink-3">—</span>;
@@ -140,36 +185,42 @@ export function RealtimeProductTable({
       header: "描述",
       label: "描述",
       width: 300,
-      minWidth: 200,
+      minWidth: 180,
       cell: (item) => {
         const description = previewDescription(item);
-        const descriptionStatus = previewDescriptionStatusRaw(item);
-        return (
-          <div className="flex min-w-0 flex-col gap-1">
-            {description ? (
-              <button
-                type="button"
-                className={cn(
-                  "block w-full text-left text-[11px] leading-4 text-ink-2 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40",
-                  descriptionMode === "wrap"
-                    ? "whitespace-pre-wrap break-words"
-                    : "truncate",
-                )}
-                title="点击查看完整描述"
-                aria-label={`查看完整描述：${previewName(item)}`}
-                onClick={() => onOpenPreview(item, "description")}
-              >
-                {description}
-              </button>
-            ) : (
-              <span className="text-[11px] text-ink-3">—</span>
+        return description ? (
+          <button
+            type="button"
+            className={cn(
+              "block w-full text-left text-[11px] leading-4 text-ink-2 hover:text-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40",
+              descriptionMode === "wrap"
+                ? "whitespace-pre-wrap break-words"
+                : "truncate",
             )}
-            {descriptionStatus && descriptionStatus.toLowerCase() !== "complete" ? (
-              <Badge tone={descriptionStatusTone(descriptionStatus)} dot={false}>
-                {descriptionStatusLabel(descriptionStatus)}
-              </Badge>
-            ) : null}
-          </div>
+            title="点击查看完整描述"
+            aria-label={`查看完整描述：${previewName(item)}`}
+            onClick={() => onOpenPreview(item, "description")}
+          >
+            {description}
+          </button>
+        ) : (
+          <span className="text-[11px] text-ink-3">—</span>
+        );
+      },
+    },
+    {
+      key: "description_status",
+      header: "描述状态",
+      label: "描述状态",
+      width: 100,
+      minWidth: 60,
+      cell: (item) => {
+        const status = previewDescriptionStatusRaw(item);
+        if (!status) return <span className="text-[11px] text-ink-3">—</span>;
+        return (
+          <Badge tone={descriptionStatusTone(status)} dot={false}>
+            {descriptionStatusLabel(status)}
+          </Badge>
         );
       },
     },
@@ -178,7 +229,7 @@ export function RealtimeProductTable({
       header: "价格",
       label: "价格",
       width: 110,
-      minWidth: 90,
+      minWidth: 70,
       align: "right",
       cell: (item) => (
         <span className="text-xs text-ink-2 tabular">{previewPrice(item)}</span>
@@ -189,7 +240,7 @@ export function RealtimeProductTable({
       header: "属性",
       label: "属性",
       width: 200,
-      minWidth: 140,
+      minWidth: 120,
       cell: (item) => {
         const attributes = previewAttributes(item);
         if (!attributes) return <span className="text-[11px] text-ink-3">—</span>;
@@ -211,7 +262,7 @@ export function RealtimeProductTable({
       header: "采集时间",
       label: "采集时间",
       width: 130,
-      minWidth: 110,
+      minWidth: 80,
       cell: (item) => (
         <span className="text-[10.5px] text-ink-3 tabular">
           {formatTime(item.occurred_at)}
@@ -219,19 +270,19 @@ export function RealtimeProductTable({
       ),
     },
     {
-      key: "source",
-      header: "来源",
-      label: "来源",
-      width: 80,
-      minWidth: 70,
-      align: "right",
+      key: "source_url",
+      header: "商品页链接",
+      label: "商品页链接",
+      width: 320,
+      minWidth: 200,
       cell: (item) => (
         <PagePreviewLink
-          className="text-[11px] text-accent hover:underline"
+          className="block break-all text-[10px] leading-4 text-accent hover:underline"
           href={item.url}
           taskId={taskId}
+          title={item.url}
         >
-          来源页
+          {item.url}
         </PagePreviewLink>
       ),
     },
