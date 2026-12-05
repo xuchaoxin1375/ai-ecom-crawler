@@ -9,7 +9,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ecom_crawler.build_check import check_workspace, saved_sample_url
+from ecom_crawler.build_check import (
+    _merge_workspace_checks,
+    check_workspace,
+    saved_sample_url,
+)
 from ecom_crawler.builds import BuildManager
 from ecom_crawler.cli import main
 from ecom_crawler.harness import BuildWorkspace
@@ -192,6 +196,36 @@ class BuildCheckTest(unittest.TestCase):
             self.assertEqual(report["samples"]["gaps"], 0)
             codes = {warning["code"] for warning in report["warnings"]}
             self.assertIn("VISUAL_EVIDENCE_MISSING", codes)
+
+    def test_complete_attribute_groups_do_not_raise_gap_warning(self) -> None:
+        report: dict[str, object] = {}
+        samples = {
+            "audited": 1,
+            "results": [
+                {
+                    "attribute_gaps": [
+                        {
+                            "group": "Color",
+                            "status": "complete",
+                            "visible_values": ["Negro", "Blanco"],
+                            "extracted_values": ["Negro", "Blanco"],
+                        }
+                    ]
+                }
+            ],
+        }
+        _merge_workspace_checks(
+            report,
+            samples,
+            {"status": "complete"},
+            {"status": "complete"},
+        )
+        codes = {
+            warning["code"]
+            for warning in report.get("warnings") or []
+            if isinstance(warning, dict)
+        }
+        self.assertNotIn("SAMPLE_ATTRIBUTE_GAP", codes)
 
     def test_attribute_audit_evidence_is_reported(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

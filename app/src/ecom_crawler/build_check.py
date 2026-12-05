@@ -532,6 +532,8 @@ def _merge_workspace_checks(
                 }
             )
         for gap in item.get("attribute_gaps") or []:
+            if gap.get("status") == "complete":
+                continue
             warnings.append(
                 {
                     "code": "SAMPLE_ATTRIBUTE_GAP",

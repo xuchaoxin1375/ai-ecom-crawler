@@ -825,6 +825,16 @@ def _extract_breadcrumb(
     return FieldHit(texts[-1], label) if texts else None
 
 
+def _option_group_attr_label(element: Any) -> str:
+    """Read a group name from ARIA or data attributes when no text is visible."""
+
+    for attr in ("aria-label", "data-label", "title", "data-name"):
+        value = clean_text(element.get(attr) or "")
+        if value:
+            return value
+    return ""
+
+
 def _extract_option_groups(
     page: HtmlPage,
     fallback: dict[str, Any],
@@ -853,6 +863,10 @@ def _extract_option_groups(
             "extract.fields.options.label_selector",
         )
         name = clean_text(label_element[0].text_content()) if label_element else ""
+        if not name and label_element:
+            name = _option_group_attr_label(label_element[0])
+        if not name:
+            name = _option_group_attr_label(group)
         if not name:
             name = clean_text(group.get("data-name"))
         values: list[str] = []

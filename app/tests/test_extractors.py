@@ -593,6 +593,28 @@ class XPathExtractorTests(unittest.TestCase):
         self.assertIn("Main copy", hit.value)
         self.assertIn("500g", hit.value)
 
+    def test_option_groups_read_aria_label_when_text_is_missing(self) -> None:
+        page = HtmlPage(
+            '<div class="colors" role="radiogroup" aria-label="Color">'
+            '<div role="radio" aria-label="Negro"></div>'
+            '<div role="radio" aria-label="Blanco"></div></div>',
+            "https://example.test/p",
+        )
+        field = {
+            "fallbacks": [
+                {
+                    "type": "option_groups",
+                    "group_selector": {"xpath": "//div[@class='colors']"},
+                    "radio_selector": {
+                        "xpath": ".//div[@role='radio']"
+                    },
+                }
+            ]
+        }
+        hit = extract_field(page, "options", field, self.plan)
+        assert hit is not None
+        self.assertEqual(hit.value, "Color#Negro|Blanco")
+
     def test_option_groups_accept_xpath_selectors(self) -> None:
         page = HtmlPage(
             '<div class="option"><label>Size</label>'
