@@ -207,7 +207,15 @@ def exercise(page: Page, origin: str, fixture: str, root: Path) -> None:
         data={"collection_mode": "formal", "limits": {"max_urls": 10, "max_products": 10, "max_seconds": 60}},
     )
     check(changed.ok, f"Cannot prepare the formal fixture run: {changed.status} {changed.text()}")
-    page.goto(f"{origin}/workbench/tasks/n-smoke?view=data", wait_until="domcontentloaded")
+    with page.expect_response(
+        lambda response: response.url == f"{origin}/api/workbench/state?node_id=n-smoke"
+    ) as scoped_state:
+        page.goto(f"{origin}/workbench/tasks/n-smoke?view=data", wait_until="domcontentloaded")
+    snapshot = scoped_state.value
+    check(
+        snapshot.ok and [node["node_id"] for node in snapshot.json()["nodes"]] == ["n-smoke"],
+        "Task detail did not receive a scoped state snapshot",
+    )
     expect(page.get_by_role("heading", name="任务当前数据")).to_be_visible()
     expect(page.get_by_text("暂无数据", exact=True)).to_be_visible()
     page.wait_for_function("document.visibilityState === 'visible'")
@@ -227,6 +235,58 @@ def exercise(page: Page, origin: str, fixture: str, root: Path) -> None:
         "Verified workbench task start, reload, completion, ZIP delivery and data refresh after external start.",
         flush=True,
     )
+
+
+def exercise_large_tree(page: Page, origin: str, root: Path) -> None:
+    from ecom_crawler.runtime.models import WorkbenchNode, WorkbenchTaskDef
+    from ecom_crawler.runtime.store import TaskStore
+
+    store = TaskStore(root / "tasks.db")
+    group = "smoke-scale-group"
+    store.create_workbench_group(WorkbenchNode(group, "group", "规模测试目录"))
+    for index in range(300):
+        node_id = f"scale-{index:03}"
+        domain = f"{node_id}.example"
+        store.create_workbench_task(
+            WorkbenchNode(node_id, "task", f"规模任务 {index:03}", group, index),
+            WorkbenchTaskDef(node_id, f"https://{domain}/", domain, domain, "", "", ""),
+        )
+
+    page.goto(f"{origin}/workbench", wait_until="domcontentloaded")
+    tree = page.get_by_role("tree", name="任务目录")
+    first = tree.locator('[data-tree-node-id="scale-000"] [data-tree-select]')
+    last = tree.locator('[data-tree-node-id="scale-299"] [data-tree-select]')
+    first.wait_for(state="visible")
+    mounted = tree.locator("[data-tree-row]").count()
+    check(0 < mounted < 60, f"Expected a bounded tree DOM, found {mounted} rows")
+    check(last.count() == 0, "Offscreen row was mounted on first paint")
+    first.press("End")
+    last.wait_for(state="visible")
+    check(last.evaluate("(row) => row === document.activeElement"), "End did not focus the final row")
+    last.press("Home")
+
+    source = tree.locator('[data-tree-node-id="scale-001"] [data-tree-row]')
+    target = tree.locator('[data-tree-node-id="scale-000"] [data-tree-row]')
+    with page.expect_response(lambda res: res.url.endswith("/api/workbench/nodes/scale-001/move")) as moved:
+        source.drag_to(target, target_position={"x": 55, "y": 5})
+    check(moved.value.ok, f"Virtual row move returned {moved.value.status}")
+    first_node = store.get_workbench_node("scale-000")
+    moved_node = store.get_workbench_node("scale-001")
+    check(
+        first_node is not None and moved_node is not None
+        and moved_node.sort_order < first_node.sort_order,
+        "Reordered virtual rows were not persisted",
+    )
+
+    search = page.get_by_role("searchbox", name="搜索任务树")
+    search.fill("scale-299.example")
+    last.wait_for(state="visible")
+    check(first.count() == 0, "A search match outside the viewport did not filter the tree")
+    search.fill("")
+    page.get_by_role("button", name="选择任务", exact=True).click()
+    tree.get_by_role("checkbox", name="选择 规模测试目录 下全部任务").check()
+    page.get_by_text(re.compile(r"已选\s*300\s*个任务")).wait_for()
+    print(f"Verified 300-task tree: {mounted} mounted rows, keyboard, drag, search and selection.", flush=True)
 
 
 def browser_check(origin: str, fixture: str, root: Path) -> None:
@@ -290,6 +350,7 @@ def browser_check(origin: str, fixture: str, root: Path) -> None:
                 context.tracing.start(screenshots=True, snapshots=True)
                 try:
                     exercise(page, origin, fixture, root)
+                    exercise_large_tree(page, origin, root)
                     check(not problems, "Unexpected browser errors:\n" + "\n".join(problems))
                 except Exception:
                     print(f"Failed at {page.url}; browser errors: {problems}", file=sys.stderr)

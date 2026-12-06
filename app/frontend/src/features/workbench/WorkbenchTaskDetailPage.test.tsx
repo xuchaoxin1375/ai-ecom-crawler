@@ -1099,7 +1099,7 @@ it("loads current data and enables actions when the same run finishes", async ()
   const fallback = fetchMock.getMockImplementation()!;
   fetchMock.mockImplementation(async (input, init) => {
     const url = String(input);
-    if (url === "/api/workbench/state") {
+    if (url === "/api/workbench/state?node_id=n-1") {
       const current = finished ? completedRun : running;
       return json({
         revision: `${date}:1`,

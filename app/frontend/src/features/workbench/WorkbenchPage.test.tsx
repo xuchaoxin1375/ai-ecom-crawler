@@ -585,6 +585,65 @@ it("uses the live snapshot when the old tree arrives after it", async () => {
   expect(within(panel).getByText("完成")).toBeVisible();
 });
 
+it("requests progress only for runs in open or searched branches", async () => {
+  const active = {
+    task_id: "web-1",
+    state: "RUNNING",
+    outcome: null,
+    stop_reason: null,
+    counts: { processed_products: 1, product_candidates: 10 },
+    started_at: date,
+    updated_at: date,
+  };
+  const withProgress = {
+    progress_sampled_at_ms: 10,
+    nodes: [
+      nodes[0],
+      { ...nodes[1], current_run: active },
+      {
+        ...nodes[1],
+        node_id: "n-2",
+        parent_id: null,
+        name: "root task",
+        definition: { ...definition, domain: "other.example" },
+        current_run: { ...active, task_id: "web-2" },
+      },
+    ],
+  };
+  const fetchMock = stubFetch(false, recent, withProgress);
+  const fallback = fetchMock.getMockImplementation()!;
+  const requests: string[][] = [];
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname !== "/api/workbench/progress") return fallback(input, init);
+    const ids = url.searchParams.getAll("task_id");
+    requests.push(ids);
+    return Response.json({
+      sampled_at_ms: 20,
+      items: ids.map((task_id) => ({
+        task_id,
+        state: "RUNNING",
+        updated_at: date,
+        counts: { processed_products: 4, product_candidates: 10 },
+      })),
+    });
+  });
+  renderPage("/workbench", "/workbench", <WorkbenchPage />);
+
+  const panel = await screen.findByLabelText("任务目录");
+  await waitFor(() => expect(requests.at(-1)).toEqual(["web-1", "web-2"]));
+  expect((await within(panel).findAllByText("4 / 10")).length).toBeGreaterThan(0);
+  fireEvent.click(within(panel).getByRole("button", { name: "收起目录" }));
+  await waitFor(() => expect(requests.at(-1)).toEqual(["web-2"]));
+  expect(within(panel).getByTitle("1 个任务运行中")).toBeVisible();
+
+  fireEvent.change(within(panel).getByRole("searchbox", { name: "搜索任务树" }), {
+    target: { value: "fixture" },
+  });
+  await waitFor(() => expect(requests.at(-1)).toEqual(["web-1"]));
+  expect(await within(panel).findByText("fixture.example")).toBeVisible();
+});
+
 function stubFetch(
   systemReadOnly = false,
   recentPage: WorkbenchRecentPage = recent,
@@ -599,6 +658,9 @@ function stubFetch(
     const path = url.split("?")[0];
     if (path === "/api/workbench/tree") return Response.json(treePage);
     if (path === "/api/workbench/state") return Response.json(statePage);
+    if (path === "/api/workbench/progress") {
+      return Response.json({ sampled_at_ms: 0, items: [] });
+    }
     if (path === "/api/rules") return Response.json(rules);
     if (path === "/api/system") {
       return Response.json(systemInfo(systemReadOnly));

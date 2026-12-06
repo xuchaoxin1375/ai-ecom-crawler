@@ -1,6 +1,7 @@
 import type {
   WorkbenchNode,
   WorkbenchNodeBuild,
+  WorkbenchProgressPayload,
   WorkbenchRecentPage,
   WorkbenchStateBuild,
   WorkbenchStateNode,
@@ -123,6 +124,42 @@ export function mergeWorkbenchTree(
     runKey: runs.length ? JSON.stringify(runs) : "",
     buildKey: builds.length ? JSON.stringify(builds) : "",
   };
+}
+
+export function mergeWorkbenchProgress(
+  tree: WorkbenchTreePayload,
+  batches: WorkbenchProgressPayload[],
+) {
+  const byRun = new Map(
+    batches
+      .filter((batch) => batch.sampled_at_ms > (tree.progress_sampled_at_ms ?? 0))
+      .flatMap((batch) => batch.items.map((item) => [item.task_id, item] as const)),
+  );
+  if (!byRun.size) return tree;
+  let changed = false;
+  const nodes = tree.nodes.map((node) => {
+    const run = node.current_run;
+    const progress = run && byRun.get(run.task_id);
+    if (
+      !run ||
+      !progress ||
+      run.state !== progress.state ||
+      run.updated_at > progress.updated_at
+    ) {
+      return node;
+    }
+    if (
+      Object.entries(progress.counts).every(([key, value]) => run.counts[key] === value)
+    ) {
+      return node;
+    }
+    changed = true;
+    return {
+      ...node,
+      current_run: { ...run, counts: { ...run.counts, ...progress.counts } },
+    };
+  });
+  return changed ? { ...tree, nodes } : tree;
 }
 
 function applyGroupRunningCounts(nodes: WorkbenchNode[]): WorkbenchNode[] {

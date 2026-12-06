@@ -468,8 +468,28 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(counts["pending_products"], 4)
         self.assertEqual(counts["pending"], 4)
 
+        self.store.update_task(task_id, state="RUNNING")
+        progress = self.client.get(
+            "/api/workbench/progress",
+            params=[("task_id", task_id), ("task_id", task_id), ("task_id", "missing")],
+        )
+        self.assertEqual(progress.status_code, 200, progress.text)
+        payload = progress.json()
+        self.assertGreaterEqual(payload["sampled_at_ms"], tree.json()["progress_sampled_at_ms"])
+        self.assertEqual([item["task_id"] for item in payload["items"]], [task_id])
+        self.assertEqual(payload["items"][0]["state"], "RUNNING")
+        self.assertEqual(payload["items"][0]["counts"]["processed_products"], 2)
+        self.assertEqual(payload["items"][0]["counts"]["product_candidates"], 6)
+        self.store.update_task(task_id, state="FINISHED", outcome="COMPLETED")
+        stopped = self.client.get("/api/workbench/progress", params={"task_id": task_id})
+        self.assertEqual(stopped.json()["items"], [])
+        excess = self.client.get(
+            "/api/workbench/progress", params=[("task_id", str(i)) for i in range(101)]
+        )
+        self.assertEqual(excess.status_code, 422)
+
     def test_workbench_state_returns_task_live_state_without_structure(self) -> None:
-        _, node_id = self.create_task_node()
+        group_id, node_id = self.create_task_node()
         initial = self.client.get("/api/workbench/state")
         self.assertEqual(initial.status_code, 200, initial.text)
         payload = initial.json()
@@ -482,6 +502,10 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertNotIn("name", node)
         self.assertNotIn("definition", node)
         self.assertTrue(payload["revision"].endswith(":1"))
+        scoped = self.client.get("/api/workbench/state", params={"node_id": node_id})
+        self.assertEqual(scoped.json(), payload)
+        excluded = self.client.get("/api/workbench/state", params={"node_id": group_id})
+        self.assertEqual(excluded.json()["nodes"], [])
 
         started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
         self.assertEqual(started.status_code, 202, started.text)
@@ -502,6 +526,88 @@ class WorkbenchApiTests(unittest.TestCase):
         validating = self.client.get("/api/workbench/state").json()["nodes"][0]
         self.assertEqual(validating["build"]["build_id"], "build-state")
         self.assertEqual(validating["build"]["state"], "VALIDATING")
+
+    def test_workbench_state_selects_latest_production_sample_and_current_site_build(self) -> None:
+        _, node_id = self.create_task_node()
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        date = "2026-12-06T12:00:00Z"
+        with patch("ecom_crawler.runtime.store.utc_now", return_value=date):
+            for task_id, state, sample_url in (
+                ("prod-z", "RUNNING", ""),
+                ("prod-a", "FINISHED", None),
+                ("sample-a", "QUEUED", "https://fixture.example/product"),
+            ):
+                self.store.create_workbench_run(
+                    Task(task_id, definition.rule_id, definition.rule_version, "product",
+                         state=state, input={"sample_url": sample_url}),
+                    node_id=node_id, request_id=task_id, request_json="{}",
+                )
+        for build_id, site_key in (
+            ("first-on-site", definition.site_key),
+            ("last-on-site", definition.site_key),
+            ("old-site", "old.example"),
+        ):
+            self.store.create_build(
+                BuildRecord(build_id, site_key, origin_task_id=node_id, created_at=date)
+            )
+
+        node = self.client.get("/api/workbench/state").json()["nodes"][0]
+        tree_node = next(
+            item for item in self.client.get("/api/workbench/tree").json()["nodes"]
+            if item["node_id"] == node_id
+        )
+        self.assertEqual(node["current_run"]["task_id"], "prod-z")
+        self.assertEqual(node["latest_sample_run"]["task_id"], "sample-a")
+        self.assertEqual(node["build"]["build_id"], "last-on-site")
+        self.assertEqual(tree_node["build"]["build_id"], node["build"]["build_id"])
+        self.assertEqual(tree_node["run_count"], 3)
+        self.assertEqual(tree_node["running_count"], 2)
+
+    def test_workbench_state_revalidates_cached_response_after_same_second_change(self) -> None:
+        _, node_id = self.create_task_node()
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        task_id = started.json()["task"]["task_id"]
+        url = f"/api/workbench/state?node_id={node_id}"
+        before = self.client.get(url)
+        headers = {"If-None-Match": before.headers["etag"]}
+        cached = self.client.get(url, headers=headers)
+        self.assertEqual(cached.status_code, 304)
+        self.assertEqual(cached.content, b"")
+        self.assertEqual(cached.headers["cache-control"], "private, no-cache")
+
+        old_run = before.json()["nodes"][0]["current_run"]
+        self.store.update_task(task_id, state="RUNNING", updated_at=old_run["updated_at"])
+        after = self.client.get(url, headers=headers)
+        self.assertEqual(after.status_code, 200)
+        self.assertNotEqual(after.headers["etag"], before.headers["etag"])
+        self.assertEqual(after.json()["revision"], before.json()["revision"])
+        self.assertEqual(after.json()["nodes"][0]["current_run"]["state"], "RUNNING")
+
+    def test_workbench_recent_paginates_with_stable_ties_and_keeps_scope_counts(self) -> None:
+        date = "2026-12-06T12:00:00Z"
+        for task_id, state, archived_at in (
+            ("a", "QUEUED", None),
+            ("b", "RUNNING", None),
+            ("c", "FINISHED", None),
+            ("d", "FINISHED", date),
+        ):
+            self.store.create_task(
+                Task(task_id, "rule", "1", "product", state=state, created_at=date,
+                     archived_at=archived_at, site_key="Straße.example")
+            )
+        self.store.dismiss_workbench_runs(["c"])
+        recent = self.client.get("/api/workbench/recent?limit=1&offset=1").json()
+        self.assertEqual([item["task_id"] for item in recent["items"]], ["a"])
+        self.assertEqual(recent["total"], 2)
+        self.assertEqual(recent["counts"], {"recent": 2, "running": 1, "queued": 1, "removed": 1})
+        self.assertEqual(recent["unassigned_total"], 2)
+        removed = self.client.get("/api/workbench/recent?scope=removed").json()
+        self.assertEqual([item["task_id"] for item in removed["items"]], ["c"])
+        self.assertTrue(removed["items"][0]["dismissed"])
+        running = self.client.get("/api/workbench/recent?scope=running&q=STRASSE").json()
+        self.assertEqual([item["task_id"] for item in running["items"]], ["b"])
+        self.assertEqual(running["counts"], recent["counts"])
 
     def test_builds_summary_view_is_slim_and_default_stays_full(self) -> None:
         self.store.create_build(
@@ -3829,6 +3935,17 @@ class WorkbenchApiTests(unittest.TestCase):
                 origin_task_id=candidate_node,
                 state="FINISHED",
                 outcome="succeeded",
+                created_at="2026-12-01T00:00:00Z",
+            )
+        )
+        self.store.create_build(
+            BuildRecord(
+                build_id="build-url-later-failure",
+                site_key=candidate_definition.site_key,
+                origin_task_id=candidate_node,
+                state="FINISHED",
+                outcome="failed",
+                created_at="2026-12-02T00:00:00Z",
             )
         )
         candidate_locked = self.client.patch(
@@ -3842,6 +3959,7 @@ class WorkbenchApiTests(unittest.TestCase):
             for node in self.client.get("/api/workbench/tree").json()["nodes"]
         }
         self.assertIn("候选", tree[candidate_node]["url_lock_reason"])
+        self.assertEqual(tree[candidate_node]["build"]["build_id"], "build-url-later-failure")
 
     def test_update_task_allows_url_after_failed_build_and_hides_old_build(self) -> None:
         _, node_id = self.create_task_node(

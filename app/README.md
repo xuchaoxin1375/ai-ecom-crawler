@@ -482,6 +482,8 @@ runtime:
 
 **任务**
 
+- `GET /api/workbench/state` 返回轻量状态快照。传入 `node_id` 可只读取一个任务。客户端持有该快照的 `ETag` 时可通过 `If-None-Match` 校验，相同快照返回 `304`。
+- `GET /api/workbench/progress` 按重复的 `task_id` 参数批量返回活跃运行的进度，每次最多 100 个 ID。
 - `POST /api/workbench/tasks`：新建任务节点；`browser_assist=true` 允许该任务的接入构建和采集运行使用有头浏览器。
 - `GET /api/workbench/tasks/{id}/start-preview`：返回启动限额、生效的浏览器模式和提示。
 - `POST /api/workbench/tasks/{id}/start`：创建运行或接入构建；规则要求有头但任务 `browser_assist=false` 时返回 `HEADFUL_FORBIDDEN`。

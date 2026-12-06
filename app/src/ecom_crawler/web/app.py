@@ -18,6 +18,7 @@ import platform
 import re
 import secrets
 import shutil
+import sqlite3
 import subprocess
 import threading
 import time
@@ -2641,7 +2642,13 @@ def _rule_cleanup_payload(cleanup: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _counts(store: TaskStore, task: Task, result: dict[str, Any]) -> dict[str, int]:
+def _counts(
+    store: TaskStore,
+    task: Task,
+    result: dict[str, Any],
+    *,
+    item_counts: dict[str, dict[str, int]] | None = None,
+) -> dict[str, int]:
     raw = result.get("counts")
     if isinstance(raw, dict) and raw:
         counts = {
@@ -2650,9 +2657,16 @@ def _counts(store: TaskStore, task: Task, result: dict[str, Any]) -> dict[str, i
             if isinstance(value, int) and not isinstance(value, bool)
         }
     else:
-        items = store.item_counts(task.task_id)
-        navigation = store.item_counts(task.task_id, "navigation")
-        products = store.item_counts(task.task_id, "product")
+        if item_counts is None:
+            items = store.item_counts(task.task_id)
+            navigation = store.item_counts(task.task_id, "navigation")
+            products = store.item_counts(task.task_id, "product")
+        else:
+            items = Counter()
+            for counts_by_state in item_counts.values():
+                items.update(counts_by_state)
+            navigation = item_counts.get("navigation", {})
+            products = item_counts.get("product", {})
         product_total = sum(products.values())
         pending = products.get("PENDING", 0) + products.get("IN_FLIGHT", 0)
         processed = (
@@ -2729,6 +2743,10 @@ def _result_validity(
     return "CURRENT", "运行规则与当前规则一致"
 
 
+def _summary_workbench_node(task: Task) -> str:
+    return str(task.input.get("workbench_node_id") or "").strip()
+
+
 def _summary(
     store: TaskStore,
     task: Task,
@@ -2736,26 +2754,29 @@ def _summary(
     *,
     site_rules: dict[str, SiteRule] | None = None,
     feedback_summaries: dict[str, dict[str, Any]] | None = None,
+    workbench_context: tuple[
+        WorkbenchTaskDef | None, RuleVersion | None
+    ] | None = None,
+    result: dict[str, Any] | None = None,
+    item_counts: dict[str, dict[str, int]] | None = None,
 ) -> dict[str, Any]:
-    result = _current_task_result(task, out_root)
-    task_node_id = str(task.input.get("workbench_node_id") or "").strip()
-    if not task_node_id:
-        task_node_id = next(
-            (
-                run.node_id
-                for run in store.list_workbench_task_runs()
-                if run.task_id == task.task_id
-            ),
-            "",
+    if result is None:
+        result = _current_task_result(task, out_root)
+    if workbench_context is None:
+        task_node_id = _summary_workbench_node(task)
+        if not task_node_id:
+            link = store.get_workbench_run(task.task_id)
+            task_node_id = link.node_id if link else ""
+        definition = (
+            store.get_workbench_task_def(task_node_id) if task_node_id else None
         )
-    definition = (
-        store.get_workbench_task_def(task_node_id) if task_node_id else None
-    )
-    task_rule = (
-        store.get_rule_version(definition.rule_id, definition.rule_version)
-        if definition is not None and definition.rule_id and definition.rule_version
-        else None
-    )
+        task_rule = (
+            store.get_rule_version(definition.rule_id, definition.rule_version)
+            if definition is not None and definition.rule_id and definition.rule_version
+            else None
+        )
+    else:
+        definition, task_rule = workbench_context
     site_key = task.site_key or task.plan_id
     site_rule = (
         site_rules.get(site_key)
@@ -2801,7 +2822,7 @@ def _summary(
             "latest_id": None,
             "latest_status": None,
         }
-    counts = _counts(store, task, result)
+    counts = _counts(store, task, result, item_counts=item_counts)
     continuation = _workbench_run_can_continue(
         store,
         task,
@@ -2809,6 +2830,7 @@ def _summary(
         definition_mode=(
             definition.collection_mode if definition is not None else None
         ),
+        item_counts=item_counts,
     )
     result_validity, result_validity_reason = _result_validity(
         task, task_rule or site_rule
@@ -3011,19 +3033,14 @@ def _task_data_summary(task: Task | None) -> dict[str, Any] | None:
     }
 
 
-def _task_data_payload(
-    store: TaskStore,
+def _task_data_selection(
     definition: WorkbenchTaskDef,
     tasks: list[Task],
-) -> dict[str, Any]:
+    *,
+    active_sha: str | None,
+) -> tuple[str, Task | None, Task | None]:
     reset_at = definition.dataset_reset_at
     active_version = definition.rule_version or None
-    active_record = (
-        store.get_rule_version(definition.rule_id, active_version)
-        if active_version
-        else None
-    )
-    active_sha = active_record.sha256 if active_record is not None else None
 
     def after_reset(task: Task) -> bool:
         return not reset_at or (task.created_at or "") > reset_at
@@ -3056,8 +3073,8 @@ def _task_data_payload(
         None,
     )
     stale = next((task for task in completed if task is not current), None)
-    partial = newest_first(
-        [
+    latest_partial = max(
+        (
             task
             for task in tasks
             if _task_run_scope(task) == "full"
@@ -3065,22 +3082,39 @@ def _task_data_payload(
             and after_reset(task)
             and task.state in {"FINISHED", "CANCELLED"}
             and not _is_formal_full_completed(task)
-        ]
+        ),
+        key=lambda task: (task.finished_at or task.created_at or "", task.task_id),
+        default=None,
     )
-    latest_partial = partial[0] if partial else None
 
     if current is not None:
         validity = "CURRENT" if current.outcome == "COMPLETED" else "PARTIAL"
-        data_run = current
-    elif stale is not None:
-        validity = "STALE_RULE"
-        data_run = stale
-    elif latest_partial is not None:
-        validity = "PARTIAL"
-        data_run = None
-    else:
-        validity = "EMPTY"
-        data_run = None
+        return validity, current, latest_partial
+    if stale is not None:
+        return "STALE_RULE", stale, latest_partial
+    return "PARTIAL" if latest_partial else "EMPTY", None, latest_partial
+
+
+def _task_data_payload(
+    definition: WorkbenchTaskDef,
+    tasks: list[Task],
+    *,
+    active_sha: str | None,
+) -> dict[str, Any]:
+    validity, data_run, latest_partial = _task_data_selection(
+        definition, tasks, active_sha=active_sha
+    )
+    reset_at = definition.dataset_reset_at
+
+    def after_reset(task: Task) -> bool:
+        return not reset_at or (task.created_at or "") > reset_at
+
+    def newest_first(items: list[Task]) -> list[Task]:
+        return sorted(
+            items,
+            key=lambda item: (item.finished_at or item.created_at or "", item.task_id),
+            reverse=True,
+        )
 
     def latest_with_scope(scope: str) -> Task | None:
         candidates = [
@@ -3100,7 +3134,7 @@ def _task_data_payload(
             else None
         ),
         "stale_export_run_id": (
-            stale.task_id if validity == "STALE_RULE" and stale is not None else None
+            data_run.task_id if validity == "STALE_RULE" and data_run is not None else None
         ),
         "exportable": data_run is not None,
         "reset_at": reset_at,
@@ -3282,6 +3316,7 @@ def _workbench_run_can_continue(
     result: dict[str, Any],
     *,
     definition_mode: str | None = None,
+    item_counts: dict[str, dict[str, int]] | None = None,
 ) -> dict[str, Any]:
     blocking_components = [
         component
@@ -3349,8 +3384,12 @@ def _workbench_run_can_continue(
             "pending_navigation": 0,
             "discovery_truncated": discovery_truncated,
         }
-    products = store.item_counts(task.task_id, "product")
-    navigation = store.item_counts(task.task_id, "navigation")
+    if item_counts is None:
+        products = store.item_counts(task.task_id, "product")
+        navigation = store.item_counts(task.task_id, "navigation")
+    else:
+        products = item_counts.get("product", {})
+        navigation = item_counts.get("navigation", {})
     pending_products = products.get("PENDING", 0) + products.get("IN_FLIGHT", 0)
     pending_navigation = navigation.get("PENDING", 0) + navigation.get(
         "IN_FLIGHT", 0
@@ -3538,15 +3577,19 @@ def _workbench_task_brief(
     root: Path,
     *,
     definition_mode: str | None = None,
+    result: dict[str, Any] | None = None,
+    item_counts: dict[str, dict[str, int]] | None = None,
 ) -> dict[str, Any] | None:
     if task is None:
         return None
-    result = _current_task_result(task, root)
+    if result is None:
+        result = _current_task_result(task, root)
     continuation = _workbench_run_can_continue(
         store,
         task,
         result,
         definition_mode=definition_mode,
+        item_counts=item_counts,
     )
     return {
         "task_id": task.task_id,
@@ -3563,7 +3606,10 @@ def _workbench_task_brief(
         # Task counters can be sparse (for example only run_seconds) while the
         # item table still has the processed/total split, so merge the shared
         # read model over the raw counters instead of replacing them.
-        "counts": {**(task.counters or {}), **_counts(store, task, result)},
+        "counts": {
+            **(task.counters or {}),
+            **_counts(store, task, result, item_counts=item_counts),
+        },
         "started_at": task.started_at,
         "updated_at": task.updated_at,
         "sample_url": task.input.get("sample_url"),
@@ -3671,70 +3717,56 @@ def _build_list_summary(
 
 
 def _workbench_state_payload(
-    store: TaskStore, build_manager: BuildManager | None
+    store: TaskStore, build_manager: BuildManager | None, *, node_id: str | None = None
 ) -> dict[str, Any]:
     """Return task-node live state without the tree structure or definitions."""
-    nodes = [
-        node for node in store.list_workbench_nodes() if node.node_type == "task"
-    ]
-    tasks_by_id = {task.task_id: task for task in store.list_tasks()}
-    production_by_node: dict[str, Task] = {}
-    sample_by_node: dict[str, Task] = {}
-    for run in store.list_workbench_task_runs():
-        task = tasks_by_id.get(run.task_id)
-        if task is None:
-            continue
-        if _is_sample_task(task):
-            sample_by_node[run.node_id] = task
-        else:
-            production_by_node[run.node_id] = task
-    builds_by_node: dict[str, BuildRecord] = {}
-    for record in store.list_builds(limit=None):
-        if record.origin_task_id and record.origin_task_id not in builds_by_node:
-            builds_by_node[record.origin_task_id] = record
-
-    def run_state(task: Task | None) -> dict[str, Any] | None:
-        if task is None:
+    def run_state(row: sqlite3.Row, kind: str) -> dict[str, Any] | None:
+        task_id = row[f"{kind}_id"]
+        if task_id is None:
             return None
         return {
-            "task_id": task.task_id,
-            "state": task.state,
-            "outcome": task.outcome,
-            "updated_at": task.updated_at,
+            "task_id": task_id,
+            "state": row[f"{kind}_state"],
+            "outcome": row[f"{kind}_outcome"],
+            "updated_at": row[f"{kind}_updated_at"],
         }
 
     items: list[dict[str, Any]] = []
     latest = ""
     display_status = getattr(build_manager, "display_status", None)
-    for node in nodes:
-        production = production_by_node.get(node.node_id)
-        sample = sample_by_node.get(node.node_id)
-        build = builds_by_node.get(node.node_id)
+    for row in store.workbench_live_rows(node_id):
         build_state: dict[str, Any] | None = None
-        if build is not None:
-            state, outcome = (
-                display_status(build) if callable(display_status) else (build.state, build.outcome)
-            )
+        if row["build_id"] is not None:
+            state, outcome = row["build_state"], row["build_outcome"]
+            if callable(display_status):
+                state, outcome = display_status(BuildRecord(
+                    build_id=row["build_id"],
+                    site_key=row["site_key"],
+                    origin_task_id=row["node_id"],
+                    state=state,
+                    outcome=outcome,
+                    updated_at=row["build_updated_at"],
+                ))
             build_state = {
-                "build_id": build.build_id,
+                "build_id": row["build_id"],
                 "state": state,
                 "outcome": outcome,
-                "updated_at": build.updated_at,
+                "updated_at": row["build_updated_at"],
             }
         items.append(
             {
-                "node_id": node.node_id,
-                "parent_id": node.parent_id,
-                "current_run": run_state(production),
-                "latest_sample_run": run_state(sample),
+                "node_id": row["node_id"],
+                "parent_id": row["parent_id"],
+                "current_run": run_state(row, "production"),
+                "latest_sample_run": run_state(row, "sample"),
                 "build": build_state,
             }
         )
         for value in (
-            node.updated_at,
-            production.updated_at if production is not None else "",
-            sample.updated_at if sample is not None else "",
-            build.updated_at if build is not None else "",
+            row["node_updated_at"],
+            row["production_updated_at"],
+            row["sample_updated_at"],
+            row["build_updated_at"],
         ):
             if value and value > latest:
                 latest = value
@@ -3745,59 +3777,52 @@ def _task_pending_update(
     store: TaskStore, definition: WorkbenchTaskDef
 ) -> bool:
     """Return whether a validated task rule update is waiting to be applied."""
-    versions, _ = store.list_task_rule_versions(definition.node_id, limit=200)
-    for version in versions:
-        if (
-            version.status != "candidate"
-            or version.rule_version == definition.rule_version
-            or not version.source_build_id
-        ):
-            continue
-        build = store.get_build(version.source_build_id)
-        validation = (
-            build.validation
-            if build is not None and isinstance(build.validation, dict)
-            else {}
-        )
-        if str(validation.get("status") or "") == "PASSED":
-            return True
-    return False
+    return store.workbench_rule_facts(definition.node_id).get(
+        definition.node_id, (None, False)
+    )[1]
+
+
+def _workbench_read_run_metrics(
+    store: TaskStore, root: Path, tasks: list[Task]
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, dict[str, int]]]]:
+    results = {task.task_id: _current_task_result(task, root) for task in tasks}
+    count_ids = [
+        task.task_id
+        for task in tasks
+        if not isinstance(results[task.task_id].get("counts"), dict)
+        or not results[task.task_id]["counts"]
+        or task.stop_reason == "BUDGET_EXHAUSTED"
+    ]
+    return results, store.item_counts_by_task(count_ids) if count_ids else {}
 
 
 def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
+    sampled_at_ms = time.time_ns() // 1_000_000
     nodes = store.list_workbench_nodes()
     nodes_by_id = {node.node_id: node for node in nodes}
     definitions = {item.node_id: item for item in store.list_workbench_task_defs()}
-    build_by_node: dict[str, Any] = {}
-    url_lock_by_node: dict[str, str] = {}
-    for node_id, definition in definitions.items():
-        builds = store.list_builds(
-            origin_task_id=node_id, site_key=definition.site_key, limit=None
-        )
-        if builds:
-            build_by_node[node_id] = builds[0]
-        url_lock_by_node[node_id] = _workbench_url_lock_reason(definition, builds)
-    runs = sorted(store.list_workbench_task_runs(), key=lambda item: item.created_at)
+    rule_facts = store.workbench_rule_facts()
+    builds_by_node: dict[str, list[BuildRecord]] = {}
+    for build in store.list_workbench_tree_builds():
+        if build.origin_task_id:
+            builds_by_node.setdefault(build.origin_task_id, []).append(build)
     production_by_node: dict[str, Task] = {}
     sample_by_node: dict[str, Task] = {}
     tasks_by_node: dict[str, list[Task]] = {}
     run_count_by_node: dict[str, int] = {}
     running_count_by_node: dict[str, int] = {}
-    active_run_states = {"QUEUED", "RUNNING", "PAUSING", "PAUSED", "CANCELLING"}
-    for run in runs:
-        task = store.get_task(run.task_id)
-        if task is None:
-            continue
-        tasks_by_node.setdefault(run.node_id, []).append(task)
-        run_count_by_node[run.node_id] = run_count_by_node.get(run.node_id, 0) + 1
-        if task.state in active_run_states:
-            running_count_by_node[run.node_id] = (
-                running_count_by_node.get(run.node_id, 0) + 1
-            )
+    for node_id, task, total, active in store.list_workbench_tree_runs():
+        tasks_by_node.setdefault(node_id, []).append(task)
+        run_count_by_node[node_id] = total
+        running_count_by_node[node_id] = active
         if _is_sample_task(task):
-            sample_by_node[run.node_id] = task
+            sample_by_node[node_id] = task
         else:
-            production_by_node[run.node_id] = task
+            production_by_node[node_id] = task
+
+    results, item_counts = _workbench_read_run_metrics(
+        store, root, [*production_by_node.values(), *sample_by_node.values()]
+    )
 
     task_counts = {node.node_id: 0 for node in nodes if node.node_type == "group"}
     running_counts = {node.node_id: 0 for node in nodes if node.node_type == "group"}
@@ -3827,29 +3852,31 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
             "created_at": node.created_at,
             "updated_at": node.updated_at,
         }
+        active_sha, needs_update = rule_facts.get(node.node_id, (None, False))
         if node.node_type == "task":
             definition_for_data = definitions.get(node.node_id)
-            data = (
-                _task_data_payload(
-                    store,
+            validity, data_run, _ = (
+                _task_data_selection(
                     definition_for_data,
                     tasks_by_node.get(node.node_id, []),
+                    active_sha=active_sha,
                 )
                 if definition_for_data is not None
-                else None
+                else (None, None, None)
             )
-            current_data = (data or {}).get("current") or {}
-            payload["data_count"] = int(
-                ((current_data.get("counts") or {}).get("valid_products")) or 0
-            )
-            payload["data_validity"] = (data or {}).get("validity")
+            payload["data_count"] = _task_count(data_run, "valid_products") if data_run else 0
+            payload["data_validity"] = validity
         if node.node_type == "group":
             payload["task_count"] = task_counts.get(node.node_id, 0)
             payload["running_count"] = running_counts.get(node.node_id, 0)
         else:
-            payload["definition"] = _workbench_definition_payload(definitions.get(node.node_id))
-            build = build_by_node.get(node.node_id)
-            payload["url_lock_reason"] = url_lock_by_node.get(node.node_id, "")
+            definition = definitions.get(node.node_id)
+            payload["definition"] = _workbench_definition_payload(definition)
+            builds = builds_by_node.get(node.node_id, [])
+            build = builds[0] if builds else None
+            payload["url_lock_reason"] = (
+                _workbench_url_lock_reason(definition, builds) if definition is not None else ""
+            )
             payload["build"] = (
                 {
                     "build_id": build.build_id,
@@ -3862,18 +3889,13 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
                 if build is not None
                 else None
             )
-            definition = definitions.get(node.node_id)
             production = production_by_node.get(node.node_id)
             sample = sample_by_node.get(node.node_id)
             active_rule_version = (
                 definition.rule_version if definition is not None else None
             )
             payload["active_rule_version"] = active_rule_version
-            payload["needs_update"] = (
-                _task_pending_update(store, definition)
-                if definition is not None
-                else False
-            )
+            payload["needs_update"] = needs_update
             payload["result_stale"] = bool(
                 active_rule_version
                 and production is not None
@@ -3887,12 +3909,16 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
                 production,
                 root,
                 definition_mode=definition_mode,
+                result=results[production.task_id] if production else None,
+                item_counts=item_counts.get(production.task_id, {}) if production else None,
             )
             payload["latest_sample_run"] = _workbench_task_brief(
                 store,
                 sample,
                 root,
                 definition_mode=definition_mode,
+                result=results[sample.task_id] if sample else None,
+                item_counts=item_counts.get(sample.task_id, {}) if sample else None,
             )
             payload["run_count"] = run_count_by_node.get(node.node_id, 0)
             payload["running_count"] = running_count_by_node.get(
@@ -3900,7 +3926,31 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
             )
             payload["path"] = _workbench_path(node, nodes_by_id)
         items.append(payload)
-    return {"nodes": items}
+    return {"nodes": items, "progress_sampled_at_ms": sampled_at_ms}
+
+
+def _workbench_progress_payload(
+    store: TaskStore, root: Path, task_ids: list[str]
+) -> dict[str, Any]:
+    sampled_at_ms = time.time_ns() // 1_000_000
+    tasks = store.workbench_active_tasks(task_ids)
+    results, item_counts = _workbench_read_run_metrics(store, root, tasks)
+    keys = ("processed_products", "product_candidates", "discovered_urls",
+            "valid_products", "failed_products")
+    items = []
+    for task in tasks:
+        counts = _counts(store, task, results[task.task_id],
+                         item_counts=item_counts.get(task.task_id, {}))
+        items.append({
+            "task_id": task.task_id,
+            "updated_at": task.updated_at,
+            "state": task.state,
+            "counts": {
+                key: value for key in keys
+                if isinstance(value := counts.get(key, task.counters.get(key)), int)
+            },
+        })
+    return {"sampled_at_ms": sampled_at_ms, "items": items}
 
 
 def _workbench_task_run_payload(
@@ -3975,7 +4025,10 @@ def _workbench_task_detail_payload(
         key=lambda item: (item.started_at or item.created_at, item.task_id),
         reverse=True,
     )
-    data_payload = _task_data_payload(store, definition, tasks)
+    active_sha, needs_update = store.workbench_rule_facts(node_id).get(
+        node_id, (None, False)
+    )
+    data_payload = _task_data_payload(definition, tasks, active_sha=active_sha)
     data_run_id = (
         str(data_payload["current"]["task_id"])
         if data_payload.get("current")
@@ -4005,7 +4058,6 @@ def _workbench_task_detail_payload(
     candidate_versions = [
         item.rule_version for item in task_versions if item.status == "candidate"
     ]
-    needs_update = _task_pending_update(store, definition)
     result_stale = data_payload.get("validity") == "STALE_RULE"
 
     blocked_reason: str | None = None
@@ -4524,62 +4576,57 @@ def _workbench_recent_payload(
     limit: int,
     offset: int,
 ) -> dict[str, Any]:
-    tasks = [task for task in store.list_tasks() if task.archived_at is None]
-    runs = store.list_workbench_task_runs()
-    nodes = store.list_workbench_nodes()
-    nodes_by_id = {node.node_id: node for node in nodes}
+    nodes_by_id = {node.node_id: node for node in store.list_workbench_nodes()}
     definitions = {item.node_id: item for item in store.list_workbench_task_defs()}
-    node_by_task = {run.task_id: run.node_id for run in runs}
-    dismissals = store.list_workbench_dismissals()
     needle = query.strip().casefold()
 
-    rows: list[tuple[str, Task]] = []
-    counts = {"recent": 0, "running": 0, "queued": 0, "removed": 0}
-    for task in tasks:
-        dismissed = task.task_id in dismissals
-        if dismissed:
-            counts["removed"] += 1
-        else:
-            counts["recent"] += 1
-            if task.state == "RUNNING":
-                counts["running"] += 1
-            elif task.state == "QUEUED":
-                counts["queued"] += 1
-        if scope == "recent" and dismissed:
-            continue
-        if scope == "running" and (dismissed or task.state != "RUNNING"):
-            continue
-        if scope == "removed" and not dismissed:
-            continue
-        node = nodes_by_id.get(node_by_task.get(task.task_id, ""))
-        definition = definitions.get(node.node_id) if node else None
-        path = _workbench_path(node, nodes_by_id)
-        haystack = " ".join(
-            filter(
-                None,
-                (
-                    task.task_id,
-                    task.site_key,
-                    task.domain_key,
-                    node.name if node else "",
-                    definition.domain if definition else "",
-                    path or "",
-                ),
-            )
-        ).casefold()
-        if needle and needle not in haystack:
-            continue
-        rows.append((task.started_at or task.created_at, task))
-    rows.sort(key=lambda item: item[0], reverse=True)
-    total = len(rows)
-    page = rows[offset : offset + limit]
+    if needle:
+        # Keep Python Unicode casefold and directory path matching for search.
+        candidates, counts, unassigned_total = store.workbench_recent_page(
+            scope, limit=-1, offset=0
+        )
+        node_by_task = store.workbench_run_nodes([task.task_id for task in candidates])
+        matches: list[Task] = []
+        for task in candidates:
+            node = nodes_by_id.get(node_by_task.get(task.task_id, ""))
+            definition = definitions.get(node.node_id) if node else None
+            haystack = " ".join(
+                filter(
+                    None,
+                    (
+                        task.task_id,
+                        task.site_key,
+                        task.domain_key,
+                        node.name if node else "",
+                        definition.domain if definition else "",
+                        _workbench_path(node, nodes_by_id),
+                    ),
+                )
+            ).casefold()
+            if needle in haystack:
+                matches.append(task)
+        page = matches[offset : offset + limit]
+        total = len(matches)
+    else:
+        page, counts, unassigned_total = store.workbench_recent_page(
+            scope, limit=limit, offset=offset
+        )
+        node_by_task = store.workbench_run_nodes([task.task_id for task in page])
+        total = counts[scope]
 
-    page_task_ids = [task.task_id for _, task in page]
+    page_task_ids = [task.task_id for task in page]
+    context_ids = {
+        task.task_id: _summary_workbench_node(task) or node_by_task.get(task.task_id, "")
+        for task in page
+    }
+    active_rules = store.workbench_active_rules(sorted(set(context_ids.values()) - {""}))
     site_rules = {rule.site_key: rule for rule in store.list_site_rules()}
     feedback_by_task = store.feedback_summaries(page_task_ids)
+    results, item_counts = _workbench_read_run_metrics(store, root, page)
     items: list[dict[str, Any]] = []
-    for _, task in page:
+    for task in page:
         node_id = node_by_task.get(task.task_id)
+        context_id = context_ids[task.task_id]
         node = nodes_by_id.get(node_id or "")
         definition = definitions.get(node_id or "")
         summary = _summary(
@@ -4588,6 +4635,9 @@ def _workbench_recent_payload(
             root,
             site_rules=site_rules,
             feedback_summaries=feedback_by_task,
+            workbench_context=(definitions.get(context_id), active_rules.get(context_id)),
+            result=results[task.task_id],
+            item_counts=item_counts.get(task.task_id, {}),
         )
         summary.update(
             {
@@ -4595,7 +4645,7 @@ def _workbench_recent_payload(
                 "path": _workbench_path(node, nodes_by_id),
                 "definition_name": node.name if node else None,
                 "definition": _workbench_definition_payload(definition),
-                "dismissed": task.task_id in dismissals,
+                "dismissed": scope == "removed",
                 "can_dismiss": task.state in TERMINAL_TASK_STATES,
                 "requests": request_log_stats(
                     root / task.task_id / "requests.ndjson",
@@ -4604,11 +4654,6 @@ def _workbench_recent_payload(
             }
         )
         items.append(summary)
-    unassigned_total = sum(
-        1
-        for task in tasks
-        if task.task_id not in dismissals and task.task_id not in node_by_task
-    )
     return {
         "total": total,
         "items": items,
@@ -9454,13 +9499,36 @@ def create_app(
             },
         }
 
-    @app.get("/api/workbench/tree")
-    def get_workbench_tree() -> dict[str, Any]:
-        return _workbench_tree_payload(store, root)
+    @app.get("/api/workbench/tree", response_model=dict[str, Any])
+    def get_workbench_tree() -> JSONResponse:
+        return JSONResponse(_workbench_tree_payload(store, root))
 
-    @app.get("/api/workbench/state")
-    def get_workbench_state() -> dict[str, Any]:
-        return _workbench_state_payload(store, build_manager)
+    @app.get(
+        "/api/workbench/state",
+        response_model=dict[str, Any],
+        responses={304: {"description": "State matches the cached response"}},
+    )
+    def get_workbench_state(
+        request: Request,
+        node_id: Annotated[str | None, Query(min_length=1, max_length=128)] = None,
+    ) -> Response:
+        response = JSONResponse(_workbench_state_payload(store, build_manager, node_id=node_id))
+        # The weak validator also applies to the gzip representation.
+        etag = f'W/"{hashlib.sha256(response.body).hexdigest()}"'
+        headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+        validators = request.headers.get("if-none-match", "").split(",")
+        if any(value.strip().removeprefix("W/") in {"*", etag[2:]} for value in validators):
+            headers["Vary"] = "Accept-Encoding"
+            return Response(status_code=304, headers=headers)
+        response.headers.update(headers)
+        return response
+
+    @app.get("/api/workbench/progress")
+    def get_workbench_progress(
+        task_id: Annotated[list[Annotated[str, Field(min_length=1, max_length=128)]],
+                           Query(min_length=1, max_length=100)],
+    ) -> dict[str, Any]:
+        return _workbench_progress_payload(store, root, task_id)
 
     @app.post("/api/workbench/groups", status_code=201)
     def create_workbench_group(payload: WorkbenchGroupCreateRequest) -> dict[str, Any]:

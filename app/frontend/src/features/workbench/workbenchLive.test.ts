@@ -6,6 +6,7 @@ import type {
   WorkbenchTreePayload,
 } from "../../lib/api";
 import {
+  mergeWorkbenchProgress,
   mergeWorkbenchRecent,
   mergeWorkbenchTaskDetail,
   mergeWorkbenchTree,
@@ -197,6 +198,33 @@ function detail(): WorkbenchTaskDetail {
 }
 
 describe("workbenchLive", () => {
+  it("uses newer progress only for the same run and phase", () => {
+    const base = { ...tree(), progress_sampled_at_ms: 12 };
+    const progress = {
+      task_id: "web-1",
+      state: "RUNNING",
+      updated_at: date,
+      counts: { valid_products: 4 },
+    };
+    expect(
+      mergeWorkbenchProgress(base, [{ sampled_at_ms: 11, items: [progress] }]),
+    ).toBe(base);
+    expect(
+      mergeWorkbenchProgress(base, [
+        { sampled_at_ms: 13, items: [{ ...progress, state: "PAUSING" }] },
+      ]),
+    ).toBe(base);
+    expect(
+      mergeWorkbenchProgress(base, [
+        { sampled_at_ms: 13, items: [{ ...progress, task_id: "web-old" }] },
+      ]),
+    ).toBe(base);
+    const next = mergeWorkbenchProgress(base, [
+      { sampled_at_ms: 13, items: [progress] },
+    ]);
+    expect(next.nodes[1].current_run?.counts.valid_products).toBe(4);
+    expect(next.nodes[0]).toBe(base.nodes[0]);
+  });
   it("merges tree status and refreshes metadata for both a changed run and a new build", () => {
     const merged = mergeWorkbenchTree(tree(), state());
 

@@ -9840,6 +9840,54 @@
         "summary": "Move Workbench Node"
       }
     },
+    "/api/workbench/progress": {
+      "get": {
+        "operationId": "get_workbench_progress_api_workbench_progress_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "items": {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 100,
+              "minItems": 1,
+              "title": "Task Id",
+              "type": "array"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Workbench Progress Api Workbench Progress Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Workbench Progress"
+      }
+    },
     "/api/workbench/recent": {
       "get": {
         "operationId": "list_workbench_recent_api_workbench_recent_get",
@@ -10187,6 +10235,26 @@
     "/api/workbench/state": {
       "get": {
         "operationId": "get_workbench_state_api_workbench_state_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "node_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Node Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -10199,6 +10267,19 @@
               }
             },
             "description": "Successful Response"
+          },
+          "304": {
+            "description": "State matches the cached response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Get Workbench State"

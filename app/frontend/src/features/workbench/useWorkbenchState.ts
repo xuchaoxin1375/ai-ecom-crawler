@@ -12,13 +12,13 @@ const POLL_DELAYS = [2_000, 5_000, 10_000, 30_000] as const;
  * not be refetched every few seconds.  This query only carries task/build
  * states and is safe to poll while the page is visible.
  */
-export function useWorkbenchState(enabled = true) {
+export function useWorkbenchState(nodeId?: string, enabled = true) {
   const failures = useRef(0);
   return useQuery({
-    queryKey: WORKBENCH_STATE_KEY,
+    queryKey: nodeId ? [...WORKBENCH_STATE_KEY, nodeId] : WORKBENCH_STATE_KEY,
     queryFn: async ({ signal }) => {
       try {
-        const state = await getWorkbenchState(signal);
+        const state = await getWorkbenchState(signal, nodeId);
         failures.current = 0;
         return state;
       } catch (error) {

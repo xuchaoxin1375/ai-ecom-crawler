@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -10,11 +11,13 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
   type UIEvent as ReactUIEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
   Activity,
   ChevronDown,
@@ -71,6 +74,7 @@ import {
   dissolveWorkbenchGroup,
   getSystemInfo,
   getWorkbenchRecent,
+  getWorkbenchProgress,
   getWorkbenchStartPreview,
   getWorkbenchTree,
   moveWorkbenchNode,
@@ -107,6 +111,7 @@ import { cn } from "../../lib/cn";
 import { taskResultsUnavailable } from "../tasks/taskResults";
 import { formatRate } from "../tasks/analysis/analysis";
 import { useManualRefresh } from "../../lib/liveRefresh";
+import { useMediaQuery } from "../../lib/useMediaQuery";
 import { previewAttributes, previewName } from "../sites/site";
 import { DescriptionModeToggle } from "../sites/DescriptionModeToggle";
 import {
@@ -134,7 +139,11 @@ import {
 import { useTablePreferences } from "../../components/ui/tablePreferences";
 import { RealtimeProductTable } from "./RealtimeProductTable";
 import { useWorkbenchState, WORKBENCH_STATE_KEY } from "./useWorkbenchState";
-import { mergeWorkbenchRecent, mergeWorkbenchTree } from "./workbenchLive";
+import {
+  mergeWorkbenchProgress,
+  mergeWorkbenchRecent,
+  mergeWorkbenchTree,
+} from "./workbenchLive";
 import { Toast, useToast } from "../../components/ui/Toast";
 import { WorkbenchContextMenu } from "./WorkbenchContextMenu";
 import type { WorkbenchMenuItem } from "./WorkbenchContextMenu";
@@ -543,6 +552,99 @@ function SummaryMetric({
   );
 }
 
+function VirtualWorkbenchTree({
+  rows,
+  scrollRef,
+  enabled,
+  compact,
+  draggedNodeId,
+  renderRow,
+}: {
+  rows: Array<{ node: WorkbenchNode; depth: number }>;
+  scrollRef: RefObject<HTMLDivElement | null>;
+  enabled: boolean;
+  compact: boolean;
+  draggedNodeId: string | null;
+  renderRow: (
+    node: WorkbenchNode,
+    depth: number,
+    onNavigate: (event: ReactKeyboardEvent<HTMLButtonElement>) => void,
+  ) => ReactNode;
+}) {
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
+  const [focusTarget, setFocusTarget] = useState<string | null>(null);
+  const rowIndices = useMemo(
+    () => new Map(rows.map(({ node }, index) => [node.node_id, index])),
+    [rows],
+  );
+  const rowKey = useCallback((index: number) => rows[index].node.node_id, [rows]);
+  // TanStack Virtual owns the scroll subscription for this subtree.
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    enabled,
+    getScrollElement: () => scrollRef.current,
+    getItemKey: rowKey,
+    estimateSize: (index) =>
+      rows[index].node.node_type === "group" ? (compact ? 25 : 29) : compact ? 27 : 47,
+    overscan: 8,
+    rangeExtractor: (range) => {
+      const indices = new Set(defaultRangeExtractor(range));
+      for (const id of [draggedNodeId, focusedNodeId, focusTarget]) {
+        const index = id === null ? undefined : rowIndices.get(id);
+        if (index !== undefined) indices.add(index);
+      }
+      return [...indices].sort((left, right) => left - right);
+    },
+  });
+  useEffect(() => {
+    if (!focusTarget) return;
+    const row = scrollRef.current?.querySelector(
+      `[data-tree-node-id="${CSS.escape(focusTarget)}"] [data-tree-select]`,
+    );
+    if (row instanceof HTMLElement) row.focus();
+    setFocusTarget(null);
+  }, [focusTarget, scrollRef]);
+
+  function navigate(event: ReactKeyboardEvent, index: number) {
+    const destinations: Record<string, number | undefined> = {
+      ArrowUp: index - 1,
+      ArrowDown: index + 1,
+      Home: 0,
+      End: rows.length - 1,
+    };
+    const destination = destinations[event.key];
+    if (destination === undefined) return;
+    event.preventDefault();
+    const target = rows[destination];
+    if (target) setFocusTarget(target.node.node_id);
+  }
+
+  return (
+    <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
+      {virtualizer.getVirtualItems().map(({ index, key, start }) => {
+        const { node, depth } = rows[index];
+        return (
+          <div
+            key={key}
+            data-index={index}
+            ref={virtualizer.measureElement}
+            className="absolute left-0 top-0 w-full"
+            style={{ transform: `translateY(${start}px)` }}
+            onFocusCapture={() => setFocusedNodeId(node.node_id)}
+            onBlurCapture={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget))
+                setFocusedNodeId(null);
+            }}
+          >
+            {renderRow(node, depth, (event) => navigate(event, index))}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function WorkbenchPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -600,6 +702,7 @@ export function WorkbenchPage() {
     writeTreeDensity(next);
   }
   const treeCollapsed = useWorkbenchTreeCollapsed();
+  const treePanelHidden = useMediaQuery("(min-width: 1280px)") && treeCollapsed;
   const [topPanePercent, setTopPanePercent] = useState(() =>
     readStoredNumber(
       LAYOUT_KEYS.topPanePercent,
@@ -659,6 +762,7 @@ export function WorkbenchPage() {
     { nodeId: string; position: "before" | "after" | "inside" } | "root" | null
   >(null);
   const paneRef = useRef<HTMLDivElement>(null);
+  const treeScrollRef = useRef<HTMLDivElement>(null);
   const dataScrollRef = useRef<HTMLDivElement>(null);
   const leftLiveTopRef = useRef(false);
   const [dataFullscreenOpen, setDataFullscreenOpen] = useState(false);
@@ -666,12 +770,7 @@ export function WorkbenchPage() {
   const treeQuery = useQuery({
     queryKey: ["workbench-tree"],
     queryFn: ({ signal }) => getWorkbenchTree(signal),
-    refetchInterval: (query) =>
-      query.state.data?.nodes.some(
-        (node) => node.current_run && LIVE_RUN_STATES.has(node.current_run.state),
-      )
-        ? 10_000
-        : 30_000,
+    refetchInterval: 30_000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
   });
@@ -729,7 +828,70 @@ export function WorkbenchPage() {
       void queryClient.invalidateQueries({ queryKey: ["workbench-task-rules"] });
   }, [liveBuildKey, queryClient]);
 
-  const visibleTree = mergedTree?.tree ?? treeQuery.data;
+  const stateTree = mergedTree?.tree ?? treeQuery.data;
+  const baseNodes = useMemo(() => stateTree?.nodes ?? [], [stateTree]);
+  const paths = useMemo(() => nodePaths(baseNodes), [baseNodes]);
+  const searchNeedle = treeSearch.trim().toLowerCase();
+  const visibleNodeIds = useMemo(() => {
+    if (!searchNeedle) return null;
+    const keep = new Set<string>();
+    const byId = new Map(baseNodes.map((node) => [node.node_id, node]));
+    for (const node of baseNodes) {
+      const domain = node.definition?.domain ?? "";
+      const haystack =
+        `${node.name} ${domain} ${paths.get(node.node_id) ?? ""}`.toLowerCase();
+      if (!haystack.includes(searchNeedle)) continue;
+      keep.add(node.node_id);
+      let parentId = node.parent_id;
+      while (parentId && !keep.has(parentId)) {
+        keep.add(parentId);
+        parentId = byId.get(parentId)?.parent_id ?? null;
+      }
+    }
+    return keep;
+  }, [baseNodes, paths, searchNeedle]);
+  const progressIds = useMemo(() => {
+    if (treePanelHidden) return [];
+    const byId = new Map(baseNodes.map((node) => [node.node_id, node]));
+    const ids: string[] = [];
+    for (const node of baseNodes) {
+      const run = node.current_run;
+      if (!run || !LIVE_RUN_STATES.has(run.state)) continue;
+      if (visibleNodeIds) {
+        if (visibleNodeIds.has(node.node_id)) ids.push(run.task_id);
+        continue;
+      }
+      let parentId = node.parent_id;
+      const seen = new Set<string>();
+      while (parentId && !collapsed.has(parentId) && !seen.has(parentId)) {
+        seen.add(parentId);
+        parentId = byId.get(parentId)?.parent_id ?? null;
+      }
+      if (!parentId) ids.push(run.task_id);
+    }
+    return ids.sort();
+  }, [baseNodes, collapsed, treePanelHidden, visibleNodeIds]);
+  const progressQuery = useQuery({
+    queryKey: ["workbench-progress", progressIds],
+    queryFn: ({ signal }) => getWorkbenchProgress(progressIds, signal),
+    enabled: progressIds.length > 0,
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: "always",
+    retry: false,
+  });
+  const progressErrorAt = progressQuery.errorUpdatedAt;
+  useEffect(() => {
+    if (progressErrorAt) void refetchTree({ cancelRefetch: false });
+  }, [progressErrorAt, refetchTree]);
+
+  const visibleTree = useMemo(
+    () =>
+      stateTree && !progressQuery.isError && progressQuery.data
+        ? mergeWorkbenchProgress(stateTree, progressQuery.data)
+        : stateTree,
+    [stateTree, progressQuery.data, progressQuery.isError],
+  );
   const visibleRecent = mergedRecent?.page ?? recentQuery.data;
   const nodes = useMemo(() => visibleTree?.nodes ?? [], [visibleTree]);
   const requestedNodeHandled = useRef(false);
@@ -804,7 +966,6 @@ export function WorkbenchPage() {
     treeQuery.isError,
     treeQuery.isPending,
   ]);
-  const paths = useMemo(() => nodePaths(nodes), [nodes]);
   const recentItems = visibleRecent?.items ?? [];
   const selectedNode = nodes.find((node) => node.node_id === selectedNodeId) ?? null;
   const selectedRecent =
@@ -885,6 +1046,24 @@ export function WorkbenchPage() {
     }
     return map;
   }, [nodes]);
+  const visibleRows = useMemo(() => {
+    const rows: Array<{ node: WorkbenchNode; depth: number }> = [];
+    function visit(parentId: string | null, depth: number) {
+      for (const node of children.get(parentId) ?? []) {
+        if (visibleNodeIds && !visibleNodeIds.has(node.node_id)) continue;
+        rows.push({ node, depth });
+        if (
+          node.node_type === "group" &&
+          (searchNeedle || !collapsed.has(node.node_id))
+        ) {
+          visit(node.node_id, depth + 1);
+        }
+      }
+    }
+    visit(null, 0);
+    return rows;
+  }, [children, collapsed, searchNeedle, visibleNodeIds]);
+  const virtualTree = visibleRows.length > 100;
 
   function subtreeHasTasks(nodeId: string): boolean {
     const pending = [...(children.get(nodeId) ?? [])];
@@ -948,24 +1127,6 @@ export function WorkbenchPage() {
   );
   const allCollapsed =
     groupIds.length > 0 && groupIds.every((nodeId) => collapsed.has(nodeId));
-  const searchNeedle = treeSearch.trim().toLowerCase();
-  const visibleNodeIds = useMemo(() => {
-    if (!searchNeedle) return null;
-    const keep = new Set<string>();
-    for (const node of nodes) {
-      const domain = node.definition?.domain ?? "";
-      const haystack =
-        `${node.name} ${domain} ${paths.get(node.node_id) ?? ""}`.toLowerCase();
-      if (!haystack.includes(searchNeedle)) continue;
-      keep.add(node.node_id);
-      let parentId = node.parent_id;
-      while (parentId && !keep.has(parentId)) {
-        keep.add(parentId);
-        parentId = nodesById.get(parentId)?.parent_id ?? null;
-      }
-    }
-    return keep;
-  }, [nodes, nodesById, paths, searchNeedle]);
   const selectedTrialRuns = useMemo(() => {
     const runs = new Map<string, WorkbenchRunBrief>();
     for (const node of nodes) {
@@ -3437,7 +3598,11 @@ export function WorkbenchPage() {
     fieldRecentTable.setSort(null);
   }
 
-  function renderNode(node: WorkbenchNode, depth: number): ReactNode {
+  function renderNode(
+    node: WorkbenchNode,
+    depth: number,
+    onNavigate?: (event: ReactKeyboardEvent<HTMLButtonElement>) => void,
+  ): ReactNode {
     if (visibleNodeIds && !visibleNodeIds.has(node.node_id)) return null;
     const childNodes = children.get(node.node_id) ?? [];
     const isGroup = node.node_type === "group";
@@ -3524,7 +3689,7 @@ export function WorkbenchPage() {
         ? dropTarget.position
         : null;
     return (
-      <div key={node.node_id}>
+      <div key={node.node_id} data-tree-node-id={node.node_id}>
         <div
           data-tree-row
           draggable={!readOnly && !treeSelectionMode}
@@ -3618,6 +3783,8 @@ export function WorkbenchPage() {
           ) : null}
           <button
             type="button"
+            data-tree-select
+            onKeyDown={onNavigate}
             className={cn(
               "flex min-w-0 flex-1 text-left",
               isGroup
@@ -3923,7 +4090,7 @@ export function WorkbenchPage() {
             </span>
           ) : null}
         </div>
-        {isGroup && open && childNodes.length ? (
+        {!onNavigate && isGroup && open && childNodes.length ? (
           <div role="group">
             {childNodes.map((child) => renderNode(child, depth + 1))}
           </div>
@@ -4177,6 +4344,7 @@ export function WorkbenchPage() {
             </div>
           ) : null}
           <div
+            ref={treeScrollRef}
             className={cn(
               "min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2 pl-1.5 pr-1.5 [scrollbar-gutter:stable]",
               treeDensity === "compact" ? "pt-[3px]" : "pt-1.5",
@@ -4236,7 +4404,18 @@ export function WorkbenchPage() {
             ) : (
               <>
                 <div role="tree" aria-label="任务目录">
-                  {rootNodes.map((node) => renderNode(node, 0))}
+                  {virtualTree ? (
+                    <VirtualWorkbenchTree
+                      rows={visibleRows}
+                      scrollRef={treeScrollRef}
+                      enabled={!treePanelHidden}
+                      compact={treeDensity === "compact"}
+                      draggedNodeId={draggedNodeId}
+                      renderRow={renderNode}
+                    />
+                  ) : (
+                    rootNodes.map((node) => renderNode(node, 0))
+                  )}
                 </div>
                 {draggedNodeId ? (
                   <div

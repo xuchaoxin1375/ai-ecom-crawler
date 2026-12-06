@@ -1769,6 +1769,24 @@ class TaskStore:
     def count_items(self, task_id: str, item_type: str | None = None) -> int:
         return sum(self.item_counts(task_id, item_type).values())
 
+    def item_counts_by_task(
+        self, task_ids: list[str]
+    ) -> dict[str, dict[str, dict[str, int]]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT task_id, item_type, state, COUNT(*) AS count FROM task_items
+                WHERE task_id IN (SELECT value FROM json_each(?))
+                GROUP BY task_id, item_type, state
+                """,
+                (json_dumps(task_ids),),
+            ).fetchall()
+        counts: dict[str, dict[str, dict[str, int]]] = {}
+        for row in rows:
+            by_type = counts.setdefault(row["task_id"], {})
+            by_type.setdefault(row["item_type"], {})[row["state"]] = row["count"]
+        return counts
+
     def discovery_counts(self, task_id: str) -> list[dict[str, Any]]:
         """Aggregate discovery evidence without loading product rows."""
         query = """
@@ -3910,6 +3928,232 @@ class TaskStore:
             )
             for row in rows
         ]
+
+    def workbench_live_rows(self, node_id: str | None = None) -> list[sqlite3.Row]:
+        """Read the current workbench state in one consistent SQLite snapshot."""
+        node_filter = "AND n.node_id = ?" if node_id is not None else ""
+        with self._connect() as connection:
+            return connection.execute(
+                f"""
+                SELECT n.node_id, n.parent_id, n.updated_at AS node_updated_at,
+                       p.task_id AS production_id, p.state AS production_state,
+                       p.outcome AS production_outcome, p.updated_at AS production_updated_at,
+                       s.task_id AS sample_id, s.state AS sample_state,
+                       s.outcome AS sample_outcome, s.updated_at AS sample_updated_at,
+                       b.build_id, b.site_key, b.state AS build_state,
+                       b.outcome AS build_outcome, b.updated_at AS build_updated_at
+                FROM workbench_nodes AS n
+                LEFT JOIN workbench_task_defs AS d ON d.node_id = n.node_id
+                LEFT JOIN tasks AS p ON p.task_id = (
+                    SELECT r.task_id FROM workbench_task_runs AS r
+                    JOIN tasks AS t ON t.task_id = r.task_id
+                    WHERE r.node_id = n.node_id
+                      AND NOT COALESCE(
+                          CASE WHEN json_valid(t.input_json)
+                               THEN json_extract(t.input_json, '$.sample_url') END NOT IN ('', 0),
+                          0
+                      )
+                    ORDER BY r.created_at DESC, r.task_id DESC LIMIT 1
+                )
+                LEFT JOIN tasks AS s ON s.task_id = (
+                    SELECT r.task_id FROM workbench_task_runs AS r
+                    JOIN tasks AS t ON t.task_id = r.task_id
+                    WHERE r.node_id = n.node_id
+                      AND COALESCE(
+                          CASE WHEN json_valid(t.input_json)
+                               THEN json_extract(t.input_json, '$.sample_url') END NOT IN ('', 0),
+                          0
+                      )
+                    ORDER BY r.created_at DESC, r.task_id DESC LIMIT 1
+                )
+                LEFT JOIN builds AS b ON b.rowid = (
+                    SELECT candidate.rowid FROM builds AS candidate
+                    WHERE candidate.origin_task_id = n.node_id
+                      AND (d.node_id IS NULL OR candidate.site_key = d.site_key)
+                    ORDER BY candidate.created_at DESC, candidate.rowid DESC LIMIT 1
+                )
+                WHERE n.node_type = 'task' {node_filter}
+                ORDER BY n.parent_id, n.sort_order, n.name COLLATE NOCASE, n.node_id
+                """,
+                (node_id,) if node_id is not None else (),
+            ).fetchall()
+
+    def workbench_active_tasks(self, task_ids: list[str]) -> list[Task]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT t.* FROM workbench_task_runs AS r
+                JOIN tasks AS t ON t.task_id = r.task_id
+                WHERE r.task_id IN (SELECT value FROM json_each(?))
+                  AND t.state IN ('QUEUED', 'RUNNING', 'PAUSING', 'CANCELLING')
+                """,
+                (json_dumps(task_ids),),
+            ).fetchall()
+        return [_task_from_row(row) for row in rows]
+
+    def list_workbench_tree_runs(self) -> list[tuple[str, Task, int, int]]:
+        """Keep the latest runs and the terminal formal runs used for data validity."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                WITH history AS (
+                    SELECT r.node_id, r.task_id, r.created_at,
+                           t.state,
+                           CASE WHEN json_valid(t.input_json) THEN t.input_json ELSE '{}' END
+                               AS run_input
+                    FROM workbench_task_runs AS r
+                    JOIN tasks AS t ON t.task_id = r.task_id
+                ), ranked AS (
+                    SELECT node_id, task_id, created_at,
+                           (state IN ('FINISHED', 'CANCELLED')
+                            AND json_extract(run_input, '$.collection_mode') = 'formal'
+                            AND coalesce(json_extract(run_input, '$.run_scope'), '')
+                                NOT IN ('targeted', 'sample')) AS data_candidate,
+                           count(*) OVER (PARTITION BY node_id) AS run_count,
+                           sum(state IN ('QUEUED', 'RUNNING', 'PAUSING', 'PAUSED', 'CANCELLING'))
+                               OVER (PARTITION BY node_id) AS running_count,
+                           row_number() OVER (
+                               PARTITION BY node_id, CASE json_type(run_input, '$.sample_url')
+                                   WHEN 'object' THEN EXISTS (
+                                       SELECT 1 FROM json_each(run_input, '$.sample_url')
+                                   )
+                                   WHEN 'array' THEN json_array_length(run_input, '$.sample_url') > 0
+                                   ELSE coalesce(json_extract(run_input, '$.sample_url') NOT IN ('', 0), 0)
+                               END
+                               ORDER BY created_at DESC, task_id DESC
+                           ) AS latest_rank
+                    FROM history
+                )
+                SELECT r.node_id AS workbench_node, r.run_count, r.running_count, t.*
+                FROM ranked AS r
+                JOIN tasks AS t ON t.task_id = r.task_id
+                WHERE r.latest_rank = 1 OR r.data_candidate
+                ORDER BY r.created_at, r.task_id
+                """
+            ).fetchall()
+        return [
+            (row["workbench_node"], _task_from_row(row), row["run_count"], row["running_count"])
+            for row in rows
+        ]
+
+    def list_workbench_tree_builds(self) -> list[BuildRecord]:
+        """Read the latest build and any older builds that can lock its URL."""
+        active = sorted(ACTIVE_BUILD_STATES)
+        placeholders = ", ".join("?" for _ in active)
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT b.build_id, b.origin_task_id, b.site_key, b.state, b.outcome,
+                       b.updated_at, b.rule_id, b.rule_version
+                FROM workbench_task_defs AS d
+                JOIN builds AS b ON b.rowid IN (
+                    (SELECT rowid FROM builds
+                     WHERE origin_task_id = d.node_id AND site_key = d.site_key
+                     ORDER BY created_at DESC, rowid DESC LIMIT 1),
+                    (SELECT rowid FROM builds
+                     WHERE origin_task_id = d.node_id AND site_key = d.site_key
+                       AND d.rule_version = '' AND state IN ({placeholders})
+                     ORDER BY created_at DESC, rowid DESC LIMIT 1),
+                    (SELECT rowid FROM builds
+                     WHERE origin_task_id = d.node_id AND site_key = d.site_key
+                       AND d.rule_version = '' AND state = 'FINISHED' AND outcome = 'succeeded'
+                     ORDER BY created_at DESC, rowid DESC LIMIT 1)
+                )
+                ORDER BY b.created_at DESC, b.rowid DESC
+                """,
+                active,
+            ).fetchall()
+        return [BuildRecord(**dict(row)) for row in rows]
+
+    def workbench_rule_facts(
+        self, node_id: str | None = None
+    ) -> dict[str, tuple[str | None, bool]]:
+        """Return each task's active rule hash and validated candidate flag."""
+        where = "WHERE d.node_id = ?" if node_id is not None else ""
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT d.node_id, active.sha256, EXISTS (
+                    SELECT 1 FROM (
+                        SELECT status, rule_version, source_build_id FROM rule_versions
+                        WHERE rule_id = d.rule_id
+                        ORDER BY created_at DESC, rule_version DESC LIMIT 200
+                    ) AS candidate
+                    JOIN builds AS b ON b.build_id = candidate.source_build_id
+                    WHERE candidate.status = 'candidate'
+                      AND candidate.rule_version != d.rule_version
+                      AND CASE WHEN json_valid(b.validation_json)
+                               THEN json_extract(b.validation_json, '$.status') END = 'PASSED'
+                ) AS pending
+                FROM workbench_task_defs AS d
+                LEFT JOIN rule_versions AS active
+                  ON active.rule_id = d.rule_id AND active.rule_version = d.rule_version
+                {where}
+                """,
+                (node_id,) if node_id is not None else (),
+            ).fetchall()
+        return {row["node_id"]: (row["sha256"], bool(row["pending"])) for row in rows}
+
+    def workbench_active_rules(self, node_ids: list[str]) -> dict[str, RuleVersion]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT d.node_id AS workbench_node, v.* FROM workbench_task_defs AS d
+                JOIN rule_versions AS v ON v.rule_id = d.rule_id AND v.rule_version = d.rule_version
+                WHERE d.node_id IN (SELECT value FROM json_each(?))
+                  AND d.rule_id != '' AND d.rule_version != ''
+                """,
+                (json_dumps(node_ids),),
+            ).fetchall()
+        return {row["workbench_node"]: _rule_version_from_row(row) for row in rows}
+
+    def workbench_recent_page(
+        self, scope: str, *, limit: int, offset: int
+    ) -> tuple[list[Task], dict[str, int], int]:
+        where = {
+            "recent": "d.task_id IS NULL",
+            "running": "d.task_id IS NULL AND t.state = 'RUNNING'",
+            "removed": "d.task_id IS NOT NULL",
+        }[scope]
+        with self._connect() as connection:
+            connection.execute("BEGIN")
+            totals = connection.execute(
+                """
+                SELECT COUNT(*) FILTER (WHERE d.task_id IS NULL) AS recent,
+                       COUNT(*) FILTER (WHERE d.task_id IS NULL AND t.state = 'RUNNING') AS running,
+                       COUNT(*) FILTER (WHERE d.task_id IS NULL AND t.state = 'QUEUED') AS queued,
+                       COUNT(*) FILTER (WHERE d.task_id IS NOT NULL) AS removed,
+                       COUNT(*) FILTER (WHERE d.task_id IS NULL AND r.task_id IS NULL) AS unassigned
+                FROM tasks AS t
+                LEFT JOIN workbench_recent_dismissals AS d ON d.task_id = t.task_id
+                LEFT JOIN workbench_task_runs AS r ON r.task_id = t.task_id
+                WHERE t.archived_at IS NULL
+                """
+            ).fetchone()
+            rows = connection.execute(
+                f"""
+                SELECT t.* FROM tasks AS t
+                LEFT JOIN workbench_recent_dismissals AS d ON d.task_id = t.task_id
+                WHERE t.archived_at IS NULL AND {where}
+                ORDER BY COALESCE(NULLIF(t.started_at, ''), t.created_at) DESC,
+                         t.created_at DESC, t.task_id DESC
+                LIMIT ? OFFSET ?
+                """,
+                (limit, offset),
+            ).fetchall()
+        counts = {key: totals[key] for key in ("recent", "running", "queued", "removed")}
+        return [_task_from_row(row) for row in rows], counts, totals["unassigned"]
+
+    def workbench_run_nodes(self, task_ids: list[str]) -> dict[str, str]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                """
+                SELECT task_id, node_id FROM workbench_task_runs
+                WHERE task_id IN (SELECT value FROM json_each(?))
+                """,
+                (json_dumps(task_ids),),
+            ).fetchall()
+        return {row["task_id"]: row["node_id"] for row in rows}
 
     def get_workbench_run(self, task_id: str) -> WorkbenchRun | None:
         with self._connect() as connection:

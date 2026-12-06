@@ -554,7 +554,7 @@ export function WorkbenchTaskDetailPage() {
     next.delete("focus");
     setSearchParams(next, { replace: true });
   }
-  const liveStateQuery = useWorkbenchState(Boolean(nodeId));
+  const liveStateQuery = useWorkbenchState(nodeId, Boolean(nodeId));
   const liveNode = workbenchStateNode(
     liveStateQuery.isError ? undefined : liveStateQuery.data,
     nodeId,

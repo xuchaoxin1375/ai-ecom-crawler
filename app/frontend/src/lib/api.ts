@@ -717,6 +717,16 @@ export interface WorkbenchNode {
 
 export interface WorkbenchTreePayload {
   nodes: WorkbenchNode[];
+  progress_sampled_at_ms?: number;
+}
+
+export interface WorkbenchProgressPayload {
+  sampled_at_ms: number;
+  items: Array<
+    Pick<WorkbenchStateRun, "task_id" | "state" | "updated_at"> & {
+      counts: Record<string, number>;
+    }
+  >;
 }
 
 export interface WorkbenchStateRun {
@@ -2495,10 +2505,14 @@ function redirectToLogin(): void {
   window.location.assign(`/login?next=${encodeURIComponent(current)}`);
 }
 
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+async function getJson<T>(
+  url: string,
+  signal?: AbortSignal,
+  cache: RequestCache = "no-store",
+): Promise<T> {
   const response = await fetch(url, {
     credentials: "same-origin",
-    cache: "no-store",
+    cache,
     headers: { Accept: "application/json" },
     signal,
   });
@@ -2904,8 +2918,26 @@ export function getWorkbenchTree(signal?: AbortSignal): Promise<WorkbenchTreePay
 
 export function getWorkbenchState(
   signal?: AbortSignal,
+  nodeId?: string,
 ): Promise<WorkbenchStatePayload> {
-  return getJson<WorkbenchStatePayload>("/api/workbench/state", signal);
+  const query = nodeId ? `?node_id=${encodeURIComponent(nodeId)}` : "";
+  return getJson<WorkbenchStatePayload>(
+    `/api/workbench/state${query}`,
+    signal,
+    "no-cache",
+  );
+}
+
+export function getWorkbenchProgress(taskIds: string[], signal?: AbortSignal) {
+  const batches: Array<Promise<WorkbenchProgressPayload>> = [];
+  for (let offset = 0; offset < taskIds.length; offset += 100) {
+    const query = new URLSearchParams();
+    for (const id of taskIds.slice(offset, offset + 100)) query.append("task_id", id);
+    batches.push(
+      getJson<WorkbenchProgressPayload>(`/api/workbench/progress?${query}`, signal),
+    );
+  }
+  return Promise.all(batches);
 }
 
 export function getWorkbenchTaskDetail(
