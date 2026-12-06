@@ -223,6 +223,20 @@ class AnalysisTests(unittest.TestCase):
         })
         self.assertEqual(payload["budget"]["used_requests"], 5)
 
+    def test_recent_request_rate_uses_the_last_minute(self) -> None:
+        payload = self.build()
+        requests = payload["requests"]
+        self.assertEqual(requests["recent_per_minute"], 1.0)
+        self.assertEqual(requests["recent_window_seconds"], 60.0)
+        self.assertEqual(requests["last_request_at"], "2026-11-26T22:10:05Z")
+
+    def test_running_run_with_no_recent_requests_reports_zero_rate(self) -> None:
+        self.task.state = "RUNNING"
+        self.task.finished_at = None
+        payload = self.build(now=datetime(2026, 11, 26, 22, 12, tzinfo=UTC))
+        self.assertEqual(payload["requests"]["recent_per_minute"], 0)
+        self.assertEqual(payload["requests"]["total"], 5)
+
     def test_failure_reasons_and_recent_window_keep_global_cumulative(self) -> None:
         payload = self.build(window_seconds=120)
         points = payload["series"]["points"]

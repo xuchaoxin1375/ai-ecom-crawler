@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>C · 单行树 + 任务检查器 · 任务目录改版</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5c4a'/%3E%3Cpath d='M16 7l9 5-9 5-9-5 9-5z' fill='none' stroke='white' stroke-width='2'/%3E%3Cpath d='M7 17l9 5 9-5' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="draft-shared.css">
+</head>
+<body class="draft-c" data-default-width="300" data-selected="n-skatepro">
+  <header class="proto-bar">
+    <a class="proto-home" href="index.html">← 对比</a>
+    <div class="proto-title">
+      <strong>工作台任务目录改版</strong>
+      <span class="draft-pill">C · 单行树 + 任务检查器</span>
+    </div>
+    <nav class="proto-tabs" aria-label="设计稿">
+      <a href="draft-a.html">A 状态清单</a>
+      <a href="draft-b.html">B 目录卡片</a>
+      <a class="active" href="draft-c.html" aria-current="page">C 紧凑树 + 检查器</a>
+    </nav>
+    <div class="proto-controls">
+      <span class="control-label width-control">宽度</span>
+      <div class="segmented width-control" role="group" aria-label="任务树宽度">
+        <button type="button" data-width-btn="260">260</button>
+        <button type="button" data-width-btn="300">300</button>
+        <button type="button" data-width-btn="340">340</button>
+      </div>
+      <button class="tool-btn" type="button" data-narrow-toggle aria-pressed="false">
+        <span data-icon="panel-left" data-icon-class="sm"></span>窄屏预览
+      </button>
+      <a class="tool-btn" href="index.html">说明</a>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <header class="global-header">
+      <div class="header-brand">
+        <span class="brand-mark"><span data-icon="layers" data-icon-class="lg"></span></span>
+      </div>
+      <div class="header-context">
+        <strong>任务工作台</strong>
+        <span>已运行 1 小时 37 分 · 启动于 2026-12-05 16:00</span>
+      </div>
+      <div class="header-status">
+        <span class="pill warning">开发免登录</span>
+        <span class="pill">Agent 暂停 1</span>
+        <span class="pill">CPU 16%</span>
+        <span class="pill">内存 67%</span>
+        <span class="pill success"><span class="dot"></span>服务正常 · 托管 worker</span>
+      </div>
+    </header>
+
+    <aside class="rail" aria-label="主导航">
+      <button class="rail-link active" type="button" title="任务工作台" aria-label="任务工作台" data-label="任务工作台">
+        <span data-icon="list-tree" data-icon-class="lg"></span>
+      </button>
+      <button class="rail-link" type="button" title="Agent 运行记录" aria-label="Agent 运行记录" data-label="Agent 运行记录">
+        <span data-icon="list-todo" data-icon-class="lg"></span>
+      </button>
+      <div class="rail-sep"></div>
+      <button class="rail-link" type="button" title="构建记录" aria-label="构建记录" data-label="构建记录">
+        <span data-icon="wrench" data-icon-class="lg"></span>
+      </button>
+      <button class="rail-link" type="button" title="模型配置" aria-label="模型配置" data-label="模型配置">
+        <span data-icon="cpu" data-icon-class="lg"></span>
+      </button>
+      <button class="rail-link" type="button" title="系统设置" aria-label="系统设置" data-label="系统设置">
+        <span data-icon="settings" data-icon-class="lg"></span>
+      </button>
+      <button class="rail-link" type="button" title="回收站" aria-label="回收站" data-label="回收站">
+        <span data-icon="trash" data-icon-class="lg"></span>
+      </button>
+      <div class="rail-spacer"></div>
+      <button class="rail-link" type="button" title="收起侧边栏" aria-label="收起侧边栏" data-label="收起侧边栏">
+        <span data-icon="panel-left" data-icon-class="lg"></span>
+      </button>
+    </aside>
+
+    <main class="workbench">
+      <aside class="tree-panel" aria-label="任务目录">
+        <div class="tree-head">
+          <div class="tree-head-main">
+            <div class="tree-heading">
+              <h2>任务目录</h2>
+              <span class="tree-count">17</span>
+            </div>
+            <div class="tree-head-actions">
+              <button class="btn primary" type="button" data-proto-action="打开新建菜单">
+                <span data-icon="plus" data-icon-class="sm"></span>新建
+              </button>
+              <div class="density-toggle" role="group" aria-label="任务树视图">
+                <button class="density-btn" type="button" data-density="standard" aria-pressed="true" title="标准视图：单行树 + 底部任务概览" aria-label="标准视图">
+                  <span data-icon="rows-3" data-icon-class="sm"></span>
+                </button>
+                <button class="density-btn" type="button" data-density="compact" aria-pressed="false" title="紧凑视图：更密的行，概览默认收起" aria-label="紧凑视图">
+                  <span data-icon="rows-2" data-icon-class="sm"></span>
+                </button>
+              </div>
+              <button class="icon-btn" type="button" data-proto-action="更多目录操作（刷新 / 折叠全部 / 显示选项）" title="更多目录操作" aria-label="更多目录操作">
+                <span data-icon="more"></span>
+              </button>
+              <button class="icon-btn mobile-close" type="button" data-drawer-close aria-label="关闭任务目录" title="关闭任务目录">
+                <span data-icon="x"></span>
+              </button>
+            </div>
+          </div>
+          <div class="tree-search-row">
+            <div class="search">
+              <span data-icon="search" data-icon-class="sm"></span>
+              <input type="search" data-search placeholder="搜索任务或目录" aria-label="搜索任务目录">
+              <button class="search-clear" type="button" aria-label="清除搜索"><span data-icon="x" data-icon-class="sm"></span></button>
+            </div>
+          </div>
+          <div class="c-summary">
+            <span class="c-summary-item info" title="运行中、排队、暂停、构建中"><span class="pulse"></span><span data-count="active">3</span> 进行中</span>
+            <span class="c-summary-item warning"><span data-count="attention">8</span> 需关注</span>
+            <span class="c-summary-item">选中任务在底部查看详情</span>
+          </div>
+        </div>
+
+        <div class="compact-head" aria-hidden="true">
+          <span>任务</span>
+          <span>状态 / 数据量</span>
+        </div>
+
+        <div class="tree-scroll">
+          <div role="tree" aria-label="任务目录" data-tree></div>
+          <div id="tree-empty" class="tree-empty is-hidden">
+            <span data-icon="search" data-icon-class="lg"></span>
+            <strong>没有匹配的任务</strong>
+            <p>换一个关键词，或清除搜索后再看。</p>
+          </div>
+        </div>
+
+        <div class="tree-footer">
+          <span data-match-count>17 个任务 · 8 个目录</span>
+          <span>双击详情 · 可切换视图</span>
+        </div>
+
+        <section class="inspector" aria-label="任务概览">
+          <div class="inspector-head">
+            <span class="inspector-eyebrow">任务概览</span>
+            <span class="inspector-name" data-inspector-name>SkatePro España</span>
+            <button class="inspector-toggle" type="button" aria-expanded="true" aria-label="折叠任务概览">
+              <span data-icon="chevron-down" data-icon-class="sm"></span>
+            </button>
+          </div>
+          <div class="inspector-body" data-inspector-body></div>
+        </section>
+      </aside>
+
+      <div class="pane-splitter" aria-hidden="true"><span class="grip"></span></div>
+
+      <section class="content-pane" aria-label="最近运行与日志（对照区）">
+        <section class="recent-pane">
+          <div class="recent-head">
+            <div class="recent-title-row">
+              <div>
+                <h2 class="recent-title">最近运行 <span class="context-badge">对照 · 本次不改</span></h2>
+                <div class="recent-subline">最近添加/启动 · 4 个运行 · 运行中 2 · 排队中 1</div>
+              </div>
+              <div class="recent-actions">
+                <button class="btn outline" type="button" data-proto-action="开始全部可启动任务">开始采集 0</button>
+                <button class="btn outline" type="button" data-proto-action="暂停全部运行中任务">暂停运行中 2</button>
+                <button class="btn outline" type="button" data-proto-action="导出本次运行"><span data-icon="download" data-icon-class="sm"></span><span>导出本次运行</span></button>
+                <button class="btn outline" type="button" data-proto-action="打开回收站"><span data-icon="trash" data-icon-class="sm"></span><span>回收站</span></button>
+              </div>
+            </div>
+            <div class="metric-strip">
+              <div class="metric">
+                <div class="metric-label">当前列表</div>
+                <div class="metric-value">4 <span class="metric-hint">个运行</span></div>
+              </div>
+              <div class="metric">
+                <div class="metric-label">运行中</div>
+                <div class="metric-value">2 <span class="metric-hint">实时</span></div>
+              </div>
+              <div class="metric">
+                <div class="metric-label">有效商品</div>
+                <div class="metric-value">7,853 <span class="metric-hint">当前列表</span></div>
+              </div>
+              <div class="metric">
+                <div class="metric-label">失败</div>
+                <div class="metric-value">87 <span class="metric-hint">当前列表</span></div>
+              </div>
+            </div>
+            <div class="recent-tools-row">
+              <div class="scope-tabs">
+                <button class="scope-tab active" type="button">最近 <span class="num">4</span></button>
+                <button class="scope-tab" type="button">运行中 <span class="num">2</span></button>
+                <button class="scope-tab" type="button">已隐藏 <span class="num">0</span></button>
+              </div>
+              <div class="recent-tools-spacer"></div>
+              <div class="recent-tools">
+                <span>双击行打开运行详情 · 右键或 ⋯ 操作</span>
+                <span>视图</span>
+                <div class="view-toggle"><button class="active" type="button">标准</button><button type="button">字段</button></div>
+                <button class="btn small outline" type="button" data-proto-action="显示选项">显示选项</button>
+              </div>
+            </div>
+          </div>
+          <div class="recent-table-wrap">
+            <table class="recent-table">
+              <colgroup>
+                <col style="width:30px">
+                <col style="width:78px">
+                <col>
+                <col style="width:52px">
+                <col style="width:88px">
+                <col style="width:98px">
+                <col style="width:106px">
+                <col style="width:56px">
+                <col style="width:46px">
+                <col style="width:38px">
+              </colgroup>
+              <thead>
+                <tr>
+                  <th><span class="sr-only">选择</span></th>
+                  <th><span class="th-inner">状态</span></th>
+                  <th><span class="th-inner">任务</span></th>
+                  <th>模式</th>
+                  <th>目录</th>
+                  <th>运行</th>
+                  <th>进度</th>
+                  <th class="num">有效</th>
+                  <th class="num">失败</th>
+                  <th><span class="sr-only">操作</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><input class="check" type="checkbox" aria-label="选择运行 SkatePro España"></td>
+                  <td><span class="recent-state tone-info"><span class="status-dot"></span>运行中</span></td>
+                  <td class="recent-task"><strong>SkatePro España</strong><span>skatepro.es</span></td>
+                  <td>产品 · 正式</td>
+                  <td>根目录</td>
+                  <td class="mono">web-78d6e8aa</td>
+                  <td><div class="recent-progress"><div class="mini-bar tone-info"><i style="width:43%"></i></div><span>43%</span></div></td>
+                  <td class="num">2,801</td>
+                  <td class="num">6</td>
+                  <td><button class="icon-btn" type="button" data-proto-action="运行操作"><span data-icon="more"></span></button></td>
+                </tr>
+                <tr>
+                  <td><input class="check" type="checkbox" aria-label="选择运行 bergfreunde.de"></td>
+                  <td><span class="recent-state tone-info"><span class="status-dot"></span>运行中</span></td>
+                  <td class="recent-task"><strong>bergfreunde.de</strong><span>bergfreunde.de</span></td>
+                  <td>产品 · 正式</td>
+                  <td>德国 / 户外</td>
+                  <td class="mono">web-1f20c9d4</td>
+                  <td><div class="recent-progress"><div class="mini-bar tone-info"><i style="width:68%"></i></div><span>68%</span></div></td>
+                  <td class="num">1,218</td>
+                  <td class="num">18</td>
+                  <td><button class="icon-btn" type="button" data-proto-action="运行操作"><span data-icon="more"></span></button></td>
+                </tr>
+                <tr>
+                  <td><input class="check" type="checkbox" aria-label="选择运行 decathlon.de"></td>
+                  <td><span class="recent-state tone-warning"><span class="status-dot"></span>可续采</span></td>
+                  <td class="recent-task"><strong>decathlon.de</strong><span>decathlon.de</span></td>
+                  <td>产品 · 正式</td>
+                  <td>德国 / 户外</td>
+                  <td class="mono">web-96f75d08</td>
+                  <td><div class="recent-progress"><div class="mini-bar tone-warning"><i style="width:31%"></i></div><span>31%</span></div></td>
+                  <td class="num">960</td>
+                  <td class="num">12</td>
+                  <td><button class="icon-btn" type="button" data-proto-action="运行操作"><span data-icon="more"></span></button></td>
+                </tr>
+                <tr>
+                  <td><input class="check" type="checkbox" aria-label="选择运行 bennytex.com 全量"></td>
+                  <td><span class="recent-state tone-warning"><span class="status-dot"></span>部分完成</span></td>
+                  <td class="recent-task"><strong>bennytex.com 全量</strong><span>bennytex.com</span></td>
+                  <td>产品 · 正式</td>
+                  <td>法国 / 纺织</td>
+                  <td class="mono">web-5cc7728f</td>
+                  <td><div class="recent-progress"><div class="mini-bar tone-warning"><i style="width:100%"></i></div><span>100%</span></div></td>
+                  <td class="num">1,201</td>
+                  <td class="num">4</td>
+                  <td><button class="icon-btn" type="button" data-proto-action="运行操作"><span data-icon="more"></span></button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="recent-foot">
+            <span>显示 4 · 最近 4 · 运行中 2</span>
+            <span>最后更新 17:38:18</span>
+          </div>
+        </section>
+
+        <section class="log-pane" aria-label="运行日志">
+          <div class="log-tabs">
+            <a class="log-tab active" href="#">运行日志</a>
+            <a class="log-tab" href="#">实时数据</a>
+            <a class="log-tab" href="#">运行摘要</a>
+            <a class="log-tab" href="#">运行配置</a>
+            <a class="log-tab" href="#">文件与导出</a>
+          </div>
+          <div class="log-empty">
+            <span data-icon="terminal" data-icon-class="lg"></span>
+            <p>从左侧选择任务，或在上方选择一条运行，查看运行日志。</p>
+            <span class="context-note">本区域保持现状，不参与本次任务树改版。</span>
+          </div>
+        </section>
+      </section>
+
+      <div class="narrow-context">
+        <div class="narrow-context-card">
+          <span data-icon="list-tree" data-icon-class="lg"></span>
+          <strong>任务目录已收起</strong>
+          <p>右栏的窄屏布局沿用现有工作台，本次只评审任务树的节点与信息层级。</p>
+          <button class="btn primary" type="button" data-drawer-open>
+            <span data-icon="list-tree" data-icon-class="sm"></span>打开任务目录
+          </button>
+        </div>
+      </div>
+      <div class="mobile-backdrop" data-drawer-close></div>
+    </main>
+  </div>
+
+  <script src="draft-data.js"></script>
+  <script src="draft-icons.js"></script>
+  <script src="draft-common.js"></script>
+  <script>
+    (function () {
+      const D = window.DEMO;
+      const icon = window.icon;
+      const esc = window.Draft.esc;
+      const inspectorBody = document.querySelector("[data-inspector-body]");
+
+      function guides(depth) {
+        return Array.from({ length: depth }, (_, index) =>
+          `<span class="tree-guide" style="left:${11 + index * 14}px" aria-hidden="true"></span>`,
+        ).join("");
+      }
+
+      function renderGroup(node, depth) {
+        const stats = D.groupStats(node.id);
+        const collapsed = Boolean(node.collapsed);
+        return `
+          <div class="group-item${collapsed ? " is-collapsed" : ""}">
+            <div class="group-row" data-node-id="${node.id}" role="treeitem" aria-expanded="${String(!collapsed)}" aria-selected="false" style="--depth:${depth}">
+              ${guides(depth)}
+              <button type="button" class="group-toggle" data-toggle-group="${node.id}" aria-label="${collapsed ? "展开" : "收起"}目录 ${esc(node.name)}" aria-expanded="${String(!collapsed)}">${icon("chevron-right", "sm")}</button>
+              <button type="button" class="group-hit" data-select-node>
+                <span class="group-folder">${icon("folder", "sm")}</span>
+                <span class="group-name" title="${esc(node.name)}">${esc(node.name)}</span>
+              </button>
+              <span class="group-stats">
+                ${stats.taskCount ? `<span class="group-stat">${stats.taskCount} 任务</span>` : `<span class="group-stat">空目录</span>`}
+                ${stats.running ? `<span class="group-stat info" title="${stats.running} 个任务运行中"><span class="pulse"></span>${stats.running} 运行</span>` : ""}
+                ${stats.attention ? `<span class="group-stat warn" title="${stats.attention} 个任务需关注">${icon("alert", "sm")}${stats.attention} 关注</span>` : ""}
+              </span>
+              <button type="button" class="group-more" data-more aria-label="${esc(node.name)} 更多操作" title="更多操作">${icon("more", "sm")}</button>
+            </div>
+            <div class="group-children" role="group">
+              ${D.childrenOf(node.id).map((child) => renderNode(child, depth + 1)).join("")}
+            </div>
+          </div>`;
+      }
+
+      function renderTask(node, depth) {
+        const status = D.statusOf(node);
+        const flags = D.exceptionsOf(node);
+        const progress = D.progressOf(node);
+        const isProgress = ["RUNNING", "PAUSED", "CONTINUE"].includes(node.state);
+        const firstFlag = flags[0];
+        return `
+          <div class="task-row tone-${status.tone}" data-node-id="${node.id}" data-task-id="${node.id}" role="treeitem" aria-selected="false" style="--depth:${depth}">
+            ${guides(depth)}
+            <button type="button" class="task-hit" data-select-node>
+              <span class="task-slot"></span>
+              <span class="c-lead">${icon(status.icon, status.icon === "loader" ? "sm spin" : "sm")}</span>
+              <span class="c-name" title="${esc(node.name)}">${esc(node.name)}</span>
+              ${D.showDomain(node) ? `<span class="c-domain" title="${esc(node.domain)}">${esc(node.domain)}</span>` : ""}
+              <span class="c-status">${esc(status.label)}${isProgress ? `<span class="c-pct">${progress.percent}%</span>` : ""}</span>
+              ${firstFlag ? `<span class="c-flag tone-${firstFlag.tone}" title="${esc(firstFlag.label)}">${icon(firstFlag.icon, "sm")}</span>` : ""}
+              <span class="task-volume" title="最近一次运行的数据量">${esc(D.dataVolumeText(node))}</span>
+            </button>
+            ${isProgress ? `<span class="c-progress"><i style="width:${progress.percent}%"></i></span>` : ""}
+          </div>`;
+      }
+
+      function renderNode(node, depth) {
+        return node.type === "group" ? renderGroup(node, depth) : renderTask(node, depth);
+      }
+
+      function inspectorActions(node) {
+        if (node.type === "group") {
+          return `
+            <button class="btn primary" type="button" data-inspector-action="new-task">${icon("plus", "sm")}新建任务</button>
+            <button class="btn outline" type="button" data-inspector-action="new-group">${icon("folder", "sm")}新建目录</button>
+            <span class="spacer"></span>
+            <button class="btn outline" type="button" data-inspector-action="more">${icon("more", "sm")}更多</button>`;
+        }
+        const quick = D.quickActionOf(node);
+        const primary = quick
+          ? `<button class="btn primary" type="button" data-inspector-action="quick" data-kind="${quick.kind}">${icon(quick.icon, quick.icon === "loader" ? "sm spin" : "sm")}${esc(quick.label)}</button>`
+          : `<button class="btn primary" type="button" data-inspector-action="detail">${icon("external", "sm")}打开运行</button>`;
+        return `
+          ${primary}
+          <button class="btn outline" type="button" data-inspector-action="edit">${icon("pencil", "sm")}编辑</button>
+          <button class="btn outline" type="button" data-inspector-action="detail">${icon("external", "sm")}详情</button>
+          <span class="spacer"></span>
+          <button class="btn outline" type="button" data-inspector-action="more">${icon("more", "sm")}更多</button>`;
+      }
+
+      function renderInspector(node) {
+        if (!node) {
+          inspectorBody.innerHTML = `
+            <div class="inspector-empty">
+              ${icon("circle-dot", "lg")}
+              <p>选择一个任务，在这里查看状态、规则和下一步操作。</p>
+            </div>`;
+          return;
+        }
+        if (node.type === "group") {
+          const stats = D.groupStats(node.id);
+          inspectorBody.innerHTML = `
+            <div class="inspector-title-row">
+              <span class="status-pill tone-accent">${icon("folder", "sm")}目录</span>
+              <span class="inspector-path">${esc(node.name)} · ${stats.taskCount} 个任务</span>
+            </div>
+            <div class="inspector-meta">
+              <span>${stats.running} 运行中</span>
+              <span class="sep">·</span>
+              <span>${stats.attention} 需关注</span>
+              <span class="sep">·</span>
+              <span>目录只负责组织，不继承任务属性</span>
+            </div>
+            <div class="inspector-actions">${inspectorActions(node)}</div>`;
+          return;
+        }
+        const status = D.statusOf(node);
+        const flags = D.exceptionsOf(node);
+        const progress = D.progressOf(node);
+        const hasProgress = ["RUNNING", "QUEUED", "PAUSED", "CONTINUE", "COMPLETED", "PARTIAL", "FAILED"].includes(node.state);
+        const flagMarkup = flags.length
+          ? `<div class="inspector-meta" style="margin-top:4px;gap:4px 10px;">${flags.map((flag) => `<span class="flag tone-${flag.tone}">${icon(flag.icon, "sm")}${esc(flag.label)}</span>`).join("")}</div>`
+          : "";
+        inspectorBody.innerHTML = `
+          <div class="inspector-title-row">
+            <span class="status-pill tone-${status.tone}">${icon(status.icon, "sm")}${esc(status.label)}</span>
+            <span class="inspector-path" title="${esc(node.path)}">${esc(node.path)}</span>
+          </div>
+          <div class="inspector-meta">
+            <span>${node.mode === "sample" ? "试采" : "正式"}</span>
+            <span class="sep">·</span>
+            <span>规则 ${esc(D.ruleHint(node))}</span>
+            <span class="sep">·</span>
+            <span>${node.runCount || 0} 次运行</span>
+            <span class="sep">·</span>
+            <span>更新 ${esc(node.updatedAt || "—")}</span>
+          </div>
+          ${flagMarkup}
+          ${hasProgress ? `
+            <div class="inspector-progress">
+              <div class="inspector-bar tone-${status.tone}"><i style="width:${progress.percent}%"></i></div>
+              <div class="inspector-counts">
+                <span>已处理 <strong>${D.formatNum(progress.processed)} / ${D.formatNum(progress.total)}</strong></span>
+                <span>有效 <strong>${D.formatNum(progress.valid)}</strong></span>
+                <span>失败 <strong>${D.formatNum(progress.failed)}</strong></span>
+              </div>
+            </div>` : ""}
+          <div class="inspector-note tone-${status.tone}">${icon(status.tone === "danger" ? "alert" : "info", "sm")}${esc(node.note)}</div>
+          <div class="inspector-actions">${inspectorActions(node)}</div>`;
+      }
+
+      document.querySelector("[data-tree]").innerHTML = D.childrenOf(null)
+        .map((node) => renderNode(node, 0))
+        .join("");
+
+      window.TreeDraft = {
+        onSelect: renderInspector,
+      };
+      renderInspector(D.byId.get(document.body.dataset.selected || "n-skatepro"));
+
+      document.querySelector(".inspector").addEventListener("click", (event) => {
+        const button = event.target.closest("[data-inspector-action]");
+        if (!button) return;
+        const node = D.byId.get(window.Draft.selected);
+        if (!node) return;
+        const action = button.dataset.inspectorAction;
+        if (action === "quick") {
+          const kind = button.dataset.kind;
+          window.Draft.toast(
+            kind === "build"
+              ? `原型：打开「${node.name}」的构建记录`
+              : kind === "continue"
+                ? `原型：续采「${node.name}」`
+                : `原型：为「${node.name}」创建运行（不写入账本）`,
+          );
+          return;
+        }
+        if (action === "new-task") {
+          window.Draft.toast(`原型：在「${node.name}」下新建任务`);
+          return;
+        }
+        if (action === "new-group") {
+          window.Draft.toast(`原型：在「${node.name}」下新建目录`);
+          return;
+        }
+        if (action === "edit") {
+          window.Draft.toast(`原型：编辑「${node.name}」的基本信息`);
+          return;
+        }
+        if (action === "detail") {
+          window.Draft.toast(`原型：打开「${node.name}」的详情`);
+          return;
+        }
+        if (action === "more") {
+          window.Draft.toast(`原型：打开「${node.name}」的完整操作菜单`);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

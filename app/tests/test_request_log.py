@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ecom_crawler.runtime.request_log import (
@@ -13,6 +14,7 @@ from ecom_crawler.runtime.request_log import (
     read_request_page,
     request_log_etag,
     request_log_fingerprint,
+    request_log_stats,
     request_records_by_url,
 )
 
@@ -467,6 +469,57 @@ class RequestLogTests(unittest.TestCase):
             read_request_page(self.path, level="warnings")
         with self.assertRaises(ValueError):
             read_request_page(self.path, match="none")
+
+    def test_request_log_stats_reads_incrementally_and_decays_rate(self) -> None:
+        write_jsonl(self.path, [request_row(second) for second in range(5)])
+        started_at = "2026-11-29T08:00:00.000Z"
+
+        first = request_log_stats(
+            self.path,
+            now=datetime(2026, 11, 29, 8, 0, 10, tzinfo=UTC),
+            started_at=started_at,
+        )
+        self.assertTrue(first["available"])
+        self.assertEqual(first["total"], 5)
+        self.assertEqual(first["recent_per_minute"], 30)
+        self.assertEqual(first["last_request_at"], "2026-11-29T08:00:04.123Z")
+
+        with self.path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(request_row(20)) + "\n")
+        second = request_log_stats(
+            self.path,
+            now=datetime(2026, 11, 29, 8, 0, 25, tzinfo=UTC),
+            started_at=started_at,
+        )
+        self.assertEqual(second["total"], 6)
+        self.assertEqual(second["recent_per_minute"], 14.4)
+
+        stale = request_log_stats(
+            self.path,
+            now=datetime(2026, 11, 29, 8, 2, 0, tzinfo=UTC),
+            started_at=started_at,
+        )
+        self.assertEqual(stale["total"], 6)
+        self.assertEqual(stale["recent_per_minute"], 0)
+        self.assertEqual(stale["last_request_at"], "2026-11-29T08:00:20.123Z")
+
+        with self.path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"event": "truncated", "reason": "records"}) + "\n")
+        marked = request_log_stats(
+            self.path,
+            now=datetime(2026, 11, 29, 8, 2, 5, tzinfo=UTC),
+            started_at=started_at,
+        )
+        self.assertEqual(marked["total"], 6)
+
+    def test_request_log_stats_reports_missing_or_empty_files(self) -> None:
+        missing = request_log_stats(self.root / "missing.ndjson")
+        self.assertFalse(missing["available"])
+        self.assertEqual(missing["total"], 0)
+
+        self.path.write_text("", encoding="utf-8")
+        empty = request_log_stats(self.path)
+        self.assertFalse(empty["available"])
 
     def test_fingerprint_tracks_file_query_and_state(self) -> None:
         write_jsonl(self.path, [request_row(0)])

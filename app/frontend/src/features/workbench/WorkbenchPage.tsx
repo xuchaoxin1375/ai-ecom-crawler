@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useState,
+  Fragment,
   type CSSProperties,
   type DragEvent as ReactDragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -15,22 +16,32 @@ import {
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Activity,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  CircleAlert,
+  ClipboardList,
+  Clock3,
   Copy,
+  Database,
   Download,
   ExternalLink,
   FileText,
   Folder,
   FolderInput,
   FolderPlus,
+  FolderTree,
+  Gauge,
   GitBranchPlus,
+  Globe2,
   ListChecks,
   ListPlus,
   Maximize2,
   MoreHorizontal,
+  Network,
+  PackageCheck,
   PanelBottomClose,
   PanelBottomOpen,
   Pause,
@@ -39,8 +50,13 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Rows2,
+  Rows3,
+  ScrollText,
   ShieldCheck,
   SlidersHorizontal,
+  Table2,
+  TestTube2,
   Trash2,
   X,
 } from "lucide-react";
@@ -91,11 +107,8 @@ import {
 } from "../../lib/format";
 import { cn } from "../../lib/cn";
 import { taskResultsUnavailable } from "../tasks/taskResults";
-import {
-  useDelayedFlag,
-  useManualRefresh,
-  useStableUpdatedAt,
-} from "../../lib/liveRefresh";
+import { formatRate } from "../tasks/analysis/analysis";
+import { useManualRefresh } from "../../lib/liveRefresh";
 import { previewAttributes, previewName } from "../sites/site";
 import { DescriptionModeToggle } from "../sites/DescriptionModeToggle";
 import {
@@ -157,6 +170,18 @@ import { useWorkbenchTreeCollapsed } from "./workbenchTreeState";
 import { planWorkbenchPath, readNestedPathEnabled } from "./workbenchTreePath";
 import { taskUrlLockReason } from "./workbenchTaskEdit";
 import {
+  TREE_TONE_BG,
+  TREE_TONE_TEXT,
+  workbenchTreeActions,
+  workbenchTreeSummary,
+  type WorkbenchTreeSummary,
+} from "./workbenchTreeStatus";
+import {
+  readTreeDensity,
+  writeTreeDensity,
+  type TreeDensity,
+} from "./workbenchTreeView";
+import {
   WorkbenchConfirmDialog,
   WorkbenchDefaultAttachDialog,
   WorkbenchMoveDialog,
@@ -176,7 +201,11 @@ type RecentView = "standard" | "fields";
 const RECENT_VIEW_KEY = "ecom.table.workbench-recent.view.v1";
 const RECENT_VIEW_OPTIONS: readonly TableViewOption<RecentView>[] = [
   { value: "standard", label: "标准", title: "标准视图：多行合并详情" },
-  { value: "fields", label: "字段", title: "字段视图：单行、按字段拆列" },
+  {
+    value: "fields",
+    label: "字段",
+    title: "字段视图：单行、按字段拆列；左右滚动查看更多字段",
+  },
 ];
 
 function readRecentView(): RecentView {
@@ -192,12 +221,27 @@ function readRecentView(): RecentView {
   }
 }
 
-const TREE_PANE = { min: 220, max: 460, default: 280, step: 16 };
+const TREE_PANE = { min: 240, max: 460, default: 320, step: 16 };
 const TOP_PANE = { min: 35, max: 75, default: 58, step: 4 };
 const LAYOUT_KEYS = {
   treeWidth: "ecom.workbench.tree-width.v1",
   topPanePercent: "ecom.workbench.top-pane.v1",
 };
+
+const TREE_DENSITY_OPTIONS: readonly TableViewOption<TreeDensity>[] = [
+  {
+    value: "standard",
+    label: "标准视图",
+    title: "标准视图：两行，显示域名、异常、进度与数据量",
+    icon: <Rows3 size={13} aria-hidden="true" />,
+  },
+  {
+    value: "compact",
+    label: "紧凑视图",
+    title: "紧凑视图：单行，适合任务较多时快速扫描",
+    icon: <Rows2 size={13} aria-hidden="true" />,
+  },
+];
 
 type BusyKey = string;
 
@@ -324,7 +368,6 @@ function compactTime(value: string | null | undefined): string {
 function isActiveState(state: string | null | undefined): boolean {
   return Boolean(state && ACTIVE_TASK_STATES.has(state));
 }
-
 function recentStatusLabel(item: WorkbenchRecentItem): string {
   return item.can_continue ? "可续采" : taskStatusLabel(item.state, item.outcome);
 }
@@ -350,27 +393,156 @@ function recentStatusHint(item: WorkbenchRecentItem): string {
   return `${explanation}${separator}${continuation}`;
 }
 
-function stateDotClass(
-  state: string | null | undefined,
-  outcome: string | null | undefined,
-): string {
-  if (state === "RUNNING") return "bg-info";
-  if (
-    state === "QUEUED" ||
-    state === "PAUSED" ||
-    state === "PAUSING" ||
-    state === "CANCELLING"
-  ) {
-    return "bg-warning";
+function proxyLabel(value: string | null | undefined): string {
+  const text = String(value ?? "").trim();
+  if (!text) return "直连";
+  try {
+    const parsed = new URL(text);
+    const auth = parsed.username || parsed.password ? "***@" : "";
+    return `${parsed.protocol}//${auth}${parsed.host}`;
+  } catch {
+    return text;
   }
-  if (state === "FINISHED") {
-    if (outcome === "PARTIAL") return "bg-warning";
-    if (outcome === "FAILED") return "bg-danger";
-    if (outcome === "CANCELLED") return "bg-line-strong";
-    return "bg-success";
-  }
-  if (state === "CANCELLED") return "bg-line-strong";
-  return "bg-line-strong";
+}
+
+const LIVE_RUN_STATES = new Set(["QUEUED", "RUNNING", "PAUSING", "CANCELLING"]);
+
+function lastRequestLabel(item: WorkbenchRecentItem | null | undefined): string {
+  const value = item?.requests?.last_request_at;
+  return value ? formatClock(value, true) : "—";
+}
+
+function recentRequestCount(
+  item: WorkbenchRecentItem | null | undefined,
+): number | null {
+  const stats = item?.requests;
+  return stats?.available ? Number(stats.total) : null;
+}
+
+function recentRequestRate(
+  item: WorkbenchRecentItem | null | undefined,
+): number | null {
+  if (!item || !LIVE_RUN_STATES.has(item.state)) return null;
+  const rate = item.requests?.recent_per_minute;
+  return rate == null ? null : Number(rate);
+}
+
+function recentProxyLabel(item: WorkbenchRecentItem): string {
+  if (!item.definition) return "—";
+  return proxyLabel(item.definition.proxy);
+}
+
+function dataValidityCopy(value: string | null | undefined): {
+  label: string;
+  tone: "success" | "warning" | "neutral";
+} {
+  if (value === "CURRENT") return { label: "当前数据", tone: "success" };
+  if (value === "STALE_RULE") return { label: "旧规则数据", tone: "warning" };
+  if (value === "PARTIAL") return { label: "部分数据", tone: "warning" };
+  if (value === "EMPTY") return { label: "暂无数据", tone: "neutral" };
+  return { label: "—", tone: "neutral" };
+}
+
+function SummaryGroup({
+  icon,
+  title,
+  children,
+  className,
+}: {
+  icon: ReactNode;
+  title: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <section
+      className={cn(
+        "min-w-0 overflow-hidden rounded-panel border border-line bg-surface",
+        className,
+      )}
+    >
+      <h3 className="flex items-center gap-1.5 border-b border-line bg-surface-muted px-3 py-1.5 text-[11px] font-semibold text-ink-2">
+        <span className="text-accent" aria-hidden="true">
+          {icon}
+        </span>
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+function SummaryFact({
+  label,
+  value,
+  icon,
+  title,
+  className,
+}: {
+  label: string;
+  value: ReactNode;
+  icon?: ReactNode;
+  title?: string;
+  className?: string;
+}) {
+  return (
+    <div className={cn("min-w-0", className)}>
+      <dt className="flex items-center gap-1 text-[10.5px] text-ink-3">
+        {icon ? (
+          <span className="shrink-0" aria-hidden="true">
+            {icon}
+          </span>
+        ) : null}
+        <span className="truncate">{label}</span>
+      </dt>
+      <dd
+        className="mt-0.5 truncate text-[11.5px] text-ink-2"
+        title={title ?? (typeof value === "string" ? value : undefined)}
+      >
+        {value}
+      </dd>
+    </div>
+  );
+}
+
+function SummaryMetric({
+  label,
+  value,
+  unit,
+  tone = "neutral",
+  icon,
+}: {
+  label: string;
+  value: string;
+  unit?: string;
+  tone?: "success" | "warning" | "danger" | "info" | "neutral";
+  icon?: ReactNode;
+}) {
+  const toneClass = {
+    success: "border-success/20 bg-success-soft text-success",
+    warning: "border-warning/25 bg-warning-soft text-warning",
+    danger: "border-danger/20 bg-danger-soft text-danger",
+    info: "border-info/20 bg-info-soft text-info",
+    neutral: "border-line bg-surface-muted text-ink-2",
+  }[tone];
+  return (
+    <div className={cn("min-w-0 rounded-control border px-2.5 py-1.5", toneClass)}>
+      <div className="flex items-center gap-1 text-[10px] font-medium opacity-80">
+        {icon ? (
+          <span className="shrink-0" aria-hidden="true">
+            {icon}
+          </span>
+        ) : null}
+        <span className="truncate">{label}</span>
+      </div>
+      <div className="mt-0.5 flex items-baseline gap-1">
+        <span className="text-base leading-5 font-semibold tabular">{value}</span>
+        {unit ? (
+          <span className="truncate text-[10px] font-normal opacity-75">{unit}</span>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 export function WorkbenchPage() {
@@ -423,6 +595,12 @@ export function WorkbenchPage() {
       TREE_PANE.max,
     ),
   );
+  const [treeDensity, setTreeDensity] = useState<TreeDensity>(readTreeDensity);
+
+  function changeTreeDensity(next: TreeDensity) {
+    setTreeDensity(next);
+    writeTreeDensity(next);
+  }
   const treeCollapsed = useWorkbenchTreeCollapsed();
   const [topPanePercent, setTopPanePercent] = useState(() =>
     readStoredNumber(
@@ -502,7 +680,10 @@ export function WorkbenchPage() {
     queryKey: ["workbench-recent", scope, queryValue],
     queryFn: ({ signal }) =>
       getWorkbenchRecent({ scope, q: queryValue || undefined }, signal),
-    refetchInterval: 30_000,
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? [];
+      return items.some((item) => LIVE_RUN_STATES.has(item.state)) ? 5_000 : 30_000;
+    },
     refetchIntervalInBackground: false,
     placeholderData: (previous) => previous,
   });
@@ -668,9 +849,6 @@ export function WorkbenchPage() {
     .filter((item) => item.state === "RUNNING")
     .map((item) => item.task_id);
   const bulkRemoveBlocked = visibleSelected.some((item) => !item.can_dismiss);
-  const lastUpdatedAt = useStableUpdatedAt(recentQuery.data, recentQuery.dataUpdatedAt);
-  const lastUpdated = lastUpdatedAt ? formatClock(lastUpdatedAt, true) : "—";
-  const showRecentUpdating = useDelayedFlag(recentQuery.isFetching);
   const nodesById = useMemo(
     () => new Map(nodes.map((node) => [node.node_id, node])),
     [nodes],
@@ -704,6 +882,50 @@ export function WorkbenchPage() {
     [nodes],
   );
   const taskNodeCount = nodes.length - groupIds.length;
+  const treeSummaries = useMemo(() => {
+    const map = new Map<string, WorkbenchTreeSummary>();
+    for (const node of nodes) {
+      if (node.node_type === "task") map.set(node.node_id, workbenchTreeSummary(node));
+    }
+    return map;
+  }, [nodes]);
+  const groupAttention = useMemo(() => {
+    const result = new Map<string, number>();
+    const visiting = new Set<string>();
+    function visit(groupId: string): number {
+      const cached = result.get(groupId);
+      if (cached !== undefined) return cached;
+      if (visiting.has(groupId)) return 0;
+      visiting.add(groupId);
+      let total = 0;
+      for (const child of children.get(groupId) ?? []) {
+        if (child.node_type === "task") {
+          if (treeSummaries.get(child.node_id)?.needsAttention) total += 1;
+        } else {
+          total += visit(child.node_id);
+        }
+      }
+      visiting.delete(groupId);
+      result.set(groupId, total);
+      return total;
+    }
+    for (const node of nodes) {
+      if (node.node_type === "group") visit(node.node_id);
+    }
+    return result;
+  }, [children, nodes, treeSummaries]);
+  const attentionTotal = useMemo(
+    () =>
+      nodes.reduce(
+        (total, node) =>
+          total +
+          (node.node_type === "task" && treeSummaries.get(node.node_id)?.needsAttention
+            ? 1
+            : 0),
+        0,
+      ),
+    [nodes, treeSummaries],
+  );
   const allCollapsed =
     groupIds.length > 0 && groupIds.every((nodeId) => collapsed.has(nodeId));
   const searchNeedle = treeSearch.trim().toLowerCase();
@@ -711,7 +933,9 @@ export function WorkbenchPage() {
     if (!searchNeedle) return null;
     const keep = new Set<string>();
     for (const node of nodes) {
-      const haystack = `${node.name} ${paths.get(node.node_id) ?? ""}`.toLowerCase();
+      const domain = node.definition?.domain ?? "";
+      const haystack =
+        `${node.name} ${domain} ${paths.get(node.node_id) ?? ""}`.toLowerCase();
       if (!haystack.includes(searchNeedle)) continue;
       keep.add(node.node_id);
       let parentId = node.parent_id;
@@ -1968,6 +2192,321 @@ export function WorkbenchPage() {
     setBottomCollapsed(false);
   }
 
+  type TreeMenuSection = { title: string; items: WorkbenchMenuItem[] };
+
+  function treeMenuContent(sections: TreeMenuSection[]): {
+    groups: WorkbenchMenuItem[][];
+    titles: string[];
+  } {
+    const visible = sections.filter((section) => section.items.length > 0);
+    return {
+      groups: visible.map((section) => section.items),
+      titles: visible.map((section) => section.title),
+    };
+  }
+
+  function createMenuContent(node: WorkbenchNode | null) {
+    return treeMenuContent([
+      {
+        title: "新建",
+        items: [
+          {
+            key: "create-group",
+            label: "新建目录",
+            icon: <FolderPlus size={14} />,
+            disabled: readOnly || formBusy !== "",
+            onSelect: () =>
+              openGroupDialogAt(node?.node_type === "group" ? node.node_id : null),
+          },
+          {
+            key: "create-task",
+            label: "新建单个任务",
+            icon: <FileText size={14} />,
+            disabled: readOnly || formBusy !== "",
+            onSelect: () =>
+              openTaskDialogAt(node?.node_type === "group" ? node.node_id : null),
+          },
+          {
+            key: "create-bulk-import",
+            label: "批量创建",
+            title: "批量创建同类任务",
+            icon: <ListPlus size={14} />,
+            disabled: readOnly || formBusy !== "",
+            onSelect: () =>
+              openBulkImportAt(node?.node_type === "group" ? node.node_id : null),
+          },
+        ],
+      },
+    ]);
+  }
+
+  function groupMenuContent(node: WorkbenchNode) {
+    return treeMenuContent([
+      {
+        title: "新建",
+        items: [
+          {
+            key: "node-group",
+            label: "新建子目录",
+            icon: <FolderPlus size={14} />,
+            disabled: readOnly || formBusy !== "",
+            onSelect: () => openGroupDialogAt(node.node_id),
+          },
+          {
+            key: "node-task",
+            label: "新建任务",
+            icon: <FileText size={14} />,
+            disabled: readOnly || formBusy !== "",
+            onSelect: () => openTaskDialogAt(node.node_id),
+          },
+          {
+            key: "node-bulk-import",
+            label: "批量创建",
+            title: "批量创建同类任务",
+            icon: <ListPlus size={14} />,
+            disabled: readOnly || formBusy !== "",
+            onSelect: () => openBulkImportAt(node.node_id),
+          },
+        ],
+      },
+      {
+        title: "查看",
+        items: [
+          {
+            key: "toggle-subtree",
+            label: collapsed.has(node.node_id) ? "展开子树" : "折叠子树",
+            icon: collapsed.has(node.node_id) ? (
+              <ChevronsUpDown size={14} />
+            ) : (
+              <ChevronsDownUp size={14} />
+            ),
+            onSelect: () => toggleGroupCollapsed(node.node_id),
+          },
+        ],
+      },
+      {
+        title: "编辑",
+        items: [
+          {
+            key: "group-rename",
+            label: "重命名",
+            icon: <Pencil size={14} />,
+            disabled: readOnly,
+            onSelect: () => openRenameDialog(node),
+          },
+          {
+            key: "group-move",
+            label: "移动到…",
+            icon: <FolderInput size={14} />,
+            disabled: readOnly,
+            onSelect: () => openMoveDialog(node),
+          },
+          {
+            key: "group-dissolve",
+            label: "解散目录",
+            icon: <Trash2 size={14} />,
+            danger: true,
+            disabled: readOnly,
+            onSelect: () => openDissolveDialog(node),
+          },
+        ],
+      },
+      {
+        title: "数据",
+        items: subtreeHasTasks(node.node_id)
+          ? [
+              {
+                key: "group-cleanup",
+                label: "清理数据…",
+                hint: "清理目录下全部任务的过程数据、结果或任务",
+                icon: <Trash2 size={14} />,
+                danger: true,
+                disabled: readOnly,
+                onSelect: () =>
+                  setCleanupTarget({
+                    kind: "group" as const,
+                    nodeId: node.node_id,
+                    name: node.name,
+                  }),
+              },
+            ]
+          : [],
+      },
+    ]);
+  }
+
+  function taskMenuContent(node: WorkbenchNode) {
+    const run = node.current_run;
+    const runState = run?.state ?? null;
+    const actions = workbenchTreeActions(node);
+    const build = node.build;
+    const runItems: WorkbenchMenuItem[] = [
+      {
+        key: "task-detail",
+        label: "打开任务详情",
+        icon: <ExternalLink size={14} />,
+        onSelect: () =>
+          navigate(`/workbench/tasks/${encodeURIComponent(node.node_id)}`),
+      },
+    ];
+    if (
+      build &&
+      (actions.buildActive || actions.buildCandidate || actions.buildFailed)
+    ) {
+      runItems.push({
+        key: "view-build",
+        label: actions.buildActive
+          ? "查看接入构建"
+          : actions.buildFailed
+            ? "查看失败构建"
+            : "查看候选规则",
+        icon: <GitBranchPlus size={14} />,
+        onSelect: () => navigate(`/builds/${encodeURIComponent(build.build_id)}`),
+      });
+    }
+    if (run?.can_continue) {
+      runItems.push({
+        key: "continue",
+        label: "续采此运行",
+        icon: <Play size={14} />,
+        disabled: readOnly,
+        onSelect: () => openRunConfig(run.task_id),
+      });
+    }
+    if (actions.canStart) {
+      runItems.push({
+        key: "start",
+        label: !actions.ruleReady ? "接入并生成规则" : run ? "新建运行" : "开始采集",
+        icon: !actions.ruleReady ? <GitBranchPlus size={14} /> : <Play size={14} />,
+        disabled: readOnly,
+        onSelect: () => void runNode(node),
+      });
+    }
+    if (runState === "RUNNING" || runState === "QUEUED") {
+      runItems.push({
+        key: "pause",
+        label: "暂停运行",
+        icon: <Pause size={14} />,
+        disabled: readOnly,
+        onSelect: () => void controlTask(run!, "pause"),
+      });
+    }
+    if (runState === "PAUSED") {
+      runItems.push({
+        key: "resume",
+        label: "继续运行",
+        icon: <Play size={14} />,
+        disabled: readOnly,
+        onSelect: () => void controlTask(run!, "resume"),
+      });
+    }
+    if (run && isActiveState(runState)) {
+      runItems.push({
+        key: "cancel",
+        label: "取消运行",
+        icon: <X size={14} />,
+        disabled: readOnly,
+        onSelect: () => void controlTask(run, "cancel"),
+      });
+    }
+    if (run) {
+      runItems.push(
+        {
+          key: "run-config",
+          label: "运行配置",
+          icon: <SlidersHorizontal size={14} />,
+          onSelect: () => {
+            selectNode(node);
+            setBottomTab("config");
+            setBottomCollapsed(false);
+          },
+        },
+        {
+          key: "open-run",
+          label: "打开运行详情",
+          icon: <ExternalLink size={14} />,
+          onSelect: () => navigate(`/tasks/${encodeURIComponent(run.task_id)}`),
+        },
+      );
+    }
+    const editItems: WorkbenchMenuItem[] = [
+      {
+        key: "task-edit",
+        label: "编辑任务",
+        icon: <Pencil size={14} />,
+        disabled: readOnly,
+        onSelect: () => openEditTask(node),
+      },
+      {
+        key: "task-rename",
+        label: "重命名",
+        icon: <Pencil size={14} />,
+        disabled: readOnly,
+        onSelect: () => openRenameDialog(node),
+      },
+      {
+        key: "task-move",
+        label: "移动到…",
+        icon: <FolderInput size={14} />,
+        disabled: readOnly,
+        onSelect: () => openMoveDialog(node),
+      },
+      {
+        key: "task-clone",
+        label: "克隆任务…",
+        hint: "可复制规则和运行数据",
+        icon: <Copy size={14} />,
+        disabled: readOnly,
+        onSelect: () => setCloneTarget({ nodeId: node.node_id, name: node.name }),
+      },
+      {
+        key: "task-rule",
+        label: "规则与修复…",
+        icon: <ShieldCheck size={14} />,
+        onSelect: () => setRuleDrawerNode(node),
+      },
+    ];
+    const dataItems: WorkbenchMenuItem[] = [
+      {
+        key: "task-export",
+        label: "导出任务结果",
+        icon: <Download size={14} />,
+        onSelect: () => {
+          void exportWorkbenchTaskResult(node.node_id);
+        },
+      },
+    ];
+    if (run) {
+      dataItems.push({
+        key: "export-run",
+        label: "导出本次运行",
+        icon: <Download size={14} />,
+        onSelect: () => {
+          window.location.href = taskExportUrl(run.task_id);
+        },
+      });
+    }
+    dataItems.push({
+      key: "task-delete",
+      label: "清理数据…",
+      icon: <Trash2 size={14} />,
+      danger: true,
+      hint: "清理过程数据、结果或删除任务",
+      disabled: readOnly,
+      onSelect: () =>
+        setCleanupTarget({
+          kind: "node",
+          nodeId: node.node_id,
+          name: node.name,
+        }),
+    });
+    return treeMenuContent([
+      { title: "运行", items: runItems },
+      { title: "编辑", items: editItems },
+      { title: "数据", items: dataItems },
+    ]);
+  }
+
   function recentMenuGroups(item: WorkbenchRecentItem): RowActionItem[][] {
     const active = isActiveState(item.state);
     const node = item.node_id ? nodesById.get(item.node_id) : undefined;
@@ -2228,6 +2767,38 @@ export function WorkbenchPage() {
       },
     },
     {
+      key: "proxy",
+      header: "代理",
+      compactHeader: "代理",
+      label: "代理",
+      width: 148,
+      minWidth: 104,
+      maxWidth: 260,
+      hideable: true,
+      sortable: true,
+      sortValue: (item) => recentProxyLabel(item).toLocaleLowerCase(),
+      cell: (item) => {
+        const label = recentProxyLabel(item);
+        const configured = Boolean(item.definition?.proxy);
+        const title = configured
+          ? `任务代理 ${label}`
+          : item.definition
+            ? "未配置代理，使用直连"
+            : "运行未加入任务树，无法确定任务代理";
+        return (
+          <span
+            className={cn(
+              "block truncate text-xs",
+              label === "直连" || label === "—" ? "text-ink-3" : "text-ink-2",
+            )}
+            title={title}
+          >
+            {label}
+          </span>
+        );
+      },
+    },
+    {
       key: "progress",
       header: "进度",
       label: "进度",
@@ -2313,6 +2884,58 @@ export function WorkbenchPage() {
               {formatNumber(valid)}
             </p>
             <p className="text-xs text-ink-3">失败 {formatNumber(failed)}</p>
+          </div>
+        );
+      },
+    },
+    {
+      key: "requests",
+      header: "请求",
+      label: "请求",
+      width: 96,
+      minWidth: 76,
+      maxWidth: 160,
+      align: "right",
+      hideable: true,
+      sortable: true,
+      sortValue: (item) => (item.requests?.available ? Number(item.requests.total) : 0),
+      cell: (item, { compact }) => {
+        const stats = item.requests;
+        const total = stats?.available ? Number(stats.total) : null;
+        const live = LIVE_RUN_STATES.has(item.state);
+        const rate = live ? stats?.recent_per_minute : null;
+        const title =
+          total === null
+            ? "旧运行没有请求记录"
+            : `总请求 ${formatNumber(total)}${rate != null ? ` · 最近 ${formatRate(rate)} 请求/分钟` : ""}`;
+        if (total === null) {
+          return (
+            <span className="text-xs text-ink-3" title={title}>
+              —
+            </span>
+          );
+        }
+        if (compact) {
+          return (
+            <span
+              className="text-xs tabular whitespace-nowrap text-ink-2"
+              title={title}
+            >
+              {formatNumber(total)}
+              {rate != null ? (
+                <span className="text-ink-3"> · {formatRate(rate)}/分</span>
+              ) : null}
+            </span>
+          );
+        }
+        return (
+          <div title={title}>
+            <p className="text-sm font-medium tabular text-ink">
+              {formatNumber(total)}
+            </p>
+            <p className="text-xs tabular text-ink-3">
+              {rate != null ? `${formatRate(rate)}/分` : "请求"}
+            </p>
           </div>
         );
       },
@@ -2532,6 +3155,31 @@ export function WorkbenchPage() {
       );
     },
   };
+  const fieldProxyColumn: DataTableColumn<WorkbenchRecentItem> = {
+    key: "proxy",
+    header: "代理",
+    label: "代理",
+    width: 148,
+    minWidth: 104,
+    maxWidth: 260,
+    hideable: true,
+    sortable: true,
+    sortValue: (item) => recentProxyLabel(item).toLocaleLowerCase(),
+    cell: (item) => {
+      const label = recentProxyLabel(item);
+      return (
+        <span
+          className={cn(
+            "block truncate text-xs",
+            label === "直连" || label === "—" ? "text-ink-3" : "text-ink-2",
+          )}
+          title={label}
+        >
+          {label}
+        </span>
+      );
+    },
+  };
   const fieldRunColumn: DataTableColumn<WorkbenchRecentItem> = {
     key: "run",
     header: "运行",
@@ -2647,6 +3295,41 @@ export function WorkbenchPage() {
       );
     },
   };
+  const fieldRequestsColumn: DataTableColumn<WorkbenchRecentItem> = {
+    key: "requests",
+    header: "请求",
+    label: "请求",
+    width: 96,
+    minWidth: 76,
+    maxWidth: 160,
+    align: "right",
+    hideable: true,
+    sortable: true,
+    sortValue: (item) => (item.requests?.available ? Number(item.requests.total) : 0),
+    cell: (item) => {
+      const stats = item.requests;
+      const total = stats?.available ? Number(stats.total) : null;
+      const rate = LIVE_RUN_STATES.has(item.state) ? stats?.recent_per_minute : null;
+      if (total === null) {
+        return (
+          <span className="text-sm text-ink-3" title="旧运行没有请求记录">
+            —
+          </span>
+        );
+      }
+      return (
+        <span
+          className="text-sm tabular whitespace-nowrap text-ink-2"
+          title={`总请求 ${formatNumber(total)}${rate != null ? ` · 最近 ${formatRate(rate)} 请求/分钟` : ""}`}
+        >
+          {formatNumber(total)}
+          {rate != null ? (
+            <span className="text-ink-3"> · {formatRate(rate)}/分</span>
+          ) : null}
+        </span>
+      );
+    },
+  };
   const fieldElapsedColumn: DataTableColumn<WorkbenchRecentItem> = {
     key: "elapsed",
     header: "用时",
@@ -2687,12 +3370,14 @@ export function WorkbenchPage() {
     fieldTaskColumn,
     fieldModeColumn,
     fieldLocationColumn,
+    fieldProxyColumn,
     fieldRunColumn,
     recentColumn("progress"),
     fieldProcessedColumn,
     fieldCandidatesColumn,
     fieldValidColumn,
     fieldFailedColumn,
+    fieldRequestsColumn,
     recentColumn("started"),
     fieldElapsedColumn,
     recentColumn("actions"),
@@ -2749,40 +3434,70 @@ export function WorkbenchPage() {
       isGroup &&
       !checked &&
       subtreeTaskIds.some((id) => selectedNodeIds.has(id));
+    const summary = isGroup
+      ? null
+      : (treeSummaries.get(node.node_id) ?? workbenchTreeSummary(node));
+    const actions = workbenchTreeActions(node);
     const run = node.current_run;
-    const runState = run?.state ?? null;
     const definition = node.definition;
-    const ruleReady = Boolean(definition?.rule_version);
-    const build = node.build;
-    const buildActive = Boolean(
-      build &&
-      ["QUEUED", "RUNNING", "PAUSED", "CANCEL_REQUESTED"].includes(build.state),
-    );
-    const buildCandidate = Boolean(
-      build &&
-      build.state === "FINISHED" &&
-      build.outcome === "succeeded" &&
-      (ruleReady
-        ? build.rule_version && build.rule_version !== node.active_rule_version
-        : true),
-    );
-    const buildFailed = Boolean(
-      build && build.state === "FINISHED" && build.outcome !== "succeeded",
-    );
-    const needsOnboarding = !isGroup && !ruleReady;
-    const canStart =
-      !isGroup &&
-      !buildActive &&
-      (ruleReady
-        ? !run || (!isActiveState(runState) && runState !== null)
-        : !buildCandidate && !buildFailed);
-    const buildStatusText = buildActive
-      ? "构建中"
-      : buildCandidate
-        ? "待激活"
-        : buildFailed
-          ? "构建失败"
-          : null;
+    const domain = definition?.domain?.trim() ?? "";
+    const showDomain =
+      Boolean(domain) && !node.name.toLowerCase().includes(domain.toLowerCase());
+    const modeLabel = definition?.collection_mode === "sample" ? "试采" : "正式";
+    const compact = treeDensity === "compact";
+    const groupTaskCount = node.task_count ?? 0;
+    const groupRunning = node.running_count ?? 0;
+    const groupAttentionCount = groupAttention.get(node.node_id) ?? 0;
+    const infoBits = [
+      paths.get(node.node_id) ?? node.name,
+      isGroup
+        ? `${groupTaskCount} 个任务${
+            groupRunning ? ` · ${groupRunning} 个运行中` : ""
+          }${groupAttentionCount ? ` · ${groupAttentionCount} 个需关注` : ""}`
+        : `${modeLabel} · ${node.run_count ?? 0} 次运行`,
+      definition?.rule_version
+        ? `规则 v${definition.rule_version}`
+        : isGroup
+          ? ""
+          : "无规则",
+      ...(summary ? [summary.detail, ...summary.flags.map((flag) => flag.label)] : []),
+    ].filter((part): part is string => Boolean(part));
+    const metaEntries: Array<{ key: string; content: ReactNode }> = [];
+    if (summary) {
+      if (showDomain) {
+        metaEntries.push({
+          key: "domain",
+          content: (
+            <span
+              className="max-w-[58%] shrink-0 truncate font-mono text-[9.5px]"
+              title={domain}
+            >
+              {domain}
+            </span>
+          ),
+        });
+      }
+      for (const flag of summary.flags) {
+        metaEntries.push({
+          key: `flag-${flag.key}`,
+          content: (
+            <span className={cn("shrink-0 font-medium", TREE_TONE_TEXT[flag.tone])}>
+              {flag.label}
+            </span>
+          ),
+        });
+      }
+      if (summary.detail) {
+        metaEntries.push({
+          key: "detail",
+          content: (
+            <span className="min-w-0 flex-1 truncate" title={summary.detail}>
+              {summary.detail}
+            </span>
+          ),
+        });
+      }
+    }
     const dropPosition =
       dropTarget !== "root" && dropTarget?.nodeId === node.node_id
         ? dropTarget.position
@@ -2801,17 +3516,36 @@ export function WorkbenchPage() {
             if (!treeSelectionMode) openNodeMenu(event, node);
           }}
           className={cn(
-            "group relative flex min-w-0 items-center gap-1 rounded-control pr-1 text-sm",
+            "group relative flex min-w-0 items-center rounded-control pr-0.5",
+            isGroup && "gap-[3px]",
+            isGroup
+              ? compact
+                ? "h-[25px]"
+                : "h-[29px]"
+              : compact
+                ? "h-[27px]"
+                : summary?.showProgress
+                  ? "min-h-[47px] pb-[3px]"
+                  : "min-h-[47px]",
             selected || (treeSelectionMode && checked)
-              ? "bg-accent-soft text-accent"
-              : "text-ink-2 hover:bg-surface-muted",
+              ? "bg-accent-soft"
+              : "hover:bg-surface-muted",
             draggedNodeId === node.node_id && "opacity-50",
             dropPosition === "inside" && "bg-accent-soft ring-1 ring-accent ring-inset",
             dropPosition === "before" && "shadow-[inset_0_2px_0_var(--color-accent)]",
             dropPosition === "after" && "shadow-[inset_0_-2px_0_var(--color-accent)]",
           )}
-          style={{ paddingLeft: 4 + depth * 14 }}
+          style={{ paddingLeft: 2 + depth * 14 }}
         >
+          {selected ? (
+            <span
+              aria-hidden="true"
+              className={cn(
+                "pointer-events-none absolute left-0 w-0.5 rounded-[2px] bg-accent",
+                compact ? "inset-y-1" : "inset-y-1.5",
+              )}
+            />
+          ) : null}
           {treeSelectionMode ? (
             <input
               type="checkbox"
@@ -2834,7 +3568,7 @@ export function WorkbenchPage() {
                 <span
                   key={`guide-${index}`}
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-y-0 w-px bg-line-strong/60"
+                  className="pointer-events-none absolute inset-y-0 border-l border-dashed border-line-strong/70"
                   style={{ left: 11 + index * 14 }}
                 />
               ))
@@ -2842,7 +3576,7 @@ export function WorkbenchPage() {
           {isGroup ? (
             <button
               type="button"
-              className="flex h-7 w-5 shrink-0 items-center justify-center rounded-control text-ink-3 hover:text-ink disabled:opacity-40"
+              className="flex h-6 w-[18px] shrink-0 items-center justify-center rounded-control text-ink-3 hover:text-ink disabled:opacity-40"
               aria-label={open ? "收起目录" : "展开目录"}
               aria-expanded={open}
               onClick={() => {
@@ -2852,27 +3586,24 @@ export function WorkbenchPage() {
             >
               {childNodes.length ? (
                 open ? (
-                  <ChevronDown size={14} aria-hidden="true" />
+                  <ChevronDown size={13} aria-hidden="true" />
                 ) : (
-                  <ChevronRight size={14} aria-hidden="true" />
+                  <ChevronRight size={13} aria-hidden="true" />
                 )
               ) : (
                 <span className="h-1 w-1 rounded-full bg-line-strong" />
               )}
             </button>
-          ) : (
-            <span
-              className="flex h-7 w-5 shrink-0 items-center justify-center"
-              aria-hidden="true"
-            >
-              <span className="h-1 w-1 rounded-full bg-line-strong" />
-            </span>
-          )}
+          ) : null}
           <button
             type="button"
             className={cn(
-              "flex min-w-0 flex-1 gap-1.5 py-1.5 text-left",
-              isGroup ? "items-center" : "items-start",
+              "flex min-w-0 flex-1 text-left",
+              isGroup
+                ? "h-[26px] items-center gap-[5px] p-0"
+                : compact
+                  ? "items-center gap-1.5 py-0.5 pr-[48px]"
+                  : "items-start py-[3px]",
             )}
             onClick={() => {
               if (treeSelectionMode) {
@@ -2885,266 +3616,291 @@ export function WorkbenchPage() {
             onDoubleClick={() => {
               if (!treeSelectionMode) openNodeDetail(node);
             }}
-            title={`${paths.get(node.node_id) ?? node.name} · ${
+            title={`${infoBits.join(" · ")}${
               treeSelectionMode
                 ? isGroup
-                  ? "点击选择整棵子树"
-                  : "点击切换选择"
+                  ? " · 点击选择整棵子树"
+                  : " · 点击切换选择"
                 : isGroup
-                  ? "双击展开或收起"
-                  : "双击打开 Agent 活动"
+                  ? " · 双击展开或收起"
+                  : " · 双击打开任务详情"
             }`}
           >
             {isGroup ? (
-              <Folder
-                size={14}
-                className={selected ? "text-accent" : "text-ink-3"}
-                aria-hidden="true"
-              />
-            ) : (
-              <FileText
-                size={14}
-                className={cn(
-                  "shrink-0",
-                  !isGroup && "mt-0.5",
-                  selected ? "text-accent" : "text-ink-3",
-                )}
-                aria-hidden="true"
-              />
-            )}
-            {isGroup ? (
               <>
-                <span className="truncate font-medium">{node.name}</span>
-                <span className="ml-auto shrink-0 text-[11px] text-ink-3">
-                  {node.running_count ? `${node.running_count} 跑 · ` : ""}
-                  {node.task_count ?? 0}
-                </span>
-                <button
-                  type="button"
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-control text-ink-3 opacity-0 transition-opacity hover:bg-surface-sunken hover:text-accent focus-visible:opacity-100 group-hover:opacity-100"
-                  aria-label={`在 ${node.name} 下新建`}
-                  title="新建子目录或任务"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    openCreateMenu({ x: rect.left, y: rect.bottom + 4 }, node);
-                  }}
-                  hidden={treeSelectionMode}
-                >
-                  <Plus size={11} aria-hidden="true" />
-                </button>
-              </>
-            ) : (
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate font-medium">{node.name}</span>
-                  {needsOnboarding ? (
-                    <span
-                      className={cn(
-                        "ml-auto shrink-0 text-[11px]",
-                        buildFailed ? "text-danger" : "text-ink-3",
-                      )}
-                    >
-                      {buildActive
-                        ? "构建中"
-                        : buildCandidate
-                          ? "待激活"
-                          : buildFailed
-                            ? "构建失败"
-                            : "待接入"}
-                    </span>
-                  ) : runState ? (
-                    <span
-                      className={cn(
-                        "ml-auto h-1.5 w-1.5 shrink-0 rounded-full",
-                        stateDotClass(runState, run?.outcome),
-                      )}
-                      role="img"
-                      aria-label={taskStatusLabel(runState, run?.outcome)}
-                      title={taskStatusLabel(runState, run?.outcome)}
-                    />
-                  ) : node.latest_sample_run ? (
-                    <span
-                      className="ml-auto shrink-0 text-[11px] text-ink-3"
-                      title={`最近样本 ${node.latest_sample_run.task_id}`}
-                    >
-                      仅有样本
-                    </span>
-                  ) : (
-                    <span className="ml-auto shrink-0 text-[11px] text-ink-3">
-                      未开始采集
-                    </span>
+                <Folder
+                  size={14}
+                  className={cn("shrink-0", selected ? "text-accent" : "text-ink-3")}
+                  aria-hidden="true"
+                />
+                <span
+                  className={cn(
+                    "truncate font-semibold tracking-[0.005em]",
+                    compact ? "text-[11.5px]" : "text-[12px]",
+                    selected ? "text-accent" : "text-ink-2",
                   )}
+                >
+                  {node.name}
                 </span>
-                {definition ? (
-                  <span className="flex min-w-0 flex-wrap items-center gap-1 text-[9px] leading-3 text-ink-3">
-                    <span className="shrink-0 rounded bg-surface-sunken px-1 py-0.5 font-medium">
-                      {definition.collection_mode === "sample" ? "试采" : "正式"}
-                    </span>
+                <span
+                  className={cn(
+                    "ml-auto flex shrink-0 items-center gap-1.5 pl-[3px] text-ink-3",
+                    compact ? "text-[9px]" : "text-[10px]",
+                  )}
+                >
+                  <span className="tabular" title={`${groupTaskCount} 个任务`}>
+                    {groupTaskCount ? `${groupTaskCount} 任务` : "空目录"}
+                  </span>
+                  {groupRunning ? (
                     <span
-                      className="shrink-0 tabular-nums"
-                      title={`${node.run_count ?? 0} 次运行`}
+                      className="inline-flex items-center gap-0.5 text-info"
+                      title={`${groupRunning} 个任务运行中`}
                     >
-                      {node.run_count ? `运行 ${node.run_count}` : "未运行"}
+                      <Activity size={10} aria-hidden="true" />
+                      <span className="tabular">{groupRunning} 运行</span>
                     </span>
-                    {node.data_count !== undefined ? (
-                      <span
-                        className="shrink-0 tabular-nums"
-                        title={`任务当前数据 ${formatNumber(node.data_count)} 条`}
-                      >
-                        数据 {formatNumber(node.data_count)}
+                  ) : null}
+                  {groupAttentionCount ? (
+                    <span
+                      className="inline-flex items-center gap-0.5 text-warning"
+                      title={`${groupAttentionCount} 个任务需关注`}
+                    >
+                      <CircleAlert size={10} aria-hidden="true" />
+                      <span className="tabular">{groupAttentionCount} 关注</span>
+                    </span>
+                  ) : null}
+                </span>
+              </>
+            ) : summary ? (
+              <>
+                {!compact ? (
+                  <span aria-hidden="true" className="w-[18px] shrink-0" />
+                ) : null}
+                <span
+                  className={cn(
+                    "flex shrink-0 items-center justify-center",
+                    compact ? "w-[14px]" : "w-[18px] pt-px",
+                  )}
+                >
+                  {summary.status.icon}
+                </span>
+                <span
+                  className={cn(
+                    "flex min-w-0 flex-1",
+                    compact ? "flex-row items-center gap-1.5" : "flex-col gap-0.5 pl-1",
+                  )}
+                >
+                  {compact ? (
+                    <>
+                      <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium">
+                        {node.name}
                       </span>
-                    ) : null}
-                    {node.data_validity === "STALE_RULE" ? (
-                      <span
-                        className="shrink-0 font-medium text-warning"
-                        title="任务当前数据来自旧规则"
-                      >
-                        旧规则数据
-                      </span>
-                    ) : null}
-                    {definition.rule_version ? (
-                      <span
-                        className="shrink-0 rounded bg-surface-sunken px-1 py-0.5 font-mono"
-                        aria-label={`规则版本 ${definition.rule_id}@${definition.rule_version}`}
-                        title={`任务规则 ${definition.rule_id}@${definition.rule_version}`}
-                      >
-                        v{definition.rule_version}
-                      </span>
-                    ) : null}
-                    {build && buildStatusText ? (
                       <span
                         className={cn(
-                          "shrink-0 rounded bg-surface-sunken px-1 py-0.5 font-medium",
-                          buildFailed
-                            ? "text-danger"
-                            : buildActive
-                              ? "text-accent"
-                              : "text-warning",
+                          "shrink-0 whitespace-nowrap text-[9px] font-semibold",
+                          TREE_TONE_TEXT[summary.status.tone],
                         )}
-                        title={`查看「${node.name}」的构建 ${build.build_id}`}
                       >
-                        {buildStatusText}
+                        <span
+                          aria-hidden="true"
+                          className={cn(
+                            "mr-1 inline-block h-1 w-1 rounded-full align-middle",
+                            TREE_TONE_BG[summary.status.tone],
+                            run?.state === "RUNNING" && "animate-pulse",
+                          )}
+                        />
+                        {summary.status.label}
                       </span>
-                    ) : null}
-                    {node.needs_update ? (
                       <span
-                        className="shrink-0 font-medium text-warning"
-                        title="任务有已验证的规则更新待确认；当前规则仍在使用"
+                        className="w-[38px] shrink-0 overflow-hidden text-right font-mono text-[9px] text-ink-2 tabular"
+                        title={summary.volumeTitle}
                       >
-                        规则更新
+                        {summary.volume == null ? "—" : formatNumber(summary.volume)}
                       </span>
-                    ) : null}
-                    {node.result_stale ? (
-                      <span
-                        className="shrink-0 font-medium text-danger"
-                        title="任务当前数据基于旧规则，仅供对照"
-                      >
-                        旧数据
+                    </>
+                  ) : (
+                    <>
+                      <span className="flex min-w-0 items-center pr-[46px]">
+                        <span className="truncate text-[12.5px] font-semibold leading-[1.35]">
+                          {node.name}
+                        </span>
                       </span>
-                    ) : null}
-                  </span>
-                ) : null}
-              </span>
-            )}
+                      <span className="flex min-w-0 items-center gap-1.5 pr-[5px] text-[10px] leading-[1.3] text-ink-3">
+                        <span className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
+                          {metaEntries.map((entry, index) => (
+                            <Fragment key={entry.key}>
+                              {index > 0 ? (
+                                <span
+                                  aria-hidden="true"
+                                  className="shrink-0 text-line-strong"
+                                >
+                                  ·
+                                </span>
+                              ) : null}
+                              {entry.content}
+                            </Fragment>
+                          ))}
+                        </span>
+                        <span
+                          className={cn(
+                            "flex shrink-0 items-center gap-1 whitespace-nowrap",
+                            TREE_TONE_TEXT[summary.status.tone],
+                          )}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className={cn(
+                              "h-1 w-1 shrink-0 rounded-full",
+                              TREE_TONE_BG[summary.status.tone],
+                              run?.state === "RUNNING" && "animate-pulse",
+                            )}
+                          />
+                          <span className="text-[11px] font-semibold leading-[1.2]">
+                            {summary.status.label}
+                          </span>
+                          {summary.sub ? (
+                            <span className="text-[10px] font-normal leading-[1.2] text-ink-3 tabular">
+                              {summary.sub}
+                            </span>
+                          ) : null}
+                        </span>
+                      </span>
+                    </>
+                  )}
+                </span>
+              </>
+            ) : null}
           </button>
-          {!isGroup && (buildActive || buildCandidate || buildFailed) && build ? (
-            <Link
-              to={`/builds/${encodeURIComponent(build.build_id)}`}
-              className={cn(
-                "flex h-6 w-6 shrink-0 items-center justify-center rounded-control hover:bg-surface-muted",
-                buildFailed
-                  ? "text-danger hover:text-danger"
-                  : "text-ink-3 hover:text-accent",
-              )}
-              aria-label={`查看「${node.name}」的构建`}
-              title={
-                buildActive
-                  ? "接入构建进行中"
-                  : buildFailed
-                    ? "构建失败；打开构建详情继续原会话或重新构建"
-                    : "构建已完成，待激活规则"
-              }
-            >
-              <GitBranchPlus size={13} aria-hidden="true" />
-            </Link>
-          ) : !isGroup && canStart ? (
-            <button
-              type="button"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-surface-muted hover:text-accent"
-              aria-label={
-                needsOnboarding
-                  ? `接入并生成规则 ${node.name}`
-                  : `${run?.can_continue ? "续采" : run ? "新建运行" : "启动"} ${node.name}`
-              }
-              title={
-                needsOnboarding
-                  ? "接入并生成该任务自己的规则"
-                  : run?.can_continue
-                    ? "续采此运行"
-                    : run
-                      ? "新建运行"
-                      : "开始采集"
-              }
-              disabled={readOnly || actionBusy === `start:${node.node_id}`}
-              onClick={() => {
-                if (run?.can_continue) openRunConfig(run.task_id);
-                else void runNode(node);
-              }}
-            >
-              {needsOnboarding ? (
-                <GitBranchPlus size={13} aria-hidden="true" />
-              ) : (
-                <Play size={13} aria-hidden="true" />
-              )}
-            </button>
+          {isGroup ? (
+            <>
+              {!treeSelectionMode ? (
+                <button
+                  type="button"
+                  className="flex h-[21px] w-[21px] shrink-0 items-center justify-center rounded-control text-ink-3 opacity-0 transition-opacity hover:bg-surface-sunken hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100"
+                  aria-label={`${node.name} 操作`}
+                  title="更多操作"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setSelectedNodeId(node.node_id);
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    setTreeMenu({
+                      x: rect.right - 12,
+                      y: rect.bottom + 2,
+                      kind: "row",
+                      node,
+                    });
+                  }}
+                >
+                  <MoreHorizontal size={13} aria-hidden="true" />
+                </button>
+              ) : null}
+            </>
           ) : null}
           {!isGroup && !treeSelectionMode ? (
-            <button
-              type="button"
+            <span
               className={cn(
-                "flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-ink-3 transition-opacity hover:bg-surface-muted hover:text-accent focus-visible:opacity-100",
-                selected
-                  ? "opacity-100"
-                  : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100",
+                "absolute right-0.5 flex h-[22px] w-[44px] items-center justify-end transition-opacity",
+                compact
+                  ? "top-0.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+                  : "top-1 opacity-35 group-focus-within:opacity-100 group-hover:opacity-100 max-sm:opacity-100",
+                selected && "opacity-100",
               )}
-              aria-label={`${node.name} 编辑基本信息`}
-              title={readOnly ? "只读预览不能编辑" : "编辑基本信息"}
-              disabled={readOnly}
-              onClick={(event) => {
-                event.stopPropagation();
-                selectNode(node);
-                openEditTask(node);
-              }}
             >
-              <Pencil size={13} aria-hidden="true" />
-            </button>
+              {node.build &&
+              (actions.buildActive || actions.buildCandidate || actions.buildFailed) ? (
+                <Link
+                  to={`/builds/${encodeURIComponent(node.build.build_id)}`}
+                  className={cn(
+                    "flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-control hover:bg-surface-muted",
+                    actions.buildFailed
+                      ? "text-danger hover:text-danger"
+                      : "text-ink-3 hover:text-accent",
+                  )}
+                  aria-label={`查看「${node.name}」的构建`}
+                  title={
+                    actions.buildActive
+                      ? "接入构建进行中"
+                      : actions.buildFailed
+                        ? "构建失败；打开构建详情继续原会话或重新构建"
+                        : "构建已完成，待激活规则"
+                  }
+                >
+                  <GitBranchPlus size={12} aria-hidden="true" />
+                </Link>
+              ) : actions.canStart ? (
+                <button
+                  type="button"
+                  className={cn(
+                    "flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-control text-ink-3 transition-opacity hover:bg-surface-muted hover:text-accent",
+                    compact
+                      ? "opacity-0 group-hover:opacity-100"
+                      : "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100",
+                    selected && "opacity-100",
+                  )}
+                  aria-label={
+                    !actions.ruleReady
+                      ? `接入并生成规则 ${node.name}`
+                      : `${run?.can_continue ? "续采" : run ? "新建运行" : "启动"} ${node.name}`
+                  }
+                  title={
+                    !actions.ruleReady
+                      ? "接入并生成该任务自己的规则"
+                      : run?.can_continue
+                        ? "续采此运行"
+                        : run
+                          ? "新建运行"
+                          : "开始采集"
+                  }
+                  disabled={readOnly || actionBusy === `start:${node.node_id}`}
+                  onClick={() => {
+                    if (run?.can_continue) openRunConfig(run.task_id);
+                    else void runNode(node);
+                  }}
+                >
+                  {!actions.ruleReady ? (
+                    <GitBranchPlus size={12} aria-hidden="true" />
+                  ) : (
+                    <Play size={12} aria-hidden="true" />
+                  )}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-control text-ink-3 transition-opacity hover:bg-surface-muted hover:text-ink"
+                aria-label={`${node.name} 操作`}
+                title="更多操作"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setSelectedNodeId(node.node_id);
+                  setSelectedTaskId(run?.task_id ?? null);
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setTreeMenu({
+                    x: rect.right - 12,
+                    y: rect.bottom + 2,
+                    kind: "row",
+                    node,
+                  });
+                }}
+              >
+                <MoreHorizontal size={12} aria-hidden="true" />
+              </button>
+            </span>
           ) : null}
-          <button
-            type="button"
-            className={cn(
-              "flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-ink-3 transition-opacity hover:bg-surface-muted hover:text-ink focus-visible:opacity-100",
-              selected
-                ? "opacity-100"
-                : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100",
-            )}
-            aria-label={`${node.name} 操作`}
-            title="更多操作"
-            onClick={(event) => {
-              event.stopPropagation();
-              setSelectedNodeId(node.node_id);
-              if (!isGroup) setSelectedTaskId(run?.task_id ?? null);
-              const rect = event.currentTarget.getBoundingClientRect();
-              setTreeMenu({
-                x: rect.right - 12,
-                y: rect.bottom + 2,
-                kind: "row",
-                node,
-              });
-            }}
-          >
-            <MoreHorizontal size={13} aria-hidden="true" />
-          </button>
+          {summary?.showProgress && !compact ? (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-0.5 h-0.5 overflow-hidden rounded-full bg-surface-sunken"
+              style={{ left: 2 + depth * 14 + 40, right: 6 }}
+            >
+              <span
+                className={cn(
+                  "block h-full rounded-full",
+                  TREE_TONE_BG[summary.status.tone],
+                )}
+                style={{ width: `${summary.percent ?? 0}%` }}
+              />
+            </span>
+          ) : null}
         </div>
         {isGroup && open && childNodes.length ? (
           <div role="group">
@@ -3181,6 +3937,25 @@ export function WorkbenchPage() {
     (selectedRecent?.node_id || selectedNode ? "根目录" : "未加入任务树");
   const detailCounts =
     selectedRecent?.counts ?? selectedNode?.current_run?.counts ?? {};
+  const selectedValidCount = Number(detailCounts.valid_products || 0);
+  const selectedFailedCount = Number(detailCounts.failed_products || 0);
+  const selectedValidity = dataValidityCopy(selectedNode?.data_validity);
+  const selectedRequestTotal = recentRequestCount(selectedRecent);
+  const selectedRequestRate = recentRequestRate(selectedRecent);
+  const selectedLive = Boolean(selectedState && LIVE_RUN_STATES.has(selectedState));
+  const selectedProxy = proxyLabel(
+    selectedDefinition?.proxy || selectedRecent?.definition?.proxy,
+  );
+
+  const treeMenuSections = treeMenu
+    ? treeMenu.kind === "create"
+      ? createMenuContent(treeMenu.node)
+      : treeMenu.node?.node_type === "group"
+        ? groupMenuContent(treeMenu.node)
+        : treeMenu.node
+          ? taskMenuContent(treeMenu.node)
+          : { groups: [], titles: [] }
+    : { groups: [], titles: [] };
 
   return (
     <div className="flex min-h-[calc(100vh-3.5rem)] flex-col xl:h-[calc(100vh-3.5rem)]">
@@ -3203,21 +3978,23 @@ export function WorkbenchPage() {
           aria-label="任务目录"
         >
           <div className="border-b border-line bg-surface-muted">
-            <div className="flex items-center justify-between gap-2 px-2 py-1.5">
-              <div className="min-w-0">
-                <h2 className="text-xs font-semibold text-ink">任务目录</h2>
-                <p
-                  className="truncate text-[10.5px] text-ink-3"
-                  title="双击任务打开详情；铅笔或右键菜单编辑基本信息；拖拽调整归属"
+            <div className="flex min-w-0 items-center gap-1.5 px-2 pb-1.5 pt-[7px]">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <h2 className="truncate text-[13px] font-semibold tracking-[0.01em] text-ink">
+                  任务目录
+                </h2>
+                <span
+                  className="inline-flex h-[17px] shrink-0 items-center rounded-full border border-line bg-surface px-1.5 text-[10px] font-medium text-ink-3 tabular"
+                  title={`${taskNodeCount} 个任务 · ${groupIds.length} 个目录`}
                 >
-                  双击详情 · 右键编辑
-                </p>
+                  {taskNodeCount}
+                </span>
               </div>
-              <div className="flex shrink-0 items-center gap-0.5">
+              <div className="ml-auto flex shrink-0 items-center gap-0.5">
                 <Button
                   size="sm"
                   variant="primary"
-                  className="h-8 gap-1 px-2 text-[11px]"
+                  className="h-[25px] gap-1 px-[7px] text-[10px]"
                   onClick={(event) => {
                     const rect = event.currentTarget.getBoundingClientRect();
                     openCreateMenu(
@@ -3233,45 +4010,19 @@ export function WorkbenchPage() {
                   <Plus size={13} aria-hidden="true" />
                   新建
                 </Button>
-                <Button
+                <TableViewToggle
+                  value={treeDensity}
+                  options={TREE_DENSITY_OPTIONS}
+                  onChange={changeTreeDensity}
+                  label="任务树视图"
+                  showLabels={false}
                   size="sm"
-                  variant="ghost"
-                  className="h-7 w-7 shrink-0 px-0"
-                  onClick={toggleCollapseAll}
-                  disabled={groupIds.length === 0}
-                  aria-label={allCollapsed ? "展开全部目录" : "折叠全部目录"}
-                  title={allCollapsed ? "展开全部目录" : "折叠全部目录"}
-                >
-                  {allCollapsed ? (
-                    <ChevronsUpDown size={13} aria-hidden="true" />
-                  ) : (
-                    <ChevronsDownUp size={13} aria-hidden="true" />
-                  )}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-7 w-7 shrink-0 px-0"
-                  onClick={() =>
-                    void runTreeRefresh(() =>
-                      queryClient.invalidateQueries({ queryKey: ["workbench-tree"] }),
-                    )
-                  }
-                  disabled={treeRefreshing}
-                  aria-label="刷新任务目录"
-                  title="刷新任务目录"
-                >
-                  <RefreshCw
-                    size={13}
-                    className={treeRefreshing ? "animate-spin" : undefined}
-                    aria-hidden="true"
-                  />
-                </Button>
+                />
                 {!readOnly ? (
                   <Button
                     size="sm"
                     variant={treeSelectionMode ? "secondary" : "ghost"}
-                    className="h-7 w-7 shrink-0 px-0"
+                    className="h-[25px] w-[25px] shrink-0 px-0"
                     onClick={toggleTreeSelectionMode}
                     aria-label={treeSelectionMode ? "退出选择模式" : "选择任务"}
                     aria-pressed={treeSelectionMode}
@@ -3280,16 +4031,63 @@ export function WorkbenchPage() {
                     <ListChecks size={13} aria-hidden="true" />
                   </Button>
                 ) : null}
+                <RowActionsMenu
+                  label="更多任务目录操作"
+                  trigger={
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-[25px] w-[25px] shrink-0 px-0 text-ink-3"
+                      aria-label="更多任务目录操作"
+                      title="更多任务目录操作"
+                    >
+                      <MoreHorizontal size={13} aria-hidden="true" />
+                    </Button>
+                  }
+                  groups={[
+                    [
+                      {
+                        key: "refresh-tree",
+                        label: treeRefreshing ? "正在刷新…" : "刷新任务目录",
+                        icon: (
+                          <RefreshCw
+                            size={13}
+                            className={treeRefreshing ? "animate-spin" : undefined}
+                            aria-hidden="true"
+                          />
+                        ),
+                        disabled: treeRefreshing,
+                        onSelect: () =>
+                          void runTreeRefresh(() =>
+                            queryClient.invalidateQueries({
+                              queryKey: ["workbench-tree"],
+                            }),
+                          ),
+                      },
+                      {
+                        key: "toggle-collapse",
+                        label: allCollapsed ? "展开全部目录" : "折叠全部目录",
+                        icon: allCollapsed ? (
+                          <ChevronsUpDown size={13} aria-hidden="true" />
+                        ) : (
+                          <ChevronsDownUp size={13} aria-hidden="true" />
+                        ),
+                        disabled: groupIds.length === 0,
+                        onSelect: toggleCollapseAll,
+                      },
+                    ],
+                  ]}
+                />
               </div>
             </div>
-            <div className="border-t border-line px-2 py-1.5">
+            <div className="px-2 pb-[7px]">
               <SearchInput
                 density="sm"
                 value={treeSearch}
                 onChange={(event) => setTreeSearch(event.target.value)}
                 onClear={() => setTreeSearch("")}
                 clearLabel="清除任务树搜索"
-                placeholder="搜索目录或任务"
+                placeholder="搜索任务、域名或目录"
                 aria-label="搜索任务树"
               />
             </div>
@@ -3348,8 +4146,20 @@ export function WorkbenchPage() {
               />
             </div>
           ) : null}
+          {treeDensity === "compact" ? (
+            <div
+              aria-hidden="true"
+              className="flex shrink-0 items-center gap-2 border-b border-line bg-surface-muted px-2 pb-[3px] pl-[42px] pt-[3px] text-[9px] font-semibold tracking-[0.03em] text-ink-3"
+            >
+              <span>任务</span>
+              <span className="ml-auto">状态 / 数据量</span>
+            </div>
+          ) : null}
           <div
-            className="min-h-0 flex-1 overflow-y-auto py-1.5 pl-1.5 pr-5"
+            className={cn(
+              "min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-2 pl-1.5 pr-1.5 [scrollbar-gutter:stable]",
+              treeDensity === "compact" ? "pt-[3px]" : "pt-1.5",
+            )}
             onContextMenu={(event) => {
               if ((event.target as HTMLElement).closest("[data-tree-row]")) return;
               event.preventDefault();
@@ -3432,16 +4242,17 @@ export function WorkbenchPage() {
               </>
             )}
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-t border-line bg-surface-muted px-2.5 py-1.5 text-[10.5px] text-ink-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-t border-line bg-surface-muted px-[9px] py-1 text-[10px] text-ink-3">
             <span>
               {taskNodeCount} 个任务 · {groupIds.length} 个目录
+              {attentionTotal ? ` · ${attentionTotal} 需关注` : ""}
             </span>
             <span>
               {searchNeedle ? (
                 `匹配 ${matchingTaskCount} 个任务`
               ) : (
                 <>
-                  <span className="hidden sm:inline">右键节点可新建</span>
+                  <span className="hidden sm:inline">双击详情 · 右键编辑</span>
                   <span className="sm:hidden">用 + 新建</span>
                 </>
               )}
@@ -3530,7 +4341,23 @@ export function WorkbenchPage() {
                         {formatNumber(recentCounts.queued)}
                       </b>
                     </span>
-                    <span>仅已结束运行可隐藏</span>
+                    <span title="当前列表有效商品合计；已清理结果不计入">
+                      有效商品{" "}
+                      <b className="font-semibold text-ink-2 tabular">
+                        {recentQuery.isPending ? "—" : formatNumber(validCount)}
+                      </b>
+                    </span>
+                    <span title="当前列表失败商品合计；已清理结果不计入">
+                      失败{" "}
+                      <b
+                        className={cn(
+                          "font-semibold tabular",
+                          failedCount > 0 ? "text-warning" : "text-ink-2",
+                        )}
+                      >
+                        {recentQuery.isPending ? "—" : formatNumber(failedCount)}
+                      </b>
+                    </span>
                   </p>
                 </div>
                 <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1.5">
@@ -3596,29 +4423,6 @@ export function WorkbenchPage() {
                     <span className="hidden lg:inline">回收站</span>
                   </Link>
                 </div>
-              </div>
-
-              <div className="flex flex-wrap divide-x divide-line border-t border-line bg-surface-muted">
-                {[
-                  ["最近运行", recentCounts.recent, "当前列表"],
-                  ["运行中", recentCounts.running, "实时"],
-                  ["排队中", recentCounts.queued, "等待槽位"],
-                  ["有效商品", validCount, "当前列表"],
-                  ["失败", failedCount, "当前列表"],
-                ].map(([label, value, hint]) => (
-                  <div
-                    key={String(label)}
-                    className="min-w-[94px] flex-1 px-2.5 py-1.5"
-                  >
-                    <div className="text-[10.5px] text-ink-3">{label}</div>
-                    <div className="flex items-baseline gap-1 text-[15px] leading-5 font-bold tabular text-ink">
-                      {recentQuery.isPending ? "—" : formatNumber(Number(value))}
-                      <span className="text-[10.5px] font-medium text-ink-3">
-                        {hint}
-                      </span>
-                    </div>
-                  </div>
-                ))}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5">
@@ -3849,40 +4653,6 @@ export function WorkbenchPage() {
                 }
               />
             </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line bg-surface-muted px-2.5 py-1.5 text-[11px] text-ink-3">
-              <span>
-                显示 <b className="text-ink-2 tabular">{recentItems.length}</b>
-              </span>
-              <span>
-                最近{" "}
-                <b className="text-ink-2 tabular">
-                  {formatNumber(recentCounts.recent)}
-                </b>
-              </span>
-              <span>
-                运行中{" "}
-                <b className="text-ink-2 tabular">
-                  {formatNumber(recentCounts.running)}
-                </b>
-              </span>
-              {recentView === "fields" ? (
-                <span>字段视图 · 左右滚动查看更多字段</span>
-              ) : null}
-              <span
-                className="tabular sm:ml-auto"
-                title={
-                  lastUpdatedAt
-                    ? `数据最近一次变化：${formatTime(
-                        new Date(lastUpdatedAt).toISOString(),
-                        true,
-                      )}；页面可见时运行中每 3 秒、空闲每 10 秒检查，数据无变化时不更新此时间。`
-                    : "页面可见时运行中每 3 秒、空闲每 10 秒检查，数据变化时更新此时间。"
-                }
-              >
-                最后更新 {lastUpdated}
-                {showRecentUpdating ? " · 更新中…" : ""}
-              </span>
-            </div>
           </section>
 
           {!bottomCollapsed ? (
@@ -3931,13 +4701,38 @@ export function WorkbenchPage() {
               >
                 {(
                   [
-                    ["logs", "运行日志", "日志"],
-                    ["data", "实时数据", "数据"],
-                    ["detail", "运行摘要", "摘要"],
-                    ["config", "运行配置", "配置"],
-                    ["files", "文件与导出", "文件"],
+                    {
+                      value: "logs",
+                      label: "运行日志",
+                      shortLabel: "日志",
+                      icon: ScrollText,
+                    },
+                    {
+                      value: "data",
+                      label: "实时数据",
+                      shortLabel: "数据",
+                      icon: Table2,
+                    },
+                    {
+                      value: "detail",
+                      label: "运行摘要",
+                      shortLabel: "摘要",
+                      icon: ClipboardList,
+                    },
+                    {
+                      value: "config",
+                      label: "运行配置",
+                      shortLabel: "配置",
+                      icon: SlidersHorizontal,
+                    },
+                    {
+                      value: "files",
+                      label: "文件与导出",
+                      shortLabel: "文件",
+                      icon: Download,
+                    },
                   ] as const
-                ).map(([value, label, shortLabel]) => (
+                ).map(({ value, label, shortLabel, icon: Icon }) => (
                   <button
                     key={value}
                     type="button"
@@ -3955,6 +4750,7 @@ export function WorkbenchPage() {
                       setBottomCollapsed(false);
                     }}
                   >
+                    <Icon size={12} aria-hidden="true" className="shrink-0" />
                     <span className="sm:hidden">{shortLabel}</span>
                     <span className="hidden sm:inline">{label}</span>
                     {value === "logs" && activeSelected ? (
@@ -4089,8 +4885,12 @@ export function WorkbenchPage() {
                     </button>
                   ) : null}
                   {selectedTaskUrl ? (
-                    <Link className="text-accent hover:underline" to={selectedTaskUrl}>
-                      打开运行详情
+                    <Link
+                      className="inline-flex h-7 items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-xs font-medium text-ink transition-colors hover:bg-surface-muted"
+                      to={selectedTaskUrl}
+                    >
+                      <ExternalLink size={13} aria-hidden="true" />
+                      运行详情
                     </Link>
                   ) : null}
                   <DescriptionModeToggle
@@ -4142,81 +4942,165 @@ export function WorkbenchPage() {
                     选择一个任务或运行查看任务配置、路径和计数。
                   </p>
                 ) : (
-                  <div className="px-2.5 py-2">
-                    <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
-                      {[
-                        ["任务", selectedLabel || selectedDefinition?.site_key || "—"],
-                        [
-                          "状态",
-                          selectedState
-                            ? taskStatusLabel(selectedState, selectedOutcome)
-                            : "未开始采集",
-                        ],
-                        ["运行编号", selectedTaskId || "—"],
-                        ["位置", selectedPath],
-                        [
-                          "规则",
-                          selectedDefinition
-                            ? selectedDefinition.rule_version
-                              ? `${selectedDefinition.rule_id} · 已就绪`
-                              : `${selectedDefinition.rule_id}（待接入）`
-                            : "—",
-                        ],
-                        [
-                          "当前数据",
-                          `${formatNumber(Number(selectedNode?.data_count ?? 0))} 条`,
-                        ],
-                        [
-                          "数据状态",
-                          selectedNode?.data_validity === "STALE_RULE"
-                            ? "旧规则数据"
-                            : selectedNode?.data_validity === "PARTIAL"
-                              ? "部分数据"
-                              : selectedNode?.data_validity === "EMPTY"
-                                ? "暂无数据"
-                                : selectedNode?.data_validity === "CURRENT"
-                                  ? "当前数据"
-                                  : "—",
-                        ],
-                        ["最近样本", selectedNode?.latest_sample_run?.task_id ?? "—"],
-                        [
-                          "市场 / 品类",
-                          selectedDefinition
-                            ? `${selectedDefinition.market || "—"} · ${selectedDefinition.category || "—"}`
-                            : "—",
-                        ],
-                        [
-                          "模式",
-                          selectedDefinition
-                            ? selectedDefinition.collection_mode === "sample"
-                              ? "试采"
-                              : "正式"
-                            : "—",
-                        ],
-                        [
-                          "有效 / 失败",
-                          `${formatNumber(Number(detailCounts.valid_products || 0))} / ${formatNumber(Number(detailCounts.failed_products || 0))}`,
-                        ],
-                        [
-                          "开始",
-                          compactTime(
-                            selectedRecent?.started_at ||
-                              selectedRecent?.created_at ||
-                              selectedNode?.current_run?.started_at,
-                          ),
-                        ],
-                      ].map(([label, value]) => (
-                        <div key={String(label)} className="min-w-0">
-                          <dt className="text-[10.5px] text-ink-3">{label}</dt>
-                          <dd
-                            className="truncate text-[11.5px] text-ink-2"
-                            title={String(value)}
-                          >
-                            {value}
-                          </dd>
+                  <div className="space-y-2 px-2.5 py-2">
+                    <div className="grid gap-2 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,1fr)]">
+                      <SummaryGroup icon={<Play size={13} />} title="运行">
+                        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 px-3 py-2.5 sm:grid-cols-3 xl:grid-cols-2">
+                          <SummaryFact
+                            label="任务"
+                            icon={<Folder size={11} />}
+                            value={selectedLabel || selectedDefinition?.site_key || "—"}
+                          />
+                          <SummaryFact
+                            label="状态"
+                            icon={<Activity size={11} />}
+                            value={
+                              selectedState ? (
+                                <Badge
+                                  tone={taskStatusTone(selectedState, selectedOutcome)}
+                                >
+                                  {taskStatusLabel(selectedState, selectedOutcome)}
+                                </Badge>
+                              ) : (
+                                <span className="text-ink-3">未开始采集</span>
+                              )
+                            }
+                          />
+                          <SummaryFact
+                            label="运行编号"
+                            icon={<FileText size={11} />}
+                            value={
+                              <span className="font-mono text-[11px]">
+                                {selectedTaskId || "—"}
+                              </span>
+                            }
+                          />
+                          <SummaryFact
+                            label="开始"
+                            icon={<Clock3 size={11} />}
+                            value={compactTime(
+                              selectedRecent?.started_at ||
+                                selectedRecent?.created_at ||
+                                selectedNode?.current_run?.started_at,
+                            )}
+                          />
+                          <SummaryFact
+                            label="位置"
+                            icon={<FolderTree size={11} />}
+                            value={selectedPath}
+                          />
+                          <SummaryFact
+                            label="规则"
+                            icon={<ShieldCheck size={11} />}
+                            value={
+                              selectedDefinition
+                                ? selectedDefinition.rule_version
+                                  ? `${selectedDefinition.rule_id} · 已就绪`
+                                  : `${selectedDefinition.rule_id}（待接入）`
+                                : "—"
+                            }
+                          />
+                        </dl>
+                      </SummaryGroup>
+
+                      <SummaryGroup icon={<Database size={13} />} title="采集结果">
+                        <div className="grid grid-cols-2 gap-2 px-3 pt-2.5">
+                          <SummaryMetric
+                            label="有效"
+                            value={formatNumber(selectedValidCount)}
+                            unit="件"
+                            tone="success"
+                            icon={<PackageCheck size={11} />}
+                          />
+                          <SummaryMetric
+                            label="失败"
+                            value={formatNumber(selectedFailedCount)}
+                            unit="件"
+                            tone={selectedFailedCount ? "warning" : "neutral"}
+                            icon={<CircleAlert size={11} />}
+                          />
                         </div>
-                      ))}
-                    </dl>
+                        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 px-3 py-2.5">
+                          <SummaryFact
+                            label="当前数据"
+                            icon={<Database size={11} />}
+                            value={`${formatNumber(Number(selectedNode?.data_count ?? 0))} 条`}
+                          />
+                          <SummaryFact
+                            label="数据状态"
+                            value={
+                              <Badge tone={selectedValidity.tone} dot={false}>
+                                {selectedValidity.label}
+                              </Badge>
+                            }
+                          />
+                          <SummaryFact
+                            label="模式"
+                            value={
+                              selectedDefinition
+                                ? selectedDefinition.collection_mode === "sample"
+                                  ? "试采"
+                                  : "正式"
+                                : "—"
+                            }
+                          />
+                          <SummaryFact
+                            label="市场 / 品类"
+                            value={
+                              selectedDefinition
+                                ? `${selectedDefinition.market || "—"} · ${selectedDefinition.category || "—"}`
+                                : "—"
+                            }
+                          />
+                          <SummaryFact
+                            label="最近样本"
+                            icon={<TestTube2 size={11} />}
+                            value={selectedNode?.latest_sample_run?.task_id ?? "—"}
+                            className="col-span-2"
+                          />
+                        </dl>
+                      </SummaryGroup>
+
+                      <SummaryGroup icon={<Network size={13} />} title="请求与出口">
+                        <div className="grid grid-cols-2 gap-2 px-3 pt-2.5">
+                          <SummaryMetric
+                            label="请求"
+                            value={
+                              selectedRequestTotal == null
+                                ? "—"
+                                : formatNumber(selectedRequestTotal)
+                            }
+                            unit="次"
+                            tone="info"
+                            icon={<Activity size={11} />}
+                          />
+                          <SummaryMetric
+                            label={selectedLive ? "当前速度" : "请求速度"}
+                            value={
+                              selectedRequestRate == null
+                                ? "—"
+                                : formatRate(selectedRequestRate)
+                            }
+                            unit={selectedLive ? "请求/分钟" : undefined}
+                            tone="neutral"
+                            icon={<Gauge size={11} />}
+                          />
+                        </div>
+                        <dl className="grid grid-cols-1 gap-y-2 px-3 py-2.5">
+                          <SummaryFact
+                            label="出口"
+                            icon={<Globe2 size={11} />}
+                            value={selectedProxy}
+                            title={selectedProxy}
+                          />
+                          <SummaryFact
+                            label="最后请求"
+                            icon={<Clock3 size={11} />}
+                            value={lastRequestLabel(selectedRecent)}
+                          />
+                        </dl>
+                      </SummaryGroup>
+                    </div>
                     {selectedTaskUrl || selectedNode?.node_type === "task" ? (
                       <div className="mt-3 flex flex-wrap gap-2">
                         {selectedNode?.node_type === "task" ? (
@@ -4252,12 +5136,12 @@ export function WorkbenchPage() {
                           </>
                         ) : null}
                         {selectedTaskUrl ? (
-                          <Link
-                            className="text-xs font-medium text-accent hover:underline"
-                            to={selectedTaskUrl}
-                          >
-                            打开完整运行详情
-                          </Link>
+                          <Button asChild size="sm" variant="secondary">
+                            <Link to={selectedTaskUrl}>
+                              <ExternalLink size={14} aria-hidden="true" />
+                              打开完整运行详情
+                            </Link>
+                          </Button>
                         ) : null}
                       </div>
                     ) : null}
@@ -4309,9 +5193,10 @@ export function WorkbenchPage() {
                     </p>
                     {selectedTaskUrl ? (
                       <Link
-                        className="w-fit text-[11px] font-medium text-accent hover:underline"
+                        className="inline-flex w-fit items-center gap-1 text-xs font-medium text-accent hover:underline"
                         to={selectedTaskUrl}
                       >
+                        <ExternalLink size={12} aria-hidden="true" />
                         打开运行详情查看文件记录
                       </Link>
                     ) : null}
@@ -4337,345 +5222,8 @@ export function WorkbenchPage() {
                 : "在根目录新建或批量创建"
               : treeMenu.node?.name
           }
-          groups={
-            treeMenu.kind === "create"
-              ? [
-                  [
-                    {
-                      key: "create-group",
-                      label: "新建目录",
-                      icon: <FolderPlus size={14} />,
-                      disabled: readOnly || formBusy !== "",
-                      onSelect: () =>
-                        openGroupDialogAt(
-                          treeMenu.node?.node_type === "group"
-                            ? treeMenu.node.node_id
-                            : null,
-                        ),
-                    },
-                    {
-                      key: "create-task",
-                      label: "新建单个任务",
-                      icon: <FileText size={14} />,
-                      disabled: readOnly || formBusy !== "",
-                      onSelect: () =>
-                        openTaskDialogAt(
-                          treeMenu.node?.node_type === "group"
-                            ? treeMenu.node.node_id
-                            : null,
-                        ),
-                    },
-                    {
-                      key: "create-bulk-import",
-                      label: "批量创建",
-                      title: "批量创建同类任务",
-                      icon: <ListPlus size={14} />,
-                      disabled: readOnly || formBusy !== "",
-                      onSelect: () =>
-                        openBulkImportAt(
-                          treeMenu.node?.node_type === "group"
-                            ? treeMenu.node.node_id
-                            : null,
-                        ),
-                    },
-                  ],
-                ]
-              : treeMenu.node?.node_type === "group"
-                ? [
-                    [
-                      {
-                        key: "node-group",
-                        label: "新建子目录",
-                        icon: <FolderPlus size={14} />,
-                        disabled: readOnly || formBusy !== "",
-                        onSelect: () => openGroupDialogAt(treeMenu.node!.node_id),
-                      },
-                      {
-                        key: "node-task",
-                        label: "新建任务",
-                        icon: <FileText size={14} />,
-                        disabled: readOnly || formBusy !== "",
-                        onSelect: () => openTaskDialogAt(treeMenu.node!.node_id),
-                      },
-                      {
-                        key: "node-bulk-import",
-                        label: "批量创建",
-                        title: "批量创建同类任务",
-                        icon: <ListPlus size={14} />,
-                        disabled: readOnly || formBusy !== "",
-                        onSelect: () => openBulkImportAt(treeMenu.node!.node_id),
-                      },
-                    ],
-                    [
-                      {
-                        key: "toggle-subtree",
-                        label: collapsed.has(treeMenu.node.node_id)
-                          ? "展开子树"
-                          : "折叠子树",
-                        icon: collapsed.has(treeMenu.node.node_id) ? (
-                          <ChevronsUpDown size={14} />
-                        ) : (
-                          <ChevronsDownUp size={14} />
-                        ),
-                        onSelect: () =>
-                          setCollapsed((current) => {
-                            const next = new Set(current);
-                            if (next.has(treeMenu.node!.node_id)) {
-                              next.delete(treeMenu.node!.node_id);
-                            } else {
-                              next.add(treeMenu.node!.node_id);
-                            }
-                            return next;
-                          }),
-                      },
-                    ],
-                    [
-                      {
-                        key: "group-rename",
-                        label: "重命名",
-                        icon: <Pencil size={14} />,
-                        disabled: readOnly,
-                        onSelect: () => openRenameDialog(treeMenu.node!),
-                      },
-                      {
-                        key: "group-move",
-                        label: "移动到…",
-                        icon: <FolderInput size={14} />,
-                        disabled: readOnly,
-                        onSelect: () => openMoveDialog(treeMenu.node!),
-                      },
-                      ...(subtreeHasTasks(treeMenu.node!.node_id)
-                        ? [
-                            {
-                              key: "group-cleanup",
-                              label: "清理数据…",
-                              hint: "清理目录下全部任务的过程数据、结果或任务",
-                              icon: <Trash2 size={14} />,
-                              danger: true,
-                              disabled: readOnly,
-                              onSelect: () =>
-                                setCleanupTarget({
-                                  kind: "group" as const,
-                                  nodeId: treeMenu.node!.node_id,
-                                  name: treeMenu.node!.name,
-                                }),
-                            },
-                          ]
-                        : []),
-                      {
-                        key: "group-dissolve",
-                        label: "解散目录",
-                        icon: <Trash2 size={14} />,
-                        danger: true,
-                        disabled: readOnly,
-                        onSelect: () => openDissolveDialog(treeMenu.node!),
-                      },
-                    ],
-                  ]
-                : (() => {
-                    const node = treeMenu.node!;
-                    const run = node.current_run;
-                    const runState = run?.state ?? null;
-                    const ruleReady = Boolean(node.definition?.rule_version);
-                    const build = node.build;
-                    const buildActive = Boolean(
-                      build &&
-                      ["QUEUED", "RUNNING", "PAUSED", "CANCEL_REQUESTED"].includes(
-                        build.state,
-                      ),
-                    );
-                    const buildCandidate = Boolean(
-                      build &&
-                      build.state === "FINISHED" &&
-                      build.outcome === "succeeded" &&
-                      !ruleReady,
-                    );
-                    const buildFailed = Boolean(
-                      build &&
-                      build.state === "FINISHED" &&
-                      build.outcome !== "succeeded" &&
-                      !ruleReady,
-                    );
-                    const canStart = ruleReady
-                      ? !run || (!isActiveState(runState) && runState !== null)
-                      : !buildActive && !buildCandidate && !buildFailed;
-                    const items: WorkbenchMenuItem[] = [];
-                    if (run?.can_continue) {
-                      items.push({
-                        key: "continue",
-                        label: "续采此运行",
-                        icon: <Play size={14} />,
-                        disabled: readOnly,
-                        onSelect: () => openRunConfig(run.task_id),
-                      });
-                    }
-                    if (
-                      !ruleReady &&
-                      (buildActive || buildCandidate || buildFailed) &&
-                      build
-                    ) {
-                      items.push({
-                        key: "view-build",
-                        label: buildActive
-                          ? "查看接入构建"
-                          : buildFailed
-                            ? "查看失败构建"
-                            : "查看候选规则",
-                        icon: <GitBranchPlus size={14} />,
-                        onSelect: () =>
-                          navigate(`/builds/${encodeURIComponent(build.build_id)}`),
-                      });
-                    }
-                    if (canStart) {
-                      items.push({
-                        key: "start",
-                        label: !ruleReady
-                          ? "接入并生成规则"
-                          : run
-                            ? "新建运行"
-                            : "开始采集",
-                        icon: !ruleReady ? (
-                          <GitBranchPlus size={14} />
-                        ) : (
-                          <Play size={14} />
-                        ),
-                        disabled: readOnly,
-                        onSelect: () => void runNode(node),
-                      });
-                    }
-                    if (runState === "RUNNING" || runState === "QUEUED") {
-                      items.push({
-                        key: "pause",
-                        label: "暂停运行",
-                        icon: <Pause size={14} />,
-                        disabled: readOnly,
-                        onSelect: () => void controlTask(run!, "pause"),
-                      });
-                    }
-                    if (runState === "PAUSED") {
-                      items.push({
-                        key: "resume",
-                        label: "继续运行",
-                        icon: <Play size={14} />,
-                        disabled: readOnly,
-                        onSelect: () => void controlTask(run!, "resume"),
-                      });
-                    }
-                    if (run && isActiveState(runState)) {
-                      items.push({
-                        key: "cancel",
-                        label: "取消运行",
-                        icon: <X size={14} />,
-                        disabled: readOnly,
-                        onSelect: () => void controlTask(run, "cancel"),
-                      });
-                    }
-                    const second: WorkbenchMenuItem[] = [
-                      {
-                        key: "task-detail",
-                        label: "打开任务详情",
-                        icon: <ExternalLink size={14} />,
-                        onSelect: () =>
-                          navigate(
-                            `/workbench/tasks/${encodeURIComponent(node.node_id)}`,
-                          ),
-                      },
-                    ];
-                    if (run) {
-                      second.push(
-                        {
-                          key: "run-config",
-                          label: "运行配置",
-                          icon: <SlidersHorizontal size={14} />,
-                          onSelect: () => {
-                            selectNode(node);
-                            setBottomTab("config");
-                            setBottomCollapsed(false);
-                          },
-                        },
-                        {
-                          key: "open",
-                          label: "打开运行详情",
-                          icon: <ExternalLink size={14} />,
-                          onSelect: () =>
-                            navigate(`/tasks/${encodeURIComponent(run.task_id)}`),
-                        },
-                        {
-                          key: "export",
-                          label: "导出本次运行",
-                          icon: <Download size={14} />,
-                          onSelect: () => {
-                            window.location.href = taskExportUrl(run.task_id);
-                          },
-                        },
-                      );
-                    }
-                    const third: WorkbenchMenuItem[] = [
-                      {
-                        key: "task-export",
-                        label: "导出任务结果",
-                        icon: <Download size={14} />,
-                        onSelect: () => {
-                          void exportWorkbenchTaskResult(node.node_id);
-                        },
-                      },
-                      {
-                        key: "task-rule",
-                        label: "规则与修复…",
-                        icon: <ShieldCheck size={14} />,
-                        onSelect: () => setRuleDrawerNode(node),
-                      },
-                      {
-                        key: "task-edit",
-                        label: "编辑任务",
-                        icon: <Pencil size={14} />,
-                        disabled: readOnly,
-                        onSelect: () => openEditTask(node),
-                      },
-                      {
-                        key: "task-rename",
-                        label: "重命名",
-                        icon: <Pencil size={14} />,
-                        disabled: readOnly,
-                        onSelect: () => openRenameDialog(node),
-                      },
-                      {
-                        key: "task-move",
-                        label: "移动到…",
-                        icon: <FolderInput size={14} />,
-                        disabled: readOnly,
-                        onSelect: () => openMoveDialog(node),
-                      },
-                      {
-                        key: "task-clone",
-                        label: "克隆任务…",
-                        hint: "可复制规则和运行数据",
-                        icon: <Copy size={14} />,
-                        disabled: readOnly,
-                        onSelect: () =>
-                          setCloneTarget({
-                            nodeId: node.node_id,
-                            name: node.name,
-                          }),
-                      },
-                      {
-                        key: "task-delete",
-                        label: "清理数据…",
-                        icon: <Trash2 size={14} />,
-                        danger: true,
-                        hint: "清理过程数据、结果或删除任务",
-                        disabled: readOnly,
-                        onSelect: () =>
-                          setCleanupTarget({
-                            kind: "node",
-                            nodeId: node.node_id,
-                            name: node.name,
-                          }),
-                      },
-                    ];
-                    return [items, second, third].filter((group) => group.length > 0);
-                  })()
-          }
+          groups={treeMenuSections.groups}
+          groupTitles={treeMenuSections.titles}
           onClose={() => setTreeMenu(null)}
         />
       ) : null}

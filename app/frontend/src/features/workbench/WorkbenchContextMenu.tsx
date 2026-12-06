@@ -26,6 +26,8 @@ interface WorkbenchContextMenuProps {
   label: string;
   header?: string;
   groups: WorkbenchMenuItem[][];
+  /** Optional heading for each group, aligned with `groups` by index. */
+  groupTitles?: Array<string | null | undefined>;
   busy?: boolean;
   onClose: () => void;
 }
@@ -40,6 +42,7 @@ export function WorkbenchContextMenu({
   label,
   header,
   groups,
+  groupTitles,
   busy = false,
   onClose,
 }: WorkbenchContextMenuProps) {
@@ -139,6 +142,11 @@ export function WorkbenchContextMenu({
         {groups.map((group, groupIndex) => (
           <div key={`group-${groupIndex}`}>
             {groupIndex > 0 ? <div className="my-1 h-px bg-line" /> : null}
+            {groupTitles?.[groupIndex] ? (
+              <p className="px-2 pb-0.5 pt-1 text-[10px] font-semibold tracking-wide text-ink-3">
+                {groupTitles[groupIndex]}
+              </p>
+            ) : null}
             {group.map((item) =>
               item.key === "sep" ? (
                 <div key={item.key} className="my-1 h-px bg-line" />

@@ -16,11 +16,12 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import threading
 from bisect import bisect_right
 from collections import deque
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,11 @@ LEVELS = frozenset({"all", "errors", "retry", "429"})
 FILTER_MATCHES = frozenset({"all", "any"})
 ORDERS = frozenset({"desc", "asc"})
 TRUNCATION_REASONS = frozenset({"records", "bytes"})
+
+DEFAULT_RATE_WINDOW_SECONDS = 60
+_STATS_CACHE_LIMIT = 64
+_STATS_LOCK = threading.Lock()
+_STATS_CACHE: dict[str, dict[str, Any]] = {}
 
 STRING_OPERATORS = frozenset(
     {
@@ -541,3 +547,96 @@ def request_log_fingerprint(
 
 def request_log_etag(fingerprint: str) -> str:
     return f'"{fingerprint}"'
+
+
+def request_log_stats(
+    path: str | Path,
+    *,
+    now: datetime | None = None,
+    started_at: str | datetime | None = None,
+    window_seconds: int = DEFAULT_RATE_WINDOW_SECONDS,
+) -> dict[str, Any]:
+    """Return a cheap total and recent request rate for one log.
+
+    The cache reads only bytes appended since the previous call, so a list page
+    can show request counts without reparsing every log.  ``recent_per_minute``
+    is anchored to ``now``: a stalled or paused run drops to zero instead of
+    reporting its previous speed.  The returned rate uses the configured window
+    as the denominator, shortened to the run's elapsed time at startup.
+    """
+
+    path = Path(path)
+    now = (now or datetime.now(UTC)).astimezone(UTC)
+    window = max(1, int(window_seconds))
+    missing = {
+        "available": False,
+        "total": 0,
+        "recent_per_minute": None,
+        "last_request_at": None,
+        "window_seconds": window,
+    }
+    try:
+        stat = path.stat()
+    except OSError:
+        with _STATS_LOCK:
+            _STATS_CACHE.pop(str(path), None)
+        return missing
+
+    key = str(path)
+    with _STATS_LOCK:
+        state = _STATS_CACHE.get(key)
+        if state is None or stat.st_size < state["offset"]:
+            state = {"offset": 0, "total": 0, "timestamps": deque(), "last_ts": None}
+            _STATS_CACHE[key] = state
+        if stat.st_size > state["offset"]:
+            try:
+                with path.open("rb") as handle:
+                    handle.seek(state["offset"])
+                    data = handle.read(stat.st_size - state["offset"])
+            except OSError:
+                return missing
+            ended = data.rfind(b"\n")
+            if ended >= 0:
+                chunk = data[: ended + 1]
+                for raw_line in chunk.splitlines():
+                    if not raw_line.strip():
+                        continue
+                    try:
+                        payload = json.loads(raw_line.decode("utf-8", errors="replace"))
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(payload, dict) or payload.get("event") == "truncated":
+                        continue
+                    timestamp = _parse_ts(payload.get("ts"))
+                    if timestamp is None:
+                        continue
+                    state["total"] += 1
+                    state["timestamps"].append(timestamp)
+                    state["last_ts"] = timestamp
+                state["offset"] += len(chunk)
+
+        cutoff = now - timedelta(seconds=window * 2)
+        timestamps: deque[datetime] = state["timestamps"]
+        while timestamps and timestamps[0] < cutoff:
+            timestamps.popleft()
+        recent_cutoff = now - timedelta(seconds=window)
+        recent = sum(1 for timestamp in timestamps if timestamp >= recent_cutoff)
+        total = int(state["total"])
+        last_ts: datetime | None = state["last_ts"]
+        while len(_STATS_CACHE) > _STATS_CACHE_LIMIT:
+            _STATS_CACHE.pop(next(iter(_STATS_CACHE)))
+
+    if total <= 0:
+        return missing
+
+    started = _parse_ts(started_at) if isinstance(started_at, str) else started_at
+    elapsed = float(window)
+    if isinstance(started, datetime):
+        elapsed = min(elapsed, max(1.0, (now - started.astimezone(UTC)).total_seconds()))
+    return {
+        "available": True,
+        "total": total,
+        "recent_per_minute": round(recent / elapsed * 60, 2),
+        "last_request_at": _iso_ms(last_ts) if last_ts is not None else None,
+        "window_seconds": window,
+    }

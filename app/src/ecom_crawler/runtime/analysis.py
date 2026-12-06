@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
-from collections import Counter, OrderedDict
+from collections import Counter, OrderedDict, deque
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -25,6 +25,7 @@ DEFAULT_BUCKET_SECONDS = 60
 LONG_RUN_BUCKET_SECONDS = 300
 LONG_RUN_THRESHOLD_SECONDS = 3600
 RECENT_BUCKETS = 5
+REQUEST_RATE_WINDOW_SECONDS = 60
 FAILURE_PEAK_MIN = 4
 FAILURE_REASON_LIMIT = 5
 
@@ -641,6 +642,8 @@ def build_analysis(
     finished = _parse_ts(task.finished_at)
     observed = finished or last_event_ts or now
     observed = max(observed, started)
+    rate_anchor = now if task.state not in TERMINAL_STATES else (finished or now)
+    rate_anchor = max(rate_anchor, started)
     run_seconds = _as_float(task.counters.get("run_seconds"))
     if run_seconds <= 0:
         run_seconds = max(0.0, (observed - started).total_seconds())
@@ -672,6 +675,9 @@ def build_analysis(
     request_total = request_retries = request_errors = request_rate_limited = 0
     request_status_classes = {"2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0, "none": 0}
     request_buckets: dict[datetime, dict[str, int]] = {}
+    recent_request_ts: deque[datetime] = deque()
+    recent_per_minute = 0.0
+    recent_window_seconds = float(REQUEST_RATE_WINDOW_SECONDS)
     last_request_ts: datetime | None = None
     if requests_available:
         for payload, ok in _iter_jsonl(requests_path):
@@ -687,6 +693,13 @@ def build_analysis(
                 continue
             if last_request_ts is None or timestamp > last_request_ts:
                 last_request_ts = timestamp
+            while (
+                recent_request_ts
+                and recent_request_ts[0]
+                < timestamp - timedelta(seconds=REQUEST_RATE_WINDOW_SECONDS * 2)
+            ):
+                recent_request_ts.popleft()
+            recent_request_ts.append(timestamp)
             status = _as_int(payload.get("status"))
             attempt = max(1, _as_int(payload.get("attempt"), 1))
             request_total += 1
@@ -725,6 +738,20 @@ def build_analysis(
             requests_reason = "empty"
         if last_request_ts is not None and last_request_ts > observed:
             observed = last_request_ts
+        if last_request_ts is not None:
+            rate_anchor = max(rate_anchor, last_request_ts)
+        recent_cutoff = rate_anchor - timedelta(
+            seconds=REQUEST_RATE_WINDOW_SECONDS
+        )
+        while recent_request_ts and recent_request_ts[0] < recent_cutoff:
+            recent_request_ts.popleft()
+        recent_window_seconds = min(
+            float(REQUEST_RATE_WINDOW_SECONDS),
+            max(1.0, (rate_anchor - started).total_seconds()),
+        )
+        recent_per_minute = round(
+            len(recent_request_ts) / recent_window_seconds * 60, 2
+        )
     else:
         requests_reason = "legacy"
 
@@ -738,6 +765,9 @@ def build_analysis(
             "average_per_minute": round(request_total / run_seconds * 60, 2)
             if run_seconds > 0
             else 0,
+            "recent_per_minute": recent_per_minute,
+            "recent_window_seconds": round(recent_window_seconds, 1),
+            "last_request_at": _iso(last_request_ts),
         }
         if requests_available
         else None
@@ -975,6 +1005,7 @@ def analysis_fingerprint(
     bucket_seconds: int | None,
     start: datetime | None = None,
     end: datetime | None = None,
+    now: datetime | None = None,
 ) -> str:
     out_dir = Path(out_dir)
     stats: list[tuple[str, int | None, int | None]] = []
@@ -986,6 +1017,10 @@ def analysis_fingerprint(
             stats.append((name, None, None))
         else:
             stats.append((name, stat.st_mtime_ns, stat.st_size))
+    live_bucket = None
+    if task.state not in TERMINAL_STATES:
+        anchor = (now or datetime.now(UTC)).astimezone(UTC)
+        live_bucket = int(anchor.timestamp()) // 5
     payload = {
         "task_id": task.task_id,
         "state": task.state,
@@ -997,6 +1032,7 @@ def analysis_fingerprint(
         "bucket_seconds": bucket_seconds,
         "start": _iso(start),
         "end": _iso(end),
+        "live_bucket": live_bucket,
         "stats": stats,
     }
     return hashlib.sha1(
@@ -1028,6 +1064,7 @@ def build_analysis_cached(
         bucket_seconds=bucket_seconds,
         start=start,
         end=end,
+        now=now,
     )
     with _CACHE_LOCK:
         cached = _CACHE.get(fingerprint)

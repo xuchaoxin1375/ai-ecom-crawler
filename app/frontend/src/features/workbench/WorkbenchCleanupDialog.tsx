@@ -890,7 +890,7 @@ export function WorkbenchCleanupDialog({
 
                   <button
                     type="button"
-                    className="text-left text-[11px] text-accent underline underline-offset-2 hover:text-accent-hover"
+                    className="text-left text-xs text-accent underline underline-offset-2 hover:text-accent-hover"
                     onClick={() => {
                       const next = !customOpen;
                       setCustomOpen(next);

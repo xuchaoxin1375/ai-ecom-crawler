@@ -1,5 +1,5 @@
 import type { TaskAnalysis } from "../../../lib/api";
-import { formatNumber } from "../../../lib/format";
+import { formatClock, formatNumber } from "../../../lib/format";
 import { formatRate } from "./analysis";
 
 function concurrencyText(value: TaskAnalysis["runtime"]): string {
@@ -37,8 +37,22 @@ export function TaskRuntimeFacts({
   const proxy = runtime?.proxy || fallbackProxy || "";
   const requests = analysis?.requests;
   const available = Boolean(requests?.available);
-  const perMinute = available ? Number(requests?.average_per_minute ?? 0) : null;
+  const activeRun = Boolean(
+    analysis && ["RUNNING", "PAUSING", "CANCELLING"].includes(analysis.scope.state),
+  );
+  const currentPerMinute =
+    available && requests?.recent_per_minute != null
+      ? Number(requests.recent_per_minute)
+      : null;
+  const averagePerMinute = available ? Number(requests?.average_per_minute ?? 0) : null;
+  const perMinute = activeRun
+    ? (currentPerMinute ?? averagePerMinute)
+    : averagePerMinute;
   const perSecond = perMinute === null ? null : perMinute / 60;
+  const recentWindow = Math.round(requests?.recent_window_seconds ?? 60);
+  const lastRequest = requests?.last_request_at
+    ? formatClock(requests.last_request_at, true)
+    : null;
   const rate = runtime?.rate;
   const rateText =
     rate?.per_domain_rps === null || rate?.per_domain_rps === undefined
@@ -52,6 +66,15 @@ export function TaskRuntimeFacts({
     `延迟 ${rate?.delay_ms ?? "—"} ms`,
     `重试 ${rate?.max_attempts ?? "—"}`,
   ];
+  const speedDetail =
+    perMinute === null
+      ? "运行产生请求后显示"
+      : [
+          `${formatRate(perMinute)} 请求/分钟`,
+          activeRun ? `最近 ${recentWindow} 秒` : "全程平均",
+          `${formatNumber(requests?.total ?? 0)} 总请求`,
+          ...(activeRun && lastRequest ? [`最后请求 ${lastRequest}`] : []),
+        ].join(" · ");
 
   return (
     <section className="rounded-panel border border-line bg-surface px-4 py-3">
@@ -69,11 +92,9 @@ export function TaskRuntimeFacts({
         )}
         {fact("限速", rateText, detailParts.join(" · "))}
         {fact(
-          "请求速度",
+          activeRun ? "当前请求速度" : analysis ? "平均请求速度" : "请求速度",
           perSecond === null ? "等待数据" : `${perSecond.toFixed(2)} 请求/秒`,
-          perMinute === null
-            ? "运行产生请求后显示"
-            : `${formatRate(perMinute)} 请求/分钟 · ${formatNumber(requests?.total ?? 0)} 总请求`,
+          speedDetail,
         )}
         {fact(
           "请求结果",

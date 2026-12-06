@@ -6,6 +6,7 @@ import json
 import tempfile
 import unittest
 import zipfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -433,6 +434,39 @@ class WorkbenchApiTests(unittest.TestCase):
             node_id, parent_id=nested_id, name="fixture-copy"
         )
         return group_id, [node_id, cloned_id]
+
+    def test_tree_run_counts_fall_back_to_items_when_task_counters_are_sparse(
+        self,
+    ) -> None:
+        """Tree progress must survive task rows that only store elapsed seconds."""
+        _, node_id = self.create_task_node()
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        task_id = started.json()["task"]["task_id"]
+        self.store.update_task(task_id, state="PAUSED")
+        for index in range(6):
+            self.store.add_item(
+                WorkItem(
+                    task_id=task_id,
+                    item_id=f"tree-progress-{index}",
+                    item_type="product",
+                    url=f"https://fixture.example/product/{index}",
+                    normalized_url=f"https://fixture.example/product/{index}",
+                    stage="product",
+                    state="DONE" if index < 2 else "PENDING",
+                )
+            )
+
+        tree = self.client.get("/api/workbench/tree")
+        self.assertEqual(tree.status_code, 200, tree.text)
+        node = next(
+            item for item in tree.json()["nodes"] if item["node_id"] == node_id
+        )
+        counts = node["current_run"]["counts"]
+        self.assertEqual(counts["processed_products"], 2)
+        self.assertEqual(counts["product_candidates"], 6)
+        self.assertEqual(counts["pending_products"], 4)
+        self.assertEqual(counts["pending"], 4)
 
     def test_workbench_state_returns_task_live_state_without_structure(self) -> None:
         _, node_id = self.create_task_node()
@@ -1965,6 +1999,34 @@ class WorkbenchApiTests(unittest.TestCase):
         history = self.client.get(f"/api/tasks/{task['task_id']}/events/history")
         self.assertEqual(history.status_code, 200, history.text)
         self.assertEqual(history.json()["items"], [])
+
+    def test_recent_payload_includes_request_count_and_rate(self) -> None:
+        _, node_id = self.create_task_node()
+        task_id = self.start_finished_run(node_id)
+        now = datetime.now(UTC)
+        rows = [
+            {
+                "ts": (now - timedelta(seconds=seconds))
+                .isoformat()
+                .replace("+00:00", "Z"),
+                "attempt": 1,
+                "engine": "static",
+                "status": 200,
+                "url": f"https://fixture.example/p/{seconds}",
+            }
+            for seconds in (20, 10, 2)
+        ]
+        (self.out_root / task_id / "requests.ndjson").write_text(
+            "\n".join(json.dumps(row) for row in rows) + "\n",
+            encoding="utf-8",
+        )
+
+        item = self.client.get("/api/workbench/recent").json()["items"][0]
+        requests = item["requests"]
+        self.assertTrue(requests["available"])
+        self.assertEqual(requests["total"], 3)
+        self.assertIsNotNone(requests["last_request_at"])
+        self.assertGreater(requests["recent_per_minute"], 0)
 
     def test_task_result_cache_keeps_only_list_fields_and_reloads_changed_file(
         self,

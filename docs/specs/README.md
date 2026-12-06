@@ -35,6 +35,7 @@ updated: 2026-12-06
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | [SPEC-118](SPEC-118.md) | 全局命令面板 | verified | OpenCode | [118](../118-命令面板设计.md) | 已验收（2026-12-06）；本切片收口 | 页眉入口、双快捷键、17 条纯文本命令、工作台 `?new=` 深链和退出登录确认已完成 | 前端 90 文件 582 项、lint／typecheck／format／build；8765 1280／390／320 与临时 8896 退出登录走查；证据在仓库外 `workbench/command-palette-20261205/` |
+| [SPEC-121](SPEC-121.md) | 工作台任务树 A 稿落地 | implemented | OpenCode | [121](../121-工作台任务树A稿落地设计.md) | 按本 spec 任务表；待项目方验收 | 状态优先行、标准／紧凑视图、目录聚合、右键分组和 320px 默认宽度已完成 | 前端 91 文件 601 项、lint／typecheck／design:check／format／build；8765 1440／390／320 走查；证据在仓库外 `workbench/tree-a-20261206/` |
 | [SPEC-119](SPEC-119.md) | 规则版本页签与版本切换 | verified | OpenCode | [119](../119-规则版本选择与任务数据维护设计.md) | 已验收（2026-12-06）；P0 收口 | 规则页签、表格/卡片切换、共享排序、源码弹窗、`switch-current` | 后端 `api` 267 项、ruff／OpenAPI；前端 90 文件 584 项、lint／typecheck／format／build；8765 `n-ff444e03c9a6` 1280／390 走查 |
 | [SPEC-119B](SPEC-119B.md) | 按历史规则启动与任务详情数据维护 | verified | OpenCode | [119](../119-规则版本选择与任务数据维护设计.md) | 已验收（2026-12-06）；P1/P2 收口 | 启动预览／启动接受 `rule_version`、历史规则确认与快照、数据维护卡与清理对话框约束 | 后端 `api` 268 项、ruff／OpenAPI；前端 90 文件 582 项、lint／typecheck／format／design:check／build；8765 版本行启动预览、数据维护与 390／320 走查 |
 | [SPEC-120](SPEC-120.md) | 前端开发契约与原生控件门禁 | verified | OpenCode | [120](../120-前端开发契约.md) | 已验收（2026-12-06）；本切片收口 | 组件选择表、`design:check`、基线例外、规则版本表迁移 DataTable | `design:check` 13 个原生控件在 10 个文件内通过；临时 `<table>` 探针按预期失败；1280 表头 40px／14px 实测；390／320 无页面级横向溢出 |

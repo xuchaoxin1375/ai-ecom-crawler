@@ -1,0 +1,1391 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>任务目录树改版 · 三个设计方向</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5c4a'/%3E%3Cpath d='M16 7l9 5-9 5-9-5 9-5z' fill='none' stroke='white' stroke-width='2'/%3E%3Cpath d='M7 17l9 5 9-5' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="draft-shared.css">
+  <style>
+    body.index-page {
+      height: auto;
+      min-height: 100%;
+      overflow: auto;
+      background:
+        radial-gradient(circle at 12% 0%, rgb(31 92 74 / 6%), transparent 28rem),
+        var(--canvas);
+    }
+
+    .index-wrap {
+      width: min(1180px, calc(100% - 40px));
+      margin: 0 auto;
+      padding: 26px 0 54px;
+    }
+
+    .index-topbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 22px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .index-brand {
+      display: flex;
+      width: 34px;
+      height: 34px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .index-brand-label {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .index-brand-label strong {
+      font-size: 12.5px;
+      font-weight: 650;
+    }
+
+    .index-brand-label span {
+      color: var(--ink-3);
+      font-size: 10px;
+    }
+
+    .index-top-links {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-left: auto;
+    }
+
+    .index-tag {
+      display: inline-flex;
+      height: 22px;
+      align-items: center;
+      gap: 4px;
+      padding: 0 7px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--ink-3);
+      font-size: 9.5px;
+      font-weight: 500;
+      white-space: nowrap;
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.65fr);
+      gap: 34px;
+      align-items: end;
+      padding: 42px 0 30px;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+    }
+
+    .eyebrow::before {
+      content: "";
+      width: 18px;
+      height: 1px;
+      background: var(--accent);
+    }
+
+    .hero h1 {
+      max-width: 760px;
+      margin: 13px 0 12px;
+      font-size: clamp(30px, 4.2vw, 48px);
+      font-weight: 660;
+      letter-spacing: -0.035em;
+      line-height: 1.12;
+      text-wrap: balance;
+    }
+
+    .hero h1 em {
+      color: var(--accent);
+      font-style: normal;
+    }
+
+    .hero h1 .nowrap {
+      white-space: nowrap;
+    }
+
+    .hero-lead {
+      max-width: 680px;
+      margin: 0;
+      color: var(--ink-2);
+      font-size: 13px;
+      line-height: 1.85;
+    }
+
+    .hero-lead .mono {
+      padding: 1px 4px;
+      border-radius: 3px;
+      background: var(--surface-sunken);
+      color: var(--ink-2);
+      font-size: 11px;
+    }
+
+    .hero-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 18px;
+    }
+
+    .hero-meta span {
+      display: inline-flex;
+      height: 24px;
+      align-items: center;
+      padding: 0 8px;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      background: var(--surface);
+      color: var(--ink-3);
+      font-size: 10px;
+      white-space: nowrap;
+    }
+
+    .hero-side {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface);
+      box-shadow: var(--shadow-card);
+      overflow: hidden;
+    }
+
+    .hero-side-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface-muted);
+      padding: 9px 12px;
+      color: var(--ink-3);
+      font-size: 9.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+
+    .hero-side-row {
+      display: grid;
+      grid-template-columns: 26px minmax(0, 1fr) auto;
+      gap: 8px;
+      align-items: center;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .hero-side-row:last-child {
+      border-bottom: 0;
+    }
+
+    .hero-side-letter {
+      display: flex;
+      width: 24px;
+      height: 24px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 5px;
+      background: var(--surface-sunken);
+      color: var(--ink-2);
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 650;
+    }
+
+    .hero-side-row.rec .hero-side-letter {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .hero-side-row strong {
+      display: block;
+      font-size: 10.5px;
+      font-weight: 650;
+    }
+
+    .hero-side-row small {
+      display: block;
+      color: var(--ink-3);
+      font-size: 9px;
+    }
+
+    .hero-side-row em {
+      color: var(--ink-3);
+      font-size: 9px;
+      font-style: normal;
+      white-space: nowrap;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      gap: 12px;
+      margin: 26px 0 12px;
+    }
+
+    .section-head h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+
+    .section-head p {
+      margin: 0;
+      color: var(--ink-3);
+      font-size: 10.5px;
+    }
+
+    .problem-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .problem {
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--surface);
+      padding: 10px 11px;
+    }
+
+    .problem .num {
+      color: var(--line-strong);
+      font-family: var(--mono);
+      font-size: 9px;
+      font-weight: 600;
+    }
+
+    .problem strong {
+      display: block;
+      margin-top: 5px;
+      font-size: 10.5px;
+      font-weight: 650;
+      line-height: 1.45;
+    }
+
+    .problem p {
+      margin: 4px 0 0;
+      color: var(--ink-3);
+      font-size: 9.5px;
+      line-height: 1.6;
+    }
+
+    .draft-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      align-items: start;
+    }
+
+    .draft-card {
+      position: relative;
+      display: flex;
+      min-width: 0;
+      flex-direction: column;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface);
+      box-shadow: var(--shadow-card);
+      overflow: hidden;
+    }
+
+    .draft-card.recommended {
+      border-color: rgb(31 92 74 / 35%);
+      box-shadow: 0 0 0 1px rgb(31 92 74 / 12%), var(--shadow-card);
+    }
+
+    .ribbon {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      z-index: 2;
+      display: inline-flex;
+      height: 20px;
+      align-items: center;
+      padding: 0 7px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 9px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+
+    .draft-card-head {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 13px 14px 10px;
+    }
+
+    .letter {
+      display: flex;
+      width: 27px;
+      height: 27px;
+      flex: none;
+      align-items: center;
+      justify-content: center;
+      border-radius: 6px;
+      background: var(--surface-sunken);
+      color: var(--ink-2);
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 650;
+    }
+
+    .recommended .letter {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .draft-card-head h3 {
+      margin: 0;
+      font-size: 13.5px;
+      font-weight: 660;
+      letter-spacing: -0.01em;
+      line-height: 1.35;
+    }
+
+    .draft-card-head p {
+      margin: 2px 0 0;
+      color: var(--ink-3);
+      font-size: 9.5px;
+      line-height: 1.5;
+    }
+
+    .mini {
+      height: 210px;
+      margin: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--surface-muted);
+      padding: 8px;
+      overflow: hidden;
+      font-size: 8px;
+      line-height: 1.35;
+    }
+
+    .mini-head {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+      margin: -8px -8px 6px;
+      padding: 7px 8px 6px;
+      color: var(--ink-2);
+      font-weight: 600;
+    }
+
+    .mini-head i {
+      display: inline-flex;
+      height: 13px;
+      align-items: center;
+      padding: 0 4px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      color: var(--ink-3);
+      font-style: normal;
+      font-size: 7px;
+      font-weight: 500;
+    }
+
+    .mini-head b {
+      margin-left: auto;
+      border-radius: 3px;
+      background: var(--accent);
+      padding: 2px 5px;
+      color: #fff;
+      font-size: 7px;
+      font-weight: 600;
+    }
+
+    .mini-filter {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 5px;
+      color: var(--ink-3);
+      font-size: 7px;
+    }
+
+    .mini-filter span {
+      padding: 1px 4px;
+      border-radius: 999px;
+    }
+
+    .mini-filter .on {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: var(--shadow-xs);
+      font-weight: 600;
+    }
+
+    .mini-filter .mini-view {
+      display: inline-flex;
+      gap: 1px;
+      margin-left: auto;
+      padding: 1px;
+      border: 1px solid var(--line);
+      border-radius: 3px;
+      background: var(--surface-muted);
+      font-size: 6px;
+    }
+
+    .mini-filter .mini-view b,
+    .mini-filter .mini-view i {
+      padding: 0 3px;
+      border-radius: 2px;
+      font-style: normal;
+      font-weight: 550;
+      line-height: 1.5;
+    }
+
+    .mini-filter .mini-view b {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .mini-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      min-height: 25px;
+      border-radius: 3px;
+      padding: 3px 5px 3px 6px;
+      background: var(--surface);
+      margin-top: 3px;
+    }
+
+    .mini-row.sel {
+      background: var(--accent-soft);
+    }
+
+    .mini-row .ico {
+      width: 6px;
+      height: 6px;
+      flex: none;
+      border: 1px solid currentColor;
+      border-radius: 50%;
+    }
+
+    .mini-row .ico.run {
+      color: var(--info);
+      background: var(--info);
+    }
+
+    .mini-row .ico.warn {
+      color: var(--warning);
+      background: var(--warning-soft);
+    }
+
+    .mini-row .txt {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .mini-row .txt strong {
+      display: block;
+      overflow: hidden;
+      color: var(--ink);
+      font-size: 8px;
+      font-weight: 600;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .mini-row .txt small {
+      display: block;
+      overflow: hidden;
+      color: var(--ink-3);
+      font-size: 7px;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .mini-row .st {
+      flex: none;
+      color: var(--info);
+      font-size: 7px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .mini-row .st.warn {
+      color: var(--warning);
+    }
+
+    .mini-group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 4px;
+      padding: 3px 4px;
+      color: var(--ink-2);
+      font-size: 7.5px;
+      font-weight: 600;
+    }
+
+    .mini-group em {
+      margin-left: auto;
+      color: var(--ink-3);
+      font-style: normal;
+      font-size: 6.5px;
+      font-weight: 500;
+    }
+
+    .mini-band {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin: 5px -8px 4px;
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      background: #eef1e9;
+      padding: 4px 8px;
+      color: var(--ink-2);
+      font-size: 7.5px;
+      font-weight: 650;
+    }
+
+    .mini-band em {
+      margin-left: auto;
+      color: var(--ink-3);
+      font-style: normal;
+      font-size: 6.5px;
+      font-weight: 500;
+    }
+
+    .mini-card {
+      margin: 5px 3px 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      background: var(--surface);
+      padding: 5px 6px;
+      box-shadow: var(--shadow-xs);
+    }
+
+    .mini-card strong {
+      display: block;
+      overflow: hidden;
+      color: var(--ink);
+      font-size: 8px;
+      font-weight: 650;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .mini-tags {
+      display: flex;
+      gap: 3px;
+      margin-top: 3px;
+    }
+
+    .mini-tag {
+      display: inline-flex;
+      border-radius: 999px;
+      padding: 1px 4px;
+      font-size: 6.5px;
+      font-weight: 600;
+    }
+
+    .mini-tag.run {
+      background: var(--info-soft);
+      color: var(--info);
+    }
+
+    .mini-tag.warn {
+      background: var(--warning-soft);
+      color: var(--warning);
+    }
+
+    .mini-tag.danger {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .mini-note {
+      margin-top: 4px;
+      border-radius: 3px;
+      background: var(--danger-soft);
+      padding: 3px 4px;
+      color: var(--danger);
+      font-size: 6.5px;
+      line-height: 1.45;
+    }
+
+    .mini-bar {
+      height: 2px;
+      margin-top: 4px;
+      border-radius: 99px;
+      background: var(--surface-sunken);
+      overflow: hidden;
+    }
+
+    .mini-bar i {
+      display: block;
+      height: 100%;
+      border-radius: inherit;
+      background: var(--info);
+    }
+
+    .mini-c .mini-row.c {
+      min-height: 21px;
+      padding: 2px 4px;
+    }
+
+    .mini-c .mini-row.c em {
+      color: var(--info);
+      font-style: normal;
+      font-size: 7px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .mini-inspector {
+      margin: 5px -8px -8px;
+      border-top: 1px solid var(--line);
+      background: var(--surface);
+      padding: 6px 8px 8px;
+    }
+
+    .mini-inspector > span {
+      display: block;
+      color: var(--ink-3);
+      font-size: 6px;
+      font-weight: 650;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .mini-inspector > strong {
+      display: block;
+      margin-top: 2px;
+      font-size: 8px;
+      font-weight: 650;
+    }
+
+    .mini-inspector .mini-bar {
+      margin-top: 5px;
+    }
+
+    .mini-btns {
+      display: flex;
+      gap: 3px;
+      margin-top: 5px;
+    }
+
+    .mini-btns b,
+    .mini-btns span {
+      border-radius: 3px;
+      padding: 2px 4px;
+      font-size: 6.5px;
+      font-weight: 550;
+    }
+
+    .mini-btns b {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .mini-btns span {
+      border: 1px solid var(--line);
+      color: var(--ink-2);
+    }
+
+    .draft-card-body {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      gap: 9px;
+      padding: 11px 14px 14px;
+    }
+
+    .claim {
+      margin: 0;
+      color: var(--ink-2);
+      font-size: 10.5px;
+      line-height: 1.65;
+    }
+
+    .fit {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .fit span {
+      display: inline-flex;
+      height: 20px;
+      align-items: center;
+      padding: 0 6px;
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      background: var(--surface-muted);
+      color: var(--ink-3);
+      font-size: 8.5px;
+      white-space: nowrap;
+    }
+
+    .tradeoffs {
+      display: grid;
+      gap: 5px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    .tradeoffs li {
+      display: grid;
+      grid-template-columns: 28px minmax(0, 1fr);
+      gap: 6px;
+      color: var(--ink-2);
+      font-size: 9.5px;
+      line-height: 1.55;
+    }
+
+    .tradeoffs b {
+      align-self: start;
+      border-radius: 3px;
+      padding: 1px 4px;
+      font-size: 8px;
+      font-weight: 650;
+      text-align: center;
+    }
+
+    .tradeoffs .pro b {
+      background: var(--success-soft);
+      color: var(--success);
+    }
+
+    .tradeoffs .con b {
+      background: var(--warning-soft);
+      color: var(--warning);
+    }
+
+    .draft-card-foot {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin-top: auto;
+      padding-top: 3px;
+    }
+
+    .draft-card-foot .btn {
+      height: 28px;
+      padding: 0 10px;
+      font-size: 10.5px;
+    }
+
+    .draft-card-foot .metrics {
+      margin-left: auto;
+      color: var(--ink-3);
+      font-size: 8.5px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .recommendation {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      gap: 14px;
+      align-items: center;
+      margin-top: 18px;
+      border: 1px solid rgb(31 92 74 / 22%);
+      border-radius: 9px;
+      background: linear-gradient(180deg, #f4faf7, var(--surface));
+      padding: 14px 16px;
+    }
+
+    .recommendation-mark {
+      display: flex;
+      width: 34px;
+      height: 34px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .recommendation strong {
+      display: block;
+      font-size: 12px;
+      font-weight: 650;
+    }
+
+    .recommendation p {
+      margin: 2px 0 0;
+      color: var(--ink-2);
+      font-size: 10px;
+      line-height: 1.65;
+    }
+
+    .compare {
+      margin-top: 32px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--surface);
+      overflow: hidden;
+    }
+
+    .compare table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+
+    .compare th,
+    .compare td {
+      border-bottom: 1px solid var(--line);
+      padding: 9px 12px;
+      text-align: left;
+      vertical-align: top;
+      font-size: 10px;
+      line-height: 1.55;
+    }
+
+    .compare thead th {
+      background: var(--surface-muted);
+      color: var(--ink-3);
+      font-size: 9.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .compare tbody th {
+      width: 130px;
+      color: var(--ink-2);
+      font-weight: 600;
+    }
+
+    .compare td {
+      color: var(--ink-2);
+    }
+
+    .compare tr:last-child th,
+    .compare tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .compare .rec {
+      background: #f5fbf8;
+      color: var(--ink);
+    }
+
+    .guide {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    .guide-card {
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--surface);
+      padding: 11px 12px;
+    }
+
+    .guide-card strong {
+      display: block;
+      font-size: 10.5px;
+      font-weight: 650;
+    }
+
+    .guide-card p {
+      margin: 3px 0 0;
+      color: var(--ink-3);
+      font-size: 9.5px;
+      line-height: 1.65;
+    }
+
+    .boundary {
+      margin-top: 18px;
+      border-top: 1px solid var(--line);
+      padding-top: 14px;
+      color: var(--ink-3);
+      font-size: 9.5px;
+      line-height: 1.75;
+    }
+
+    .boundary strong {
+      color: var(--ink-2);
+    }
+
+    @media (max-width: 1080px) {
+      .hero {
+        grid-template-columns: 1fr;
+        gap: 22px;
+        align-items: start;
+      }
+
+      .hero-side {
+        max-width: 520px;
+      }
+
+      .draft-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .draft-card {
+        max-width: 560px;
+      }
+
+      .problem-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 720px) {
+      .index-wrap {
+        width: calc(100% - 24px);
+        padding-top: 16px;
+      }
+
+      .index-top-links {
+        display: none;
+      }
+
+      .hero {
+        padding-top: 28px;
+      }
+
+      .hero h1 {
+        font-size: 30px;
+      }
+
+      .section-head {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 3px;
+      }
+
+      .problem-grid,
+      .guide {
+        grid-template-columns: 1fr;
+      }
+
+      .compare {
+        overflow-x: auto;
+      }
+
+      .compare table {
+        min-width: 680px;
+      }
+
+      .recommendation {
+        grid-template-columns: auto minmax(0, 1fr);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        animation: none !important;
+        transition: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="index-page">
+  <div class="index-wrap">
+    <header class="index-topbar">
+      <span class="index-brand"><span data-icon="layers" data-icon-class="lg"></span></span>
+      <div class="index-brand-label">
+        <strong>电商采集 · 任务工作台</strong>
+        <span>任务目录树改版 / 静态原型</span>
+      </div>
+      <div class="index-top-links">
+        <span class="index-tag">3 个方向</span>
+        <span class="index-tag">标准 / 紧凑视图</span>
+        <span class="index-tag">桌面 + 390 窄屏</span>
+        <span class="index-tag">合成数据</span>
+        <a class="btn outline" href="http://127.0.0.1:8765/workbench" target="_blank" rel="noreferrer">对照当前工作台</a>
+        <a class="btn outline" href="README.md">说明文档</a>
+      </div>
+    </header>
+
+    <section class="hero">
+      <div>
+        <span class="eyebrow">Workbench · Tree Redesign</span>
+        <h1>把任务节点从 <span class="nowrap">「信息堆叠」</span> <span class="nowrap">改成 <em>「状态可扫」</em></span></h1>
+        <p class="hero-lead">
+          当前 280px 的树行里同时塞着状态点、试采/正式、规则版本、运行次数、构建、候选和旧结果；
+          任务名还要给悬停操作让位，深层目录和长站点名最先被截断。三版草稿都先回答一个问题：
+          扫一眼树，能不能知道哪些在跑、哪些卡住、哪些可以开始。参考
+          <span class="mono">docs/references/火车头采集器任务树设计.png</span> 后，每版都补了
+          「标准 / 紧凑」两档密度和按运行、编辑、数据分组的右键菜单。
+        </p>
+        <div class="hero-meta">
+          <span>先状态，后身份，再属性</span>
+          <span>状态用图标 + 文字，不靠颜色单独表达</span>
+          <span>操作不常驻挤占名称</span>
+          <span>标准 / 紧凑双视图</span>
+          <span>右键菜单按运行 / 编辑 / 数据分组</span>
+        </div>
+      </div>
+      <aside class="hero-side" aria-label="三个方向速览">
+        <div class="hero-side-head"><span>方向速览</span><span>默认宽度</span></div>
+        <div class="hero-side-row rec">
+          <span class="hero-side-letter">A</span>
+          <span><strong>状态优先清单</strong><small>标准两行 / 紧凑单行，状态常驻</small></span>
+          <em>320px</em>
+        </div>
+        <div class="hero-side-row">
+          <span class="hero-side-letter">B</span>
+          <span><strong>目录分区卡片</strong><small>卡片阅读 / 单行扫描两档</small></span>
+          <em>340px</em>
+        </div>
+        <div class="hero-side-row">
+          <span class="hero-side-letter">C</span>
+          <span><strong>单行树 + 检查器</strong><small>紧凑视图隐藏底部概览</small></span>
+          <em>300px</em>
+        </div>
+      </aside>
+    </section>
+
+    <section aria-labelledby="problems-title">
+      <div class="section-head">
+        <h2 id="problems-title">当前树行为什么难扫</h2>
+        <p>不是密度本身的问题，而是所有信息看起来一样重要。</p>
+      </div>
+      <div class="problem-grid">
+        <article class="problem">
+          <span class="num">01</span>
+          <strong>9px 微标签太多，权重相同</strong>
+          <p>试采/正式、运行次数、规则版本、构建、候选、旧结果都在同一行，眼睛没有落点。</p>
+        </article>
+        <article class="problem">
+          <span class="num">02</span>
+          <strong>状态只剩一个没有文字的点</strong>
+          <p>蓝、黄、绿、红各代表什么，要回想；任务是否在跑、是否失败，不能一眼读出。</p>
+        </article>
+        <article class="problem">
+          <span class="num">03</span>
+          <strong>目录数字含义不明</strong>
+          <p>「1」是任务数、运行数还是待处理？目录没有聚合运行中与需关注，展开前不知道值不值得看。</p>
+        </article>
+        <article class="problem">
+          <span class="num">04</span>
+          <strong>操作按钮挤掉任务名</strong>
+          <p>悬停操作预留宽度，长站点名和深层节点被截断，而日常最常用的动作并不需要全部常驻。</p>
+        </article>
+      </div>
+    </section>
+
+    <section aria-labelledby="drafts-title">
+      <div class="section-head">
+        <h2 id="drafts-title">三个方向</h2>
+        <p>同一套合成数据；每稿都能切标准 / 紧凑视图，另支持宽度、搜索、折叠和窄屏预览；A 稿还有多选。</p>
+      </div>
+
+      <div class="draft-grid">
+        <article class="draft-card recommended">
+          <span class="ribbon">推荐</span>
+          <header class="draft-card-head">
+            <span class="letter">A</span>
+            <div>
+              <h3>状态优先清单</h3>
+              <p>平衡版 · 保留树形扫描，重排每行信息的优先级</p>
+            </div>
+          </header>
+          <div class="mini mini-a" aria-hidden="true">
+            <div class="mini-head">任务目录 <i>17</i><b>+ 新建</b></div>
+            <div class="mini-filter"><span class="on">全部 17</span><span>进行中 5</span><span>需关注 8</span><span class="mini-view"><b>标准</b><i>紧凑</i></span></div>
+            <div class="mini-row sel">
+              <span class="ico run"></span>
+              <span class="txt"><strong>SkatePro España</strong><small>已处理 2,847 · 运行中 43%</small></span>
+            </div>
+            <div class="mini-group"><span>▾ 法国 / 纺织</span><em>5 任务 · ⚠3 关注</em></div>
+            <div class="mini-row">
+              <span class="ico warn"></span>
+              <span class="txt"><strong>tissus.net</strong><small>构建失败 · 待接入</small></span>
+            </div>
+            <div class="mini-group"><span>▾ 德国 / 户外</span><em>6 任务 · 1 运行 · 2 关注</em></div>
+            <div class="mini-row">
+              <span class="ico run"></span>
+              <span class="txt"><strong>bergfreunde.de</strong><small>已处理 1,240 · 运行中 68%</small></span>
+            </div>
+            <div class="mini-row">
+              <span class="ico warn"></span>
+              <span class="txt"><strong>decathlon.de</strong><small>预算耗尽 · 可续采 31%</small></span>
+            </div>
+          </div>
+          <div class="draft-card-body">
+            <p class="claim">标准视图两行：名称在第一行，域名、异常和数据量在第二行，状态常驻右侧；紧凑视图按参考稿收成单行，只保留图标、名称、状态词和靠右的数据量。</p>
+            <div class="fit">
+              <span>日常操作</span><span>混合状态</span><span>17–100 个任务</span><span>双视图</span>
+            </div>
+            <ul class="tradeoffs">
+              <li class="pro"><b>优点</b><span>状态常驻，扫一列就能知道运行、暂停、待接入和构建失败。</span></li>
+              <li class="pro"><b>优点</b><span>标准 47px / 紧凑 27px 两档；紧凑视图一屏可看约 25 个任务。</span></li>
+              <li class="pro"><b>优点</b><span>目录聚合运行/需关注；右键菜单按“运行 / 编辑 / 数据”分组。</span></li>
+              <li class="con"><b>代价</b><span>需要确认筛选语义、默认宽度从 280 调到 320，并新增目录聚合与数据量口径。</span></li>
+            </ul>
+            <div class="draft-card-foot">
+              <a class="btn primary" href="draft-a.html">打开 A 稿 →</a>
+              <span class="metrics">320px · 47 / 27px</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="draft-card">
+          <header class="draft-card-head">
+            <span class="letter">B</span>
+            <div>
+              <h3>目录分区卡片</h3>
+              <p>阅读版 · 目录变成分区，任务变成小卡片</p>
+            </div>
+          </header>
+          <div class="mini mini-b" aria-hidden="true">
+            <div class="mini-head">任务目录 <i>17</i><b>+ 新建</b></div>
+            <div class="mini-band"><span>▾ 法国 / 纺织</span><em>5 任务 · ⚠3</em></div>
+            <div class="mini-card">
+              <strong>tissus.net</strong>
+              <div class="mini-tags"><span class="mini-tag warn">待接入</span><span class="mini-tag danger">构建失败</span></div>
+              <div class="mini-note">构建失败，打开构建记录查看原因并重试</div>
+            </div>
+            <div class="mini-card">
+              <strong>bennytex.com 全量</strong>
+              <div class="mini-tags"><span class="mini-tag warn">部分完成</span><span class="mini-tag warn">有候选</span></div>
+              <div class="mini-bar"><i style="width:100%"></i></div>
+            </div>
+            <div class="mini-band"><span>▾ 德国 / 户外</span><em>6 任务 · 1 运行</em></div>
+            <div class="mini-card">
+              <strong>bergfreunde.de</strong>
+              <div class="mini-tags"><span class="mini-tag run">运行中</span></div>
+              <div class="mini-bar"><i style="width:68%"></i></div>
+            </div>
+          </div>
+          <div class="draft-card-body">
+            <p class="claim">标准视图每个任务是一张卡片：状态胶囊、域名、进度和异常说明都能舒适阅读；紧凑视图把卡片收成单行列表，保留状态胶囊和靠右数据量。</p>
+            <div class="fit">
+              <span>任务 10–30 个</span><span>重阅读</span><span>排障与交接</span><span>两档密度</span>
+            </div>
+            <ul class="tradeoffs">
+              <li class="pro"><b>优点</b><span>异常说明直接写在卡片里，不用猜「构建失败之后该干什么」。</span></li>
+              <li class="pro"><b>优点</b><span>紧凑视图去掉卡片边框和说明，任务多时也能快速扫；同一套信息，两种阅读节奏。</span></li>
+              <li class="con"><b>代价</b><span>标准视图 17 个任务就要 2–3 屏；树更像阅读界面，批量选择仍需另设入口。</span></li>
+              <li class="con"><b>代价</b><span>紧凑视图下卡片说明不可见，异常原因仍要进菜单或详情。</span></li>
+            </ul>
+            <div class="draft-card-foot">
+              <a class="btn outline" href="draft-b.html">打开 B 稿 →</a>
+              <span class="metrics">340px · 卡 / 26px</span>
+            </div>
+          </div>
+        </article>
+
+        <article class="draft-card">
+          <header class="draft-card-head">
+            <span class="letter">C</span>
+            <div>
+              <h3>单行树 + 检查器</h3>
+              <p>紧凑版 · 树只负责导航，详情固定在底部</p>
+            </div>
+          </header>
+          <div class="mini mini-c" aria-hidden="true">
+            <div class="mini-head">任务目录 <i>17</i><b>+ 新建</b></div>
+            <div class="mini-row c sel">
+              <span class="ico run"></span><strong>SkatePro España</strong><em>运行中 43%</em>
+            </div>
+            <div class="mini-group"><span>▾ 法国 / 纺织</span><em>5 任务 · ⚠3</em></div>
+            <div class="mini-row c">
+              <span class="ico warn"></span><strong>tissus.net</strong><em>待接入</em>
+            </div>
+            <div class="mini-row c">
+              <span class="ico warn"></span><strong>bennytex.com 全量</strong><em>部分完成</em>
+            </div>
+            <div class="mini-row c">
+              <span class="ico run"></span><strong>bergfreunde.de</strong><em>运行中 68%</em>
+            </div>
+            <div class="mini-inspector">
+              <span>任务概览</span>
+              <strong>SkatePro España</strong>
+              <div class="mini-bar"><i style="width:43%"></i></div>
+              <div class="mini-btns"><b>打开运行</b><span>编辑</span><span>详情</span></div>
+            </div>
+          </div>
+          <div class="draft-card-body">
+            <p class="claim">每行只保留状态图标、名称、状态词和靠右数据量，悬停不再出现操作；选中任务后，底部检查器统一放进度、规则、异常和动作。</p>
+            <div class="fit">
+              <span>任务多</span><span>窄面板</span><span>纯导航</span><span>视觉最克制</span>
+            </div>
+            <ul class="tradeoffs">
+              <li class="pro"><b>优点</b><span>一屏能看更多任务；名称完整，行高稳定，不会因悬停动作跳动。</span></li>
+              <li class="pro"><b>优点</b><span>详情只有一个入口，规则版本、运行次数、失败数和动作不再散落。</span></li>
+              <li class="con"><b>代价</b><span>异常原因和预算耗尽等信息要选中后才完整可见，首次扫树只能看到状态词。</span></li>
+              <li class="con"><b>代价</b><span>标准视图检查器常驻约占 200px；紧凑视图会隐藏检查器，选中即失去详情。</span></li>
+            </ul>
+            <div class="draft-card-foot">
+              <a class="btn outline" href="draft-c.html">打开 C 稿 →</a>
+              <span class="metrics">300px · 31 / 26px</span>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <div class="recommendation">
+        <span class="recommendation-mark">A</span>
+        <div>
+          <strong>推荐先落地 A：状态优先清单</strong>
+          <p>
+            它保留现有树的操作方式和密度，只重排信息优先级：任务名不再被按钮挤掉，状态文字与进度常驻，目录聚合与筛选补齐「先看哪里」；
+            改动集中在任务树本身，右栏和运行区不需要一起重做。如果后续希望树更像纯导航，再把 C 的底部检查器叠上去。
+          </p>
+        </div>
+        <a class="btn primary" href="draft-a.html">打开推荐稿</a>
+      </div>
+    </section>
+
+    <section aria-labelledby="compare-title">
+      <div class="section-head">
+        <h2 id="compare-title">并排比较</h2>
+        <p>按日常操作、信息密度和落地代价看，而不是只看截图。</p>
+      </div>
+      <div class="compare">
+        <table>
+          <colgroup>
+            <col style="width:130px">
+            <col>
+            <col>
+            <col>
+          </colgroup>
+          <thead>
+            <tr>
+              <th>维度</th>
+              <th class="rec">A · 状态优先清单（推荐）</th>
+              <th>B · 目录分区卡片</th>
+              <th>C · 单行树 + 检查器</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th>标准视图</th>
+              <td class="rec">两行：名称 + 域名/异常/数据量，状态常驻</td>
+              <td>分区带 + 卡片：状态胶囊、说明和进度</td>
+              <td>单行：状态词；详情在底部检查器</td>
+            </tr>
+            <tr>
+              <th>紧凑视图</th>
+              <td class="rec">单行 27px：图标、名称、状态词、数据量</td>
+              <td>单行 26px：胶囊 + 数据量，去掉边框和说明</td>
+              <td>单行 26px，隐藏域名和检查器</td>
+            </tr>
+            <tr>
+              <th>状态可扫性</th>
+              <td class="rec">两级常驻：图标 + 文字；异常才用彩色短标签</td>
+              <td>胶囊 + 进度条 + 说明；紧凑视图只剩胶囊</td>
+              <td>行内状态词；完整原因需选中查看</td>
+            </tr>
+            <tr>
+              <th>数据量列</th>
+              <td class="rec">紧凑视图靠右显示最近运行数据量</td>
+              <td>紧凑视图靠右显示，卡片内为详情行</td>
+              <td>紧凑视图靠右显示</td>
+            </tr>
+            <tr>
+              <th>目录聚合</th>
+              <td class="rec">任务数 + 运行数 + 需关注数；虚线层级引导</td>
+              <td>任务数 + 运行/需关注；分区带</td>
+              <td>任务数 + 运行/需关注</td>
+            </tr>
+            <tr>
+              <th>17 个任务</th>
+              <td class="rec">标准约 1 屏多；紧凑约半屏</td>
+              <td>标准约 2–3 屏；紧凑约 1 屏</td>
+              <td>标准约 1 屏；紧凑约半屏</td>
+            </tr>
+            <tr>
+              <th>右键菜单</th>
+              <td class="rec">三版统一：运行 / 编辑 / 数据分组</td>
+              <td>同左</td>
+              <td>同左</td>
+            </tr>
+            <tr>
+              <th>多选</th>
+              <td class="rec">已演示：复选、整目录选择、批量条</td>
+              <td>未演示；卡片上可补复选框</td>
+              <td>未演示；可与检查器并存，但需重新排动作</td>
+            </tr>
+            <tr>
+              <th>最适合</th>
+              <td class="rec">日常启动/监控、混合状态、需要快速扫树</td>
+              <td>任务少、重阅读、排障和交接</td>
+              <td>任务多、面板窄、希望树保持安静</td>
+            </tr>
+            <tr>
+              <th>主要代价</th>
+              <td class="rec">新增筛选、聚合计数和数据量口径；默认宽度需调整</td>
+              <td>标准视图行高和滚动成本；批量入口需另设</td>
+              <td>详情需选中；紧凑视图会失去检查器</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="how-title">
+      <div class="section-head">
+        <h2 id="how-title">建议怎么看</h2>
+        <p>每稿右上角都可以切宽度和标准 / 紧凑视图；窄屏预览会模拟 390px 抽屉。</p>
+      </div>
+      <div class="guide">
+        <article class="guide-card">
+          <strong>先看 A 的标准 / 紧凑切换</strong>
+          <p>标准视图看名称、域名、异常和进度；切到紧凑视图，单行只留图标、名称、状态词和靠右数据量，接近参考稿的任务列表。宽度再切 280 / 360，看名字是否还完整。</p>
+        </article>
+        <article class="guide-card">
+          <strong>再看右键菜单</strong>
+          <p>任意任务右键或点 ⋯，菜单按“运行 / 编辑 / 数据”分组，和参考稿的右键结构一致；暂停、取消、导出、清理都在同一棵菜单里。</p>
+        </article>
+        <article class="guide-card">
+          <strong>比较 B 与 C 的密度</strong>
+          <p>B 标准视图阅读最舒服，紧凑视图接近 A；C 标准视图有底部检查器，紧凑视图会隐藏它。重点看你更常“扫树”还是“读单个任务”。</p>
+        </article>
+        <article class="guide-card">
+          <strong>可以拼合</strong>
+          <p>例如「A 的两行信息 + C 的底部检查器」「A 的目录聚合 + B 的卡片说明」「A 的紧凑单行 + B 的状态胶囊」。拼合后需要重新过一遍密度和键盘/窄屏验收。</p>
+        </article>
+      </div>
+    </section>
+
+    <footer class="boundary">
+      <strong>边界：</strong>三页都是静态原型，使用合成数据，不调用接口、不写入账本；右侧「最近运行 / 日志」保持现状，只作为树在真实工作台里的比例参照。
+      这里选择的是布局与信息层级方向，不是最终实现规格。选定方向后，还需要按项目设计流程补齐页面清单、状态矩阵、真实字段映射、键盘/焦点、axe、390/320 验收和测试。
+      详细说明见 <a href="README.md">README</a>。
+    </footer>
+  </div>
+
+  <script src="draft-icons.js"></script>
+  <script>
+    document.querySelectorAll("[data-icon]").forEach((el) => {
+      el.innerHTML = window.icon(el.dataset.icon, el.dataset.iconClass || "");
+    });
+  </script>
+</body>
+</html>

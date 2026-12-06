@@ -156,6 +156,13 @@ const recent: WorkbenchRecentPage = {
       definition,
       dismissed: false,
       can_dismiss: false,
+      requests: {
+        available: true,
+        total: 345,
+        recent_per_minute: 22.5,
+        last_request_at: date,
+        window_seconds: 60,
+      },
     },
   ],
 };
@@ -458,11 +465,8 @@ it("warns in the task editor when switching an active trial run to formal", asyn
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
   const treePanel = await screen.findByLabelText("任务目录");
-  fireEvent.click(
-    await within(treePanel).findByRole("button", {
-      name: "fixture.example 编辑基本信息",
-    }),
-  );
+  fireEvent.contextMenu(await within(treePanel).findByText("fixture.example"));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "编辑任务" }));
   fireEvent.change(await screen.findByLabelText("采集模式"), {
     target: { value: "formal" },
   });
@@ -514,7 +518,7 @@ it("does not mark an already active successful build as pending", async () => {
   stubFetch(false, recent, treeWithBuild);
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
-  expect(await screen.findByText("未开始采集")).toBeVisible();
+  expect(await screen.findByText("未开始")).toBeVisible();
   expect(screen.queryByText("待激活")).not.toBeInTheDocument();
 });
 
@@ -721,7 +725,60 @@ it("renders the task tree, recent run and structured events", async () => {
   expect(screen.getByRole("button", { name: /更多 web-1 操作/ })).toBeInTheDocument();
 });
 
-it("shows task mode and run count without tree run subrows", async () => {
+it("shows request totals and live speed in the recent run list", async () => {
+  stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const row = await screen.findByRole("row", { name: "运行 web-1，运行中" });
+  expect(row).toHaveTextContent("345");
+  expect(row).toHaveTextContent("22.5/分");
+});
+
+it("shows the task proxy in the recent run list without credentials", async () => {
+  const proxied: WorkbenchRecentPage = {
+    ...recent,
+    items: [
+      {
+        ...recent.items[0],
+        definition: {
+          ...definition,
+          proxy: "http://user:secret@127.0.0.1:17397",
+        },
+      },
+    ],
+  };
+  stubFetch(false, proxied);
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const row = await screen.findByRole("row", { name: "运行 web-1，运行中" });
+  expect(row).toHaveTextContent("http://***@127.0.0.1:17397");
+  expect(row).not.toHaveTextContent("secret");
+});
+
+it("shows grouped request count, speed and egress in the run summary", async () => {
+  stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const row = await screen.findByRole("row", { name: "运行 web-1，运行中" });
+  fireEvent.click(within(row).getByText(/web-1/));
+  fireEvent.click(screen.getByRole("tab", { name: "运行摘要" }));
+
+  const summary = await screen.findByRole("tabpanel", { name: "运行摘要" });
+  expect(within(summary).getByRole("heading", { name: "运行" })).toBeInTheDocument();
+  expect(
+    within(summary).getByRole("heading", { name: "采集结果" }),
+  ).toBeInTheDocument();
+  expect(
+    within(summary).getByRole("heading", { name: "请求与出口" }),
+  ).toBeInTheDocument();
+  expect(within(summary).getByText("345")).toBeInTheDocument();
+  expect(within(summary).getByText("次")).toBeInTheDocument();
+  expect(within(summary).getByText("22.5")).toBeInTheDocument();
+  expect(within(summary).getByText("请求/分钟")).toBeInTheDocument();
+  expect(within(summary).getByText("直连")).toBeInTheDocument();
+});
+
+it("shows task mode and run count in the row hint without tree run subrows", async () => {
   const treeWithRuns: WorkbenchTreePayload = {
     nodes: nodes.map((node) =>
       node.node_id === "n-1" ? { ...node, run_count: 2, running_count: 1 } : node,
@@ -732,8 +789,11 @@ it("shows task mode and run count without tree run subrows", async () => {
 
   const treePanel = await screen.findByLabelText("任务目录");
   expect(await within(treePanel).findByText("fixture.example")).toBeInTheDocument();
-  expect(within(treePanel).getByText("正式")).toBeVisible();
-  expect(within(treePanel).getByText("运行 2")).toBeVisible();
+  const rowLabel = within(treePanel).getByText("fixture.example");
+  expect(rowLabel.closest("button")).toHaveAttribute(
+    "title",
+    expect.stringContaining("正式 · 2 次运行"),
+  );
   expect(
     within(treePanel).queryByRole("button", {
       name: /展开 fixture.example 的运行/,
@@ -816,7 +876,9 @@ it("switches recent runs to the field view with separate single-line columns", a
   expect(
     within(table).getByRole("button", { name: "按「候选」排序" }),
   ).toBeInTheDocument();
-  expect(screen.getByText("字段视图 · 左右滚动查看更多字段")).toBeInTheDocument();
+  expect(
+    screen.getByTitle("字段视图：单行、按字段拆列；左右滚动查看更多字段"),
+  ).toBeInTheDocument();
 
   const row = within(table).getAllByRole("row")[1];
   expect(row).toHaveTextContent("产品 · 正式");
@@ -913,9 +975,9 @@ it("resizes and collapses the workbench panels", async () => {
   const treeSplitter = screen.getByRole("separator", {
     name: "调整任务目录宽度",
   });
-  expect(treeSplitter).toHaveAttribute("aria-valuenow", "280");
+  expect(treeSplitter).toHaveAttribute("aria-valuenow", "320");
   fireEvent.keyDown(treeSplitter, { key: "ArrowRight" });
-  expect(treeSplitter).toHaveAttribute("aria-valuenow", "296");
+  expect(treeSplitter).toHaveAttribute("aria-valuenow", "336");
 
   fireEvent.click(screen.getByRole("button", { name: "收起任务目录" }));
   expect(treePanel).toHaveClass("xl:hidden");
@@ -1415,7 +1477,7 @@ it("edits a task definition from the tree menu", async () => {
   );
 });
 
-it("edits name, URL and parent from the task pencil", async () => {
+it("edits name, URL and parent from the task menu", async () => {
   const editableTree: WorkbenchTreePayload = {
     nodes: [
       nodes[0],
@@ -1439,11 +1501,9 @@ it("edits name, URL and parent from the task pencil", async () => {
   const fetchMock = stubFetch(false, recent, editableTree);
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
-  fireEvent.click(
-    await screen.findByRole("button", {
-      name: "fixture.example 编辑基本信息",
-    }),
-  );
+  const treePanel = await screen.findByLabelText("任务目录");
+  fireEvent.contextMenu(await within(treePanel).findByText("fixture.example"));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "编辑任务" }));
   const dialog = await screen.findByRole("dialog", { name: "编辑任务" });
   const urlInput = within(dialog).getByLabelText(/站点 URL/);
   expect(urlInput).toBeEnabled();
@@ -1474,11 +1534,9 @@ it("locks URL editing once a task has a rule", async () => {
   stubFetch();
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
-  fireEvent.click(
-    await screen.findByRole("button", {
-      name: "fixture.example 编辑基本信息",
-    }),
-  );
+  const treePanel = await screen.findByLabelText("任务目录");
+  fireEvent.contextMenu(await within(treePanel).findByText("fixture.example"));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "编辑任务" }));
   const dialog = await screen.findByRole("dialog", { name: "编辑任务" });
   expect(within(dialog).getByLabelText(/站点 URL/)).toBeDisabled();
   expect(within(dialog).getByText(/URL 已锁定/)).toBeInTheDocument();
@@ -1964,10 +2022,13 @@ it("shows task rule version, stale markers and sample-only state", async () => {
   stubFetch(false, recent, customTree);
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
-  expect(await screen.findByText("v2026.11.21-1")).toBeInTheDocument();
+  expect(await screen.findByText("仅有样本")).toBeInTheDocument();
   expect(screen.getByText("规则更新")).toBeInTheDocument();
   expect(screen.getByText("旧数据")).toBeInTheDocument();
-  expect(screen.getByText("仅有样本")).toBeInTheDocument();
+  const treePanel = screen.getByRole("complementary", { name: "任务目录" });
+  expect(
+    within(treePanel).getByText("fixture.example").closest("button"),
+  ).toHaveAttribute("title", expect.stringContaining("规则 v2026.11.21-1"));
 });
 
 it("shows a task export error without leaving the workbench", async () => {
@@ -2136,6 +2197,97 @@ it("shows a rule-less task as a direct draft node with an onboard action", async
       name: "接入并生成规则 fixture.example",
     }),
   ).toBeInTheDocument();
+});
+
+it("switches the task tree between standard and compact views", async () => {
+  stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const treePanel = await screen.findByLabelText("任务目录");
+  const standard = await within(treePanel).findByRole("button", {
+    name: "标准视图",
+  });
+  const compact = within(treePanel).getByRole("button", { name: "紧凑视图" });
+  expect(standard).toHaveAttribute("aria-pressed", "true");
+  expect(compact).toHaveAttribute("aria-pressed", "false");
+
+  fireEvent.click(compact);
+  expect(compact).toHaveAttribute("aria-pressed", "true");
+  expect(window.localStorage.getItem("ecom.workbench.tree-density.v1")).toBe("compact");
+
+  fireEvent.click(standard);
+  expect(standard).toHaveAttribute("aria-pressed", "true");
+  expect(window.localStorage.getItem("ecom.workbench.tree-density.v1")).toBe(
+    "standard",
+  );
+});
+
+it("restores the compact tree view from the stored preference", async () => {
+  window.localStorage.setItem("ecom.workbench.tree-density.v1", "compact");
+  stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const treePanel = await screen.findByLabelText("任务目录");
+  expect(
+    await within(treePanel).findByRole("button", { name: "紧凑视图" }),
+  ).toHaveAttribute("aria-pressed", "true");
+});
+
+it("shows directory task, running and attention counts", async () => {
+  const withCounts: WorkbenchTreePayload = {
+    nodes: [
+      { ...nodes[0], task_count: 3, running_count: 1 },
+      {
+        ...nodes[1],
+        current_run: {
+          task_id: "web-1",
+          state: "RUNNING",
+          outcome: null,
+          stop_reason: null,
+          counts: { processed_products: 5, product_candidates: 20 },
+          started_at: date,
+          updated_at: date,
+        },
+      },
+      {
+        node_id: "n-2",
+        node_type: "task",
+        parent_id: "g-1",
+        name: "draft.example",
+        sort_order: 1,
+        created_at: date,
+        updated_at: date,
+        definition: { ...definition, rule_id: "", rule_version: "" },
+        current_run: null,
+        path: "英国",
+      },
+    ],
+  };
+  stubFetch(false, recent, withCounts);
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const treePanel = await screen.findByLabelText("任务目录");
+  const group = await within(treePanel).findByText("英国");
+  const groupButton = group.closest("button");
+  expect(within(groupButton!).getByTitle("3 个任务")).toBeInTheDocument();
+  expect(within(groupButton!).getByTitle("1 个任务运行中")).toBeInTheDocument();
+  expect(within(groupButton!).getByTitle("1 个任务需关注")).toBeInTheDocument();
+});
+
+it("groups the task row menu into run, edit and data sections", async () => {
+  stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const treePanel = await screen.findByLabelText("任务目录");
+  fireEvent.contextMenu(await within(treePanel).findByText("fixture.example"));
+  const menu = await screen.findByRole("menu", { name: "任务目录操作" });
+  const titles = within(menu)
+    .getAllByText(/^(运行|编辑|数据)$/)
+    .map((element) => element.textContent);
+  expect(titles).toEqual(["运行", "编辑", "数据"]);
+  expect(within(menu).getByRole("menuitem", { name: "打开任务详情" })).toBeVisible();
+  expect(within(menu).getByRole("menuitem", { name: "编辑任务" })).toBeVisible();
+  expect(within(menu).getByRole("menuitem", { name: "导出任务结果" })).toBeVisible();
 });
 
 it("disables write actions in a read-only preview", async () => {

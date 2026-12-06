@@ -499,6 +499,9 @@ export interface AnalysisRequestSummary {
   rate_limited?: number;
   status_classes?: Record<string, number>;
   average_per_minute?: number;
+  recent_per_minute?: number;
+  recent_window_seconds?: number;
+  last_request_at?: string | null;
 }
 
 export interface AnalysisFailureReason {
@@ -818,6 +821,15 @@ export interface WorkbenchRecentItem extends TaskSummary {
   definition: WorkbenchDefinition | null;
   dismissed: boolean;
   can_dismiss: boolean;
+  requests?: WorkbenchRequestStats;
+}
+
+export interface WorkbenchRequestStats {
+  available: boolean;
+  total: number;
+  recent_per_minute: number | null;
+  last_request_at: string | null;
+  window_seconds?: number;
 }
 
 export interface WorkbenchRecentPage {

@@ -148,6 +148,8 @@ describe("access settings", () => {
     );
     expect(JSON.parse(String(post?.[1]?.body))).toEqual({ token: "1234" });
 
+    const assign = vi.fn();
+    vi.stubGlobal("location", { ...window.location, assign });
     fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
@@ -155,6 +157,7 @@ describe("access settings", () => {
         expect.objectContaining({ method: "POST" }),
       ),
     );
+    expect(assign).toHaveBeenCalledWith("/login");
   });
 
   it("explains how to enable LAN from a loopback-only service", async () => {

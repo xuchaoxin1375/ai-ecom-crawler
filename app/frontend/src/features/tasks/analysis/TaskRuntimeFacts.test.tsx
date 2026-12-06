@@ -53,6 +53,9 @@ const analysis = {
     errors: 1,
     rate_limited: 2,
     average_per_minute: 12,
+    recent_per_minute: 18,
+    recent_window_seconds: 60,
+    last_request_at: "2026-12-05T02:59:30Z",
   },
   active_intervals: [],
   failures: { total: 2, by_class: {}, by_reason: [], peaks: [] },
@@ -77,9 +80,25 @@ describe("TaskRuntimeFacts", () => {
     expect(screen.getByText("请求与出口")).toBeInTheDocument();
     expect(screen.getByText("http://127.0.0.1:17397")).toBeInTheDocument();
     expect(screen.getByText("1 rps")).toBeInTheDocument();
-    expect(screen.getByText("0.20 请求/秒")).toBeInTheDocument();
-    expect(screen.getByText(/12 请求\/分钟/)).toBeInTheDocument();
+    expect(screen.getByText("0.30 请求/秒")).toBeInTheDocument();
+    expect(screen.getByText(/18 请求\/分钟/)).toBeInTheDocument();
+    expect(screen.getByText(/最近 60 秒/)).toBeInTheDocument();
+    expect(screen.getByText(/最后请求/)).toBeInTheDocument();
     expect(screen.getByText(/2 次 429/)).toBeInTheDocument();
+  });
+
+  it("uses the cumulative average when the run has finished", () => {
+    render(
+      <TaskRuntimeFacts
+        analysis={{
+          ...analysis,
+          scope: { ...analysis.scope, state: "FINISHED" },
+        }}
+      />,
+    );
+
+    expect(screen.getByText("0.20 请求/秒")).toBeInTheDocument();
+    expect(screen.getByText(/全程平均/)).toBeInTheDocument();
   });
 
   it("falls back to the configured proxy before request data exists", () => {

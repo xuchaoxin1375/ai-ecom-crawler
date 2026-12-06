@@ -174,6 +174,7 @@ from ..runtime.request_log import (
     read_request_page,
     request_log_etag,
     request_log_fingerprint,
+    request_log_stats,
 )
 from ..runtime.rule import RuleError, RulePackage, load_rule
 from ..runtime.store import (
@@ -3558,7 +3559,11 @@ def _workbench_task_brief(
         "cross_mode": continuation["cross_mode"],
         "collection_mode": task.input.get("collection_mode"),
         **_task_recovery_payload(task, result),
-        "counts": task.counters,
+        # Tree status and progress need the same counters as the recent list.
+        # Task counters can be sparse (for example only run_seconds) while the
+        # item table still has the processed/total split, so merge the shared
+        # read model over the raw counters instead of replacing them.
+        "counts": {**(task.counters or {}), **_counts(store, task, result)},
         "started_at": task.started_at,
         "updated_at": task.updated_at,
         "sample_url": task.input.get("sample_url"),
@@ -4587,6 +4592,10 @@ def _workbench_recent_payload(
                 "definition": _workbench_definition_payload(definition),
                 "dismissed": task.task_id in dismissals,
                 "can_dismiss": task.state in TERMINAL_TASK_STATES,
+                "requests": request_log_stats(
+                    root / task.task_id / "requests.ndjson",
+                    started_at=task.started_at,
+                ),
             }
         )
         items.append(summary)
