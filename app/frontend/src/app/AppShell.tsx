@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -6,7 +7,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
 } from "react";
-import { Link, Outlet, useLocation } from "react-router-dom";
+import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { isWorkbenchFullBleedPath } from "./pageShell";
 import {
@@ -15,14 +16,21 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  Search,
   X,
 } from "lucide-react";
-import { getHealth } from "../lib/api";
+import { getHealth, logout } from "../lib/api";
+import { copyText } from "../lib/clipboard";
 import { cn } from "../lib/cn";
 import { useSystemInfo } from "../lib/systemInfo";
 import { PreviewSettingsProvider } from "../lib/previewSettings";
 import { PagePreviewProvider } from "../features/preview/PagePreviewProvider";
 import { SETTINGS_WORKSPACES } from "../features/settings/settingsWorkspaces";
+import { errorText, isLoopbackClient } from "../features/settings/settingsShared";
+import { ConfirmActionDialog } from "../components/ui/ConfirmActionDialog";
+import { Toast, useToast } from "../components/ui/Toast";
+import { CommandPalette } from "./CommandPalette";
+import { createAppCommands } from "./commands";
 import {
   HeaderAgentStatus,
   HeaderResourceStatus,
@@ -118,9 +126,11 @@ function DevModePill() {
 
 export function AppShell() {
   const location = useLocation();
+  const navigate = useNavigate();
   const mainRef = useRef<HTMLElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const toggleRef = useRef<HTMLButtonElement | null>(null);
+  const commandButtonRef = useRef<HTMLButtonElement | null>(null);
   const mobilePanelRef = useRef<HTMLElement | null>(null);
   const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const mobileCloseRef = useRef<HTMLButtonElement | null>(null);
@@ -131,6 +141,18 @@ export function AppShell() {
   const [focused, setFocused] = useState(false);
   const [suppressed, setSuppressed] = useState(false);
   const [mobileOpenPath, setMobileOpenPath] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteSession, setPaletteSession] = useState(0);
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const [logoutBusy, setLogoutBusy] = useState(false);
+  const [logoutError, setLogoutError] = useState("");
+  const { toast, showToast, dismissToast } = useToast();
+  const system = useSystemInfo();
+  const server = system.data?.server;
+  const readOnly = Boolean(system.data?.runtime?.read_only);
+  const canLogout =
+    Boolean(server?.token_configured) &&
+    !(server?.dev_no_auth_active && isLoopbackClient());
   const isTaskDetail = /^\/tasks\/[^/]+/.test(location.pathname);
   const isWorkbenchTaskDetail = /^\/workbench\/tasks\/[^/]+/.test(location.pathname);
   const isBuildDetail = /^\/builds\/[^/]+/.test(location.pathname);
@@ -234,6 +256,69 @@ export function AppShell() {
       mobileReturnFocusRef.current?.focus?.({ preventScroll: true });
     };
   }, [mobileOpen]);
+
+  const openPalette = useCallback(() => {
+    setPaletteSession((current) => current + 1);
+    setPaletteOpen(true);
+  }, []);
+
+  useEffect(() => {
+    function onShortcut(event: globalThis.KeyboardEvent) {
+      if (event.defaultPrevented || event.altKey || event.repeat) return;
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const key = event.key.toLowerCase();
+      const isCommandK = key === "k" && !event.shiftKey;
+      const isCommandShiftP = key === "p" && event.shiftKey;
+      if (!isCommandK && !isCommandShiftP) return;
+      // Do not stack the palette over task, build, or confirmation dialogs.
+      // Radix marks open content with data-state; the mobile sidebar uses
+      // aria-modal without Radix, so check both.
+      if (
+        document.querySelector(
+          '[role="dialog"][data-state="open"], [role="dialog"][aria-modal="true"]',
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      openPalette();
+    }
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [openPalette]);
+
+  function handleCopyLink() {
+    void copyText(window.location.href).then(
+      () => showToast("success", "已复制当前页链接"),
+      () => showToast("error", "复制失败，请从浏览器地址栏复制。"),
+    );
+  }
+
+  function requestLogout() {
+    setLogoutError("");
+    setLogoutOpen(true);
+  }
+
+  function handleLogout() {
+    if (logoutBusy) return;
+    setLogoutBusy(true);
+    setLogoutError("");
+    void logout()
+      .then(() => {
+        window.location.assign("/login");
+      })
+      .catch((error) => setLogoutError(errorText(error)))
+      .finally(() => setLogoutBusy(false));
+  }
+
+  const commands = createAppCommands({
+    navigate,
+    onCopyLink: handleCopyLink,
+    onReload: () => window.location.reload(),
+    onRequestLogout: requestLogout,
+    readOnly,
+    canLogout,
+  });
 
   function openMobile() {
     mobileReturnFocusRef.current = document.activeElement as HTMLElement | null;
@@ -437,6 +522,24 @@ export function AppShell() {
         ) : null}
 
         <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
+          <button
+            ref={commandButtonRef}
+            type="button"
+            className="flex h-9 shrink-0 items-center gap-1.5 rounded-control border border-line bg-surface-muted px-2 text-xs text-ink-2 transition-colors hover:border-line-strong hover:bg-surface hover:text-ink"
+            aria-label="打开命令面板"
+            aria-haspopup="dialog"
+            aria-expanded={paletteOpen}
+            aria-controls={paletteOpen ? "command-palette" : undefined}
+            aria-keyshortcuts="Control+K Meta+K Control+Shift+P Meta+Shift+P"
+            title="命令面板（Ctrl+K / Ctrl+Shift+P）"
+            onClick={openPalette}
+          >
+            <Search size={15} aria-hidden="true" />
+            <span className="hidden 2xl:inline">命令</span>
+            <kbd className="hidden rounded border border-line bg-surface px-1 py-0.5 font-mono text-[10px] text-ink-3 xl:inline">
+              Ctrl K
+            </kbd>
+          </button>
           <DevModePill />
           <HeaderAgentStatus />
           <HeaderResourceStatus />
@@ -582,6 +685,34 @@ export function AppShell() {
           </PreviewSettingsProvider>
         </div>
       </main>
+
+      <CommandPalette
+        key={paletteSession}
+        open={paletteOpen}
+        commands={commands}
+        onOpenChange={setPaletteOpen}
+        onReturnFocus={() => commandButtonRef.current?.focus()}
+      />
+
+      <ConfirmActionDialog
+        open={logoutOpen}
+        title="退出登录？"
+        description="当前浏览器会话会结束；如果已启用访问密钥，下次访问需要重新登录。"
+        consequence="不会停止正在运行的任务或构建。"
+        confirmLabel="退出登录"
+        tone="danger"
+        busy={logoutBusy}
+        error={logoutError}
+        onOpenChange={(next) => {
+          if (logoutBusy) return;
+          setLogoutOpen(next);
+          if (!next) setLogoutError("");
+        }}
+        onConfirm={handleLogout}
+        onCloseFocus={() => commandButtonRef.current?.focus()}
+      />
+
+      <Toast toast={toast} onDismiss={dismissToast} />
     </div>
   );
 }

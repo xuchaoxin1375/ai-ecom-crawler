@@ -376,10 +376,11 @@ function stateDotClass(
 export function WorkbenchPage() {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const continueTaskId = searchParams.get("continue");
   const requestedTaskId = searchParams.get("task");
   const requestedNodeId = searchParams.get("node");
+  const requestedCreate = searchParams.get("new");
   const openRuleParameter = searchParams.get("rule") === "1";
   const { toast, showToast, dismissToast } = useToast();
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -554,6 +555,54 @@ export function WorkbenchPage() {
         ?.node_id ?? null,
     [nodes],
   );
+  const requestedCreateHandled = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!requestedCreate) {
+      requestedCreateHandled.current = null;
+      return;
+    }
+    if (requestedCreateHandled.current === requestedCreate) return;
+    if (treeQuery.isPending || systemQuery.isPending) return;
+    requestedCreateHandled.current = requestedCreate;
+
+    const next = new URLSearchParams(searchParams);
+    next.delete("new");
+    setSearchParams(next, { replace: true });
+
+    if (!["task", "group", "bulk"].includes(requestedCreate)) return;
+    if (readOnly) {
+      showToast("info", "当前为只读实例，不能新建任务、目录或批量创建。");
+      return;
+    }
+    if (treeQuery.isError) {
+      showToast("error", "任务目录读取失败，暂时不能新建。");
+      return;
+    }
+
+    /* eslint-disable react-hooks/set-state-in-effect */
+    setDialogError("");
+    setDialogParentId(defaultGroupId);
+    if (requestedCreate === "task") {
+      setTaskDialogOpen(true);
+    } else if (requestedCreate === "group") {
+      setGroupDialogOpen(true);
+    } else {
+      setBulkImportResult(null);
+      setBulkImportDialogOpen(true);
+    }
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [
+    defaultGroupId,
+    readOnly,
+    requestedCreate,
+    searchParams,
+    setSearchParams,
+    showToast,
+    systemQuery.isPending,
+    treeQuery.isError,
+    treeQuery.isPending,
+  ]);
   const paths = useMemo(() => nodePaths(nodes), [nodes]);
   const recentItems = recentQuery.data?.items ?? [];
   const selectedNode = nodes.find((node) => node.node_id === selectedNodeId) ?? null;

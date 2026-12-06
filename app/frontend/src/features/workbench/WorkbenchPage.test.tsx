@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { Route } from "react-router-dom";
+import { Route, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type {
   RuleCatalog,
@@ -1995,6 +1995,84 @@ it("opens create actions from a tree node context menu", async () => {
   expect(
     await screen.findByRole("dialog", { name: "新建单个任务" }),
   ).toBeInTheDocument();
+});
+
+it("opens create dialogs from new query parameters", async () => {
+  stubFetch();
+  renderPage(
+    "/workbench",
+    { pathname: "/workbench", search: "?new=task" },
+    <WorkbenchPage />,
+  );
+  expect(
+    await screen.findByRole("dialog", { name: "新建单个任务" }),
+  ).toBeInTheDocument();
+});
+
+it.each([
+  ["group", "新建目录"],
+  ["bulk", "批量创建同类任务"],
+])("opens the %s dialog from its new query parameter", async (mode, title) => {
+  stubFetch();
+  renderPage(
+    "/workbench",
+    { pathname: "/workbench", search: `?new=${mode}` },
+    <WorkbenchPage />,
+  );
+  expect(await screen.findByRole("dialog", { name: title })).toBeInTheDocument();
+});
+
+it("reopens a create dialog after the new parameter is cleared", async () => {
+  function NewTaskTrigger() {
+    const navigate = useNavigate();
+    return (
+      <button type="button" onClick={() => navigate("/workbench?new=task")}>
+        再次新建
+      </button>
+    );
+  }
+
+  stubFetch();
+  renderPage(
+    "/workbench",
+    { pathname: "/workbench" },
+    <>
+      <WorkbenchPage />
+      <NewTaskTrigger />
+    </>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "再次新建" }));
+  expect(
+    await screen.findByRole("dialog", { name: "新建单个任务" }),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "关闭新建任务" }));
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("dialog", { name: "新建单个任务" }),
+    ).not.toBeInTheDocument(),
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "再次新建" }));
+  expect(
+    await screen.findByRole("dialog", { name: "新建单个任务" }),
+  ).toBeInTheDocument();
+});
+
+it("does not open create dialogs on a read-only instance", async () => {
+  stubFetch(true);
+  renderPage(
+    "/workbench",
+    { pathname: "/workbench", search: "?new=task" },
+    <WorkbenchPage />,
+  );
+
+  expect(
+    await screen.findByText("当前为只读实例，不能新建任务、目录或批量创建。"),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("dialog", { name: "新建单个任务" }),
+  ).not.toBeInTheDocument();
 });
 
 it("opens the directory cleanup dialog from a group menu", async () => {
