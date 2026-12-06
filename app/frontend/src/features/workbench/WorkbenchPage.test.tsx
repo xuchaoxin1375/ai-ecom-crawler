@@ -530,6 +530,61 @@ it("offers batch cleanup from the recent runs selection bar", async () => {
   expect(screen.getByRole("button", { name: "清理所选…" })).toBeEnabled();
 });
 
+it("uses the live snapshot when the old tree arrives after it", async () => {
+  const running = {
+    task_id: "web-1",
+    state: "RUNNING",
+    outcome: null,
+    stop_reason: null,
+    counts: { processed_products: 1, product_candidates: 2 },
+    started_at: date,
+    updated_at: date,
+  };
+  const oldTree = {
+    nodes: tree.nodes.map((node) =>
+      node.node_id === "n-1" ? { ...node, current_run: running } : node,
+    ),
+  };
+  let releaseTree!: (response: Response) => void;
+  const firstTree = new Promise<Response>((resolve) => {
+    releaseTree = resolve;
+  });
+  const readState = vi.fn(() =>
+    Response.json({
+      revision: `${date}:1`,
+      nodes: [
+        {
+          node_id: "n-1",
+          parent_id: "g-1",
+          current_run: { ...running, state: "FINISHED", outcome: "COMPLETED" },
+          latest_sample_run: null,
+          build: null,
+        },
+      ],
+    }),
+  );
+  const fetchMock = stubFetch();
+  const fallback = fetchMock.getMockImplementation()!;
+  let treeReads = 0;
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url === "/api/workbench/state") return readState();
+    if (url === "/api/workbench/tree") {
+      treeReads += 1;
+      return treeReads === 1 ? firstTree : Response.json(oldTree);
+    }
+    return fallback(input, init);
+  });
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  await waitFor(() => expect(readState).toHaveBeenCalled());
+  releaseTree(Response.json(oldTree));
+  const panel = await screen.findByLabelText("任务目录");
+  expect(await within(panel).findByText("完成")).toBeVisible();
+  await waitFor(() => expect(treeReads).toBe(2));
+  expect(within(panel).getByText("完成")).toBeVisible();
+});
+
 function stubFetch(
   systemReadOnly = false,
   recentPage: WorkbenchRecentPage = recent,

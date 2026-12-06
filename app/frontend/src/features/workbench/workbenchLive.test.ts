@@ -197,7 +197,7 @@ function detail(): WorkbenchTaskDetail {
 }
 
 describe("workbenchLive", () => {
-  it("merges tree status, group running counts and new build ids", () => {
+  it("merges tree status and refreshes metadata for both a changed run and a new build", () => {
     const merged = mergeWorkbenchTree(tree(), state());
 
     const task = merged.tree.nodes.find((node) => node.node_id === "n-1");
@@ -205,8 +205,8 @@ describe("workbenchLive", () => {
     expect(task?.current_run?.state).toBe("FINISHED");
     expect(task?.build?.state).toBe("VALIDATING");
     expect(group?.running_count).toBe(0);
-    expect(merged.newBuildIds).toEqual(["build-1"]);
-    expect(merged.newRunIds).toEqual([]);
+    expect(merged.buildKey).toContain("build-1");
+    expect(merged.runKey).toContain("web-1");
   });
 
   it("reports a new run id without replacing the old run", () => {
@@ -221,13 +221,13 @@ describe("workbenchLive", () => {
 
     const task = merged.tree.nodes.find((node) => node.node_id === "n-1");
     expect(task?.current_run?.task_id).toBe("web-1");
-    expect(merged.newRunIds).toContain("web-2");
+    expect(merged.runKey).toContain("web-2");
   });
 
   it("updates recent run status by task id", () => {
     const merged = mergeWorkbenchRecent(recent(), state());
-    expect(merged.items[0].state).toBe("FINISHED");
-    expect(merged.items[0].outcome).toBe("COMPLETED");
+    expect(merged.page.items[0].state).toBe("FINISHED");
+    expect(merged.page.items[0].outcome).toBe("COMPLETED");
   });
 
   it("updates task detail runs and build without losing list fields", () => {
@@ -237,8 +237,8 @@ describe("workbenchLive", () => {
     expect(merged.detail.latest_production_run?.state).toBe("FINISHED");
     expect(merged.detail.build?.state).toBe("VALIDATING");
     expect(merged.detail.build?.rule_version).toBe("2026.12.05-1");
-    expect(merged.newRunIds).toEqual([]);
-    expect(merged.newBuildIds).toEqual([]);
+    expect(merged.runKey).toContain("web-1");
+    expect(merged.buildKey).toContain("build-1");
   });
 
   it("reports a new detail run or build id", () => {
@@ -257,7 +257,32 @@ describe("workbenchLive", () => {
     };
     const merged = mergeWorkbenchTaskDetail(detail(), next);
 
-    expect(merged.newRunIds).toContain("web-2");
-    expect(merged.newBuildIds).toContain("build-2");
+    expect(merged.runKey).toContain("web-2");
+    expect(merged.buildKey).toContain("build-2");
+  });
+
+  it("leaves a newer full response intact while a previous snapshot is cached", () => {
+    const current = detail();
+    const later = "2026-12-05T10:00:02Z";
+    current.current_run!.updated_at = later;
+    current.build!.updated_at = later;
+
+    const merged = mergeWorkbenchTaskDetail(current, state().nodes[0]);
+
+    expect(merged.detail).toBe(current);
+    expect(merged.runKey).toBe("");
+    expect(merged.buildKey).toBe("");
+  });
+
+  it("stops requesting associated data after the full response catches up", () => {
+    const live = state().nodes[0];
+    const current = detail();
+    const next = mergeWorkbenchTaskDetail(current, live).detail;
+
+    expect(mergeWorkbenchTaskDetail(next, live)).toEqual({
+      detail: next,
+      runKey: "",
+      buildKey: "",
+    });
   });
 });

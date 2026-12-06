@@ -7322,6 +7322,23 @@ correct the rule; a currency or market mismatch fails host validation.
             "reason": None,
         }
 
+    @staticmethod
+    def _display_status(
+        record: BuildRecord, session: BuildSession | None
+    ) -> tuple[str, str | None]:
+        if session is None:
+            return record.state, record.outcome
+        if record.state in TERMINAL_BUILD_STATES:
+            return record.state, record.outcome or session.outcome
+        if session.state in TERMINAL_BUILD_STATES:
+            # The host can still be validating and installing the rule.
+            return ("VALIDATING" if session.state == "FINISHED" else session.state), None
+        return session.state, session.outcome
+
+    def display_status(self, record: BuildRecord) -> tuple[str, str | None]:
+        """Resolve status from an already loaded build and its live session."""
+        return self._display_status(record, self._session(record.build_id))
+
     def summary(self, build_id: str) -> dict[str, Any]:
         """Return the list-friendly build state without events or full validation.
 
@@ -7333,16 +7350,7 @@ correct the rule; a currency or market mismatch fails host validation.
         record = self.store.get_build(build_id)
         if record is None:
             raise KeyError(f"unknown build: {build_id}")
-        session = self._session(build_id)
-        state = session.state if session is not None else record.state
-        outcome = session.outcome if session is not None else record.outcome
-        if record.state in TERMINAL_BUILD_STATES:
-            state = record.state
-            if record.outcome:
-                outcome = record.outcome
-        elif session is not None and session.state in TERMINAL_BUILD_STATES:
-            state = "VALIDATING" if session.state == "FINISHED" else session.state
-            outcome = None
+        state, outcome = self.display_status(record)
         queue_position: int | None = None
         if state == "QUEUED":
             queued = self.store.list_builds(
@@ -7417,17 +7425,7 @@ correct the rule; a currency or market mismatch fails host validation.
         if record is None:
             raise KeyError(f"unknown build: {build_id}")
         session = self._session(build_id)
-        state = session.state if session is not None else record.state
-        outcome = session.outcome if session is not None else record.outcome
-        if record.state in TERMINAL_BUILD_STATES:
-            state = record.state
-            if record.outcome:
-                outcome = record.outcome
-        elif session is not None and session.state in TERMINAL_BUILD_STATES:
-            # The agent finished but the host may still be validating and
-            # installing the rule.  Do not report a terminal build too early.
-            state = "VALIDATING" if session.state == "FINISHED" else session.state
-            outcome = None
+        state, outcome = self._display_status(record, session)
         continuations = self.store.list_build_continuations(build_id)
         latest_continuation = continuations[0] if continuations else None
         turn_started_at = (

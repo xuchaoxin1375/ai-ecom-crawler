@@ -1,5 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
+import { useRef } from "react";
 import { getWorkbenchState } from "../../lib/api";
+
+export const WORKBENCH_STATE_KEY = ["workbench-state"] as const;
+const POLL_DELAYS = [2_000, 5_000, 10_000, 30_000] as const;
 
 /**
  * Small live state channel for the workbench.
@@ -9,11 +13,26 @@ import { getWorkbenchState } from "../../lib/api";
  * states and is safe to poll while the page is visible.
  */
 export function useWorkbenchState(enabled = true) {
+  const failures = useRef(0);
   return useQuery({
-    queryKey: ["workbench-state"],
-    queryFn: ({ signal }) => getWorkbenchState(signal),
+    queryKey: WORKBENCH_STATE_KEY,
+    queryFn: async ({ signal }) => {
+      try {
+        const state = await getWorkbenchState(signal);
+        failures.current = 0;
+        return state;
+      } catch (error) {
+        if (!signal.aborted) failures.current += 1;
+        throw error;
+      }
+    },
     enabled,
-    refetchInterval: 2_000,
+    staleTime: 0,
+    retry: false,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
+    refetchInterval: () =>
+      POLL_DELAYS[Math.min(failures.current, POLL_DELAYS.length - 1)],
     refetchIntervalInBackground: false,
   });
 }

@@ -685,6 +685,7 @@ export interface WorkbenchNodeBuild {
   build_id: string;
   state: string;
   outcome: string | null;
+  updated_at?: string;
   rule_id?: string | null;
   rule_version?: string | null;
 }

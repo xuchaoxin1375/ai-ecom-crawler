@@ -1059,6 +1059,89 @@ it("disables start with a blocked reason", async () => {
   expect(screen.getByRole("button", { name: "新建运行" })).toBeDisabled();
 });
 
+it("loads current data and enables actions when the same run finishes", async () => {
+  const completedRun = run({ task_id: "web-1", is_delivery: true });
+  const running = run({
+    task_id: "web-1",
+    state: "RUNNING",
+    outcome: null,
+    finished_at: null,
+    result_validity: null,
+  });
+  const completed = detail({
+    current_run: completedRun,
+    latest_production_run: completedRun,
+    latest_sample_run: null,
+    runs: [completedRun],
+  });
+  const active = detail({
+    current_run: running,
+    latest_production_run: running,
+    latest_sample_run: null,
+    runs: [running],
+    data: {
+      ...completed.data!,
+      validity: "EMPTY",
+      current: null,
+      export_run_id: null,
+      exportable: false,
+    },
+    actions: {
+      ...completed.actions,
+      can_start: false,
+      blocked_reason: "任务已有运行在运行中：web-1",
+      export_run_id: null,
+      export_source: null,
+    },
+  });
+  let finished = false;
+  const fetchMock = stubFetch(active);
+  const fallback = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url === "/api/workbench/state") {
+      const current = finished ? completedRun : running;
+      return json({
+        revision: `${date}:1`,
+        nodes: [
+          {
+            node_id: "n-1",
+            parent_id: "g-1",
+            current_run: {
+              task_id: current.task_id,
+              state: current.state,
+              outcome: current.outcome,
+              updated_at: date,
+            },
+            latest_sample_run: null,
+            build: null,
+          },
+        ],
+      });
+    }
+    if (url.split("?")[0] === "/api/workbench/tasks/n-1") {
+      return json(finished ? completed : active);
+    }
+    return fallback(input, init);
+  });
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1" },
+    <WorkbenchTaskDetailPage />,
+  );
+
+  const start = await screen.findByRole("button", { name: "新建运行" });
+  const exportButton = screen.getByRole("button", { name: "导出任务结果" });
+  expect(start).toBeDisabled();
+  expect(exportButton).toBeDisabled();
+  finished = true;
+
+  await waitFor(() => expect(start).toBeEnabled(), { timeout: 3_500 });
+  expect(exportButton).toBeEnabled();
+  fireEvent.click(screen.getByRole("tab", { name: "数据" }));
+  expect(await screen.findByRole("button", { name: "导出当前数据" })).toBeEnabled();
+});
+
 it("disables start in read-only mode", async () => {
   stubFetch(detail(), { readOnly: true });
   renderPage(

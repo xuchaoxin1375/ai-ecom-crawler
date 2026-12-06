@@ -2595,6 +2595,23 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertNotIn("pending_permissions", summary)
         self.assertNotIn("candidate_smoke", summary["validation"])
 
+    def test_display_status_and_build_views_show_host_validation(self) -> None:
+        record = BuildRecord(build_id="build-live", site_key="example.fr", state="RUNNING")
+        self.store.create_build(record)
+        manager = self._manager(FakeBuildAdapter(self.root))
+        session = BuildSession(
+            build_id=record.build_id,
+            state="FINISHED",
+            outcome="succeeded",
+            workspace=BuildWorkspace(root=self.root, build_id=record.build_id),
+        )
+        with mock.patch.object(manager, "_session", return_value=session):
+            self.assertEqual(manager.display_status(record), ("VALIDATING", None))
+            for view in (manager.summary, manager.describe):
+                payload = view(record.build_id)
+                self.assertEqual(payload["state"], "VALIDATING")
+                self.assertIsNone(payload["outcome"])
+
     def test_reconcile_marks_session_backed_build_interrupted(self) -> None:
         workspace = self.root / "out" / "builds" / "build-resumable"
         (workspace / "out").mkdir(parents=True)

@@ -86,9 +86,7 @@ import {
   type WorkbenchAttachUnassignedResult,
   type WorkbenchNode,
   type WorkbenchRecentItem,
-  type WorkbenchRecentPage,
   type WorkbenchRunBrief,
-  type WorkbenchTreePayload,
   type WorkbenchRunConfigResult,
   type WorkbenchStartPreview,
   type WorkbenchStartResponse,
@@ -135,7 +133,7 @@ import {
 } from "../../components/ui/TableViewToggle";
 import { useTablePreferences } from "../../components/ui/tablePreferences";
 import { RealtimeProductTable } from "./RealtimeProductTable";
-import { useWorkbenchState } from "./useWorkbenchState";
+import { useWorkbenchState, WORKBENCH_STATE_KEY } from "./useWorkbenchState";
 import { mergeWorkbenchRecent, mergeWorkbenchTree } from "./workbenchLive";
 import { Toast, useToast } from "../../components/ui/Toast";
 import { WorkbenchContextMenu } from "./WorkbenchContextMenu";
@@ -668,8 +666,14 @@ export function WorkbenchPage() {
   const treeQuery = useQuery({
     queryKey: ["workbench-tree"],
     queryFn: ({ signal }) => getWorkbenchTree(signal),
-    refetchInterval: 30_000,
+    refetchInterval: (query) =>
+      query.state.data?.nodes.some(
+        (node) => node.current_run && LIVE_RUN_STATES.has(node.current_run.state),
+      )
+        ? 10_000
+        : 30_000,
     refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
   const systemQuery = useQuery({
     queryKey: ["system"],
@@ -685,33 +689,49 @@ export function WorkbenchPage() {
       return items.some((item) => LIVE_RUN_STATES.has(item.state)) ? 5_000 : 30_000;
     },
     refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
     placeholderData: (previous) => previous,
   });
   const liveStateQuery = useWorkbenchState();
-  const liveState = liveStateQuery.data;
-  const knownLiveIds = useRef(new Set<string>());
+  const liveState = liveStateQuery.isError ? undefined : liveStateQuery.data;
+  const mergedTree = useMemo(
+    () =>
+      treeQuery.data && liveState
+        ? mergeWorkbenchTree(treeQuery.data, liveState)
+        : null,
+    [treeQuery.data, liveState],
+  );
+  const mergedRecent = useMemo(
+    () =>
+      recentQuery.data && liveState
+        ? mergeWorkbenchRecent(recentQuery.data, liveState)
+        : null,
+    [recentQuery.data, liveState],
+  );
+  const liveRunKey = mergedTree?.runKey ?? "";
+  const liveBuildKey = mergedTree?.buildKey ?? "";
+  const recentRunKey = recentQuery.isPlaceholderData
+    ? ""
+    : (mergedRecent?.runKey ?? "");
+  const refetchTree = treeQuery.refetch;
+  const refetchRecent = recentQuery.refetch;
 
   useEffect(() => {
-    if (!liveState) return;
-    const treeData = queryClient.getQueryData<WorkbenchTreePayload>(["workbench-tree"]);
-    if (!treeData) return;
-    const merged = mergeWorkbenchTree(treeData, liveState);
-    queryClient.setQueryData(["workbench-tree"], merged.tree);
-    const recentKey = ["workbench-recent", scope, queryValue] as const;
-    const recentData = queryClient.getQueryData<WorkbenchRecentPage>(recentKey);
-    if (recentData) {
-      queryClient.setQueryData(recentKey, mergeWorkbenchRecent(recentData, liveState));
-    }
-    const unseen = [...merged.newRunIds, ...merged.newBuildIds].filter(
-      (id) => id && !knownLiveIds.current.has(id),
-    );
-    if (!unseen.length) return;
-    for (const id of unseen) knownLiveIds.current.add(id);
-    void queryClient.invalidateQueries({ queryKey: ["workbench-tree"] });
-    void queryClient.invalidateQueries({ queryKey: ["workbench-recent"] });
-    void queryClient.invalidateQueries({ queryKey: ["workbench-task-runs"] });
-  }, [liveState, queryClient, scope, queryValue]);
-  const nodes = useMemo(() => treeQuery.data?.nodes ?? [], [treeQuery.data]);
+    if (liveRunKey || liveBuildKey) void refetchTree();
+  }, [liveRunKey, liveBuildKey, refetchTree]);
+
+  useEffect(() => {
+    if (liveRunKey || recentRunKey) void refetchRecent();
+  }, [liveRunKey, recentRunKey, scope, queryValue, refetchRecent]);
+
+  useEffect(() => {
+    if (liveBuildKey)
+      void queryClient.invalidateQueries({ queryKey: ["workbench-task-rules"] });
+  }, [liveBuildKey, queryClient]);
+
+  const visibleTree = mergedTree?.tree ?? treeQuery.data;
+  const visibleRecent = mergedRecent?.page ?? recentQuery.data;
+  const nodes = useMemo(() => visibleTree?.nodes ?? [], [visibleTree]);
   const requestedNodeHandled = useRef(false);
 
   useEffect(() => {
@@ -785,7 +805,7 @@ export function WorkbenchPage() {
     treeQuery.isPending,
   ]);
   const paths = useMemo(() => nodePaths(nodes), [nodes]);
-  const recentItems = recentQuery.data?.items ?? [];
+  const recentItems = visibleRecent?.items ?? [];
   const selectedNode = nodes.find((node) => node.node_id === selectedNodeId) ?? null;
   const selectedRecent =
     recentItems.find((item) => item.task_id === selectedTaskId) ?? null;
@@ -810,13 +830,13 @@ export function WorkbenchPage() {
   const { refreshing: panelRefreshing, runRefresh: runPanelRefresh } =
     useManualRefresh();
 
-  const recentCounts = recentQuery.data?.counts ?? {
+  const recentCounts = visibleRecent?.counts ?? {
     recent: 0,
     running: 0,
     queued: 0,
     removed: 0,
   };
-  const unassignedTotal = recentQuery.data?.unassigned_total ?? 0;
+  const unassignedTotal = visibleRecent?.unassigned_total ?? 0;
   const availableRecentItems = recentItems.filter(
     (item) => !taskResultsUnavailable(item),
   );
@@ -1543,6 +1563,7 @@ export function WorkbenchPage() {
 
   async function refreshWorkbench() {
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: WORKBENCH_STATE_KEY }),
       queryClient.invalidateQueries({ queryKey: ["workbench-tree"] }),
       queryClient.invalidateQueries({ queryKey: ["workbench-recent"] }),
       queryClient.invalidateQueries({ queryKey: ["workbench-task-runs"] }),

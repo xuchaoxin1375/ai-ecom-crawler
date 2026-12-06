@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -12,6 +12,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import {
+  ApiError,
   continueBuild,
   pauseBuild,
   getBuild,
@@ -58,7 +59,7 @@ import { WorkbenchTaskDataTab } from "./WorkbenchTaskDataTab";
 import { WorkbenchTaskDialog } from "./WorkbenchTaskDialog";
 import { WorkbenchTaskRulesTab } from "./WorkbenchTaskRulesTab";
 import { taskUrlLockReason } from "./workbenchTaskEdit";
-import { useWorkbenchState } from "./useWorkbenchState";
+import { useWorkbenchState, WORKBENCH_STATE_KEY } from "./useWorkbenchState";
 import { mergeWorkbenchTaskDetail, workbenchStateNode } from "./workbenchLive";
 
 function errorText(error: unknown): string {
@@ -553,14 +554,19 @@ export function WorkbenchTaskDetailPage() {
     next.delete("focus");
     setSearchParams(next, { replace: true });
   }
+  const liveStateQuery = useWorkbenchState(Boolean(nodeId));
+  const liveNode = workbenchStateNode(
+    liveStateQuery.isError ? undefined : liveStateQuery.data,
+    nodeId,
+  );
   const detailQuery = useQuery({
     queryKey: ["workbench-task-detail", nodeId],
     queryFn: ({ signal }) => getWorkbenchTaskDetail(nodeId, signal),
     enabled: Boolean(nodeId),
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
-  const liveStateQuery = useWorkbenchState();
-  const liveNode = workbenchStateNode(liveStateQuery.data, nodeId);
-  const knownLiveIds = useRef(new Set<string>());
   const refetchDetail = detailQuery.refetch;
   const treeQuery = useQuery({
     queryKey: ["workbench-tree"],
@@ -572,7 +578,16 @@ export function WorkbenchTaskDetailPage() {
     staleTime: 60_000,
   });
   const readOnly = Boolean(systemQuery.data?.runtime.read_only);
-  const detail = detailQuery.data;
+  const merged = useMemo(
+    () =>
+      detailQuery.data && liveNode
+        ? mergeWorkbenchTaskDetail(detailQuery.data, liveNode)
+        : null,
+    [detailQuery.data, liveNode],
+  );
+  const detail = merged?.detail ?? detailQuery.data;
+  const liveRunKey = merged?.runKey ?? "";
+  const liveBuildKey = merged?.buildKey ?? "";
   const definition = detail?.definition;
   const productionRuns = detail?.runs.filter((run) => run.run_kind !== "sample") ?? [];
   const sampleRuns = detail?.runs.filter((run) => run.run_kind === "sample") ?? [];
@@ -599,26 +614,18 @@ export function WorkbenchTaskDetailPage() {
   });
 
   useEffect(() => {
-    if (!liveNode) return;
-    const current = queryClient.getQueryData<WorkbenchTaskDetail>([
-      "workbench-task-detail",
-      nodeId,
-    ]);
-    if (!current) return;
-    const merged = mergeWorkbenchTaskDetail(current, liveNode);
-    queryClient.setQueryData(["workbench-task-detail", nodeId], merged.detail);
-    const unseen = [...merged.newRunIds, ...merged.newBuildIds].filter(
-      (id) => id && !knownLiveIds.current.has(id),
-    );
-    if (!unseen.length) return;
-    for (const id of unseen) knownLiveIds.current.add(id);
-    void refetchDetail();
+    if (liveRunKey || liveBuildKey) void refetchDetail();
+  }, [liveRunKey, liveBuildKey, nodeId, refetchDetail]);
+
+  useEffect(() => {
+    if (!liveBuildKey) return;
+    void queryClient.invalidateQueries({ queryKey: ["workbench-task-rules", nodeId] });
     if (definition?.site_key) {
       void queryClient.invalidateQueries({
         queryKey: ["workbench-task-builds", definition.site_key],
       });
     }
-  }, [liveNode, queryClient, nodeId, definition?.site_key, refetchDetail]);
+  }, [liveBuildKey, queryClient, nodeId, definition?.site_key]);
   const exportRunId = detail?.actions.export_run_id ?? null;
   const currentResultId = exportRunId;
   const historyRuns = productionRuns.filter((run) => run.task_id !== currentRunId);
@@ -652,6 +659,7 @@ export function WorkbenchTaskDetailPage() {
       const savedName = values.name?.trim() || detail.node.name;
       setEditOpen(false);
       await Promise.all([
+        queryClient.invalidateQueries({ queryKey: WORKBENCH_STATE_KEY }),
         detailQuery.refetch(),
         queryClient.invalidateQueries({ queryKey: ["workbench-tree"] }),
         queryClient.invalidateQueries({ queryKey: ["workbench-recent"] }),
@@ -667,6 +675,7 @@ export function WorkbenchTaskDetailPage() {
   }
 
   async function handleStarted(response: WorkbenchStartResponse) {
+    void queryClient.invalidateQueries({ queryKey: WORKBENCH_STATE_KEY });
     if (response.build?.build_id) {
       showToast("success", `已启动接入构建 ${response.build.build_id}。`);
       navigate(`/builds/${encodeURIComponent(response.build.build_id)}`);
@@ -721,7 +730,10 @@ export function WorkbenchTaskDetailPage() {
       </p>
     );
   }
-  if (detailQuery.isError || !detail) {
+  if (
+    !detail ||
+    (detailQuery.error instanceof ApiError && detailQuery.error.status === 404)
+  ) {
     return (
       <div className="space-y-4">
         <ErrorNotice

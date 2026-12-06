@@ -1,36 +1,71 @@
 import type {
   WorkbenchNode,
+  WorkbenchNodeBuild,
   WorkbenchRecentPage,
+  WorkbenchStateBuild,
   WorkbenchStateNode,
   WorkbenchStatePayload,
   WorkbenchStateRun,
   WorkbenchTaskDetail,
-  WorkbenchTaskRun,
   WorkbenchTreePayload,
 } from "../../lib/api";
 
-export interface WorkbenchTreeMerge {
-  tree: WorkbenchTreePayload;
-  newRunIds: string[];
-  newBuildIds: string[];
+function changedPhase(
+  current: { state: string; outcome: string | null } | null | undefined,
+  live: { state: string; outcome: string | null },
+) {
+  return current?.state !== live.state || current?.outcome !== live.outcome;
 }
 
-export interface WorkbenchDetailMerge {
-  detail: WorkbenchTaskDetail;
-  newRunIds: string[];
-  newBuildIds: string[];
+function runChange(
+  current: WorkbenchStateRun | null | undefined,
+  live: WorkbenchStateRun | null,
+) {
+  if (current && live && current.updated_at > live.updated_at) return "";
+  if (!live) return current ? "removed" : "";
+  return current?.task_id !== live.task_id || changedPhase(current, live)
+    ? JSON.stringify([live.task_id, live.state, live.outcome])
+    : "";
 }
 
-function mergeRunState(
-  run: WorkbenchStateRun | null,
-  previous:
-    | { task_id: string; state: string; outcome: string | null; updated_at: string }
-    | null
-    | undefined,
-): WorkbenchStateRun | null {
-  if (!run) return null;
-  if (!previous || previous.task_id !== run.task_id) return run;
-  return { ...previous, ...run };
+function buildChange(
+  current: WorkbenchNodeBuild | null | undefined,
+  live: WorkbenchStateBuild | null,
+) {
+  if (current?.updated_at && live && current.updated_at > live.updated_at) return "";
+  if (!live) return current ? "removed" : "";
+  return current?.build_id !== live.build_id || changedPhase(current, live)
+    ? JSON.stringify([live.build_id, live.state, live.outcome])
+    : "";
+}
+
+function mergeRun<T extends WorkbenchStateRun & { can_continue?: boolean }>(
+  current: T,
+  live: WorkbenchStateRun | null,
+): T {
+  if (current.task_id !== live?.task_id || current.updated_at > live.updated_at) {
+    return current;
+  }
+  if (!changedPhase(current, live)) return current;
+  return {
+    ...current,
+    ...live,
+    ...(current.can_continue && current.state !== live.state
+      ? { can_continue: false }
+      : {}),
+  };
+}
+
+function changesForNode(
+  current: Pick<WorkbenchNode, "current_run" | "latest_sample_run" | "build">,
+  live: WorkbenchStateNode,
+) {
+  const currentRun = runChange(current.current_run, live.current_run);
+  const sampleRun = runChange(current.latest_sample_run, live.latest_sample_run);
+  return {
+    runKey: currentRun || sampleRun ? JSON.stringify([currentRun, sampleRun]) : "",
+    buildKey: buildChange(current.build, live.build),
+  };
 }
 
 export function workbenchStateNode(
@@ -44,55 +79,49 @@ export function workbenchStateNode(
 export function mergeWorkbenchTree(
   tree: WorkbenchTreePayload,
   payload: WorkbenchStatePayload,
-): WorkbenchTreeMerge {
+) {
   const stateById = new Map(payload.nodes.map((node) => [node.node_id, node]));
-  const newRunIds: string[] = [];
-  const newBuildIds: string[] = [];
+  const runs: Array<[string, string]> = [];
+  const builds: Array<[string, string]> = [];
+  let runningChanged = false;
   const nodes = tree.nodes.map((node) => {
     if (node.node_type !== "task") return node;
-    const state = stateById.get(node.node_id);
-    if (!state) return node;
-    if (state.current_run && state.current_run.task_id !== node.current_run?.task_id) {
-      newRunIds.push(state.current_run.task_id);
-    }
+    const live = stateById.get(node.node_id);
+    if (!live) return node;
+    const { runKey, buildKey } = changesForNode(node, live);
+    if (runKey) runs.push([node.node_id, runKey]);
+    if (buildKey) builds.push([node.node_id, buildKey]);
+
+    const current = node.current_run;
+    const sample = node.latest_sample_run;
+    const current_run = current ? mergeRun(current, live.current_run) : current;
+    const latest_sample_run = sample
+      ? mergeRun(sample, live.latest_sample_run)
+      : sample;
+    const build =
+      buildKey &&
+      live.build &&
+      (!node.build || node.build.build_id === live.build.build_id)
+        ? { ...node.build, ...live.build }
+        : node.build;
+    runningChanged ||=
+      (current?.state === "RUNNING") !== (current_run?.state === "RUNNING");
     if (
-      state.latest_sample_run &&
-      state.latest_sample_run.task_id !== node.latest_sample_run?.task_id
+      current_run === current &&
+      latest_sample_run === sample &&
+      build === node.build
     ) {
-      newRunIds.push(state.latest_sample_run.task_id);
+      return node;
     }
-    if (state.build && state.build.build_id !== node.build?.build_id) {
-      newBuildIds.push(state.build.build_id);
-    }
-    const current_run = state.current_run
-      ? node.current_run?.task_id === state.current_run.task_id
-        ? {
-            ...node.current_run,
-            ...mergeRunState(state.current_run, node.current_run)!,
-          }
-        : node.current_run
-      : node.current_run
-        ? null
-        : null;
-    const latest_sample_run = state.latest_sample_run
-      ? node.latest_sample_run?.task_id === state.latest_sample_run.task_id
-        ? {
-            ...node.latest_sample_run,
-            ...mergeRunState(state.latest_sample_run, node.latest_sample_run)!,
-          }
-        : node.latest_sample_run
-      : null;
-    const build = state.build
-      ? node.build?.build_id === state.build.build_id
-        ? { ...node.build, ...state.build }
-        : { ...state.build }
-      : node.build;
     return { ...node, current_run, latest_sample_run, build };
   });
   return {
-    tree: { nodes: applyGroupRunningCounts(nodes) },
-    newRunIds,
-    newBuildIds,
+    tree:
+      runs.length || builds.length
+        ? { ...tree, nodes: runningChanged ? applyGroupRunningCounts(nodes) : nodes }
+        : tree,
+    runKey: runs.length ? JSON.stringify(runs) : "",
+    buildKey: builds.length ? JSON.stringify(builds) : "",
   };
 }
 
@@ -100,9 +129,7 @@ function applyGroupRunningCounts(nodes: WorkbenchNode[]): WorkbenchNode[] {
   const byId = new Map(nodes.map((node) => [node.node_id, node]));
   const running = new Map<string, number>();
   for (const node of nodes) {
-    if (node.node_type !== "task" || node.current_run?.state !== "RUNNING") {
-      continue;
-    }
+    if (node.node_type !== "task" || node.current_run?.state !== "RUNNING") continue;
     let parent = node.parent_id;
     const seen = new Set<string>();
     while (parent && !seen.has(parent)) {
@@ -111,96 +138,72 @@ function applyGroupRunningCounts(nodes: WorkbenchNode[]): WorkbenchNode[] {
       parent = byId.get(parent)?.parent_id ?? null;
     }
   }
-  return nodes.map((node) =>
-    node.node_type === "group"
-      ? { ...node, running_count: running.get(node.node_id) ?? 0 }
-      : node,
-  );
+  return nodes.map((node) => {
+    const count = running.get(node.node_id) ?? 0;
+    return node.node_type === "group" && node.running_count !== count
+      ? { ...node, running_count: count }
+      : node;
+  });
 }
 
 export function mergeWorkbenchRecent(
   page: WorkbenchRecentPage,
   payload: WorkbenchStatePayload,
-): WorkbenchRecentPage {
+) {
   const byTask = new Map<string, WorkbenchStateRun>();
   for (const node of payload.nodes) {
     if (node.current_run) byTask.set(node.current_run.task_id, node.current_run);
     if (node.latest_sample_run)
       byTask.set(node.latest_sample_run.task_id, node.latest_sample_run);
   }
+  const changes: string[] = [];
+  const items = page.items.map((item) => {
+    const merged = mergeRun(item, byTask.get(item.task_id) ?? null);
+    if (merged !== item)
+      changes.push(JSON.stringify([merged.task_id, merged.state, merged.outcome]));
+    return merged;
+  });
   return {
-    ...page,
-    items: page.items.map((item) => {
-      const state = byTask.get(item.task_id);
-      return state
-        ? {
-            ...item,
-            state: state.state,
-            outcome: state.outcome,
-            updated_at: state.updated_at,
-          }
-        : item;
-    }),
-  };
-}
-
-function updateTaskRun(
-  run: WorkbenchTaskRun | null | undefined,
-  state: WorkbenchStateRun | null,
-): WorkbenchTaskRun | null {
-  if (!run || !state || run.task_id !== state.task_id) return run ?? null;
-  return {
-    ...run,
-    state: state.state,
-    outcome: state.outcome,
-    updated_at: state.updated_at,
+    page: changes.length ? { ...page, items } : page,
+    runKey: changes.length ? JSON.stringify(changes) : "",
   };
 }
 
 export function mergeWorkbenchTaskDetail(
   detail: WorkbenchTaskDetail,
-  state: WorkbenchStateNode,
-): WorkbenchDetailMerge {
-  const newRunIds: string[] = [];
-  const newBuildIds: string[] = [];
-  const runIds = new Set(detail.runs.map((run) => run.task_id));
-  if (state.current_run && !runIds.has(state.current_run.task_id)) {
-    newRunIds.push(state.current_run.task_id);
+  live: WorkbenchStateNode,
+) {
+  const { runKey, buildKey } = changesForNode(
+    { ...detail, current_run: detail.current_run ?? detail.latest_production_run },
+    live,
+  );
+  if (!runKey && !buildKey) return { detail, runKey, buildKey };
+
+  function withLiveRun<T extends WorkbenchStateRun & { can_continue?: boolean }>(
+    run: T,
+  ): T {
+    const state =
+      run.task_id === live.current_run?.task_id
+        ? live.current_run
+        : live.latest_sample_run;
+    return mergeRun(run, state);
   }
-  if (state.latest_sample_run && !runIds.has(state.latest_sample_run.task_id)) {
-    newRunIds.push(state.latest_sample_run.task_id);
-  }
-  if (state.build && state.build.build_id !== detail.build?.build_id) {
-    newBuildIds.push(state.build.build_id);
-  }
-  const runs = detail.runs.map((run) => {
-    if (state.current_run?.task_id === run.task_id) {
-      return updateTaskRun(run, state.current_run)!;
-    }
-    if (state.latest_sample_run?.task_id === run.task_id) {
-      return updateTaskRun(run, state.latest_sample_run)!;
-    }
-    return run;
-  });
+
   return {
     detail: {
       ...detail,
       build:
-        state.build && detail.build?.build_id === state.build.build_id
-          ? { ...detail.build, ...state.build }
+        buildKey && live.build && detail.build?.build_id === live.build.build_id
+          ? { ...detail.build, ...live.build }
           : detail.build,
-      runs,
-      current_run: updateTaskRun(detail.current_run, state.current_run),
-      latest_production_run: updateTaskRun(
-        detail.latest_production_run,
-        state.current_run,
-      ),
-      latest_sample_run: updateTaskRun(
-        detail.latest_sample_run,
-        state.latest_sample_run,
-      ),
+      runs: detail.runs.map(withLiveRun),
+      current_run: detail.current_run && withLiveRun(detail.current_run),
+      latest_production_run:
+        detail.latest_production_run && withLiveRun(detail.latest_production_run),
+      latest_sample_run:
+        detail.latest_sample_run && withLiveRun(detail.latest_sample_run),
     },
-    newRunIds,
-    newBuildIds,
+    runKey,
+    buildKey,
   };
 }

@@ -19,7 +19,7 @@ import time
 import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 if TYPE_CHECKING:
     from patchright.sync_api import Locator, Page
@@ -199,8 +199,32 @@ def exercise(page: Page, origin: str, fixture: str, root: Path) -> None:
     archive = root / "workbench-result.zip"
     download.save_as(archive)
     verify_zip(archive, task_id, fixture)
+
+    write_headers = {"Origin": origin, "X-Requested-With": "XMLHttpRequest"}
+    changed = page.request.patch(
+        f"{origin}/api/workbench/tasks/n-smoke",
+        headers=write_headers,
+        data={"collection_mode": "formal", "limits": {"max_urls": 10, "max_products": 10, "max_seconds": 60}},
+    )
+    check(changed.ok, f"Cannot prepare the formal fixture run: {changed.status} {changed.text()}")
+    page.goto(f"{origin}/workbench/tasks/n-smoke?view=data", wait_until="domcontentloaded")
+    expect(page.get_by_role("heading", name="任务当前数据")).to_be_visible()
+    expect(page.get_by_text("暂无数据", exact=True)).to_be_visible()
+    page.wait_for_function("document.visibilityState === 'visible'")
+    started_elsewhere = page.request.post(
+        f"{origin}/api/workbench/tasks/n-smoke/start", headers=write_headers
+    )
+    check(started_elsewhere.status == 202, f"External start failed: {started_elsewhere.text()}")
+    external_id = started_elsewhere.json()["task"]["task_id"]
+    expect(page.get_by_role("button", name="导出当前数据")).to_be_enabled(timeout=12_000)
+    persisted = page.request.get(f"{origin}/api/workbench/tasks/n-smoke")
+    check(persisted.ok, f"Task data readback failed: {persisted.text()}")
+    check(
+        persisted.json()["data"]["current"]["task_id"] == external_id,
+        "Current data did not update to the externally started run",
+    )
     print(
-        "Verified workbench task start, reload, completion and ZIP delivery.",
+        "Verified workbench task start, reload, completion, ZIP delivery and data refresh after external start.",
         flush=True,
     )
 
@@ -213,6 +237,15 @@ def browser_check(origin: str, fixture: str, root: Path) -> None:
 
     def local_only(route: Route) -> None:
         url = urlsplit(route.request.url)
+        if url.netloc == urlsplit(origin).netloc and url.path == "/api/media/image":
+            # The production image proxy rejects loopback URLs. Serve the
+            # smoke catalog's images directly inside this browser context.
+            target = parse_qs(url.query).get("url", [""])[0]
+            image = urlsplit(target)
+            if image.scheme == "http" and image.netloc == urlsplit(fixture).netloc:
+                response = route.request.frame.page.request.get(target, max_redirects=0)
+                route.fulfill(response=response)
+                return
         if url.scheme != "http" or url.netloc not in allowed:
             problems.append(f"External request blocked: {url.scheme}://{url.netloc}{url.path}")
             route.abort()

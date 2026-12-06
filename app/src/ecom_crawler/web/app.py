@@ -3705,18 +3705,21 @@ def _workbench_state_payload(
 
     items: list[dict[str, Any]] = []
     latest = ""
+    display_status = getattr(build_manager, "display_status", None)
     for node in nodes:
         production = production_by_node.get(node.node_id)
         sample = sample_by_node.get(node.node_id)
         build = builds_by_node.get(node.node_id)
         build_state: dict[str, Any] | None = None
         if build is not None:
-            summary = _build_list_summary(store, build_manager, build)
+            state, outcome = (
+                display_status(build) if callable(display_status) else (build.state, build.outcome)
+            )
             build_state = {
-                "build_id": summary["build_id"],
-                "state": summary["state"],
-                "outcome": summary["outcome"],
-                "updated_at": summary["updated_at"],
+                "build_id": build.build_id,
+                "state": state,
+                "outcome": outcome,
+                "updated_at": build.updated_at,
             }
         items.append(
             {
@@ -3852,6 +3855,7 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
                     "build_id": build.build_id,
                     "state": build.state,
                     "outcome": build.outcome,
+                    "updated_at": build.updated_at,
                     "rule_id": build.rule_id,
                     "rule_version": build.rule_version,
                 }
@@ -4055,6 +4059,7 @@ def _workbench_task_detail_payload(
                 "build_id": build.build_id,
                 "state": build.state,
                 "outcome": build.outcome,
+                "updated_at": build.updated_at,
             }
             if build is not None
             else None
