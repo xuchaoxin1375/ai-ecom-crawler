@@ -3516,6 +3516,11 @@
       },
       "WorkbenchStartRequest": {
         "properties": {
+          "acknowledge_historical": {
+            "default": false,
+            "title": "Acknowledge Historical",
+            "type": "boolean"
+          },
           "acknowledge_stale": {
             "default": false,
             "title": "Acknowledge Stale",
@@ -3537,6 +3542,19 @@
               }
             ],
             "title": "Request Id"
+          },
+          "rule_version": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Version"
           },
           "sample_url": {
             "anyOf": [
@@ -10970,6 +10988,23 @@
                 }
               ],
               "title": "Sample Url"
+            }
+          },
+          {
+            "in": "query",
+            "name": "rule_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Rule Version"
             }
           }
         ],

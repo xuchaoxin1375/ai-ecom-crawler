@@ -46,6 +46,11 @@ export interface WorkbenchCleanupOutcome {
 interface WorkbenchCleanupDialogProps {
   open: boolean;
   target: WorkbenchCleanupTarget | null;
+  /**
+   * Task detail hides delete/remove-task modes: deleting a task still belongs
+   * to the workbench tree, not to an in-page maintenance card.
+   */
+  allowDeleteTask?: boolean;
   onOpenChange: (open: boolean) => void;
   onCompleted: (message: string, outcome: WorkbenchCleanupOutcome) => void;
   onExcludeBlocked?: (ids: string[]) => void;
@@ -140,6 +145,7 @@ function componentBadge(component: WorkbenchCleanupComponent): string {
 export function WorkbenchCleanupDialog({
   open,
   target,
+  allowDeleteTask = true,
   onOpenChange,
   onCompleted,
   onExcludeBlocked,
@@ -528,7 +534,9 @@ export function WorkbenchCleanupDialog({
   const description =
     target?.kind === "group"
       ? "清理范围包含目录和嵌套目录下的全部任务；目录本身保留。清理数据立即生效，删除记录默认移入回收站。"
-      : "清理数据会立即删除文件；删除记录默认移入回收站，也可以彻底删除。";
+      : allowDeleteTask
+        ? "清理数据会立即删除文件；删除记录默认移入回收站，也可以彻底删除。"
+        : "清理数据会立即删除文件；不会删除任务本身。删除任务请从工作台任务树进入。";
 
   const primaryModes: Array<{
     id: CleanupMode;
@@ -581,19 +589,21 @@ export function WorkbenchCleanupDialog({
     });
   }
   if (target?.kind === "node" || target?.kind === "group" || target?.kind === "tasks") {
-    primaryModes.push({
-      id: "delete-task",
-      title: "删除任务及全部数据",
-      hint:
-        target.kind === "group"
-          ? "目录下全部任务、运行和关联数据"
-          : target.kind === "tasks"
-            ? "选中的任务、运行和关联数据"
-            : "任务、全部运行和关联数据",
-      badge: "高风险",
-      size: totalSize,
-      disabled: !taskConfig?.available,
-    });
+    if (allowDeleteTask) {
+      primaryModes.push({
+        id: "delete-task",
+        title: "删除任务及全部数据",
+        hint:
+          target.kind === "group"
+            ? "目录下全部任务、运行和关联数据"
+            : target.kind === "tasks"
+              ? "选中的任务、运行和关联数据"
+              : "任务、全部运行和关联数据",
+        badge: "高风险",
+        size: totalSize,
+        disabled: !taskConfig?.available,
+      });
+    }
   }
 
   return (
@@ -845,13 +855,17 @@ export function WorkbenchCleanupDialog({
                           title: "只清采集结果",
                           disabled: !resultComponents.some((item) => item.available),
                         },
-                        {
-                          id: "remove-task" as CleanupMode,
-                          title: "移出任务树",
-                          disabled:
-                            !["node", "group"].includes(target?.kind ?? "") ||
-                            !taskConfig?.available,
-                        },
+                        ...(allowDeleteTask
+                          ? [
+                              {
+                                id: "remove-task" as CleanupMode,
+                                title: "移出任务树",
+                                disabled:
+                                  !["node", "group"].includes(target?.kind ?? "") ||
+                                  !taskConfig?.available,
+                              },
+                            ]
+                          : []),
                         {
                           id: "builds" as CleanupMode,
                           title: "只清构建工作区",

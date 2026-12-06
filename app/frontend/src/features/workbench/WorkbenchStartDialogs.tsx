@@ -30,10 +30,15 @@ function sourceLabel(source: string | undefined) {
   return "";
 }
 
-function ruleVersion(preview: WorkbenchStartPreview) {
+function runRuleLabel(preview: WorkbenchStartPreview) {
   return preview.rule.task_version
     ? `${preview.definition.rule_id}@${preview.rule.task_version}`
     : "待接入";
+}
+
+function currentRuleVersion(preview: WorkbenchStartPreview) {
+  const value = preview.rule.current_version ?? preview.rule.active_version;
+  return value ? `${preview.definition.rule_id}@${value}` : "未绑定";
 }
 
 function kindTitle(preview: WorkbenchStartPreview) {
@@ -54,6 +59,8 @@ function browserLabel(browser: WorkbenchStartBrowser) {
 }
 
 function warningLabel(code: string) {
+  if (code === "HISTORICAL_RULE")
+    return "我确认使用历史规则启动，结果会标记 STALE_RULE，且不替换任务当前数据。";
   if (code === "STALE_RULE")
     return "我确认使用任务绑定的旧规则启动，结果会标记 STALE_RULE。";
   if (code === "FORMAL_UNLIMITED") return "我确认在正式模式下使用未设置的上限启动。";
@@ -64,6 +71,7 @@ interface WorkbenchStartDialogProps {
   open: boolean;
   nodeId: string | null;
   sampleUrl?: string;
+  ruleVersion?: string | null;
   requestId?: string;
   title?: string;
   confirmLabel?: string;
@@ -79,6 +87,7 @@ export function WorkbenchStartDialog({
   open,
   nodeId,
   sampleUrl,
+  ruleVersion = null,
   requestId,
   title,
   confirmLabel,
@@ -92,12 +101,20 @@ export function WorkbenchStartDialog({
   const initializedFor = useRef<string | null>(null);
 
   const previewQuery = useQuery<WorkbenchStartPreview>({
-    queryKey: ["workbench-start-preview", nodeId ?? "", sampleUrl ?? ""],
+    queryKey: [
+      "workbench-start-preview",
+      nodeId ?? "",
+      sampleUrl ?? "",
+      ruleVersion ?? "",
+    ],
     queryFn: ({ signal }) => {
       if (!nodeId) throw new Error("start target is missing");
       return getWorkbenchStartPreview(
         nodeId,
-        { sample_url: sampleUrl || undefined },
+        {
+          sample_url: sampleUrl || undefined,
+          rule_version: ruleVersion || undefined,
+        },
         signal,
       );
     },
@@ -109,14 +126,15 @@ export function WorkbenchStartDialog({
     () => (preview?.warnings ?? []).filter((warning) => warning.requires_ack),
     [preview],
   );
+  const historical = Boolean(preview?.rule.historical);
 
   useEffect(() => {
-    const key = `${nodeId ?? ""}:${sampleUrl ?? ""}:${open ? "open" : "closed"}`;
+    const key = `${nodeId ?? ""}:${sampleUrl ?? ""}:${ruleVersion ?? ""}:${open ? "open" : "closed"}`;
     if (initializedFor.current === key) return;
     initializedFor.current = key;
     setAcks({});
     setError("");
-  }, [nodeId, sampleUrl, open]);
+  }, [nodeId, sampleUrl, ruleVersion, open]);
 
   const allAcknowledged = requiredWarnings.every((warning) => acks[warning.code]);
   const canConfirm =
@@ -133,7 +151,9 @@ export function WorkbenchStartDialog({
       const response = await startWorkbenchTask(nodeId, {
         request_id: requestId,
         sample_url: sampleUrl || undefined,
+        rule_version: historical ? (preview.rule.task_version ?? undefined) : undefined,
         acknowledge_stale: Boolean(acks.STALE_RULE),
+        acknowledge_historical: Boolean(acks.HISTORICAL_RULE),
         acknowledge_unlimited: Boolean(acks.FORMAL_UNLIMITED),
       });
       await onStarted(response, preview);
@@ -170,7 +190,9 @@ export function WorkbenchStartDialog({
                   {title ?? (preview ? kindTitle(preview) : "启动前确认")}
                 </Dialog.Title>
                 <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
-                  启动前核对当前规则、市场、模式、限额和预计范围；不会修改历史运行。
+                  {historical
+                    ? "本次运行使用历史规则，不会修改任务当前规则；核对规则、市场规模和限额后再启动。"
+                    : "启动前核对当前规则、市场、模式、限额和预计范围；不会修改历史运行。"}
                 </Dialog.Description>
               </div>
             </div>
@@ -213,11 +235,21 @@ export function WorkbenchStartDialog({
                     <dd className="mt-0.5 font-medium text-ink">{preview.name}</dd>
                   </div>
                   <div>
-                    <dt className="text-ink-3">当前规则</dt>
-                    <dd className="mt-0.5 font-mono text-ink">
-                      {ruleVersion(preview)}
+                    <dt className="text-ink-3">
+                      {historical ? "本次运行规则" : "当前规则"}
+                    </dt>
+                    <dd className="mt-0.5 break-all font-mono text-ink">
+                      {runRuleLabel(preview)}
                     </dd>
                   </div>
+                  {historical ? (
+                    <div>
+                      <dt className="text-ink-3">任务当前规则</dt>
+                      <dd className="mt-0.5 break-all font-mono text-ink-2">
+                        {currentRuleVersion(preview)}
+                      </dd>
+                    </div>
+                  ) : null}
                   <div>
                     <dt className="text-ink-3">国家 / 市场 / 语言</dt>
                     <dd className="mt-0.5 text-ink">

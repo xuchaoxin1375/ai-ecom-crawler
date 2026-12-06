@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Download, Trash2 } from "lucide-react";
+import { Download, HardDrive, Trash2 } from "lucide-react";
 import {
   clearWorkbenchTaskData,
   workbenchTaskExportUrl,
@@ -15,6 +15,7 @@ import { ConfirmActionDialog } from "../../components/ui/ConfirmActionDialog";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InlineNotice } from "../../components/ui/InlineNotice";
 import { TaskCsvPreview } from "../sites/TaskCsvPreview";
+import { WorkbenchCleanupDialog } from "./WorkbenchCleanupDialog";
 
 interface WorkbenchTaskDataTabProps {
   nodeId: string;
@@ -93,6 +94,7 @@ export function WorkbenchTaskDataTab({
 }: WorkbenchTaskDataTabProps) {
   const [busy, setBusy] = useState(false);
   const [clearOpen, setClearOpen] = useState(false);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const data = detail.data;
@@ -256,19 +258,57 @@ export function WorkbenchTaskDataTab({
               导出旧规则数据
             </Button>
           ) : null}
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy || readOnly || !current}
-            onClick={() => setClearOpen(true)}
-          >
-            <Trash2 size={13} aria-hidden="true" />
-            清空任务数据…
-          </Button>
           <span className="text-[11px] text-ink-3">
-            清空只影响任务当前数据；旧运行和文件仍保留。
+            {canExportCurrent || canExportStale
+              ? "导出按运行结果生成；清理入口在下方「数据维护」。"
+              : "清理入口在下方「数据维护」。"}
           </span>
         </div>
+      </section>
+
+      <section className="rounded-panel border border-line bg-surface">
+        <header className="border-b border-line px-4 py-3">
+          <h2 className="text-sm font-semibold text-ink">数据维护</h2>
+          <p className="mt-0.5 text-[11px] leading-5 text-ink-3">
+            两种清理语义不同：“清空当前数据”只改任务数据指针，“清理磁盘数据”会删除文件并释放空间。
+          </p>
+        </header>
+        <dl className="grid gap-x-6 gap-y-3 px-4 py-4 text-xs sm:grid-cols-2">
+          <div className="min-w-0">
+            <dt className="text-[11px] font-medium text-ink">清空当前数据（逻辑）</dt>
+            <dd className="mt-1 leading-5 text-ink-2">
+              任务当前数据变为空；运行记录、CSV、日志和审计保留，不释放磁盘。
+            </dd>
+            <dd className="mt-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy || readOnly || !current}
+                onClick={() => setClearOpen(true)}
+              >
+                <Trash2 size={13} aria-hidden="true" />
+                清空当前数据…
+              </Button>
+            </dd>
+          </div>
+          <div className="min-w-0">
+            <dt className="text-[11px] font-medium text-ink">清理磁盘数据</dt>
+            <dd className="mt-1 leading-5 text-ink-2">
+              删除过程数据、采集结果、构建工作区或规则文件；立即释放空间，不会删除任务本身。
+            </dd>
+            <dd className="mt-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy || readOnly}
+                onClick={() => setCleanupOpen(true)}
+              >
+                <HardDrive size={13} aria-hidden="true" />
+                清理磁盘数据…
+              </Button>
+            </dd>
+          </div>
+        </dl>
       </section>
 
       {current ? (
@@ -312,7 +352,7 @@ export function WorkbenchTaskDataTab({
       <ConfirmActionDialog
         open={clearOpen}
         title="清空任务数据？"
-        description="任务当前数据会变为空；运行记录、旧 CSV 和审计保留。需要释放磁盘时，请到对应运行详情使用“清理数据”。"
+        description="任务当前数据会变为空；运行记录、旧 CSV 和审计保留。需要释放磁盘时，使用上方「清理磁盘数据」。"
         consequence="下一次完整正式运行完成后，会重新成为任务当前数据。"
         confirmLabel="清空任务数据"
         tone="warning"
@@ -325,6 +365,20 @@ export function WorkbenchTaskDataTab({
           }
         }}
         onConfirm={() => void clearData()}
+      />
+
+      <WorkbenchCleanupDialog
+        open={cleanupOpen}
+        target={{ kind: "node", nodeId, name: detail.node.name }}
+        allowDeleteTask={false}
+        onOpenChange={(open) => {
+          if (!open) setError("");
+          setCleanupOpen(open);
+        }}
+        onCompleted={(message) => {
+          setNotice(message);
+          onChanged();
+        }}
       />
     </div>
   );

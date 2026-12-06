@@ -103,7 +103,12 @@ function startPreview(
     definition,
     rule: {
       task_version: "2026.11.21-1",
+      current_version: "2026.11.21-1",
       active_version: "2026.11.21-1",
+      is_current: true,
+      historical: false,
+      status: "active",
+      validation_status: "PASSED",
       needs_update: false,
       task_status: "active",
     },

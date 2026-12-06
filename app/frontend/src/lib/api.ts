@@ -3192,7 +3192,12 @@ export interface WorkbenchStartPreview {
   definition: WorkbenchDefinition;
   rule: {
     task_version: string | null;
+    current_version: string | null;
     active_version: string | null;
+    is_current: boolean;
+    historical: boolean;
+    status: string | null;
+    validation_status: string | null;
     needs_update: boolean;
     task_status: string | null;
   };
@@ -3220,8 +3225,10 @@ export interface WorkbenchStartPreview {
   blockers: WorkbenchStartBlocker[];
   can_start: boolean;
   requires_confirmation: boolean;
+  requires_historical_ack?: boolean;
   acknowledge: {
     stale_rule: boolean;
+    historical_rule?: boolean;
     unlimited_limits: boolean;
   };
   onboarding: { max_products: number } | null;
@@ -3229,12 +3236,13 @@ export interface WorkbenchStartPreview {
 
 export function getWorkbenchStartPreview(
   nodeId: string,
-  options: { sample_url?: string } = {},
+  options: { sample_url?: string; rule_version?: string } = {},
   signal?: AbortSignal,
 ): Promise<WorkbenchStartPreview> {
   return getJson<WorkbenchStartPreview>(
     `/api/workbench/tasks/${encodeURIComponent(nodeId)}/start-preview${query({
       sample_url: options.sample_url,
+      rule_version: options.rule_version,
     })}`,
     signal,
   );
@@ -3246,7 +3254,9 @@ export function startWorkbenchTask(
     request_id?: string;
     sample_url?: string;
     seed_urls?: string[];
+    rule_version?: string;
     acknowledge_stale?: boolean;
+    acknowledge_historical?: boolean;
     acknowledge_unlimited?: boolean;
   },
 ): Promise<WorkbenchStartResponse> {

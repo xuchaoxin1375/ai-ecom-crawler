@@ -9,6 +9,7 @@ import {
   ExternalLink,
   FileCode2,
   GitBranch,
+  Play,
   ShieldCheck,
 } from "lucide-react";
 import {
@@ -34,6 +35,7 @@ import { cn } from "../../lib/cn";
 import { RuleSourceDialog } from "../rules/RuleSourceDialog";
 import {
   switchBlockedReason,
+  runBlockedReason,
   validationLabel,
   validationTone,
   versionStatusLabel,
@@ -45,6 +47,7 @@ interface WorkbenchTaskRulesTabProps {
   readOnly: boolean;
   blockedReason?: string | null;
   onChanged: () => void;
+  onRunVersion: (ruleVersion: string) => void;
 }
 
 type RuleView = "table" | "cards";
@@ -115,6 +118,7 @@ export function WorkbenchTaskRulesTab({
   readOnly,
   blockedReason = null,
   onChanged,
+  onRunVersion,
 }: WorkbenchTaskRulesTabProps) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -332,15 +336,16 @@ export function WorkbenchTaskRulesTab({
       key: "actions",
       header: "操作",
       label: "操作",
-      width: 190,
-      minWidth: 170,
-      maxWidth: 230,
+      width: 300,
+      minWidth: 270,
+      maxWidth: 360,
       align: "right",
       resizable: false,
       sticky: "right",
       skeleton: false,
       cell: (version) => {
         const blocked = switchBlockedReason(version, currentVersion);
+        const runBlocked = runBlockedReason(version, currentVersion);
         return (
           <div className="flex items-center justify-end gap-1.5">
             <Button
@@ -352,6 +357,18 @@ export function WorkbenchTaskRulesTab({
               <FileCode2 size={13} aria-hidden="true" />
               查看源码
             </Button>
+            {!version.is_current ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={readOnly || busy || Boolean(runBlocked)}
+                title={runBlocked ?? `用规则 ${version.rule_version} 新建一次运行`}
+                onClick={() => onRunVersion(version.rule_version)}
+              >
+                <Play size={13} aria-hidden="true" />
+                用此版本运行
+              </Button>
+            ) : null}
             {!version.is_current ? (
               <Button
                 size="sm"
@@ -382,7 +399,7 @@ export function WorkbenchTaskRulesTab({
           <div>
             <h2 className="text-sm font-semibold text-ink">当前规则</h2>
             <p className="mt-0.5 text-[11px] leading-5 text-ink-3">
-              普通运行自动使用这条规则；历史版本可切换，但不影响已有运行。
+              普通运行自动使用这条规则；历史版本可切换或用它运行一次，都不影响已有运行。
             </p>
           </div>
           {pendingUpdate ? (
@@ -564,6 +581,7 @@ export function WorkbenchTaskRulesTab({
             <ul className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
               {sortedVersions.map((version) => {
                 const blocked = switchBlockedReason(version, currentVersion);
+                const runBlocked = runBlockedReason(version, currentVersion);
                 return (
                   <li
                     key={`${version.rule_id}@${version.rule_version}`}
@@ -626,6 +644,18 @@ export function WorkbenchTaskRulesTab({
                         <Button
                           size="sm"
                           variant="secondary"
+                          disabled={readOnly || busy || Boolean(runBlocked)}
+                          title={runBlocked ?? "用这个版本新建一次运行"}
+                          onClick={() => onRunVersion(version.rule_version)}
+                        >
+                          <Play size={13} aria-hidden="true" />
+                          用此版本运行
+                        </Button>
+                      ) : null}
+                      {!version.is_current ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
                           disabled={readOnly || busy || Boolean(blocked)}
                           title={blocked ?? "切换任务当前规则"}
                           onClick={() => setSwitchTarget(version)}
@@ -636,7 +666,12 @@ export function WorkbenchTaskRulesTab({
                     </div>
                     {blocked && !version.is_current ? (
                       <p className="mt-1.5 text-[11px] leading-4 text-ink-3">
-                        {blocked}
+                        设为当前：{blocked}
+                        {runBlocked ? `；用此版本运行：${runBlocked}` : ""}
+                      </p>
+                    ) : runBlocked && !version.is_current ? (
+                      <p className="mt-1.5 text-[11px] leading-4 text-ink-3">
+                        用此版本运行：{runBlocked}
                       </p>
                     ) : null}
                   </li>
@@ -656,7 +691,7 @@ export function WorkbenchTaskRulesTab({
           </span>
           <span className="inline-flex items-center gap-1.5">
             <ExternalLink size={12} aria-hidden="true" />
-            视图和排序为同一份数据；灰显按钮表示该版本不可切换。
+            视图和排序为同一份数据；灰显按钮表示该版本不可切换或不可用于运行。
           </span>
         </p>
       </section>

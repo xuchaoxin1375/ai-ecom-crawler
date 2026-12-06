@@ -50,3 +50,19 @@ export function switchBlockedReason(
   if (version.rule_version === currentVersion) return "已是当前规则";
   return null;
 }
+
+export function runBlockedReason(
+  version: WorkbenchTaskRuleRecord,
+  currentVersion: string | null,
+): string | null {
+  if (version.status === "candidate") return "待确认的规则更新需要先设为当前";
+  if (version.status === "rejected") return "验证未通过，不能用于运行";
+  if (version.status === "retired") return "已停用，不能用于运行";
+  if (version.status !== "active" && version.status !== "superseded") {
+    return "该版本状态不能用于运行";
+  }
+  if (version.is_current || version.rule_version === currentVersion) {
+    return "当前版本请直接用页头的启动按钮";
+  }
+  return null;
+}

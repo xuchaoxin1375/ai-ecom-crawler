@@ -205,7 +205,12 @@ function startPreview(
     definition: value.definition!,
     rule: {
       task_version: "2026.11.21-1",
+      current_version: "2026.11.21-1",
       active_version: "2026.11.21-1",
+      is_current: true,
+      historical: false,
+      status: "active",
+      validation_status: "PASSED",
       needs_update: false,
       task_status: "active",
     },
@@ -254,6 +259,7 @@ function stubFetch(
   options: {
     readOnly?: boolean;
     startTaskId?: string;
+    startPreviewPayload?: WorkbenchStartPreview;
     buildPayload?: unknown;
     buildState?: string;
     ruleSource?: unknown;
@@ -415,7 +421,7 @@ function stubFetch(
       });
     }
     if (url.includes(`/api/workbench/tasks/${value.node.node_id}/start-preview`)) {
-      return json(startPreview());
+      return json(options.startPreviewPayload ?? startPreview());
     }
     if (
       url.includes(`/api/workbench/tasks/${value.node.node_id}/start`) &&
@@ -498,6 +504,9 @@ it("shows task current data and auxiliary data", async () => {
   expect(screen.getByText("当前数据")).toBeVisible();
   expect(screen.getByText("单商品样本")).toBeVisible();
   expect(screen.getByText("web-sample")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "数据维护" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "清空当前数据…" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "清理磁盘数据…" })).toBeVisible();
 });
 
 it("renders task configuration, production history and samples", async () => {
@@ -630,6 +639,101 @@ it("switches the current rule to a selected historical version", async () => {
     expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
       rule_version: "2026.11.20-1",
       expected_current_version: "2026.11.21-1",
+    });
+  });
+});
+
+it("runs a selected historical rule version without moving the current rule", async () => {
+  const base = detail();
+  const rules = taskRules(base);
+  const superseded = {
+    ...rules.versions[0],
+    rule_version: "2026.11.20-1",
+    status: "superseded" as const,
+    is_current: false,
+    activated_at: date,
+    created_at: date,
+    validation_status: "PASSED",
+  };
+  const historicalPreview: WorkbenchStartPreview = startPreview({
+    rule: {
+      task_version: "2026.11.20-1",
+      current_version: "2026.11.21-1",
+      active_version: "2026.11.21-1",
+      is_current: false,
+      historical: true,
+      status: "superseded",
+      validation_status: "PASSED",
+      needs_update: false,
+      task_status: "active",
+    },
+    warnings: [
+      {
+        code: "HISTORICAL_RULE",
+        message: "本次运行使用历史规则，结果会标记 STALE_RULE。",
+        requires_ack: true,
+      },
+    ],
+    requires_confirmation: true,
+    requires_historical_ack: true,
+    acknowledge: {
+      stale_rule: false,
+      historical_rule: true,
+      unlimited_limits: false,
+    },
+  });
+  const fetchMock = stubFetch(base, {
+    rulesPayload: {
+      ...rules,
+      versions: [...rules.versions, superseded],
+      version_total: 2,
+    },
+    startPreviewPayload: historicalPreview,
+  });
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1", search: "?view=rules" },
+    <WorkbenchTaskDetailPage />,
+    <Route path="/tasks/:taskId" element={<div>运行详情页</div>} />,
+  );
+
+  const supersededCell = await screen.findByText("2026.11.20-1");
+  const supersededRow = supersededCell.closest("tr");
+  expect(supersededRow).not.toBeNull();
+  fireEvent.click(
+    within(supersededRow as HTMLElement).getByRole("button", {
+      name: "用此版本运行",
+    }),
+  );
+
+  expect(
+    await screen.findByText(
+      "我确认使用历史规则启动，结果会标记 STALE_RULE，且不替换任务当前数据。",
+    ),
+  ).toBeVisible();
+  expect(screen.getByText(/本次运行使用历史规则，结果会标记 STALE_RULE/)).toBeVisible();
+  const previewCall = fetchMock.mock.calls.find(([url]) =>
+    String(url).includes("start-preview"),
+  );
+  expect(String(previewCall?.[0])).toContain("rule_version=2026.11.20-1");
+  expect(screen.getByText("fixture-local@2026.11.20-1")).toBeVisible();
+
+  const confirm = await screen.findByRole("button", { name: "开始采集" });
+  await waitFor(() => expect(confirm).toBeDisabled());
+  fireEvent.click(screen.getByRole("checkbox", { name: /我确认使用历史规则启动/ }));
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+
+  await waitFor(() => {
+    const call = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        String(url).includes("/api/workbench/tasks/n-1/start") &&
+        init?.method === "POST",
+    );
+    expect(call).toBeTruthy();
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+      rule_version: "2026.11.20-1",
+      acknowledge_historical: true,
     });
   });
 });

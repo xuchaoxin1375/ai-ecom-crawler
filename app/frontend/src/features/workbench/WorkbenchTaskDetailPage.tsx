@@ -540,6 +540,7 @@ export function WorkbenchTaskDetailPage() {
   const { toast, showToast, dismissToast } = useToast();
   const [busy, setBusy] = useState(false);
   const [startOpen, setStartOpen] = useState(false);
+  const [startRuleVersion, setStartRuleVersion] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState("");
@@ -766,7 +767,10 @@ export function WorkbenchTaskDetailPage() {
         actions={
           <>
             <Button
-              onClick={() => setStartOpen(true)}
+              onClick={() => {
+                setStartRuleVersion(null);
+                setStartOpen(true);
+              }}
               disabled={startDisabled}
               title={startTitle}
             >
@@ -934,7 +938,10 @@ export function WorkbenchTaskDetailPage() {
           canStart={detail.actions.can_start}
           busy={busy}
           readOnly={readOnly}
-          onStart={() => setStartOpen(true)}
+          onStart={() => {
+            setStartRuleVersion(null);
+            setStartOpen(true);
+          }}
         />
       ) : activeView === "rules" ? (
         <WorkbenchTaskRulesTab
@@ -945,6 +952,10 @@ export function WorkbenchTaskDetailPage() {
           }
           onChanged={() => {
             void detailQuery.refetch();
+          }}
+          onRunVersion={(version) => {
+            setStartRuleVersion(version);
+            setStartOpen(true);
           }}
         />
       ) : activeView === "data" ? (
@@ -1184,8 +1195,12 @@ export function WorkbenchTaskDetailPage() {
       <WorkbenchStartDialog
         open={startOpen}
         nodeId={nodeId || null}
+        ruleVersion={startRuleVersion}
         readOnly={readOnly}
-        onOpenChange={setStartOpen}
+        onOpenChange={(open) => {
+          setStartOpen(open);
+          if (!open) setStartRuleVersion(null);
+        }}
         onStarted={handleStarted}
       />
       <Toast toast={toast} onDismiss={dismissToast} />

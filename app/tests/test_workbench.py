@@ -1180,6 +1180,144 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(missing.status_code, 404, missing.text)
         self.assertEqual(missing.json()["error"]["code"], "RULE_NOT_FOUND")
 
+    def test_start_preview_and_start_accept_a_historical_rule_version(self) -> None:
+        _, node_id = self.create_task_node()
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        current_version = definition.rule_version
+        historical_version = "2026.11.20-1"
+        self.attach_fixture_rule(
+            node_id,
+            version=historical_version,
+            status="superseded",
+            activate=False,
+        )
+
+        preview = self.client.get(
+            f"/api/workbench/tasks/{node_id}/start-preview",
+            params={"rule_version": historical_version},
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertTrue(body["can_start"])
+        self.assertTrue(body["requires_historical_ack"])
+        self.assertEqual(body["rule"]["task_version"], historical_version)
+        self.assertEqual(body["rule"]["current_version"], current_version)
+        self.assertFalse(body["rule"]["is_current"])
+        self.assertTrue(body["rule"]["historical"])
+        self.assertTrue(body["acknowledge"]["historical_rule"])
+        self.assertFalse(body["acknowledge"]["stale_rule"])
+        self.assertIn(
+            "HISTORICAL_RULE",
+            {warning["code"] for warning in body["warnings"]},
+        )
+
+        blocked = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"rule_version": historical_version},
+        )
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        self.assertEqual(
+            blocked.json()["error"]["code"], "HISTORICAL_RULE_ACK_REQUIRED"
+        )
+        self.assertIn("preview", blocked.json()["error"]["details"])
+
+        started = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={
+                "rule_version": historical_version,
+                "acknowledge_historical": True,
+            },
+        )
+        self.assertEqual(started.status_code, 202, started.text)
+        task_id = started.json()["task"]["task_id"]
+        task = self.store.get_task(task_id)
+        assert task is not None
+        self.assertEqual(task.plan_version, historical_version)
+        self.assertEqual(task.input.get("rule_version_override"), historical_version)
+        self.assertEqual(
+            task.input.get("rule_version_override_reason"), "historical_rule_run"
+        )
+        historical_record = self.store.get_rule_version(
+            definition.rule_id, historical_version
+        )
+        assert historical_record is not None
+        self.assertEqual(task.rule_sha256, historical_record.sha256)
+        self.assertTrue(task.rule_path and task.rule_path.endswith(f"{historical_version}.yaml"))
+        self.assertEqual(
+            self.store.get_workbench_task_def(node_id).rule_version, current_version
+        )
+
+        self.store.update_task(task_id, state="FINISHED", outcome="COMPLETED")
+        self.write_cleanup_files(task_id)
+        detail = self.client.get(f"/api/workbench/tasks/{node_id}")
+        self.assertEqual(detail.status_code, 200, detail.text)
+        data = detail.json()["data"]
+        self.assertEqual(data["validity"], "STALE_RULE")
+        self.assertEqual(data["stale_export_run_id"], task_id)
+        self.assertEqual(data["current"]["rule_version"], historical_version)
+        self.assertEqual(data["current"]["task_id"], task_id)
+
+    def test_start_preview_rejects_unusable_rule_version_argument(self) -> None:
+        _, node_id = self.create_task_node()
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        candidate_version = "2026.11.29-6"
+        self.attach_passed_candidate(
+            node_id,
+            version=candidate_version,
+            build_id="build-start-candidate",
+            parent_version=definition.rule_version,
+        )
+
+        candidate_preview = self.client.get(
+            f"/api/workbench/tasks/{node_id}/start-preview",
+            params={"rule_version": candidate_version},
+        )
+        self.assertEqual(candidate_preview.status_code, 200, candidate_preview.text)
+        candidate_body = candidate_preview.json()
+        self.assertFalse(candidate_body["can_start"])
+        self.assertIn(
+            "RULE_STATUS",
+            {blocker["code"] for blocker in candidate_body["blockers"]},
+        )
+        candidate_start = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={
+                "rule_version": candidate_version,
+                "acknowledge_historical": True,
+            },
+        )
+        self.assertEqual(candidate_start.status_code, 409, candidate_start.text)
+        self.assertEqual(candidate_start.json()["error"]["code"], "RULE_STATUS")
+
+        missing_start = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"rule_version": "2026.11.29-99"},
+        )
+        self.assertEqual(missing_start.status_code, 404, missing_start.text)
+        self.assertEqual(missing_start.json()["error"]["code"], "RULE_NOT_FOUND")
+
+        missing_preview = self.client.get(
+            f"/api/workbench/tasks/{node_id}/start-preview",
+            params={"rule_version": "2026.11.29-99"},
+        )
+        self.assertEqual(missing_preview.status_code, 200, missing_preview.text)
+        missing_codes = [
+            blocker["code"] for blocker in missing_preview.json()["blockers"]
+        ]
+        self.assertEqual(missing_codes, ["RULE_NOT_FOUND"])
+
+        current_preview = self.client.get(
+            f"/api/workbench/tasks/{node_id}/start-preview",
+            params={"rule_version": definition.rule_version},
+        )
+        self.assertEqual(current_preview.status_code, 200, current_preview.text)
+        current_body = current_preview.json()
+        self.assertTrue(current_body["rule"]["is_current"])
+        self.assertFalse(current_body["requires_historical_ack"])
+        self.assertFalse(current_body["acknowledge"]["historical_rule"])
+
     def test_task_rules_endpoint_handles_a_candidate(self) -> None:
         origin = "http://fixture.example"
         (self.rules_dir / "fixture.yaml").write_text(

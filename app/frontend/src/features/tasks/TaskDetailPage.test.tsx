@@ -73,7 +73,12 @@ const startPreview: WorkbenchStartPreview = {
   },
   rule: {
     task_version: "2",
+    current_version: "2",
     active_version: "2",
+    is_current: true,
+    historical: false,
+    status: "active",
+    validation_status: "PASSED",
     needs_update: false,
     task_status: "active",
   },

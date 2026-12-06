@@ -398,6 +398,38 @@ it("cleans process data by default", async () => {
   });
 });
 
+it("hides task deletion when opened from the task data tab", async () => {
+  const fetchMock = vi.fn(async (url: string) => {
+    const path = url.split("?")[0];
+    if (path === "/api/workbench/nodes/n-1/cleanup-preview") {
+      return Response.json(nodePreview());
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  renderPage(
+    "*",
+    "/",
+    <WorkbenchCleanupDialog
+      open
+      target={{ kind: "node", nodeId: "n-1", name: "fixture.example" }}
+      allowDeleteTask={false}
+      onOpenChange={() => undefined}
+      onCompleted={vi.fn()}
+    />,
+  );
+
+  expect(
+    await screen.findByRole("dialog", { name: /清理数据 · fixture\.example/ }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("radio", { name: /删除任务及全部数据/ }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "移出任务树" })).not.toBeInTheDocument();
+  expect(screen.getByText(/不会删除任务本身/)).toBeVisible();
+});
+
 it("warns before purging a run and includes impact flags", async () => {
   const onCompleted = vi.fn();
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {

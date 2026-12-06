@@ -350,7 +350,9 @@ class WorkbenchStartRequest(BaseModel):
     request_id: str | None = Field(default=None, max_length=200)
     sample_url: str | None = Field(default=None, max_length=2048)
     seed_urls: list[str] | None = Field(default=None, max_length=100)
+    rule_version: str | None = Field(default=None, min_length=1, max_length=120)
     acknowledge_stale: bool = False
+    acknowledge_historical: bool = False
     acknowledge_unlimited: bool = False
 
 
@@ -4192,8 +4194,13 @@ def _workbench_start_preview_payload(
     *,
     rules_dir: Path | None = None,
     sample_url: str | None = None,
+    rule_version: str | None = None,
 ) -> dict[str, Any]:
-    """Describe what ``POST /start`` will do without changing the ledger."""
+    """Describe what ``POST /start`` will do without changing the ledger.
+
+    ``rule_version`` optionally pins the run to one task rule revision without
+    moving the task's current rule pointer.
+    """
 
     node = store.get_workbench_node(node_id)
     definition = store.get_workbench_task_def(node_id)
@@ -4218,9 +4225,13 @@ def _workbench_start_preview_payload(
         (task for task in tasks if task.state not in TERMINAL_TASK_STATES),
         None,
     )
+    current_version = definition.rule_version or None
+    requested_version = (rule_version or "").strip() or None
+    selected_version = requested_version or current_version
+    is_current_rule = bool(selected_version) and selected_version == current_version
     version = (
-        store.get_rule_version(definition.rule_id, definition.rule_version)
-        if definition.rule_id and definition.rule_version
+        store.get_rule_version(definition.rule_id, selected_version)
+        if definition.rule_id and selected_version
         else None
     )
     task_versions, _ = store.list_task_rule_versions(node_id)
@@ -4239,22 +4250,64 @@ def _workbench_start_preview_payload(
         blockers.append({"code": code, "message": message})
 
     package: RulePackage | None = None
-    has_rule = bool(definition.rule_version and definition.rule_path)
+    has_rule = bool(
+        selected_version
+        and definition.rule_id
+        and (
+            definition.rule_path
+            if is_current_rule
+            else (version.path if version is not None else "")
+        )
+    )
+    selected_rule_path = (
+        definition.rule_path
+        if is_current_rule
+        else (version.path if version is not None else "")
+    )
+    if requested_version and not is_current_rule:
+        if version is None:
+            if definition.rule_id:
+                block(
+                    "RULE_NOT_FOUND",
+                    f"任务没有规则版本 {definition.rule_id}@{requested_version}。",
+                )
+            else:
+                block(
+                    "RULE_NOT_FOUND",
+                    f"任务还没有规则，无法按版本 {requested_version} 运行。",
+                )
+        elif version.status not in {"active", "superseded"}:
+            block(
+                "RULE_STATUS",
+                f"规则 {requested_version} 状态为 {version.status}；"
+                "只有已生效或已替换的版本可以按版本运行。",
+            )
     if not has_rule:
-        if build is not None and build.state in ACTIVE_BUILD_STATES:
-            block("BUILD_ACTIVE", f"接入构建进行中：{build.build_id}")
-        elif (
-            build is not None
-            and build.state == "FINISHED"
-            and build.outcome == "succeeded"
-        ):
-            block("BUILD_CANDIDATE_READY", "已有候选规则，请先在任务工作台激活。")
+        if not requested_version:
+            if build is not None and build.state in ACTIVE_BUILD_STATES:
+                block("BUILD_ACTIVE", f"接入构建进行中：{build.build_id}")
+            elif (
+                build is not None
+                and build.state == "FINISHED"
+                and build.outcome == "succeeded"
+            ):
+                block(
+                    "BUILD_CANDIDATE_READY",
+                    "已有候选规则，请先在任务工作台激活。",
+                )
     else:
-        if version is not None and version.status in {"rejected", "retired"}:
+        if is_current_rule and version is not None and version.status in {
+            "rejected",
+            "retired",
+        }:
             block("RULE_STATUS", f"任务规则状态为 {version.status}；请先更新任务版本。")
         if active_run is not None:
             block("RUN_ACTIVE", f"任务已有运行在运行中：{active_run.task_id}")
-        rule_path = (rules_dir / definition.rule_path).resolve() if rules_dir else None
+        rule_path = (
+            (rules_dir / selected_rule_path).resolve()
+            if rules_dir and selected_rule_path
+            else None
+        )
         if rule_path is None or not rule_path.is_file():
             block("INVALID_RULE", "规则包文件缺失，请先修复规则版本。")
         else:
@@ -4265,13 +4318,13 @@ def _workbench_start_preview_payload(
             if package is not None:
                 if (
                     package.rule_id != definition.rule_id
-                    or package.rule_version != definition.rule_version
+                    or package.rule_version != selected_version
                 ):
                     block(
                         "RULE_VERSION_MISMATCH",
                         "规则文件为 "
                         f"{package.rule_id}@{package.rule_version}，"
-                        f"任务定义绑定 {definition.rule_id}@{definition.rule_version}",
+                        f"本次运行绑定 {definition.rule_id}@{selected_version}",
                     )
                 else:
                     actual_sha256 = hashlib.sha256(rule_path.read_bytes()).hexdigest()
@@ -4279,7 +4332,7 @@ def _workbench_start_preview_payload(
                         block(
                             "RULE_HASH_MISMATCH",
                             "规则文件哈希与账本不一致："
-                            f"{definition.rule_id}@{definition.rule_version}",
+                            f"{definition.rule_id}@{selected_version}",
                         )
                     rule_market = _normalize_market_value(
                         package.site.get("market")
@@ -4331,7 +4384,28 @@ def _workbench_start_preview_payload(
     limits, limit_sources = _workbench_effective_limits(
         store, definition, sample_entry=sample_entry
     )
-    if has_rule and needs_update:
+    selected_build = (
+        store.get_build(version.source_build_id)
+        if version is not None and version.source_build_id
+        else None
+    )
+    selected_validation_status = (
+        str(((selected_build.validation or {}) if selected_build else {}).get("status") or "")
+        or None
+    )
+    if has_rule and not is_current_rule:
+        warnings.append(
+            {
+                "code": "HISTORICAL_RULE",
+                "message": (
+                    f"本次运行使用历史规则 {definition.rule_id}@{selected_version}，"
+                    f"不是任务当前规则 {current_version or '未绑定'}；"
+                    "结果会标记 STALE_RULE，不会替换任务当前数据。"
+                ),
+                "requires_ack": True,
+            }
+        )
+    if has_rule and is_current_rule and needs_update:
         warnings.append(
             {
                 "code": "STALE_RULE",
@@ -4389,8 +4463,13 @@ def _workbench_start_preview_payload(
         "definition": _workbench_definition_payload(definition),
         "rule": {
             "rule_id": definition.rule_id,
-            "task_version": definition.rule_version or None,
+            "task_version": selected_version,
+            "current_version": current_version,
             "active_version": active_version,
+            "is_current": is_current_rule,
+            "historical": bool(requested_version and not is_current_rule),
+            "status": version.status if version is not None else None,
+            "validation_status": selected_validation_status,
             "candidate_count": len(candidate_versions),
             "needs_update": needs_update,
             "task_status": version.status if version is not None else None,
@@ -4414,8 +4493,10 @@ def _workbench_start_preview_payload(
         "requires_confirmation": any(
             warning.get("requires_ack") for warning in warnings
         ),
+        "requires_historical_ack": bool(has_rule and not is_current_rule),
         "acknowledge": {
-            "stale_rule": needs_update,
+            "stale_rule": bool(has_rule and is_current_rule and needs_update),
+            "historical_rule": bool(has_rule and not is_current_rule),
             "unlimited_limits": formal_unlimited,
         },
         "onboarding": (
@@ -9753,7 +9834,7 @@ def create_app(
         if active_runs:
             raise _error(
                 "TASK_RUN_ACTIVE",
-                f"任务有运行未结束：{active_runs[0].task_id}；请等待或取消后再恢复",
+                f"任务有运行未结束：{active_runs[0].task_id}；请等待或取消后再切换",
                 409,
                 {"task_id": active_runs[0].task_id},
             )
@@ -9763,7 +9844,7 @@ def create_app(
         if active_builds:
             raise _error(
                 "BUILD_ACTIVE",
-                f"任务构建进行中：{active_builds[0].build_id}；请等待构建结束后再恢复",
+                f"任务构建进行中：{active_builds[0].build_id}；请等待构建结束后再切换",
                 409,
                 {"build_id": active_builds[0].build_id},
             )
@@ -9895,6 +9976,7 @@ def create_app(
     def get_workbench_task_start_preview(
         node_id: str,
         sample_url: Annotated[str | None, Query(max_length=2048)] = None,
+        rule_version: Annotated[str | None, Query(max_length=120)] = None,
     ) -> dict[str, Any]:
         try:
             return _workbench_start_preview_payload(
@@ -9902,6 +9984,7 @@ def create_app(
                 node_id,
                 rules_dir=rules,
                 sample_url=sample_url,
+                rule_version=rule_version,
             )
         except KeyError as exc:
             raise _error("NOT_FOUND", str(exc), 404) from exc
@@ -10920,15 +11003,47 @@ def create_app(
                 ],
                 "build": build_summary(build.build_id),
             }
-        version = store.get_rule_version(
-            definition.rule_id, definition.rule_version
+        requested_version = (
+            (payload.rule_version or "").strip() if payload is not None else ""
+        ) or None
+        current_version = definition.rule_version or None
+        selected_version = requested_version or current_version
+        is_current_rule = bool(selected_version) and selected_version == current_version
+        selected_record = (
+            store.get_rule_version(definition.rule_id, selected_version)
+            if definition.rule_id and selected_version
+            else None
         )
-        if version is not None and version.status in {"rejected", "retired"}:
+        if requested_version and not is_current_rule:
+            if selected_record is None:
+                raise _error(
+                    "RULE_NOT_FOUND",
+                    f"任务没有规则版本：{definition.rule_id}@{requested_version}",
+                    404,
+                )
+            if selected_record.status not in {"active", "superseded"}:
+                raise _error(
+                    "RULE_STATUS",
+                    f"规则 {requested_version} 状态为 {selected_record.status}；"
+                    "只有已生效或已替换的版本可以按版本运行",
+                    409,
+                    {"rule_version": requested_version},
+                )
+        if (
+            is_current_rule
+            and selected_record is not None
+            and selected_record.status in {"rejected", "retired"}
+        ):
             raise _error(
                 "RULE_STATUS",
-                f"任务规则状态为 {version.status}；请先更新任务版本",
+                f"任务规则状态为 {selected_record.status}；请先更新任务版本",
                 409,
             )
+        selected_rule_path = (
+            selected_record.path
+            if requested_version and selected_record is not None and not is_current_rule
+            else definition.rule_path
+        )
         active_builds = store.list_builds(
             site_key=definition.site_key,
             states=ACTIVE_BUILD_STATES,
@@ -10955,7 +11070,7 @@ def create_app(
                 f"task is already active: {latest.task_id}",
                 409,
             )
-        rule_path = (rules / definition.rule_path).resolve()
+        rule_path = (rules / str(selected_rule_path)).resolve()
         if not rule_path.is_file():
             raise _error("INVALID_RULE", "rule package file is missing", 409)
         try:
@@ -10964,13 +11079,13 @@ def create_app(
             raise _error("INVALID_RULE", str(exc), 409) from exc
         if (
             package.rule_id != definition.rule_id
-            or package.rule_version != definition.rule_version
+            or package.rule_version != selected_version
         ):
             raise _error(
                 "RULE_VERSION_MISMATCH",
                 "规则文件为 "
                 f"{package.rule_id}@{package.rule_version}，"
-                f"任务定义绑定 {definition.rule_id}@{definition.rule_version}",
+                f"本次运行绑定 {definition.rule_id}@{selected_version}",
                 409,
             )
         if _rule_requires_headful(package) and not definition.browser_assist:
@@ -10981,14 +11096,11 @@ def create_app(
                 409,
             )
         actual_sha256 = hashlib.sha256(rule_path.read_bytes()).hexdigest()
-        version = store.get_rule_version(
-            definition.rule_id, definition.rule_version
-        )
-        if version is not None and actual_sha256 != version.sha256:
+        if selected_record is not None and actual_sha256 != selected_record.sha256:
             raise _error(
                 "RULE_HASH_MISMATCH",
                 f"规则文件哈希与账本不一致：{definition.rule_id}@"
-                f"{definition.rule_version}",
+                f"{selected_version}",
                 409,
             )
         rule_market = _normalize_market_value(package.site.get("market"))
@@ -11083,8 +11195,22 @@ def create_app(
             node_id,
             rules_dir=rules,
             sample_url=sample_url or None,
+            rule_version=requested_version,
         )
         missing_acks: list[tuple[str, str]] = []
+        if preview["acknowledge"]["historical_rule"] and not (
+            payload is not None and payload.acknowledge_historical
+        ):
+            missing_acks.append(
+                (
+                    "HISTORICAL_RULE_ACK_REQUIRED",
+                    (
+                        f"本次运行使用历史规则 {definition.rule_id}@"
+                        f"{selected_version}，不是任务当前规则 "
+                        f"{current_version or '未绑定'}；确认后结果会标记 STALE_RULE。"
+                    ),
+                )
+            )
         if preview["acknowledge"]["stale_rule"] and not (
             payload is not None and payload.acknowledge_stale
         ):
@@ -11196,6 +11322,11 @@ def create_app(
         task.input["run_scope"] = (
             "sample" if sample_url else ("targeted" if seed_entries else "full")
         )
+        if requested_version and not is_current_rule:
+            # The run keeps its own frozen rule snapshot; the task pointer is
+            # untouched so a comparison run never silently promotes a revision.
+            task.input["rule_version_override"] = selected_version
+            task.input["rule_version_override_reason"] = "historical_rule_run"
         if sample_url:
             task.input["sample_url"] = sample_url
             if latest is not None:
@@ -11212,7 +11343,8 @@ def create_app(
             {
                 "node_id": node_id,
                 "rule_id": definition.rule_id,
-                "rule_version": definition.rule_version,
+                "rule_version": selected_version,
+                "current_rule_version": current_version,
                 "limits": effective_limits,
                 "rate_policy": rate_policy,
                 "browser_assist": bool(definition.browser_assist),
