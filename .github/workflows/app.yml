@@ -81,6 +81,10 @@ jobs:
         working-directory: app/frontend
         run: npm run typecheck
 
+      - name: Design contract
+        working-directory: app/frontend
+        run: npm run design:check
+
       - name: Test
         working-directory: app/frontend
         run: npm test

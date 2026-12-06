@@ -4821,7 +4821,7 @@ class TaskStore:
         actor: str = "local-user",
         action: str = "activate",
     ) -> tuple[WorkbenchTaskDef, TaskRuleActivation]:
-        if action not in {"activate", "rollback", "restore"}:
+        if action not in {"activate", "rollback", "restore", "switch"}:
             raise RuleVersionError(f"unsupported task rule action: {action}")
         now = utc_now()
         with self._connect() as connection:

@@ -7,6 +7,7 @@ import type {
   WorkbenchNode,
   WorkbenchStartPreview,
   WorkbenchTaskDetail,
+  WorkbenchTaskRulesResponse,
   WorkbenchTaskRun,
 } from "../../lib/api";
 import { renderPage } from "../../test/renderPage";
@@ -147,6 +148,52 @@ function detail(overrides: Partial<WorkbenchTaskDetail> = {}): WorkbenchTaskDeta
   };
 }
 
+function taskRules(value: WorkbenchTaskDetail): WorkbenchTaskRulesResponse {
+  return {
+    node_id: value.node.node_id,
+    rule_id: value.definition.rule_id,
+    current: {
+      rule_id: value.definition.rule_id,
+      rule_version: value.definition.rule_version,
+      sha256: "a".repeat(64),
+      path: "fixture.yaml",
+      activated_at: date,
+      created_at: date,
+      source_build_id: null,
+    },
+    pending_update: null,
+    latest_candidate: null,
+    previous: null,
+    can_restore: false,
+    versions: [
+      {
+        rule_id: value.definition.rule_id,
+        rule_version: value.definition.rule_version,
+        sha256: "a".repeat(64),
+        parent_version: null,
+        status: "active",
+        source_build_id: null,
+        source_feedback_id: null,
+        path: "fixture.yaml",
+        created_at: date,
+        activated_at: date,
+        activated_by: "test",
+        reviewed_by: null,
+        reviewed_at: null,
+        notes: null,
+        is_current: true,
+        validation_status: "PASSED",
+        origin_task_id: value.node.node_id,
+      },
+    ],
+    version_total: 1,
+    candidates: [],
+    activations: [],
+    needs_update: false,
+    result_stale: false,
+  };
+}
+
 function startPreview(
   overrides: Partial<WorkbenchStartPreview> = {},
 ): WorkbenchStartPreview {
@@ -210,6 +257,7 @@ function stubFetch(
     buildPayload?: unknown;
     buildState?: string;
     ruleSource?: unknown;
+    rulesPayload?: WorkbenchTaskRulesResponse;
     messagesPayload?: Record<string, unknown>;
   } = {},
 ) {
@@ -385,6 +433,9 @@ function stubFetch(
         202,
       );
     }
+    if (url.includes(`/api/workbench/tasks/${value.node.node_id}/rules`)) {
+      return json(options.rulesPayload ?? taskRules(value));
+    }
     if (url.includes(`/api/workbench/tasks/${value.node.node_id}/rule-source`)) {
       return json(
         options.ruleSource ?? {
@@ -469,13 +520,41 @@ it("renders task configuration, production history and samples", async () => {
   expect(screen.getByText("web-sample")).toBeVisible();
   expect(screen.getByText("任务备注")).toBeVisible();
   expect(
-    await screen.findByRole("region", { name: "当前规则源码 YAML" }),
-  ).toHaveTextContent('rule_id: "fixture-local"');
-  expect(
     screen
       .getAllByRole("link", { name: "web-1" })
       .some((link) => link.getAttribute("href") === "/tasks/web-1"),
   ).toBe(true);
+  expect(
+    screen.queryByRole("region", { name: "当前规则源码 YAML" }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "查看当前规则源码" }));
+  expect(
+    await screen.findByRole("region", { name: "当前规则源码 YAML" }),
+  ).toHaveTextContent('rule_id: "fixture-local"');
+});
+
+it("opens the rules tab in place instead of navigating to the workbench", async () => {
+  stubFetch(detail());
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1" },
+    <WorkbenchTaskDetailPage />,
+    <>
+      <Route path="/tasks/:taskId" element={<div>运行详情页</div>} />
+      <Route path="/workbench" element={<div>工作台页</div>} />
+    </>,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "规则与修复" }));
+  expect(await screen.findByRole("heading", { name: "当前规则" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "规则版本" })).toBeVisible();
+  expect(screen.getByRole("table")).toBeVisible();
+  expect(screen.getByText("任务详情")).toBeInTheDocument();
+  expect(screen.queryByText("工作台页")).not.toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: /规则/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
 });
 
 it("edits task basics from the detail header", async () => {
@@ -501,6 +580,103 @@ it("edits task basics from the detail header", async () => {
     expect(call).toBeTruthy();
     expect(JSON.parse(String(call?.[1]?.body)).name).toBe("fixture.example 新");
   });
+});
+
+it("switches the current rule to a selected historical version", async () => {
+  const base = detail();
+  const rules = taskRules(base);
+  const superseded = {
+    ...rules.versions[0],
+    rule_version: "2026.11.20-1",
+    status: "superseded" as const,
+    is_current: false,
+    activated_at: date,
+    created_at: date,
+    validation_status: "PASSED",
+  };
+  const fetchMock = stubFetch(base, {
+    rulesPayload: {
+      ...rules,
+      versions: [...rules.versions, superseded],
+      version_total: 2,
+    },
+  });
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1", search: "?view=rules" },
+    <WorkbenchTaskDetailPage />,
+    <Route path="/tasks/:taskId" element={<div>运行详情页</div>} />,
+  );
+
+  expect(await screen.findByRole("heading", { name: "当前规则" })).toBeVisible();
+  const supersededCell = await screen.findByText("2026.11.20-1");
+  const supersededRow = supersededCell.closest("tr");
+  expect(supersededRow).not.toBeNull();
+  fireEvent.click(
+    within(supersededRow as HTMLElement).getByRole("button", {
+      name: "设为当前",
+    }),
+  );
+  expect(await screen.findByText("切换到规则 2026.11.20-1？")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "切换当前规则" }));
+
+  await waitFor(() => {
+    const call = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        String(url).includes("/api/workbench/tasks/n-1/rule/switch-current") &&
+        init?.method === "POST",
+    );
+    expect(call).toBeTruthy();
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+      rule_version: "2026.11.20-1",
+      expected_current_version: "2026.11.21-1",
+    });
+  });
+});
+
+it("switches the rule list between table and card views", async () => {
+  const base = detail();
+  const rules = taskRules(base);
+  const superseded = {
+    ...rules.versions[0],
+    rule_version: "2026.11.20-1",
+    status: "superseded" as const,
+    is_current: false,
+    activated_at: date,
+    created_at: date,
+    validation_status: "PASSED",
+  };
+  stubFetch(base, {
+    rulesPayload: {
+      ...rules,
+      versions: [...rules.versions, superseded],
+      version_total: 2,
+    },
+  });
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1", search: "?view=rules" },
+    <WorkbenchTaskDetailPage />,
+    <Route path="/tasks/:taskId" element={<div>运行详情页</div>} />,
+  );
+
+  expect(await screen.findByRole("table")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "卡片" }));
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  const sort = screen.getByLabelText("规则版本排序字段") as HTMLSelectElement;
+  expect(sort.value).toBe("version");
+  expect(screen.getByRole("button", { name: "降序" })).toBeInTheDocument();
+  expect(screen.getAllByRole("button", { name: "查看源码" }).length).toBeGreaterThan(0);
+  fireEvent.change(sort, { target: { value: "status" } });
+  expect(sort.value).toBe("status");
+  fireEvent.click(screen.getByRole("button", { name: "降序" }));
+  expect(screen.getByRole("button", { name: "升序" })).toBeInTheDocument();
+  expect(
+    window.localStorage.getItem("ecom.table.workbench-rule-versions.view.v1"),
+  ).toBe("cards");
+
+  fireEvent.click(screen.getByRole("button", { name: "表格" }));
+  expect(await screen.findByRole("table")).toBeVisible();
 });
 
 it("separates the current run from history and the current result", async () => {
@@ -604,6 +780,10 @@ it("shows the empty task template before a rule is built", async () => {
   );
 
   expect(await screen.findByRole("heading", { name: "空采集任务模板" })).toBeVisible();
+  expect(
+    screen.queryByRole("region", { name: "空采集任务模板 YAML" }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "查看空模板" }));
   expect(
     await screen.findByRole("region", { name: "空采集任务模板 YAML" }),
   ).toHaveTextContent("# 空采集任务模板");

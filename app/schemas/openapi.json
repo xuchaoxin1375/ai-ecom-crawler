@@ -2749,6 +2749,76 @@
         "title": "TaskRuleRestoreRequest",
         "type": "object"
       },
+      "TaskRuleSwitchRequest": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "expected_current_sha256": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Current Sha256"
+          },
+          "expected_current_version": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Current Version"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "request_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          },
+          "rule_version": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Rule Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "rule_version"
+        ],
+        "title": "TaskRuleSwitchRequest",
+        "type": "object"
+      },
       "TrashEmptyRequest": {
         "properties": {
           "confirm": {
@@ -10605,6 +10675,57 @@
           }
         },
         "summary": "Restore Workbench Task Rule"
+      }
+    },
+    "/api/workbench/tasks/{node_id}/rule/switch-current": {
+      "post": {
+        "operationId": "switch_workbench_task_rule_api_workbench_tasks__node_id__rule_switch_current_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskRuleSwitchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Switch Workbench Task Rule Api Workbench Tasks  Node Id  Rule Switch Current Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Switch Workbench Task Rule"
       }
     },
     "/api/workbench/tasks/{node_id}/rules": {

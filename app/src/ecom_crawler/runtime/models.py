@@ -450,7 +450,7 @@ class TaskRuleActivation:
     created_at: str = field(default_factory=utc_now)
 
     def __post_init__(self) -> None:
-        if self.action not in {"activate", "rollback", "restore"}:
+        if self.action not in {"activate", "rollback", "restore", "switch"}:
             raise ValueError(f"unsupported task rule action: {self.action!r}")
 
 

@@ -3021,6 +3021,32 @@ export function activateWorkbenchTaskRule(
   }>(`/api/workbench/tasks/${encodeURIComponent(nodeId)}/rule/activate`, "POST", body);
 }
 
+export function switchWorkbenchTaskRule(
+  nodeId: string,
+  body: {
+    request_id: string;
+    rule_version: string;
+    expected_current_version?: string | null;
+    expected_current_sha256?: string | null;
+    reason?: string | null;
+    actor?: string | null;
+  },
+): Promise<{
+  switched: boolean;
+  task: WorkbenchTaskRulesResponse;
+  activation: TaskRuleActivationRecord;
+}> {
+  return sendJson<{
+    switched: boolean;
+    task: WorkbenchTaskRulesResponse;
+    activation: TaskRuleActivationRecord;
+  }>(
+    `/api/workbench/tasks/${encodeURIComponent(nodeId)}/rule/switch-current`,
+    "POST",
+    body,
+  );
+}
+
 export function restoreWorkbenchTaskRule(
   nodeId: string,
   body: {

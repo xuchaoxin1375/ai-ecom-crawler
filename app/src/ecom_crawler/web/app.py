@@ -159,6 +159,7 @@ from ..runtime.models import (
     RuleVersion,
     SiteRule,
     Task,
+    TaskRuleActivation,
     WorkbenchNode,
     WorkbenchTaskDef,
     WorkItem,
@@ -636,6 +637,15 @@ class TaskRuleActivateRequest(BaseModel):
 
 class TaskRuleRestoreRequest(BaseModel):
     request_id: str = Field(min_length=1, max_length=200)
+    expected_current_version: str | None = Field(default=None, max_length=120)
+    expected_current_sha256: str | None = Field(default=None, max_length=64)
+    reason: str | None = Field(default=None, max_length=2000)
+    actor: str | None = Field(default=None, max_length=120)
+
+
+class TaskRuleSwitchRequest(BaseModel):
+    request_id: str = Field(min_length=1, max_length=200)
+    rule_version: str = Field(min_length=1, max_length=120)
     expected_current_version: str | None = Field(default=None, max_length=120)
     expected_current_sha256: str | None = Field(default=None, max_length=64)
     reason: str | None = Field(default=None, max_length=2000)
@@ -9669,53 +9679,67 @@ def create_app(
             "activation": asdict(activation),
         }
 
-    @app.post("/api/workbench/tasks/{node_id}/rule/restore-previous")
-    def restore_workbench_task_rule(
-        node_id: str, payload: TaskRuleRestoreRequest
-    ) -> dict[str, Any]:
+    def _switch_task_rule(
+        node_id: str,
+        *,
+        target_version: str | None,
+        request_id: str,
+        expected_current_version: str | None,
+        expected_current_sha256: str | None,
+        reason: str | None,
+        actor: str | None,
+        action: str,
+    ) -> tuple[WorkbenchTaskDef, TaskRuleActivation]:
+        """Point a task at an already activated rule revision.
+
+        ``target_version=None`` keeps the legacy restore-previous lookup.
+        """
         definition = store.get_workbench_task_def(node_id)
         if definition is None:
             raise _error("NOT_FOUND", f"unknown workbench task: {node_id}", 404)
-        existing = store.get_task_rule_activation_by_request(payload.request_id)
+        existing = store.get_task_rule_activation_by_request(request_id)
         if existing is not None:
-            if existing.node_id != node_id or existing.action != "restore":
+            if existing.node_id != node_id or existing.action != action:
                 raise _error(
                     "TASK_RULE_CONFLICT",
                     "request_id belongs to another task rule activation",
                     409,
                 )
-            current = store.get_workbench_task_def(node_id)
-            return {
-                "restored": True,
-                "task": task_rule_payload(current or definition),
-                "activation": asdict(existing),
-            }
+            current = store.get_workbench_task_def(node_id) or definition
+            return current, existing
         current_version = definition.rule_version or None
-        previous_version = None
-        for activation in store.list_task_rule_activations(node_id, limit=50):
-            if (
-                activation.to_version == current_version
-                and activation.from_version
-            ):
-                previous_version = activation.from_version
-                break
-        if not previous_version:
+        version = target_version
+        if version is None:
+            for activation in store.list_task_rule_activations(node_id, limit=50):
+                if (
+                    activation.to_version == current_version
+                    and activation.from_version
+                ):
+                    version = activation.from_version
+                    break
+        if not version:
             raise _error(
                 "NO_PREVIOUS_RULE",
                 "任务没有可恢复的上一版规则",
                 409,
             )
-        target = store.get_rule_version(definition.rule_id, previous_version)
+        if version == current_version:
+            raise _error(
+                "RULE_ALREADY_CURRENT",
+                f"规则 {version} 已经是任务当前规则",
+                409,
+            )
+        target = store.get_rule_version(definition.rule_id, version)
         if target is None:
             raise _error(
                 "RULE_NOT_FOUND",
-                f"上一版规则不在账本中：{definition.rule_id}@{previous_version}",
+                f"规则版本不在账本中：{definition.rule_id}@{version}",
                 404,
             )
         if target.status not in {"active", "superseded"}:
             raise _error(
                 "RULE_STATUS",
-                f"上一版规则状态为 {target.status}；不能恢复",
+                f"规则状态为 {target.status}；只能切换到已生效或已替换版本",
                 409,
             )
         package_digest = require_file_hash(target)
@@ -9750,17 +9774,53 @@ def create_app(
                 rule_version=target.rule_version,
                 sha256=target.sha256,
                 package_sha256=package_digest,
-                expected_current_version=payload.expected_current_version,
-                expected_current_sha256=payload.expected_current_sha256,
-                request_id=payload.request_id,
-                reason=payload.reason or "恢复上一版任务规则",
-                actor=payload.actor or "local-user",
-                action="restore",
+                expected_current_version=expected_current_version,
+                expected_current_sha256=expected_current_sha256,
+                request_id=request_id,
+                reason=reason or "切换到指定规则版本",
+                actor=actor or "local-user",
+                action=action,
             )
         except RuleActivationConflictError as exc:
             raise _error("TASK_RULE_CONFLICT", str(exc), 409) from exc
         except RuleVersionError as exc:
             raise _error("TASK_RULE_CONFLICT", str(exc), 409) from exc
+        return updated, activation
+
+    @app.post("/api/workbench/tasks/{node_id}/rule/switch-current")
+    def switch_workbench_task_rule(
+        node_id: str, payload: TaskRuleSwitchRequest
+    ) -> dict[str, Any]:
+        updated, activation = _switch_task_rule(
+            node_id,
+            target_version=payload.rule_version,
+            request_id=payload.request_id,
+            expected_current_version=payload.expected_current_version,
+            expected_current_sha256=payload.expected_current_sha256,
+            reason=payload.reason,
+            actor=payload.actor,
+            action="switch",
+        )
+        return {
+            "switched": True,
+            "task": task_rule_payload(updated),
+            "activation": asdict(activation),
+        }
+
+    @app.post("/api/workbench/tasks/{node_id}/rule/restore-previous")
+    def restore_workbench_task_rule(
+        node_id: str, payload: TaskRuleRestoreRequest
+    ) -> dict[str, Any]:
+        updated, activation = _switch_task_rule(
+            node_id,
+            target_version=None,
+            request_id=payload.request_id,
+            expected_current_version=payload.expected_current_version,
+            expected_current_sha256=payload.expected_current_sha256,
+            reason=payload.reason or "恢复上一版任务规则",
+            actor=payload.actor,
+            action="restore",
+        )
         return {
             "restored": True,
             "task": task_rule_payload(updated),

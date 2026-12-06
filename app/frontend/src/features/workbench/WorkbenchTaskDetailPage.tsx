@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Download,
+  FileCode2,
   GitBranchPlus,
   Pencil,
   Play,
@@ -49,12 +50,13 @@ import { Toast, useToast } from "../../components/ui/Toast";
 import { AgentActivityTabs } from "../activity/AgentActivityTabs";
 import { TaskRuntimeFacts } from "../tasks/analysis/TaskRuntimeFacts";
 import { LazyAgentConversation } from "../activity/LazyAgentConversation";
-import { RuleSourceViewer } from "../rules/RuleSourceViewer";
+import { RuleSourceDialog } from "../rules/RuleSourceDialog";
 import { useBuildStream } from "../sites/useBuildStream";
 import { taskTypeLabel } from "../tasks/task";
 import { WorkbenchStartDialog } from "./WorkbenchStartDialogs";
 import { WorkbenchTaskDataTab } from "./WorkbenchTaskDataTab";
 import { WorkbenchTaskDialog } from "./WorkbenchTaskDialog";
+import { WorkbenchTaskRulesTab } from "./WorkbenchTaskRulesTab";
 import { taskUrlLockReason } from "./workbenchTaskEdit";
 import { useWorkbenchState } from "./useWorkbenchState";
 import { mergeWorkbenchTaskDetail, workbenchStateNode } from "./workbenchLive";
@@ -531,16 +533,19 @@ export function WorkbenchTaskDetailPage() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const viewParam = searchParams.get("view");
-  const activeView: "overview" | "data" | "agent" =
-    viewParam === "agent" || viewParam === "data" ? viewParam : "overview";
+  const activeView: "overview" | "rules" | "data" | "agent" =
+    viewParam === "agent" || viewParam === "data" || viewParam === "rules"
+      ? viewParam
+      : "overview";
   const { toast, showToast, dismissToast } = useToast();
   const [busy, setBusy] = useState(false);
   const [startOpen, setStartOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState("");
+  const [ruleSourceOpen, setRuleSourceOpen] = useState(false);
 
-  function selectView(view: "overview" | "data" | "agent") {
+  function selectView(view: "overview" | "rules" | "data" | "agent") {
     const next = new URLSearchParams(searchParams);
     if (view === "overview") next.delete("view");
     else next.set("view", view);
@@ -587,7 +592,7 @@ export function WorkbenchTaskDetailPage() {
     enabled: Boolean(currentRunId),
     refetchInterval:
       currentRun && ["RUNNING", "PAUSING", "CANCELLING"].includes(currentRun.state)
-        ? 10_000
+        ? 5_000
         : false,
     refetchIntervalInBackground: false,
   });
@@ -783,11 +788,9 @@ export function WorkbenchTaskDetailPage() {
               <Pencil size={14} aria-hidden="true" />
               编辑任务
             </Button>
-            <Button asChild variant="secondary">
-              <Link to={`/workbench?node=${encodeURIComponent(nodeId)}&rule=1`}>
-                <ShieldCheck size={14} aria-hidden="true" />
-                规则与修复
-              </Link>
+            <Button variant="secondary" onClick={() => selectView("rules")}>
+              <ShieldCheck size={14} aria-hidden="true" />
+              规则与修复
             </Button>
             <Button
               variant="secondary"
@@ -864,6 +867,26 @@ export function WorkbenchTaskDetailPage() {
         <button
           type="button"
           role="tab"
+          aria-selected={activeView === "rules"}
+          className={cn(
+            "border-b-2 px-3 py-2 text-xs font-medium transition-colors",
+            activeView === "rules"
+              ? "border-accent text-ink"
+              : "border-transparent text-ink-3 hover:text-ink",
+          )}
+          onClick={() => selectView("rules")}
+        >
+          规则
+          {detail.rule.needs_update ? (
+            <span
+              className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-warning"
+              aria-label="有规则更新待确认"
+            />
+          ) : null}
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={activeView === "data"}
           className={cn(
             "border-b-2 px-3 py-2 text-xs font-medium transition-colors",
@@ -891,7 +914,9 @@ export function WorkbenchTaskDetailPage() {
         </button>
       </div>
 
-      {!detail.actions.can_start && detail.actions.blocked_reason ? (
+      {!detail.actions.can_start &&
+      activeView !== "rules" &&
+      detail.actions.blocked_reason ? (
         <div className="rounded-panel border border-warning/30 bg-warning-soft px-4 py-3 text-xs leading-5 text-warning">
           {detail.actions.blocked_reason}
         </div>
@@ -910,6 +935,17 @@ export function WorkbenchTaskDetailPage() {
           busy={busy}
           readOnly={readOnly}
           onStart={() => setStartOpen(true)}
+        />
+      ) : activeView === "rules" ? (
+        <WorkbenchTaskRulesTab
+          nodeId={nodeId}
+          readOnly={readOnly}
+          blockedReason={
+            detail.actions.can_start ? null : detail.actions.blocked_reason
+          }
+          onChanged={() => {
+            void detailQuery.refetch();
+          }}
         />
       ) : activeView === "data" ? (
         <WorkbenchTaskDataTab
@@ -965,10 +1001,27 @@ export function WorkbenchTaskDetailPage() {
             </dl>
           </Section>
 
-          <RuleSourceViewer
-            nodeId={nodeId}
-            title={hasRule ? "当前规则源码" : "空采集任务模板"}
-          />
+          <Section
+            title={hasRule ? "当前规则" : "空采集任务模板"}
+            description="源码在弹窗中查看，避免长 YAML 撑长页面。"
+          >
+            <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setRuleSourceOpen(true)}
+              >
+                <FileCode2 size={13} aria-hidden="true" />
+                {hasRule ? "查看当前规则源码" : "查看空模板"}
+              </Button>
+              {definition?.rule_id ? (
+                <span className="font-mono text-[11px] text-ink-3">
+                  {definition.rule_id}
+                  {definition.rule_version ? `@${definition.rule_version}` : ""}
+                </span>
+              ) : null}
+            </div>
+          </Section>
 
           <Section
             title="当前运行"
@@ -1120,6 +1173,13 @@ export function WorkbenchTaskDetailPage() {
           onSubmitUpdate={(values) => void submitTaskEdit(values)}
         />
       ) : null}
+
+      <RuleSourceDialog
+        open={ruleSourceOpen}
+        onOpenChange={setRuleSourceOpen}
+        nodeId={nodeId}
+        title={hasRule ? "当前规则源码" : "空采集任务模板"}
+      />
 
       <WorkbenchStartDialog
         open={startOpen}

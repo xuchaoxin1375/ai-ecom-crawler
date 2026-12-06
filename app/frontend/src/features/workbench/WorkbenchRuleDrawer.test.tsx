@@ -242,18 +242,18 @@ function renderDrawer(
       });
     }
     if (
-      value.includes(`/api/workbench/tasks/${TASK_NODE}/rule/restore-previous`) &&
+      value.includes(`/api/workbench/tasks/${TASK_NODE}/rule/switch-current`) &&
       init?.method === "POST"
     ) {
       return json({
-        restored: true,
+        switched: true,
         task: rulesData,
         activation: {
           activation_id: "tra-restore-1",
           request_id: "req-restore-1",
           node_id: TASK_NODE,
           rule_id: RULE_ID,
-          action: "restore",
+          action: "switch",
           from_version: rulesData.current?.rule_version ?? null,
           from_sha256: null,
           to_version: "2026.11.27-1",
@@ -402,7 +402,7 @@ describe("WorkbenchRuleDrawer", () => {
     expect(onChanged).toHaveBeenCalled();
   });
 
-  it("restores the previous task rule", async () => {
+  it("does not expose a separate restore-previous action", async () => {
     const rulesData = taskRules({
       previous: {
         rule_version: "2026.11.27-1",
@@ -412,42 +412,27 @@ describe("WorkbenchRuleDrawer", () => {
       },
       can_restore: true,
     });
-    const { fetchMock } = renderDrawer(rulesData, build());
+    renderDrawer(rulesData, build());
 
-    expect(await screen.findByText(/上一版规则/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "恢复上一版" }));
-    expect(screen.getByText("恢复上一版任务规则？")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "确认恢复" }));
-
-    await waitFor(() => {
-      const call = fetchMock.mock.calls.find(
-        ([url, init]) =>
-          String(url).includes(
-            `/api/workbench/tasks/${TASK_NODE}/rule/restore-previous`,
-          ) && init?.method === "POST",
-      );
-      expect(call).toBeTruthy();
-      expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
-        expected_current_version: "2026.11.28-1",
-      });
-    });
+    expect(await screen.findByText("规则更新待确认")).toBeInTheDocument();
     expect(
-      await screen.findByText(/已恢复上一版任务规则 2026.11.27-1/),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: "恢复上一版" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /打开全部规则版本/ })).toBeInTheDocument();
   });
 
-  it("shows one current rule without a version list", async () => {
+  it("links to the full rule versions instead of duplicating the list", async () => {
     renderDrawer(taskRules(), build());
 
     expect(
       await screen.findByRole("heading", { name: "规则更新" }),
     ).toBeInTheDocument();
     expect(await screen.findByText("规则更新待确认")).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "规则版本" })).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "使用此版本" }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /删除版本/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /打开全部规则版本/ })).toBeInTheDocument();
   });
 
   it("starts a single-product sample and compares the same URL", async () => {

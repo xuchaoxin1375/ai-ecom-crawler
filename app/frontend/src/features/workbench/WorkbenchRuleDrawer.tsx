@@ -2,15 +2,11 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, CheckCircle2, Play, RotateCcw, X } from "lucide-react";
+import { ArrowUpRight, CheckCircle2, Play, X } from "lucide-react";
 import {
   activateWorkbenchTaskRule,
   getBuild,
-  getTask,
-  getTaskItems,
   getWorkbenchTaskRules,
-  restoreWorkbenchTaskRule,
-  startWorkbenchTask,
   type RuleChangeSummary,
   type WorkbenchNode,
   type WorkbenchStartResponse,
@@ -26,13 +22,8 @@ import { Button } from "../../components/ui/Button";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InlineNotice } from "../../components/ui/InlineNotice";
 import { cn } from "../../lib/cn";
+import { WorkbenchRuleSampleSection } from "./WorkbenchRuleSampleSection";
 import { WorkbenchStartDialog } from "./WorkbenchStartDialogs";
-import {
-  previewAttributes,
-  previewImage,
-  previewName,
-  previewPrice,
-} from "../sites/site";
 
 interface WorkbenchRuleDrawerProps {
   open: boolean;
@@ -42,7 +33,7 @@ interface WorkbenchRuleDrawerProps {
   onChanged: () => void;
 }
 
-type PendingAction = "apply" | "restore";
+type PendingAction = "apply";
 
 function requestId(prefix: string): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
@@ -92,17 +83,6 @@ export function WorkbenchRuleDrawer({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const restoredSample = node?.current_run?.sample_url ? node.current_run : null;
-  const [sampleUrl, setSampleUrl] = useState(restoredSample?.sample_url ?? "");
-  const [sampleTaskId, setSampleTaskId] = useState<string | null>(
-    restoredSample?.task_id ?? null,
-  );
-  const [baselineTaskId, setBaselineTaskId] = useState<string | null>(
-    restoredSample?.sample_baseline_task_id ?? null,
-  );
-  const [sampleBusy, setSampleBusy] = useState(false);
-  const [sampleError, setSampleError] = useState("");
-  const [sampleNotice, setSampleNotice] = useState("");
   const [startOpen, setStartOpen] = useState(false);
 
   const definition = node?.definition ?? null;
@@ -130,7 +110,6 @@ export function WorkbenchRuleDrawer({
         build_id: taskRules.latest_candidate.source_build_id,
       }
     : (candidates[0] ?? null);
-  const previous = taskRules?.previous ?? null;
   const candidate = latestCandidate;
   const buildId = latestCandidate?.build_id ?? node?.build?.build_id ?? null;
   const buildQuery = useQuery({
@@ -146,54 +125,6 @@ export function WorkbenchRuleDrawer({
     )
       .map((sample) => String(sample.source_url || ""))
       .find(Boolean) ?? "";
-  const effectiveSampleUrl = sampleUrl || defaultSampleUrl;
-  const sampleTaskQuery = useQuery({
-    queryKey: ["task", sampleTaskId],
-    queryFn: ({ signal }) => getTask(sampleTaskId ?? "", signal),
-    enabled: open && Boolean(sampleTaskId),
-    refetchInterval: (query) => {
-      const state = query.state.data?.state;
-      return state && ["FINISHED", "CANCELLED", "FAILED"].includes(state)
-        ? false
-        : 5_000;
-    },
-  });
-  const sampleItemQuery = useQuery({
-    queryKey: ["sample-item", sampleTaskId, effectiveSampleUrl],
-    queryFn: ({ signal }) =>
-      getTaskItems(
-        sampleTaskId ?? "",
-        "product",
-        5,
-        0,
-        undefined,
-        "asc",
-        signal,
-        true,
-        effectiveSampleUrl,
-      ),
-    enabled: open && Boolean(sampleTaskId && effectiveSampleUrl),
-    retry: false,
-    refetchInterval: (query) =>
-      query.state.data?.items.some((item) => item.state === "DONE") ? false : 5_000,
-  });
-  const baselineItemQuery = useQuery({
-    queryKey: ["baseline-item", baselineTaskId, effectiveSampleUrl],
-    queryFn: ({ signal }) =>
-      getTaskItems(
-        baselineTaskId ?? "",
-        "product",
-        5,
-        0,
-        undefined,
-        "asc",
-        signal,
-        true,
-        effectiveSampleUrl,
-      ),
-    enabled: open && Boolean(baselineTaskId && effectiveSampleUrl),
-    retry: false,
-  });
 
   const taskVersion = active?.rule_version ?? definition?.rule_version ?? null;
   const targetVersion = pendingUpdate?.rule_version ?? null;
@@ -206,7 +137,6 @@ export function WorkbenchRuleDrawer({
   const canStartRun = Boolean(
     node && taskVersion && !currentRunActive && !readOnly && !busy,
   );
-  const canRestore = Boolean(!readOnly && !busy && taskRules?.can_restore && previous);
 
   async function apply() {
     if (!node || !targetVersion) return;
@@ -229,33 +159,6 @@ export function WorkbenchRuleDrawer({
       onChanged();
       setPending(null);
       setNotice("任务规则已更新；下一次运行使用当前规则，历史运行和结果保留。");
-    } catch (exc) {
-      setError(exc instanceof Error ? exc.message : String(exc));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function restorePrevious() {
-    if (!node || !previous) return;
-    setBusy(true);
-    setError("");
-    setNotice("");
-    try {
-      await restoreWorkbenchTaskRule(node.node_id, {
-        request_id: requestId("task-rule-restore"),
-        expected_current_version: active?.rule_version ?? null,
-        expected_current_sha256: active?.sha256 ?? null,
-        reason: "从工作台规则与修复抽屉恢复上一版任务规则",
-      });
-      await Promise.all([
-        taskRulesQuery.refetch(),
-        buildQuery.refetch(),
-        queryClient.invalidateQueries({ queryKey: ["workbench-tree"] }),
-      ]);
-      onChanged();
-      setPending(null);
-      setNotice(`已恢复上一版任务规则 ${previous.rule_version}；历史运行和结果保留。`);
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
     } finally {
@@ -292,38 +195,6 @@ export function WorkbenchRuleDrawer({
     (active.rule_version === build?.candidate_rule?.rule_version ||
       active.rule_version === build?.rule?.rule_version),
   );
-  const sampleItem = sampleItemQuery.data?.items[0] ?? null;
-  const baselineItem = baselineItemQuery.data?.items[0] ?? null;
-
-  async function startSample() {
-    if (!node || !effectiveSampleUrl.trim()) return;
-    setSampleBusy(true);
-    setSampleError("");
-    setSampleNotice("");
-    try {
-      const baseline = node.current_run?.task_id ?? null;
-      const response = await startWorkbenchTask(node.node_id, {
-        request_id: requestId("rule-sample"),
-        sample_url: effectiveSampleUrl.trim(),
-      });
-      if (!response.task) {
-        throw new Error(
-          response.build?.error || "样本运行未创建；请检查规则和站点状态。",
-        );
-      }
-      setBaselineTaskId(baseline);
-      setSampleTaskId(response.task.task_id);
-      setSampleNotice(
-        `样本运行 ${response.task.task_id} 已入队；完成后会在下方与旧任务同 URL 对比。`,
-      );
-      await queryClient.invalidateQueries({ queryKey: ["workbench-tree"] });
-      onChanged();
-    } catch (exc) {
-      setSampleError(exc instanceof Error ? exc.message : String(exc));
-    } finally {
-      setSampleBusy(false);
-    }
-  }
 
   return (
     <>
@@ -413,23 +284,6 @@ export function WorkbenchRuleDrawer({
                     任务有新的规则更新 {pendingUpdate?.rule_version ?? ""}，当前仍使用{" "}
                     {taskVersion || "原规则"}。确认后替换，历史结果不会改写。
                   </p>
-                ) : null}
-                {previous ? (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-xs text-ink-2">
-                    <span>
-                      上一版规则{" "}
-                      <span className="font-mono">{previous.rule_version}</span>
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      disabled={!canRestore}
-                      onClick={() => setPending("restore")}
-                    >
-                      <RotateCcw size={13} aria-hidden="true" />
-                      恢复上一版
-                    </Button>
-                  </div>
                 ) : null}
               </section>
 
@@ -639,111 +493,44 @@ export function WorkbenchRuleDrawer({
               </section>
 
               <section className="mt-4 rounded-panel border border-line p-4">
-                <h2 className="text-sm font-semibold text-ink">样本验证</h2>
+                <h2 className="text-sm font-semibold text-ink">规则版本</h2>
                 <p className="mt-1 text-xs leading-5 text-ink-3">
-                  用任务当前规则定向跑 1 件商品，并与旧任务同 URL 对比。
+                  完整版本列表、源码和“切换到指定版本”在任务详情的「规则」页签；这里只保留快速入口。
                 </p>
-                {!active ? (
-                  <p className="mt-2 rounded-control bg-warning-soft px-3 py-2 text-xs leading-5 text-warning">
-                    任务还没有当前规则；完成接入并激活后再运行样本。
-                  </p>
-                ) : null}
-                <div className="mt-2 flex flex-col gap-2 sm:flex-row">
-                  <input
-                    type="url"
-                    className="h-10 min-w-0 flex-1 rounded-control border border-line bg-surface px-3 text-xs text-ink outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
-                    value={effectiveSampleUrl}
-                    onChange={(event) => setSampleUrl(event.target.value)}
-                    placeholder="https://example.com/product.html"
-                    aria-label="样本商品 URL"
-                    disabled={sampleBusy}
-                  />
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={
-                      readOnly || sampleBusy || !effectiveSampleUrl.trim() || !active
-                    }
-                    onClick={() => void startSample()}
-                  >
-                    {sampleBusy ? "启动中…" : "跑 1 件样本"}
-                  </Button>
-                </div>
-                {sampleError ? (
-                  <p className="mt-2 rounded-control bg-danger-soft px-3 py-2 text-xs leading-5 text-danger">
-                    {sampleError}
-                  </p>
-                ) : null}
-                {sampleNotice ? (
-                  <p className="mt-2 rounded-control bg-success-soft px-3 py-2 text-xs leading-5 text-success">
-                    {sampleNotice}
-                  </p>
-                ) : null}
-                {sampleTaskId ? (
-                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-3">
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {node ? (
                     <Link
-                      className="font-medium text-accent hover:underline"
-                      to={`/tasks/${encodeURIComponent(sampleTaskId)}`}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
+                      to={`/workbench/tasks/${encodeURIComponent(node.node_id)}?view=rules`}
+                      onClick={onClose}
                     >
-                      查看样本运行 {sampleTaskId}
+                      打开全部规则版本
+                      <ArrowUpRight size={12} aria-hidden="true" />
                     </Link>
-                    <span>状态：{sampleTaskQuery.data?.state ?? "QUEUED"}</span>
-                  </div>
-                ) : null}
-                {sampleItem?.state === "DONE" ? (
-                  <div className="mt-3 overflow-x-auto">
-                    <table className="w-full min-w-[420px] text-left text-xs">
-                      <thead className="text-[11px] text-ink-3">
-                        <tr>
-                          <th className="w-16 pb-1 font-medium">字段</th>
-                          <th className="pb-1 font-medium">旧任务</th>
-                          <th className="pb-1 font-medium">样本运行</th>
-                        </tr>
-                      </thead>
-                      <tbody className="align-top text-ink-2">
-                        {[
-                          [
-                            "名称",
-                            baselineItem ? previewName(baselineItem) : "旧运行无此 URL",
-                            previewName(sampleItem),
-                          ],
-                          [
-                            "价格",
-                            baselineItem ? previewPrice(baselineItem) : "—",
-                            previewPrice(sampleItem),
-                          ],
-                          [
-                            "属性",
-                            baselineItem ? previewAttributes(baselineItem) || "—" : "—",
-                            previewAttributes(sampleItem) || "—",
-                          ],
-                          [
-                            "主图",
-                            baselineItem ? previewImage(baselineItem) || "—" : "—",
-                            previewImage(sampleItem) || "—",
-                          ],
-                        ].map(([label, before, after]) => (
-                          <tr key={label} className="border-t border-line">
-                            <th className="py-1.5 pr-2 font-medium text-ink-3">
-                              {label}
-                            </th>
-                            <td className="max-w-[180px] break-words py-1.5 pr-2">
-                              {before}
-                            </td>
-                            <td className="max-w-[180px] break-words py-1.5">
-                              {after}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : sampleTaskId ? (
-                  <p className="mt-2 text-xs text-ink-3">
-                    样本运行中，完成后自动显示新旧对比。
-                  </p>
-                ) : null}
+                  ) : null}
+                  {buildId ? (
+                    <Link
+                      className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
+                      to={`/builds/${encodeURIComponent(buildId)}`}
+                      onClick={onClose}
+                    >
+                      查看构建详情
+                      <ArrowUpRight size={12} aria-hidden="true" />
+                    </Link>
+                  ) : null}
+                </div>
               </section>
+
+              {node ? (
+                <WorkbenchRuleSampleSection
+                  nodeId={node.node_id}
+                  currentRun={node.current_run ?? null}
+                  taskVersion={active ? taskVersion : null}
+                  readOnly={readOnly}
+                  defaultSampleUrl={defaultSampleUrl}
+                  onChanged={onChanged}
+                />
+              ) : null}
 
               {error ? (
                 <div className="mt-4">
@@ -764,38 +551,20 @@ export function WorkbenchRuleDrawer({
                   aria-label="确认规则变更"
                   className="mt-4 rounded-panel border border-warning/30 bg-warning-soft p-4"
                 >
-                  <p className="text-sm font-semibold text-ink">
-                    {pending === "restore" ? "恢复上一版任务规则？" : "更新任务规则？"}
-                  </p>
+                  <p className="text-sm font-semibold text-ink">更新任务规则？</p>
                   <p className="mt-1 text-xs leading-5 text-ink-2">
-                    {pending === "restore" ? (
-                      <>
-                        任务当前规则将恢复为{" "}
-                        <span className="font-mono">{previous?.rule_version}</span>
-                        ；历史运行和结果不会改写。
-                      </>
-                    ) : (
-                      <>
-                        任务当前规则将更新为{" "}
-                        <span className="font-mono">{targetVersion}</span>
-                        ；下一次运行使用新规则，历史运行和结果不会改写。
-                      </>
-                    )}
+                    任务当前规则将更新为{" "}
+                    <span className="font-mono">{targetVersion}</span>
+                    ；下一次运行使用新规则，历史运行和结果不会改写。
                   </p>
                   <div className="mt-3 flex flex-wrap gap-2">
                     <Button
                       size="sm"
                       variant="primary"
                       disabled={busy}
-                      onClick={() =>
-                        pending === "restore" ? void restorePrevious() : void apply()
-                      }
+                      onClick={() => void apply()}
                     >
-                      {busy
-                        ? "处理中…"
-                        : pending === "restore"
-                          ? "确认恢复"
-                          : "确认更新"}
+                      {busy ? "处理中…" : "确认更新"}
                     </Button>
                     <Button
                       size="sm"

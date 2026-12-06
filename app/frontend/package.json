@@ -11,11 +11,12 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"*.{ts,js,json,md}\"",
-    "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"*.{ts,js,json,md}\"",
+    "design:check": "node scripts/check-design-contract.mjs",
+    "format": "prettier --write \"src/**/*.{ts,tsx,css}\" \"scripts/**/*.mjs\" \"*.{ts,js,json,md}\"",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"scripts/**/*.mjs\" \"*.{ts,js,json,md}\"",
     "preview": "vite preview",
     "test": "vitest run",
-    "verify": "npm run lint && npm run typecheck && npm test && npm run format:check && npm run build"
+    "verify": "npm run lint && npm run typecheck && npm run design:check && npm test && npm run format:check && npm run build"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

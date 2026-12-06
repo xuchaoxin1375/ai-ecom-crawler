@@ -1068,6 +1068,118 @@ class WorkbenchApiTests(unittest.TestCase):
             no_previous.json()["error"]["code"], "NO_PREVIOUS_RULE"
         )
 
+    def test_task_rule_switch_current_accepts_any_activated_version(self) -> None:
+        _, node_id = self.create_task_node()
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        original_version = definition.rule_version
+        version = "2026.11.29-4"
+        self.attach_passed_candidate(
+            node_id,
+            version=version,
+            build_id="build-task-switch",
+            parent_version=definition.rule_version,
+        )
+
+        activated = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/activate",
+            json={
+                "request_id": "task-activate-before-switch",
+                "rule_version": version,
+                "expected_current_version": original_version,
+            },
+        )
+        self.assertEqual(activated.status_code, 200, activated.text)
+
+        switched = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/switch-current",
+            json={
+                "request_id": "task-rule-switch-1",
+                "rule_version": original_version,
+                "expected_current_version": version,
+            },
+        )
+        self.assertEqual(switched.status_code, 200, switched.text)
+        body = switched.json()
+        self.assertTrue(body["switched"])
+        self.assertEqual(
+            body["task"]["current"]["rule_version"], original_version
+        )
+        self.assertEqual(body["activation"]["action"], "switch")
+        self.assertEqual(body["activation"]["from_version"], version)
+        self.assertEqual(body["activation"]["to_version"], original_version)
+        self.assertEqual(
+            self.store.get_workbench_task_def(node_id).rule_version,
+            original_version,
+        )
+
+        replay = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/switch-current",
+            json={
+                "request_id": "task-rule-switch-1",
+                "rule_version": original_version,
+                "expected_current_version": version,
+            },
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(
+            replay.json()["activation"]["activation_id"],
+            body["activation"]["activation_id"],
+        )
+
+        already = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/switch-current",
+            json={
+                "request_id": "task-rule-switch-same",
+                "rule_version": original_version,
+                "expected_current_version": original_version,
+            },
+        )
+        self.assertEqual(already.status_code, 409, already.text)
+        self.assertEqual(already.json()["error"]["code"], "RULE_ALREADY_CURRENT")
+
+        stale_expectation = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/switch-current",
+            json={
+                "request_id": "task-rule-switch-stale",
+                "rule_version": version,
+                "expected_current_version": version,
+            },
+        )
+        self.assertEqual(stale_expectation.status_code, 409, stale_expectation.text)
+        self.assertEqual(
+            stale_expectation.json()["error"]["code"], "TASK_RULE_CONFLICT"
+        )
+
+    def test_task_rule_switch_rejects_candidate_and_missing_versions(self) -> None:
+        _, node_id = self.create_task_node()
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        version = "2026.11.29-5"
+        self.attach_passed_candidate(
+            node_id,
+            version=version,
+            build_id="build-task-switch-candidate",
+            parent_version=definition.rule_version,
+        )
+
+        rejected = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/switch-current",
+            json={"request_id": "task-rule-switch-candidate", "rule_version": version},
+        )
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        self.assertEqual(rejected.json()["error"]["code"], "RULE_STATUS")
+
+        missing = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/switch-current",
+            json={
+                "request_id": "task-rule-switch-missing",
+                "rule_version": "2026.11.29-9",
+            },
+        )
+        self.assertEqual(missing.status_code, 404, missing.text)
+        self.assertEqual(missing.json()["error"]["code"], "RULE_NOT_FOUND")
+
     def test_task_rules_endpoint_handles_a_candidate(self) -> None:
         origin = "http://fixture.example"
         (self.rules_dir / "fixture.yaml").write_text(

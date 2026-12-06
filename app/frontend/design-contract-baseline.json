@@ -1,0 +1,76 @@
+{
+  "updated": "2026-12-06",
+  "policy": "docs/120-前端开发契约.md",
+  "exceptions": [
+    {
+      "file": "src/features/builds/BuildDetailPage.tsx",
+      "pattern": "select",
+      "count": 1,
+      "reason": "构建详情内的紧凑筛选选择器，尚无对应 Select 尺寸变体。",
+      "review": "构建详情筛选下一次改版时迁移；不得新增原生选择器。"
+    },
+    {
+      "file": "src/features/settings/TrashPage.tsx",
+      "pattern": "table",
+      "count": 1,
+      "reason": "回收站列表仍为原生表格，含独立的行选择、恢复和清理操作。",
+      "review": "回收站列表下一次改版时迁移 DataTable；新增列或操作前先迁移。"
+    },
+    {
+      "file": "src/features/sites/TaskCsvPreview.tsx",
+      "pattern": "select",
+      "count": 1,
+      "reason": "CSV 预览的每页条数选择器需要嵌入预览工具栏的紧凑尺寸。",
+      "review": "预览工具栏下一次改版时评估 Select 紧凑变体；不得新增原生选择器。"
+    },
+    {
+      "file": "src/features/tasks/TaskDetailPage.tsx",
+      "pattern": "select",
+      "count": 1,
+      "reason": "任务详情筛选区的既有紧凑选择器。",
+      "review": "任务详情筛选下一次改版时迁移 Select；不得新增原生选择器。"
+    },
+    {
+      "file": "src/features/tasks/TaskItemsSection.tsx",
+      "pattern": "select",
+      "count": 1,
+      "reason": "任务明细的类型／状态筛选，需要与明细工具栏同高。",
+      "review": "明细工具栏下一次改版时迁移 Select；不得新增原生选择器。"
+    },
+    {
+      "file": "src/features/tasks/analysis/AnalysisDataTable.tsx",
+      "pattern": "table",
+      "count": 1,
+      "reason": "运行分析指标表的列由分析维度动态生成，尚未接入 DataTable 列模型。",
+      "review": "新增分析指标或修改表头时迁移 DataTable。"
+    },
+    {
+      "file": "src/features/tasks/analysis/DiscoveryPath.tsx",
+      "pattern": "table",
+      "count": 1,
+      "reason": "发现路径的固定布局表，列宽按路径层级定制。",
+      "review": "发现路径改版时迁移 DataTable。"
+    },
+    {
+      "file": "src/features/tasks/analysis/RunAnalysisPanel.tsx",
+      "pattern": "select",
+      "count": 2,
+      "reason": "运行分析的范围／分组选择器，需要与图表控件同高。",
+      "review": "运行分析工具栏下一次改版时迁移 Select 紧凑变体；不得新增原生选择器。"
+    },
+    {
+      "file": "src/features/workbench/WorkbenchLogView.tsx",
+      "pattern": "select",
+      "count": 3,
+      "reason": "日志工具栏的排序、级别和日期选择器需要 24px 紧凑高度。",
+      "review": "日志工具栏下一次改版时统一为 Select 紧凑变体；不得新增第 4 个。"
+    },
+    {
+      "file": "src/features/workbench/WorkbenchRuleSampleSection.tsx",
+      "pattern": "table",
+      "count": 1,
+      "reason": "规则样本验证的紧凑表格，嵌在抽屉和规则页签内。",
+      "review": "规则抽屉下一次改版时评估迁移 DataTable；不得新增原生表格。"
+    }
+  ]
+}
