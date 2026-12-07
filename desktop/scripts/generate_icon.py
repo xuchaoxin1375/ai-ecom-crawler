@@ -13,9 +13,9 @@
     desktop/resources/icon.png
     app/frontend/public/favicon.svg
 
-桌面壳和 WebUI 共用同一套蜘蛛／蛛网几何；Web 产物去掉桌面图标的外边距与蛛网，
-放大并加粗蜘蛛，保证 favicon 和页眉品牌块在 28–32px 下可辨。后端只提供
-`/favicon.svg` 一个静态图标入口，不额外生成 Web PNG。
+桌面壳使用完整蜘蛛／蛛网图标；WebUI 产物改成 32×32 线描蜘蛛（无底色），
+并加一层只在深色标签栏显形的白色外轮廓，保证 favicon 和页眉品牌块在 28–32px
+下不糊成一团。后端只提供 `/favicon.svg` 一个静态图标入口，不额外生成 Web PNG。
 """
 
 from __future__ import annotations
@@ -110,66 +110,45 @@ def catmull_rom(points: list[tuple[float, float]], steps: int = 28) -> list[tupl
     return result
 
 
-WEB_SCALE = 1.18
-WEB_CENTER = (SIZE // 2, 520)
-WEB_LEG_WIDTH = 52
-
-
-def svg_path(points: list[tuple[float, float]]) -> str:
-    return " ".join(("M" if index == 0 else "L") + f"{x:.1f} {y:.1f}" for index, (x, y) in enumerate(points))
-
-
-def scale_points(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
-    center_x, center_y = WEB_CENTER
-    return [(center_x + (x - center_x) * WEB_SCALE, center_y + (y - center_y) * WEB_SCALE) for x, y in points]
-
-
-def scale_x(value: float) -> float:
-    return WEB_CENTER[0] + (value - WEB_CENTER[0]) * WEB_SCALE
-
-
-def scale_y(value: float) -> float:
-    return WEB_CENTER[1] + (value - WEB_CENTER[1]) * WEB_SCALE
+WEB_LEG_PATHS = [
+    "M13.6 12.4 C11.2 10.6 9.6 8.2 9.2 5.4",
+    "M13.2 14.4 C10.4 13.8 7.6 12.2 6.0 9.6",
+    "M13.0 16.6 C9.6 16.8 6.8 15.8 4.6 13.4",
+    "M13.4 18.6 C10.2 19.8 7.8 22.0 6.6 24.6",
+    "M18.4 12.4 C20.8 10.6 22.4 8.2 22.8 5.4",
+    "M18.8 14.4 C21.6 13.8 24.4 12.2 26.0 9.6",
+    "M19.0 16.6 C22.4 16.8 25.2 15.8 27.4 13.4",
+    "M18.6 18.6 C21.8 19.8 24.2 22.0 25.4 24.6",
+]
+WEB_BODY = (16, 20.6, 3.6, 4.6)
+WEB_HEAD = (16, 12.4, 2.4)
+WEB_DOT = (16, 20.4, 1.4)
+WEB_STROKE = 2.2
+WEB_HALO = 0.9
 
 
 def web_svg() -> str:
-    """生成 WebUI 精简版 favicon：去掉蛛网、放大并加粗蜘蛛，保证 28–32px 下可辨。"""
-    legs = []
-    for points in LEGS:
-        for leg in (points, [(SIZE - x, y) for x, y in points]):
-            legs.append(f'<path d="{svg_path(scale_points(catmull_rom(leg)))}" />')
-    glow_stops = "".join(
-        f'<stop offset="{t:.2f}" stop-color="#22d3ee" stop-opacity="{42 * (1 - t) ** 2 / 255:.3f}" />'
-        for t in (0, 0.25, 0.5, 0.75, 1)
-    )
-    body_x, body_y = scale_x(512), scale_y(548)
-    head_x, head_y = scale_x(512), scale_y(440)
-    eye_radius = 8 * WEB_SCALE
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="{OUTER} {OUTER} {SIZE - 2 * OUTER} {SIZE - 2 * OUTER}">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#111c33" />
-      <stop offset="1" stop-color="#070b14" />
-    </linearGradient>
-    <radialGradient id="glow" cx="512" cy="430" r="460" gradientUnits="userSpaceOnUse">
-      {glow_stops}
-    </radialGradient>
-    <clipPath id="mask">
-      <rect x="{OUTER}" y="{OUTER}" width="{SIZE - 2 * OUTER}" height="{SIZE - 2 * OUTER}" rx="{RADIUS}" />
-    </clipPath>
-  </defs>
-  <g clip-path="url(#mask)">
-    <rect x="{OUTER}" y="{OUTER}" width="{SIZE - 2 * OUTER}" height="{SIZE - 2 * OUTER}" fill="url(#bg)" />
-    <circle cx="512" cy="430" r="460" fill="url(#glow)" />
-    <g fill="none" stroke="#f8fafc" stroke-width="{WEB_LEG_WIDTH * WEB_SCALE:.1f}" stroke-linecap="round" stroke-linejoin="round">
-      {"".join(legs)}
-    </g>
-    <ellipse cx="{body_x:.1f}" cy="{body_y:.1f}" rx="{68 * WEB_SCALE:.1f}" ry="{80 * WEB_SCALE:.1f}" fill="#f8fafc" />
-    <ellipse cx="{head_x:.1f}" cy="{head_y:.1f}" rx="{40 * WEB_SCALE:.1f}" ry="{42 * WEB_SCALE:.1f}" fill="#f8fafc" />
-    <circle cx="{scale_x(496):.1f}" cy="{scale_y(438):.1f}" r="{eye_radius:.1f}" fill="#22d3ee" />
-    <circle cx="{scale_x(528):.1f}" cy="{scale_y(438):.1f}" r="{eye_radius:.1f}" fill="#22d3ee" />
+    """生成 WebUI 线描蜘蛛 favicon。
+
+    32×32 网格、无底色。腿和身体先描一层白色外轮廓：白色侧栏里看不见，
+    深色浏览器标签栏上仍能保住对比。桌面图标继续使用完整蜘蛛／蛛网。
+    """
+    legs = "\n      ".join(f'<path d="{path}" />' for path in WEB_LEG_PATHS)
+    body_x, body_y, body_rx, body_ry = WEB_BODY
+    head_x, head_y, head_r = WEB_HEAD
+    dot_x, dot_y, dot_r = WEB_DOT
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <g fill="none" stroke="#ffffff" stroke-width="{WEB_STROKE + WEB_HALO * 2:.1f}" stroke-linecap="round" stroke-linejoin="round">
+      {legs}
   </g>
-  <rect x="{OUTER + 5}" y="{OUTER + 5}" width="{SIZE - 2 * OUTER - 10}" height="{SIZE - 2 * OUTER - 10}" rx="{RADIUS - 5}" fill="none" stroke="#1e293b" stroke-width="10" />
+  <ellipse cx="{body_x}" cy="{body_y}" rx="{body_rx + WEB_HALO:.1f}" ry="{body_ry + WEB_HALO:.1f}" fill="#ffffff" />
+  <circle cx="{head_x}" cy="{head_y}" r="{head_r + WEB_HALO:.1f}" fill="#ffffff" />
+  <g fill="none" stroke="#1a1d19" stroke-width="{WEB_STROKE:.1f}" stroke-linecap="round" stroke-linejoin="round">
+      {legs}
+  </g>
+  <ellipse cx="{body_x}" cy="{body_y}" rx="{body_rx}" ry="{body_ry}" fill="#1a1d19" />
+  <circle cx="{head_x}" cy="{head_y}" r="{head_r}" fill="#1a1d19" />
+  <circle cx="{dot_x}" cy="{dot_y}" r="{dot_r}" fill="#22d3ee" />
 </svg>
 """
 
