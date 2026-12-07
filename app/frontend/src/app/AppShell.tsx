@@ -1,6 +1,8 @@
 import {
   useCallback,
   useEffect,
+  lazy,
+  Suspense,
   useRef,
   useState,
   type CSSProperties,
@@ -11,6 +13,9 @@ import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { isWorkbenchFullBleedPath } from "./pageShell";
 import {
+  Bot,
+  Clock3,
+  Cpu,
   FlaskConical,
   Layers,
   Menu,
@@ -31,11 +36,25 @@ import { ConfirmActionDialog } from "../components/ui/ConfirmActionDialog";
 import { Toast, useToast } from "../components/ui/Toast";
 import { CommandPalette } from "./CommandPalette";
 import { createAppCommands } from "./commands";
+import type { HeaderMoreItem } from "./HeaderMoreMenu";
+
+// “更多”菜单把 Radix 下拉菜单带入首屏包（约 +58 kB）；它只在需要收纳时出现，
+// 因此按需加载，避免拖大所有页面的主包。
+const HeaderMoreMenu = lazy(() =>
+  import("./HeaderMoreMenu").then((mod) => ({ default: mod.HeaderMoreMenu })),
+);
 import {
+  describeAgentStatus,
+  describeResources,
+  describeUptime,
   HeaderAgentStatus,
+  HeaderDevModeStatus,
   HeaderResourceStatus,
   HeaderUptimeStatus,
 } from "./HeaderStatus";
+import { useHeaderOverflow } from "./useHeaderOverflow";
+import { HEADER_ITEMS } from "./headerOverflow";
+import { useSystemMetrics } from "../lib/systemMetrics";
 import { SidebarNav } from "./SidebarNav";
 
 const SIDEBAR_KEY = "ecom.sidebar.pinned";
@@ -90,8 +109,9 @@ function ServicePill() {
 
   return (
     <span
+      data-header-service=""
       className={cn(
-        "inline-flex min-w-0 items-center justify-center gap-1.5 rounded-full border px-2.5 py-1 text-xs whitespace-nowrap max-[359px]:hidden lg:min-w-[176px] lg:gap-2 lg:px-3",
+        "inline-flex min-w-0 items-center justify-center gap-1.5 rounded-full border px-2.5 py-1 text-xs whitespace-nowrap lg:gap-2 lg:px-3",
         tone === "success" && "border-success/20 bg-success-soft text-success",
         tone === "danger" && "border-danger/20 bg-danger-soft text-danger",
         tone === "neutral" && "border-line bg-surface-muted text-ink-3",
@@ -107,20 +127,14 @@ function ServicePill() {
   );
 }
 
-function DevModePill() {
-  const system = useSystemInfo();
-  if (!system.data?.server.dev_no_auth_active) return null;
-  if (!system.data.server.auth_required) return null;
+function HeaderMorePlaceholder() {
+  // 与真实“更多”按钮同尺寸，避免懒加载完成前后页眉跳动。
   return (
-    <Link
-      to="/settings/access"
-      className="hidden items-center gap-1.5 rounded-full border border-warning/20 bg-warning-soft px-2.5 py-1 text-[11px] whitespace-nowrap text-warning transition-colors hover:bg-warning-soft/80 md:inline-flex"
-      title="本机请求跳过访问密钥；局域网仍需登录。点击打开系统设置。"
-      aria-label="开发免登录：本机请求跳过访问密钥，局域网仍需登录；打开系统设置"
-    >
-      <FlaskConical size={12} aria-hidden="true" />
-      <span>开发免登录</span>
-    </Link>
+    <span
+      data-header-more=""
+      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-line bg-surface-muted text-ink-2"
+      aria-hidden="true"
+    />
   );
 }
 
@@ -128,6 +142,8 @@ export function AppShell() {
   const location = useLocation();
   const navigate = useNavigate();
   const mainRef = useRef<HTMLElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const moreButtonRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const toggleRef = useRef<HTMLButtonElement | null>(null);
   const commandButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -148,6 +164,7 @@ export function AppShell() {
   const [logoutError, setLogoutError] = useState("");
   const { toast, showToast, dismissToast } = useToast();
   const system = useSystemInfo();
+  const metrics = useSystemMetrics();
   const server = system.data?.server;
   const readOnly = Boolean(system.data?.runtime?.read_only);
   const canLogout =
@@ -160,7 +177,70 @@ export function AppShell() {
   const isTrash = location.pathname.startsWith("/settings/trash");
   const isSystemSettings = location.pathname.startsWith("/settings");
   const isWorkbench = isWorkbenchFullBleedPath(location.pathname);
-  const showBreadcrumb = isTaskDetail || isWorkbenchTaskDetail || isBuildDetail;
+
+  const uptime = metrics.data ? describeUptime(metrics.data) : null;
+  const agentStatus = system.data?.work ? describeAgentStatus(system.data.work) : null;
+  const resourceStatus = describeResources(metrics.data);
+  const devMode = Boolean(server?.dev_no_auth_active && server?.auth_required);
+  // 只有“该项是否有数据”变化时才需要重算；数值变化沿用同一份宽度口径。
+  const headerRevision =
+    1 +
+    (uptime ? 1 : 0) +
+    (agentStatus ? 1 : 0) +
+    (resourceStatus ? 1 : 0) +
+    (devMode ? 1 : 0);
+  const shownItems = useHeaderOverflow(headerRef, headerRevision);
+
+  const collapsedItems = HEADER_ITEMS.filter((key) => !shownItems.includes(key));
+
+  const moreGroups: HeaderMoreItem[][] = [
+    [
+      ...(devMode && collapsedItems.includes("dev")
+        ? [
+            {
+              key: "dev",
+              label: "开发免登录",
+              meta: "本机免密",
+              icon: <FlaskConical size={14} aria-hidden="true" />,
+              to: "/settings/access",
+            },
+          ]
+        : []),
+      ...(agentStatus && collapsedItems.includes("agent")
+        ? [
+            {
+              key: "agent",
+              label: `Agent ${agentStatus.stateText}`,
+              meta: agentStatus.detail || "空闲",
+              icon: <Bot size={14} aria-hidden="true" />,
+              to: agentStatus.target,
+            },
+          ]
+        : []),
+      ...(resourceStatus && collapsedItems.includes("resources")
+        ? [
+            {
+              key: "resources",
+              label: "系统资源",
+              meta: `CPU ${resourceStatus.cpu}% · 内存 ${resourceStatus.memory}% · 磁盘 ${resourceStatus.diskText}`,
+              icon: <Cpu size={14} aria-hidden="true" />,
+              to: "/settings/runtime",
+            },
+          ]
+        : []),
+      ...(uptime && collapsedItems.includes("uptime")
+        ? [
+            {
+              key: "uptime",
+              label: `已运行 ${uptime.uptime}`,
+              meta: `启动于 ${uptime.startedAt}`,
+              icon: <Clock3 size={14} aria-hidden="true" />,
+              to: "/settings/runtime",
+            },
+          ]
+        : []),
+    ],
+  ];
 
   const visualOpen = pinned || (!suppressed && (hovered || focused));
   const peeking = !pinned && visualOpen;
@@ -407,12 +487,14 @@ export function AppShell() {
       </a>
 
       <header
+        ref={headerRef}
         className={cn(
           "fixed inset-x-0 top-0 z-50 flex h-14 items-center border-b border-line bg-surface",
           isWorkbench ? "pr-2.5" : "pr-3 sm:pr-6 lg:pr-8",
         )}
       >
         <div
+          data-header-brand=""
           className={cn(
             "hidden h-full shrink-0 items-center overflow-hidden border-r border-line transition-[width] lg:flex",
             SIDEBAR_DURATION,
@@ -452,7 +534,10 @@ export function AppShell() {
           </Link>
         </div>
 
-        <div className="flex min-w-0 items-center gap-1 lg:hidden">
+        <div
+          data-header-brand=""
+          className="flex shrink-0 items-center gap-1 lg:hidden"
+        >
           <button
             ref={mobileTriggerRef}
             type="button"
@@ -465,7 +550,7 @@ export function AppShell() {
             <Menu size={20} aria-hidden="true" />
           </button>
           <Link
-            className="flex min-w-0 items-center gap-2 rounded-control text-ink"
+            className="flex shrink-0 items-center gap-2 rounded-control text-ink"
             to="/workbench"
             aria-label="电商采集首页"
           >
@@ -479,52 +564,14 @@ export function AppShell() {
         </div>
 
         <div className="ml-1 flex min-w-0 shrink items-center lg:ml-2">
-          <HeaderUptimeStatus />
+          {shownItems.includes("uptime") ? <HeaderUptimeStatus /> : null}
         </div>
-
-        {showBreadcrumb ? (
-          <nav
-            className="hidden min-w-0 items-center gap-2 px-4 text-xs text-ink-3 md:flex lg:px-8"
-            aria-label="面包屑"
-          >
-            {isWorkbenchTaskDetail ? (
-              <>
-                <Link className="hover:text-ink" to="/workbench">
-                  任务工作台
-                </Link>
-                <span className="text-line-strong" aria-hidden="true">
-                  /
-                </span>
-                <span className="font-medium text-ink">任务详情</span>
-              </>
-            ) : isTaskDetail ? (
-              <>
-                <Link className="hover:text-ink" to="/tasks">
-                  Agent 运行记录
-                </Link>
-                <span className="text-line-strong" aria-hidden="true">
-                  /
-                </span>
-                <span className="font-medium text-ink">运行详情</span>
-              </>
-            ) : isBuildDetail ? (
-              <>
-                <Link className="hover:text-ink" to="/builds">
-                  构建记录
-                </Link>
-                <span className="text-line-strong" aria-hidden="true">
-                  /
-                </span>
-                <span className="font-medium text-ink">构建详情</span>
-              </>
-            ) : null}
-          </nav>
-        ) : null}
 
         <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
           <button
             ref={commandButtonRef}
             type="button"
+            data-header-command=""
             className="flex h-9 shrink-0 items-center gap-1.5 rounded-control border border-line bg-surface-muted px-2 text-xs text-ink-2 transition-colors hover:border-line-strong hover:bg-surface hover:text-ink"
             aria-label="打开命令面板"
             aria-haspopup="dialog"
@@ -540,10 +587,35 @@ export function AppShell() {
               Ctrl K
             </kbd>
           </button>
-          <DevModePill />
-          <HeaderAgentStatus />
-          <HeaderResourceStatus />
+          {shownItems.includes("dev") ? <HeaderDevModeStatus /> : null}
+          {shownItems.includes("agent") ? <HeaderAgentStatus /> : null}
+          {shownItems.includes("resources") ? <HeaderResourceStatus /> : null}
           <ServicePill />
+          {collapsedItems.length ? (
+            <Suspense fallback={<HeaderMorePlaceholder />}>
+              <HeaderMoreMenu groups={moreGroups} triggerRef={moreButtonRef} />
+            </Suspense>
+          ) : null}
+        </div>
+
+        {/*
+          页眉状态项的隐藏测量行：固定定位、不参与文档滚动宽度，
+          让每一项在任何宽度下都能量到自然尺寸；读屏与键盘不可达。
+        */}
+        <div
+          data-header-measure-root=""
+          aria-hidden="true"
+          inert
+          className="pointer-events-none fixed top-0 left-0 flex w-max min-w-max items-center gap-2 opacity-0 [&>*]:shrink-0"
+        >
+          <HeaderUptimeStatus measure />
+          <HeaderDevModeStatus measure />
+          <HeaderAgentStatus measure />
+          <HeaderResourceStatus measure />
+          <span
+            data-header-more-measure=""
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-control border border-line bg-surface-muted px-0"
+          />
         </div>
       </header>
 

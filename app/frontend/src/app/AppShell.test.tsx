@@ -256,3 +256,48 @@ describe("command palette", () => {
     expect(assign).toHaveBeenCalledWith("/login");
   });
 });
+
+describe("header status", () => {
+  it("keeps every status pill in the header when there is no layout", async () => {
+    // jsdom 没有布局，收纳逻辑应保守地全部保留，保证内容可达。
+    vi.mocked(getSystemInfo).mockResolvedValue({
+      server: { dev_no_auth_active: true, auth_required: true },
+      work: {
+        tasks_total: 0,
+        tasks_active: 0,
+        tasks_queued: 0,
+        tasks_paused: 1,
+        tasks_by_state: {},
+        builds_active: 0,
+        builds_queued: 0,
+      },
+    } as never);
+    vi.mocked(getSystemMetrics).mockResolvedValue({
+      uptime_seconds: 120,
+      started_at: "2026-12-03T00:00:00Z",
+      resources: {
+        available: true,
+        cpu_percent: 12,
+        memory_percent: 40,
+        sampled_at: "2026-12-03T00:00:00Z",
+      },
+      storage: { disk_total_bytes: 100, disk_used_bytes: 50, disk_free_bytes: 50 },
+    } as never);
+
+    renderShell();
+
+    // 测量行是 aria-hidden 的副本，真正可读的是带 data-header-item 的那份。
+    const uptime = await screen.findAllByLabelText(/本次服务已运行 2 分/);
+    expect(
+      uptime.some((node) => node.closest("[data-header-item='uptime']") !== null),
+    ).toBe(true);
+    expect(screen.getByLabelText(/Agent 暂停 1/)).toBeVisible();
+    expect(
+      screen.getByLabelText(/系统资源：CPU 12% · 内存 40% · 磁盘 50%/),
+    ).toBeVisible();
+    expect(screen.getByLabelText(/开发免登录/)).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "更多页眉状态" }),
+    ).not.toBeInTheDocument();
+  });
+});
