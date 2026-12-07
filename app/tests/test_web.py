@@ -206,6 +206,7 @@ class WebApiTests(unittest.TestCase):
                 response = client.get(path)
                 self.assertEqual(response.status_code, 200, path)
                 self.assertIn("spa shell", response.text)
+                self.assertEqual(response.headers["cache-control"], "no-cache", path)
 
             asset = client.get("/assets/app.js")
             self.assertEqual(asset.status_code, 200, asset.text)
@@ -253,6 +254,7 @@ class WebApiTests(unittest.TestCase):
                 response = client.get(path)
                 self.assertEqual(response.status_code, 200, path)
                 self.assertIn("spa shell", response.text)
+                self.assertEqual(response.headers["cache-control"], "no-cache", path)
             self.assertEqual(client.get("/assets/app.js").status_code, 200)
             self.assertEqual(client.get("/api").status_code, 401)
             self.assertEqual(client.get("/api/tasks").status_code, 401)

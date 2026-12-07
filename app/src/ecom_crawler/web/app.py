@@ -5815,7 +5815,10 @@ def _is_public_static(path: str, method: str) -> bool:
 def _frontend_index_response() -> Response:
     index = FRONTEND_DIST_DIR / "index.html"
     if index.is_file():
-        return FileResponse(index)
+        # The SPA shell decides which hashed assets a tab loads. It must be
+        # revalidated on every navigation so a rebuilt dist is picked up by a
+        # reload instead of serving a stale shell that points at deleted chunks.
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
     raise _error(
         "UI_NOT_BUILT",
         "frontend build not found; build app/frontend/dist",

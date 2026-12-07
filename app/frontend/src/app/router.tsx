@@ -1,9 +1,10 @@
-import { lazy, Suspense, type ComponentType } from "react";
-import { createBrowserRouter, Link, Navigate } from "react-router-dom";
+import { lazy, Suspense, useEffect, type ComponentType } from "react";
+import { createBrowserRouter, Link, Navigate, useRouteError } from "react-router-dom";
 import { AppShell } from "./AppShell";
 import { NotFoundPage } from "./NotFoundPage";
 import { Button } from "../components/ui/Button";
 import { ErrorNotice } from "../components/ui/ErrorNotice";
+import { isStaleChunkError, reloadForStaleBuild } from "../lib/staleBuild";
 
 function RouteLoading() {
   return (
@@ -14,7 +15,16 @@ function RouteLoading() {
 }
 
 function lazyPage(load: () => Promise<{ default: ComponentType }>) {
-  const Page = lazy(load);
+  const Page = lazy(() =>
+    load().catch((error: unknown) => {
+      // After a rebuild the tab still points at the previous chunk names.
+      // Reload once to pick up the new dist instead of showing a dead page.
+      if (isStaleChunkError(error) && reloadForStaleBuild()) {
+        return new Promise<never>(() => {});
+      }
+      throw error;
+    }),
+  );
   return (
     <Suspense fallback={<RouteLoading />}>
       <Page />
@@ -23,6 +33,13 @@ function lazyPage(load: () => Promise<{ default: ComponentType }>) {
 }
 
 function RouteError() {
+  const error = useRouteError();
+  // Fallback for lazy imports outside lazyPage and for paths where Vite does
+  // not emit vite:preloadError; the guard keeps this from looping.
+  useEffect(() => {
+    if (isStaleChunkError(error)) reloadForStaleBuild();
+  }, [error]);
+
   return (
     <main className="mx-auto max-w-xl space-y-4 px-4 py-6">
       <ErrorNotice
