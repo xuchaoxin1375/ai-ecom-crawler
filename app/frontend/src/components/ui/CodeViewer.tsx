@@ -33,6 +33,13 @@ interface CodeViewerProps {
   ariaLabel: string;
   className?: string;
   maxHeight?: string;
+  /**
+   * Fill the parent height instead of stopping at `maxHeight`. Used by modal
+   * shells whose height is fixed, so content stages never resize the dialog.
+   */
+  fill?: boolean;
+  /** Start with line wrapping on; wide rule notes otherwise need horizontal scrolling. */
+  defaultWrap?: boolean;
 }
 
 function normalizeCode(code: string) {
@@ -45,23 +52,28 @@ function PlainCode({
   wrap,
   ariaLabel,
   large,
+  fill = false,
 }: {
   lines: string[];
   wrap: boolean;
   ariaLabel: string;
   large: boolean;
+  fill?: boolean;
 }) {
+  // The fallback sits in the same grid cell as the editor so switching between
+  // them never adds or removes height while the modal is animating open.
   if (large) {
     return (
       <pre
         tabIndex={0}
         aria-label={`${ariaLabel}（纯文本）`}
         className={cn(
-          "code-viewer-plain min-h-32 overflow-auto px-3 py-2 font-mono text-[12px] leading-5",
+          "code-viewer-plain overflow-auto px-3 py-2 font-mono text-[12px] leading-5",
+          fill ? "h-full" : "min-h-32",
           wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre",
         )}
         style={{
-          maxHeight: "var(--code-viewer-max-height, 42vh)",
+          maxHeight: fill ? "none" : "var(--code-viewer-max-height, 42vh)",
           tabSize: 2,
         }}
       >
@@ -77,8 +89,11 @@ function PlainCode({
     <div
       tabIndex={0}
       aria-label={`${ariaLabel}（纯文本）`}
-      className="code-viewer-plain min-h-32 overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40"
-      style={{ maxHeight: "var(--code-viewer-max-height, 42vh)" }}
+      className={cn(
+        "code-viewer-plain overflow-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40",
+        fill ? "h-full" : "min-h-32",
+      )}
+      style={{ maxHeight: fill ? "none" : "var(--code-viewer-max-height, 42vh)" }}
     >
       <div className={cn("py-2", wrap ? "w-full" : "min-w-max")}>
         {lines.map((line, index) => (
@@ -120,6 +135,8 @@ export function CodeViewer({
   ariaLabel,
   className,
   maxHeight = "42vh",
+  fill = false,
+  defaultWrap = false,
 }: CodeViewerProps) {
   const safeCode = typeof code === "string" ? code : "";
   const normalized = useMemo(() => normalizeCode(safeCode), [safeCode]);
@@ -155,8 +172,17 @@ export function CodeViewer({
 
   const yamlResult = isYaml && yamlFormat?.source === normalized ? yamlFormat : null;
   const canFormat = isYaml ? Boolean(yamlResult?.code) : format !== null;
+  // YAML beautification is an async chunk import. Inside a fixed-height modal
+  // shell (`fill`) the first paint waits for it, so the reader never swaps raw
+  // source for the beautified text after the dialog opened. Inline viewers keep
+  // showing the source immediately because their height follows the content.
+  const formatPending = fill && isYaml && formatted && yamlResult === null;
   const formattedCode = isYaml ? (yamlResult?.code ?? null) : format;
-  const displayCode = formatted && formattedCode ? formattedCode : normalized;
+  const displayCode = formatPending
+    ? ""
+    : formatted && formattedCode
+      ? formattedCode
+      : normalized;
   const showingFormatted = Boolean(formatted && formattedCode);
   const lines = useMemo(() => displayCode.split("\n"), [displayCode]);
   const isLarge = displayCode.length > MAX_EDITOR_CHARS;
@@ -169,10 +195,10 @@ export function CodeViewer({
   const handleRef = useRef<ReadOnlyEditorHandle | null>(null);
   const codeRef = useRef(displayCode);
   const languageRef = useRef(language);
-  const wrapRef = useRef(false);
+  const wrapRef = useRef(defaultWrap);
   const [ready, setReady] = useState(false);
   const [loadError, setLoadError] = useState(false);
-  const [wrap, setWrap] = useState(false);
+  const [wrap, setWrap] = useState(defaultWrap);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const timer = useRef<number | null>(null);
   const Icon = language === "json" ? Braces : FileCode2;
@@ -267,22 +293,25 @@ export function CodeViewer({
     timer.current = window.setTimeout(() => setCopyState("idle"), 1800);
   }
 
-  const showFallback = !ready || isLarge || loadError;
+  // While the beautified YAML is still loading in a fixed-height shell there is
+  // no content worth painting; the placeholder below carries that state instead.
+  const showFallback = isLarge || loadError || (!ready && !formatPending);
   const statusLabel = `${badge} · 只读${
     canFormat ? ` · ${showingFormatted ? "美化视图" : "源码"}` : ""
   }`;
   const viewerStyle = {
-    "--code-viewer-max-height": maxHeight,
+    "--code-viewer-max-height": fill ? "none" : maxHeight,
   } as CSSProperties;
   function openSearchPanel() {
     handleRef.current?.openSearch();
   }
   const moreItems: RowActionItem[] = [];
-  if (canFormat) {
+  if (canFormat || formatPending) {
     moreItems.push({
       key: "format",
       label: formatted ? "查看源码" : "查看美化视图",
       icon: <AlignLeft size={14} aria-hidden="true" />,
+      disabled: formatPending,
       onSelect: () => setFormatted((value) => !value),
     });
   }
@@ -317,12 +346,19 @@ export function CodeViewer({
     <div
       style={viewerStyle}
       data-code-theme={theme}
+      data-fill={fill ? "true" : undefined}
       className={cn(
         "code-viewer min-w-0 overflow-hidden rounded-panel border border-line bg-surface",
+        fill ? "flex min-h-0 flex-1 flex-col" : "block",
         className,
       )}
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-line bg-surface-muted px-3 py-2">
+      <div
+        className={cn(
+          "flex min-w-0 flex-wrap items-center gap-2 border-b border-line bg-surface-muted px-3 py-2",
+          fill && "shrink-0",
+        )}
+      >
         <div className="flex min-w-0 items-center gap-1.5">
           <Icon className="shrink-0 text-ink-3" size={14} aria-hidden="true" />
           <span className="truncate font-mono text-[11px] font-semibold text-ink">
@@ -368,19 +404,22 @@ export function CodeViewer({
             </>
           ) : (
             <>
-              {canFormat ? (
+              {canFormat || formatPending ? (
                 <button
                   type="button"
                   className={cn(
-                    "flex h-7 items-center justify-center gap-1 rounded-control px-2 text-[11px] text-ink-2 hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40",
+                    "flex h-7 items-center justify-center gap-1 rounded-control px-2 text-[11px] text-ink-2 hover:bg-surface hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-progress disabled:opacity-60",
                     formatted && "bg-surface text-accent",
                   )}
                   aria-label={formatted ? "当前显示美化视图" : "当前显示源码"}
                   aria-pressed={formatted}
+                  disabled={formatPending}
                   title={
-                    formatted
-                      ? "查看源码（实际保存内容）"
-                      : "查看美化视图（仅显示，不改源文件）"
+                    formatPending
+                      ? "正在准备美化视图…"
+                      : formatted
+                        ? "查看源码（实际保存内容）"
+                        : "查看美化视图（仅显示，不改源文件）"
                   }
                   onClick={() => setFormatted((value) => !value)}
                 >
@@ -463,20 +502,54 @@ export function CodeViewer({
       <div
         role="region"
         aria-label={ariaLabel}
-        aria-busy={!ready && !isLarge && !loadError}
-        className="code-viewer-surface relative overflow-hidden focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent/40"
+        aria-busy={formatPending || (!ready && !isLarge && !loadError)}
+        className={cn(
+          "code-viewer-surface relative overflow-hidden focus-within:ring-2 focus-within:ring-inset focus-within:ring-accent/40",
+          // `fill` keeps the reader pinned to the modal body height. The
+          // fallback and the editor share this one grid cell, so the stage
+          // switch replaces content without changing the dialog's size.
+          fill && "grid min-h-0 flex-1 grid-rows-1",
+        )}
       >
-        {!isLarge ? <div ref={hostRef} /> : null}
+        {!isLarge ? (
+          <div
+            ref={hostRef}
+            className={cn(fill && "col-start-1 row-start-1 min-h-0")}
+          />
+        ) : null}
         {showFallback ? (
-          <PlainCode lines={lines} wrap={wrap} ariaLabel={ariaLabel} large={isLarge} />
+          <div className={cn(fill && "col-start-1 row-start-1 min-h-0")}>
+            <PlainCode
+              lines={lines}
+              wrap={wrap}
+              ariaLabel={ariaLabel}
+              large={isLarge}
+              fill={fill}
+            />
+          </div>
+        ) : null}
+        {formatPending ? (
+          <p
+            className={cn(
+              "px-3 py-3 text-[11px] leading-5 text-ink-3",
+              fill && "pointer-events-none absolute inset-x-0 top-0",
+            )}
+          >
+            正在准备美化视图…
+          </p>
         ) : null}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-muted px-3 py-1.5 text-[10.5px] text-ink-3">
+      <div
+        className={cn(
+          "flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface-muted px-3 py-1.5 text-[10.5px] text-ink-3",
+          fill && "shrink-0",
+        )}
+      >
         <span>{statusLabel}</span>
         <span className="tabular">
           {meta ? `${meta} · ` : ""}
-          {lines.length} 行
+          {formatPending ? "格式化中…" : `${lines.length} 行`}
         </span>
       </div>
     </div>

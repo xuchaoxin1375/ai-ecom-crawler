@@ -9,6 +9,7 @@ import { Badge } from "../../components/ui/Badge";
 import { CodeViewer } from "../../components/ui/CodeViewer";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InlineNotice } from "../../components/ui/InlineNotice";
+import { cn } from "../../lib/cn";
 
 interface RuleSourceViewerProps {
   nodeId?: string | null;
@@ -16,6 +17,10 @@ interface RuleSourceViewerProps {
   ruleVersion?: string | null;
   title?: string;
   className?: string;
+  /** Hide the inner heading when the surrounding dialog already shows the title. */
+  showHeading?: boolean;
+  /** Stretch the viewer to the container height instead of a fixed reading height. */
+  fill?: boolean;
 }
 
 function sourceLabel(source: RuleSourceResponse): string {
@@ -33,6 +38,10 @@ function sourceTone(source: RuleSourceResponse) {
  * Read-only rule YAML viewer. Uses the task endpoint when a task is known so
  * an unconfigured task can show its empty template; otherwise reads one rule
  * version for a build candidate.
+ *
+ * Every stage keeps the same outer height: the loading text, the error notice
+ * and the code viewer all live in one flex column, so a modal that hosts this
+ * viewer does not resize when the source request or the editor chunk resolves.
  */
 export function RuleSourceViewer({
   nodeId,
@@ -40,6 +49,8 @@ export function RuleSourceViewer({
   ruleVersion,
   title = "规则源码",
   className,
+  showHeading = true,
+  fill = false,
 }: RuleSourceViewerProps) {
   const versionSource = Boolean(ruleId && ruleVersion);
   const enabled = Boolean(nodeId || versionSource);
@@ -54,10 +65,17 @@ export function RuleSourceViewer({
   const source = query.data;
 
   return (
-    <section className={className} aria-label={title}>
+    <section
+      className={cn(fill && "flex min-h-0 flex-1 flex-col", className)}
+      aria-label={title}
+    >
       <div className="mb-2 flex flex-wrap items-center gap-2">
-        <FileCode2 className="text-ink-3" size={15} aria-hidden="true" />
-        <h2 className="text-sm font-semibold text-ink">{title}</h2>
+        {showHeading ? (
+          <>
+            <FileCode2 className="text-ink-3" size={15} aria-hidden="true" />
+            <h2 className="text-sm font-semibold text-ink">{title}</h2>
+          </>
+        ) : null}
         {source ? (
           <Badge tone={sourceTone(source)} dot={false}>
             {sourceLabel(source)}
@@ -81,17 +99,26 @@ export function RuleSourceViewer({
       </div>
 
       {query.isLoading ? (
-        <p className="px-1 py-3 text-xs text-ink-3">正在读取规则源码…</p>
+        <p
+          className={cn(
+            "px-1 py-3 text-xs text-ink-3",
+            fill && "min-h-0 flex-1 overflow-y-auto",
+          )}
+        >
+          正在读取规则源码…
+        </p>
       ) : query.isError ? (
-        <ErrorNotice
-          title="读取规则源码失败"
-          message={
-            query.error instanceof Error ? query.error.message : String(query.error)
-          }
-          compact
-        />
+        <div className={cn(fill && "min-h-0 flex-1 overflow-y-auto")}>
+          <ErrorNotice
+            title="读取规则源码失败"
+            message={
+              query.error instanceof Error ? query.error.message : String(query.error)
+            }
+            compact
+          />
+        </div>
       ) : source ? (
-        <>
+        <div className={cn(fill && "flex min-h-0 flex-1 flex-col")}>
           {source.empty ? (
             <div className="mb-2">
               <InlineNotice tone="info" title="空采集任务模板">
@@ -109,8 +136,10 @@ export function RuleSourceViewer({
             }
             meta={source.status || undefined}
             ariaLabel={`${title} YAML`}
+            fill={fill}
+            defaultWrap={fill}
           />
-        </>
+        </div>
       ) : null}
     </section>
   );

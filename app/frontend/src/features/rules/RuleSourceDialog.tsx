@@ -15,6 +15,12 @@ interface RuleSourceDialogProps {
 /**
  * Read-only rule source in a modal. Keeps the YAML viewer out of the page
  * body so task detail and rule history stay compact.
+ *
+ * The shell height is fixed rather than content-driven: the viewer loads the
+ * CodeMirror and YAML chunks on first open, and a content-sized dialog used to
+ * grow from a one-line loading state to the full editor while the open
+ * animation was still running. A fixed shell plus `fill` on the viewer keeps
+ * every loading stage inside the same box.
  */
 export function RuleSourceDialog({
   open,
@@ -29,8 +35,8 @@ export function RuleSourceDialog({
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="animate-overlay-in fixed inset-0 z-50 bg-ink/35" />
-        <Dialog.Content className="animate-dialog-in fixed left-1/2 top-1/2 z-50 flex max-h-[92vh] w-[min(920px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-overlay border border-line bg-surface shadow-overlay focus:outline-none">
-          <header className="flex items-start justify-between gap-4 border-b border-line px-4 py-3 sm:px-5">
+        <Dialog.Content className="animate-dialog-in fixed left-1/2 top-1/2 z-50 flex h-[min(92dvh,880px)] w-[min(1080px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-overlay border border-line bg-surface shadow-overlay focus:outline-none">
+          <header className="flex shrink-0 items-start justify-between gap-4 border-b border-line px-4 py-3 sm:px-5">
             <div className="min-w-0">
               <Dialog.Title className="text-[18px] leading-6 font-semibold text-ink">
                 {title}
@@ -51,12 +57,14 @@ export function RuleSourceDialog({
               </button>
             </Dialog.Close>
           </header>
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5">
+          <div className="flex min-h-0 flex-1 flex-col px-4 py-4 sm:px-5">
             <RuleSourceViewer
               nodeId={nodeId}
               ruleId={ruleId}
               ruleVersion={ruleVersion}
               title={viewerTitle ?? title}
+              showHeading={false}
+              fill
             />
           </div>
         </Dialog.Content>

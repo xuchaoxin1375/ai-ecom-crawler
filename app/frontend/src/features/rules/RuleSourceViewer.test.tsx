@@ -2,6 +2,7 @@ import { screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { RuleSourceResponse } from "../../lib/api";
 import { renderPage } from "../../test/renderPage";
+import { RuleSourceDialog } from "./RuleSourceDialog";
 import { RuleSourceViewer } from "./RuleSourceViewer";
 
 const source: RuleSourceResponse = {
@@ -102,4 +103,33 @@ it("shows a readable error when the rule file is missing", async () => {
 
   expect(await screen.findByText("读取规则源码失败")).toBeVisible();
   expect(screen.getByText("规则文件不存在或已被清理，无法显示源码")).toBeVisible();
+});
+
+it("keeps the dialog shell fixed while the source and editor load", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      Response.json(source, { headers: { "Content-Type": "application/json" } }),
+    ),
+  );
+  renderPage(
+    "/",
+    { pathname: "/" },
+    <RuleSourceDialog
+      open
+      onOpenChange={() => undefined}
+      nodeId="n-1"
+      title="当前规则源码"
+    />,
+  );
+
+  const dialog = await screen.findByRole("dialog");
+  // A content-sized shell used to grow from a one-line loading state to the
+  // editor after the lazy chunks resolved. The fixed height is the guarantee
+  // that the open animation no longer moves the box.
+  expect(dialog.className).toContain("h-[min(92dvh,880px)]");
+  expect(dialog.className).not.toContain("max-h-[92vh]");
+  // The dialog title is the only heading; the viewer must not repeat it.
+  expect(await screen.findByRole("heading", { name: "当前规则源码" })).toBeVisible();
+  expect(screen.getAllByRole("heading", { name: "当前规则源码" })).toHaveLength(1);
 });

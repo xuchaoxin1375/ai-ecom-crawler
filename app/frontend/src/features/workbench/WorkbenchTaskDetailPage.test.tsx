@@ -537,9 +537,12 @@ it("renders task configuration, production history and samples", async () => {
     screen.queryByRole("region", { name: "当前规则源码 YAML" }),
   ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "查看当前规则源码" }));
-  expect(
-    await screen.findByRole("region", { name: "当前规则源码 YAML" }),
-  ).toHaveTextContent('rule_id: "fixture-local"');
+  const sourceRegion = await screen.findByRole("region", {
+    name: "当前规则源码 YAML",
+  });
+  await waitFor(() =>
+    expect(sourceRegion).toHaveTextContent('rule_id: "fixture-local"'),
+  );
 });
 
 it("opens the rules tab in place instead of navigating to the workbench", async () => {
@@ -888,9 +891,10 @@ it("shows the empty task template before a rule is built", async () => {
     screen.queryByRole("region", { name: "空采集任务模板 YAML" }),
   ).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "查看空模板" }));
-  expect(
-    await screen.findByRole("region", { name: "空采集任务模板 YAML" }),
-  ).toHaveTextContent("# 空采集任务模板");
+  const templateRegion = await screen.findByRole("region", {
+    name: "空采集任务模板 YAML",
+  });
+  await waitFor(() => expect(templateRegion).toHaveTextContent("# 空采集任务模板"));
 });
 
 it("does not render build Agent activity on task detail", async () => {
