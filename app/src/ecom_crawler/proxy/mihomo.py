@@ -190,6 +190,20 @@ class MihomoClient:
             timeout=PROVIDER_REFRESH_TIMEOUT,
         )
 
+    def reload_config(self, path: str) -> None:
+        """Reload a config file through the controller.
+
+        mihomo applies listener changes on reload; the caller still owns
+        backup/validation and must restore the previous file on failure.
+        """
+
+        self._request(
+            "PUT",
+            "/configs?force=true",
+            json_body={"path": str(path)},
+            timeout=PROVIDER_REFRESH_TIMEOUT,
+        )
+
     def close_connection(self, connection_id: str) -> None:
         self._request("DELETE", f"/connections/{quote(connection_id, safe='')}")
 

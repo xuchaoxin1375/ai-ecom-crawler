@@ -41,6 +41,7 @@ GROUPS = {
         "test_proxy_discovery",
         "test_proxy_mihomo",
         "test_proxy_webshare",
+        "test_proxy_webshare_config",
         "test_proxy_service",
         "test_proxy_monitor",
     ),

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any, ClassVar
@@ -267,7 +268,7 @@ class ProxyMonitorTests(unittest.TestCase):
         first = self.monitor.webshare_view()
         self.assertEqual(first["pool"]["total"], 1)
         # Age the cache so the read refreshes usage, but keep the node list.
-        self.monitor._webshare_at = 0.0
+        self.monitor._webshare_at = time.monotonic() - 3600
         before = len(self.monitor._webshare_credentials)
         second = self.monitor.webshare_view()
         self.assertEqual(second["pool"]["total"], 1)
@@ -288,7 +289,7 @@ class ProxyMonitorTests(unittest.TestCase):
         self.monitor._webshare_factory = lambda api_key, outbound_proxy="": (_ for _ in ()).throw(
             ProxyError("WEBSHARE_TIMEOUT", "timeout", 504)
         )
-        self.monitor._webshare_at = 0.0
+        self.monitor._webshare_at = time.monotonic() - 3600
         view = self.monitor.webshare_view()
         self.assertIsNotNone(view["pool"])
         self.assertEqual(view["error"]["code"], "WEBSHARE_TIMEOUT")

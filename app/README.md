@@ -257,9 +257,11 @@ python -m uv run --project app ecom-crawler serve --db "$data\tasks.db" --out-ro
 
 - 只接受回环 controller（`localhost`、`127.0.0.0/8`、`::1`）；controller secret 从运行时配置读取，不返回前端、不写日志或偏好导出。
 - Webshare API key、名单下载 URL 和出站代理保存在 `<db 所在目录>/proxy/proxy-sources.json`（仓库外私有配置），也支持 `ECOM_WEBSHARE_API_KEY`、`ECOM_WEBSHARE_DOWNLOAD_URL`、`ECOM_WEBSHARE_PROXY` 环境变量覆盖；API 只返回掩码，页面可保存、测试或清除 key。
-- 流量／连接 5 秒刷新，分组／provider 结构 30 秒，实例发现 60 秒；`--read-only` 下隐藏控制、保存和手动实例编辑，写接口返回 403 `READ_ONLY`。
-- 边界：不支持非回环 controller、TUN／系统代理管理、任务自动选出口或 v2rayN；应用接管的 Webshare 国家分组配置（P2）和 metacubexd iframe（P3）尚未实现。
-- 分组、监听、连接、订阅和 Webshare 池统一走 `components/ui/ListTable`（组合 `DataTable` 和标准工具条），提供列宽、列显隐、密度、排序和默认 `top-0`；宽表操作列固定在右侧，页面本身不横向溢出。
+- mihomo 配置卡按国家/地区生成 `WEBSHARE-ALL/US/EU/GB/DE/FR/ES/IT` 八个 `load-balance` 组和 `17400`–`17407` 八个 listener；欧洲组聚合 GB/DE/FR/IT/ES。节点来自文件 provider，普通刷新只重写 provider 并调用 `PUT /providers/proxies/webshare`，不改主配置。
+- provider 和运行配置写到目标实例的 `-d` home（`<home>/webshare-provider.yaml`、`<home>/webshare.generated.yaml`），原 `-f` 配置同步为启动副本；这是 mihomo 的安全路径限制。应用/回滚需要确认，先备份再 `mihomo -t` 校验，失败恢复；主配置和 API 不含节点口令，口令只在 0600 provider 文件。
+- 流量／连接 5 秒刷新，分组／provider 结构 30 秒，实例发现 60 秒；`--read-only` 下隐藏控制、保存、手动实例编辑和配置应用，写接口返回 403 `READ_ONLY`。
+- 边界：不支持非回环 controller、TUN／系统代理管理、任务自动选出口或 v2rayN；metacubexd iframe（P3）尚未实现。
+- 分组、监听、连接、订阅、Webshare 池和 mihomo 配置组统一走 `components/ui/ListTable`（组合 `DataTable` 和标准工具条），提供列宽、列显隐、密度、排序和默认 `top-0`；宽表操作列固定在右侧，页面本身不横向溢出。
 - 设计见 [124](../docs/124-代理监控与出口控制设计.md)，spec 与验证记录见 [SPEC-124](../docs/specs/SPEC-124.md)。后端 `api` 组包含代理监控模块；前端使用共享 `ListTable`、`DataTable`、`Badge`、`MetricStrip` 和 `ConfirmActionDialog`。
 
 ## CLI

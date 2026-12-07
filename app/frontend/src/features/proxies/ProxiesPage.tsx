@@ -8,8 +8,13 @@ import {
   getProxyInstances,
   getProxyOverview,
   getProxyWebshare,
+  getProxyWebshareConfig,
   getProxyWebshareSettings,
   refreshProxyWebshare,
+  refreshProxyWebshareProvider,
+  applyProxyWebshareConfig,
+  previewProxyWebshareConfig,
+  rollbackProxyWebshareConfig,
   runProxyAction,
   testProxyWebshare,
   updateProxyManualInstances,
@@ -18,6 +23,7 @@ import {
   type ProxyActionRequest,
   type ProxyManualInstanceInput,
   type ProxyProvider,
+  type ProxyWebshareConfigPreview,
   type ProxyWebshareNodeTest,
   type ProxyWebshareSettingsUpdate,
 } from "../../lib/api";
@@ -37,6 +43,7 @@ import { SplitPane } from "../../components/ui/SplitPane";
 import { Tabs } from "../../components/ui/Tabs";
 import { Toast, useToast } from "../../components/ui/Toast";
 import { ProxyInstanceDetail } from "./ProxyInstanceDetail";
+import { WebshareConfigPanel } from "./WebshareConfigPanel";
 import { WebsharePanel } from "./WebsharePanel";
 import { instanceStatusLabel, instanceStatusTone } from "./proxyFormat";
 
@@ -88,6 +95,10 @@ export function ProxiesPage() {
   const [closeAllOpen, setCloseAllOpen] = useState(false);
   const [testingNodeId, setTestingNodeId] = useState<string | null>(null);
   const [nodeTests, setNodeTests] = useState<Record<string, ProxyWebshareNodeTest>>({});
+  const [configPreview, setConfigPreview] = useState<ProxyWebshareConfigPreview | null>(
+    null,
+  );
+  const [configError, setConfigError] = useState("");
 
   const overview = useQuery({
     queryKey: ["proxies", "overview"],
@@ -142,6 +153,13 @@ export function ProxiesPage() {
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
   });
+  const webshareConfig = useQuery({
+    queryKey: ["proxies", "webshare", "config"],
+    queryFn: ({ signal }) => getProxyWebshareConfig(signal),
+    enabled: tab === "pools",
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  });
 
   const discoverMutation = useMutation({
     mutationFn: () => getProxyInstances(true),
@@ -174,9 +192,78 @@ export function ProxiesPage() {
     mutationFn: refreshProxyWebshare,
     onSuccess: (data) => {
       queryClient.setQueryData(["proxies", "webshare"], data);
+      queryClient.invalidateQueries({ queryKey: ["proxies", "webshare", "config"] });
       showToast("success", "Webshare 池已刷新");
     },
     onError: (error) => showToast("error", errorText(error)),
+  });
+
+  const previewConfigMutation = useMutation({
+    mutationFn: previewProxyWebshareConfig,
+    onMutate: () => {
+      setConfigError("");
+      setConfigPreview(null);
+    },
+    onSuccess: (data) => {
+      setConfigPreview(data);
+      showToast("success", "已生成 mihomo 配置预览");
+    },
+    onError: (error) => {
+      const message = errorText(error);
+      setConfigError(message);
+      showToast("error", message);
+    },
+  });
+
+  const applyConfigMutation = useMutation({
+    mutationFn: applyProxyWebshareConfig,
+    onMutate: () => setConfigError(""),
+    onSuccess: (data) => {
+      setConfigPreview(null);
+      queryClient.invalidateQueries({ queryKey: ["proxies", "webshare", "config"] });
+      queryClient.invalidateQueries({ queryKey: ["proxies", "webshare"] });
+      queryClient.invalidateQueries({ queryKey: ["proxies", "overview"] });
+      showToast(
+        "success",
+        data.validation?.skipped
+          ? "配置已应用并重载；本地 mihomo 校验已跳过"
+          : "配置已应用并重载",
+      );
+    },
+    onError: (error) => {
+      const message = errorText(error);
+      setConfigError(message);
+      showToast("error", message);
+    },
+  });
+
+  const rollbackConfigMutation = useMutation({
+    mutationFn: rollbackProxyWebshareConfig,
+    onMutate: () => setConfigError(""),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["proxies", "webshare", "config"] });
+      queryClient.invalidateQueries({ queryKey: ["proxies", "overview"] });
+      showToast("success", "已回滚上一份 mihomo 配置");
+    },
+    onError: (error) => {
+      const message = errorText(error);
+      setConfigError(message);
+      showToast("error", message);
+    },
+  });
+
+  const refreshProviderMutation = useMutation({
+    mutationFn: refreshProxyWebshareProvider,
+    onMutate: () => setConfigError(""),
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["proxies", "webshare", "config"] });
+      showToast("success", `provider 已刷新 · ${data.provider_nodes ?? 0} 节点`);
+    },
+    onError: (error) => {
+      const message = errorText(error);
+      setConfigError(message);
+      showToast("error", message);
+    },
   });
 
   const saveSettingsMutation = useMutation({
@@ -230,11 +317,17 @@ export function ProxiesPage() {
     onError: (error) => showToast("error", errorText(error)),
   });
 
+  const configBusy =
+    previewConfigMutation.isPending ||
+    applyConfigMutation.isPending ||
+    rollbackConfigMutation.isPending ||
+    refreshProviderMutation.isPending;
   const webshareBusy =
     refreshWebshareMutation.isPending ||
     saveSettingsMutation.isPending ||
     testMutation.isPending ||
-    manualMutation.isPending;
+    manualMutation.isPending ||
+    configBusy;
 
   function updateParams(updates: Record<string, string>) {
     const next = new URLSearchParams(searchParams);
@@ -258,6 +351,7 @@ export function ProxiesPage() {
     }
     webshare.refetch();
     settings.refetch();
+    webshareConfig.refetch();
   }
 
   function copy(text: string, label: string) {
@@ -517,26 +611,41 @@ export function ProxiesPage() {
             )}
           </div>
           {activeProvider.id === "webshare" ? (
-            <WebsharePanel
-              view={webshare.data}
-              settings={settings.data}
-              selectedGroup={poolGroup}
-              readOnly={readOnly}
-              busy={webshareBusy}
-              loading={websharePending}
-              onGroupChange={(group) => updateParams({ pool: group })}
-              onRefresh={() => refreshWebshareMutation.mutate()}
-              onSaveSettings={(payload: ProxyWebshareSettingsUpdate) =>
-                saveSettingsMutation.mutate(payload)
-              }
-              onTest={() => testMutation.mutate()}
-              onUpdateManual={(items: ProxyManualInstanceInput[]) =>
-                manualMutation.mutate(items)
-              }
-              testingNodeId={testingNodeId}
-              nodeTests={nodeTests}
-              onTestNode={(proxyId) => nodeTestMutation.mutate(proxyId)}
-            />
+            <>
+              <WebsharePanel
+                view={webshare.data}
+                settings={settings.data}
+                selectedGroup={poolGroup}
+                readOnly={readOnly}
+                busy={webshareBusy}
+                loading={websharePending}
+                onGroupChange={(group) => updateParams({ pool: group })}
+                onRefresh={() => refreshWebshareMutation.mutate()}
+                onSaveSettings={(payload: ProxyWebshareSettingsUpdate) =>
+                  saveSettingsMutation.mutate(payload)
+                }
+                onTest={() => testMutation.mutate()}
+                onUpdateManual={(items: ProxyManualInstanceInput[]) =>
+                  manualMutation.mutate(items)
+                }
+                testingNodeId={testingNodeId}
+                nodeTests={nodeTests}
+                onTestNode={(proxyId) => nodeTestMutation.mutate(proxyId)}
+              />
+              <WebshareConfigPanel
+                view={webshareConfig.data}
+                loading={webshareConfig.isPending && !webshareConfig.data}
+                busy={configBusy}
+                readOnly={readOnly}
+                preview={configPreview}
+                previewPending={previewConfigMutation.isPending}
+                error={configError}
+                onPreview={() => previewConfigMutation.mutate()}
+                onApply={() => applyConfigMutation.mutate()}
+                onRollback={() => rollbackConfigMutation.mutate()}
+                onRefreshProvider={() => refreshProviderMutation.mutate()}
+              />
+            </>
           ) : (
             <EmptyState
               title="该供应商尚未接入"

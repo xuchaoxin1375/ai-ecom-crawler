@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 import type {
   ProxyOverview,
   ProxySettingsView,
   ProxySnapshot,
+  ProxyWebshareConfigPreview,
+  ProxyWebshareConfigView,
   ProxyWebshareView,
 } from "../../lib/api";
 import { renderPage } from "../../test/renderPage";
@@ -272,6 +274,92 @@ const settingsView: ProxySettingsView = {
   instances: [],
 };
 
+const configView: ProxyWebshareConfigView = {
+  target: {
+    id: "mh-webshare",
+    label: "mihomo/webshare",
+    controller: "http://127.0.0.1:19397",
+    status: "online",
+    config_path: "C:/runtime/webshare.generated.yaml",
+    mixed_port: 17397,
+    pid: 7840,
+    listener_count: 2,
+  },
+  generated: false,
+  applied: false,
+  rolled_back: false,
+  provider_nodes: 0,
+  provider_path: "",
+  config_path: "",
+  runtime_config_path: "",
+  live_config_path: "C:/runtime/webshare.generated.yaml",
+  state: null,
+  backups: [],
+  pool_fetched_at: "2026-12-07T08:11:50Z",
+  provider_refreshed_at: "",
+  provider_stale: false,
+  warnings: [],
+};
+
+const configPreview: ProxyWebshareConfigPreview = {
+  target: configView.target!,
+  summary: {
+    provider_nodes: 2,
+    by_country: { US: 2 },
+    groups: [
+      {
+        key: "all",
+        name: "WEBSHARE-ALL",
+        label: "全部",
+        port: 17400,
+        countries: [],
+        filter: "",
+        nodes: 2,
+      },
+      {
+        key: "us",
+        name: "WEBSHARE-US",
+        label: "美国",
+        port: 17401,
+        countries: ["US"],
+        filter: "ws-us-",
+        nodes: 2,
+      },
+    ],
+    listeners: [
+      {
+        name: "webshare-all",
+        type: "mixed",
+        port: 17400,
+        listen: "127.0.0.1",
+        udp: false,
+        proxy: "WEBSHARE-ALL",
+      },
+      {
+        name: "webshare-us",
+        type: "mixed",
+        port: 17401,
+        listen: "127.0.0.1",
+        udp: false,
+        proxy: "WEBSHARE-US",
+      },
+    ],
+    mixed_port: 17397,
+    controller: "127.0.0.1:19397",
+    provider_path: "C:/data/proxy/webshare/webshare-provider.yaml",
+    config_hash: "abc",
+    provider_hash: "def",
+    warnings: [],
+    skipped: [],
+  },
+  conflicts: [],
+  validation: { ok: true, skipped: false, output: "ok" },
+  provider_path: "C:/runtime/webshare-provider.yaml",
+  config_path: "C:/data/proxy/webshare/config.yaml",
+  runtime_config_path: "C:/runtime/webshare.generated.yaml",
+  live_config_path: "C:/runtime/webshare.generated.yaml",
+};
+
 function response(data: unknown): Response {
   return Response.json(data);
 }
@@ -308,6 +396,23 @@ function installFetch() {
           tested_at: "2026-12-07T08:11:52Z",
         },
       });
+    }
+    if (path === "/api/proxies/webshare/config") return response(configView);
+    if (path === "/api/proxies/webshare/groups/preview" && method === "POST") {
+      return response(configPreview);
+    }
+    if (path === "/api/proxies/webshare/groups/apply" && method === "POST") {
+      return response({
+        ok: true,
+        summary: configPreview.summary,
+        validation: configPreview.validation,
+      });
+    }
+    if (path === "/api/proxies/webshare/groups/rollback" && method === "POST") {
+      return response({ ok: true, backup: "20261207T000000Z" });
+    }
+    if (path === "/api/proxies/webshare/provider/refresh" && method === "POST") {
+      return response({ ok: true, provider_nodes: 2 });
     }
     if (path === "/api/proxies/webshare") return response(webshareView);
     if (path === "/api/proxies/manual-instances") return response({ instances: [] });
@@ -351,6 +456,32 @@ describe("ProxiesPage", () => {
     await waitFor(() => {
       expect(screen.getByText("1.2.*.*:8000")).toBeInTheDocument();
       expect(screen.queryByText("5.6.*.*:8001")).not.toBeInTheDocument();
+    });
+  });
+
+  it("previews and applies the Webshare mihomo config", async () => {
+    const fetchMock = installFetch();
+    renderPage("/proxies", "/proxies?tab=pools", <ProxiesPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "预览配置" }));
+    expect(await screen.findByText("配置预览")).toBeInTheDocument();
+    expect(await screen.findByText("WEBSHARE-US")).toBeInTheDocument();
+    expect(screen.getByText("mihomo 校验通过")).toBeInTheDocument();
+
+    const applyButtons = screen.getAllByRole("button", {
+      name: "应用并重载",
+    });
+    fireEvent.click(applyButtons.at(-1)!);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "应用并重载" }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([input, init]) =>
+            String(input).includes("/api/proxies/webshare/groups/apply") &&
+            (init as RequestInit | undefined)?.method === "POST",
+        ),
+      ).toBe(true);
     });
   });
 

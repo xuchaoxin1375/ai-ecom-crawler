@@ -1685,6 +1685,17 @@
         "title": "ProxyManualInstancesUpdate",
         "type": "object"
       },
+      "ProxyWebshareConfigRequest": {
+        "properties": {
+          "confirmation": {
+            "default": false,
+            "title": "Confirmation",
+            "type": "boolean"
+          }
+        },
+        "title": "ProxyWebshareConfigRequest",
+        "type": "object"
+      },
       "ProxyWebshareSettingsUpdate": {
         "properties": {
           "api_key": {
@@ -6907,6 +6918,126 @@
         "summary": "Proxy Webshare"
       }
     },
+    "/api/proxies/webshare/config": {
+      "get": {
+        "operationId": "proxy_webshare_config_api_proxies_webshare_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Webshare Config Api Proxies Webshare Config Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Proxy Webshare Config"
+      }
+    },
+    "/api/proxies/webshare/groups/apply": {
+      "post": {
+        "operationId": "proxy_webshare_groups_apply_api_proxies_webshare_groups_apply_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxyWebshareConfigRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Webshare Groups Apply Api Proxies Webshare Groups Apply Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Proxy Webshare Groups Apply"
+      }
+    },
+    "/api/proxies/webshare/groups/preview": {
+      "post": {
+        "operationId": "proxy_webshare_groups_preview_api_proxies_webshare_groups_preview_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Webshare Groups Preview Api Proxies Webshare Groups Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Proxy Webshare Groups Preview"
+      }
+    },
+    "/api/proxies/webshare/groups/rollback": {
+      "post": {
+        "operationId": "proxy_webshare_groups_rollback_api_proxies_webshare_groups_rollback_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxyWebshareConfigRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Webshare Groups Rollback Api Proxies Webshare Groups Rollback Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Proxy Webshare Groups Rollback"
+      }
+    },
     "/api/proxies/webshare/nodes/{proxy_id}/test": {
       "post": {
         "operationId": "proxy_webshare_node_test_api_proxies_webshare_nodes__proxy_id__test_post",
@@ -6946,6 +7077,26 @@
           }
         },
         "summary": "Proxy Webshare Node Test"
+      }
+    },
+    "/api/proxies/webshare/provider/refresh": {
+      "post": {
+        "operationId": "proxy_webshare_provider_refresh_api_proxies_webshare_provider_refresh_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Webshare Provider Refresh Api Proxies Webshare Provider Refresh Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Proxy Webshare Provider Refresh"
       }
     },
     "/api/proxies/webshare/refresh": {

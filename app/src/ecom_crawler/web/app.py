@@ -129,6 +129,7 @@ from ..proxy.models import ProxyError
 from ..proxy.schemas import (
     ProxyActionRequest,
     ProxyManualInstancesUpdate,
+    ProxyWebshareConfigRequest,
     ProxyWebshareSettingsUpdate,
 )
 from ..proxy.service import ProxyMonitor
@@ -7921,6 +7922,54 @@ def create_app(
         monitor: ProxyMonitor = app.state.proxy_monitor
         try:
             return {"test": monitor.test_webshare_node(proxy_id)}
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.get("/api/proxies/webshare/config")
+    def proxy_webshare_config() -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.webshare_config_view()
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.post("/api/proxies/webshare/groups/preview")
+    def proxy_webshare_groups_preview() -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.preview_webshare_config()
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.post("/api/proxies/webshare/groups/apply")
+    def proxy_webshare_groups_apply(
+        payload: ProxyWebshareConfigRequest,
+    ) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.apply_webshare_config(
+                confirmation=payload.confirmation
+            )
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.post("/api/proxies/webshare/groups/rollback")
+    def proxy_webshare_groups_rollback(
+        payload: ProxyWebshareConfigRequest,
+    ) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.rollback_webshare_config(
+                confirmation=payload.confirmation
+            )
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.post("/api/proxies/webshare/provider/refresh")
+    def proxy_webshare_provider_refresh() -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.refresh_webshare_provider()
         except ProxyError as exc:
             raise proxy_error(exc) from exc
 

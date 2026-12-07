@@ -35,6 +35,10 @@ class ProxyWebshareSettingsUpdate(BaseModel):
     enabled: bool | None = None
 
 
+class ProxyWebshareConfigRequest(BaseModel):
+    confirmation: bool = False
+
+
 class ProxyManualInstance(BaseModel):
     label: str = Field(default="", max_length=80)
     controller: str = Field(min_length=1, max_length=300)

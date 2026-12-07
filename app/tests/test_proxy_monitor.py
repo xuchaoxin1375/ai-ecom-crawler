@@ -58,6 +58,26 @@ class FakeMonitor:
         self.calls.append(("test_webshare_node", proxy_id))
         return {"proxy_id": proxy_id, "ok": True, "latency_ms": 42, "exit_ip": ""}
 
+    def webshare_config_view(self) -> dict[str, Any]:
+        self.calls.append(("webshare_config_view",))
+        return {"applied": False, "backups": [], "target": None}
+
+    def preview_webshare_config(self) -> dict[str, Any]:
+        self.calls.append(("preview_webshare_config",))
+        return {"summary": {"provider_nodes": 2}, "validation": {"ok": True}}
+
+    def apply_webshare_config(self, *, confirmation: bool = False) -> dict[str, Any]:
+        self.calls.append(("apply_webshare_config", confirmation))
+        return {"ok": True, "backup": "20261207T000000Z"}
+
+    def rollback_webshare_config(self, *, confirmation: bool = False) -> dict[str, Any]:
+        self.calls.append(("rollback_webshare_config", confirmation))
+        return {"ok": True, "backup": "20261207T000000Z"}
+
+    def refresh_webshare_provider(self) -> dict[str, Any]:
+        self.calls.append(("refresh_webshare_provider",))
+        return {"ok": True, "provider_nodes": 2}
+
     def settings_view(self) -> dict[str, Any]:
         return {"webshare": {"api_key_masked": "****"}, "instances": []}
 
@@ -139,6 +159,30 @@ class ProxyRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["test"]["plan"]["status"], "active")
 
+    def test_webshare_config_routes(self) -> None:
+        response = self.client.get("/api/proxies/webshare/config")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["applied"])
+        response = self.client.post("/api/proxies/webshare/groups/preview")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["summary"]["provider_nodes"], 2)
+        response = self.client.post(
+            "/api/proxies/webshare/groups/apply",
+            json={"confirmation": True},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["ok"])
+        response = self.client.post(
+            "/api/proxies/webshare/groups/rollback",
+            json={"confirmation": True},
+        )
+        self.assertEqual(response.status_code, 200)
+        response = self.client.post("/api/proxies/webshare/provider/refresh")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(("apply_webshare_config", True), self.monitor.calls)
+        self.assertIn(("rollback_webshare_config", True), self.monitor.calls)
+        self.assertIn(("refresh_webshare_provider",), self.monitor.calls)
+
     def test_manual_instances(self) -> None:
         response = self.client.get("/api/proxies/manual-instances")
         self.assertEqual(response.status_code, 200)
@@ -176,6 +220,11 @@ class ProxyRouteTests(unittest.TestCase):
             response = client.put(
                 "/api/proxies/webshare/settings",
                 json={"api_key": "x"},
+            )
+            self.assertEqual(response.status_code, 403)
+            response = client.post(
+                "/api/proxies/webshare/groups/apply",
+                json={"confirmation": True},
             )
             self.assertEqual(response.status_code, 403)
         client.close()

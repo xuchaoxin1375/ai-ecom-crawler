@@ -11,7 +11,7 @@ updated: 2026-12-07
 
 # SPEC-124：代理监控与出口控制
 
-> **状态（2026-12-07）**：P0/P1 已实现；同日修正实例切换断点和表格复用，待项目方重新验收。已交付本机 mihomo 实例发现、只读快照、Webshare 池按国家/地区分组与账号统计、原生高频控制、连接表、Webshare 设置与手动实例；应用接管的 Webshare 国家分组实例（T-05）和 metacubexd 自托管与 iframe（T-06）在 P1 验收后继续。v2rayN 只预留适配层，不在本切片实现。
+> **状态（2026-12-07）**：P0/P1 已实现；同日修正实例切换断点、表格复用和加载反馈，并完成 P2 的 Webshare 国家分组实例（T-05），待项目方重新验收。已交付本机 mihomo 实例发现、只读快照、Webshare 池按国家/地区分组与账号统计、原生高频控制、连接表、Webshare 设置与手动实例、mihomo 配置预览/应用/回滚和 provider 刷新；metacubexd 自托管与 iframe（T-06）在后续切片继续。v2rayN 只预留适配层，不在本切片实现。
 
 ## 用户结果
 
@@ -103,12 +103,16 @@ updated: 2026-12-07
 
 ### 国家分组配置
 
-- `POST /api/proxies/webshare/groups/preview` 返回生成 YAML 摘要、节点数、分组、listener、端口冲突、与当前配置的 diff、校验结果。
-- `POST /api/proxies/webshare/groups/apply` 备份、写入、`mihomo -t` 校验、重载或重启；失败回滚。
-- 节点命名 `ws-<country>-<nnn>`；组 `WEBSHARE-ALL/US/EU/GB/DE/FR/IT/ES/PROXY`；listener `webshare-all/us/eu/gb/de/fr/es/it`。
-- 应用自有配置目录 `proxy/webshare/`；不写 learnProxy 生成物。
+- `GET /api/proxies/webshare/config` 返回目标实例、provider 节点数/路径、生成的配置副本、运行配置、`-f` 启动配置、应用状态、备份和「provider 落后」标记；不返回文件内容或口令。
+- `POST /api/proxies/webshare/groups/preview` 返回生成摘要、节点数、分组、listener、端口冲突和 `mihomo -t` 校验结果；不写 live 文件。
+- `POST /api/proxies/webshare/groups/apply` 备份 `-f` 配置、运行配置和 provider，写 `<home>/webshare-provider.yaml` 与生成配置副本，`mihomo -t` 校验，通过后写 `<home>/webshare.generated.yaml` 和原 `-f` 配置，再用运行配置路径调用 `PUT /configs?force=true`；失败恢复文件和旧运行配置。
+- `POST /api/proxies/webshare/groups/rollback` 恢复最近一份可回滚的 live 备份（`-f` 配置、运行配置、provider）并热重载；provider 刷新和 pre-rollback 备份不参与回滚候选。
+- `POST /api/proxies/webshare/provider/refresh` 只重写 `<home>/webshare-provider.yaml` 并调用 `PUT /providers/proxies/webshare`，不改变组、端口或主配置。
+- 节点命名 `ws-<country>-<nnn>`；组 `WEBSHARE-ALL/US/EU/GB/DE/FR/ES/IT`，全部 `load-balance` + `round-robin` + `use: [webshare]`；listener `webshare-all/us/eu/gb/de/fr/es/it` 绑定 17400–17407。
+- provider 和运行配置必须位于目标实例 `-d` home（mihomo 安全路径）；应用数据目录 `proxy/webshare/` 只存生成副本、`state.json` 和 `backups/`；不写 learnProxy 生成物。
 - 端口冲突时阻止应用并列出占用者；不静默换端口。
-- `mihomo` 二进制找不到时只生成配置并返回命令，不阻塞监控。
+- `mihomo` 二进制找不到时跳过本地校验并显示警告，仍由 controller 校验；控制口重载失败恢复旧配置并返回错误，不静默停止/启动。
+- 主配置不含口令；口令只在 0600 provider 文件；应用/回滚/刷新均写审计，不记录 secret 或口令。
 
 ### metacubexd
 
@@ -128,8 +132,8 @@ updated: 2026-12-07
 | AC-04 | MUST | Webshare API key 可配置、测试和清除；显示套餐状态、带宽上限/已用、请求数、失败数、最后请求；掩码显示；401/402/429/超时有可读错误 |
 | AC-05 | MUST | Webshare 池按 all/us/eu/gb/de/fr/it/es/other 分组，显示总数、有效数、最后验证、城市/ASN 分布；不返回账号口令或完整地址 |
 | AC-06 | MUST | 原生页可切换 Selector 组/节点、单节点/整组测速、刷新 provider、关闭单条/全部连接、切换模式；危险动作有确认；只读服务隐藏并拒绝 |
-| AC-07 | MUST | 应用接管的 Webshare 配置可预览、备份、`mihomo -t` 校验、重载/重启和失败回滚；端口冲突阻止；不修改 learnProxy 生成物 |
-| AC-08 | MUST | 应用配置生成后存在 WEBSHARE-* 国家组和 listeners；切换 WEBSHARE-PROXY 会改变 webshare-all 出口；单国 listener 可直接作为任务代理；切换结果写审计 |
+| AC-07 | MUST | 应用接管的 Webshare 配置可预览、备份、`mihomo -t` 校验、热重载和失败回滚；端口冲突阻止；provider/运行配置写在 `-d` home，`-f` 配置同步为启动副本；不修改 learnProxy 生成物 |
+| AC-08 | MUST | 应用配置生成后存在 WEBSHARE-ALL/US/EU/GB/DE/FR/ES/IT 八个 `load-balance` 组和 17400–17407 八个 listener；单国 listener 可直接作为任务代理，EU listener 在 GB/DE/FR/IT/ES 聚合池内轮询；切换/应用写审计 |
 | AC-09 | MUST | metacubexd 固定版本安装、SHA 校验、安全解压、保留 LICENSE；各实例 `/ui/` 可用性可检测；iframe 跨源可用；局域网不可用时显示降级；secret 不预填、不日志 |
 | AC-10 | MUST | learnProxy 指纹保留；模板新增 `external-ui` 可选配置；`render_profile.py --check` 通过；应用不直接改 `*.generated.yaml` |
 | AC-11 | MUST | controller secret、Webshare API key、名单 URL、代理口令不出现在前端、日志、trace、审计、偏好导出和证据包 |
@@ -143,6 +147,10 @@ updated: 2026-12-07
 | AC-19 | MUST | 实例列表宽度可拖拽、键盘调整、双击/Enter 还原并持久化；有最小/最大宽度和主内容最小宽度，1280 下调整后详情仍保留表格布局；窄屏堆叠且不显示拖拽把手 |
 | AC-20 | MUST | Webshare 普通读取复用节点缓存，只刷新套餐/带宽/请求；只有“重新拉取节点”才请求完整节点列表；单节点可用性测试按用户点击发起，返回延迟/出口 IP，不泄露账号口令 |
 | AC-21 | MUST | 节点凭据只保存在服务端内存，`build_pool` 和 API 响应不含用户名/密码；重新拉取节点后旧凭据被清空，旧节点测试返回 404 |
+| AC-22 | MUST | `GET /config` 返回目标/路径/节点数/备份/落后状态；预览不写 live；应用和回滚需确认，失败恢复；provider 刷新只改 provider 文件并调用 provider 刷新接口 |
+| AC-23 | MUST | 主配置和 API 不含 Webshare 口令；口令只在目标实例 `-d` home 的 0600 provider 文件；审计只记录哈希、节点数、端口和错误摘要 |
+| AC-24 | MUST | 真实出口核对：17401→US、17403→GB、17404→DE、17405→FR、17406→ES、17407→IT；17402 在 EU 池轮询；17401 连续新建连接返回不同出口 IP |
+| AC-25 | MUST | 配置卡在 1280/390/320 无页面横向溢出，路径和组表可读；预览显示组/端口/节点数和校验结果；加载显示进度和对象 |
 
 ## 任务与边界
 
@@ -152,7 +160,7 @@ updated: 2026-12-07
 | T-02 Webshare 客户端、私有设置与分组 | OpenCode | `app/src/ecom_crawler/proxy/webshare.py`、`app/src/ecom_crawler/proxy/settings.py`、`app/tests/test_proxy_webshare.py` | mihomo 控制动作、learnProxy 产物 | T-01 的模型 | AC-04、AC-05、AC-11 | 后端单测、fixture、真实只读核对 | 账号统计和分组计数 | IMPLEMENTED |
 | T-03 只读 API 与代理页壳 | OpenCode | `app/src/ecom_crawler/web/app.py`、`app/frontend/src/features/proxies/**`、`app/frontend/src/app/router.tsx`、`SidebarNav.tsx`、`commands.tsx`、对应测试 | 现有工作台/任务/构建页面行为 | T-01、T-02 的接口契约 | AC-02、AC-03、AC-05、AC-12、AC-14 | 前端单测、lint/typecheck、1280/390/320 | 页面截图和 API 摘要 | IMPLEMENTED |
 | T-04 原生高频控制 | OpenCode | `app/src/ecom_crawler/proxy/actions.py`、`app/src/ecom_crawler/web/app.py`、`app/frontend/src/features/proxies/**`、对应测试 | 配置生成、learnProxy 产物 | T-03 | AC-06、AC-11、AC-14 | 后端单测、controller fixture、只读拒绝 | 动作结果和审计摘要 | IMPLEMENTED |
-| T-05 Webshare 实例配置生成（P2 后置） | OpenCode | `app/src/ecom_crawler/proxy/webshare_config.py`、`app/src/ecom_crawler/proxy/supervisor.py`、`app/tests/test_proxy_webshare_config.py` | learnProxy `*.generated.yaml`、其他实例配置 | T-02 | AC-07、AC-08 | 配置 golden、`mihomo -t`、临时端口重载/回滚 | 配置 diff、审计、回滚记录 | PLANNED |
+| T-05 Webshare 实例配置生成（P2） | OpenCode | `app/src/ecom_crawler/proxy/webshare_config.py`、`service.py`、`mihomo.py`、`schemas.py`、`web/app.py` 代理路由、`app/tests/test_proxy_webshare_config.py`、`test_proxy_monitor.py`、`app/frontend/src/features/proxies/WebshareConfigPanel.tsx`、`ProxiesPage.tsx`、`lib/api.ts`、对应前端测试、`app/schemas/openapi.json`、`docs/124`、本 spec、`docs/30`、`app/README.md` | learnProxy `*.generated.yaml`、其他实例配置 | T-02 | AC-07、AC-08、AC-22～AC-25 | 配置单测、`mihomo -t`、真实端口热重载/回滚、真实出口、前端 `verify`、1280/390/320 截图 | 配置哈希、备份、审计、截图 | IMPLEMENTED |
 | T-06 metacubexd 安装与 iframe（P3 后置） | OpenCode | `app/src/ecom_crawler/proxy/metacubexd.py`、`app/frontend/src/features/proxies/**`、`app/tests/test_proxy_metacubexd.py`；learnProxy 的 `templates/spider_lb.template.yaml`、`render_profile.py`、`templates/spider_lb.profiles*.json`、`tests/**`、`README.md` | 学习仓库的指纹政策；应用同源托管 | T-03、T-05 | AC-09、AC-10 | 安装 fixture、SHA 校验、iframe 走查、learnProxy 单测/`--check` | 版本/SHA、截图、learnProxy 测试 | PLANNED |
 | T-07 验证、文档与 8765 走查 | OpenCode | 本 spec、`docs/124`、`docs/20`、`docs/37`、`docs/59`、`docs/120`（如确需）；共享文件由协调者更新 | `docs/15`、`docs/specs/README.md`、`docs/README.md`、`AGENTS.md` | T-01～T-06 | AC-13 和真实入口验证 | 全部校验命令、8765、证据落盘 | 测试计数、截图、证据路径 | IMPLEMENTED |
 | T-08 v2rayN 适配（后置） | OpenCode | `app/src/ecom_crawler/proxy/provider.py`、设计文档、spec | v2rayN 实现 | v1 收口 | AC-15 | 接口单测/文档评审 | 接口文档 | PLANNED |
@@ -176,13 +184,16 @@ updated: 2026-12-07
 
 实际执行（2026-12-07）：
 
-- 后端：`api` 332 项通过；`api -k Proxy` 33 项通过；`ruff check app` 通过；OpenAPI 快照已重生成。新增用例覆盖实例发现、控制器/订阅客户端、国家分组、节点健康、脱敏、路由、只读拒绝、手动实例 secret 保留、Webshare 清除 API key、离线实例 overview 跳过快照、缓存节点只刷新用量和单节点测试凭据边界。
-- 前端：100 个测试文件 633 项通过（`npm run verify`）；`lint`、`typecheck`、`design:check`、`format:check`、`build` 通过。`ProxiesPage` chunk 约 48.01 kB raw／14.67 kB gzip；主包 448.77 kB raw／139.85 kB gzip，无 500 kB 警告。
+- 后端：`api` 344 项通过；`api -k Proxy` 34 项通过；`ruff check app` 通过；OpenAPI 快照已重生成。新增用例覆盖实例发现、控制器/订阅客户端、国家分组、节点健康、脱敏、路由、只读拒绝、手动实例 secret 保留、Webshare 清除 API key、离线实例 overview 跳过快照、缓存节点只刷新用量、单节点测试凭据边界、provider/配置生成、端口冲突、应用/回滚/provider 刷新和安全路径。
+- 前端：100 个测试文件 635 项通过（`npm run verify`）；`lint`、`typecheck`、`design:check`、`format:check`、`build` 通过。`ProxiesPage` chunk 约 60.22 kB raw／17.74 kB gzip；主包 449.30 kB raw／139.93 kB gzip，无 500 kB 警告。
 - 几何：`scripts/check_ui_geometry.py --require-tables` 在 1280x900／390x844／320x720 跑 5 个代理路径（4 个实例详情视图 + `tab=pools`），15 项通过；1280 四个详情表和代理池表均渲染，表头相对容器偏移 0、列 x／宽度对齐；390／320 无表格、无页面横向溢出。
 - 8765 实际入口：页面级页签 `mihomo 实例` / `代理池` 可用；实例页发现 4 个在线实例和 1 个离线配置（spider_lb_sticky），1280 起左侧实例列表可见；代理池页不再拼接在实例页下方，只有 Webshare 供应商面板，100/100 有效，分组 all/us/eu/gb/de/fr/it/es/other 正确；API key 与出站代理保存在仓库外私有配置并只显示掩码。
 - 交互：`SplitPane` 真实拖拽 240→280px、localStorage 持久化、双击还原 240px；键盘 ArrowRight/Enter 同样生效。延迟 overview／实例详情／webshare 请求后，`LoadingState` 显示旋进动画、动作和对象，不是空白等待。
 - 加载性能（2026-12-07）：`overview` 首次 4.6s→2.1s、稳态 1.5s→5ms；`webshare` 首次 8.5s→3.1s、缓存命中 3ms。原因是 overview 串行取所有实例快照且离线实例每次等 controller 超时，webshare 5 个 API 串行；改为线程池并行、跳过离线实例、Webshare 独立请求并发，进程扫描只对命中的进程读 cmdline。实例详情 6ms→2ms，settings 1ms。
 - Webshare 缓存分层：节点列表默认复用缓存；普通读取只刷新套餐和用量（2 个请求）。用户点“重新拉取节点”才重下完整节点列表。单节点测试真实请求 `https://api.ipify.org`，实测 1.19s 返回出口 IP；结果不写回 `valid`，只写审计。
+- P2 配置生成（2026-12-07）：预览 100 节点／8 组／8 端口、无冲突、`mihomo -t` 通过；应用后 `17400`–`17407` 全部监听，`WEBSHARE-ALL/US/EU/GB/DE/FR/ES/IT` 组与 provider 100 节点可见。真实出口：17401/17403/17404/17405/17406/17407 分别为 US/GB/DE/FR/ES/IT（以实际 trace 记录为准），17402 在 EU 池轮询；17401 连续新建连接返回不同 IP。provider 刷新 2.0s；回滚后仅保留旧 `17400` 入口，重新应用恢复 8 个端口。
+- 安全路径：mihomo v1.19.33 要求 file provider 和 `PUT /configs` 的配置路径位于实例 `-d` home（或 `SAFE_PATHS`）。首次把 provider 放应用数据目录时 `mihomo -t` 与 controller 均报 `path is not subpath of home directory`；改为 `<home>/webshare-provider.yaml` 和 `<home>/webshare.generated.yaml`，原 `-f` 配置同步为启动副本后通过。该约束已写入 `docs/30`。
+- CI 漏网修复：旧用例用 `_webshare_at = 0.0` 表示缓存过期，在 Linux 上 `time.monotonic()` 从开机计时，CI 启动不足 TTL 时判定仍新鲜，跳过用量刷新导致断言失败。改为 `time.monotonic() - 3600` 后，在刚启动的 WSL Ubuntu + Python 3.13 环境复跑 66 个代理用例和 `api` 344 项通过；本机 Windows 同样通过。
 - 真实动作：mihomo/ch 的 EU-LB 测速成功，审计 `proxy/audit.ndjson` 记录 `result=ok`；未执行真实切换节点、关闭全部连接或切 global/direct 模式，避免影响当前浏览和任务。
 - 证据：仓库外 `C:\repos\ai-ecom-crawler-evidence\workbench\proxy-monitor-20261207\`（`verification.md`、`listtable/` 截图、`geometry.json`、`api-summary.json`、`audit-delay.ndjson`）。
 
@@ -200,6 +211,11 @@ updated: 2026-12-07
 | 1536 实例页 | `listtable/1536-instances.png` | `2xl` 恢复 controller／mixed／listener 元数据；默认宽度 280px，拖拽把手可见；页面级页签和表格正常 | PASS |
 | 390 实例页／代理池 | `listtable/390-instances.png`、`listtable/390-pools.png` | 页面级页签和下拉可见；实例选择退化为下拉；代理池独立页签；无页面横向溢出 | PASS |
 | 320 实例页／代理池 | `listtable/320-instances.png`、`listtable/320-pools.png` | 同 390；页签、标题和供应商徽标不裁切，无页面横向溢出 | PASS |
+| 1280 mihomo 配置卡 | `listtable/1280-webshare-config-panel.png` | 已应用状态、目标实例、100 节点、8/8 分组端口、7 份备份、三条路径和四个操作按钮可见；页面无横向溢出 | PASS |
+| 1280 配置预览 | `listtable/1280-webshare-config-preview.png` | 100 节点、8 个端口、`mihomo -t` 通过；8 行国家组表显示过滤、端口和节点数；应用按钮在预览后启用 | PASS |
+| 1280 应用确认 | `listtable/1280-webshare-config-apply-dialog.png` | 确认框写明覆盖运行配置和 `-f` 启动配置、备份、端口中断与失败恢复；键盘可返回/确认 | PASS |
+| 1280 应用结果 | `listtable/1280-webshare-config-applied-ui.png` | 提示“配置已应用并重载”；应用时间更新、备份 7、按钮恢复禁用/可用状态；真实 8 端口监听 | PASS |
+| 390／320 配置卡 | `listtable/390-webshare-config-panel.png`、`listtable/320-webshare-config-panel.png` | 指标卡两列、路径框和按钮换行；目标实例名可读；页面无横向溢出 | PASS |
 
 - 控制台：走查期间 0 个项目错误。
-- 已知缺口：P2/P3 未实现；其他代理池供应商只预留 `POOL_PROVIDERS` / `provider` 查询和后端适配边界，当前只有 Webshare；局域网与 metacubexd iframe 未验证；真实破坏性写动作未执行；390／320 卡片排序仍使用 `DataTable` 内部的紧凑原生选择器（既有模式）；真实触屏和读屏未测；构建／任务列表迁移到 `ListTable` 另列后续任务；`SplitPane` 的键盘/拖拽已在 Chromium 验证，未测读屏宣布和真实触屏拖拽。
+- 已知缺口：P3（metacubexd 安装与 iframe）未实现；其他代理池供应商只预留 `POOL_PROVIDERS` / `provider` 查询和后端适配边界，当前只有 Webshare；局域网与 metacubexd iframe 未验证；390／320 卡片排序仍使用 `DataTable` 内部的紧凑原生选择器（既有模式）；真实触屏和读屏未测；构建／任务列表迁移到 `ListTable` 另列后续任务；`SplitPane` 的键盘/拖拽已在 Chromium 验证，未测读屏宣布和真实触屏拖拽。真实配置应用、provider 刷新和回滚已执行，但只针对当前 Webshare 实例；其他 mihomo 实例未做破坏性写动作。

@@ -4562,6 +4562,119 @@ export interface ProxyWebshareView {
   error: { code: string; message: string } | null;
 }
 
+export interface ProxyWebshareConfigGroup {
+  key: string;
+  name: string;
+  label: string;
+  port: number;
+  countries: string[];
+  filter: string;
+  nodes: number;
+}
+
+export interface ProxyWebshareConfigListener {
+  name: string;
+  type: string;
+  port: number;
+  listen: string;
+  udp: boolean;
+  proxy: string;
+}
+
+export interface ProxyWebshareConfigValidation {
+  ok: boolean | null;
+  skipped: boolean;
+  output: string;
+}
+
+export interface ProxyWebshareConfigTarget {
+  id: string;
+  label: string;
+  controller: string;
+  status: string;
+  config_path: string;
+  mixed_port: number | null;
+  pid: number | null;
+  listener_count: number;
+}
+
+export interface ProxyWebshareConfigSummary {
+  provider_nodes: number;
+  by_country: Record<string, number>;
+  groups: ProxyWebshareConfigGroup[];
+  listeners: ProxyWebshareConfigListener[];
+  mixed_port: number;
+  controller: string;
+  provider_path: string;
+  config_hash: string;
+  provider_hash: string;
+  warnings: string[];
+  skipped: Array<{ id: string; country: string; reason: string }>;
+}
+
+export interface ProxyWebshareConfigBackup {
+  name: string;
+  created_at: string | null;
+  reason: string;
+  provider_nodes: number;
+  groups: string[];
+  ports: number[];
+  has_live_config: boolean;
+  has_provider: boolean;
+  rollback_eligible: boolean;
+}
+
+export interface ProxyWebshareConfigState extends ProxyWebshareConfigSummary {
+  version: number;
+  applied_at: string;
+  provider_refreshed_at: string;
+  instance_id: string;
+  label: string;
+  live_config_path: string;
+  runtime_config_path: string;
+  rolled_back_at?: string;
+  rollback_backup?: string;
+}
+
+export interface ProxyWebshareConfigView {
+  target: ProxyWebshareConfigTarget | null;
+  generated: boolean;
+  applied: boolean;
+  rolled_back: boolean;
+  provider_nodes: number;
+  provider_path: string;
+  config_path: string;
+  runtime_config_path: string;
+  live_config_path: string;
+  state: ProxyWebshareConfigState | null;
+  backups: ProxyWebshareConfigBackup[];
+  pool_fetched_at: string;
+  provider_refreshed_at: string;
+  provider_stale: boolean;
+  warnings: string[];
+}
+
+export interface ProxyWebshareConfigPreview {
+  target: ProxyWebshareConfigTarget;
+  summary: ProxyWebshareConfigSummary;
+  conflicts: Array<{ port: number; pid: number | null }>;
+  validation: ProxyWebshareConfigValidation;
+  provider_path: string;
+  config_path: string;
+  runtime_config_path: string;
+  live_config_path: string;
+}
+
+export interface ProxyWebshareConfigResult {
+  ok: boolean;
+  target?: ProxyWebshareConfigTarget;
+  summary?: ProxyWebshareConfigSummary;
+  validation?: ProxyWebshareConfigValidation;
+  backup?: string;
+  state?: ProxyWebshareConfigState;
+  provider_nodes?: number;
+}
+
 export interface ProxyActionRequest {
   action:
     | "select"
@@ -4681,6 +4794,42 @@ export function getProxyWebshare(
 
 export function refreshProxyWebshare(): Promise<ProxyWebshareView> {
   return sendJson<ProxyWebshareView>("/api/proxies/webshare/refresh", "POST");
+}
+
+export function getProxyWebshareConfig(
+  signal?: AbortSignal,
+): Promise<ProxyWebshareConfigView> {
+  return getJson<ProxyWebshareConfigView>("/api/proxies/webshare/config", signal);
+}
+
+export function previewProxyWebshareConfig(): Promise<ProxyWebshareConfigPreview> {
+  return sendJson<ProxyWebshareConfigPreview>(
+    "/api/proxies/webshare/groups/preview",
+    "POST",
+  );
+}
+
+export function applyProxyWebshareConfig(): Promise<ProxyWebshareConfigResult> {
+  return sendJson<ProxyWebshareConfigResult>(
+    "/api/proxies/webshare/groups/apply",
+    "POST",
+    { confirmation: true },
+  );
+}
+
+export function rollbackProxyWebshareConfig(): Promise<ProxyWebshareConfigResult> {
+  return sendJson<ProxyWebshareConfigResult>(
+    "/api/proxies/webshare/groups/rollback",
+    "POST",
+    { confirmation: true },
+  );
+}
+
+export function refreshProxyWebshareProvider(): Promise<ProxyWebshareConfigResult> {
+  return sendJson<ProxyWebshareConfigResult>(
+    "/api/proxies/webshare/provider/refresh",
+    "POST",
+  );
 }
 
 export function testProxyWebshareNode(

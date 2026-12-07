@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
+import tempfile
 import threading
 import time
 from collections import deque
@@ -13,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 import httpx2
+import psutil
+import yaml
 
 from .discovery import discover_instances
 from .mihomo import (
@@ -40,6 +46,19 @@ from .webshare import (
     proxy_credentials,
     subscription_summary,
     usage_summary,
+)
+from .webshare_config import (
+    BACKUP_DIRNAME,
+    CONFIG_FILENAME,
+    DEFAULT_CONTROLLER,
+    DEFAULT_MIXED_PORT,
+    MAX_BACKUPS,
+    PROVIDER_FILENAME,
+    PROVIDER_NAME,
+    RUNTIME_CONFIG_FILENAME,
+    STATE_FILENAME,
+    GeneratedWebshareConfig,
+    build_generated_config,
 )
 
 DISCOVERY_TTL_SECONDS = 60.0
@@ -79,6 +98,7 @@ class ProxyMonitor:
         self._webshare_at = 0.0
         self._webshare_error: dict[str, str] | None = None
         self._webshare_credentials: dict[str, dict[str, Any]] = {}
+        self._webshare_config_lock = threading.Lock()
 
     # ------------------------------------------------------------------
     # Discovery and instance reads
@@ -789,6 +809,945 @@ class ProxyMonitor:
                 "status": pool.get("status"),
                 "fetched_at": pool.get("fetched_at"),
                 "error": self._webshare_error,
+            }
+
+    # ------------------------------------------------------------------
+    # Webshare mihomo config generation
+    # ------------------------------------------------------------------
+    @property
+    def _webshare_config_dir(self) -> Path:
+        return self.proxy_dir / "webshare"
+
+    @staticmethod
+    def _webshare_provider_path(
+        target: InstanceInfo,
+    ) -> Path | None:
+        if not target.home:
+            return None
+        return Path(target.home) / PROVIDER_FILENAME
+
+    @staticmethod
+    def _webshare_runtime_config_path(
+        target: InstanceInfo,
+    ) -> Path | None:
+        if not target.home:
+            return None
+        return Path(target.home) / RUNTIME_CONFIG_FILENAME
+
+    @property
+    def _webshare_config_path(self) -> Path:
+        return self._webshare_config_dir / CONFIG_FILENAME
+
+    @property
+    def _webshare_state_path(self) -> Path:
+        return self._webshare_config_dir / STATE_FILENAME
+
+    @property
+    def _webshare_backups_dir(self) -> Path:
+        return self._webshare_config_dir / BACKUP_DIRNAME
+
+    def _webshare_target(self) -> InstanceInfo | None:
+        instances = self.discover()
+        candidates = [item for item in instances if item.config_path]
+        if not candidates:
+            return None
+        preferred = [
+            item
+            for item in candidates
+            if "webshare" in item.label.lower()
+            or "webshare" in item.config_path.lower()
+        ]
+        pool = preferred or candidates
+        online = [item for item in pool if item.status == "online"]
+        return (online or pool)[0]
+
+    @staticmethod
+    def _webshare_target_view(target: InstanceInfo | None) -> dict[str, Any] | None:
+        if target is None:
+            return None
+        return {
+            "id": target.id,
+            "label": target.label,
+            "controller": target.controller,
+            "status": target.status,
+            "config_path": target.config_path,
+            "mixed_port": target.mixed_port,
+            "pid": target.pid,
+            "listener_count": len(target.listeners),
+        }
+
+    @staticmethod
+    def _controller_address(controller: str) -> str:
+        text = str(controller or "").strip()
+        for prefix in ("http://", "https://"):
+            if text.startswith(prefix):
+                text = text[len(prefix) :]
+                break
+        return text.rstrip("/") or DEFAULT_CONTROLLER
+
+    def _require_webshare_pool(self) -> dict[str, Any]:
+        with self._lock:
+            pool = self._webshare_pool
+        if pool is None:
+            view = self.webshare_view()
+            if view.get("error"):
+                error = view["error"]
+                raise ProxyError(error["code"], error["message"], 409)
+            with self._lock:
+                pool = self._webshare_pool
+        if pool is None:
+            raise ProxyError(
+                "WEBSHARE_POOL_EMPTY",
+                "尚未拉取 Webshare 节点列表，请先重新拉取节点",
+                409,
+            )
+        return pool
+
+    def _require_webshare_credentials(self) -> dict[str, dict[str, Any]]:
+        with self._lock:
+            credentials = {
+                str(key): dict(value)
+                for key, value in self._webshare_credentials.items()
+            }
+        if not credentials:
+            raise ProxyError(
+                "WEBSHARE_CREDENTIALS_MISSING",
+                "节点口令只保存在服务端内存，请先重新拉取节点",
+                409,
+            )
+        return credentials
+
+    def _generated_webshare_config(
+        self, target: InstanceInfo
+    ) -> tuple[GeneratedWebshareConfig, dict[str, Any]]:
+        pool = self._require_webshare_pool()
+        credentials = self._require_webshare_credentials()
+        provider_path = self._webshare_provider_path(target)
+        if provider_path is None:
+            provider_path = self._webshare_config_dir / PROVIDER_FILENAME
+        generated = build_generated_config(
+            pool,
+            credentials,
+            provider_path=provider_path,
+            provider_reference=f"./{PROVIDER_FILENAME}",
+            mixed_port=target.mixed_port or DEFAULT_MIXED_PORT,
+            controller=self._controller_address(target.controller),
+            secret=target.secret,
+        )
+        return generated, pool
+
+    def _webshare_listening_ports(self) -> dict[int, int | None]:
+        try:
+            connections = psutil.net_connections(kind="tcp")
+        except (psutil.Error, OSError):
+            return {}
+        ports: dict[int, int | None] = {}
+        for connection in connections:
+            if connection.status != psutil.CONN_LISTEN or not connection.laddr:
+                continue
+            try:
+                ports[int(connection.laddr.port)] = connection.pid
+            except (AttributeError, TypeError, ValueError):
+                continue
+        return ports
+
+    def _webshare_port_conflicts(
+        self,
+        target: InstanceInfo,
+        summary: Mapping[str, Any],
+    ) -> list[dict[str, Any]]:
+        listening = self._webshare_listening_ports()
+        target_ports = {target.mixed_port} if target.mixed_port else set()
+        target_ports.update(item.port for item in target.listeners)
+        requested = [int(summary["mixed_port"])]
+        requested.extend(
+            int(item["port"]) for item in summary.get("listeners") or []
+        )
+        conflicts: list[dict[str, Any]] = []
+        for port in sorted(set(requested)):
+            pid = listening.get(port)
+            if pid is None:
+                continue
+            if port in target_ports or (target.pid is not None and pid == target.pid):
+                continue
+            conflicts.append({"port": port, "pid": pid})
+        return conflicts
+
+    def _mihomo_binary(self, target: InstanceInfo) -> str:
+        configured = str(os.environ.get("MIHOMO_BIN") or "").strip()
+        if configured and Path(configured).is_file():
+            return configured
+        for name in ("mihomo", "verge-mihomo", "mihomo.exe", "verge-mihomo.exe"):
+            found = shutil.which(name)
+            if found:
+                return found
+        if target.pid:
+            try:
+                executable = psutil.Process(target.pid).exe()
+            except (psutil.Error, OSError):
+                executable = ""
+            if executable and Path(executable).is_file():
+                return executable
+        return ""
+
+    def _run_mihomo_test(
+        self,
+        binary: str,
+        config_path: Path,
+        workdir: Path,
+    ) -> dict[str, Any]:
+        try:
+            result = subprocess.run(
+                [binary, "-t", "-d", str(workdir), "-f", str(config_path)],
+                check=False,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return {
+                "ok": False,
+                "skipped": False,
+                "output": f"无法运行 mihomo -t：{type(exc).__name__}",
+            }
+        output = ((result.stdout or "") + (result.stderr or "")).strip()
+        return {
+            "ok": result.returncode == 0,
+            "skipped": False,
+            "output": output[-1200:],
+        }
+
+    def _validate_webshare_preview(
+        self,
+        generated: GeneratedWebshareConfig,
+        target: InstanceInfo,
+    ) -> dict[str, Any]:
+        binary = self._mihomo_binary(target)
+        if not binary:
+            return {
+                "ok": None,
+                "skipped": True,
+                "output": "未找到 mihomo 可执行文件，跳过本地校验",
+            }
+        self.proxy_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(
+            prefix="webshare-preview-", dir=str(self.proxy_dir)
+        ) as raw:
+            temporary = Path(raw)
+            (temporary / PROVIDER_FILENAME).write_text(
+                generated.provider_text, encoding="utf-8"
+            )
+            config_path = temporary / CONFIG_FILENAME
+            config_path.write_text(generated.config_text, encoding="utf-8")
+            return self._run_mihomo_test(binary, config_path, temporary)
+
+    def _validate_webshare_apply(
+        self,
+        target: InstanceInfo,
+    ) -> dict[str, Any]:
+        binary = self._mihomo_binary(target)
+        if not binary:
+            return {
+                "ok": None,
+                "skipped": True,
+                "output": "未找到 mihomo 可执行文件，跳过本地校验",
+            }
+        return self._run_mihomo_test(
+            binary, self._webshare_config_path, Path(target.home)
+        )
+
+    @staticmethod
+    def _write_private(path: Path, content: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            "w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            temporary = Path(handle.name)
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            try:
+                os.chmod(temporary, 0o600)
+            except OSError:
+                pass
+            temporary.replace(path)
+        finally:
+            if temporary.exists():
+                try:
+                    temporary.unlink()
+                except OSError:
+                    pass
+
+    def _remove_legacy_webshare_provider(self, target: InstanceInfo) -> None:
+        provider_path = self._webshare_provider_path(target)
+        legacy = self._webshare_config_dir / PROVIDER_FILENAME
+        if provider_path is None or legacy == provider_path or not legacy.is_file():
+            return
+        try:
+            legacy.unlink()
+        except OSError:
+            pass
+
+    def _read_webshare_state(self) -> dict[str, Any] | None:
+        path = self._webshare_state_path
+        if not path.is_file():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _write_webshare_state(self, state: Mapping[str, Any]) -> None:
+        payload = json.dumps(dict(state), ensure_ascii=False, indent=2) + "\n"
+        self._write_private(self._webshare_state_path, payload)
+
+    def _prune_webshare_backups(self) -> None:
+        root = self._webshare_backups_dir
+        if not root.is_dir():
+            return
+        directories = sorted(
+            (item for item in root.iterdir() if item.is_dir()),
+            key=lambda item: item.name,
+            reverse=True,
+        )
+        for stale in directories[MAX_BACKUPS:]:
+            try:
+                shutil.rmtree(stale)
+            except OSError:
+                pass
+
+    def _backup_webshare_config(
+        self,
+        target: InstanceInfo,
+        *,
+        reason: str,
+        summary: Mapping[str, Any] | None = None,
+        include_live: bool = True,
+    ) -> Path:
+        root = self._webshare_backups_dir
+        root.mkdir(parents=True, exist_ok=True)
+        stamp = utc_now().strftime("%Y%m%dT%H%M%S%fZ")
+        backup_dir = root / stamp
+        backup_dir.mkdir(parents=True, exist_ok=False)
+        live = Path(target.config_path) if target.config_path else None
+        if include_live and live is not None and live.is_file():
+            shutil.copy2(live, backup_dir / "live-config.yaml")
+        runtime = self._webshare_runtime_config_path(target)
+        if runtime is not None and runtime.is_file():
+            shutil.copy2(runtime, backup_dir / "runtime-config.yaml")
+        provider_path = self._webshare_provider_path(target)
+        if provider_path is not None and provider_path.is_file():
+            shutil.copy2(
+                provider_path,
+                backup_dir / "webshare-provider.yaml",
+            )
+        meta = {
+            "created_at": isoformat(utc_now()),
+            "reason": reason,
+            "instance_id": target.id,
+            "label": target.label,
+            "live_config_path": target.config_path,
+            "runtime_config_path": str(runtime) if runtime else "",
+            "provider_path": str(provider_path) if provider_path else "",
+            "provider_nodes": (summary or {}).get("provider_nodes", 0),
+            "groups": [
+                item.get("name", "")
+                for item in (summary or {}).get("groups", [])
+            ],
+            "ports": [
+                item.get("port")
+                for item in (summary or {}).get("listeners", [])
+            ],
+        }
+        (backup_dir / "meta.json").write_text(
+            json.dumps(meta, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        self._prune_webshare_backups()
+        return backup_dir
+
+    def _list_webshare_backups(self) -> list[dict[str, Any]]:
+        root = self._webshare_backups_dir
+        if not root.is_dir():
+            return []
+        result: list[dict[str, Any]] = []
+        for path in sorted(
+            (item for item in root.iterdir() if item.is_dir()),
+            key=lambda item: item.name,
+            reverse=True,
+        )[:MAX_BACKUPS]:
+            meta: dict[str, Any] = {}
+            meta_path = path / "meta.json"
+            if meta_path.is_file():
+                try:
+                    loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict):
+                        meta = loaded
+                except (OSError, ValueError):
+                    pass
+            result.append(
+                {
+                    "name": path.name,
+                    "created_at": meta.get("created_at"),
+                    "reason": meta.get("reason", ""),
+                    "provider_nodes": meta.get("provider_nodes", 0),
+                    "groups": meta.get("groups", []),
+                    "ports": meta.get("ports", []),
+                    "has_live_config": (path / "live-config.yaml").is_file(),
+                    "has_provider": (
+                        path / "webshare-provider.yaml"
+                    ).is_file(),
+                    "rollback_eligible": bool(
+                        (path / "live-config.yaml").is_file()
+                        and meta.get("reason")
+                        not in {"pre-rollback", "provider-refresh"}
+                    ),
+                }
+            )
+        return result
+
+    def _restore_webshare_backup(
+        self,
+        backup_dir: Path,
+        target: InstanceInfo,
+        *,
+        reload: bool = True,
+    ) -> None:
+        live_backup = backup_dir / "live-config.yaml"
+        if live_backup.is_file() and target.config_path:
+            self._write_private(
+                Path(target.config_path),
+                live_backup.read_text(encoding="utf-8"),
+            )
+        runtime = self._webshare_runtime_config_path(target)
+        if runtime is None:
+            raise ProxyError(
+                "WEBSHARE_CONFIG_HOME_MISSING",
+                f"{target.label} 没有运行目录，无法恢复配置",
+                409,
+            )
+        runtime_backup = backup_dir / "runtime-config.yaml"
+        if runtime_backup.is_file():
+            self._write_private(
+                runtime,
+                runtime_backup.read_text(encoding="utf-8"),
+            )
+        elif live_backup.is_file():
+            # First apply has no previous runtime copy; use the previous live
+            # content so the controller can reload a path under its home.
+            self._write_private(
+                runtime,
+                live_backup.read_text(encoding="utf-8"),
+            )
+        provider_backup = backup_dir / "webshare-provider.yaml"
+        if provider_backup.is_file():
+            provider_path = self._webshare_provider_path(target)
+            if provider_path is None:
+                raise ProxyError(
+                    "WEBSHARE_CONFIG_HOME_MISSING",
+                    f"{target.label} 没有运行目录，无法恢复 provider",
+                    409,
+                )
+            self._write_private(
+                provider_path,
+                provider_backup.read_text(encoding="utf-8"),
+            )
+        if reload:
+            client = self._mihomo_factory(
+                target.controller, target.secret, timeout=10.0
+            )
+            try:
+                client.reload_config(str(runtime))
+            finally:
+                client.close()
+
+    def _restore_after_webshare_failure(
+        self,
+        backup_dir: Path,
+        target: InstanceInfo,
+    ) -> None:
+        try:
+            self._restore_webshare_backup(backup_dir, target)
+        except (ProxyError, OSError):
+            # The caller already has the original error; a failed rollback is
+            # reported through the returned message and audit instead.
+            pass
+
+    def _invalidate_webshare_target(self, instance_id: str) -> None:
+        with self._lock:
+            self._discovered_at = 0.0
+            self._snapshots.pop(instance_id, None)
+            self._structures.pop(instance_id, None)
+        try:
+            self.discover(force=True)
+        except (ProxyError, OSError):
+            pass
+
+    def _audit_webshare_config(
+        self,
+        target: InstanceInfo | None,
+        action: str,
+        result: str,
+        code: str,
+        reason: str,
+        summary: Mapping[str, Any] | None = None,
+    ) -> None:
+        event: dict[str, Any] = {
+            "ts": isoformat(utc_now()),
+            "action": action,
+            "instance": target.id if target else "",
+            "label": target.label if target else "webshare",
+            "target": "webshare",
+            "result": result,
+            "code": code,
+            "reason": reason,
+        }
+        if summary:
+            event.update(
+                {
+                    "config_hash": summary.get("config_hash", ""),
+                    "provider_hash": summary.get("provider_hash", ""),
+                    "provider_nodes": summary.get("provider_nodes", 0),
+                    "ports": [
+                        item.get("port")
+                        for item in summary.get("listeners", [])
+                    ],
+                }
+            )
+        try:
+            self.proxy_dir.mkdir(parents=True, exist_ok=True)
+            with self.audit_path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+
+    def webshare_config_view(self) -> dict[str, Any]:
+        target = self._webshare_target()
+        state = self._read_webshare_state()
+        provider_path = (
+            self._webshare_provider_path(target) if target else None
+        )
+        if provider_path is None and state and state.get("provider_path"):
+            provider_path = Path(str(state["provider_path"]))
+        runtime_path = (
+            self._webshare_runtime_config_path(target) if target else None
+        )
+        if runtime_path is None and state and state.get("runtime_config_path"):
+            runtime_path = Path(str(state["runtime_config_path"]))
+        provider_nodes = 0
+        if state:
+            try:
+                provider_nodes = int(state.get("provider_nodes") or 0)
+            except (TypeError, ValueError):
+                provider_nodes = 0
+        if (
+            not provider_nodes
+            and provider_path is not None
+            and provider_path.is_file()
+        ):
+            try:
+                provider = yaml.safe_load(
+                    provider_path.read_text(encoding="utf-8")
+                )
+                if isinstance(provider, Mapping):
+                    provider_nodes = len(provider.get("proxies") or [])
+            except (OSError, ValueError, yaml.YAMLError):
+                provider_nodes = 0
+        pool_fetched_at = ""
+        with self._lock:
+            if self._webshare_pool:
+                pool_fetched_at = str(
+                    self._webshare_pool.get("fetched_at") or ""
+                )
+        provider_refreshed_at = str(
+            (state or {}).get("provider_refreshed_at") or ""
+        )
+        provider_stale = bool(
+            state
+            and pool_fetched_at
+            and provider_refreshed_at
+            and pool_fetched_at > provider_refreshed_at
+        )
+        rolled_back = bool(state and state.get("rolled_back_at"))
+        return {
+            "target": self._webshare_target_view(target),
+            "generated": self._webshare_config_path.is_file(),
+            "applied": bool(state) and not rolled_back,
+            "rolled_back": rolled_back,
+            "provider_nodes": provider_nodes,
+            "provider_path": (
+                str(provider_path)
+                if provider_path is not None and provider_path.is_file()
+                else ""
+            ),
+            "config_path": (
+                str(self._webshare_config_path)
+                if self._webshare_config_path.is_file()
+                else ""
+            ),
+            "runtime_config_path": (
+                str(runtime_path)
+                if runtime_path is not None and runtime_path.is_file()
+                else ""
+            ),
+            "live_config_path": target.config_path if target else "",
+            "state": state,
+            "backups": self._list_webshare_backups(),
+            "pool_fetched_at": pool_fetched_at,
+            "provider_refreshed_at": provider_refreshed_at,
+            "provider_stale": provider_stale,
+            "warnings": (state or {}).get("warnings", []),
+        }
+
+    def preview_webshare_config(self) -> dict[str, Any]:
+        target = self._webshare_target()
+        if target is None:
+            raise ProxyError(
+                "WEBSHARE_CONFIG_TARGET_MISSING",
+                "没有发现带配置路径的 mihomo 实例，请先启动或登记 webshare 实例",
+                409,
+            )
+        generated, _pool = self._generated_webshare_config(target)
+        runtime_config_path = self._webshare_runtime_config_path(target)
+        if runtime_config_path is None or not Path(target.home).is_dir():
+            generated.summary["warnings"].append(
+                "目标实例没有可用的 -d 运行目录，无法应用；provider 和运行配置必须放在该目录。"
+            )
+        conflicts = self._webshare_port_conflicts(target, generated.summary)
+        validation = self._validate_webshare_preview(generated, target)
+        return {
+            "target": self._webshare_target_view(target),
+            "summary": generated.summary,
+            "conflicts": conflicts,
+            "validation": validation,
+            "provider_path": generated.summary["provider_path"],
+            "config_path": str(self._webshare_config_path),
+            "runtime_config_path": (
+                str(runtime_config_path) if runtime_config_path else ""
+            ),
+            "live_config_path": target.config_path,
+        }
+
+    def apply_webshare_config(self, *, confirmation: bool = False) -> dict[str, Any]:
+        if not confirmation:
+            raise ProxyError(
+                "PROXY_CONFIRMATION_REQUIRED",
+                "应用 mihomo 配置会写文件并热重载实例，需要确认",
+                409,
+            )
+        with self._webshare_config_lock:
+            target = self._webshare_target()
+            if target is None:
+                raise ProxyError(
+                    "WEBSHARE_CONFIG_TARGET_MISSING",
+                    "没有发现带配置路径的 mihomo 实例",
+                    409,
+                )
+            if target.status != "online":
+                raise ProxyError(
+                    "WEBSHARE_CONFIG_TARGET_OFFLINE",
+                    f"{target.label} 当前离线，无法校验和重载",
+                    409,
+                )
+            if not target.config_path:
+                raise ProxyError(
+                    "WEBSHARE_CONFIG_TARGET_MISSING",
+                    f"{target.label} 没有发现配置路径，无法替换",
+                    409,
+                )
+            provider_path = self._webshare_provider_path(target)
+            runtime_config_path = self._webshare_runtime_config_path(target)
+            if (
+                provider_path is None
+                or runtime_config_path is None
+                or not Path(target.home).is_dir()
+            ):
+                raise ProxyError(
+                    "WEBSHARE_CONFIG_HOME_MISSING",
+                    f"{target.label} 没有可用的运行目录，provider 和运行配置必须放在 mihomo 的 -d 目录",
+                    409,
+                )
+            generated, _pool = self._generated_webshare_config(target)
+            conflicts = self._webshare_port_conflicts(target, generated.summary)
+            if conflicts:
+                ports = ", ".join(
+                    f"{item['port']}(pid {item['pid']})" for item in conflicts
+                )
+                raise ProxyError(
+                    "WEBSHARE_CONFIG_PORT_CONFLICT",
+                    f"端口被其他进程占用：{ports}",
+                    409,
+                )
+            backup = self._backup_webshare_config(
+                target, reason="apply", summary=generated.summary
+            )
+            validation: dict[str, Any] = {
+                "ok": None,
+                "skipped": True,
+                "output": "尚未校验",
+            }
+            try:
+                self._write_private(
+                    provider_path, generated.provider_text
+                )
+                self._write_private(
+                    self._webshare_config_path, generated.config_text
+                )
+                validation = self._validate_webshare_apply(target)
+                if validation.get("ok") is False:
+                    raise ProxyError(
+                        "WEBSHARE_CONFIG_INVALID",
+                        "mihomo 校验失败："
+                        + str(validation.get("output") or "")[:500],
+                        400,
+                    )
+                live = Path(target.config_path)
+                self._write_private(runtime_config_path, generated.config_text)
+                self._write_private(live, generated.config_text)
+                client = self._mihomo_factory(
+                    target.controller, target.secret, timeout=10.0
+                )
+                try:
+                    client.reload_config(str(runtime_config_path))
+                finally:
+                    client.close()
+            except ProxyError as exc:
+                self._restore_after_webshare_failure(backup, target)
+                self._audit_webshare_config(
+                    target,
+                    "webshare_config_apply",
+                    "error",
+                    exc.code,
+                    exc.message,
+                    generated.summary,
+                )
+                raise
+            except Exception as exc:
+                self._restore_after_webshare_failure(backup, target)
+                self._audit_webshare_config(
+                    target,
+                    "webshare_config_apply",
+                    "error",
+                    "WEBSHARE_CONFIG_APPLY_FAILED",
+                    type(exc).__name__,
+                    generated.summary,
+                )
+                raise ProxyError(
+                    "WEBSHARE_CONFIG_APPLY_FAILED",
+                    f"应用配置失败：{type(exc).__name__}",
+                    502,
+                ) from exc
+
+            self._remove_legacy_webshare_provider(target)
+            state = dict(generated.summary)
+            state.update(
+                {
+                    "version": 1,
+                    "applied_at": isoformat(utc_now()),
+                    "provider_refreshed_at": isoformat(utc_now()),
+                    "instance_id": target.id,
+                    "label": target.label,
+                    "live_config_path": target.config_path,
+                    "runtime_config_path": str(runtime_config_path),
+                }
+            )
+            self._write_webshare_state(state)
+            self._invalidate_webshare_target(target.id)
+            self._audit_webshare_config(
+                target,
+                "webshare_config_apply",
+                "ok",
+                "",
+                "",
+                generated.summary,
+            )
+            return {
+                "ok": True,
+                "target": self._webshare_target_view(target),
+                "summary": generated.summary,
+                "validation": validation,
+                "backup": backup.name,
+                "state": state,
+            }
+
+    def rollback_webshare_config(
+        self, *, confirmation: bool = False
+    ) -> dict[str, Any]:
+        if not confirmation:
+            raise ProxyError(
+                "PROXY_CONFIRMATION_REQUIRED",
+                "回滚 mihomo 配置会写文件并热重载实例，需要确认",
+                409,
+            )
+        with self._webshare_config_lock:
+            target = self._webshare_target()
+            if target is None:
+                raise ProxyError(
+                    "WEBSHARE_CONFIG_TARGET_MISSING",
+                    "没有发现带配置路径的 mihomo 实例",
+                    409,
+                )
+            if not target.config_path:
+                raise ProxyError(
+                    "WEBSHARE_CONFIG_TARGET_MISSING",
+                    f"{target.label} 没有发现配置路径",
+                    409,
+                )
+            backups = self._list_webshare_backups()
+            candidates = [
+                item for item in backups if item["rollback_eligible"]
+            ]
+            if not candidates:
+                raise ProxyError(
+                    "WEBSHARE_CONFIG_ROLLBACK_EMPTY",
+                    "没有可回滚的 live 配置备份",
+                    409,
+                )
+            latest = candidates[0]["name"]
+            backup_dir = self._webshare_backups_dir / latest
+            safety = self._backup_webshare_config(
+                target, reason="pre-rollback"
+            )
+            try:
+                self._restore_webshare_backup(backup_dir, target)
+            except Exception as exc:
+                try:
+                    self._restore_webshare_backup(
+                        safety, target, reload=False
+                    )
+                except (ProxyError, OSError):
+                    pass
+                raise ProxyError(
+                    "WEBSHARE_CONFIG_ROLLBACK_FAILED",
+                    f"回滚失败：{type(exc).__name__}",
+                    502,
+                ) from exc
+            state = self._read_webshare_state() or {}
+            state.update(
+                {
+                    "version": 1,
+                    "rolled_back_at": isoformat(utc_now()),
+                    "rollback_backup": latest,
+                }
+            )
+            self._write_webshare_state(state)
+            self._invalidate_webshare_target(target.id)
+            self._audit_webshare_config(
+                target,
+                "webshare_config_rollback",
+                "ok",
+                "",
+                latest,
+            )
+            return {
+                "ok": True,
+                "backup": latest,
+                "target": self._webshare_target_view(target),
+                "state": state,
+            }
+
+    def refresh_webshare_provider(self) -> dict[str, Any]:
+        with self._webshare_config_lock:
+            target = self._webshare_target()
+            if target is None:
+                raise ProxyError(
+                    "WEBSHARE_CONFIG_TARGET_MISSING",
+                    "没有发现带配置路径的 mihomo 实例",
+                    409,
+                )
+            if target.status != "online":
+                raise ProxyError(
+                    "WEBSHARE_CONFIG_TARGET_OFFLINE",
+                    f"{target.label} 当前离线，无法刷新 provider",
+                    409,
+                )
+            state = self._read_webshare_state()
+            provider_path = self._webshare_provider_path(target)
+            if (
+                not state
+                or state.get("rolled_back_at")
+                or provider_path is None
+                or not provider_path.is_file()
+            ):
+                raise ProxyError(
+                    "WEBSHARE_CONFIG_NOT_APPLIED",
+                    "还没有应用过 webshare mihomo 配置",
+                    409,
+                )
+            generated, _pool = self._generated_webshare_config(target)
+            backup = self._backup_webshare_config(
+                target,
+                reason="provider-refresh",
+                summary=generated.summary,
+                include_live=False,
+            )
+            try:
+                self._write_private(
+                    provider_path, generated.provider_text
+                )
+                client = self._mihomo_factory(
+                    target.controller, target.secret, timeout=10.0
+                )
+                try:
+                    client.refresh_provider(PROVIDER_NAME)
+                finally:
+                    client.close()
+            except Exception as exc:
+                try:
+                    self._restore_webshare_backup(
+                        backup, target, reload=False
+                    )
+                except (ProxyError, OSError):
+                    pass
+                self._audit_webshare_config(
+                    target,
+                    "webshare_provider_refresh",
+                    "error",
+                    "WEBSHARE_PROVIDER_REFRESH_FAILED",
+                    type(exc).__name__,
+                    generated.summary,
+                )
+                raise ProxyError(
+                    "WEBSHARE_PROVIDER_REFRESH_FAILED",
+                    f"provider 刷新失败：{type(exc).__name__}",
+                    502,
+                ) from exc
+            self._remove_legacy_webshare_provider(target)
+            refreshed = dict(state)
+            refreshed.update(
+                {
+                    "provider_refreshed_at": isoformat(utc_now()),
+                    "provider_nodes": generated.summary["provider_nodes"],
+                    "by_country": generated.summary["by_country"],
+                    "provider_hash": generated.summary["provider_hash"],
+                    "warnings": generated.summary["warnings"],
+                }
+            )
+            self._write_webshare_state(refreshed)
+            self._invalidate_webshare_target(target.id)
+            self._audit_webshare_config(
+                target,
+                "webshare_provider_refresh",
+                "ok",
+                "",
+                "",
+                generated.summary,
+            )
+            return {
+                "ok": True,
+                "provider_nodes": generated.summary["provider_nodes"],
+                "summary": generated.summary,
+                "backup": backup.name,
+                "state": refreshed,
             }
 
     # ------------------------------------------------------------------
