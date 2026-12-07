@@ -4475,6 +4475,14 @@ export interface ProxyWebshareProxy {
   last_verification: string | null;
 }
 
+export interface ProxyWebshareNodeTest {
+  proxy_id: string;
+  ok: boolean;
+  latency_ms: number;
+  exit_ip: string;
+  tested_at: string;
+}
+
 export interface ProxyWebshareStats {
   bandwidth_total: number;
   bandwidth_limit_bytes: number;
@@ -4673,6 +4681,15 @@ export function getProxyWebshare(
 
 export function refreshProxyWebshare(): Promise<ProxyWebshareView> {
   return sendJson<ProxyWebshareView>("/api/proxies/webshare/refresh", "POST");
+}
+
+export function testProxyWebshareNode(
+  proxyId: string,
+): Promise<{ test: ProxyWebshareNodeTest }> {
+  return sendJson<{ test: ProxyWebshareNodeTest }>(
+    `/api/proxies/webshare/nodes/${encodeURIComponent(proxyId)}/test`,
+    "POST",
+  );
 }
 
 export function getProxyWebshareSettings(

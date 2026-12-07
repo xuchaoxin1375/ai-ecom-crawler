@@ -14,9 +14,11 @@ import {
   testProxyWebshare,
   updateProxyManualInstances,
   updateProxyWebshareSettings,
+  testProxyWebshareNode,
   type ProxyActionRequest,
   type ProxyManualInstanceInput,
   type ProxyProvider,
+  type ProxyWebshareNodeTest,
   type ProxyWebshareSettingsUpdate,
 } from "../../lib/api";
 import { useSystemInfo } from "../../lib/systemInfo";
@@ -27,9 +29,11 @@ import { ConfirmActionDialog } from "../../components/ui/ConfirmActionDialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InlineNotice } from "../../components/ui/InlineNotice";
+import { LoadingState } from "../../components/ui/LoadingState";
 import { MetricStrip } from "../../components/ui/MetricStrip";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Select } from "../../components/ui/Input";
+import { SplitPane } from "../../components/ui/SplitPane";
 import { Tabs } from "../../components/ui/Tabs";
 import { Toast, useToast } from "../../components/ui/Toast";
 import { ProxyInstanceDetail } from "./ProxyInstanceDetail";
@@ -82,6 +86,8 @@ export function ProxiesPage() {
   const [actionError, setActionError] = useState("");
   const [pendingProvider, setPendingProvider] = useState<ProxyProvider | null>(null);
   const [closeAllOpen, setCloseAllOpen] = useState(false);
+  const [testingNodeId, setTestingNodeId] = useState<string | null>(null);
+  const [nodeTests, setNodeTests] = useState<Record<string, ProxyWebshareNodeTest>>({});
 
   const overview = useQuery({
     queryKey: ["proxies", "overview"],
@@ -95,8 +101,13 @@ export function ProxiesPage() {
     [overview.data?.instances],
   );
   const activeId = useMemo(() => {
-    if (instanceParam && instances.some((item) => item.id === instanceParam)) {
-      return instanceParam;
+    // Start the detail request from the URL immediately; the overview below
+    // only validates/normalizes the selection once discovery finishes. This
+    // lets the instance snapshot load in parallel with discovery instead of
+    // waiting for the full overview round-trip.
+    if (instanceParam) {
+      const known = instances.find((item) => item.id === instanceParam);
+      if (known || instances.length === 0) return instanceParam;
     }
     return (
       instances.find((item) => item.status === "online")?.id ?? instances[0]?.id ?? ""
@@ -190,6 +201,25 @@ export function ProxiesPage() {
     onError: (error) => showToast("error", errorText(error)),
   });
 
+  const nodeTestMutation = useMutation({
+    mutationFn: testProxyWebshareNode,
+    onMutate: (proxyId: string) => {
+      setTestingNodeId(proxyId);
+    },
+    onSuccess: (data) => {
+      const test = data.test;
+      setNodeTests((current) => ({ ...current, [test.proxy_id]: test }));
+      showToast(
+        test.ok ? "success" : "error",
+        test.ok
+          ? `节点可用 · ${test.latency_ms} ms`
+          : `节点不可用${test.exit_ip ? ` · ${test.exit_ip}` : ""}`,
+      );
+    },
+    onError: (error) => showToast("error", errorText(error)),
+    onSettled: () => setTestingNodeId(null),
+  });
+
   const manualMutation = useMutation({
     mutationFn: updateProxyManualInstances,
     onSuccess: () => {
@@ -240,6 +270,8 @@ export function ProxiesPage() {
   const totals = overview.data?.totals;
   const overviewPending = overview.isPending && !overview.data;
   const websharePending = webshare.isPending && !webshare.data;
+  const activeInstanceLabel =
+    instances.find((item) => item.id === activeId)?.label ?? "实例";
 
   return (
     <div className="space-y-6">
@@ -324,86 +356,107 @@ export function ProxiesPage() {
             ]}
           />
 
-          <div className="grid gap-2 xl:grid-cols-[200px_minmax(0,1fr)] 2xl:gap-6 2xl:grid-cols-[280px_minmax(0,1fr)]">
-            <aside className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-ink">实例</h2>
-                <span className="text-xs text-ink-3">{instances.length} 个</span>
-              </div>
-              {overviewPending ? (
-                <div className="space-y-2" aria-label="正在发现实例">
-                  <div className="h-20 animate-pulse rounded-panel border border-line bg-surface-muted" />
-                  <p className="px-1 text-xs text-ink-3">正在发现本机实例…</p>
+          <SplitPane
+            storageKey="proxy-instances"
+            asideLabel="调整实例列表宽度"
+            aside={
+              <aside className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-ink">实例</h2>
+                  <span className="text-xs text-ink-3">
+                    {overviewPending ? "正在发现" : `${instances.length} 个`}
+                  </span>
                 </div>
-              ) : instances.length === 0 ? (
-                <EmptyState
-                  title="还没有发现实例"
-                  description="确认 mihomo 正在运行，或到「代理池 → Webshare」的手动实例里补充 controller。"
-                />
-              ) : (
-                <>
-                  <div className="xl:hidden">
-                    <Select
-                      aria-label="选择代理实例"
-                      value={activeId}
-                      onChange={(event) =>
-                        updateParams({ instance: event.target.value })
-                      }
-                    >
-                      {instances.map((item) => (
-                        <option key={item.id} value={item.id}>
-                          {item.label} · {instanceStatusLabel(item.status)}
-                        </option>
-                      ))}
-                    </Select>
+                {overviewPending ? (
+                  <div className="space-y-2">
+                    <LoadingState
+                      label="正在发现本机实例"
+                      description="扫描进程、配置目录和手动 controller"
+                    />
+                    <div className="h-16 animate-pulse rounded-panel border border-line bg-surface-muted" />
                   </div>
-                  <div className="hidden space-y-2 xl:block">
-                    {instances.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => updateParams({ instance: item.id })}
-                        className={
-                          item.id === activeId
-                            ? "w-full rounded-panel border border-accent bg-accent-soft px-3 py-3 text-left"
-                            : "w-full rounded-panel border border-line bg-surface px-3 py-3 text-left hover:border-line-strong hover:bg-surface-muted"
+                ) : instances.length === 0 ? (
+                  <EmptyState
+                    title="还没有发现实例"
+                    description="确认 mihomo 正在运行，或到「代理池 → Webshare」的手动实例里补充 controller。"
+                  />
+                ) : (
+                  <>
+                    <div className="xl:hidden">
+                      <Select
+                        aria-label="选择代理实例"
+                        value={activeId}
+                        onChange={(event) =>
+                          updateParams({ instance: event.target.value })
                         }
                       >
-                        <span className="flex flex-col items-start gap-1 2xl:flex-row 2xl:items-center 2xl:justify-between 2xl:gap-2">
-                          <span className="min-w-0 text-sm font-semibold text-ink xl:break-words 2xl:truncate">
-                            {item.label}
+                        {instances.map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {item.label} · {instanceStatusLabel(item.status)}
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div className="hidden space-y-2 xl:block">
+                      {instances.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => updateParams({ instance: item.id })}
+                          className={
+                            item.id === activeId
+                              ? "w-full rounded-panel border border-accent bg-accent-soft px-3 py-3 text-left"
+                              : "w-full rounded-panel border border-line bg-surface px-3 py-3 text-left hover:border-line-strong hover:bg-surface-muted"
+                          }
+                        >
+                          <span className="flex flex-col items-start gap-1 2xl:flex-row 2xl:items-center 2xl:justify-between 2xl:gap-2">
+                            <span className="min-w-0 text-sm font-semibold text-ink xl:break-words 2xl:truncate">
+                              {item.label}
+                            </span>
+                            <Badge
+                              className="shrink-0"
+                              tone={instanceStatusTone(item.status)}
+                              dot
+                            >
+                              {instanceStatusLabel(item.status)}
+                            </Badge>
                           </span>
-                          <Badge
-                            className="shrink-0"
-                            tone={instanceStatusTone(item.status)}
-                            dot
-                          >
-                            {instanceStatusLabel(item.status)}
-                          </Badge>
-                        </span>
-                        <span className="mt-1 hidden truncate font-mono text-[11px] text-ink-3 2xl:block">
-                          {item.controller} · mixed {item.mixed_port ?? "—"}
-                        </span>
-                        <span className="mt-1 hidden text-[11px] text-ink-3 2xl:block">
-                          {item.listener_count} 个入口 · {item.source}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </aside>
-
+                          <span className="mt-1 hidden truncate font-mono text-[11px] text-ink-3 2xl:block">
+                            {item.controller} · mixed {item.mixed_port ?? "—"}
+                          </span>
+                          <span className="mt-1 hidden text-[11px] text-ink-3 2xl:block">
+                            {item.listener_count} 个入口 · {item.source}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+              </aside>
+            }
+          >
             <main className="min-w-0">
               {overviewPending ? (
-                <div className="h-72 animate-pulse rounded-panel border border-line bg-surface-muted" />
+                <div className="space-y-3">
+                  <LoadingState
+                    label="正在读取代理概览"
+                    description="实例发现后读取 controller、分组和流量"
+                  />
+                  <div className="h-64 animate-pulse rounded-panel border border-line bg-surface-muted" />
+                </div>
               ) : !activeId ? (
                 <EmptyState
                   title="选择一个实例"
                   description="发现实例后，左侧列表会显示 controller、mixed 端口和 listener 数量。"
                 />
               ) : snapshot.isPending && !snapshot.data ? (
-                <div className="h-72 animate-pulse rounded-panel border border-line bg-surface-muted" />
+                <div className="space-y-3">
+                  <LoadingState
+                    label={`正在读取 ${activeInstanceLabel} 的实例详情`}
+                    description="读取分组、listener、订阅和活动连接"
+                  />
+                  <div className="h-64 animate-pulse rounded-panel border border-line bg-surface-muted" />
+                </div>
               ) : snapshot.error ? (
                 <ErrorNotice
                   title="无法读取实例详情"
@@ -431,7 +484,7 @@ export function ProxiesPage() {
                 />
               ) : null}
             </main>
-          </div>
+          </SplitPane>
         </>
       ) : (
         <section className="space-y-4">
@@ -480,6 +533,9 @@ export function ProxiesPage() {
               onUpdateManual={(items: ProxyManualInstanceInput[]) =>
                 manualMutation.mutate(items)
               }
+              testingNodeId={testingNodeId}
+              nodeTests={nodeTests}
+              onTestNode={(proxyId) => nodeTestMutation.mutate(proxyId)}
             />
           ) : (
             <EmptyState

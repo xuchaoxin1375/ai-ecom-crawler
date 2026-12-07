@@ -298,6 +298,17 @@ function installFetch() {
     if (path === "/api/proxies/webshare/settings") {
       return response(settingsView);
     }
+    if (path.endsWith("/test") && path.includes("/webshare/nodes/")) {
+      return response({
+        test: {
+          proxy_id: path.split("/").at(-2),
+          ok: true,
+          latency_ms: 42,
+          exit_ip: "1.2.3.4",
+          tested_at: "2026-12-07T08:11:52Z",
+        },
+      });
+    }
     if (path === "/api/proxies/webshare") return response(webshareView);
     if (path === "/api/proxies/manual-instances") return response({ instances: [] });
     throw new Error(`unexpected fetch: ${method} ${raw}`);
@@ -341,6 +352,24 @@ describe("ProxiesPage", () => {
       expect(screen.getByText("1.2.*.*:8000")).toBeInTheDocument();
       expect(screen.queryByText("5.6.*.*:8001")).not.toBeInTheDocument();
     });
+  });
+
+  it("tests one Webshare node on demand", async () => {
+    const fetchMock = installFetch();
+    renderPage("/proxies", "/proxies?tab=pools", <ProxiesPage />);
+
+    const testButtons = await screen.findAllByRole("button", { name: "测试" });
+    fireEvent.click(testButtons[0]);
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([input, init]) =>
+            String(input).includes("/api/proxies/webshare/nodes/1/test") &&
+            (init as RequestInit | undefined)?.method === "POST",
+        ),
+      ).toBe(true);
+    });
+    expect((await screen.findAllByText(/42 ms/)).length).toBeGreaterThan(0);
   });
 
   it("submits a native group selection action", async () => {

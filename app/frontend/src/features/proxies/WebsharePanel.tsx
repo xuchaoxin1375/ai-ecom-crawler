@@ -5,6 +5,7 @@ import type {
   ProxyManualInstanceInput,
   ProxySettingsView,
   ProxyWebshareGroup,
+  ProxyWebshareNodeTest,
   ProxyWebshareProxy,
   ProxyWebshareSettingsUpdate,
   ProxyWebshareView,
@@ -18,6 +19,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { InlineNotice } from "../../components/ui/InlineNotice";
 import { Input } from "../../components/ui/Input";
 import { ListTable } from "../../components/ui/ListTable";
+import { LoadingState } from "../../components/ui/LoadingState";
 import { MetricStrip } from "../../components/ui/MetricStrip";
 import { Switch } from "../../components/ui/Switch";
 import {
@@ -41,6 +43,9 @@ interface WebsharePanelProps {
   onSaveSettings: (payload: ProxyWebshareSettingsUpdate) => void;
   onTest: () => void;
   onUpdateManual: (instances: ProxyManualInstanceInput[]) => void;
+  testingNodeId: string | null;
+  nodeTests: Record<string, ProxyWebshareNodeTest>;
+  onTestNode: (proxyId: string) => void;
 }
 
 const COUNTRY_GROUPS = new Set(["US", "GB", "DE", "FR", "IT", "ES"]);
@@ -85,81 +90,121 @@ function groupChips(
   );
 }
 
-const proxyColumns: DataTableColumn<ProxyWebshareProxy>[] = [
-  {
-    key: "address",
-    header: "代理",
-    width: 160,
-    minWidth: 150,
-    sortable: true,
-    sortValue: (proxy) => proxy.address,
-    cell: (proxy) => (
-      <span className="font-mono text-xs text-ink">
-        {proxy.address}:{proxy.port}
-      </span>
-    ),
-  },
-  {
-    key: "country",
-    header: "国家",
-    width: 90,
-    hideable: true,
-    sortable: true,
-    sortValue: (proxy) => proxy.country,
-    cell: (proxy) => (
-      <span className="text-sm text-ink-2">{countryLabel(proxy.country)}</span>
-    ),
-  },
-  {
-    key: "city",
-    header: "城市",
-    width: 120,
-    hideable: true,
-    sortable: true,
-    sortValue: (proxy) => proxy.city || "",
-    cell: (proxy) => <span className="text-xs text-ink-2">{proxy.city || "—"}</span>,
-  },
-  {
-    key: "asn",
-    header: "ASN",
-    width: 150,
-    hideable: true,
-    sortable: true,
-    sortValue: (proxy) => proxy.asn || "",
-    cell: (proxy) => (
-      <span className="text-xs text-ink-2">
-        {proxy.asn || "—"}
-        {proxy.asn_number ? ` (${proxy.asn_number})` : ""}
-      </span>
-    ),
-  },
-  {
-    key: "valid",
-    header: "有效性",
-    width: 90,
-    hideable: true,
-    sortable: true,
-    sortValue: (proxy) => (proxy.valid ? 1 : 0),
-    cell: (proxy) => (
-      <Badge tone={proxy.valid ? "success" : "danger"} dot>
-        {proxy.valid ? "有效" : "失效"}
-      </Badge>
-    ),
-  },
-  {
-    key: "verified",
-    header: "最后验证",
-    width: 160,
-    hideable: true,
-    sortable: true,
-    sortValue: (proxy) => proxy.last_verification,
-    cell: (proxy) => (
-      <span className="text-xs text-ink-3">
-        {formatTimestamp(proxy.last_verification)}
-      </span>
-    ),
-  },
-];
+function proxyColumns({
+  readOnly,
+  testingNodeId,
+  nodeTests,
+  onTestNode,
+}: {
+  readOnly: boolean;
+  testingNodeId: string | null;
+  nodeTests: Record<string, ProxyWebshareNodeTest>;
+  onTestNode: (proxyId: string) => void;
+}): DataTableColumn<ProxyWebshareProxy>[] {
+  return [
+    {
+      key: "address",
+      header: "代理",
+      width: 160,
+      minWidth: 150,
+      sortable: true,
+      sortValue: (proxy) => proxy.address,
+      cell: (proxy) => (
+        <span className="font-mono text-xs text-ink">
+          {proxy.address}:{proxy.port}
+        </span>
+      ),
+    },
+    {
+      key: "country",
+      header: "国家",
+      width: 90,
+      hideable: true,
+      sortable: true,
+      sortValue: (proxy) => proxy.country,
+      cell: (proxy) => (
+        <span className="text-sm text-ink-2">{countryLabel(proxy.country)}</span>
+      ),
+    },
+    {
+      key: "city",
+      header: "城市",
+      width: 120,
+      hideable: true,
+      sortable: true,
+      sortValue: (proxy) => proxy.city || "",
+      cell: (proxy) => <span className="text-xs text-ink-2">{proxy.city || "—"}</span>,
+    },
+    {
+      key: "asn",
+      header: "ASN",
+      width: 150,
+      hideable: true,
+      sortable: true,
+      sortValue: (proxy) => proxy.asn || "",
+      cell: (proxy) => (
+        <span className="text-xs text-ink-2">
+          {proxy.asn || "—"}
+          {proxy.asn_number ? ` (${proxy.asn_number})` : ""}
+        </span>
+      ),
+    },
+    {
+      key: "valid",
+      header: "有效性",
+      width: 90,
+      hideable: true,
+      sortable: true,
+      sortValue: (proxy) => (proxy.valid ? 1 : 0),
+      cell: (proxy) => (
+        <Badge tone={proxy.valid ? "success" : "danger"} dot>
+          {proxy.valid ? "有效" : "失效"}
+        </Badge>
+      ),
+    },
+    {
+      key: "verified",
+      header: "最后验证",
+      width: 160,
+      hideable: true,
+      sortable: true,
+      sortValue: (proxy) => proxy.last_verification,
+      cell: (proxy) => (
+        <span className="text-xs text-ink-3">
+          {formatTimestamp(proxy.last_verification)}
+        </span>
+      ),
+    },
+    {
+      key: "node_test",
+      header: "可用性",
+      width: 170,
+      resizable: false,
+      sticky: "right",
+      cell: (proxy) => {
+        const test = nodeTests[proxy.id];
+        const testing = testingNodeId === proxy.id;
+        return (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {test ? (
+              <Badge tone={test.ok ? "success" : "danger"} dot>
+                {test.ok ? `${test.latency_ms} ms` : "不可用"}
+              </Badge>
+            ) : null}
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={readOnly || testing}
+              onClick={() => onTestNode(proxy.id)}
+            >
+              {testing ? "测试中…" : test ? "复测" : "测试"}
+            </Button>
+          </div>
+        );
+      },
+    },
+  ];
+}
 
 function SettingsForm({
   settings,
@@ -462,6 +507,9 @@ export function WebsharePanel({
   onSaveSettings,
   onTest,
   onUpdateManual,
+  testingNodeId,
+  nodeTests,
+  onTestNode,
 }: WebsharePanelProps) {
   const pool = view?.pool;
   const groups = pool?.groups ?? [];
@@ -483,7 +531,8 @@ export function WebsharePanel({
         <div>
           <h2 className="text-lg font-semibold text-ink">Webshare 账号与池</h2>
           <p className="mt-1 text-sm text-ink-2">
-            按国家/地区查看池状态；API key 只保存在服务端私有配置或环境变量。
+            节点列表默认复用缓存，套餐和流量按刷新间隔更新；需要新节点时手动“重新拉取节点”。
+            API key 只保存在服务端私有配置或环境变量。
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -500,7 +549,7 @@ export function WebsharePanel({
             onClick={onRefresh}
           >
             <RefreshCw size={14} aria-hidden="true" />
-            刷新池
+            重新拉取节点
           </Button>
         </div>
       </header>
@@ -529,10 +578,13 @@ export function WebsharePanel({
       ) : null}
 
       {loading ? (
-        <div
-          className="h-40 animate-pulse rounded-panel border border-line bg-surface-muted"
-          aria-label="正在加载 Webshare 池"
-        />
+        <div className="space-y-3">
+          <LoadingState
+            label="正在加载 Webshare 池"
+            description="读取账号套餐、带宽、国家分组和代理成员"
+          />
+          <div className="h-40 animate-pulse rounded-panel border border-line bg-surface-muted" />
+        </div>
       ) : !view ? (
         <InlineNotice tone="warning" title="Webshare 状态不可用">
           暂时无法读取 Webshare 状态，请稍后刷新或检查服务日志。
@@ -620,7 +672,12 @@ export function WebsharePanel({
               caption="Webshare 代理列表"
               rows={visibleProxies}
               rowKey={(proxy) => proxy.id || `${proxy.address}:${proxy.port}`}
-              columns={proxyColumns}
+              columns={proxyColumns({
+                readOnly,
+                testingNodeId,
+                nodeTests,
+                onTestNode,
+              })}
               status={`显示 ${Math.min(visibleCount, proxies.length)} / ${proxies.length}`}
               toolbarEnd={
                 visibleCount < proxies.length ? (

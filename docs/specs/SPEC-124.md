@@ -139,6 +139,10 @@ updated: 2026-12-07
 | AC-15 | SHOULD | v2rayN 适配接口和文档就绪；不实现配置解析和进程控制，不影响 v1 的 mihomo／Webshare 路径 |
 | AC-16 | MUST | 代理页列表统一由 `components/ui/ListTable` 组合 `DataTable`，具备列宽、列显隐、密度、排序和默认 `top-0`；页面不再只拿 `DataTable` 手拼工具条；构建/任务列表迁移另列后续任务 |
 | AC-17 | MUST | 页面级页签为 `mihomo 实例` 和 `代理池`；Webshare 不追加在实例页下方；代理池按 `provider` 注册供应商，当前 Webshare，新增供应商不新增顶级页签 |
+| AC-18 | MUST | 实例发现、实例详情和 Webshare 池加载显示旋进动画、当前动作和对象；不只放空白或无文案骨架；刷新保留旧数据并标注更新中 |
+| AC-19 | MUST | 实例列表宽度可拖拽、键盘调整、双击/Enter 还原并持久化；有最小/最大宽度和主内容最小宽度，1280 下调整后详情仍保留表格布局；窄屏堆叠且不显示拖拽把手 |
+| AC-20 | MUST | Webshare 普通读取复用节点缓存，只刷新套餐/带宽/请求；只有“重新拉取节点”才请求完整节点列表；单节点可用性测试按用户点击发起，返回延迟/出口 IP，不泄露账号口令 |
+| AC-21 | MUST | 节点凭据只保存在服务端内存，`build_pool` 和 API 响应不含用户名/密码；重新拉取节点后旧凭据被清空，旧节点测试返回 404 |
 
 ## 任务与边界
 
@@ -152,7 +156,7 @@ updated: 2026-12-07
 | T-06 metacubexd 安装与 iframe（P3 后置） | OpenCode | `app/src/ecom_crawler/proxy/metacubexd.py`、`app/frontend/src/features/proxies/**`、`app/tests/test_proxy_metacubexd.py`；learnProxy 的 `templates/spider_lb.template.yaml`、`render_profile.py`、`templates/spider_lb.profiles*.json`、`tests/**`、`README.md` | 学习仓库的指纹政策；应用同源托管 | T-03、T-05 | AC-09、AC-10 | 安装 fixture、SHA 校验、iframe 走查、learnProxy 单测/`--check` | 版本/SHA、截图、learnProxy 测试 | PLANNED |
 | T-07 验证、文档与 8765 走查 | OpenCode | 本 spec、`docs/124`、`docs/20`、`docs/37`、`docs/59`、`docs/120`（如确需）；共享文件由协调者更新 | `docs/15`、`docs/specs/README.md`、`docs/README.md`、`AGENTS.md` | T-01～T-06 | AC-13 和真实入口验证 | 全部校验命令、8765、证据落盘 | 测试计数、截图、证据路径 | IMPLEMENTED |
 | T-08 v2rayN 适配（后置） | OpenCode | `app/src/ecom_crawler/proxy/provider.py`、设计文档、spec | v2rayN 实现 | v1 收口 | AC-15 | 接口单测/文档评审 | 接口文档 | PLANNED |
-| T-09 实例切换与列表复用修正 | OpenCode | `app/frontend/src/features/proxies/**`、`app/frontend/src/components/ui/ListTable.tsx`、`ListTable.test.tsx`、`app/frontend/src/components/ui/Tabs.tsx`、`Tabs.test.tsx`、`scripts/check_ui_geometry.py`、本 spec、`docs/120`、`docs/35`、`docs/30`、`docs/23`、`docs/124`、`app/README.md` | 后端代理契约、动作与 Webshare 配置 | T-03、T-04 | AC-12、AC-13、AC-16、AC-17 | 前端 `verify`、几何脚本、1280/390/320 截图审阅 | 截图、`geometry.json`、测试计数 | IMPLEMENTED |
+| T-09 实例切换、列表复用与加载性能 | OpenCode | `app/frontend/src/features/proxies/**`、`app/frontend/src/components/ui/ListTable.tsx`、`ListTable.test.tsx`、`app/frontend/src/components/ui/Tabs.tsx`、`Tabs.test.tsx`、`app/frontend/src/components/ui/LoadingState.tsx`、`LoadingState.test.tsx`、`app/frontend/src/components/ui/SplitPane.tsx`、`SplitPane.test.tsx`、`app/src/ecom_crawler/proxy/**`、`app/src/ecom_crawler/web/app.py` 代理路由、`app/tests/test_proxy_*.py`、`app/schemas/openapi.json`、`scripts/check_ui_geometry.py`、本 spec、`docs/120`、`docs/35`、`docs/30`、`docs/23`、`docs/124`、`app/README.md` | 任务运行/构建/规则/采集执行器 | T-03、T-04 | AC-12、AC-13、AC-16～AC-21 | 后端代理测试、前端 `verify`、几何脚本、1280/390/320 截图审阅 | 截图、`geometry.json`、测试计数、真实节点测试 | IMPLEMENTED |
 
 ## 共享文件
 
@@ -172,10 +176,13 @@ updated: 2026-12-07
 
 实际执行（2026-12-07）：
 
-- 后端：`api` 329 项通过；`api -k Proxy` 30 项通过；`ruff check app` 通过；OpenAPI 快照已重生成。新增用例覆盖实例发现、控制器/订阅客户端、国家分组、节点健康、脱敏、路由、只读拒绝、手动实例 secret 保留和 Webshare 清除 API key。
-- 前端：98 个测试文件 630 项通过（`npm run verify`）；`lint`、`typecheck`、`design:check`、`format:check`、`build` 通过。`ProxiesPage` chunk 约 43.40 kB raw／13.20 kB gzip；主包 448.77 kB raw／139.85 kB gzip，无 500 kB 警告。
+- 后端：`api` 332 项通过；`api -k Proxy` 33 项通过；`ruff check app` 通过；OpenAPI 快照已重生成。新增用例覆盖实例发现、控制器/订阅客户端、国家分组、节点健康、脱敏、路由、只读拒绝、手动实例 secret 保留、Webshare 清除 API key、离线实例 overview 跳过快照、缓存节点只刷新用量和单节点测试凭据边界。
+- 前端：100 个测试文件 633 项通过（`npm run verify`）；`lint`、`typecheck`、`design:check`、`format:check`、`build` 通过。`ProxiesPage` chunk 约 48.01 kB raw／14.67 kB gzip；主包 448.77 kB raw／139.85 kB gzip，无 500 kB 警告。
 - 几何：`scripts/check_ui_geometry.py --require-tables` 在 1280x900／390x844／320x720 跑 5 个代理路径（4 个实例详情视图 + `tab=pools`），15 项通过；1280 四个详情表和代理池表均渲染，表头相对容器偏移 0、列 x／宽度对齐；390／320 无表格、无页面横向溢出。
 - 8765 实际入口：页面级页签 `mihomo 实例` / `代理池` 可用；实例页发现 4 个在线实例和 1 个离线配置（spider_lb_sticky），1280 起左侧实例列表可见；代理池页不再拼接在实例页下方，只有 Webshare 供应商面板，100/100 有效，分组 all/us/eu/gb/de/fr/it/es/other 正确；API key 与出站代理保存在仓库外私有配置并只显示掩码。
+- 交互：`SplitPane` 真实拖拽 240→280px、localStorage 持久化、双击还原 240px；键盘 ArrowRight/Enter 同样生效。延迟 overview／实例详情／webshare 请求后，`LoadingState` 显示旋进动画、动作和对象，不是空白等待。
+- 加载性能（2026-12-07）：`overview` 首次 4.6s→2.1s、稳态 1.5s→5ms；`webshare` 首次 8.5s→3.1s、缓存命中 3ms。原因是 overview 串行取所有实例快照且离线实例每次等 controller 超时，webshare 5 个 API 串行；改为线程池并行、跳过离线实例、Webshare 独立请求并发，进程扫描只对命中的进程读 cmdline。实例详情 6ms→2ms，settings 1ms。
+- Webshare 缓存分层：节点列表默认复用缓存；普通读取只刷新套餐和用量（2 个请求）。用户点“重新拉取节点”才重下完整节点列表。单节点测试真实请求 `https://api.ipify.org`，实测 1.19s 返回出口 IP；结果不写回 `valid`，只写审计。
 - 真实动作：mihomo/ch 的 EU-LB 测速成功，审计 `proxy/audit.ndjson` 记录 `result=ok`；未执行真实切换节点、关闭全部连接或切 global/direct 模式，避免影响当前浏览和任务。
 - 证据：仓库外 `C:\repos\ai-ecom-crawler-evidence\workbench\proxy-monitor-20261207\`（`verification.md`、`listtable/` 截图、`geometry.json`、`api-summary.json`、`audit-delay.ndjson`）。
 
@@ -183,13 +190,16 @@ updated: 2026-12-07
 
 | 场景 | 截图 | 观察 | 状态 |
 | --- | --- | --- | --- |
-| 1280 实例页 | `listtable/1280-instances.png` | 页面级页签可见；左侧 5 个实例；15 个分组表格；表头无空白、不压首行；操作列固定在右；页面无横向溢出 | PASS |
+| 1280 实例页 | `listtable/1280-instances.png` | 页面级页签可见；左侧 5 个实例；可见拖拽把手；15 个分组表格；表头无空白、不压首行；操作列固定在右；页面无横向溢出 | PASS |
+| 1280 实例加载 | `listtable/loading-overview.png`、`listtable/loading-detail.png` | 实例发现和详情读取均显示旋进动画、当前动作和对象；不是空白等待 | PASS |
+| 1280 池加载 | `listtable/loading-webshare.png` | 代理池加载显示「正在加载 Webshare 池」和读取范围；工具栏保留 | PASS |
+| 1280 池缓存与节点测试 | `listtable/1280-pools-node-test.png`、`listtable/1280-node-tested.png` | “重新拉取节点”与普通刷新分离；每行有“测试”按钮；实测节点返回 `1306 ms` 徽标和成功提示；可用性列固定在右 | PASS |
 | 1280 监听／订阅 | `listtable/1280-listeners.png`、`listtable/1280-providers.png` | 监听 12 个入口；订阅 3 个 provider，表格容器内横向滚动，操作列固定在右；页面不溢出 | PASS |
 | 1280 代理池页 | `listtable/1280-pools.png` | Webshare 独立页签；无实例列表；页面高度约 2071px（不再追加在实例页后）；100/100 有效；工具栏/表格对齐 | PASS |
 | 1280 显示选项 | `listtable/1280-display-options.png` | 菜单列出可隐藏列和重置列宽；实开菜单、隐藏并恢复「节点健康」列成功 | PASS |
-| 1536 实例页 | `listtable/1536-instances.png` | `2xl` 恢复 controller／mixed／listener 元数据；页面级页签和表格正常 | PASS |
+| 1536 实例页 | `listtable/1536-instances.png` | `2xl` 恢复 controller／mixed／listener 元数据；默认宽度 280px，拖拽把手可见；页面级页签和表格正常 | PASS |
 | 390 实例页／代理池 | `listtable/390-instances.png`、`listtable/390-pools.png` | 页面级页签和下拉可见；实例选择退化为下拉；代理池独立页签；无页面横向溢出 | PASS |
 | 320 实例页／代理池 | `listtable/320-instances.png`、`listtable/320-pools.png` | 同 390；页签、标题和供应商徽标不裁切，无页面横向溢出 | PASS |
 
 - 控制台：走查期间 0 个项目错误。
-- 已知缺口：P2/P3 未实现；其他代理池供应商只预留 `POOL_PROVIDERS` / `provider` 查询和后端适配边界，当前只有 Webshare；局域网与 metacubexd iframe 未验证；真实破坏性写动作未执行；390／320 卡片排序仍使用 `DataTable` 内部的紧凑原生选择器（既有模式）；真实触屏和读屏未测；构建／任务列表迁移到 `ListTable` 另列后续任务。
+- 已知缺口：P2/P3 未实现；其他代理池供应商只预留 `POOL_PROVIDERS` / `provider` 查询和后端适配边界，当前只有 Webshare；局域网与 metacubexd iframe 未验证；真实破坏性写动作未执行；390／320 卡片排序仍使用 `DataTable` 内部的紧凑原生选择器（既有模式）；真实触屏和读屏未测；构建／任务列表迁移到 `ListTable` 另列后续任务；`SplitPane` 的键盘/拖拽已在 Chromium 验证，未测读屏宣布和真实触屏拖拽。

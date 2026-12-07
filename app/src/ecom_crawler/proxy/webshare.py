@@ -8,6 +8,7 @@ credentials.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Self
 from urllib.parse import urlencode
 
@@ -150,15 +151,74 @@ class WebshareClient:
                 break
         return items
 
+    def usage(self, plan_id: str | int | None = None) -> dict[str, Any]:
+        """Refresh only account usage; the proxy list is intentionally skipped.
+
+        The node list is stable, so periodic polling should fetch plan and
+        aggregate stats only. Full pool refreshes stay user-triggered.
+        """
+
+        subscription = self.subscription()
+        resolved_plan = str(plan_id or subscription.get("plan") or "").strip()
+        if not resolved_plan:
+            raise ProxyError("WEBSHARE_API_ERROR", "Webshare 订阅没有 plan_id", 502)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            plan_future = pool.submit(self.plan, resolved_plan)
+            stats_future = pool.submit(self.stats, resolved_plan)
+            plan = plan_future.result()
+            stats = stats_future.result()
+        return {
+            "plan_id": resolved_plan,
+            "subscription": subscription,
+            "plan": plan,
+            "stats": stats,
+        }
+
+    def snapshot_with_credentials(
+        self, plan_id: str | int | None = None
+    ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+        subscription = self.subscription()
+        resolved_plan = str(plan_id or subscription.get("plan") or "").strip()
+        if not resolved_plan:
+            raise ProxyError("WEBSHARE_API_ERROR", "Webshare 订阅没有 plan_id", 502)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            plan_future = pool.submit(self.plan, resolved_plan)
+            stats_future = pool.submit(self.stats, resolved_plan)
+            status_future = pool.submit(self.list_status, resolved_plan)
+            proxies_future = pool.submit(self.proxy_list, resolved_plan)
+            plan = plan_future.result()
+            stats = stats_future.result()
+            list_status = status_future.result()
+            raw_proxies = proxies_future.result()
+        pool_view = build_pool(
+            raw_proxies,
+            subscription=subscription,
+            plan=plan,
+            stats=stats,
+            list_status=list_status,
+            plan_id=resolved_plan,
+            source="api",
+        )
+        return pool_view, proxy_credentials(raw_proxies)
+
     def snapshot(self, plan_id: str | int | None = None) -> dict[str, Any]:
         subscription = self.subscription()
         resolved_plan = str(plan_id or subscription.get("plan") or "").strip()
         if not resolved_plan:
             raise ProxyError("WEBSHARE_API_ERROR", "Webshare 订阅没有 plan_id", 502)
-        plan = self.plan(resolved_plan)
-        stats = self.stats(resolved_plan)
-        list_status = self.list_status(resolved_plan)
-        raw_proxies = self.proxy_list(resolved_plan)
+        # Plan, stats, list status and the first proxy page are independent.
+        # Run them together so a slow account endpoint does not serialize the
+        # whole pool refresh. proxy_list stays on this thread so pagination
+        # order is preserved.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            plan_future = pool.submit(self.plan, resolved_plan)
+            stats_future = pool.submit(self.stats, resolved_plan)
+            status_future = pool.submit(self.list_status, resolved_plan)
+            proxies_future = pool.submit(self.proxy_list, resolved_plan)
+            plan = plan_future.result()
+            stats = stats_future.result()
+            list_status = status_future.result()
+            raw_proxies = proxies_future.result()
         return build_pool(
             raw_proxies,
             subscription=subscription,
@@ -215,7 +275,7 @@ def _plan_summary(plan: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _subscription_summary(subscription: Mapping[str, Any]) -> dict[str, Any]:
+def subscription_summary(subscription: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "plan": subscription.get("plan"),
         "will_renew": bool(subscription.get("will_renew")),
@@ -266,6 +326,47 @@ def account_status(plan: Mapping[str, Any], _stats: Mapping[str, Any]) -> Websha
     return "active"
 
 
+def proxy_credentials(
+    raw_proxies: Iterable[Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """Return per-node credentials keyed by proxy id.
+
+    Kept outside the public pool so a pool dict can be serialized without
+    leaking usernames or passwords; only the service uses this mapping when a
+    user asks to test one node.
+    """
+
+    credentials: dict[str, dict[str, Any]] = {}
+    for item in raw_proxies:
+        if not isinstance(item, Mapping):
+            continue
+        proxy_id = str(item.get("id") or "").strip()
+        if not proxy_id:
+            continue
+        credentials[proxy_id] = {
+            "address": str(item.get("proxy_address") or item.get("address") or "").strip(),
+            "port": item.get("port"),
+            "username": str(item.get("username") or "").strip(),
+            "password": str(item.get("password") or ""),
+        }
+    return credentials
+
+
+def usage_summary(
+    plan: Mapping[str, Any] | None,
+    stats: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Cheap account usage view without touching the proxy list."""
+
+    plan_data = dict(plan or {})
+    stats_data = dict(stats or {})
+    return {
+        "plan": _plan_summary(plan_data),
+        "stats": _stats_summary(stats_data, plan_data),
+        "status": account_status(plan_data, stats_data),
+    }
+
+
 def build_pool(
     raw_proxies: Iterable[Mapping[str, Any]],
     *,
@@ -292,7 +393,7 @@ def build_pool(
         "valid": valid,
         "groups": groups,
         "plan": _plan_summary(plan_data),
-        "subscription": _subscription_summary(dict(subscription or {})),
+        "subscription": subscription_summary(dict(subscription or {})),
         "stats": _stats_summary(stats_data, plan_data),
         "list_status": {
             "state": (list_status or {}).get("state"),

@@ -185,14 +185,17 @@ def _process_candidates() -> list[InstanceInfo]:
     except ImportError:  # pragma: no cover - psutil is a runtime dependency
         return []
     candidates: list[InstanceInfo] = []
-    for process in psutil.process_iter(["pid", "name", "cmdline"]):
+    # Reading cmdline for every process is the slowest part of discovery on
+    # Windows (often >1s). Fetch only pid/name first and read cmdline for the
+    # few processes whose executable name matches a known client.
+    for process in psutil.process_iter(["pid", "name"]):
         try:
             info = process.info
             name = str(info.get("name") or "")
             lowered = name.lower()
             if not any(hint in lowered for hint in _PROCESS_HINTS):
                 continue
-            cmdline = info.get("cmdline") or []
+            cmdline = process.cmdline() or []
             parsed = _parse_cmdline(cmdline)
             if not parsed.get("config") and not parsed.get("home") and not parsed.get("controller"):
                 continue

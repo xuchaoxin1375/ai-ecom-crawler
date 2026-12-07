@@ -7902,7 +7902,9 @@ def create_app(
     def proxy_webshare(refresh: bool = False) -> dict[str, Any]:
         monitor: ProxyMonitor = app.state.proxy_monitor
         try:
-            return monitor.webshare_view(force=refresh)
+            # ``refresh`` is the explicit node-list pull; the default read
+            # only refreshes account usage and reuses the cached list.
+            return monitor.webshare_view(refresh=refresh)
         except ProxyError as exc:
             raise proxy_error(exc) from exc
 
@@ -7910,7 +7912,15 @@ def create_app(
     def proxy_webshare_refresh() -> dict[str, Any]:
         monitor: ProxyMonitor = app.state.proxy_monitor
         try:
-            return monitor.webshare_view(force=True)
+            return monitor.webshare_view(refresh=True)
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.post("/api/proxies/webshare/nodes/{proxy_id}/test")
+    def proxy_webshare_node_test(proxy_id: str) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return {"test": monitor.test_webshare_node(proxy_id)}
         except ProxyError as exc:
             raise proxy_error(exc) from exc
 

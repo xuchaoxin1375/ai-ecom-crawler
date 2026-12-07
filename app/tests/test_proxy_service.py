@@ -117,6 +117,14 @@ class FakeWebshare:
             "proxies": [],
         }
 
+    def usage(self, plan_id: str | None = None) -> dict[str, Any]:
+        return {
+            "plan_id": "1",
+            "subscription": {"plan": 1},
+            "plan": {"id": 1, "status": "active", "bandwidth_limit": 250.0},
+            "stats": {"requests_total": 2, "bandwidth_total": 1024},
+        }
+
     def subscription(self) -> dict[str, Any]:
         return {"plan": 1}
 
@@ -177,6 +185,52 @@ class ProxyMonitorTests(unittest.TestCase):
         self.assertEqual(overview["totals"]["active_connections"], 1)
         self.assertIsNone(overview["webshare"])
 
+    def test_overview_skips_offline_snapshot(self) -> None:
+        online = make_instance()
+        offline = make_instance()
+        offline.id = "mh-offline"
+        offline.label = "offline"
+        offline.controller = "http://127.0.0.1:19999"
+
+        class OfflineMihomo(FakeMihomo):
+            snapshot_calls: ClassVar[list[str]] = []
+
+            def version(self) -> dict[str, Any]:
+                raise ProxyError("PROXY_INSTANCE_OFFLINE", "connection refused", 503)
+
+            def configs(self) -> dict[str, Any]:
+                OfflineMihomo.snapshot_calls.append("configs")
+                return super().configs()
+
+            def connections(self) -> dict[str, Any]:
+                OfflineMihomo.snapshot_calls.append("connections")
+                return super().connections()
+
+        monitor = ProxyMonitor(
+            self.root,
+            discovery_fn=lambda _manual: [online, offline],
+            mihomo_factory=lambda controller, secret, timeout=2.0: (
+                OfflineMihomo(controller, secret, timeout)
+                if controller == offline.controller
+                else FakeMihomo(controller, secret, timeout)
+            ),
+            webshare_factory=lambda api_key, outbound_proxy="": FakeWebshare(
+                api_key, outbound_proxy=outbound_proxy
+            ),
+        )
+        FakeMihomo.calls = []
+        OfflineMihomo.snapshot_calls = []
+        overview = monitor.overview()
+        self.assertEqual(len(overview["instances"]), 2)
+        offline_row = next(
+            item for item in overview["instances"] if item["id"] == "mh-offline"
+        )
+        self.assertEqual(offline_row["status"], "offline")
+        self.assertEqual(offline_row["active_connections"], 0)
+        self.assertIn("mh-offline", overview["errors"])
+        # The offline instance must not reach the snapshot path.
+        self.assertEqual(OfflineMihomo.snapshot_calls, [])
+
     def test_actions_and_audit(self) -> None:
         result = self.monitor.action(
             "mh-test",
@@ -207,6 +261,25 @@ class ProxyMonitorTests(unittest.TestCase):
         self.assertNotIn("webshare-key", json.dumps(view))
         test = self.monitor.test_webshare()
         self.assertEqual(test["plan"]["status"], "active")
+
+    def test_webshare_cached_nodes_refresh_only_usage(self) -> None:
+        self.monitor.update_webshare_settings({"api_key": "webshare-key"})
+        first = self.monitor.webshare_view()
+        self.assertEqual(first["pool"]["total"], 1)
+        # Age the cache so the read refreshes usage, but keep the node list.
+        self.monitor._webshare_at = 0.0
+        before = len(self.monitor._webshare_credentials)
+        second = self.monitor.webshare_view()
+        self.assertEqual(second["pool"]["total"], 1)
+        self.assertEqual(second["pool"]["stats"]["requests_total"], 2)
+        self.assertEqual(len(self.monitor._webshare_credentials), before)
+
+    def test_webshare_node_test_requires_cached_credentials(self) -> None:
+        self.monitor.update_webshare_settings({"api_key": "webshare-key"})
+        self.monitor.webshare_view()
+        with self.assertRaises(ProxyError) as raised:
+            self.monitor.test_webshare_node("missing")
+        self.assertEqual(raised.exception.code, "WEBSHARE_PROXY_NOT_FOUND")
 
     def test_webshare_error_keeps_cached_pool(self) -> None:
         self.monitor.update_webshare_settings({"api_key": "webshare-key"})

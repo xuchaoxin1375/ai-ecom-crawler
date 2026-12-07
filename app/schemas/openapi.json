@@ -6907,6 +6907,47 @@
         "summary": "Proxy Webshare"
       }
     },
+    "/api/proxies/webshare/nodes/{proxy_id}/test": {
+      "post": {
+        "operationId": "proxy_webshare_node_test_api_proxies_webshare_nodes__proxy_id__test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proxy_id",
+            "required": true,
+            "schema": {
+              "title": "Proxy Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Webshare Node Test Api Proxies Webshare Nodes  Proxy Id  Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Proxy Webshare Node Test"
+      }
+    },
     "/api/proxies/webshare/refresh": {
       "post": {
         "operationId": "proxy_webshare_refresh_api_proxies_webshare_refresh_post",

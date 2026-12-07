@@ -253,7 +253,7 @@ python -m uv run --project app ecom-crawler serve --db "$data\tasks.db" --out-ro
 
 ### 代理监控
 
-入口是 `http://127.0.0.1:8765/proxies`（侧栏“采集工作台 → 代理监控”）。页面级页签是 `mihomo 实例` 和 `代理池`：实例页自动发现本机 mihomo（进程、常见配置目录和手动 controller），读取控制 API 的版本、模式、分组、listener、provider 订阅、累计流量和活动连接；1280 起左侧实例列表可见，窄屏用下拉切换。代理池页按供应商展示，当前供应商 Webshare，按“全部／美国／欧洲／英国／德国／法国／意大利／西班牙／其他”分组，显示账号套餐、带宽、请求和失败统计；`provider` 查询和 `POOL_PROVIDERS` 注册表为后续供应商预留，不按供应商新增顶级页签。原生页提供切换 Selector 节点、按组测速、刷新 provider、关闭单条／全部连接和切换模式；完整控制面板（metacubexd）在 P3 提供。
+入口是 `http://127.0.0.1:8765/proxies`（侧栏“采集工作台 → 代理监控”）。页面级页签是 `mihomo 实例` 和 `代理池`：实例页自动发现本机 mihomo（进程、常见配置目录和手动 controller），读取控制 API 的版本、模式、分组、listener、provider 订阅、累计流量和活动连接；1280 起左侧实例列表可见，窄屏用下拉切换。左侧实例列表可拖拽或键盘调整宽度，双击/Enter 还原并持久化；窗口窄于 `xl` 时上下堆叠。代理池页按供应商展示，当前供应商 Webshare，按“全部／美国／欧洲／英国／德国／法国／意大利／西班牙／其他”分组，显示账号套餐、带宽、请求和失败统计；`provider` 查询和 `POOL_PROVIDERS` 注册表为后续供应商预留，不按供应商新增顶级页签。实例发现、实例详情和池加载显示旋进动画与当前动作，不把空白等待留给用户。原生页提供切换 Selector 节点、按组测速、刷新 provider、关闭单条／全部连接和切换模式；完整控制面板（metacubexd）在 P3 提供。
 
 - 只接受回环 controller（`localhost`、`127.0.0.0/8`、`::1`）；controller secret 从运行时配置读取，不返回前端、不写日志或偏好导出。
 - Webshare API key、名单下载 URL 和出站代理保存在 `<db 所在目录>/proxy/proxy-sources.json`（仓库外私有配置），也支持 `ECOM_WEBSHARE_API_KEY`、`ECOM_WEBSHARE_DOWNLOAD_URL`、`ECOM_WEBSHARE_PROXY` 环境变量覆盖；API 只返回掩码，页面可保存、测试或清除 key。

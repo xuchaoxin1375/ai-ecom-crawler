@@ -33,7 +33,14 @@ from .models import (
     utc_now,
 )
 from .settings import ManualInstance, ProxySettingsStore
-from .webshare import WebshareClient, build_pool, parse_download_list
+from .webshare import (
+    WebshareClient,
+    build_pool,
+    parse_download_list,
+    proxy_credentials,
+    subscription_summary,
+    usage_summary,
+)
 
 DISCOVERY_TTL_SECONDS = 60.0
 STRUCTURE_TTL_SECONDS = 15.0
@@ -71,6 +78,7 @@ class ProxyMonitor:
         self._webshare_pool: dict[str, Any] | None = None
         self._webshare_at = 0.0
         self._webshare_error: dict[str, str] | None = None
+        self._webshare_credentials: dict[str, dict[str, Any]] = {}
 
     # ------------------------------------------------------------------
     # Discovery and instance reads
@@ -88,7 +96,9 @@ class ProxyMonitor:
             manual = self.settings.manual_instances()
             discovered = list(self._discovery_fn(manual))
             if discovered:
-                with ThreadPoolExecutor(max_workers=min(4, len(discovered))) as pool:
+                # Probe controllers concurrently; each has a 1.5s timeout, so a
+                # sequential loop would multiply the wait by instance count.
+                with ThreadPoolExecutor(max_workers=min(6, len(discovered))) as pool:
                     list(pool.map(self._probe_instance, discovered))
             with self._lock:
                 self._instances = {item.id: item for item in discovered}
@@ -140,21 +150,19 @@ class ProxyMonitor:
         total_rate_down = 0.0
         total_rate_up = 0.0
         total_connections = 0
-        for instance in instances:
-            try:
-                snapshot = self.snapshot(instance.id)
-                public_instances.append(snapshot["instance"] | {
-                    "download_rate": snapshot.get("traffic", {}).get("download_rate"),
-                    "upload_rate": snapshot.get("traffic", {}).get("upload_rate"),
-                    "active_connections": snapshot.get("traffic", {}).get("active_connections", 0),
-                })
-                total_rate_down += float(snapshot.get("traffic", {}).get("download_rate") or 0)
-                total_rate_up += float(snapshot.get("traffic", {}).get("upload_rate") or 0)
-                total_connections += int(snapshot.get("traffic", {}).get("active_connections") or 0)
-                if snapshot.get("errors"):
-                    errors.update({f"{instance.id}.{key}": value for key, value in snapshot["errors"].items()})
-            except ProxyError as exc:
-                errors[instance.id] = exc.message
+
+        # Proxies are independent; sampling them sequentially makes the page
+        # wait for the sum of every controller round-trip. Workers catch the
+        # error so one offline controller cannot fail the whole overview, and
+        # results stay in instance order.
+        snapshots: list[dict[str, Any] | ProxyError] = []
+        if instances:
+            with ThreadPoolExecutor(max_workers=min(6, len(instances))) as pool:
+                snapshots = list(pool.map(self._overview_snapshot, instances))
+
+        for instance, item in zip(instances, snapshots):
+            if isinstance(item, ProxyError):
+                errors[instance.id] = item.message
                 public_instances.append(
                     self._public_instance(instance) | {
                         "download_rate": None,
@@ -162,6 +170,18 @@ class ProxyMonitor:
                         "active_connections": 0,
                     }
                 )
+                continue
+            snapshot = item
+            public_instances.append(snapshot["instance"] | {
+                "download_rate": snapshot.get("traffic", {}).get("download_rate"),
+                "upload_rate": snapshot.get("traffic", {}).get("upload_rate"),
+                "active_connections": snapshot.get("traffic", {}).get("active_connections", 0),
+            })
+            total_rate_down += float(snapshot.get("traffic", {}).get("download_rate") or 0)
+            total_rate_up += float(snapshot.get("traffic", {}).get("upload_rate") or 0)
+            total_connections += int(snapshot.get("traffic", {}).get("active_connections") or 0)
+            if snapshot.get("errors"):
+                errors.update({f"{instance.id}.{key}": value for key, value in snapshot["errors"].items()})
         online = sum(1 for item in public_instances if item["status"] == "online")
         webshare = self._webshare_summary_if_cached()
         return {
@@ -183,6 +203,22 @@ class ProxyMonitor:
         lock = self._instance_lock(instance_id)
         with lock:
             return self._snapshot_locked(instance, force=force)
+
+    def _overview_snapshot(self, instance: InstanceInfo) -> dict[str, Any] | ProxyError:
+        # Discovery already marked unreachable controllers offline. Retrying
+        # every overview tick would add the controller timeout to every page
+        # load, so offline instances keep their last public row until the next
+        # discovery probe (60s) reclassifies them.
+        if instance.status == "offline":
+            return ProxyError(
+                "PROXY_INSTANCE_OFFLINE",
+                instance.last_error or "实例离线",
+                503,
+            )
+        try:
+            return self.snapshot(instance.id)
+        except ProxyError as exc:
+            return exc
 
     def _snapshot_locked(self, instance: InstanceInfo, *, force: bool) -> dict[str, Any]:
         previous = self._snapshots.get(instance.id)
@@ -507,7 +543,14 @@ class ProxyMonitor:
         finally:
             client.close()
 
-    def webshare_view(self, *, force: bool = False) -> dict[str, Any]:
+    def webshare_view(self, *, refresh: bool = False) -> dict[str, Any]:
+        """Return the pool view.
+
+        The proxy list is stable, so a normal read uses the cached list and
+        only refreshes account usage (plan/stats). ``refresh=True`` is the
+        explicit user action that re-downloads the node list.
+        """
+
         settings = self.settings.webshare()
         configured = bool(settings.api_key or settings.download_url)
         if not configured:
@@ -520,15 +563,26 @@ class ProxyMonitor:
         now = time.monotonic()
         ttl = max(60, settings.refresh_interval)
         with self._lock:
-            if not force and self._webshare_pool is not None and now - self._webshare_at <= ttl:
-                return {
-                    "configured": True,
-                    "settings": settings.masked(),
-                    "pool": self._public_webshare(self._webshare_pool),
-                    "error": self._webshare_error,
-                }
+            cached_pool = self._webshare_pool
+            usage_fresh = now - self._webshare_at <= ttl
+        if not refresh and cached_pool is not None and usage_fresh:
+            return {
+                "configured": True,
+                "settings": settings.masked(),
+                "pool": self._public_webshare(cached_pool),
+                "error": self._webshare_error,
+            }
         try:
-            pool = self._fetch_webshare(settings)
+            if not refresh and cached_pool is not None:
+                # Node list unchanged; refresh only the bandwidth/request
+                # counters so the page stays current without a 5-request pull.
+                pool = self._refresh_webshare_usage(settings, cached_pool)
+            else:
+                with self._lock:
+                    # Node ids can change when the user re-pulls the list;
+                    # drop credentials so tests cannot target a stale node.
+                    self._webshare_credentials = {}
+                pool = self._fetch_webshare(settings)
         except ProxyError as exc:
             with self._lock:
                 cached = self._public_webshare(self._webshare_pool) if self._webshare_pool else None
@@ -550,6 +604,118 @@ class ProxyMonitor:
             "error": None,
         }
 
+    def _refresh_webshare_usage(
+        self,
+        settings: Any,
+        cached_pool: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        if settings.api_key:
+            client = self._webshare_factory(
+                settings.api_key,
+                outbound_proxy=settings.outbound_proxy,
+            )
+            try:
+                usage = client.usage(cached_pool.get("plan_id"))
+            finally:
+                client.close()
+            pool = dict(cached_pool)
+            summary = usage_summary(usage.get("plan"), usage.get("stats"))
+            pool["plan"] = summary["plan"]
+            pool["stats"] = summary["stats"]
+            pool["status"] = summary["status"]
+            pool["subscription"] = subscription_summary(
+                dict(usage.get("subscription") or {})
+            )
+            return pool
+        # Download-list mode has no usage API; report the cached pool as-is.
+        return dict(cached_pool)
+
+    def test_webshare_node(self, proxy_id: str) -> dict[str, Any]:
+        """Check whether one Webshare proxy can reach the outside world."""
+
+        settings = self.settings.webshare()
+        if not settings.api_key:
+            raise ProxyError(
+                "WEBSHARE_NOT_CONFIGURED",
+                "节点可用性测试需要 Webshare API key",
+                400,
+            )
+        with self._lock:
+            pool = self._webshare_pool
+            raw = dict(self._webshare_credentials.get(str(proxy_id)) or {})
+        if pool is None:
+            raise ProxyError(
+                "WEBSHARE_POOL_EMPTY",
+                "还没有拉取 Webshare 节点列表，请先重新拉取节点",
+                409,
+            )
+        if not raw:
+            raise ProxyError("WEBSHARE_PROXY_NOT_FOUND", "节点不在当前池中", 404)
+        address = str(raw.get("address") or "").strip()
+        try:
+            port = int(raw.get("port") or 0)
+        except (TypeError, ValueError):
+            port = 0
+        username = str(raw.get("username") or "").strip()
+        password = str(raw.get("password") or "")
+        if not address or not 1 <= port <= 65535:
+            raise ProxyError("WEBSHARE_PROXY_INVALID", "节点地址或端口无效", 409)
+        proxy_url = f"http://{username}:{password}@{address}:{port}" if username else f"http://{address}:{port}"
+        started = time.monotonic()
+        try:
+            with httpx2.Client(
+                proxy=proxy_url,
+                timeout=httpx2.Timeout(10.0, connect=6.0),
+                trust_env=False,
+            ) as client:
+                response = client.get(
+                    "https://api.ipify.org?format=json",
+                    headers={"User-Agent": "ecom-crawler-proxy-monitor"},
+                )
+                ok = response.status_code == 200
+                latency_ms = round((time.monotonic() - started) * 1000)
+                payload: Any = None
+                try:
+                    payload = response.json()
+                except ValueError:
+                    payload = None
+        except httpx2.TimeoutException as exc:
+            raise ProxyError("WEBSHARE_PROXY_TIMEOUT", "节点测试超时", 504) from exc
+        except httpx2.HTTPError as exc:
+            raise ProxyError(
+                "WEBSHARE_PROXY_UNREACHABLE",
+                f"节点不可用：{type(exc).__name__}",
+                502,
+            ) from exc
+        exit_ip = str((payload or {}).get("ip") or "") if isinstance(payload, Mapping) else ""
+        result = {
+            "proxy_id": str(proxy_id),
+            "ok": ok,
+            "latency_ms": latency_ms,
+            "exit_ip": exit_ip,
+            "tested_at": isoformat(utc_now()),
+        }
+        self._audit_webshare_test(str(proxy_id), result["ok"], result["tested_at"])
+        return result
+
+    def _audit_webshare_test(self, proxy_id: str, ok: bool, tested_at: str) -> None:
+        event = {
+            "ts": tested_at,
+            "action": "webshare_test",
+            "instance": "",
+            "label": "webshare",
+            "target": proxy_id,
+            "result": "ok" if ok else "error",
+            "code": "" if ok else "WEBSHARE_PROXY_HTTP_ERROR",
+            "reason": "",
+        }
+        try:
+            self.proxy_dir.mkdir(parents=True, exist_ok=True)
+            with self.audit_path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+
     def _fetch_webshare(self, settings: Any) -> dict[str, Any]:
         if settings.api_key:
             client = self._webshare_factory(
@@ -557,12 +723,26 @@ class ProxyMonitor:
                 outbound_proxy=settings.outbound_proxy,
             )
             try:
-                return client.snapshot()
+                if hasattr(client, "snapshot_with_credentials"):
+                    pool, credentials = client.snapshot_with_credentials()
+                else:  # test doubles that only implement snapshot()
+                    pool, credentials = client.snapshot(), {}
             finally:
                 client.close()
+            self._remember_webshare_credentials(credentials)
+            return pool
         text = self._fetch_download_list(settings.download_url, settings.outbound_proxy)
         raw = parse_download_list(text)
+        self._remember_webshare_credentials(proxy_credentials(raw))
         return build_pool(raw, source="download", fetched_at=utc_now())
+
+    def _remember_webshare_credentials(
+        self, credentials: Mapping[str, Mapping[str, Any]]
+    ) -> None:
+        with self._lock:
+            self._webshare_credentials = {
+                str(key): dict(value) for key, value in credentials.items()
+            }
 
     def _fetch_download_list(self, url: str, outbound_proxy: str) -> str:
         if not url:

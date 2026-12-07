@@ -50,9 +50,13 @@ class FakeMonitor:
         self.calls.append(("action", instance_id, payload))
         return {"ok": True, "action": payload["action"], "result": {}}
 
-    def webshare_view(self, *, force: bool = False) -> dict[str, Any]:
-        self.calls.append(("webshare_view", force))
+    def webshare_view(self, *, refresh: bool = False) -> dict[str, Any]:
+        self.calls.append(("webshare_view", refresh))
         return {"configured": False, "settings": {}, "pool": None, "error": None}
+
+    def test_webshare_node(self, proxy_id: str) -> dict[str, Any]:
+        self.calls.append(("test_webshare_node", proxy_id))
+        return {"proxy_id": proxy_id, "ok": True, "latency_ms": 42, "exit_ip": ""}
 
     def settings_view(self) -> dict[str, Any]:
         return {"webshare": {"api_key_masked": "****"}, "instances": []}
