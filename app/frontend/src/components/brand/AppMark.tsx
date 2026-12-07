@@ -9,7 +9,7 @@ export function AppMark({ className }: AppMarkProps) {
   // 与 index.html 的 favicon 版本保持一致；图标变化时递增，绕开浏览器图标缓存。
   return (
     <img
-      src="/favicon.svg?v=2"
+      src="/favicon.svg?v=3"
       alt=""
       width={28}
       height={28}

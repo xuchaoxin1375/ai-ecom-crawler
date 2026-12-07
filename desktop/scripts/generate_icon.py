@@ -13,8 +13,8 @@
     desktop/resources/icon.png
     app/frontend/public/favicon.svg
 
-桌面壳和 WebUI 共用同一套蜘蛛／蛛网几何；Web 产物去掉桌面图标的外边距，
-让 favicon 和页眉品牌块在 28–32px 下尽量占满可视区域。后端只提供
+桌面壳和 WebUI 共用同一套蜘蛛／蛛网几何；Web 产物去掉桌面图标的外边距与蛛网，
+放大并加粗蜘蛛，保证 favicon 和页眉品牌块在 28–32px 下可辨。后端只提供
 `/favicon.svg` 一个静态图标入口，不额外生成 Web PNG。
 """
 
@@ -110,32 +110,41 @@ def catmull_rom(points: list[tuple[float, float]], steps: int = 28) -> list[tupl
     return result
 
 
+WEB_SCALE = 1.18
+WEB_CENTER = (SIZE // 2, 520)
+WEB_LEG_WIDTH = 52
+
+
 def svg_path(points: list[tuple[float, float]]) -> str:
     return " ".join(("M" if index == 0 else "L") + f"{x:.1f} {y:.1f}" for index, (x, y) in enumerate(points))
 
 
+def scale_points(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    center_x, center_y = WEB_CENTER
+    return [(center_x + (x - center_x) * WEB_SCALE, center_y + (y - center_y) * WEB_SCALE) for x, y in points]
+
+
+def scale_x(value: float) -> float:
+    return WEB_CENTER[0] + (value - WEB_CENTER[0]) * WEB_SCALE
+
+
+def scale_y(value: float) -> float:
+    return WEB_CENTER[1] + (value - WEB_CENTER[1]) * WEB_SCALE
+
+
 def web_svg() -> str:
-    """用与 Pillow 相同的几何生成 WebUI favicon，避免两份图标漂移。"""
-    center_x, center_y = CENTER
-    web_lines = [
-        f'<line x1="{center_x}" y1="{center_y}" x2="{center_x + math.cos(angle) * 430:.1f}" y2="{center_y + math.sin(angle) * 430:.1f}" />'
-        for angle in WEB_ANGLES
-    ]
-    rings = []
-    for radius in (150, 280, 400):
-        ring = [
-            f"{center_x + math.cos(angle) * radius:.1f},{center_y + math.sin(angle) * radius:.1f}"
-            for angle in WEB_ANGLES
-        ]
-        rings.append(f'<polygon points="{" ".join(ring)}" />')
+    """生成 WebUI 精简版 favicon：去掉蛛网、放大并加粗蜘蛛，保证 28–32px 下可辨。"""
     legs = []
     for points in LEGS:
         for leg in (points, [(SIZE - x, y) for x, y in points]):
-            legs.append(f'<path d="{svg_path(catmull_rom(leg))}" />')
+            legs.append(f'<path d="{svg_path(scale_points(catmull_rom(leg)))}" />')
     glow_stops = "".join(
         f'<stop offset="{t:.2f}" stop-color="#22d3ee" stop-opacity="{42 * (1 - t) ** 2 / 255:.3f}" />'
         for t in (0, 0.25, 0.5, 0.75, 1)
     )
+    body_x, body_y = scale_x(512), scale_y(548)
+    head_x, head_y = scale_x(512), scale_y(440)
+    eye_radius = 8 * WEB_SCALE
     return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="{OUTER} {OUTER} {SIZE - 2 * OUTER} {SIZE - 2 * OUTER}">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
@@ -152,17 +161,13 @@ def web_svg() -> str:
   <g clip-path="url(#mask)">
     <rect x="{OUTER}" y="{OUTER}" width="{SIZE - 2 * OUTER}" height="{SIZE - 2 * OUTER}" fill="url(#bg)" />
     <circle cx="512" cy="430" r="460" fill="url(#glow)" />
-    <g fill="none" stroke="#22d3ee" stroke-opacity="0.518" stroke-width="12" stroke-linejoin="round">
-      {"".join(web_lines)}
-      {"".join(rings)}
-    </g>
-    <g fill="none" stroke="#f8fafc" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
+    <g fill="none" stroke="#f8fafc" stroke-width="{WEB_LEG_WIDTH * WEB_SCALE:.1f}" stroke-linecap="round" stroke-linejoin="round">
       {"".join(legs)}
     </g>
-    <ellipse cx="512" cy="548" rx="68" ry="80" fill="#f8fafc" />
-    <ellipse cx="512" cy="440" rx="40" ry="42" fill="#f8fafc" />
-    <circle cx="496" cy="438" r="8" fill="#22d3ee" />
-    <circle cx="528" cy="438" r="8" fill="#22d3ee" />
+    <ellipse cx="{body_x:.1f}" cy="{body_y:.1f}" rx="{68 * WEB_SCALE:.1f}" ry="{80 * WEB_SCALE:.1f}" fill="#f8fafc" />
+    <ellipse cx="{head_x:.1f}" cy="{head_y:.1f}" rx="{40 * WEB_SCALE:.1f}" ry="{42 * WEB_SCALE:.1f}" fill="#f8fafc" />
+    <circle cx="{scale_x(496):.1f}" cy="{scale_y(438):.1f}" r="{eye_radius:.1f}" fill="#22d3ee" />
+    <circle cx="{scale_x(528):.1f}" cy="{scale_y(438):.1f}" r="{eye_radius:.1f}" fill="#22d3ee" />
   </g>
   <rect x="{OUTER + 5}" y="{OUTER + 5}" width="{SIZE - 2 * OUTER - 10}" height="{SIZE - 2 * OUTER - 10}" rx="{RADIUS - 5}" fill="none" stroke="#1e293b" stroke-width="10" />
 </svg>

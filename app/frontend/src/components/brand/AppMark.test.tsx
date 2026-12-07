@@ -8,7 +8,7 @@ describe("AppMark", () => {
     const image = container.querySelector("img");
 
     expect(image).not.toBeNull();
-    expect(image).toHaveAttribute("src", "/favicon.svg?v=2");
+    expect(image).toHaveAttribute("src", "/favicon.svg?v=3");
     expect(image).toHaveAttribute("alt", "");
     expect(image).toHaveClass("h-6", "w-6");
   });
