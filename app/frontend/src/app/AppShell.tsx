@@ -17,7 +17,6 @@ import {
   Clock3,
   Cpu,
   FlaskConical,
-  Layers,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -34,6 +33,7 @@ import { SETTINGS_WORKSPACES } from "../features/settings/settingsWorkspaces";
 import { errorText, isLoopbackClient } from "../features/settings/settingsShared";
 import { ConfirmActionDialog } from "../components/ui/ConfirmActionDialog";
 import { Toast, useToast } from "../components/ui/Toast";
+import { AppMark } from "../components/brand/AppMark";
 import { CommandPalette } from "./CommandPalette";
 import { createAppCommands } from "./commands";
 import type { HeaderMoreItem } from "./HeaderMoreMenu";
@@ -512,13 +512,13 @@ export function AppShell() {
           >
             <span
               className={cn(
-                "flex h-7 w-7 shrink-0 origin-left items-center justify-center rounded-[7px] bg-accent text-white transition-transform",
+                "flex h-7 w-7 shrink-0 origin-left items-center justify-center transition-transform",
                 SIDEBAR_DURATION,
                 SIDEBAR_EASE_SOFT,
                 pinned ? "scale-100" : "scale-[0.84]",
               )}
             >
-              <Layers size={16} strokeWidth={1.75} aria-hidden="true" />
+              <AppMark />
             </span>
             <span
               className={cn(
@@ -554,9 +554,7 @@ export function AppShell() {
             to="/workbench"
             aria-label="电商采集首页"
           >
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] bg-accent text-white">
-              <Layers size={16} strokeWidth={1.75} aria-hidden="true" />
-            </span>
+            <AppMark />
             <span className="hidden truncate text-[15px] font-semibold tracking-[0.01em] sm:inline">
               电商采集
             </span>
@@ -707,9 +705,7 @@ export function AppShell() {
                 aria-label="电商采集首页"
                 onClick={closeMobile}
               >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] bg-accent text-white">
-                  <Layers size={16} strokeWidth={1.75} aria-hidden="true" />
-                </span>
+                <AppMark />
                 <span className="truncate text-[15px] font-semibold tracking-[0.01em]">
                   电商采集
                 </span>

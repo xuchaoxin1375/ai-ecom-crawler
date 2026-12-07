@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pillow>=11,<13"]
 # ///
-"""生成桌面应用图标（PNG 与 Windows ICO）。
+"""生成应用图标（桌面 PNG／ICO 与 WebUI favicon）。
 
 用法：
     uv run desktop/scripts/generate_icon.py
@@ -11,6 +11,11 @@
     desktop/build/icon.png
     desktop/build/icon.ico
     desktop/resources/icon.png
+    app/frontend/public/favicon.svg
+
+桌面壳和 WebUI 共用同一套蜘蛛／蛛网几何；Web 产物去掉桌面图标的外边距，
+让 favicon 和页眉品牌块在 28–32px 下尽量占满可视区域。后端只提供
+`/favicon.svg` 一个静态图标入口，不额外生成 Web PNG。
 """
 
 from __future__ import annotations
@@ -29,6 +34,15 @@ BORDER = (30, 41, 59, 255)
 ACCENT = (34, 211, 238, 255)
 WEB = (34, 211, 238, 132)
 FOREGROUND = (248, 250, 252, 255)
+
+CENTER = (SIZE // 2, 520)
+WEB_ANGLES = [math.radians(22.5 + 45 * index) for index in range(8)]
+LEGS = [
+    [(476, 462), (394, 370), (292, 322)],
+    [(462, 500), (368, 438), (246, 438)],
+    [(462, 548), (368, 612), (252, 632)],
+    [(476, 586), (398, 670), (322, 726)],
+]
 
 
 def vertical_gradient(size: int, top: tuple[int, int, int, int], bottom: tuple[int, int, int, int]) -> Image.Image:
@@ -96,8 +110,73 @@ def catmull_rom(points: list[tuple[float, float]], steps: int = 28) -> list[tupl
     return result
 
 
+def svg_path(points: list[tuple[float, float]]) -> str:
+    return " ".join(("M" if index == 0 else "L") + f"{x:.1f} {y:.1f}" for index, (x, y) in enumerate(points))
+
+
+def web_svg() -> str:
+    """用与 Pillow 相同的几何生成 WebUI favicon，避免两份图标漂移。"""
+    center_x, center_y = CENTER
+    web_lines = [
+        f'<line x1="{center_x}" y1="{center_y}" x2="{center_x + math.cos(angle) * 430:.1f}" y2="{center_y + math.sin(angle) * 430:.1f}" />'
+        for angle in WEB_ANGLES
+    ]
+    rings = []
+    for radius in (150, 280, 400):
+        ring = [
+            f"{center_x + math.cos(angle) * radius:.1f},{center_y + math.sin(angle) * radius:.1f}"
+            for angle in WEB_ANGLES
+        ]
+        rings.append(f'<polygon points="{" ".join(ring)}" />')
+    legs = []
+    for points in LEGS:
+        for leg in (points, [(SIZE - x, y) for x, y in points]):
+            legs.append(f'<path d="{svg_path(catmull_rom(leg))}" />')
+    glow_stops = "".join(
+        f'<stop offset="{t:.2f}" stop-color="#22d3ee" stop-opacity="{42 * (1 - t) ** 2 / 255:.3f}" />'
+        for t in (0, 0.25, 0.5, 0.75, 1)
+    )
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="{OUTER} {OUTER} {SIZE - 2 * OUTER} {SIZE - 2 * OUTER}">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#111c33" />
+      <stop offset="1" stop-color="#070b14" />
+    </linearGradient>
+    <radialGradient id="glow" cx="512" cy="430" r="460" gradientUnits="userSpaceOnUse">
+      {glow_stops}
+    </radialGradient>
+    <clipPath id="mask">
+      <rect x="{OUTER}" y="{OUTER}" width="{SIZE - 2 * OUTER}" height="{SIZE - 2 * OUTER}" rx="{RADIUS}" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#mask)">
+    <rect x="{OUTER}" y="{OUTER}" width="{SIZE - 2 * OUTER}" height="{SIZE - 2 * OUTER}" fill="url(#bg)" />
+    <circle cx="512" cy="430" r="460" fill="url(#glow)" />
+    <g fill="none" stroke="#22d3ee" stroke-opacity="0.518" stroke-width="12" stroke-linejoin="round">
+      {"".join(web_lines)}
+      {"".join(rings)}
+    </g>
+    <g fill="none" stroke="#f8fafc" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
+      {"".join(legs)}
+    </g>
+    <ellipse cx="512" cy="548" rx="68" ry="80" fill="#f8fafc" />
+    <ellipse cx="512" cy="440" rx="40" ry="42" fill="#f8fafc" />
+    <circle cx="496" cy="438" r="8" fill="#22d3ee" />
+    <circle cx="528" cy="438" r="8" fill="#22d3ee" />
+  </g>
+  <rect x="{OUTER + 5}" y="{OUTER + 5}" width="{SIZE - 2 * OUTER - 10}" height="{SIZE - 2 * OUTER - 10}" rx="{RADIUS - 5}" fill="none" stroke="#1e293b" stroke-width="10" />
+</svg>
+"""
+
+
+def write_web_favicon(public: Path) -> None:
+    public.mkdir(parents=True, exist_ok=True)
+    (public / "favicon.svg").write_text(web_svg(), encoding="utf-8", newline="\n")
+
+
 def main() -> None:
     root = Path(__file__).resolve().parents[1]
+    public = Path(__file__).resolve().parents[2] / "app" / "frontend" / "public"
     build = root / "build"
     resources = root / "resources"
     build.mkdir(parents=True, exist_ok=True)
@@ -127,12 +206,11 @@ def main() -> None:
         width=10,
     )
 
-    center_x, center_y = SIZE // 2, 520
-    angles = [math.radians(22.5 + 45 * index) for index in range(8)]
+    center_x, center_y = CENTER
 
     web = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
     web_draw = ImageDraw.Draw(web)
-    for angle in angles:
+    for angle in WEB_ANGLES:
         web_draw.line(
             [
                 (center_x, center_y),
@@ -147,19 +225,13 @@ def main() -> None:
                 center_x + math.cos(angle) * radius,
                 center_y + math.sin(angle) * radius,
             )
-            for angle in angles
+            for angle in WEB_ANGLES
         ]
         web_draw.line(ring + [ring[0]], fill=WEB, width=12, joint="curve")
     canvas.alpha_composite(web)
 
     leg_width = 34
-    legs = [
-        [(476, 462), (394, 370), (292, 322)],
-        [(462, 500), (368, 438), (246, 438)],
-        [(462, 548), (368, 612), (252, 632)],
-        [(476, 586), (398, 670), (322, 726)],
-    ]
-    for points in legs:
+    for points in LEGS:
         polyline(draw, catmull_rom(points), leg_width, FOREGROUND)
         mirrored = [(SIZE - x, y) for x, y in points]
         polyline(draw, catmull_rom(mirrored), leg_width, FOREGROUND)
@@ -179,9 +251,12 @@ def main() -> None:
         sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
     )
 
+    write_web_favicon(public)
+
     print(f"已生成 {build / 'icon.png'}")
     print(f"已生成 {build / 'icon.ico'}")
     print(f"已生成 {resources / 'icon.png'}")
+    print(f"已生成 {public / 'favicon.svg'}")
 
 
 if __name__ == "__main__":
