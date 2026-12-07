@@ -12,6 +12,7 @@ import {
   Cpu,
   ListTodo,
   ListTree,
+  Network,
   Settings2,
   Trash2,
   Wrench,
@@ -373,6 +374,13 @@ export function SidebarNav({
             to="/tasks"
             icon={<ListTodo size={17} />}
             label="Agent 运行记录"
+            expanded={expanded}
+            onNavigate={onNavigate}
+          />
+          <SidebarLink
+            to="/proxies"
+            icon={<Network size={17} />}
+            label="代理监控"
             expanded={expanded}
             onNavigate={onNavigate}
           />

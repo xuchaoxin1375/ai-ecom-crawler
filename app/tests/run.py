@@ -36,6 +36,13 @@ GROUPS = {
         "test_run_config",
         "test_system_metrics",
         "test_diagnostics",
+        "test_proxy_models",
+        "test_proxy_settings",
+        "test_proxy_discovery",
+        "test_proxy_mihomo",
+        "test_proxy_webshare",
+        "test_proxy_service",
+        "test_proxy_monitor",
     ),
     "build": (
         "test_builds",

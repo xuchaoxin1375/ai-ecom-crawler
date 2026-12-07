@@ -1,0 +1,343 @@
+"""Best-effort discovery of local mihomo instances.
+
+Discovery is deliberately conservative: it only returns loopback controllers
+and never writes to a process or config.  Network probing is performed later by
+the service so this module can be unit-tested without sockets.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .models import (
+    InstanceInfo,
+    ListenerInfo,
+    ProxyError,
+    map_listeners,
+    validate_loopback_controller,
+)
+from .settings import ManualInstance
+
+MAX_CONFIG_BYTES = 5 * 1024 * 1024
+MAX_CONFIG_FILES = 40
+_PROCESS_HINTS = ("mihomo", "clash")
+
+
+def _read_yaml(path: Path) -> dict[str, Any] | None:
+    try:
+        if not path.is_file() or path.stat().st_size > MAX_CONFIG_BYTES:
+            return None
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _normalize_controller(value: Any) -> str | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.startswith(("0.0.0.0:", "[::]:", ":::")):
+        text = text.replace("0.0.0.0:", "127.0.0.1:").replace("[::]:", "[::1]:").replace(":::", "[::1]:")
+    try:
+        return validate_loopback_controller(text)
+    except ProxyError:
+        return None
+
+
+def _provider_intervals(config: Mapping[str, Any]) -> dict[str, int | None]:
+    raw = config.get("proxy-providers")
+    result: dict[str, int | None] = {}
+    if not isinstance(raw, Mapping):
+        return result
+    for name, value in raw.items():
+        if not isinstance(value, Mapping):
+            continue
+        try:
+            interval = int(value.get("interval") or 0)
+        except (TypeError, ValueError):
+            interval = 0
+        result[str(name)] = interval or None
+    return result
+
+
+def _listeners(config: Mapping[str, Any]) -> list[ListenerInfo]:
+    raw_listeners = config.get("listeners")
+    raw_rules = config.get("rules")
+    listeners = raw_listeners if isinstance(raw_listeners, list) else []
+    rules = raw_rules if isinstance(raw_rules, list) else []
+    mapped = map_listeners(listeners, rules)
+    return [ListenerInfo(**item) for item in mapped]
+
+
+def _instance_id(controller: str, config_path: str) -> str:
+    digest = hashlib.sha1(f"{controller}|{config_path}".encode()).hexdigest()[:10]
+    return f"mh-{digest}"
+
+
+def _client_label(name: str, home: Path | None) -> str:
+    lowered = name.lower()
+    if home is not None and "clash-verge" in home.name.lower():
+        return "Clash Verge"
+    if "mihomo" in lowered or "clash-meta" in lowered:
+        return "mihomo"
+    if "clash" in lowered:
+        return "Clash"
+    return name or "mihomo"
+
+
+def _label(name: str, home: Path | None, config_path: Path | None, pid: int | None) -> str:
+    client = _client_label(name, home)
+    if home is not None and "clash-verge" in home.name.lower():
+        return "Clash Verge"
+    if home is not None and home.name and home.name not in {".", "/", "\\"}:
+        return f"{client}/{home.name}"
+    if config_path is not None:
+        stem = config_path.name.removesuffix(".generated.yaml").removesuffix(".yaml")
+        if stem:
+            return f"{client}/{stem}"
+    return f"{client}#{pid}" if pid else client
+
+
+def _instance_from_config(
+    controller: str,
+    *,
+    name: str,
+    home: Path | None,
+    config_path: Path | None,
+    pid: int | None,
+    source: str,
+    secret_override: str = "",
+) -> InstanceInfo | None:
+    config = _read_yaml(config_path) if config_path is not None else None
+    config = config or {}
+    secret = str(config.get("secret") or secret_override or "")
+    mixed_port = config.get("mixed-port")
+    try:
+        mixed_port_number = int(mixed_port) if mixed_port is not None else None
+    except (TypeError, ValueError):
+        mixed_port_number = None
+    return InstanceInfo(
+        id=_instance_id(controller, str(config_path or "")),
+        label=_label(name, home, config_path, pid),
+        controller=controller,
+        client=_client_label(name, home),
+        pid=pid,
+        config_path=str(config_path) if config_path is not None else "",
+        home=str(home) if home is not None else "",
+        mixed_port=mixed_port_number,
+        listeners=_listeners(config),
+        provider_intervals=_provider_intervals(config),
+        source=source,
+        secret=secret,
+    )
+
+
+def _parse_cmdline(cmdline: Iterable[str]) -> dict[str, str]:
+    args = [str(item) for item in cmdline]
+    flags = {
+        "-d": "home",
+        "--directory": "home",
+        "-home": "home",
+        "-f": "config",
+        "--config": "config",
+        "-ext-ctl": "controller",
+        "--ext-ctl": "controller",
+        "-secret": "secret",
+        "--secret": "secret",
+    }
+    result: dict[str, str] = {}
+    index = 0
+    while index < len(args):
+        token = args[index]
+        lowered = token.lower()
+        key = flags.get(lowered)
+        if key is None and "=" in token:
+            prefix, _, value = token.partition("=")
+            key = flags.get(prefix.lower())
+            if key is not None and value:
+                result[key] = value
+                index += 1
+                continue
+        if key is not None and index + 1 < len(args):
+            value = args[index + 1]
+            if not value.startswith("-") or key == "secret":
+                result[key] = value
+                index += 2
+                continue
+        index += 1
+    return result
+
+
+def _process_candidates() -> list[InstanceInfo]:
+    try:
+        import psutil
+    except ImportError:  # pragma: no cover - psutil is a runtime dependency
+        return []
+    candidates: list[InstanceInfo] = []
+    for process in psutil.process_iter(["pid", "name", "cmdline"]):
+        try:
+            info = process.info
+            name = str(info.get("name") or "")
+            lowered = name.lower()
+            if not any(hint in lowered for hint in _PROCESS_HINTS):
+                continue
+            cmdline = info.get("cmdline") or []
+            parsed = _parse_cmdline(cmdline)
+            if not parsed.get("config") and not parsed.get("home") and not parsed.get("controller"):
+                continue
+            home = Path(parsed["home"]).expanduser() if parsed.get("home") else None
+            config_path = Path(parsed["config"]).expanduser() if parsed.get("config") else None
+            if config_path is not None and home is not None and not config_path.is_absolute():
+                config_path = home / config_path
+            controller = _normalize_controller(parsed.get("controller"))
+            if controller is None:
+                config = _read_yaml(config_path) if config_path is not None else None
+                controller = _normalize_controller((config or {}).get("external-controller"))
+            if controller is None:
+                continue
+            instance = _instance_from_config(
+                controller,
+                name=name,
+                home=home,
+                config_path=config_path,
+                pid=int(info.get("pid") or 0) or None,
+                source="process",
+                secret_override=str(parsed.get("secret") or ""),
+            )
+            if instance is not None:
+                candidates.append(instance)
+        except (psutil.Error, OSError, ValueError):
+            continue
+    return candidates
+
+
+def _known_config_paths() -> list[Path]:
+    home = Path.home()
+    paths: list[Path] = []
+    for directory in (
+        home / "Desktop" / "mihomo-profiles",
+        home / "mihomo-profiles",
+        home / ".config" / "mihomo",
+        home / ".config" / "clash",
+    ):
+        try:
+            if directory.is_dir():
+                paths.extend(sorted(directory.glob("*.yaml"))[:MAX_CONFIG_FILES])
+        except OSError:
+            continue
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        for relative in (
+            Path("io.github.clash-verge-rev.clash-verge-rev") / "clash-verge.yaml",
+            Path("clash-verge") / "clash-verge.yaml",
+        ):
+            candidate = Path(appdata) / relative
+            if candidate.is_file():
+                paths.append(candidate)
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for path in paths:
+        key = str(path.resolve())
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(path)
+        if len(unique) >= MAX_CONFIG_FILES:
+            break
+    return unique
+
+
+def _config_candidates() -> list[InstanceInfo]:
+    candidates: list[InstanceInfo] = []
+    for path in _known_config_paths():
+        config = _read_yaml(path)
+        if not config:
+            continue
+        controller = _normalize_controller(config.get("external-controller"))
+        if controller is None:
+            continue
+        instance = _instance_from_config(
+            controller,
+            name="mihomo",
+            home=path.parent,
+            config_path=path,
+            pid=None,
+            source="config",
+        )
+        if instance is not None:
+            stem = path.name.removesuffix(".generated.yaml").removesuffix(".yaml")
+            if stem:
+                instance.label = f"mihomo/{stem}"
+            candidates.append(instance)
+    return candidates
+
+
+def _manual_candidates(manual: Iterable[ManualInstance]) -> list[InstanceInfo]:
+    candidates: list[InstanceInfo] = []
+    for item in manual:
+        try:
+            controller = validate_loopback_controller(item.controller)
+        except ProxyError:
+            continue
+        config_path = Path(item.config_path).expanduser() if item.config_path else None
+        instance = _instance_from_config(
+            controller,
+            name="mihomo",
+            home=config_path.parent if config_path is not None else None,
+            config_path=config_path if config_path and config_path.is_file() else None,
+            pid=None,
+            source="manual",
+            secret_override=item.secret,
+        )
+        if instance is None:
+            continue
+        instance.label = item.label.strip() or instance.label
+        candidates.append(instance)
+    return candidates
+
+
+def discover_instances(
+    manual: Iterable[ManualInstance] | None = None,
+) -> list[InstanceInfo]:
+    """Return deduplicated local instances, manual entries first."""
+
+    merged: dict[str, InstanceInfo] = {}
+    for instance in _manual_candidates(manual or []):
+        merged[instance.controller] = instance
+    for instance in _process_candidates():
+        current = merged.get(instance.controller)
+        if current is None:
+            merged[instance.controller] = instance
+            continue
+        # Keep the manual label/secret, but fill process metadata.
+        current.pid = current.pid or instance.pid
+        current.config_path = current.config_path or instance.config_path
+        current.home = current.home or instance.home
+        current.client = current.client or instance.client
+        current.mixed_port = current.mixed_port or instance.mixed_port
+        current.listeners = current.listeners or instance.listeners
+        current.provider_intervals = current.provider_intervals or instance.provider_intervals
+        current.secret = current.secret or instance.secret
+    for instance in _config_candidates():
+        current = merged.get(instance.controller)
+        if current is None:
+            merged[instance.controller] = instance
+            continue
+        current.config_path = current.config_path or instance.config_path
+        current.home = current.home or instance.home
+        current.mixed_port = current.mixed_port or instance.mixed_port
+        current.listeners = current.listeners or instance.listeners
+        current.provider_intervals = current.provider_intervals or instance.provider_intervals
+        current.secret = current.secret or instance.secret
+    return sorted(merged.values(), key=lambda item: (item.label.lower(), item.controller))

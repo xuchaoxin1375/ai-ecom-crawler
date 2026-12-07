@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+
+from ecom_crawler.proxy.models import ProxyError
+from ecom_crawler.runtime.store import TaskStore
+from ecom_crawler.web.app import create_app
+
+CLIENT_HEADERS = {
+    "Host": "127.0.0.1:8765",
+    "Origin": "http://127.0.0.1:8765",
+    "X-Requested-With": "XMLHttpRequest",
+}
+
+
+class FakeMonitor:
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+
+    def list_instances(self, *, refresh: bool = False) -> list[dict[str, Any]]:
+        self.calls.append(("list_instances", refresh))
+        return [{"id": "mh-1", "label": "ch", "status": "online", "secret_set": True}]
+
+    def overview(self) -> dict[str, Any]:
+        return {"instances": [], "totals": {"instances": 0}, "webshare": None, "errors": {}}
+
+    def snapshot(self, instance_id: str) -> dict[str, Any]:
+        if instance_id == "missing":
+            raise ProxyError("PROXY_INSTANCE_NOT_FOUND", "不存在", 404)
+        return {
+            "instance": {"id": instance_id, "label": "ch", "status": "online"},
+            "groups": [],
+            "listeners": [],
+            "traffic": {},
+            "connections": [],
+        }
+
+    def group(self, instance_id: str, group_name: str) -> dict[str, Any]:
+        return {"instance_id": instance_id, "group": {"name": group_name, "members": []}}
+
+    def connections(self, instance_id: str, *, limit: int = 200) -> dict[str, Any]:
+        return {"instance_id": instance_id, "items": [], "active_count": 0, "limit": limit}
+
+    def action(self, instance_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        self.calls.append(("action", instance_id, payload))
+        return {"ok": True, "action": payload["action"], "result": {}}
+
+    def webshare_view(self, *, force: bool = False) -> dict[str, Any]:
+        self.calls.append(("webshare_view", force))
+        return {"configured": False, "settings": {}, "pool": None, "error": None}
+
+    def settings_view(self) -> dict[str, Any]:
+        return {"webshare": {"api_key_masked": "****"}, "instances": []}
+
+    def update_webshare_settings(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self.calls.append(("update_webshare_settings", payload))
+        return {"webshare": {"api_key_masked": "****"}, "instances": []}
+
+    def test_webshare(self) -> dict[str, Any]:
+        return {"plan": {"status": "active"}}
+
+    def manual_instances_view(self) -> list[dict[str, Any]]:
+        return [{"label": "ch", "controller": "http://127.0.0.1:19097", "secret_set": True}]
+
+    def update_manual_instances(self, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        self.calls.append(("update_manual_instances", items))
+        return [{"label": item["label"], "controller": item["controller"], "secret_set": bool(item["secret"])} for item in items]
+
+
+class ProxyRouteTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.db = self.root / "tasks.db"
+        TaskStore(self.db)
+        self.app = create_app(self.db, self.root / "out", self.root / "rules")
+        self.monitor = FakeMonitor()
+        self.app.state.proxy_monitor = self.monitor
+        self.client = TestClient(self.app, headers=CLIENT_HEADERS)
+
+    def tearDown(self) -> None:
+        self.client.close()
+        self.temporary.cleanup()
+
+    def test_instance_routes(self) -> None:
+        response = self.client.get("/api/proxies/instances", params={"refresh": "true"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["instances"][0]["id"], "mh-1")
+        self.assertIn(("list_instances", True), self.monitor.calls)
+        response = self.client.get("/api/proxies/overview")
+        self.assertEqual(response.status_code, 200)
+        response = self.client.get("/api/proxies/instances/mh-1")
+        self.assertEqual(response.status_code, 200)
+        response = self.client.get("/api/proxies/instances/mh-1/connections", params={"limit": 10})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["limit"], 10)
+        response = self.client.get("/api/proxies/instances/mh-1/groups/G")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["group"]["name"], "G")
+
+    def test_error_mapping(self) -> None:
+        response = self.client.get("/api/proxies/instances/missing")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["error"]["code"], "PROXY_INSTANCE_NOT_FOUND")
+
+    def test_action(self) -> None:
+        response = self.client.post(
+            "/api/proxies/instances/mh-1/actions",
+            json={"action": "select", "group": "G", "target": "a"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["action"], "select")
+        action = next(call for call in self.monitor.calls if call[0] == "action")
+        self.assertEqual(action[2]["group"], "G")
+
+    def test_webshare_routes(self) -> None:
+        response = self.client.get("/api/proxies/webshare")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json()["configured"])
+        response = self.client.get("/api/proxies/webshare/settings")
+        self.assertEqual(response.status_code, 200)
+        response = self.client.put(
+            "/api/proxies/webshare/settings",
+            json={"api_key": "secret-key", "refresh_interval": 120},
+        )
+        self.assertEqual(response.status_code, 200)
+        update = next(call for call in self.monitor.calls if call[0] == "update_webshare_settings")
+        self.assertEqual(update[1]["api_key"], "secret-key")
+        response = self.client.post("/api/proxies/webshare/test")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["test"]["plan"]["status"], "active")
+
+    def test_manual_instances(self) -> None:
+        response = self.client.get("/api/proxies/manual-instances")
+        self.assertEqual(response.status_code, 200)
+        response = self.client.put(
+            "/api/proxies/manual-instances",
+            json={"instances": [{"label": "ch", "controller": "http://127.0.0.1:19097", "secret": "s"}]},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["instances"][0]["secret_set"])
+
+    def test_openapi_contains_proxy_paths(self) -> None:
+        schema = self.app.openapi()
+        self.assertIn("/api/proxies/instances", schema["paths"])
+        self.assertIn("/api/proxies/instances/{instance_id}/actions", schema["paths"])
+        self.assertIn("ProxyActionRequest", schema["components"]["schemas"])
+
+    def test_read_only_blocks_writes(self) -> None:
+        read_only_app = create_app(
+            self.db,
+            self.root / "out-ro",
+            self.root / "rules",
+            read_only=True,
+        )
+        read_only_app.state.proxy_monitor = self.monitor
+        client = TestClient(read_only_app, headers=CLIENT_HEADERS)
+        with client:
+            response = client.get("/api/proxies/instances")
+            self.assertEqual(response.status_code, 200)
+            response = client.post(
+                "/api/proxies/instances/mh-1/actions",
+                json={"action": "close_all_connections", "confirmation": True},
+            )
+            self.assertEqual(response.status_code, 403)
+            self.assertEqual(response.json()["error"]["code"], "READ_ONLY")
+            response = client.put(
+                "/api/proxies/webshare/settings",
+                json={"api_key": "x"},
+            )
+            self.assertEqual(response.status_code, 403)
+        client.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

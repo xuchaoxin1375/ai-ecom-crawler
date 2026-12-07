@@ -72,6 +72,13 @@ export function createAppCommands({
       navigate,
     ),
     pageCommand(
+      "page-proxies",
+      "代理监控",
+      "/proxies",
+      "代理 监控 出口 节点 订阅 proxy mihomo webshare",
+      navigate,
+    ),
+    pageCommand(
       "settings-overview",
       "设置总览",
       "/settings",

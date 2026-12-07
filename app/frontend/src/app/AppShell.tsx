@@ -274,17 +274,19 @@ export function AppShell() {
           ? "构建详情"
           : isModelSettings
             ? "模型配置"
-            : isTrash
-              ? "回收站"
-              : isSystemSettings
-                ? (settingsTitle ?? "系统设置")
-                : location.pathname.startsWith("/workbench")
-                  ? "任务工作台"
-                  : location.pathname.startsWith("/tasks")
-                    ? "Agent 运行记录"
-                    : location.pathname.startsWith("/builds")
-                      ? "构建记录"
-                      : "任务工作台";
+            : location.pathname.startsWith("/proxies")
+              ? "代理监控"
+              : isTrash
+                ? "回收站"
+                : isSystemSettings
+                  ? (settingsTitle ?? "系统设置")
+                  : location.pathname.startsWith("/workbench")
+                    ? "任务工作台"
+                    : location.pathname.startsWith("/tasks")
+                      ? "Agent 运行记录"
+                      : location.pathname.startsWith("/builds")
+                        ? "构建记录"
+                        : "任务工作台";
     document.title = `${title} · 电商采集`;
   }, [
     isBuildDetail,

@@ -1,0 +1,532 @@
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { RefreshCw, RotateCw } from "lucide-react";
+
+import {
+  getProxyInstance,
+  getProxyInstances,
+  getProxyOverview,
+  getProxyWebshare,
+  getProxyWebshareSettings,
+  refreshProxyWebshare,
+  runProxyAction,
+  testProxyWebshare,
+  updateProxyManualInstances,
+  updateProxyWebshareSettings,
+  type ProxyActionRequest,
+  type ProxyManualInstanceInput,
+  type ProxyProvider,
+  type ProxyWebshareSettingsUpdate,
+} from "../../lib/api";
+import { useSystemInfo } from "../../lib/systemInfo";
+import { formatRate } from "./proxyFormat";
+import { Badge } from "../../components/ui/Badge";
+import { Button } from "../../components/ui/Button";
+import { ConfirmActionDialog } from "../../components/ui/ConfirmActionDialog";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { ErrorNotice } from "../../components/ui/ErrorNotice";
+import { InlineNotice } from "../../components/ui/InlineNotice";
+import { MetricStrip } from "../../components/ui/MetricStrip";
+import { PageHeader } from "../../components/ui/PageHeader";
+import { Select } from "../../components/ui/Input";
+import { Tabs } from "../../components/ui/Tabs";
+import { Toast, useToast } from "../../components/ui/Toast";
+import { ProxyInstanceDetail } from "./ProxyInstanceDetail";
+import { WebsharePanel } from "./WebsharePanel";
+import { instanceStatusLabel, instanceStatusTone } from "./proxyFormat";
+
+const PAGE_TABS = [
+  { key: "instances", label: "mihomo 实例" },
+  { key: "pools", label: "代理池" },
+] as const;
+
+type PageTab = (typeof PAGE_TABS)[number]["key"];
+
+/**
+ * Provider registry for the pools tab. New providers register here and use
+ * the same page tab + `provider` URL parameter instead of adding another
+ * top-level tab.
+ */
+const POOL_PROVIDERS = [{ id: "webshare", label: "Webshare" }] as const;
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function actionLabel(action: ProxyActionRequest["action"]): string {
+  return {
+    select: "切换节点",
+    delay: "测速",
+    refresh_provider: "刷新订阅",
+    close_connection: "关闭连接",
+    close_all_connections: "关闭全部连接",
+    set_mode: "切换模式",
+    apply_config: "应用配置",
+  }[action];
+}
+
+export function ProxiesPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const queryClient = useQueryClient();
+  const system = useSystemInfo();
+  const readOnly = system.data?.runtime.read_only ?? false;
+  const instanceParam = searchParams.get("instance") ?? "";
+  const view = searchParams.get("view") ?? "overview";
+  const poolGroup = searchParams.get("pool") ?? "all";
+  const tab: PageTab = searchParams.get("tab") === "pools" ? "pools" : "instances";
+  const providerParam = searchParams.get("provider") ?? "";
+  const activeProvider =
+    POOL_PROVIDERS.find((item) => item.id === providerParam) ?? POOL_PROVIDERS[0];
+  const { toast, showToast, dismissToast } = useToast();
+  const [actionError, setActionError] = useState("");
+  const [pendingProvider, setPendingProvider] = useState<ProxyProvider | null>(null);
+  const [closeAllOpen, setCloseAllOpen] = useState(false);
+
+  const overview = useQuery({
+    queryKey: ["proxies", "overview"],
+    queryFn: ({ signal }) => getProxyOverview(signal),
+    enabled: tab === "instances",
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
+  });
+  const instances = useMemo(
+    () => overview.data?.instances ?? [],
+    [overview.data?.instances],
+  );
+  const activeId = useMemo(() => {
+    if (instanceParam && instances.some((item) => item.id === instanceParam)) {
+      return instanceParam;
+    }
+    return (
+      instances.find((item) => item.status === "online")?.id ?? instances[0]?.id ?? ""
+    );
+  }, [instanceParam, instances]);
+
+  useEffect(() => {
+    if (tab !== "instances" || !activeId || activeId === instanceParam) return;
+    const next = new URLSearchParams(searchParams);
+    next.set("instance", activeId);
+    setSearchParams(next, { replace: true });
+  }, [activeId, instanceParam, searchParams, setSearchParams, tab]);
+
+  const snapshot = useQuery({
+    queryKey: ["proxies", "instance", activeId],
+    queryFn: ({ signal }) => getProxyInstance(activeId, signal),
+    enabled: tab === "instances" && Boolean(activeId),
+    refetchInterval: 5_000,
+    refetchIntervalInBackground: false,
+  });
+  const webshare = useQuery({
+    queryKey: ["proxies", "webshare"],
+    queryFn: ({ signal }) => getProxyWebshare(false, signal),
+    enabled: tab === "pools",
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  });
+  const settings = useQuery({
+    queryKey: ["proxies", "settings"],
+    queryFn: ({ signal }) => getProxyWebshareSettings(signal),
+    enabled: tab === "pools",
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  });
+
+  const discoverMutation = useMutation({
+    mutationFn: () => getProxyInstances(true),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["proxies", "overview"] });
+      showToast("success", "已重新发现本机实例");
+    },
+    onError: (error) => showToast("error", errorText(error)),
+  });
+
+  const actionMutation = useMutation({
+    mutationFn: (input: { id: string; payload: ProxyActionRequest }) =>
+      runProxyAction(input.id, input.payload),
+    onSuccess: (_data, variables) => {
+      setActionError("");
+      showToast("success", `${actionLabel(variables.payload.action)}已提交`);
+      queryClient.invalidateQueries({
+        queryKey: ["proxies", "instance", variables.id],
+      });
+      queryClient.invalidateQueries({ queryKey: ["proxies", "overview"] });
+    },
+    onError: (error) => {
+      const message = errorText(error);
+      setActionError(message);
+      showToast("error", message);
+    },
+  });
+
+  const refreshWebshareMutation = useMutation({
+    mutationFn: refreshProxyWebshare,
+    onSuccess: (data) => {
+      queryClient.setQueryData(["proxies", "webshare"], data);
+      showToast("success", "Webshare 池已刷新");
+    },
+    onError: (error) => showToast("error", errorText(error)),
+  });
+
+  const saveSettingsMutation = useMutation({
+    mutationFn: updateProxyWebshareSettings,
+    onSuccess: (data) => {
+      queryClient.setQueryData(["proxies", "settings"], data);
+      queryClient.invalidateQueries({ queryKey: ["proxies", "webshare"] });
+      showToast("success", "Webshare 设置已保存");
+    },
+    onError: (error) => showToast("error", errorText(error)),
+  });
+
+  const testMutation = useMutation({
+    mutationFn: testProxyWebshare,
+    onSuccess: (data) => {
+      const plan = (data.test?.plan ?? {}) as { status?: string };
+      showToast(
+        "success",
+        `Webshare 连接正常${plan.status ? ` · 套餐 ${plan.status}` : ""}`,
+      );
+    },
+    onError: (error) => showToast("error", errorText(error)),
+  });
+
+  const manualMutation = useMutation({
+    mutationFn: updateProxyManualInstances,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["proxies", "settings"] });
+      queryClient.invalidateQueries({ queryKey: ["proxies", "overview"] });
+      showToast("success", "手动实例已更新");
+    },
+    onError: (error) => showToast("error", errorText(error)),
+  });
+
+  const webshareBusy =
+    refreshWebshareMutation.isPending ||
+    saveSettingsMutation.isPending ||
+    testMutation.isPending ||
+    manualMutation.isPending;
+
+  function updateParams(updates: Record<string, string>) {
+    const next = new URLSearchParams(searchParams);
+    for (const [key, value] of Object.entries(updates)) {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    }
+    setSearchParams(next, { replace: true });
+  }
+
+  function runAction(payload: ProxyActionRequest) {
+    if (!activeId || readOnly) return;
+    actionMutation.mutate({ id: activeId, payload });
+  }
+
+  function refresh() {
+    if (tab === "instances") {
+      overview.refetch();
+      if (activeId) snapshot.refetch();
+      return;
+    }
+    webshare.refetch();
+    settings.refetch();
+  }
+
+  function copy(text: string, label: string) {
+    navigator.clipboard
+      .writeText(text)
+      .then(() => showToast("success", `已复制${label}`))
+      .catch(() => showToast("error", "复制失败，请手动选择"));
+  }
+
+  const totals = overview.data?.totals;
+  const overviewPending = overview.isPending && !overview.data;
+  const websharePending = webshare.isPending && !webshare.data;
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="运行监控"
+        title="代理监控"
+        description="按页签查看本机 mihomo 实例和代理池；实例页负责高频控制，代理池页按供应商查看账号、分组和成员。"
+        actions={
+          <>
+            <Button variant="secondary" onClick={refresh}>
+              <RefreshCw size={16} aria-hidden="true" />
+              刷新
+            </Button>
+            {tab === "instances" ? (
+              <Button
+                variant="secondary"
+                disabled={discoverMutation.isPending}
+                onClick={() => discoverMutation.mutate()}
+              >
+                <RotateCw size={16} aria-hidden="true" />
+                重新发现
+              </Button>
+            ) : null}
+          </>
+        }
+      />
+
+      {readOnly ? (
+        <InlineNotice tone="info" title="只读预览">
+          当前服务以只读模式运行，代理控制、Webshare 设置和手动实例编辑不可用。
+        </InlineNotice>
+      ) : null}
+
+      {tab === "instances" && actionError ? (
+        <InlineNotice tone="danger" title="代理操作失败">
+          {actionError}
+        </InlineNotice>
+      ) : null}
+
+      <Tabs
+        items={PAGE_TABS}
+        value={tab}
+        onChange={(next) => updateParams({ tab: next === "instances" ? "" : next })}
+        ariaLabel="代理页面视图"
+      />
+
+      {tab === "instances" ? (
+        <>
+          {overview.error ? (
+            <ErrorNotice
+              title="无法读取代理概览"
+              message={errorText(overview.error)}
+              onRetry={() => overview.refetch()}
+            />
+          ) : null}
+
+          <MetricStrip
+            label="代理概览"
+            items={[
+              {
+                label: "实例",
+                value: overviewPending
+                  ? "—"
+                  : `${totals?.online ?? 0} / ${totals?.instances ?? instances.length}`,
+                hint: overviewPending ? "正在发现" : "在线 / 已发现",
+              },
+              {
+                label: "活动连接",
+                value: overviewPending ? "—" : (totals?.active_connections ?? 0),
+                hint: "所有实例合计",
+              },
+              {
+                label: "下载",
+                value: formatRate(totals?.download_rate),
+                hint: "最近采样窗口",
+              },
+              {
+                label: "上传",
+                value: formatRate(totals?.upload_rate),
+                hint: "最近采样窗口",
+              },
+            ]}
+          />
+
+          <div className="grid gap-2 xl:grid-cols-[200px_minmax(0,1fr)] 2xl:gap-6 2xl:grid-cols-[280px_minmax(0,1fr)]">
+            <aside className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-ink">实例</h2>
+                <span className="text-xs text-ink-3">{instances.length} 个</span>
+              </div>
+              {overviewPending ? (
+                <div className="space-y-2" aria-label="正在发现实例">
+                  <div className="h-20 animate-pulse rounded-panel border border-line bg-surface-muted" />
+                  <p className="px-1 text-xs text-ink-3">正在发现本机实例…</p>
+                </div>
+              ) : instances.length === 0 ? (
+                <EmptyState
+                  title="还没有发现实例"
+                  description="确认 mihomo 正在运行，或到「代理池 → Webshare」的手动实例里补充 controller。"
+                />
+              ) : (
+                <>
+                  <div className="xl:hidden">
+                    <Select
+                      aria-label="选择代理实例"
+                      value={activeId}
+                      onChange={(event) =>
+                        updateParams({ instance: event.target.value })
+                      }
+                    >
+                      {instances.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.label} · {instanceStatusLabel(item.status)}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+                  <div className="hidden space-y-2 xl:block">
+                    {instances.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => updateParams({ instance: item.id })}
+                        className={
+                          item.id === activeId
+                            ? "w-full rounded-panel border border-accent bg-accent-soft px-3 py-3 text-left"
+                            : "w-full rounded-panel border border-line bg-surface px-3 py-3 text-left hover:border-line-strong hover:bg-surface-muted"
+                        }
+                      >
+                        <span className="flex flex-col items-start gap-1 2xl:flex-row 2xl:items-center 2xl:justify-between 2xl:gap-2">
+                          <span className="min-w-0 text-sm font-semibold text-ink xl:break-words 2xl:truncate">
+                            {item.label}
+                          </span>
+                          <Badge
+                            className="shrink-0"
+                            tone={instanceStatusTone(item.status)}
+                            dot
+                          >
+                            {instanceStatusLabel(item.status)}
+                          </Badge>
+                        </span>
+                        <span className="mt-1 hidden truncate font-mono text-[11px] text-ink-3 2xl:block">
+                          {item.controller} · mixed {item.mixed_port ?? "—"}
+                        </span>
+                        <span className="mt-1 hidden text-[11px] text-ink-3 2xl:block">
+                          {item.listener_count} 个入口 · {item.source}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </aside>
+
+            <main className="min-w-0">
+              {overviewPending ? (
+                <div className="h-72 animate-pulse rounded-panel border border-line bg-surface-muted" />
+              ) : !activeId ? (
+                <EmptyState
+                  title="选择一个实例"
+                  description="发现实例后，左侧列表会显示 controller、mixed 端口和 listener 数量。"
+                />
+              ) : snapshot.isPending && !snapshot.data ? (
+                <div className="h-72 animate-pulse rounded-panel border border-line bg-surface-muted" />
+              ) : snapshot.error ? (
+                <ErrorNotice
+                  title="无法读取实例详情"
+                  message={errorText(snapshot.error)}
+                  onRetry={() => snapshot.refetch()}
+                />
+              ) : snapshot.data ? (
+                <ProxyInstanceDetail
+                  snapshot={snapshot.data}
+                  view={view}
+                  readOnly={readOnly}
+                  busy={actionMutation.isPending}
+                  onViewChange={(next) => updateParams({ view: next })}
+                  onAction={runAction}
+                  onCopy={copy}
+                  onSetMode={(mode) =>
+                    runAction({
+                      action: "set_mode",
+                      mode,
+                      confirmation: mode !== "rule",
+                    })
+                  }
+                  onCloseAll={() => setCloseAllOpen(true)}
+                  onRefreshProvider={(provider) => setPendingProvider(provider)}
+                />
+              ) : null}
+            </main>
+          </div>
+        </>
+      ) : (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold text-ink">代理池</h2>
+              <p className="mt-1 text-sm text-ink-2">
+                按供应商查看账号、套餐、国家分组和代理成员；其他供应商接入时沿用此页签。
+              </p>
+            </div>
+            {POOL_PROVIDERS.length > 1 ? (
+              <label className="flex flex-col gap-1 text-xs text-ink-3">
+                供应商
+                <Select
+                  aria-label="选择代理池供应商"
+                  value={activeProvider.id}
+                  onChange={(event) => updateParams({ provider: event.target.value })}
+                >
+                  {POOL_PROVIDERS.map((provider) => (
+                    <option key={provider.id} value={provider.id}>
+                      {provider.label}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            ) : (
+              <Badge tone="info" dot={false}>
+                {activeProvider.label}
+              </Badge>
+            )}
+          </div>
+          {activeProvider.id === "webshare" ? (
+            <WebsharePanel
+              view={webshare.data}
+              settings={settings.data}
+              selectedGroup={poolGroup}
+              readOnly={readOnly}
+              busy={webshareBusy}
+              loading={websharePending}
+              onGroupChange={(group) => updateParams({ pool: group })}
+              onRefresh={() => refreshWebshareMutation.mutate()}
+              onSaveSettings={(payload: ProxyWebshareSettingsUpdate) =>
+                saveSettingsMutation.mutate(payload)
+              }
+              onTest={() => testMutation.mutate()}
+              onUpdateManual={(items: ProxyManualInstanceInput[]) =>
+                manualMutation.mutate(items)
+              }
+            />
+          ) : (
+            <EmptyState
+              title="该供应商尚未接入"
+              description="在 POOL_PROVIDERS 注册适配器后再显示账号、分组和代理成员。"
+            />
+          )}
+        </section>
+      )}
+
+      <ConfirmActionDialog
+        open={pendingProvider !== null}
+        title="刷新代理订阅？"
+        description={`将重新下载 ${pendingProvider?.name ?? ""} 的节点列表。`}
+        consequence="刷新会消耗订阅流量，并可能改变当前分组里的节点顺序；不会修改规则或任务配置。"
+        confirmLabel="刷新订阅"
+        busy={actionMutation.isPending}
+        onOpenChange={(open) => {
+          if (!open) setPendingProvider(null);
+        }}
+        onConfirm={() => {
+          if (!pendingProvider) return;
+          runAction({
+            action: "refresh_provider",
+            target: pendingProvider.name,
+            confirmation: true,
+          });
+          setPendingProvider(null);
+        }}
+      />
+
+      <ConfirmActionDialog
+        open={closeAllOpen}
+        title="关闭全部活动连接？"
+        description="该实例当前所有活动连接会被立即断开。"
+        consequence="正在进行的请求可能失败；任务不会停止，后续请求会重新建立连接。"
+        confirmLabel="关闭全部"
+        tone="danger"
+        busy={actionMutation.isPending}
+        onOpenChange={setCloseAllOpen}
+        onConfirm={() => {
+          runAction({ action: "close_all_connections", confirmation: true });
+          setCloseAllOpen(false);
+        }}
+      />
+
+      <Toast toast={toast} onDismiss={dismissToast} />
+    </div>
+  );
+}

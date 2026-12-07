@@ -125,6 +125,13 @@ from ..preview_settings import (
     load_preview_settings,
     validate_preview_settings,
 )
+from ..proxy.models import ProxyError
+from ..proxy.schemas import (
+    ProxyActionRequest,
+    ProxyManualInstancesUpdate,
+    ProxyWebshareSettingsUpdate,
+)
+from ..proxy.service import ProxyMonitor
 from ..rate_policy import (
     RATE_LIMIT_MAX_CONCURRENCY,
     RATE_LIMIT_MAX_DELAY_MS,
@@ -6430,6 +6437,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.store = store
+    app.state.proxy_monitor = ProxyMonitor(Path(store.path).resolve().parent)
     app.state.out_root = root
     app.state.rules_dir = rules
     app.state.worker_managed = manage_worker
@@ -7824,6 +7832,129 @@ def create_app(
             "generated": generated,
             "access": _access_payload(),
         }
+
+    def proxy_error(exc: ProxyError) -> HTTPException:
+        return _error(exc.code, exc.message, exc.status)
+
+    @app.get("/api/proxies/instances")
+    def proxy_instances(refresh: bool = False) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return {"instances": monitor.list_instances(refresh=refresh)}
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.post("/api/proxies/discover")
+    def proxy_discover() -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return {"instances": monitor.list_instances(refresh=True)}
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.get("/api/proxies/overview")
+    def proxy_overview() -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.overview()
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.get("/api/proxies/instances/{instance_id}")
+    def proxy_instance(instance_id: str) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.snapshot(instance_id)
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.get("/api/proxies/instances/{instance_id}/groups/{group_name}")
+    def proxy_instance_group(instance_id: str, group_name: str) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.group(instance_id, group_name)
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.get("/api/proxies/instances/{instance_id}/connections")
+    def proxy_instance_connections(
+        instance_id: str,
+        limit: int = Query(default=200, ge=1, le=200),
+    ) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.connections(instance_id, limit=limit)
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.post("/api/proxies/instances/{instance_id}/actions")
+    def proxy_instance_action(
+        instance_id: str,
+        payload: ProxyActionRequest,
+    ) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.action(instance_id, payload.model_dump())
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.get("/api/proxies/webshare")
+    def proxy_webshare(refresh: bool = False) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.webshare_view(force=refresh)
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.post("/api/proxies/webshare/refresh")
+    def proxy_webshare_refresh() -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.webshare_view(force=True)
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.get("/api/proxies/webshare/settings")
+    def proxy_webshare_settings() -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        return monitor.settings_view()
+
+    @app.put("/api/proxies/webshare/settings")
+    def proxy_webshare_settings_update(
+        payload: ProxyWebshareSettingsUpdate,
+    ) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            monitor.update_webshare_settings(payload.model_dump(exclude_unset=True))
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+        return monitor.settings_view()
+
+    @app.post("/api/proxies/webshare/test")
+    def proxy_webshare_test() -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return {"test": monitor.test_webshare()}
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.get("/api/proxies/manual-instances")
+    def proxy_manual_instances() -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        return {"instances": monitor.manual_instances_view()}
+
+    @app.put("/api/proxies/manual-instances")
+    def proxy_manual_instances_update(
+        payload: ProxyManualInstancesUpdate,
+    ) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            instances = monitor.update_manual_instances(
+                [item.model_dump() for item in payload.instances]
+            )
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+        return {"instances": instances}
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:

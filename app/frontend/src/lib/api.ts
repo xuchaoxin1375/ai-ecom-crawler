@@ -4301,3 +4301,414 @@ export async function downloadDiagnostics(
     filename: match?.[1] ?? "ai-ecom-crawler-diagnostics.zip",
   };
 }
+
+export type ProxyInstanceStatus = "online" | "degraded" | "offline" | "unknown";
+export type ProxyNodeHealth = "alive" | "failed" | "untested" | "disabled";
+export type ProxyListenerMapping = "bound" | "rule" | "rules" | "unknown";
+export type ProxyFreshness = "fresh" | "stale" | "error" | "unknown";
+export type ProxyWebshareStatus =
+  "active" | "bandwidth_limit" | "auth_error" | "rate_limited" | "timeout" | "unknown";
+
+export interface ProxyInstanceSummary {
+  id: string;
+  label: string;
+  controller: string;
+  status: ProxyInstanceStatus;
+  kind: string;
+  client: string;
+  pid: number | null;
+  mixed_port: number | null;
+  version: string;
+  meta: boolean;
+  listener_count: number;
+  source: string;
+  last_seen: string | null;
+  last_error: string;
+  secret_set: boolean;
+}
+
+export interface ProxyListener {
+  name: string;
+  port: number;
+  protocol: string;
+  listen: string;
+  udp: boolean;
+  country: string;
+  bound_group: string | null;
+  mapping: ProxyListenerMapping;
+  active_connections: number;
+}
+
+export interface ProxyGroupMember {
+  name: string;
+  health: ProxyNodeHealth;
+  delay: number | null;
+}
+
+export interface ProxyGroup {
+  name: string;
+  type: string;
+  now: string | null;
+  member_count: number;
+  alive_count: number;
+  untested_count: number;
+  failed_count: number;
+  disabled_count: number;
+  test_url: string;
+  interval: number | null;
+  strategy: string | null;
+  hash_key: string | null;
+  members: ProxyGroupMember[];
+  members_truncated: boolean;
+}
+
+export interface ProxySubscription {
+  upload?: number | null;
+  download?: number | null;
+  total?: number | null;
+  expire?: string | null;
+}
+
+export interface ProxyProvider {
+  name: string;
+  vehicle_type: string;
+  type: string;
+  node_count: number;
+  updated_at: string | null;
+  subscription: ProxySubscription | null;
+  freshness: ProxyFreshness;
+  test_url: string;
+  interval: number | null;
+}
+
+export interface ProxyTraffic {
+  download_total: number;
+  upload_total: number;
+  download_rate: number | null;
+  upload_rate: number | null;
+  sampled_at: string | null;
+  active_connections?: number;
+}
+
+export interface ProxyTrafficPoint {
+  sampled_at: string | null;
+  download_rate: number | null;
+  upload_rate: number | null;
+  download_total: number | null;
+  upload_total: number | null;
+  active_connections: number | null;
+}
+
+export interface ProxyConnection {
+  id: string;
+  host: string;
+  network: string;
+  type: string;
+  chains: string[];
+  rule: string;
+  rule_payload: string;
+  download: number;
+  upload: number;
+  start: string;
+  inbound_name: string;
+  inbound_port: number | null;
+}
+
+export interface ProxySnapshot {
+  instance: ProxyInstanceSummary;
+  config: {
+    mode: string;
+    allow_lan: boolean;
+    tun_enabled: boolean;
+  };
+  listeners: ProxyListener[];
+  groups: ProxyGroup[];
+  providers: ProxyProvider[];
+  traffic: ProxyTraffic;
+  traffic_history: ProxyTrafficPoint[];
+  connections: ProxyConnection[];
+  errors: Record<string, string>;
+  collected_at: string;
+}
+
+export interface ProxyOverviewInstance extends ProxyInstanceSummary {
+  download_rate: number | null;
+  upload_rate: number | null;
+  active_connections: number;
+}
+
+export interface ProxyOverview {
+  instances: ProxyOverviewInstance[];
+  totals: {
+    instances: number;
+    online: number;
+    active_connections: number;
+    download_rate: number;
+    upload_rate: number;
+  };
+  webshare: ProxyWebshareSummary | null;
+  errors: Record<string, string>;
+  discovered_at: string;
+}
+
+export interface ProxyWebshareGroup {
+  key: string;
+  label: string;
+  countries: string[];
+  total: number;
+  valid: number;
+  share: number;
+  last_verification: string | null;
+  cities: Record<string, number>;
+  asn_count: number;
+}
+
+export interface ProxyWebshareProxy {
+  id: string;
+  address: string;
+  port: number;
+  country: string;
+  city: string;
+  asn: string;
+  asn_number: number | null;
+  valid: boolean;
+  last_verification: string | null;
+}
+
+export interface ProxyWebshareStats {
+  bandwidth_total: number;
+  bandwidth_limit_bytes: number;
+  used_ratio: number | null;
+  requests_total: number;
+  requests_successful: number;
+  requests_failed: number;
+  last_request_sent_at: string | null;
+  bandwidth_warning: boolean;
+}
+
+export interface ProxyWebsharePool {
+  plan_id: string;
+  source: string;
+  fetched_at: string;
+  total: number;
+  valid: number;
+  groups: ProxyWebshareGroup[];
+  plan: {
+    id: number | null;
+    status: string | null;
+    bandwidth_limit_gb: number | null;
+    proxy_count: number | null;
+    proxy_type: string | null;
+  };
+  subscription: {
+    plan: number | null;
+    will_renew: boolean;
+    start_date: string | null;
+    end_date: string | null;
+  };
+  stats: ProxyWebshareStats;
+  list_status: {
+    state: string | null;
+    is_proxy_used: boolean;
+  };
+  status: ProxyWebshareStatus;
+  proxies: ProxyWebshareProxy[];
+}
+
+export interface ProxyWebshareSummary {
+  configured: boolean;
+  total: number;
+  valid: number;
+  groups: ProxyWebshareGroup[];
+  status: string | null;
+  fetched_at: string;
+  error: { code: string; message: string } | null;
+}
+
+export interface ProxyWebshareSettings {
+  configured: boolean;
+  api_key_masked: string;
+  download_url_masked: string;
+  outbound_proxy_masked: string;
+  refresh_interval: number;
+  enabled: boolean;
+  source: "env" | "private" | "none";
+}
+
+export interface ProxyManualInstanceSummary {
+  label: string;
+  controller: string;
+  config_path: string;
+  secret_set: boolean;
+}
+
+export interface ProxySettingsView {
+  webshare: ProxyWebshareSettings;
+  instances: ProxyManualInstanceSummary[];
+}
+
+export interface ProxyWebshareView {
+  configured: boolean;
+  settings: ProxyWebshareSettings;
+  pool: ProxyWebsharePool | null;
+  error: { code: string; message: string } | null;
+}
+
+export interface ProxyActionRequest {
+  action:
+    | "select"
+    | "delay"
+    | "refresh_provider"
+    | "close_connection"
+    | "close_all_connections"
+    | "set_mode"
+    | "apply_config";
+  group?: string;
+  target?: string;
+  connection_id?: string;
+  mode?: "rule" | "global" | "direct";
+  url?: string;
+  timeout_ms?: number;
+  confirmation?: boolean;
+  reason?: string;
+}
+
+export interface ProxyActionResponse {
+  ok: boolean;
+  action: string;
+  result: Record<string, unknown>;
+}
+
+export interface ProxyWebshareSettingsUpdate {
+  api_key?: string;
+  download_url?: string;
+  outbound_proxy?: string;
+  refresh_interval?: number;
+  enabled?: boolean;
+}
+
+export interface ProxyManualInstanceInput {
+  label: string;
+  controller: string;
+  config_path: string;
+  secret: string;
+}
+
+export function getProxyOverview(signal?: AbortSignal): Promise<ProxyOverview> {
+  return getJson<ProxyOverview>("/api/proxies/overview", signal);
+}
+
+export function getProxyInstances(
+  refresh = false,
+  signal?: AbortSignal,
+): Promise<{ instances: ProxyInstanceSummary[] }> {
+  return getJson<{ instances: ProxyInstanceSummary[] }>(
+    `/api/proxies/instances${query({ refresh })}`,
+    signal,
+  );
+}
+
+export function getProxyInstance(
+  instanceId: string,
+  signal?: AbortSignal,
+): Promise<ProxySnapshot> {
+  return getJson<ProxySnapshot>(
+    `/api/proxies/instances/${encodeURIComponent(instanceId)}`,
+    signal,
+  );
+}
+
+export function getProxyGroup(
+  instanceId: string,
+  groupName: string,
+  signal?: AbortSignal,
+): Promise<{ instance_id: string; group: ProxyGroup }> {
+  return getJson<{ instance_id: string; group: ProxyGroup }>(
+    `/api/proxies/instances/${encodeURIComponent(instanceId)}/groups/${encodeURIComponent(
+      groupName,
+    )}`,
+    signal,
+  );
+}
+
+export function getProxyConnections(
+  instanceId: string,
+  limit = 200,
+  signal?: AbortSignal,
+): Promise<{
+  instance_id: string;
+  items: ProxyConnection[];
+  active_count: number;
+  collected_at: string | null;
+  errors: Record<string, string>;
+}> {
+  return getJson(
+    `/api/proxies/instances/${encodeURIComponent(
+      instanceId,
+    )}/connections${query({ limit })}`,
+    signal,
+  );
+}
+
+export function runProxyAction(
+  instanceId: string,
+  payload: ProxyActionRequest,
+): Promise<ProxyActionResponse> {
+  return sendJson<ProxyActionResponse>(
+    `/api/proxies/instances/${encodeURIComponent(instanceId)}/actions`,
+    "POST",
+    payload,
+  );
+}
+
+export function getProxyWebshare(
+  refresh = false,
+  signal?: AbortSignal,
+): Promise<ProxyWebshareView> {
+  return getJson<ProxyWebshareView>(
+    `/api/proxies/webshare${query({ refresh })}`,
+    signal,
+  );
+}
+
+export function refreshProxyWebshare(): Promise<ProxyWebshareView> {
+  return sendJson<ProxyWebshareView>("/api/proxies/webshare/refresh", "POST");
+}
+
+export function getProxyWebshareSettings(
+  signal?: AbortSignal,
+): Promise<ProxySettingsView> {
+  return getJson<ProxySettingsView>("/api/proxies/webshare/settings", signal);
+}
+
+export function updateProxyWebshareSettings(
+  payload: ProxyWebshareSettingsUpdate,
+): Promise<ProxySettingsView> {
+  return sendJson<ProxySettingsView>("/api/proxies/webshare/settings", "PUT", payload);
+}
+
+export function testProxyWebshare(): Promise<{ test: Record<string, unknown> }> {
+  return sendJson<{ test: Record<string, unknown> }>(
+    "/api/proxies/webshare/test",
+    "POST",
+  );
+}
+
+export function getProxyManualInstances(
+  signal?: AbortSignal,
+): Promise<{ instances: ProxyManualInstanceSummary[] }> {
+  return getJson<{ instances: ProxyManualInstanceSummary[] }>(
+    "/api/proxies/manual-instances",
+    signal,
+  );
+}
+
+export function updateProxyManualInstances(
+  instances: ProxyManualInstanceInput[],
+): Promise<{ instances: ProxyManualInstanceSummary[] }> {
+  return sendJson<{ instances: ProxyManualInstanceSummary[] }>(
+    "/api/proxies/manual-instances",
+    "PUT",
+    { instances },
+  );
+}

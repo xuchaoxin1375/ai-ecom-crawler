@@ -36,7 +36,7 @@
 - 构建 harness 适配器：`harness/` 提供 `HarnessAdapter`、`OpenCodeHttpAdapter`、`OpenCodeServer`、构建工作区、HTTP/SSE 客户端和事件归一化；真实 `opencode serve` 的 session／事件／权限探针已跑通。
 - 构建期依赖请求桥：每个工作区写入 `request-dependency` 插件，Agent 调用 `request_dependency` 后写 `control/dependencies/requests/<id>.json`；`DependencyBridge` 在 host 侧按 `DependencyPolicy` 返回基线／allowlist 结果、安装 allowlist 包、挂起一次性审批或取消未决请求，再写 `responses/<id>.json`。安装支持 build 解释器的 `pip` 和 `uv pip --python`，安装后用 `importlib.metadata` 验证版本。
 - 任务树与批次退役（2026-12-02）：`batches`、`batch_sites`、`batch_id`、`batch_folders`、`/api/batches/*`、隐藏接入批次和批次导入弹窗均已删除；旧库首次以可写模式打开时直接删除旧表、旧列和旧索引。工作台仅用目录与任务节点组织规则、运行和接入状态；历史设计见 `docs/48`、`docs/58`。
-- 前端：`frontend/` 是唯一 React 前端，覆盖任务工作台（任务树、最近任务、运行信息）、任务列表／详情、构建记录／详情、模型配置和系统设置；批次列表、批次详情、站点详情和批次导入弹窗已退役。
+- 前端：`frontend/` 是唯一 React 前端，覆盖任务工作台（任务树、最近任务、运行信息）、任务列表／详情、构建记录／详情、模型配置、代理监控和系统设置；批次列表、批次详情、站点详情和批次导入弹窗已退役。
 - 任务接入入口：没有规则的任务节点在启动时创建接入构建；构建成功后规则以 `candidate` 安装，任务节点随即拥有可用规则。已有规则的任务可启动运行、查看构建时间线和候选版本；修复默认只产生候选，需在任务详情人工激活。修复 brief 自动带当前任务的计数、覆盖、内容审计、前 10 条质量异常和最多 8 个样本 URL。任务详情提供 SSE 构建时间线（思考、工具调用、可见文本按时间合并；思考默认展开并实时追加）、“验证失败后自动修复 1 轮”、“全量目录”和“归档样例页面”；本地试点默认开启实时思考并写入 trace，`ECOM_BUILD_CAPTURE_REASONING=0`／`ECOM_BUILD_PERSIST_REASONING=0` 可关闭；构建启动前 host 机会式探测 robots.txt，只把 `Sitemap:` URL 注入 brief，失败不阻塞，不读整份、不按 disallow 拦截；构建 workspace 写入 `work/AGENTS.md` 固定阅读顺序和“不要读 robots 全文”的规则；全量目录只提高规则目标商品数，验证仍用少量商品，通过后从任务节点启动全量采集，不设商品数或时长上限。
 - 描述块合成与审计：规则可用 `compose` 按 DOM 顺序合并叙事正文、`ul.feature-list`、规格标签页等多个块，块级去重并支持 `exclude_selectors` 排除促销角标；`extract.fields.description_html.audit.blocks` 声明必须进入最终描述的页面块。主机验证会检查 `content_audit.description_gaps`，有缺口时触发自动修复；任务结果的 `content_audit` 记录审计商品数和缺口样例，任务详情显示“内容完整度”。
 - 已采数据预览：站点详情在任务运行中每 3 秒刷新最近有效商品，展示图片、名称、价格、品牌／分类和来源链接；任务结束后保留最近 10 条预览。下方“CSV 表格预览”按导出 9 列结构分页展示（运行中读 `products.jsonl`，结束后读 `products.csv`），支持关键词搜索、字段范围、缺图／缺价／缺描述筛选、表头排序和行复制；输入完整 URL 可核查本次运行的 CSV 命中与工作项状态；点击主图在弹窗内查看大图并支持缩放、复制 URL、下载和打开原图，点击“查看全文”在弹窗内查看完整描述并支持复制文本／HTML 和打开商品页链接。
@@ -58,7 +58,7 @@
 - `src/ecom_crawler/`：应用代码。
 - `src/ecom_crawler/runtime/`、`executor/`：从 R06 抽取的静态运行时和提取器；`runtime/browser.py` 是 Patchright CDP 浏览器 fetcher。
 - `src/ecom_crawler/web/`：本地 FastAPI 应用。
-- `frontend/`：React 19 + TypeScript + Vite + Tailwind v4 的唯一前端（任务工作台 + 任务列表／详情 + 构建记录 + 模型配置 + 系统设置）；批次管理面已删除；构建产物挂在 `/`；设计依据见 `docs/35` 和 ADR 0012。
+- `frontend/`：React 19 + TypeScript + Vite + Tailwind v4 的唯一前端（任务工作台 + 任务列表／详情 + 构建记录 + 模型配置 + 代理监控 + 系统设置）；批次管理面已删除；构建产物挂在 `/`；设计依据见 `docs/35` 和 ADR 0012。
 - `src/ecom_crawler/execution.py`、`bridge.py`：执行入口与 R06→D02 转换。
 - `schemas/`：候选输入、内部商品记录和任务结果的 JSON Schema。
 - `tests/`：T1 契约／单元测试和本地 fixture 集成测试，无外部网络。
@@ -116,6 +116,14 @@ cd ..\..
 
 Node 版本以仓库根 `.nvmrc` 为准（当前 24），CI 也从该文件读取。前端改动提交前用 `npm --prefix app/frontend run verify` 跑与 CI 相同的 lint、typecheck、test、format 检查和 build。
 
+列表、表格或响应式改动还要在用户实际入口 `8765` 上跑几何检查，并实际打开截图逐张审阅：
+
+```powershell
+python -X utf8 -m uv run --project app --extra dev --frozen python scripts/check_ui_geometry.py --base-url http://127.0.0.1:8765 --require-tables --screenshot-dir /path/to/evidence/geometry
+```
+
+脚本检查页面横向溢出、表头相对滚动容器偏移、表头/首行对齐和控制台错误；截图是辅助证据，不能替代 Agent 实际查看。只生成截图、只给路径或只跑脚本，视觉验收仍记为 `NOT_RUN`。
+
 启动服务（数据放仓库外，路径替换为本机证据库）：
 
 ```powershell
@@ -124,7 +132,7 @@ New-Item -ItemType Directory -Force -Path $data, "$data\out", "$data\rules" | Ou
 python -m uv run --project app ecom-crawler serve --db "$data\tasks.db" --out-root "$data\out" --rules-dir "$data\rules" --port 8765
 ```
 
-打开 `http://127.0.0.1:8765/workbench`；任务入口是 `http://127.0.0.1:8765/tasks`，构建记录入口是 `http://127.0.0.1:8765/builds`。停止用 `Ctrl+C`；重启前先停旧实例并继续使用 8765。服务启动后才构建 `frontend/dist` 时，要重启服务才可用。
+打开 `http://127.0.0.1:8765/workbench`；任务入口是 `http://127.0.0.1:8765/tasks`，构建记录入口是 `http://127.0.0.1:8765/builds`，代理监控入口是 `http://127.0.0.1:8765/proxies`。停止用 `Ctrl+C`；重启前先停旧实例并继续使用 8765。服务启动后才构建 `frontend/dist` 时，要重启服务才可用。
 
 前端外壳几何门禁（需 8765 已运行）：
 
@@ -242,6 +250,17 @@ python -m uv run --project app ecom-crawler serve --db "$data\tasks.db" --out-ro
 - **持久化**：局域网开关和密钥哈希写入本地 SQLite，重启后继续生效。以回环启动时，页面提供 `--host 0.0.0.0 --port <port>` 重启参数；如果还没有密钥，先生成再重启。
 - **边界**：关闭局域网时仍要求密钥，避免同网段伪造回环 Host；页面不采集系统 CPU／内存，不提供 TLS、多用户或公网暴露。
 - **只读预览**：`--read-only` 下可以查看系统状态和登录，但开关、自定义／随机密钥按钮禁用；退出登录仍可用。
+
+### 代理监控
+
+入口是 `http://127.0.0.1:8765/proxies`（侧栏“采集工作台 → 代理监控”）。页面级页签是 `mihomo 实例` 和 `代理池`：实例页自动发现本机 mihomo（进程、常见配置目录和手动 controller），读取控制 API 的版本、模式、分组、listener、provider 订阅、累计流量和活动连接；1280 起左侧实例列表可见，窄屏用下拉切换。代理池页按供应商展示，当前供应商 Webshare，按“全部／美国／欧洲／英国／德国／法国／意大利／西班牙／其他”分组，显示账号套餐、带宽、请求和失败统计；`provider` 查询和 `POOL_PROVIDERS` 注册表为后续供应商预留，不按供应商新增顶级页签。原生页提供切换 Selector 节点、按组测速、刷新 provider、关闭单条／全部连接和切换模式；完整控制面板（metacubexd）在 P3 提供。
+
+- 只接受回环 controller（`localhost`、`127.0.0.0/8`、`::1`）；controller secret 从运行时配置读取，不返回前端、不写日志或偏好导出。
+- Webshare API key、名单下载 URL 和出站代理保存在 `<db 所在目录>/proxy/proxy-sources.json`（仓库外私有配置），也支持 `ECOM_WEBSHARE_API_KEY`、`ECOM_WEBSHARE_DOWNLOAD_URL`、`ECOM_WEBSHARE_PROXY` 环境变量覆盖；API 只返回掩码，页面可保存、测试或清除 key。
+- 流量／连接 5 秒刷新，分组／provider 结构 30 秒，实例发现 60 秒；`--read-only` 下隐藏控制、保存和手动实例编辑，写接口返回 403 `READ_ONLY`。
+- 边界：不支持非回环 controller、TUN／系统代理管理、任务自动选出口或 v2rayN；应用接管的 Webshare 国家分组配置（P2）和 metacubexd iframe（P3）尚未实现。
+- 分组、监听、连接、订阅和 Webshare 池统一走 `components/ui/ListTable`（组合 `DataTable` 和标准工具条），提供列宽、列显隐、密度、排序和默认 `top-0`；宽表操作列固定在右侧，页面本身不横向溢出。
+- 设计见 [124](../docs/124-代理监控与出口控制设计.md)，spec 与验证记录见 [SPEC-124](../docs/specs/SPEC-124.md)。后端 `api` 组包含代理监控模块；前端使用共享 `ListTable`、`DataTable`、`Badge`、`MetricStrip` 和 `ConfirmActionDialog`。
 
 ## CLI
 

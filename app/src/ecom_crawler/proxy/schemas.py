@@ -1,0 +1,46 @@
+"""Request models for the proxy monitoring API."""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class ProxyActionRequest(BaseModel):
+    action: Literal[
+        "select",
+        "delay",
+        "refresh_provider",
+        "close_connection",
+        "close_all_connections",
+        "set_mode",
+        "apply_config",
+    ]
+    group: str | None = Field(default=None, max_length=200)
+    target: str | None = Field(default=None, max_length=300)
+    connection_id: str | None = Field(default=None, max_length=200)
+    mode: Literal["rule", "global", "direct"] | None = None
+    url: str | None = Field(default=None, max_length=2048)
+    timeout_ms: int | None = Field(default=None, ge=1000, le=30000)
+    confirmation: bool = False
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class ProxyWebshareSettingsUpdate(BaseModel):
+    api_key: str | None = Field(default=None, max_length=300)
+    download_url: str | None = Field(default=None, max_length=2048)
+    outbound_proxy: str | None = Field(default=None, max_length=500)
+    refresh_interval: int | None = Field(default=None, ge=60, le=86400)
+    enabled: bool | None = None
+
+
+class ProxyManualInstance(BaseModel):
+    label: str = Field(default="", max_length=80)
+    controller: str = Field(min_length=1, max_length=300)
+    config_path: str = Field(default="", max_length=1000)
+    secret: str = Field(default="", max_length=500)
+
+
+class ProxyManualInstancesUpdate(BaseModel):
+    instances: list[ProxyManualInstance] = Field(default_factory=list, max_length=50)

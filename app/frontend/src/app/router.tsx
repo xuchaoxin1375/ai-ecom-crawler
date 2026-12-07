@@ -114,6 +114,14 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        path: "proxies",
+        element: lazyPage(() =>
+          import("../features/proxies/ProxiesPage").then(({ ProxiesPage }) => ({
+            default: ProxiesPage,
+          })),
+        ),
+      },
+      {
         path: "settings",
         element: lazyPage(() =>
           import("../features/settings/SettingsLayout").then(({ SettingsLayout }) => ({
