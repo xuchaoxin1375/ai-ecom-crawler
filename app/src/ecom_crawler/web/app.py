@@ -700,6 +700,8 @@ class RuleCleanupRequest(BaseModel):
     actor: str | None = Field(default=None, max_length=120)
     disposition: Literal["trash", "purge"] = "purge"
     accept_trash: bool = False
+    purge_associated_runs: bool = False
+    accept_run_purge: bool = False
 
 
 class TrashSettingsRequest(BaseModel):
@@ -752,6 +754,76 @@ class RuleCleanupResult(BaseModel):
     disposition: str | None = None
     trash_id: str | None = None
     references: RuleCleanupReferences
+    run_cleanup: dict[str, Any] | None = None
+
+
+class RuleVersionBatchCleanupPreviewRequest(BaseModel):
+    versions: list[str] = Field(min_length=1, max_length=200)
+    purge_associated_runs: bool = False
+
+
+class RuleVersionBatchCleanupPreview(BaseModel):
+    rule_id: str
+    versions: list[str]
+    items: list[RuleVersionCleanupPreview]
+    blockers: dict[str, list[str]] = Field(default_factory=dict)
+    warnings: dict[str, list[str]] = Field(default_factory=dict)
+    deletable_versions: list[str] = Field(default_factory=list)
+    can_proceed: bool
+    total_bytes: int
+
+
+class RuleVersionRunsPreviewRequest(BaseModel):
+    versions: list[str] = Field(min_length=1, max_length=200)
+
+
+class RuleVersionRunPreview(BaseModel):
+    task_id: str
+    state: str
+    outcome: str | None = None
+    created_at: str | None = None
+    finished_at: str | None = None
+    bytes: int = 0
+    files: int = 0
+    feedback_count: int = 0
+    active_builds: list[dict[str, Any]] = Field(default_factory=list)
+    can_purge: bool
+    blockers: list[str] = Field(default_factory=list)
+
+
+class RuleVersionRunsPreview(BaseModel):
+    rule_id: str
+    versions: list[str]
+    run_ids: list[str]
+    run_count: int
+    total_bytes: int
+    can_proceed: bool
+    items: list[RuleVersionRunPreview] = Field(default_factory=list)
+
+
+class RuleVersionBatchCleanupRequest(BaseModel):
+    request_id: str = Field(min_length=1, max_length=200)
+    versions: list[str] = Field(min_length=1, max_length=200)
+    reason: str | None = Field(default=None, max_length=2000)
+    actor: str | None = Field(default=None, max_length=120)
+    disposition: Literal["trash", "purge"] = "trash"
+    accept_trash: bool = False
+    purge_associated_runs: bool = False
+    accept_run_purge: bool = False
+
+
+class RuleVersionBatchCleanupResult(BaseModel):
+    cleanup_id: str
+    rule_id: str
+    versions: list[str]
+    disposition: str
+    status: str
+    total_bytes: int
+    moved_to_trash: bool = False
+    trash_ids: list[str] = Field(default_factory=list)
+    residual_paths: list[str] = Field(default_factory=list)
+    results: list[RuleCleanupResult] = Field(default_factory=list)
+    run_cleanup: dict[str, Any] | None = None
 
 
 class CollectionPolicyRequest(BaseModel):
@@ -2484,20 +2556,30 @@ def _retired_site_rule(
     return None
 
 
-def _rule_cleanup_blockers(references: dict[str, Any]) -> list[str]:
+def _rule_cleanup_blockers(
+    references: dict[str, Any],
+    *,
+    ignore_tasks: bool = False,
+    ignore_feedback: bool = False,
+) -> list[str]:
+    """Hard blockers for deleting a rule version.
+
+    Child versions are now a warning instead of a blocker: the lineage is
+    informational, and keeping the parent record only to preserve
+    ``parent_version`` made every historical version undeletable on the
+    linear derivation chains used by real tasks.
+    """
     blockers: list[str] = []
-    if references.get("tasks"):
-        blockers.append(f"仍有 {references['tasks']} 个任务引用")
+    if references.get("tasks") and not ignore_tasks:
+        blockers.append(f"仍有 {references['tasks']} 个运行引用")
     if references.get("builds_active"):
         blockers.append(f"有 {references['builds_active']} 个进行中的构建引用")
-    if references.get("feedback"):
+    if references.get("feedback") and not ignore_feedback:
         blockers.append(f"仍有 {references['feedback']} 条反馈引用")
     if references.get("site_rules"):
         blockers.append(f"仍是 {references['site_rules']} 个站点的当前规则")
     if references.get("workbench_defs"):
         blockers.append(f"仍有 {references['workbench_defs']} 个任务定义指向")
-    if references.get("child_versions"):
-        blockers.append(f"有 {references['child_versions']} 个新版本以它为父版本")
     return blockers
 
 
@@ -2506,6 +2588,8 @@ def _rule_cleanup_preview(
     rules_dir: Path | None,
     rule_id: str,
     rule_version: str,
+    *,
+    purge_associated_runs: bool = False,
 ) -> dict[str, Any]:
     version = store.get_rule_version(rule_id, rule_version)
     if version is None:
@@ -2520,7 +2604,42 @@ def _rule_cleanup_preview(
             f"当前状态为 {version.status}，只允许清理 candidate、rejected、"
             "superseded 或 retired 版本"
         )
-    blockers.extend(_rule_cleanup_blockers(references))
+    if references.get("child_versions"):
+        warnings.append(
+            f"{references['child_versions']} 个新版本以它为父版本；"
+            "删除后子版本保留，父版本显示为已清理"
+        )
+    ignore_tasks = False
+    ignore_feedback = False
+    if purge_associated_runs:
+        tasks = store.list_rule_version_tasks(
+            rule_id, rule_version, version.sha256
+        )
+        run_previews = _rule_version_run_previews(store, tasks)
+        if tasks and len(tasks) == int(references.get("tasks") or 0):
+            ignore_tasks = True
+        for item in run_previews:
+            if item["can_purge"]:
+                continue
+            detail = "；".join(item["blockers"]) or "当前状态不可彻底删除"
+            blockers.append(f"运行 {item['task_id']}：{detail}")
+        if references.get("feedback"):
+            run_ids = {task.task_id for task in tasks}
+            feedback_rows = store.list_rule_version_feedback(
+                rule_id, rule_version, version.sha256
+            )
+            ignore_feedback = bool(feedback_rows) and all(
+                row.get("task_id") in run_ids
+                or row.get("rerun_task_id") in run_ids
+                for row in feedback_rows
+            )
+    blockers.extend(
+        _rule_cleanup_blockers(
+            references,
+            ignore_tasks=ignore_tasks,
+            ignore_feedback=ignore_feedback,
+        )
+    )
     file_exists = False
     file_bytes = 0
     if rules_dir is None or not rules_dir.is_dir():
@@ -2570,6 +2689,317 @@ def _rule_cleanup_preview(
         "warnings": warnings,
         "can_purge": not blockers,
         "can_trash": not blockers,
+    }
+
+
+def _normalize_batch_rule_versions(versions: list[str]) -> list[str]:
+    normalized: list[str] = []
+    for raw in versions:
+        value = str(raw or "").strip()
+        if not value:
+            raise ValueError("规则版本号不能为空")
+        if value not in normalized:
+            normalized.append(value)
+    if not normalized:
+        raise ValueError("至少需要选择一个规则版本")
+    if len(normalized) > 200:
+        raise ValueError("一次最多处理 200 个规则版本")
+    return normalized
+
+
+def _rule_version_run_previews(
+    store: TaskStore,
+    tasks: list[Any],
+    *,
+    root: Path | None = None,
+    include_stats: bool = False,
+) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for task in tasks:
+        try:
+            preview = store.cleanup_run_preview(task.task_id)
+        except TaskNotFoundError:
+            items.append(
+                {
+                    "task_id": task.task_id,
+                    "state": task.state,
+                    "outcome": task.outcome,
+                    "created_at": task.created_at,
+                    "finished_at": task.finished_at,
+                    "bytes": 0,
+                    "files": 0,
+                    "feedback_count": 0,
+                    "active_builds": [],
+                    "can_purge": False,
+                    "blockers": ["运行记录已不存在"],
+                }
+            )
+            continue
+        if include_stats and root is not None:
+            preview = _with_cleanup_stats(root, preview)
+        blockers = list(preview.get("delete_blockers") or preview.get("blockers") or [])
+        items.append(
+            {
+                "task_id": task.task_id,
+                "state": task.state,
+                "outcome": task.outcome,
+                "created_at": task.created_at,
+                "finished_at": task.finished_at,
+                "bytes": int(preview.get("bytes") or 0),
+                "files": int(preview.get("files") or 0),
+                "feedback_count": int(preview.get("feedback_count") or 0),
+                "active_builds": list(preview.get("active_builds") or []),
+                "can_purge": bool(preview.get("can_purge")),
+                "blockers": blockers,
+            }
+        )
+    return items
+
+
+def _rule_version_runs_preview(
+    store: TaskStore,
+    root: Path,
+    rule_id: str,
+    versions: list[str],
+) -> dict[str, Any]:
+    tasks_by_id: dict[str, Any] = {}
+    for rule_version in versions:
+        version = store.get_rule_version(rule_id, rule_version)
+        if version is None:
+            raise KeyError(f"unknown rule version: {rule_id}@{rule_version}")
+        for task in store.list_rule_version_tasks(
+            rule_id, rule_version, version.sha256
+        ):
+            tasks_by_id.setdefault(task.task_id, task)
+    tasks = sorted(tasks_by_id.values(), key=lambda item: (item.created_at, item.task_id))
+    items = _rule_version_run_previews(
+        store, tasks, root=root, include_stats=True
+    )
+    return {
+        "rule_id": rule_id,
+        "versions": versions,
+        "run_ids": [item["task_id"] for item in items],
+        "run_count": len(items),
+        "total_bytes": sum(int(item["bytes"]) for item in items),
+        "can_proceed": all(bool(item["can_purge"]) for item in items),
+        "items": items,
+    }
+
+
+def _purge_rule_version_runs(
+    store: TaskStore,
+    root: Path,
+    run_ids: list[str],
+    *,
+    request_id: str,
+) -> dict[str, Any]:
+    results: list[dict[str, Any]] = []
+    bytes_total = 0
+    files_total = 0
+    residual_paths: list[str] = []
+    errors: list[str] = []
+    for task_id in run_ids:
+        try:
+            preview = store.cleanup_run_preview(task_id)
+        except TaskNotFoundError as exc:
+            errors.append(f"{task_id}: {exc}")
+            results.append({"task_id": task_id, "status": "FAILED", "error": str(exc)})
+            continue
+        if not preview.get("can_purge"):
+            detail = "；".join(
+                preview.get("delete_blockers") or preview.get("blockers") or []
+            ) or "当前状态不可彻底删除"
+            errors.append(f"{task_id}: {detail}")
+            results.append(
+                {"task_id": task_id, "status": "FAILED", "error": detail}
+            )
+            continue
+        try:
+            path = _task_output_dir(root, task_id)
+            file_result = remove_task_files(path, "full")
+        except (OSError, ValueError) as exc:
+            errors.append(f"{task_id}: {exc}")
+            results.append({"task_id": task_id, "status": "FAILED", "error": str(exc)})
+            continue
+        bytes_total += int(file_result["bytes"])
+        files_total += int(file_result["files"])
+        residual_paths.extend(
+            f"{task_id}/{item}" if item != "." else task_id
+            for item in file_result["residual_paths"]
+        )
+        errors.extend(f"{task_id}: {item}" for item in file_result["errors"])
+        if file_result["residual_paths"]:
+            results.append(
+                {
+                    "task_id": task_id,
+                    "status": "PARTIAL",
+                    "residual_paths": file_result["residual_paths"],
+                }
+            )
+            continue
+        try:
+            store.purge_run(task_id, purge_feedback=True)
+        except (CleanupError, TrashError, TaskNotFoundError, KeyError, ValueError, OSError) as exc:
+            errors.append(f"{task_id}: {exc}")
+            results.append({"task_id": task_id, "status": "FAILED", "error": str(exc)})
+            continue
+        results.append({"task_id": task_id, "status": "DONE"})
+    status = (
+        "PARTIAL"
+        if any(item["status"] != "DONE" for item in results)
+        else "DONE"
+    )
+    return {
+        "cleanup_id": f"{request_id}:runs",
+        "run_ids": run_ids,
+        "results": results,
+        "bytes": bytes_total,
+        "files": files_total,
+        "residual_paths": residual_paths,
+        "errors": errors,
+        "status": status,
+    }
+
+
+def _run_rule_version_run_cleanup(
+    store: TaskStore,
+    root: Path,
+    rule_id: str,
+    versions: list[str],
+    *,
+    request_id: str,
+    reason: str | None = None,
+) -> dict[str, Any] | None:
+    tasks_by_id: dict[str, Any] = {}
+    for rule_version in versions:
+        version = store.get_rule_version(rule_id, rule_version)
+        if version is None:
+            raise KeyError(f"unknown rule version: {rule_id}@{rule_version}")
+        for task in store.list_rule_version_tasks(
+            rule_id, rule_version, version.sha256
+        ):
+            tasks_by_id.setdefault(task.task_id, task)
+    tasks = sorted(tasks_by_id.values(), key=lambda item: (item.created_at, item.task_id))
+    if not tasks:
+        return None
+    items = _rule_version_run_previews(store, tasks, root=root, include_stats=True)
+    if not all(bool(item["can_purge"]) for item in items):
+        raise _error(
+            "RULE_RUN_CLEANUP_BLOCKED",
+            "关联运行仍有未结束状态或活跃构建引用，不能彻底删除",
+            409,
+            {"items": items},
+        )
+    run_ids = [item["task_id"] for item in items]
+    run_request_id = f"{request_id}:runs"
+    existing = store.get_data_cleanup_by_request(run_request_id)
+    if existing is not None:
+        if (
+            existing.get("target_type") != "runs"
+            or existing.get("target_id") != f"rule:{rule_id}"
+            or sorted(existing.get("task_ids") or []) != sorted(run_ids)
+        ):
+            raise _error(
+                "RULE_CLEANUP_CONFLICT",
+                "关联运行清理请求编号已被其他对象使用",
+                409,
+            )
+        if existing.get("status") == "DONE":
+            return {
+                "cleanup_id": existing["cleanup_id"],
+                "run_ids": run_ids,
+                "status": "DONE",
+                "bytes": int(existing.get("bytes") or 0),
+                "files": int(existing.get("files") or 0),
+                "residual_paths": list(existing.get("residual_paths") or []),
+                "errors": [],
+                "results": [],
+                "duplicate": True,
+            }
+        raise _error(
+            "RULE_RUN_CLEANUP_IN_PROGRESS"
+            if existing.get("status") == "RUNNING"
+            else "RULE_CLEANUP_CONFLICT",
+            "关联运行清理仍在执行或已失败，请使用新的请求编号",
+            409,
+        )
+    audit = store.start_data_cleanup(
+        request_id=run_request_id,
+        target_type="runs",
+        target_id=f"rule:{rule_id}",
+        level="delete_run",
+        task_ids=run_ids,
+        feedback_ids=[],
+        summary={
+            "source_request_id": request_id,
+            "versions": versions,
+            "run_ids": run_ids,
+        },
+        disposition="purge",
+    )
+    if audit.get("status") != "RUNNING":
+        raise _error(
+            "RULE_CLEANUP_CONFLICT",
+            "关联运行清理请求编号已被使用",
+            409,
+        )
+    try:
+        result = _purge_rule_version_runs(
+            store, root, run_ids, request_id=request_id
+        )
+    except Exception as exc:
+        store.finish_data_cleanup(
+            run_request_id, status="FAILED", error=str(exc)
+        )
+        raise
+    audit = store.finish_data_cleanup(
+        run_request_id,
+        status=result["status"],
+        bytes=int(result["bytes"]),
+        files=int(result["files"]),
+        residual_paths=list(result["residual_paths"]),
+        error="; ".join(result["errors"]) or None,
+    )
+    result["cleanup_id"] = audit["cleanup_id"]
+    result["audit"] = audit
+    if result["status"] != "DONE":
+        raise _error(
+            "RULE_RUN_CLEANUP_FAILED",
+            "部分关联运行未能彻底删除，版本未删除",
+            409,
+            {"run_cleanup": result},
+        )
+    return result
+
+
+def _rule_batch_cleanup_payload(
+    store: TaskStore,
+    audit: dict[str, Any],
+    *,
+    results: list[dict[str, Any]] | None = None,
+    run_cleanup: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    versions = list((audit.get("summary") or {}).get("versions") or [])
+    if results is None:
+        results = []
+        for version in versions:
+            cleanup = store.get_rule_cleanup_by_request(
+                f"{audit['request_id']}:v:{version}"
+            )
+            if cleanup is not None:
+                results.append(_rule_cleanup_payload(cleanup))
+    return {
+        "cleanup_id": audit["cleanup_id"],
+        "rule_id": audit["target_id"],
+        "versions": versions,
+        "disposition": audit.get("disposition") or "purge",
+        "status": audit["status"],
+        "total_bytes": int(audit.get("bytes") or 0),
+        "moved_to_trash": audit.get("disposition") == "trash",
+        "trash_ids": list(audit.get("trash_ids") or []),
+        "residual_paths": list(audit.get("residual_paths") or []),
+        "results": results,
+        "run_cleanup": run_cleanup,
     }
 
 
@@ -9080,11 +9510,19 @@ def create_app(
         response_model=RuleVersionCleanupPreview,
     )
     def get_rule_cleanup_preview(
-        rule_id: str, rule_version: str
+        rule_id: str,
+        rule_version: str,
+        purge_associated_runs: bool = False,
     ) -> RuleVersionCleanupPreview:
         try:
             return RuleVersionCleanupPreview.model_validate(
-                _rule_cleanup_preview(store, rules, rule_id, rule_version)
+                _rule_cleanup_preview(
+                    store,
+                    rules,
+                    rule_id,
+                    rule_version,
+                    purge_associated_runs=purge_associated_runs,
+                )
             )
         except KeyError as exc:
             raise _error("RULE_NOT_FOUND", str(exc), 404) from exc
@@ -9123,7 +9561,13 @@ def create_app(
                 )
             )
         try:
-            preview = _rule_cleanup_preview(store, rules, rule_id, rule_version)
+            preview = _rule_cleanup_preview(
+                store,
+                rules,
+                rule_id,
+                rule_version,
+                purge_associated_runs=payload.purge_associated_runs,
+            )
         except KeyError as exc:
             raise _error("RULE_NOT_FOUND", str(exc), 404) from exc
         if not preview["can_purge"]:
@@ -9143,6 +9587,47 @@ def create_app(
         version = store.get_rule_version(rule_id, rule_version)
         if version is None:
             raise _error("RULE_NOT_FOUND", "rule version disappeared", 404)
+        run_cleanup: dict[str, Any] | None = None
+        associated_tasks = (
+            store.list_rule_version_tasks(
+                rule_id, rule_version, version.sha256
+            )
+            if payload.purge_associated_runs
+            else []
+        )
+        if associated_tasks:
+            if not payload.accept_run_purge:
+                raise _error(
+                    "RULE_RUN_CLEANUP_CONFIRMATION_REQUIRED",
+                    "删除版本会同时永久删除关联运行，请先确认",
+                    409,
+                    {"requires": ["accept_run_purge"]},
+                )
+            run_cleanup = _run_rule_version_run_cleanup(
+                store,
+                root,
+                rule_id,
+                [rule_version],
+                request_id=payload.request_id,
+                reason=payload.reason,
+            )
+            try:
+                preview = _rule_cleanup_preview(
+                    store,
+                    rules,
+                    rule_id,
+                    rule_version,
+                    purge_associated_runs=True,
+                )
+            except KeyError as exc:
+                raise _error("RULE_NOT_FOUND", str(exc), 404) from exc
+            if not preview["can_purge"]:
+                raise _error(
+                    "RULE_CLEANUP_BLOCKED",
+                    "关联运行已清理，但规则版本仍被其他对象引用",
+                    409,
+                    {"blockers": preview["blockers"], "run_cleanup": run_cleanup},
+                )
         trash_id: str | None = None
         if disposition == "trash":
             settings = _trash_settings(store)
@@ -9201,9 +9686,401 @@ def create_app(
                     logger.exception("failed to move rule file back")
                 store.mark_trash_purged(trash_id)
             raise rule_error(exc) from exc
-        return RuleCleanupResult.model_validate(
-            _finish_rule_cleanup(
-                store, cleanup, rules, disposition=disposition
+        payload_out = _finish_rule_cleanup(
+            store, cleanup, rules, disposition=disposition
+        )
+        payload_out["run_cleanup"] = run_cleanup
+        return RuleCleanupResult.model_validate(payload_out)
+
+    @app.post(
+        "/api/rules/{rule_id}/versions/runs-preview",
+        response_model=RuleVersionRunsPreview,
+    )
+    def get_rule_version_runs_preview(
+        rule_id: str, payload: RuleVersionRunsPreviewRequest
+    ) -> RuleVersionRunsPreview:
+        try:
+            versions = _normalize_batch_rule_versions(payload.versions)
+            return RuleVersionRunsPreview.model_validate(
+                _rule_version_runs_preview(store, root, rule_id, versions)
+            )
+        except ValueError as exc:
+            raise _error("INVALID_VERSIONS", str(exc), 422) from exc
+        except KeyError as exc:
+            raise _error("RULE_NOT_FOUND", str(exc), 404) from exc
+
+    @app.post(
+        "/api/rules/{rule_id}/versions/batch-cleanup-preview",
+        response_model=RuleVersionBatchCleanupPreview,
+    )
+    def get_rule_version_batch_cleanup_preview(
+        rule_id: str, payload: RuleVersionBatchCleanupPreviewRequest
+    ) -> RuleVersionBatchCleanupPreview:
+        try:
+            versions = _normalize_batch_rule_versions(payload.versions)
+        except ValueError as exc:
+            raise _error("INVALID_VERSIONS", str(exc), 422) from exc
+        items: list[dict[str, Any]] = []
+        blockers: dict[str, list[str]] = {}
+        warnings: dict[str, list[str]] = {}
+        for version in versions:
+            try:
+                preview = _rule_cleanup_preview(
+                    store,
+                    rules,
+                    rule_id,
+                    version,
+                    purge_associated_runs=payload.purge_associated_runs,
+                )
+            except KeyError as exc:
+                raise _error(
+                    "RULE_NOT_FOUND", str(exc), 404, {"rule_version": version}
+                ) from exc
+            items.append(preview)
+            if preview["blockers"]:
+                blockers[version] = list(preview["blockers"])
+            if preview["warnings"]:
+                warnings[version] = list(preview["warnings"])
+        deletable = [version for version in versions if version not in blockers]
+        return RuleVersionBatchCleanupPreview.model_validate(
+            {
+                "rule_id": rule_id,
+                "versions": versions,
+                "items": items,
+                "blockers": blockers,
+                "warnings": warnings,
+                "deletable_versions": deletable,
+                "can_proceed": not blockers,
+                "total_bytes": sum(int(item["bytes"]) for item in items),
+            }
+        )
+
+    @app.post(
+        "/api/rules/{rule_id}/versions/batch-cleanup",
+        response_model=RuleVersionBatchCleanupResult,
+    )
+    def batch_cleanup_rule_versions(
+        rule_id: str, payload: RuleVersionBatchCleanupRequest
+    ) -> RuleVersionBatchCleanupResult:
+        try:
+            versions = _normalize_batch_rule_versions(payload.versions)
+        except ValueError as exc:
+            raise _error("INVALID_VERSIONS", str(exc), 422) from exc
+        disposition = payload.disposition
+        existing = store.get_data_cleanup_by_request(payload.request_id)
+        if existing is not None:
+            if (
+                existing.get("target_type") != "rule_versions"
+                or existing.get("target_id") != rule_id
+            ):
+                raise _error(
+                    "RULE_CLEANUP_CONFLICT",
+                    "batch request ID belongs to another target",
+                    409,
+                )
+            summary = existing.get("summary") or {}
+            existing_versions = list(summary.get("versions") or [])
+            if (
+                sorted(existing_versions) != sorted(versions)
+                or (summary.get("disposition") or existing.get("disposition"))
+                != disposition
+            ):
+                raise _error(
+                    "RULE_CLEANUP_CONFLICT",
+                    "batch request ID belongs to another version set or disposition",
+                    409,
+                )
+            if existing.get("status") == "RUNNING":
+                raise _error(
+                    "RULE_CLEANUP_IN_PROGRESS",
+                    "batch cleanup is still running",
+                    409,
+                )
+            if existing.get("status") == "FAILED":
+                raise _error(
+                    "RULE_CLEANUP_FAILED",
+                    existing.get("error") or "batch cleanup failed",
+                    409,
+                )
+            run_audit = store.get_data_cleanup_by_request(
+                f"{payload.request_id}:runs"
+            )
+            return RuleVersionBatchCleanupResult.model_validate(
+                _rule_batch_cleanup_payload(
+                    store,
+                    existing,
+                    run_cleanup=(
+                        {
+                            "cleanup_id": run_audit["cleanup_id"],
+                            "run_ids": list(run_audit.get("task_ids") or []),
+                            "status": run_audit.get("status"),
+                            "bytes": int(run_audit.get("bytes") or 0),
+                            "results": [],
+                        }
+                        if run_audit is not None
+                        else None
+                    ),
+                )
+            )
+
+        previews: list[dict[str, Any]] = []
+        for version in versions:
+            try:
+                preview = _rule_cleanup_preview(
+                    store,
+                    rules,
+                    rule_id,
+                    version,
+                    purge_associated_runs=payload.purge_associated_runs,
+                )
+            except KeyError as exc:
+                raise _error(
+                    "RULE_NOT_FOUND", str(exc), 404, {"rule_version": version}
+                ) from exc
+            previews.append(preview)
+        blockers = {
+            version: preview["blockers"]
+            for version, preview in zip(versions, previews, strict=True)
+            if preview["blockers"]
+        }
+        if blockers:
+            raise _error(
+                "RULE_CLEANUP_BLOCKED",
+                "有规则版本仍被引用，整批未执行",
+                409,
+                {"blockers": blockers, "items": previews},
+            )
+        if disposition == "trash" and not payload.accept_trash:
+            raise _error(
+                "RULE_CLEANUP_CONFIRMATION_REQUIRED",
+                "规则版本会移入回收站，请先确认",
+                409,
+                {"requires": ["accept_trash"]},
+            )
+
+        run_cleanup: dict[str, Any] | None = None
+        if payload.purge_associated_runs:
+            run_preview = _rule_version_runs_preview(
+                store, root, rule_id, versions
+            )
+            if run_preview["run_count"] and not payload.accept_run_purge:
+                raise _error(
+                    "RULE_RUN_CLEANUP_CONFIRMATION_REQUIRED",
+                    "删除版本会同时永久删除关联运行，请先确认",
+                    409,
+                    {"requires": ["accept_run_purge"], "run_count": run_preview["run_count"]},
+                )
+            if run_preview["run_count"] and not run_preview["can_proceed"]:
+                raise _error(
+                    "RULE_RUN_CLEANUP_BLOCKED",
+                    "关联运行仍有未结束状态或活跃构建引用，整批未执行",
+                    409,
+                    {"items": run_preview["items"]},
+                )
+            run_cleanup = _run_rule_version_run_cleanup(
+                store,
+                root,
+                rule_id,
+                versions,
+                request_id=payload.request_id,
+                reason=payload.reason,
+            )
+            # Re-check versions after run deletion so a newly-created reference
+            # cannot slip through.
+            previews = []
+            for version in versions:
+                try:
+                    preview = _rule_cleanup_preview(
+                        store,
+                        rules,
+                        rule_id,
+                        version,
+                        purge_associated_runs=True,
+                    )
+                except KeyError as exc:
+                    raise _error(
+                        "RULE_NOT_FOUND", str(exc), 404, {"rule_version": version}
+                    ) from exc
+                previews.append(preview)
+            blockers = {
+                version: preview["blockers"]
+                for version, preview in zip(versions, previews, strict=True)
+                if preview["blockers"]
+            }
+            if blockers:
+                raise _error(
+                    "RULE_CLEANUP_BLOCKED",
+                    "关联运行已清理，但规则版本仍被其他对象引用",
+                    409,
+                    {
+                        "blockers": blockers,
+                        "items": previews,
+                        "run_cleanup": run_cleanup,
+                    },
+                )
+
+        audit = store.start_data_cleanup(
+            request_id=payload.request_id,
+            target_type="rule_versions",
+            target_id=rule_id,
+            level="cleanup_rule_versions",
+            task_ids=[],
+            feedback_ids=[],
+            summary={
+                "versions": versions,
+                "disposition": disposition,
+                "purge_associated_runs": bool(payload.purge_associated_runs),
+                "run_cleanup_id": (run_cleanup or {}).get("cleanup_id"),
+            },
+            disposition=disposition,
+        )
+        if audit.get("status") != "RUNNING":
+            raise _error(
+                "RULE_CLEANUP_CONFLICT",
+                "batch cleanup request is already running or completed",
+                409,
+            )
+
+        trash_items: list[dict[str, Any]] = []
+        try:
+            if disposition == "trash":
+                settings = _trash_settings(store)
+                expires_at = _trash_expires_at(settings["retention_days"])
+                for preview in previews:
+                    version = store.get_rule_version(
+                        rule_id, str(preview["rule_version"])
+                    )
+                    if version is None:
+                        raise RuleVersionError(
+                            f"unknown rule version: {rule_id}@{preview['rule_version']}"
+                        )
+                    path = _resolve_rule_path(rules, version.path)
+                    if path is not None and path.is_file():
+                        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                        if digest != version.sha256:
+                            raise RuleVersionError(
+                                f"规则文件哈希与账本不一致：{rule_id}@{version.rule_version}"
+                            )
+                    item = store.create_trash_item(
+                        request_id=f"{payload.request_id}:v:{version.rule_version}",
+                        kind="rule_version",
+                        label=f"{rule_id}@{version.rule_version}",
+                        payload=store.build_rule_trash_payload(
+                            rule_id, version.rule_version
+                        ),
+                        files_path=None,
+                        bytes_count=0,
+                        process_bytes=0,
+                        expires_at=expires_at,
+                    )
+                    moved = {"moved": False, "bytes": 0}
+                    if rules is not None:
+                        moved = move_rule_file_to_trash(
+                            rules, version.path, item["trash_id"]
+                        )
+                    store.update_trash_item(
+                        item["trash_id"],
+                        status="READY",
+                        files_path=trash_relative(item["trash_id"]),
+                        bytes_count=int(moved.get("bytes") or 0),
+                    )
+                    trash_items.append(
+                        {
+                            "trash_id": item["trash_id"],
+                            "path": version.path,
+                            "rule_version": version.rule_version,
+                        }
+                    )
+            cleanup_specs = []
+            trash_by_version = {
+                str(item["rule_version"]): item for item in trash_items
+            }
+            for preview in previews:
+                version = store.get_rule_version(
+                    rule_id, str(preview["rule_version"])
+                )
+                if version is None:
+                    raise RuleVersionError(
+                        f"unknown rule version: {rule_id}@{preview['rule_version']}"
+                    )
+                trash = trash_by_version.get(version.rule_version)
+                cleanup_specs.append(
+                    {
+                        "rule_version": version.rule_version,
+                        "sha256": version.sha256,
+                        "path": version.path,
+                        "bytes": int(preview["bytes"]),
+                        "references": preview["references"],
+                        "trash_id": trash["trash_id"] if trash else None,
+                    }
+                )
+            cleanups = store.purge_rule_versions(
+                rule_id,
+                cleanup_specs,
+                request_id=payload.request_id,
+                disposition=disposition,
+                actor=payload.actor or "local-user",
+                reason=payload.reason,
+            )
+        except (RuleVersionError, OSError, ValueError) as exc:
+            for item in trash_items:
+                try:
+                    if rules is not None:
+                        restore_result = restore_rule_file(
+                            rules, item["trash_id"], str(item["path"])
+                        )
+                        if not restore_result.get("restored"):
+                            store.mark_trash_failed(
+                                item["trash_id"],
+                                "规则文件无法移回原路径",
+                            )
+                            continue
+                    store.mark_trash_purged(item["trash_id"])
+                except (OSError, ValueError, KeyError):
+                    logger.exception("failed to roll back rule trash item")
+            store.finish_data_cleanup(
+                payload.request_id, status="FAILED", error=str(exc)
+            )
+            if isinstance(exc, RuleVersionError):
+                raise rule_error(exc) from exc
+            raise _error(
+                "RULE_CLEANUP_FILES",
+                f"规则版本文件处理失败：{exc}",
+                409,
+            ) from exc
+
+        results: list[dict[str, Any]] = []
+        residual_paths: list[str] = []
+        for cleanup in cleanups:
+            if disposition == "trash":
+                updated = store.update_rule_cleanup_file(
+                    cleanup["cleanup_id"],
+                    file_removed=True,
+                    residual_path=None,
+                )
+                results.append(_rule_cleanup_payload(updated))
+                continue
+            result = _finish_rule_cleanup(
+                store, cleanup, rules, disposition="purge"
+            )
+            results.append(result)
+            if result["residual_path"]:
+                residual_paths.append(result["residual_path"])
+        total_bytes = sum(int(item["bytes"]) for item in results)
+        audit = store.finish_data_cleanup(
+            payload.request_id,
+            status="PARTIAL" if residual_paths else "DONE",
+            bytes=total_bytes,
+            files=len(results),
+            residual_paths=residual_paths,
+            trash_ids=[item["trash_id"] for item in trash_items] or None,
+        )
+        return RuleVersionBatchCleanupResult.model_validate(
+            _rule_batch_cleanup_payload(
+                store,
+                audit,
+                results=results,
+                run_cleanup=run_cleanup,
             )
         )
 

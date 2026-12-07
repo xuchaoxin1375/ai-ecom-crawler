@@ -1675,6 +1675,11 @@
       },
       "RuleCleanupRequest": {
         "properties": {
+          "accept_run_purge": {
+            "default": false,
+            "title": "Accept Run Purge",
+            "type": "boolean"
+          },
           "accept_trash": {
             "default": false,
             "title": "Accept Trash",
@@ -1700,6 +1705,11 @@
             ],
             "title": "Disposition",
             "type": "string"
+          },
+          "purge_associated_runs": {
+            "default": false,
+            "title": "Purge Associated Runs",
+            "type": "boolean"
           },
           "reason": {
             "anyOf": [
@@ -1785,6 +1795,18 @@
           "rule_version": {
             "title": "Rule Version",
             "type": "string"
+          },
+          "run_cleanup": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Cleanup"
           },
           "sha256": {
             "title": "Sha256",
@@ -2064,6 +2086,247 @@
         "title": "RuleRollbackRequest",
         "type": "object"
       },
+      "RuleVersionBatchCleanupPreview": {
+        "properties": {
+          "blockers": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Blockers",
+            "type": "object"
+          },
+          "can_proceed": {
+            "title": "Can Proceed",
+            "type": "boolean"
+          },
+          "deletable_versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Deletable Versions",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RuleVersionCleanupPreview"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Versions",
+            "type": "array"
+          },
+          "warnings": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Warnings",
+            "type": "object"
+          }
+        },
+        "required": [
+          "rule_id",
+          "versions",
+          "items",
+          "can_proceed",
+          "total_bytes"
+        ],
+        "title": "RuleVersionBatchCleanupPreview",
+        "type": "object"
+      },
+      "RuleVersionBatchCleanupPreviewRequest": {
+        "properties": {
+          "purge_associated_runs": {
+            "default": false,
+            "title": "Purge Associated Runs",
+            "type": "boolean"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions"
+        ],
+        "title": "RuleVersionBatchCleanupPreviewRequest",
+        "type": "object"
+      },
+      "RuleVersionBatchCleanupRequest": {
+        "properties": {
+          "accept_run_purge": {
+            "default": false,
+            "title": "Accept Run Purge",
+            "type": "boolean"
+          },
+          "accept_trash": {
+            "default": false,
+            "title": "Accept Trash",
+            "type": "boolean"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor"
+          },
+          "disposition": {
+            "default": "trash",
+            "enum": [
+              "trash",
+              "purge"
+            ],
+            "title": "Disposition",
+            "type": "string"
+          },
+          "purge_associated_runs": {
+            "default": false,
+            "title": "Purge Associated Runs",
+            "type": "boolean"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "request_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "request_id",
+          "versions"
+        ],
+        "title": "RuleVersionBatchCleanupRequest",
+        "type": "object"
+      },
+      "RuleVersionBatchCleanupResult": {
+        "properties": {
+          "cleanup_id": {
+            "title": "Cleanup Id",
+            "type": "string"
+          },
+          "disposition": {
+            "title": "Disposition",
+            "type": "string"
+          },
+          "moved_to_trash": {
+            "default": false,
+            "title": "Moved To Trash",
+            "type": "boolean"
+          },
+          "residual_paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Residual Paths",
+            "type": "array"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/RuleCleanupResult"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "run_cleanup": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Cleanup"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          },
+          "trash_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Trash Ids",
+            "type": "array"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cleanup_id",
+          "rule_id",
+          "versions",
+          "disposition",
+          "status",
+          "total_bytes"
+        ],
+        "title": "RuleVersionBatchCleanupResult",
+        "type": "object"
+      },
       "RuleVersionCleanupPreview": {
         "properties": {
           "blockers": {
@@ -2322,6 +2585,161 @@
           "created_at"
         ],
         "title": "RuleVersionRecord",
+        "type": "object"
+      },
+      "RuleVersionRunPreview": {
+        "properties": {
+          "active_builds": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Active Builds",
+            "type": "array"
+          },
+          "blockers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blockers",
+            "type": "array"
+          },
+          "bytes": {
+            "default": 0,
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "can_purge": {
+            "title": "Can Purge",
+            "type": "boolean"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "feedback_count": {
+            "default": 0,
+            "title": "Feedback Count",
+            "type": "integer"
+          },
+          "files": {
+            "default": 0,
+            "title": "Files",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "state",
+          "can_purge"
+        ],
+        "title": "RuleVersionRunPreview",
+        "type": "object"
+      },
+      "RuleVersionRunsPreview": {
+        "properties": {
+          "can_proceed": {
+            "title": "Can Proceed",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RuleVersionRunPreview"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "rule_id": {
+            "title": "Rule Id",
+            "type": "string"
+          },
+          "run_count": {
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "run_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Run Ids",
+            "type": "array"
+          },
+          "total_bytes": {
+            "title": "Total Bytes",
+            "type": "integer"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rule_id",
+          "versions",
+          "run_ids",
+          "run_count",
+          "total_bytes",
+          "can_proceed"
+        ],
+        "title": "RuleVersionRunsPreview",
+        "type": "object"
+      },
+      "RuleVersionRunsPreviewRequest": {
+        "properties": {
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions"
+        ],
+        "title": "RuleVersionRunsPreviewRequest",
         "type": "object"
       },
       "SiteRuleActive": {
@@ -5982,6 +6400,153 @@
         "summary": "List Rule Versions"
       }
     },
+    "/api/rules/{rule_id}/versions/batch-cleanup": {
+      "post": {
+        "operationId": "batch_cleanup_rule_versions_api_rules__rule_id__versions_batch_cleanup_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleVersionBatchCleanupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleVersionBatchCleanupResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Batch Cleanup Rule Versions"
+      }
+    },
+    "/api/rules/{rule_id}/versions/batch-cleanup-preview": {
+      "post": {
+        "operationId": "get_rule_version_batch_cleanup_preview_api_rules__rule_id__versions_batch_cleanup_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleVersionBatchCleanupPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleVersionBatchCleanupPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Rule Version Batch Cleanup Preview"
+      }
+    },
+    "/api/rules/{rule_id}/versions/runs-preview": {
+      "post": {
+        "operationId": "get_rule_version_runs_preview_api_rules__rule_id__versions_runs_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "rule_id",
+            "required": true,
+            "schema": {
+              "title": "Rule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleVersionRunsPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleVersionRunsPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Rule Version Runs Preview"
+      }
+    },
     "/api/rules/{rule_id}/versions/{rule_version}": {
       "get": {
         "operationId": "get_rule_version_api_rules__rule_id__versions__rule_version__get",
@@ -6108,6 +6673,16 @@
             "schema": {
               "title": "Rule Version",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "purge_associated_runs",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Purge Associated Runs",
+              "type": "boolean"
             }
           }
         ],

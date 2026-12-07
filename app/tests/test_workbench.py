@@ -4319,3 +4319,223 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(
             second.json()["error"]["code"], "WORKBENCH_TASK_ACTIVE"
         )
+
+    def start_run_with_rule(self, node_id: str, rule_version: str) -> str:
+        started = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={
+                "rule_version": rule_version,
+                "acknowledge_historical": True,
+                "acknowledge_stale": True,
+                "acknowledge_unlimited": True,
+            },
+        )
+        self.assertEqual(started.status_code, 202, started.text)
+        task_id = started.json()["task"]["task_id"]
+        self.store.update_task(task_id, state="FINISHED", outcome="COMPLETED")
+        self.write_cleanup_files(task_id)
+        return task_id
+
+    def test_rule_version_child_lineage_is_a_warning(self) -> None:
+        _, node_id = self.create_task_node()
+        self.attach_fixture_rule(
+            node_id, version="2026.11.29-2", status="superseded", activate=False
+        )
+        self.attach_fixture_rule(
+            node_id,
+            version="2026.11.29-3",
+            status="superseded",
+            activate=False,
+            parent_version="2026.11.29-2",
+        )
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+
+        preview = self.client.get(
+            f"/api/rules/{definition.rule_id}/versions/2026.11.29-2/cleanup-preview"
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertEqual(body["blockers"], [])
+        self.assertTrue(body["can_purge"])
+        self.assertTrue(
+            any("以它为父版本" in warning for warning in body["warnings"])
+        )
+
+    def test_rule_version_batch_preview_blocks_referenced_versions(self) -> None:
+        _, node_id = self.create_task_node()
+        self.attach_fixture_rule(
+            node_id, version="2026.11.29-2", status="superseded", activate=False
+        )
+        self.attach_fixture_rule(
+            node_id, version="2026.11.29-3", status="superseded", activate=False
+        )
+        run_id = self.start_run_with_rule(node_id, "2026.11.29-3")
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+
+        preview = self.client.post(
+            f"/api/rules/{definition.rule_id}/versions/batch-cleanup-preview",
+            json={"versions": ["2026.11.29-2", "2026.11.29-3"]},
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertFalse(body["can_proceed"])
+        self.assertEqual(body["deletable_versions"], ["2026.11.29-2"])
+        self.assertIn("2026.11.29-3", body["blockers"])
+
+        runs = self.client.post(
+            f"/api/rules/{definition.rule_id}/versions/runs-preview",
+            json={"versions": ["2026.11.29-3"]},
+        )
+        self.assertEqual(runs.status_code, 200, runs.text)
+        run_body = runs.json()
+        self.assertEqual(run_body["run_ids"], [run_id])
+        self.assertTrue(run_body["can_proceed"])
+        self.assertEqual(run_body["items"][0]["task_id"], run_id)
+
+    def test_rule_version_batch_cleanup_is_all_or_nothing(self) -> None:
+        _, node_id = self.create_task_node()
+        self.attach_fixture_rule(
+            node_id, version="2026.11.29-2", status="superseded", activate=False
+        )
+        self.attach_fixture_rule(
+            node_id, version="2026.11.29-3", status="superseded", activate=False
+        )
+        self.start_run_with_rule(node_id, "2026.11.29-3")
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+
+        blocked = self.client.post(
+            f"/api/rules/{definition.rule_id}/versions/batch-cleanup",
+            json={
+                "request_id": "batch-blocked",
+                "versions": ["2026.11.29-2", "2026.11.29-3"],
+                "disposition": "trash",
+                "accept_trash": True,
+            },
+        )
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        self.assertEqual(
+            blocked.json()["error"]["code"], "RULE_CLEANUP_BLOCKED"
+        )
+        self.assertIsNotNone(
+            self.store.get_rule_version(definition.rule_id, "2026.11.29-2")
+        )
+
+        cleaned = self.client.post(
+            f"/api/rules/{definition.rule_id}/versions/batch-cleanup",
+            json={
+                "request_id": "batch-ok",
+                "versions": ["2026.11.29-2"],
+                "disposition": "trash",
+                "accept_trash": True,
+            },
+        )
+        self.assertEqual(cleaned.status_code, 200, cleaned.text)
+        cleaned_body = cleaned.json()
+        self.assertEqual(cleaned_body["status"], "DONE")
+        self.assertEqual(cleaned_body["versions"], ["2026.11.29-2"])
+        self.assertTrue(cleaned_body["moved_to_trash"])
+        self.assertEqual(len(cleaned_body["trash_ids"]), 1)
+        self.assertIsNone(
+            self.store.get_rule_version(definition.rule_id, "2026.11.29-2")
+        )
+
+        replay = self.client.post(
+            f"/api/rules/{definition.rule_id}/versions/batch-cleanup",
+            json={
+                "request_id": "batch-ok",
+                "versions": ["2026.11.29-2"],
+                "disposition": "trash",
+                "accept_trash": True,
+            },
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json()["cleanup_id"], cleaned_body["cleanup_id"])
+
+    def test_rule_version_cleanup_can_purge_associated_runs(self) -> None:
+        _, node_id = self.create_task_node()
+        self.attach_fixture_rule(
+            node_id, version="2026.11.29-3", status="superseded", activate=False
+        )
+        run_id = self.start_run_with_rule(node_id, "2026.11.29-3")
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        run_dir = self.out_root / run_id
+        self.assertTrue(run_dir.is_dir())
+
+        missing_ack = self.client.post(
+            f"/api/rules/{definition.rule_id}/versions/2026.11.29-3/cleanup",
+            json={
+                "request_id": "single-runs-confirm",
+                "disposition": "purge",
+                "purge_associated_runs": True,
+            },
+        )
+        self.assertEqual(missing_ack.status_code, 409, missing_ack.text)
+        self.assertEqual(
+            missing_ack.json()["error"]["code"],
+            "RULE_RUN_CLEANUP_CONFIRMATION_REQUIRED",
+        )
+
+        cleaned = self.client.post(
+            f"/api/rules/{definition.rule_id}/versions/2026.11.29-3/cleanup",
+            json={
+                "request_id": "single-runs",
+                "disposition": "purge",
+                "purge_associated_runs": True,
+                "accept_run_purge": True,
+            },
+        )
+        self.assertEqual(cleaned.status_code, 200, cleaned.text)
+        body = cleaned.json()
+        self.assertEqual(body["run_cleanup"]["run_ids"], [run_id])
+        self.assertEqual(body["run_cleanup"]["status"], "DONE")
+        self.assertIsNone(self.store.get_task(run_id))
+        self.assertIsNone(
+            self.store.get_rule_version(definition.rule_id, "2026.11.29-3")
+        )
+        self.assertFalse(run_dir.exists())
+
+    def test_rule_version_cleanup_blocks_active_associated_runs(self) -> None:
+        _, node_id = self.create_task_node()
+        self.attach_fixture_rule(
+            node_id, version="2026.11.29-3", status="superseded", activate=False
+        )
+        started = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={
+                "rule_version": "2026.11.29-3",
+                "acknowledge_historical": True,
+                "acknowledge_stale": True,
+                "acknowledge_unlimited": True,
+            },
+        )
+        self.assertEqual(started.status_code, 202, started.text)
+        task_id = started.json()["task"]["task_id"]
+        self.store.update_task(task_id, state="PAUSED")
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+
+        preview = self.client.post(
+            f"/api/rules/{definition.rule_id}/versions/runs-preview",
+            json={"versions": ["2026.11.29-3"]},
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertFalse(preview.json()["can_proceed"])
+
+        blocked = self.client.post(
+            f"/api/rules/{definition.rule_id}/versions/2026.11.29-3/cleanup",
+            json={
+                "request_id": "single-runs-active",
+                "disposition": "purge",
+                "purge_associated_runs": True,
+                "accept_run_purge": True,
+            },
+        )
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        self.assertIsNotNone(
+            self.store.get_rule_version(definition.rule_id, "2026.11.29-3")
+        )
+        self.assertIsNotNone(self.store.get_task(task_id))

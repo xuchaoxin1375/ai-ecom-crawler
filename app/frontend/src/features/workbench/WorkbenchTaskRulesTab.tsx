@@ -11,6 +11,7 @@ import {
   GitBranch,
   Play,
   ShieldCheck,
+  Trash2,
 } from "lucide-react";
 import {
   activateWorkbenchTaskRule,
@@ -21,17 +22,21 @@ import {
 } from "../../lib/api";
 import { formatTime } from "../../lib/format";
 import { Badge } from "../../components/ui/Badge";
+import { BulkActionBar } from "../../components/ui/BulkActionBar";
 import { Button } from "../../components/ui/Button";
 import { ConfirmActionDialog } from "../../components/ui/ConfirmActionDialog";
 import { DataTable, type DataTableColumn } from "../../components/ui/DataTable";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InlineNotice } from "../../components/ui/InlineNotice";
-import { Select } from "../../components/ui/Input";
+import { Checkbox, Select } from "../../components/ui/Input";
 import {
   TableViewToggle,
   type TableViewOption,
 } from "../../components/ui/TableViewToggle";
+import { useRowSelection } from "../../components/ui/useRowSelection";
 import { cn } from "../../lib/cn";
+import { RuleVersionBatchCleanupDialog } from "../rules/RuleVersionBatchCleanupDialog";
+import { RuleVersionCleanupDialog } from "../rules/RuleVersionCleanupDialog";
 import { RuleSourceDialog } from "../rules/RuleSourceDialog";
 import {
   switchBlockedReason,
@@ -128,6 +133,11 @@ export function WorkbenchTaskRulesTab({
   const [switchTarget, setSwitchTarget] = useState<WorkbenchTaskRuleRecord | null>(
     null,
   );
+  const [deleteTarget, setDeleteTarget] = useState<WorkbenchTaskRuleRecord | null>(
+    null,
+  );
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchVersions, setBatchVersions] = useState<string[]>([]);
   const [view, setView] = useState<RuleView>(readRuleView);
   const [sortKey, setSortKey] = useState<RuleSortKey>("version");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
@@ -159,6 +169,23 @@ export function WorkbenchTaskRulesTab({
       return (a < b ? -1 : 1) * direction;
     });
   }, [versions, sortKey, sortDirection]);
+  const selection = useRowSelection(
+    versions,
+    (version) => version.rule_version,
+    nodeId,
+  );
+  const selectableVersions = useMemo(
+    () => sortedVersions.filter((version) => !version.is_current),
+    [sortedVersions],
+  );
+  const selectedDeletable = useMemo(
+    () =>
+      selection.selectedRows
+        .filter((version) => !version.is_current)
+        .map((version) => version.rule_version),
+    [selection.selectedRows],
+  );
+  const showSelection = !readOnly && selectableVersions.length > 0;
 
   function changeView(next: RuleView) {
     setView(next);
@@ -255,6 +282,47 @@ export function WorkbenchTaskRulesTab({
   }
 
   const columns: DataTableColumn<WorkbenchTaskRuleRecord>[] = [
+    ...(showSelection
+      ? [
+          {
+            key: "select",
+            header: (
+              <Checkbox
+                aria-label="选择当前列表全部可删除版本"
+                checked={selection.allSelected(selectableVersions)}
+                indeterminate={selection.someSelected(selectableVersions)}
+                onChange={() => selection.toggleVisible(selectableVersions)}
+              />
+            ),
+            label: "选择",
+            width: 44,
+            minWidth: 44,
+            maxWidth: 44,
+            resizable: false,
+            hideable: false,
+            sticky: "left" as const,
+            headerClassName: "px-2",
+            cellClassName: "px-2",
+            skeleton: false,
+            cell: (version: WorkbenchTaskRuleRecord) =>
+              version.is_current ? (
+                <Checkbox
+                  aria-label={`规则版本 ${version.rule_version} 是当前版本，不能删除`}
+                  checked={false}
+                  disabled
+                  title="当前规则不能删除；先切换到其他版本"
+                  onChange={() => undefined}
+                />
+              ) : (
+                <Checkbox
+                  aria-label={`选择规则版本 ${version.rule_version}`}
+                  checked={selection.isSelected(version)}
+                  onChange={() => selection.toggle(version.rule_version)}
+                />
+              ),
+          },
+        ]
+      : []),
     {
       key: "version",
       header: "版本",
@@ -380,6 +448,20 @@ export function WorkbenchTaskRulesTab({
                 设为当前
               </Button>
             ) : null}
+            {!version.is_current ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="text-danger hover:bg-danger-soft hover:text-danger"
+                disabled={readOnly || busy}
+                aria-label={`删除规则版本 ${version.rule_version}`}
+                title={`删除规则版本 ${version.rule_version}`}
+                onClick={() => setDeleteTarget(version)}
+              >
+                <Trash2 size={13} aria-hidden="true" />
+                删除
+              </Button>
+            ) : null}
           </div>
         );
       },
@@ -387,7 +469,7 @@ export function WorkbenchTaskRulesTab({
   ];
 
   return (
-    <div className="space-y-4">
+    <div className={cn("space-y-4", selection.selectedCount > 0 && "pb-40 lg:pb-24")}>
       {blockedReason ? (
         <p className="rounded-panel border border-warning/30 bg-warning-soft px-4 py-3 text-xs leading-5 text-warning">
           {blockedReason}
@@ -526,6 +608,17 @@ export function WorkbenchTaskRulesTab({
         ) : (
           <div>
             <div className="flex flex-wrap items-center justify-start gap-2 border-b border-line px-4 py-2.5 sm:justify-end">
+              {showSelection ? (
+                <div className="mr-auto flex min-h-10 items-center gap-2 text-[11px] text-ink-3 lg:min-h-8">
+                  <Checkbox
+                    aria-label="选择当前列表全部可删除版本"
+                    checked={selection.allSelected(selectableVersions)}
+                    indeterminate={selection.someSelected(selectableVersions)}
+                    onChange={() => selection.toggleVisible(selectableVersions)}
+                  />
+                  <span>全选可删除版本</span>
+                </div>
+              ) : null}
               <div className="inline-flex items-center gap-2 text-[11px] text-ink-3">
                 <label htmlFor="rule-version-sort">排序</label>
                 <div
@@ -591,6 +684,25 @@ export function WorkbenchTaskRulesTab({
                     )}
                   >
                     <div className="flex flex-wrap items-center gap-2">
+                      {showSelection ? (
+                        <Checkbox
+                          aria-label={
+                            version.is_current
+                              ? `规则版本 ${version.rule_version} 是当前版本，不能删除`
+                              : `选择规则版本 ${version.rule_version}`
+                          }
+                          checked={
+                            version.is_current ? false : selection.isSelected(version)
+                          }
+                          disabled={version.is_current}
+                          title={
+                            version.is_current
+                              ? "当前规则不能删除；先切换到其他版本"
+                              : undefined
+                          }
+                          onChange={() => selection.toggle(version.rule_version)}
+                        />
+                      ) : null}
                       <span className="font-mono text-xs font-medium text-ink">
                         {version.rule_version}
                       </span>
@@ -663,6 +775,19 @@ export function WorkbenchTaskRulesTab({
                           设为当前
                         </Button>
                       ) : null}
+                      {!version.is_current ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="text-danger hover:bg-danger-soft hover:text-danger"
+                          disabled={readOnly || busy}
+                          title={`删除规则版本 ${version.rule_version}`}
+                          onClick={() => setDeleteTarget(version)}
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                          删除
+                        </Button>
+                      ) : null}
                     </div>
                     {blocked && !version.is_current ? (
                       <p className="mt-1.5 text-[11px] leading-4 text-ink-3">
@@ -696,9 +821,33 @@ export function WorkbenchTaskRulesTab({
         </p>
       </section>
 
+      <BulkActionBar
+        count={selection.selectedCount}
+        noun="个规则版本"
+        actions={[
+          {
+            key: "delete",
+            label: `删除所选（${selectedDeletable.length}）`,
+            icon: <Trash2 size={13} aria-hidden="true" />,
+            danger: true,
+            disabled: selectedDeletable.length === 0 || busy,
+            hint:
+              selectedDeletable.length === 0
+                ? "所选版本都不可删除；当前规则不能删除。"
+                : "打开批量删除预检",
+            onClick: () => {
+              setBatchVersions(selectedDeletable);
+              setBatchOpen(true);
+            },
+          },
+        ]}
+        onClear={selection.clear}
+        busy={busy}
+      />
+
       {readOnly ? (
         <p className="text-xs text-ink-3">
-          当前是只读服务：可以查看版本和源码，不能切换规则。
+          当前是只读服务：可以查看版本和源码，不能切换规则或删除版本。
         </p>
       ) : null}
       {error ? <ErrorNotice title="规则操作失败" message={error} compact /> : null}
@@ -735,6 +884,46 @@ export function WorkbenchTaskRulesTab({
         ruleId={rules.rule_id}
         ruleVersion={sourceVersion}
         title={`规则源码 ${sourceVersion ?? ""}`}
+      />
+
+      <RuleVersionCleanupDialog
+        open={Boolean(deleteTarget)}
+        ruleId={rules.rule_id}
+        ruleVersion={deleteTarget?.rule_version ?? ""}
+        allowRunPurge
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        onCompleted={(result) => {
+          selection.remove([deleteTarget?.rule_version ?? ""]);
+          setDeleteTarget(null);
+          void refresh();
+          const runCount = result.run_cleanup?.run_ids.length ?? 0;
+          setNotice(
+            `已删除规则版本 ${result.rule_version}${
+              runCount ? `，并彻底删除 ${runCount} 个关联运行` : ""
+            }${result.moved_to_trash ? "（移入回收站）" : ""}。`,
+          );
+        }}
+      />
+
+      <RuleVersionBatchCleanupDialog
+        open={batchOpen}
+        ruleId={rules.rule_id}
+        versions={batchVersions}
+        onOpenChange={setBatchOpen}
+        onCompleted={(result) => {
+          selection.remove(result.versions);
+          setBatchOpen(false);
+          void refresh();
+          setNotice(
+            `已清理 ${result.versions.length} 个规则版本${
+              result.run_cleanup?.run_ids.length
+                ? `，并彻底删除 ${result.run_cleanup.run_ids.length} 个关联运行`
+                : ""
+            }。`,
+          );
+        }}
       />
     </div>
   );

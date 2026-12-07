@@ -4,6 +4,7 @@ import { AlertTriangle, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import {
   getRuleVersionCleanup,
+  getRuleVersionRunsPreview,
   purgeRuleVersion,
   type RuleCleanupResult,
   type RuleVersionCleanupPreview,
@@ -18,6 +19,8 @@ interface RuleVersionCleanupDialogProps {
   ruleVersion: string;
   onOpenChange: (open: boolean) => void;
   onCompleted: (result: RuleCleanupResult) => void;
+  /** Offer to delete runs that reference this version. */
+  allowRunPurge?: boolean;
 }
 
 function requestId(prefix: string): string {
@@ -49,30 +52,49 @@ export function RuleVersionCleanupDialog({
   ruleVersion,
   onOpenChange,
   onCompleted,
+  allowRunPurge = false,
 }: RuleVersionCleanupDialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [disposition, setDisposition] = useState<"trash" | "purge">("trash");
   const [purgeAcknowledged, setPurgeAcknowledged] = useState(false);
   const [warningOpen, setWarningOpen] = useState(false);
+  const [purgeRuns, setPurgeRuns] = useState(false);
+  const [runsAcknowledged, setRunsAcknowledged] = useState(false);
   const previewQuery = useQuery<RuleVersionCleanupPreview>({
-    queryKey: ["rule-cleanup-preview", ruleId, ruleVersion],
-    queryFn: ({ signal }) => getRuleVersionCleanup(ruleId, ruleVersion, signal),
+    queryKey: ["rule-cleanup-preview", ruleId, ruleVersion, purgeRuns],
+    queryFn: ({ signal }) =>
+      getRuleVersionCleanup(ruleId, ruleVersion, {
+        purgeAssociatedRuns: purgeRuns,
+        signal,
+      }),
     enabled: open && Boolean(ruleId && ruleVersion),
     retry: false,
   });
   const preview = previewQuery.data ?? null;
+  const runPreviewQuery = useQuery({
+    queryKey: ["rule-version-runs-preview", ruleId, ruleVersion],
+    queryFn: () => getRuleVersionRunsPreview(ruleId, [ruleVersion]),
+    enabled: open && allowRunPurge && Boolean(ruleId && ruleVersion),
+    retry: false,
+  });
+  const runPreview = runPreviewQuery.data ?? null;
+  const runCount = runPreview?.run_count ?? preview?.references.tasks ?? 0;
+  const runsBlocked = Boolean(runPreview && !runPreview.can_proceed);
   const canProceed =
     Boolean(preview) &&
     (disposition === "trash"
       ? Boolean(preview?.can_trash ?? preview?.can_purge)
-      : Boolean(preview?.can_purge));
+      : Boolean(preview?.can_purge)) &&
+    (!purgeRuns || (Boolean(runPreview) && !runsBlocked));
 
   function handleOpenChange(next: boolean) {
     if (!next) {
       setDisposition("trash");
       setPurgeAcknowledged(false);
       setWarningOpen(false);
+      setPurgeRuns(false);
+      setRunsAcknowledged(false);
       setError("");
     }
     onOpenChange(next);
@@ -80,6 +102,10 @@ export function RuleVersionCleanupDialog({
 
   function requestCleanup() {
     if (!canProceed) return;
+    if (purgeRuns && !runsAcknowledged) {
+      setError("请先勾选确认彻底删除关联运行及数据");
+      return;
+    }
     if (disposition === "purge" && !purgeAcknowledged) {
       setWarningOpen(true);
       return;
@@ -101,6 +127,8 @@ export function RuleVersionCleanupDialog({
             : "从规则版本列表彻底删除",
         disposition,
         accept_trash: disposition === "trash" ? true : undefined,
+        purge_associated_runs: purgeRuns || undefined,
+        accept_run_purge: purgeRuns ? true : undefined,
       });
       onCompleted(result);
       onOpenChange(false);
@@ -139,7 +167,7 @@ export function RuleVersionCleanupDialog({
                   删除规则版本
                 </Dialog.Title>
                 <Dialog.Description className="mt-1 text-sm leading-6 text-ink-2">
-                  只允许删除未被任务、任务定义、反馈、旧站点指针或活跃构建引用的旧版本；当前任务规则需先切换。
+                  只允许删除未被任务定义、反馈、旧站点指针或活跃构建引用的旧版本；当前任务规则需先切换。若旧规则不再保留数据，可在下方同时彻底删除使用它的运行。
                 </Dialog.Description>
               </div>
             </div>
@@ -223,6 +251,115 @@ export function RuleVersionCleanupDialog({
                     {warning}
                   </p>
                 ))}
+
+                {allowRunPurge && runCount > 0 ? (
+                  <div className="rounded-control border border-line bg-surface-muted px-3 py-2.5">
+                    <label className="flex cursor-pointer items-start gap-2 text-xs leading-5 text-ink-2">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 h-3.5 w-3.5 accent-danger"
+                        checked={purgeRuns}
+                        disabled={busy}
+                        aria-label="同时彻底删除关联运行及数据"
+                        onChange={(event) => {
+                          setPurgeRuns(event.target.checked);
+                          setRunsAcknowledged(false);
+                          setError("");
+                        }}
+                      />
+                      <span>
+                        <span className="font-medium text-ink">
+                          同时彻底删除关联运行（{formatNumber(runCount)} 个）
+                        </span>
+                        <span className="mt-0.5 block text-[11px] leading-5 text-ink-3">
+                          永久删除这些运行记录、结果、过程数据和关联反馈，立即释放
+                          {runPreview
+                            ? ` ${formatBytes(runPreview.total_bytes)}`
+                            : "占用"}
+                          ；不可恢复，不进入回收站。
+                        </span>
+                      </span>
+                    </label>
+                    {purgeRuns ? (
+                      <div className="mt-2 border-t border-line pt-2">
+                        {runPreviewQuery.isPending ? (
+                          <p className="text-[11px] text-ink-3" role="status">
+                            正在检查关联运行…
+                          </p>
+                        ) : null}
+                        {runPreviewQuery.isError ? (
+                          <ErrorNotice
+                            title="读取关联运行失败"
+                            message={
+                              runPreviewQuery.error instanceof Error
+                                ? runPreviewQuery.error.message
+                                : "无法读取关联运行。"
+                            }
+                            compact
+                            onRetry={() => void runPreviewQuery.refetch()}
+                          />
+                        ) : null}
+                        {runPreview ? (
+                          <>
+                            <ul className="space-y-1 text-[11px] leading-5 text-ink-2">
+                              {runPreview.items.slice(0, 5).map((item) => (
+                                <li
+                                  key={item.task_id}
+                                  className="flex flex-wrap items-center gap-x-2 gap-y-0.5"
+                                >
+                                  <span className="font-mono text-ink">
+                                    {item.task_id}
+                                  </span>
+                                  <span className="text-ink-3">{item.state}</span>
+                                  <span className="text-ink-3">
+                                    {formatBytes(item.bytes)}
+                                  </span>
+                                  {item.feedback_count ? (
+                                    <span className="text-ink-3">
+                                      反馈 {item.feedback_count}
+                                    </span>
+                                  ) : null}
+                                  {!item.can_purge ? (
+                                    <span className="text-danger">
+                                      {item.blockers.join("；") ||
+                                        "当前状态不可彻底删除"}
+                                    </span>
+                                  ) : null}
+                                </li>
+                              ))}
+                            </ul>
+                            {runPreview.items.length > 5 ? (
+                              <p className="mt-0.5 text-[11px] text-ink-3">
+                                另有 {runPreview.items.length - 5} 个运行未展开。
+                              </p>
+                            ) : null}
+                            {runsBlocked ? (
+                              <p className="mt-1 text-[11px] leading-5 text-danger">
+                                有关联运行未结束或被活跃构建引用，不能同时删除；请先结束或清理这些运行。
+                              </p>
+                            ) : (
+                              <label className="mt-2 flex cursor-pointer items-start gap-2 text-xs leading-5 text-ink-2">
+                                <input
+                                  type="checkbox"
+                                  className="mt-0.5 h-3.5 w-3.5 accent-danger"
+                                  checked={runsAcknowledged}
+                                  disabled={busy}
+                                  aria-label="我已了解关联运行和数据不可恢复"
+                                  onChange={(event) =>
+                                    setRunsAcknowledged(event.target.checked)
+                                  }
+                                />
+                                <span className="font-medium text-ink">
+                                  我已了解关联运行和数据不可恢复
+                                </span>
+                              </label>
+                            )}
+                          </>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 <div className="rounded-control border border-line bg-surface-muted px-3 py-2.5">
                   <p className="mb-2 text-[11px] font-medium text-ink">处理方式</p>

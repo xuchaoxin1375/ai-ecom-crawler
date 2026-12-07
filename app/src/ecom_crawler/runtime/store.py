@@ -5963,6 +5963,31 @@ class TaskStore:
                 connection, rule_id, rule_version, sha256
             )
 
+    def list_rule_version_tasks(
+        self, rule_id: str, rule_version: str, sha256: str
+    ) -> list[Task]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM tasks WHERE "
+                "(plan_id = ? AND plan_version = ?) OR rule_sha256 = ? "
+                "ORDER BY created_at, task_id",
+                (rule_id, rule_version, sha256),
+            ).fetchall()
+        return [_task_from_row(row) for row in rows]
+
+    def list_rule_version_feedback(
+        self, rule_id: str, rule_version: str, sha256: str
+    ) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT feedback_id, task_id, rerun_task_id, status "
+                "FROM quality_feedback WHERE rule_id = ? AND "
+                "(rule_version = ? OR rule_sha256 = ?) "
+                "ORDER BY created_at, feedback_id",
+                (rule_id, rule_version, sha256),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def get_rule_cleanup_by_request(self, request_id: str) -> dict[str, Any] | None:
         with self._connect() as connection:
             row = connection.execute(
@@ -6081,6 +6106,124 @@ class TaskStore:
                 connection.rollback()
                 raise
         return cleanup
+
+    def purge_rule_versions(
+        self,
+        rule_id: str,
+        versions: list[dict[str, Any]],
+        *,
+        request_id: str,
+        disposition: str = "purge",
+        actor: str = "local-user",
+        reason: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Delete several rule versions and write per-version cleanup rows.
+
+        The caller has already moved files into the trash when needed. This
+        method re-checks every version inside one write transaction so a
+        concurrent reference cannot slip between preview and deletion.
+        """
+        if not versions:
+            raise RuleVersionError("no rule versions to clean")
+        now = utc_now()
+        cleanups: list[dict[str, Any]] = []
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                for item in versions:
+                    rule_version = str(item.get("rule_version") or "")
+                    sha256 = str(item.get("sha256") or "")
+                    version_row = connection.execute(
+                        "SELECT * FROM rule_versions WHERE rule_id = ? AND rule_version = ?",
+                        (rule_id, rule_version),
+                    ).fetchone()
+                    if version_row is None:
+                        raise RuleVersionError(
+                            f"unknown rule version: {rule_id}@{rule_version}"
+                        )
+                    version = _rule_version_from_row(version_row)
+                    if version.sha256 != sha256:
+                        raise RuleVersionError(
+                            f"规则文件哈希与账本不一致：{rule_id}@{rule_version}"
+                        )
+                    if version.status not in {
+                        "candidate",
+                        "rejected",
+                        "superseded",
+                        "retired",
+                    }:
+                        raise RuleVersionError(
+                            f"规则版本 {rule_id}@{rule_version} 状态为 "
+                            f"{version.status}，不能清理"
+                        )
+                    current_refs = self._rule_version_references(
+                        connection, rule_id, rule_version, sha256
+                    )
+                    blockers = _rule_cleanup_blockers(current_refs)
+                    if blockers:
+                        raise RuleVersionError(
+                            f"{rule_id}@{rule_version}：" + "；".join(blockers)
+                        )
+                    cleanup_request_id = f"{request_id}:v:{rule_version}"
+                    existing_row = connection.execute(
+                        "SELECT 1 FROM rule_cleanups WHERE request_id = ?",
+                        (cleanup_request_id,),
+                    ).fetchone()
+                    if existing_row is not None:
+                        raise RuleVersionError(
+                            f"cleanup request already exists for {rule_id}@{rule_version}"
+                        )
+                    cleanup = {
+                        "cleanup_id": f"rc-{uuid.uuid4().hex[:12]}",
+                        "request_id": cleanup_request_id,
+                        "rule_id": rule_id,
+                        "rule_version": rule_version,
+                        "sha256": sha256,
+                        "path": str(item.get("path") or version.path),
+                        "bytes": int(item.get("bytes") or 0),
+                        "references": current_refs,
+                        "actor": actor,
+                        "reason": reason,
+                        "file_removed": False,
+                        "residual_path": None,
+                        "disposition": disposition,
+                        "trash_id": item.get("trash_id"),
+                        "created_at": now,
+                    }
+                    connection.execute(
+                        """
+                        INSERT INTO rule_cleanups (
+                            cleanup_id, request_id, rule_id, rule_version, sha256,
+                            path, bytes, references_json, actor, reason, file_removed,
+                            residual_path, disposition, trash_id, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?)
+                        """,
+                        (
+                            cleanup["cleanup_id"],
+                            cleanup["request_id"],
+                            cleanup["rule_id"],
+                            cleanup["rule_version"],
+                            cleanup["sha256"],
+                            cleanup["path"],
+                            cleanup["bytes"],
+                            json_dumps(cleanup["references"]),
+                            cleanup["actor"],
+                            cleanup["reason"],
+                            cleanup["disposition"],
+                            cleanup["trash_id"],
+                            cleanup["created_at"],
+                        ),
+                    )
+                    connection.execute(
+                        "DELETE FROM rule_versions WHERE rule_id = ? AND rule_version = ?",
+                        (rule_id, rule_version),
+                    )
+                    cleanups.append(cleanup)
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        return cleanups
 
     def update_rule_cleanup_file(
         self,
@@ -6585,7 +6728,7 @@ def _rule_version_from_row(row: sqlite3.Row) -> RuleVersion:
 def _rule_cleanup_blockers(references: dict[str, Any]) -> list[str]:
     blockers: list[str] = []
     if references.get("tasks"):
-        blockers.append(f"仍有 {references['tasks']} 个任务引用")
+        blockers.append(f"仍有 {references['tasks']} 个运行引用")
     if references.get("builds_active"):
         blockers.append(f"有 {references['builds_active']} 个进行中的构建引用")
     if references.get("feedback"):
@@ -6594,8 +6737,6 @@ def _rule_cleanup_blockers(references: dict[str, Any]) -> list[str]:
         blockers.append(f"仍是 {references['site_rules']} 个站点的当前规则")
     if references.get("workbench_defs"):
         blockers.append(f"仍有 {references['workbench_defs']} 个任务定义指向")
-    if references.get("child_versions"):
-        blockers.append(f"有 {references['child_versions']} 个新版本以它为父版本")
     return blockers
 
 

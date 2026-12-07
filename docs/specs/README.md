@@ -34,6 +34,7 @@ updated: 2026-12-06
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [SPEC-123](SPEC-123.md) | 规则版本删除与批量删除 | implemented | OpenCode | [123](../123-规则版本删除与批量管理设计.md) | 按本 spec 任务表；待项目方验收 | 单版本删除、表格／卡片多选、批量预检与清理、可选关联运行彻底删除、子版本血缘降为警告已完成 | 后端 `api` 278 项、ruff／OpenAPI；前端 93 文件 620 项、lint／typecheck／design:check／format:check／build；8765 `n-ff444e03c9a6` 1280／390 走查 |
 | [SPEC-122](SPEC-122.md) | 页眉状态按空间收纳 | implemented | OpenCode | [122](../122-页眉状态按空间收纳设计.md) | 按本 spec 任务表；待项目方验收 | 动态收纳、更多菜单、移除面包屑、39 宽度走查已完成 | 前端 93 文件 618 项、verify；8765 320–1600 走查 |
 | [SPEC-118](SPEC-118.md) | 全局命令面板 | verified | OpenCode | [118](../118-命令面板设计.md) | 已验收（2026-12-06）；本切片收口 | 页眉入口、双快捷键、17 条纯文本命令、工作台 `?new=` 深链和退出登录确认已完成 | 前端 90 文件 582 项、lint／typecheck／format／build；8765 1280／390／320 与临时 8896 退出登录走查；证据在仓库外 `workbench/command-palette-20261205/` |
 | [SPEC-121](SPEC-121.md) | 工作台任务树 A 稿落地 | implemented | OpenCode | [121](../121-工作台任务树A稿落地设计.md) | 按本 spec 任务表；待项目方验收 | 状态优先行、标准／紧凑视图、目录聚合、右键分组和 320px 默认宽度已完成 | 前端 91 文件 601 项、lint／typecheck／design:check／format／build；8765 1440／390／320 走查；证据在仓库外 `workbench/tree-a-20261206/` |

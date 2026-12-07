@@ -265,6 +265,9 @@ function stubFetch(
     ruleSource?: unknown;
     rulesPayload?: WorkbenchTaskRulesResponse;
     messagesPayload?: Record<string, unknown>;
+    ruleCleanupPreview?: Record<string, unknown>;
+    ruleRunsPreview?: Record<string, unknown>;
+    ruleBatchPreview?: Record<string, unknown>;
   } = {},
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -437,6 +440,122 @@ function stubFetch(
           },
         },
         202,
+      );
+    }
+    if (url.includes("/versions/batch-cleanup-preview")) {
+      return json(
+        options.ruleBatchPreview ?? {
+          rule_id: value.definition.rule_id,
+          versions: ["2026.11.20-1"],
+          items: [],
+          blockers: {},
+          warnings: {},
+          deletable_versions: ["2026.11.20-1"],
+          can_proceed: true,
+          total_bytes: 1024,
+        },
+      );
+    }
+    if (url.includes("/versions/batch-cleanup") && init?.method === "POST") {
+      return json({
+        cleanup_id: "cln-batch",
+        rule_id: value.definition.rule_id,
+        versions: ["2026.11.19-1", "2026.11.20-1"],
+        disposition: "trash",
+        status: "DONE",
+        total_bytes: 2048,
+        moved_to_trash: true,
+        trash_ids: ["tr-batch-1", "tr-batch-2"],
+        residual_paths: [],
+        results: [],
+        run_cleanup: null,
+      });
+    }
+    if (
+      url.includes("/versions/") &&
+      url.includes("/cleanup") &&
+      init?.method === "POST"
+    ) {
+      return json({
+        purged: false,
+        moved_to_trash: true,
+        cleanup_id: "rc-1",
+        rule_id: value.definition.rule_id,
+        rule_version: "2026.11.20-1",
+        sha256: "b".repeat(64),
+        path: "tasks/n-1/2026.11.20-1.yaml",
+        bytes: 1024,
+        file_removed: false,
+        residual_path: null,
+        disposition: "trash",
+        trash_id: "tr-1",
+        references: {
+          tasks: 1,
+          builds: 0,
+          builds_active: 0,
+          feedback: 0,
+          site_rules: 0,
+          workbench_defs: 0,
+          activations: 1,
+          child_versions: 0,
+          samples: {},
+        },
+        run_cleanup: null,
+      });
+    }
+    if (url.includes("/versions/runs-preview")) {
+      return json(
+        options.ruleRunsPreview ?? {
+          rule_id: value.definition.rule_id,
+          versions: ["2026.11.20-1"],
+          run_ids: ["web-old"],
+          run_count: 1,
+          total_bytes: 1024,
+          can_proceed: true,
+          items: [
+            {
+              task_id: "web-old",
+              state: "FINISHED",
+              outcome: "COMPLETED",
+              created_at: date,
+              finished_at: date,
+              bytes: 1024,
+              files: 3,
+              feedback_count: 0,
+              active_builds: [],
+              can_purge: true,
+              blockers: [],
+            },
+          ],
+        },
+      );
+    }
+    if (url.includes("/versions/") && url.includes("/cleanup-preview")) {
+      return json(
+        options.ruleCleanupPreview ?? {
+          rule_id: value.definition.rule_id,
+          rule_version: "2026.11.20-1",
+          sha256: "b".repeat(64),
+          status: "superseded",
+          path: "tasks/n-1/2026.11.20-1.yaml",
+          file_exists: true,
+          bytes: 1024,
+          references: {
+            tasks: 1,
+            builds: 0,
+            builds_active: 0,
+            feedback: 0,
+            site_rules: 0,
+            workbench_defs: 0,
+            activations: 1,
+            child_versions: 0,
+            samples: {},
+          },
+          blockers: [],
+          warnings: [],
+          can_purge: true,
+          can_trash: true,
+        },
       );
     }
     if (url.includes(`/api/workbench/tasks/${value.node.node_id}/rules`)) {
@@ -784,6 +903,134 @@ it("switches the rule list between table and card views", async () => {
 
   fireEvent.click(screen.getByRole("button", { name: "表格" }));
   expect(await screen.findByRole("table")).toBeVisible();
+});
+
+it("deletes a single rule version after confirming the cleanup", async () => {
+  const base = detail();
+  const rules = taskRules(base);
+  const superseded = {
+    ...rules.versions[0],
+    rule_version: "2026.11.20-1",
+    status: "superseded" as const,
+    is_current: false,
+    activated_at: date,
+    created_at: date,
+    validation_status: "PASSED",
+  };
+  const fetchMock = stubFetch(base, {
+    rulesPayload: {
+      ...rules,
+      versions: [...rules.versions, superseded],
+      version_total: 2,
+    },
+  });
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1", search: "?view=rules" },
+    <WorkbenchTaskDetailPage />,
+    <Route path="/tasks/:taskId" element={<div>运行详情页</div>} />,
+  );
+
+  const supersededCell = await screen.findByText("2026.11.20-1");
+  const supersededRow = supersededCell.closest("tr");
+  expect(supersededRow).not.toBeNull();
+  fireEvent.click(
+    within(supersededRow as HTMLElement).getByRole("button", {
+      name: "删除规则版本 2026.11.20-1",
+    }),
+  );
+
+  expect(await screen.findByText("删除规则版本")).toBeVisible();
+  expect(await screen.findByText(/同时彻底删除关联运行（1 个）/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "移入回收站" }));
+
+  await waitFor(() => {
+    const call = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        String(url).includes(
+          "/api/rules/fixture-local/versions/2026.11.20-1/cleanup",
+        ) && init?.method === "POST",
+    );
+    expect(call).toBeTruthy();
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+      disposition: "trash",
+      accept_trash: true,
+    });
+  });
+});
+
+it("deletes selected rule versions in one batch", async () => {
+  const base = detail();
+  const rules = taskRules(base);
+  const first = {
+    ...rules.versions[0],
+    rule_version: "2026.11.20-1",
+    status: "superseded" as const,
+    is_current: false,
+    activated_at: date,
+    created_at: date,
+    validation_status: "PASSED",
+  };
+  const second = {
+    ...rules.versions[0],
+    rule_version: "2026.11.19-1",
+    status: "rejected" as const,
+    is_current: false,
+    activated_at: null,
+    created_at: date,
+    validation_status: "FAILED",
+  };
+  const fetchMock = stubFetch(base, {
+    rulesPayload: {
+      ...rules,
+      versions: [...rules.versions, first, second],
+      version_total: 3,
+    },
+    ruleBatchPreview: {
+      rule_id: "fixture-local",
+      versions: ["2026.11.19-1", "2026.11.20-1"],
+      items: [],
+      blockers: {},
+      warnings: {},
+      deletable_versions: ["2026.11.19-1", "2026.11.20-1"],
+      can_proceed: true,
+      total_bytes: 2048,
+    },
+  });
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1", search: "?view=rules" },
+    <WorkbenchTaskDetailPage />,
+    <Route path="/tasks/:taskId" element={<div>运行详情页</div>} />,
+  );
+
+  await screen.findByText("2026.11.20-1");
+  fireEvent.click(screen.getByRole("checkbox", { name: "选择规则版本 2026.11.20-1" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "选择规则版本 2026.11.19-1" }));
+  expect(await screen.findByText(/已选/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /删除所选（2）/ }));
+
+  expect(
+    await screen.findByRole("heading", { name: "删除所选规则版本" }),
+  ).toBeVisible();
+  const confirm = await screen.findByRole("button", {
+    name: "删除 2 个版本",
+  });
+  await waitFor(() => expect(confirm).toBeEnabled());
+  fireEvent.click(confirm);
+
+  await waitFor(() => {
+    const call = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        String(url).endsWith("/api/rules/fixture-local/versions/batch-cleanup") &&
+        init?.method === "POST",
+    );
+    expect(call).toBeTruthy();
+    expect(JSON.parse(String(call?.[1]?.body))).toMatchObject({
+      versions: ["2026.11.19-1", "2026.11.20-1"],
+      disposition: "trash",
+    });
+  });
 });
 
 it("separates the current run from history and the current result", async () => {

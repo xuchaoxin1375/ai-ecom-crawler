@@ -1946,6 +1946,26 @@ export interface RuleVersionCleanupPreview {
   can_trash?: boolean;
 }
 
+export interface RuleRunCleanupItem {
+  task_id: string;
+  status: string;
+  error?: string;
+  residual_paths?: string[];
+}
+
+export interface RuleRunCleanupResult {
+  cleanup_id: string;
+  run_ids: string[];
+  status: string;
+  bytes: number;
+  files?: number;
+  residual_paths?: string[];
+  errors?: string[];
+  results: RuleRunCleanupItem[];
+  duplicate?: boolean;
+  audit?: Record<string, unknown>;
+}
+
 export interface RuleCleanupResult {
   purged: boolean;
   moved_to_trash?: boolean;
@@ -1960,6 +1980,56 @@ export interface RuleCleanupResult {
   disposition?: "trash" | "purge" | null;
   trash_id?: string | null;
   references: RuleCleanupReferences;
+  run_cleanup?: RuleRunCleanupResult | null;
+}
+
+export interface RuleVersionRunPreview {
+  task_id: string;
+  state: string;
+  outcome: string | null;
+  created_at: string | null;
+  finished_at: string | null;
+  bytes: number;
+  files: number;
+  feedback_count: number;
+  active_builds: Array<Record<string, unknown>>;
+  can_purge: boolean;
+  blockers: string[];
+}
+
+export interface RuleVersionRunsPreview {
+  rule_id: string;
+  versions: string[];
+  run_ids: string[];
+  run_count: number;
+  total_bytes: number;
+  can_proceed: boolean;
+  items: RuleVersionRunPreview[];
+}
+
+export interface RuleVersionBatchCleanupPreview {
+  rule_id: string;
+  versions: string[];
+  items: RuleVersionCleanupPreview[];
+  blockers: Record<string, string[]>;
+  warnings: Record<string, string[]>;
+  deletable_versions: string[];
+  can_proceed: boolean;
+  total_bytes: number;
+}
+
+export interface RuleVersionBatchCleanupResult {
+  cleanup_id: string;
+  rule_id: string;
+  versions: string[];
+  disposition: string;
+  status: string;
+  total_bytes: number;
+  moved_to_trash: boolean;
+  trash_ids: string[];
+  residual_paths: string[];
+  results: RuleCleanupResult[];
+  run_cleanup?: RuleRunCleanupResult | null;
 }
 
 export interface RuleActivationResponse {
@@ -3817,13 +3887,14 @@ export function restoreSiteRule(
 export function getRuleVersionCleanup(
   ruleId: string,
   ruleVersion: string,
-  signal?: AbortSignal,
+  options?: { purgeAssociatedRuns?: boolean; signal?: AbortSignal },
 ): Promise<RuleVersionCleanupPreview> {
+  const query = options?.purgeAssociatedRuns ? "?purge_associated_runs=true" : "";
   return getJson<RuleVersionCleanupPreview>(
     `/api/rules/${encodeURIComponent(ruleId)}/versions/${encodeURIComponent(
       ruleVersion,
-    )}/cleanup-preview`,
-    signal,
+    )}/cleanup-preview${query}`,
+    options?.signal,
   );
 }
 
@@ -3835,12 +3906,60 @@ export function purgeRuleVersion(
     reason?: string | null;
     disposition?: "trash" | "purge";
     accept_trash?: boolean;
+    purge_associated_runs?: boolean;
+    accept_run_purge?: boolean;
   },
 ): Promise<RuleCleanupResult> {
   return sendJson<RuleCleanupResult>(
     `/api/rules/${encodeURIComponent(ruleId)}/versions/${encodeURIComponent(
       ruleVersion,
     )}/cleanup`,
+    "POST",
+    body,
+  );
+}
+
+export function getRuleVersionRunsPreview(
+  ruleId: string,
+  versions: string[],
+): Promise<RuleVersionRunsPreview> {
+  return sendJson<RuleVersionRunsPreview>(
+    `/api/rules/${encodeURIComponent(ruleId)}/versions/runs-preview`,
+    "POST",
+    { versions },
+  );
+}
+
+export function getRuleVersionsBatchCleanupPreview(
+  ruleId: string,
+  versions: string[],
+  options?: { purgeAssociatedRuns?: boolean },
+): Promise<RuleVersionBatchCleanupPreview> {
+  return sendJson<RuleVersionBatchCleanupPreview>(
+    `/api/rules/${encodeURIComponent(ruleId)}/versions/batch-cleanup-preview`,
+    "POST",
+    {
+      versions,
+      purge_associated_runs: Boolean(options?.purgeAssociatedRuns),
+    },
+  );
+}
+
+export function batchCleanupRuleVersions(
+  ruleId: string,
+  body: {
+    request_id: string;
+    versions: string[];
+    reason?: string | null;
+    actor?: string | null;
+    disposition: "trash" | "purge";
+    accept_trash?: boolean;
+    purge_associated_runs?: boolean;
+    accept_run_purge?: boolean;
+  },
+): Promise<RuleVersionBatchCleanupResult> {
+  return sendJson<RuleVersionBatchCleanupResult>(
+    `/api/rules/${encodeURIComponent(ruleId)}/versions/batch-cleanup`,
     "POST",
     body,
   );
