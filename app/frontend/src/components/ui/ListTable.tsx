@@ -3,6 +3,8 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
+  type RefObject,
+  type UIEvent as ReactUIEvent,
 } from "react";
 
 import { cn } from "../../lib/cn";
@@ -30,6 +32,8 @@ export interface ListTableProps<T> {
   rowClassName?: string | ((row: T) => string);
   mobileCards?: boolean;
   cardTitleKey?: string;
+  /** Overrides the 700px container threshold used by `mobileCards`. */
+  mobileCardsBreakpoint?: number;
   defaultDensity?: TableDensity;
   /** Controlled sort for server-side lists; omit for local sorting. */
   sort?: TableSort;
@@ -56,6 +60,9 @@ export interface ListTableProps<T> {
   onRowDoubleClick?: (row: T) => void;
   onRowContextMenu?: (event: ReactMouseEvent<HTMLElement>, row: T) => void;
   fillWidth?: boolean;
+  /** Lets live lists observe the table scroller for follow/pause behavior. */
+  onScrollerScroll?: (event: ReactUIEvent<HTMLDivElement>) => void;
+  scrollContainerRef?: RefObject<HTMLDivElement | null>;
 }
 
 /**
@@ -79,6 +86,7 @@ export function ListTable<T>({
   rowClassName,
   mobileCards = false,
   cardTitleKey,
+  mobileCardsBreakpoint,
   defaultDensity = "default",
   sort,
   onSortChange,
@@ -101,6 +109,8 @@ export function ListTable<T>({
   onRowDoubleClick,
   onRowContextMenu,
   fillWidth,
+  onScrollerScroll,
+  scrollContainerRef,
 }: ListTableProps<T>) {
   const table = useTablePreferences({
     tableKey,
@@ -177,6 +187,7 @@ export function ListTable<T>({
         onSortChange={table.setSort}
         mobileCards={mobileCards}
         cardTitleKey={cardTitleKey}
+        mobileCardsBreakpoint={mobileCardsBreakpoint}
         rowAriaLabel={rowAriaLabel}
         onRowClick={onRowClick}
         onRowDoubleClick={onRowDoubleClick}
@@ -185,6 +196,8 @@ export function ListTable<T>({
         tableClassName={tableClassName}
         scrollerClassName={scrollerClassName}
         cellPaddingClassName={cellPaddingClassName}
+        onScrollerScroll={onScrollerScroll}
+        scrollContainerRef={scrollContainerRef}
         onWidthsCustomizedChange={setWidthsCustomized}
         onResetWidthsReady={(reset) => {
           resetWidthsRef.current = reset;

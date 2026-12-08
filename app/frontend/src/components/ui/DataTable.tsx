@@ -80,6 +80,8 @@ interface DataTableProps<T> {
   onSortChange?: (sort: TableSort) => void;
   /** Switches to cards when the table container is narrower than 700px. */
   mobileCards?: boolean;
+  /** Overrides the 700px container threshold used by `mobileCards`. */
+  mobileCardsBreakpoint?: number;
   /** Card title column; defaults to the first data column. */
   cardTitleKey?: string;
   /** Accessible label for a clickable row. */
@@ -137,6 +139,7 @@ export function DataTable<T>({
   onSort,
   onSortChange,
   mobileCards = false,
+  mobileCardsBreakpoint = 700,
   cardTitleKey,
   rowAriaLabel,
   onRowClick,
@@ -564,7 +567,10 @@ export function DataTable<T>({
   // Cards stack fields vertically; beyond a handful of data columns the table
   // with horizontal scrolling stays more compact and scannable.
   const cards =
-    mobileCards && containerWidth > 0 && containerWidth < 700 && dataColumnCount <= 6;
+    mobileCards &&
+    containerWidth > 0 &&
+    containerWidth < mobileCardsBreakpoint &&
+    dataColumnCount <= 6;
   const titleColumn =
     (cardTitleKey
       ? dataColumns.find((column) => column.key === cardTitleKey)

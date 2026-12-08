@@ -551,7 +551,7 @@ export function ProxiesPage() {
       <PageHeader
         eyebrow="运行监控"
         title="代理监控"
-        description="查看本机 mihomo 实例和 Webshare 出口池；实例页负责高频控制，面板页内嵌 metacubexd，代理池页聚焦账号流量、节点名单与配置。"
+        description="查看本机 mihomo 实例和 Webshare 出口池；实例页负责高频控制，请求日志实时跟随内核日志，metacubexd 在面板弹窗中打开，代理池页聚焦账号流量、节点名单与配置。"
         actions={
           <>
             <Button variant="secondary" onClick={refresh}>

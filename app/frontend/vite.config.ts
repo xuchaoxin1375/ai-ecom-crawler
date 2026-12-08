@@ -37,6 +37,9 @@ export default defineConfig({
       "/api": {
         target: API_TARGET,
         changeOrigin: true,
+        // The instance log tab streams mihomo /logs through the app; without
+        // this the Vite dev proxy upgrades fail and only 8765 works.
+        ws: true,
         headers: {
           // The backend enforces Origin == Host for writes. Keep both on the
           // API origin while the UI runs on the Vite dev origin.

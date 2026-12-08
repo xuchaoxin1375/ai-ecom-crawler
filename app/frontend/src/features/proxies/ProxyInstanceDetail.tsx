@@ -33,6 +33,7 @@ import {
   providerFreshnessLabel,
   providerFreshnessTone,
 } from "./proxyFormat";
+import { ProxyRequestLogs } from "./ProxyRequestLogs";
 import { ProxyTrafficChart } from "./ProxyTrafficChart";
 
 const VIEWS = [
@@ -40,6 +41,7 @@ const VIEWS = [
   { key: "groups", label: "分组" },
   { key: "listeners", label: "监听" },
   { key: "connections", label: "连接" },
+  { key: "logs", label: "请求日志" },
   { key: "providers", label: "订阅" },
   { key: "panel", label: "面板" },
 ] as const;
@@ -678,6 +680,13 @@ export function ProxyInstanceDetail({
               cardTitleKey="host"
             />
           </div>
+        ) : null}
+
+        {bodyView === "logs" ? (
+          <ProxyRequestLogs
+            key={snapshot.instance.id}
+            instanceId={snapshot.instance.id}
+          />
         ) : null}
 
         {bodyView === "providers" ? (

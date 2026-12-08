@@ -348,8 +348,8 @@ def main() -> int:
     )
     parser.add_argument(
         "--viewports",
-        default="1280x900,390x844,320x720",
-        help="逗号分隔的 WIDTHxHEIGHT，默认 1280x900,390x844,320x720",
+        default="1280x900",
+        help="逗号分隔的 WIDTHxHEIGHT，默认 1280x900；窄屏仅在任务需要时显式传入",
     )
     parser.add_argument(
         "--wait-ms",
