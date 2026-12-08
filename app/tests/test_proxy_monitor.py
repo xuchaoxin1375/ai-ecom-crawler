@@ -137,6 +137,31 @@ class FakeMonitor:
         self.calls.append(("refresh_webshare_provider",))
         return {"ok": True, "provider_nodes": 2}
 
+    def metacubexd_status(self) -> dict[str, Any]:
+        self.calls.append(("metacubexd_status",))
+        return {
+            "installed": True,
+            "version": "1.278.1",
+            "directory": "",
+            "instances": [{"id": "mh-1", "available": True, "reason": ""}],
+        }
+
+    def install_metacubexd(self) -> dict[str, Any]:
+        self.calls.append(("install_metacubexd",))
+        return {"installed": True, "version": "1.278.1", "installed_now": True}
+
+    def panel_view(self, instance_id: str) -> dict[str, Any]:
+        self.calls.append(("panel_view", instance_id))
+        if instance_id == "missing":
+            raise ProxyError("PROXY_INSTANCE_NOT_FOUND", "不存在", 404)
+        return {
+            "instance": {"id": instance_id, "label": "ch"},
+            "panel_url": "http://127.0.0.1:19097/ui/",
+            "available": True,
+            "reason": "",
+            "external_ui": "C:/data/proxy/metacubexd/1.278.1",
+        }
+
     def settings_view(self) -> dict[str, Any]:
         return {"webshare": {"api_key_masked": "****"}, "instances": []}
 
@@ -262,6 +287,9 @@ class ProxyRouteTests(unittest.TestCase):
         self.assertIn("/api/proxies/instances/{instance_id}/actions", schema["paths"])
         self.assertIn("/api/proxies/webshare/activity", schema["paths"])
         self.assertIn("/api/proxies/webshare/nodes/test", schema["paths"])
+        self.assertIn("/api/proxies/metacubexd/status", schema["paths"])
+        self.assertIn("/api/proxies/metacubexd/install", schema["paths"])
+        self.assertIn("/api/proxies/instances/{instance_id}/panel", schema["paths"])
         self.assertIn("ProxyActionRequest", schema["components"]["schemas"])
 
     def test_webshare_activity_route(self) -> None:
@@ -297,6 +325,26 @@ class ProxyRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.monitor.calls[-1], ("check_webshare_health",))
 
+    def test_metacubexd_routes(self) -> None:
+        response = self.client.get("/api/proxies/metacubexd/status")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["installed"])
+        self.assertIn(("metacubexd_status",), self.monitor.calls)
+        response = self.client.post(
+            "/api/proxies/metacubexd/install",
+            json={"force": True},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["installed_now"])
+        self.assertIn(("install_metacubexd",), self.monitor.calls)
+        response = self.client.get("/api/proxies/instances/mh-1/panel")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["available"])
+        self.assertNotIn("secret", response.text)
+        response = self.client.get("/api/proxies/instances/missing/panel")
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["error"]["code"], "PROXY_INSTANCE_NOT_FOUND")
+
     def test_read_only_blocks_writes(self) -> None:
         read_only_app = create_app(
             self.db,
@@ -323,6 +371,11 @@ class ProxyRouteTests(unittest.TestCase):
             response = client.post(
                 "/api/proxies/webshare/groups/apply",
                 json={"confirmation": True},
+            )
+            self.assertEqual(response.status_code, 403)
+            response = client.post(
+                "/api/proxies/metacubexd/install",
+                json={"force": False},
             )
             self.assertEqual(response.status_code, 403)
         client.close()

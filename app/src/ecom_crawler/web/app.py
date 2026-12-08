@@ -37,11 +37,12 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit, urlunsplit
 
 import yaml
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, WebSocket
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
     FileResponse,
     JSONResponse,
+    RedirectResponse,
     Response,
     StreamingResponse,
 )
@@ -126,9 +127,22 @@ from ..preview_settings import (
     validate_preview_settings,
 )
 from ..proxy.models import ProxyError
+from ..proxy.panel import (
+    PANEL_CONFIG_FILENAME,
+    PANEL_INDEX_FILENAME,
+    panel_asset_path,
+    panel_config_js,
+    panel_headers,
+    panel_media_type,
+    panel_path,
+    proxy_http,
+    proxy_websocket,
+    raw_suffix,
+)
 from ..proxy.schemas import (
     ProxyActionRequest,
     ProxyManualInstancesUpdate,
+    ProxyMetacubexdInstallRequest,
     ProxyWebshareConfigRequest,
     ProxyWebshareNodeTestRequest,
     ProxyWebshareSettingsUpdate,
@@ -5813,6 +5827,12 @@ def _is_public_static(path: str, method: str) -> bool:
     return path != "/api" and not path.startswith("/api/")
 
 
+def _is_panel_controller_path(path: str) -> bool:
+    """The embedded metacubexd panel sends same-origin writes without XHR headers."""
+
+    return path.startswith("/api/proxies/instances/") and "/controller/" in path
+
+
 def _frontend_index_response() -> Response:
     index = FRONTEND_DIST_DIR / "index.html"
     if index.is_file():
@@ -7037,9 +7057,56 @@ def create_app(
             origin = request.headers.get("origin", "")
             if not _origin_matches_host(origin, host, allowed):
                 return _forbidden("write requests require a same-origin Origin")
-            if request.headers.get("x-requested-with") != "XMLHttpRequest":
+            if (
+                not _is_panel_controller_path(path)
+                and request.headers.get("x-requested-with") != "XMLHttpRequest"
+            ):
                 return _forbidden("write requests require X-Requested-With: XMLHttpRequest")
         return await call_next(request)
+
+    def _ws_client_is_loopback(websocket: WebSocket) -> bool:
+        client = websocket.client
+        if client is None:
+            return False
+        try:
+            address = ipaddress.ip_address(client.host)
+        except ValueError:
+            return False
+        if address.version == 6 and address.ipv4_mapped is not None:
+            return address.ipv4_mapped.is_loopback
+        return address.is_loopback
+
+    def panel_ws_authorized(websocket: WebSocket) -> bool:
+        """Apply the HTTP access policy to the panel WebSocket proxy.
+
+        Starlette HTTP middleware does not run for WebSocket routes, so the
+        controller proxy checks the same host, LAN and session rules here.
+        """
+
+        host = websocket.headers.get("host", "")
+        if not _is_allowed_host(host, allowed):
+            return False
+        with access_lock:
+            lan_enabled_now = bool(access_state["lan_enabled"])
+            token_hash_now = access_state["token_hash"]
+            dev_no_auth_now = bool(access_state["dev_no_auth_active"])
+        if lan_capable and not lan_enabled_now and not is_loopback_host(host):
+            return False
+        origin = websocket.headers.get("origin", "")
+        if origin and not _origin_matches_host(origin, host, allowed):
+            return False
+        if token_hash_now is None:
+            return True
+        if (
+            dev_no_auth_now
+            and _ws_client_is_loopback(websocket)
+            and is_loopback_host(host)
+        ):
+            return True
+        return verify_session(
+            websocket.cookies.get(SESSION_COOKIE_NAME),
+            token_hash_now,
+        )
 
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
@@ -8012,6 +8079,145 @@ def create_app(
             return monitor.refresh_webshare_provider()
         except ProxyError as exc:
             raise proxy_error(exc) from exc
+
+    @app.get("/api/proxies/metacubexd/status")
+    def proxy_metacubexd_status() -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.metacubexd_status()
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.post("/api/proxies/metacubexd/install")
+    def proxy_metacubexd_install(
+        payload: ProxyMetacubexdInstallRequest,
+    ) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.install_metacubexd()
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.get("/api/proxies/instances/{instance_id}/panel")
+    def proxy_instance_panel(instance_id: str) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.panel_view(instance_id)
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    def panel_asset_response(instance_id: str, asset_path: str) -> Response:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            monitor._get_instance(instance_id)
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+        install = monitor.metacubexd.current()
+        if install is None:
+            raise _error("METACUBEXD_NOT_INSTALLED", "metacubexd 尚未安装", 409)
+        if asset_path == PANEL_CONFIG_FILENAME:
+            return Response(
+                panel_config_js(instance_id),
+                media_type="text/javascript; charset=utf-8",
+                headers={"Cache-Control": "no-store"},
+            )
+        asset = panel_asset_path(
+            install.path, asset_path or PANEL_INDEX_FILENAME
+        )
+        if asset is None:
+            raise _error("NOT_FOUND", "panel asset not found", 404)
+        return FileResponse(
+            asset,
+            media_type=panel_media_type(asset),
+            headers=panel_headers(asset),
+        )
+
+    @app.get(
+        "/api/proxies/instances/{instance_id}/panel/ui",
+        include_in_schema=False,
+    )
+    def proxy_panel_ui_redirect(instance_id: str) -> Response:
+        return RedirectResponse(panel_path(instance_id), status_code=307)
+
+    @app.get(
+        "/api/proxies/instances/{instance_id}/panel/ui/",
+        include_in_schema=False,
+    )
+    def proxy_panel_ui_index(instance_id: str) -> Response:
+        return panel_asset_response(instance_id, PANEL_INDEX_FILENAME)
+
+    @app.get(
+        "/api/proxies/instances/{instance_id}/panel/ui/{asset_path:path}",
+        include_in_schema=False,
+    )
+    def proxy_panel_ui_asset(instance_id: str, asset_path: str) -> Response:
+        return panel_asset_response(instance_id, asset_path)
+
+    async def panel_controller_response(
+        request: Request, instance_id: str
+    ) -> Response:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            controller, secret = monitor.panel_controller(instance_id)
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+        return await proxy_http(
+            request,
+            controller,
+            secret,
+            raw_suffix(
+                request.scope.get("raw_path", b""),
+                instance_id,
+            ),
+        )
+
+    @app.api_route(
+        "/api/proxies/instances/{instance_id}/controller/{proxy_path:path}",
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+        include_in_schema=False,
+    )
+    async def proxy_instance_controller(
+        request: Request, instance_id: str, proxy_path: str
+    ) -> Response:
+        del proxy_path
+        return await panel_controller_response(request, instance_id)
+
+    @app.api_route(
+        "/api/proxies/instances/{instance_id}/controller/",
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+        include_in_schema=False,
+    )
+    async def proxy_instance_controller_root(
+        request: Request, instance_id: str
+    ) -> Response:
+        return await panel_controller_response(request, instance_id)
+
+    @app.websocket(
+        "/api/proxies/instances/{instance_id}/controller/{proxy_path:path}"
+    )
+    async def proxy_instance_controller_ws(
+        websocket: WebSocket, instance_id: str, proxy_path: str
+    ) -> None:
+        del proxy_path
+        if not panel_ws_authorized(websocket):
+            await websocket.close(code=1008)
+            return
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            controller, secret = monitor.panel_controller(instance_id)
+        except ProxyError:
+            await websocket.close(code=1011)
+            return
+        await proxy_websocket(
+            websocket,
+            controller,
+            secret,
+            raw_suffix(
+                websocket.scope.get("raw_path", b""),
+                instance_id,
+            ),
+            str(websocket.url.query),
+        )
 
     @app.post("/api/proxies/webshare/healthcheck")
     def proxy_webshare_healthcheck() -> dict[str, Any]:

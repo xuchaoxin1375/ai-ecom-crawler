@@ -216,8 +216,21 @@ def run_viewport(
     def on_console(message: Any) -> None:
         if message.type == "error":
             text = message.text
-            if "favicon" not in text.lower():
-                console_errors.append(text)
+            if "favicon" in text.lower():
+                return
+            # The pinned metacubexd build is same-origin with the app.  Its
+            # optional control-center probe calls /api/control/info, which is
+            # not an app route; that 404 is the panel's, not the app's.
+            location = message.location or {}
+            source = str(location.get("url") or "")
+            if "/api/control/" in source:
+                return
+            # External resources the panel probes (GitHub release check,
+            # latency URL) are also not app failures.  Keep errors with no
+            # source URL so app failures are not silently dropped.
+            if source and "127.0.0.1:8765" not in source and "localhost:8765" not in source:
+                return
+            console_errors.append(text)
 
     for raw_path in paths:
         path = with_instance(raw_path, instance)

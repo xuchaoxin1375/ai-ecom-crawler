@@ -1685,6 +1685,17 @@
         "title": "ProxyManualInstancesUpdate",
         "type": "object"
       },
+      "ProxyMetacubexdInstallRequest": {
+        "properties": {
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          }
+        },
+        "title": "ProxyMetacubexdInstallRequest",
+        "type": "object"
+      },
       "ProxyWebshareConfigRequest": {
         "properties": {
           "confirmation": {
@@ -6829,6 +6840,47 @@
         "summary": "Proxy Instance Group"
       }
     },
+    "/api/proxies/instances/{instance_id}/panel": {
+      "get": {
+        "operationId": "proxy_instance_panel_api_proxies_instances__instance_id__panel_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instance_id",
+            "required": true,
+            "schema": {
+              "title": "Instance Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Instance Panel Api Proxies Instances  Instance Id  Panel Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Proxy Instance Panel"
+      }
+    },
     "/api/proxies/manual-instances": {
       "get": {
         "operationId": "proxy_manual_instances_api_proxies_manual_instances_get",
@@ -6885,6 +6937,66 @@
           }
         },
         "summary": "Proxy Manual Instances Update"
+      }
+    },
+    "/api/proxies/metacubexd/install": {
+      "post": {
+        "operationId": "proxy_metacubexd_install_api_proxies_metacubexd_install_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxyMetacubexdInstallRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Metacubexd Install Api Proxies Metacubexd Install Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Proxy Metacubexd Install"
+      }
+    },
+    "/api/proxies/metacubexd/status": {
+      "get": {
+        "operationId": "proxy_metacubexd_status_api_proxies_metacubexd_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Metacubexd Status Api Proxies Metacubexd Status Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Proxy Metacubexd Status"
       }
     },
     "/api/proxies/overview": {

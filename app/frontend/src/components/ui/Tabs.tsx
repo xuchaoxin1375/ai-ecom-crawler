@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { cn } from "../../lib/cn";
 
@@ -32,6 +32,16 @@ export function Tabs<K extends string>({
   className,
 }: TabsProps<K>) {
   const index = items.findIndex((item) => item.key === value);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    // Narrow screens scroll the tab strip; keep the selected tab in view
+    // instead of leaving the active view's label off-screen.
+    const selected = listRef.current?.querySelector<HTMLElement>(
+      '[role="tab"][aria-selected="true"]',
+    );
+    selected?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [value]);
 
   function move(next: number) {
     if (!items.length) return;
@@ -41,6 +51,7 @@ export function Tabs<K extends string>({
 
   return (
     <div
+      ref={listRef}
       role="tablist"
       aria-label={ariaLabel}
       className={cn(

@@ -33,6 +33,7 @@ import {
   providerFreshnessLabel,
   providerFreshnessTone,
 } from "./proxyFormat";
+import { ProxyPanel } from "./ProxyPanel";
 import { ProxyTrafficChart } from "./ProxyTrafficChart";
 
 const VIEWS = [
@@ -41,6 +42,7 @@ const VIEWS = [
   { key: "listeners", label: "监听" },
   { key: "connections", label: "连接" },
   { key: "providers", label: "订阅" },
+  { key: "panel", label: "面板" },
 ] as const;
 
 type ViewKey = (typeof VIEWS)[number]["key"];
@@ -690,6 +692,15 @@ export function ProxyInstanceDetail({
               cardTitleKey="name"
             />
           </div>
+        ) : null}
+
+        {currentView === "panel" ? (
+          <ProxyPanel
+            key={snapshot.instance.id}
+            instanceId={snapshot.instance.id}
+            readOnly={readOnly}
+            onCopy={onCopy}
+          />
         ) : null}
       </div>
 

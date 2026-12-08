@@ -32,6 +32,15 @@ const instance = {
   secret_set: true,
 };
 
+const offlineInstance = {
+  ...instance,
+  id: "mh-offline",
+  label: "mihomo/offline",
+  status: "offline" as const,
+  pid: null,
+  last_error: "控制口不可达",
+};
+
 const overview: ProxyOverview = {
   instances: [
     {
@@ -40,9 +49,15 @@ const overview: ProxyOverview = {
       upload_rate: 512,
       active_connections: 1,
     },
+    {
+      ...offlineInstance,
+      download_rate: null,
+      upload_rate: null,
+      active_connections: 0,
+    },
   ],
   totals: {
-    instances: 1,
+    instances: 2,
     online: 1,
     active_connections: 1,
     download_rate: 1024,
@@ -449,6 +464,32 @@ function installFetch(
       return response({ ok: true, action: body.action, result: {} });
     }
     if (path === "/api/proxies/instances/mh-1") return response(snapshot);
+    if (path === "/api/proxies/instances/mh-1/panel") {
+      return response({
+        instance,
+        metacubexd: {
+          installed: true,
+          version: "1.278.1",
+          available_version: "1.278.1",
+          update_available: false,
+          sha256: "c99b71a5bf48898d14ed7fdb71866938abe66cb4b7950e18e3162557a1b40c53",
+          source_url: "https://example.com/compressed-dist.tgz",
+          installed_at: "2026-12-08T08:00:00Z",
+          file_count: 164,
+          directory: "C:/data/proxy/metacubexd/1.278.1",
+          shared_dir: "C:/data/proxy/metacubexd/1.278.1",
+          license_present: true,
+          versions: [],
+        },
+        managed: true,
+        external_ui: "C:/data/proxy/metacubexd/1.278.1",
+        panel_url: "/api/proxies/instances/mh-1/panel/ui/",
+        available: true,
+        reason: "",
+        http_status: null,
+        elapsed_ms: 0,
+      });
+    }
     if (path === "/api/proxies/instances")
       return response({ instances: overview.instances });
     if (path === "/api/proxies/webshare/refresh" && method === "POST")
@@ -573,6 +614,36 @@ describe("ProxiesPage", () => {
       },
       { timeout: 3000 },
     );
+  });
+
+  it("opens the app-hosted metacubexd panel for the selected instance", async () => {
+    installFetch();
+    renderPage("/proxies", "/proxies", <ProxiesPage />);
+
+    const panelTab = await screen.findByRole("tab", { name: /面板/ });
+    panelTab.click();
+    const frame = await screen.findByTitle("metacubexd · mihomo/ch");
+    expect(frame).toHaveAttribute("src", "/api/proxies/instances/mh-1/panel/ui/");
+    expect(
+      screen.getByText("自动连接当前实例，secret 由服务端注入"),
+    ).toBeInTheDocument();
+  });
+
+  it("hides offline instances and falls back from a stale offline URL", async () => {
+    installFetch();
+    renderPage(
+      "/proxies",
+      { pathname: "/proxies", search: "?instance=mh-offline" },
+      <ProxiesPage />,
+    );
+
+    expect(await screen.findByText("mihomo/ch")).toBeInTheDocument();
+    expect(screen.queryByText("mihomo/offline")).not.toBeInTheDocument();
+    expect(screen.getByText("在线实例")).toBeInTheDocument();
+    expect(screen.getByText("1 个")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("option", { name: /mihomo\/offline/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("previews and applies the Webshare mihomo config", async () => {

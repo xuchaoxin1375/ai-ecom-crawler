@@ -2,16 +2,16 @@
 title: 代理监控与出口控制
 spec_id: SPEC-124
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../124-代理监控与出口控制设计.md
-visual_review: 2026-12-08 1440/390/320
+visual_review: 2026-12-08 1280/390/320
 updated: 2026-12-08
 ---
 
 # SPEC-124：代理监控与出口控制
 
-> **状态（2026-12-08）**：在 2026-12-07 交付基础上重构代理池页：KPI 改为固定五项（含请求总数/成功率）并补进度条，节点名单改为容器内滚动 + 可调分页，账号设置与 mihomo 配置仍折叠在页面底部；同日加入本计费周期/自动续费、请求汇总和「最近请求」只读弹窗（T-10、T-11），并把 mihomo 节点健康检查默认改为每 24 小时并开放页面配置与手动检查（T-12），T-10～T-12 已通过项目方验收（2026-12-08）。随后新增共享表格选择列，TasksPage、WorkbenchTaskRulesTab 和 Webshare 节点表统一复用，并支持勾选节点或测试当前页的批量详细测试；单节点和批量测试点击后立即弹出结果面板，显示运行进度、实际请求、HTTP 状态、汇总和逐节点明细（T-13），T-13 已通过项目方验收（2026-12-08）。T-14 补充重要动作信息图标、确认框和缓存节点按需读取测试凭据，已通过项目方验收（2026-12-08）。此前已交付本机 mihomo 实例发现、只读快照、Webshare 池按国家/地区分组与账号统计、原生高频控制、连接表、Webshare 设置与手动实例、mihomo 配置预览/应用/回滚和 provider 刷新；metacubexd 自托管与 iframe（T-06）在后续切片继续。v2rayN 只预留适配层，不在本切片实现。
+> **状态（2026-12-08）**：在 2026-12-07 交付基础上重构代理池页：KPI 改为固定五项（含请求总数/成功率）并补进度条，节点名单改为容器内滚动 + 可调分页，账号设置与 mihomo 配置仍折叠在页面底部；同日加入本计费周期/自动续费、请求汇总和「最近请求」只读弹窗（T-10、T-11），并把 mihomo 节点健康检查默认改为每 24 小时并开放页面配置与手动检查（T-12），T-10～T-12 已通过项目方验收（2026-12-08）。随后新增共享表格选择列，TasksPage、WorkbenchTaskRulesTab 和 Webshare 节点表统一复用，并支持勾选节点或测试当前页的批量详细测试；单节点和批量测试点击后立即弹出结果面板，显示运行进度、实际请求、HTTP 状态、汇总和逐节点明细（T-13），T-13 已通过项目方验收（2026-12-08）。T-14 补充重要动作信息图标、确认框和缓存节点按需读取测试凭据，已通过项目方验收（2026-12-08）。此前已交付本机 mihomo 实例发现、只读快照、Webshare 池按国家/地区分组与账号统计、原生高频控制、连接表、Webshare 设置与手动实例、mihomo 配置预览/应用/回滚和 provider 刷新。T-06 metacubexd 已于同日接入并按验收反馈改为应用同源托管：固定版本安装与 SHA-256 校验、应用内 `/panel/ui/` 静态面板、controller HTTP／WebSocket 回环代理、secret 服务端注入、实例切换自动连接；在线实例全部可用，离线实例不再进入切换器，1280 侧栏 sticky 独立滚动。面板页签已通过项目方验收（2026-12-08，AC-33、AC-34）；v2rayN 只预留适配层，不在本切片实现。
 
 ## 用户结果
 
@@ -34,8 +34,8 @@ updated: 2026-12-08
 - 本机 4 个 mihomo 实例、Webshare API 字段、learnProxy 指纹和 metacubexd 构建已按设计文档“当前事实”段核对；实现时以实际环境为准。
 - 系统设置已有资源、访问、采集、显示和数据工作区；顶级导航是工作台、任务、构建记录、模型配置、系统设置。
 - 前端契约要求复用 `DataTable`、`Badge`、`MetricStrip`、`Section`/`Panel`、`EmptyState`、`InlineNotice`、`ConfirmActionDialog`、`DropdownMenu`、`SearchInput` 等组件；新增第三方 UI 需要评估和确认（[120](../120-前端开发契约.md)）。
-- learnProxy 的 `render_profile.py` 使用指纹区分未生成、已同步、被手改和需重渲染；模板已有 `external-controller-cors`，没有 `external-ui`。
-- metacubexd 当前 `gh-pages` 构建约 8.1 MB / 163 文件，`baseURL` 为 `./`，可由 mihomo `external-ui` 托管。
+- learnProxy 的 `render_profile.py` 使用指纹区分未生成、已同步、被手改和需重渲染；模板已有 `external-controller-cors`，2026-12-08 新增可选 `externalUi`／`panelOrigins`。
+- metacubexd 当前 Release 构建 `1.278.1`：`compressed-dist.tgz` 2,550,024 字节、161 个文件、`baseURL` 为 `./`，可由 mihomo `external-ui` 托管；`/ui/` 路由只在实例启动时挂载。
 
 ## 已确认
 
@@ -57,9 +57,9 @@ updated: 2026-12-08
 - 流量速率由 `/connections` 累计值差分计算；页面不可见时停止 5 秒轮询。
 - 控制动作必须校验实例、组类型、成员和确认位；危险动作需要确认；写动作审计不含 secret。
 - 应用自有 Webshare 配置必须备份、校验、重载/重启失败回滚；不修改 learnProxy 生成物。
-- metacubexd 安装必须固定版本、校验 SHA-256、安全解压、保留 LICENSE；iframe 必须跨源隔离，不与应用同源。
+- metacubexd 安装必须固定版本、校验 SHA-256、安全解压、保留 LICENSE；应用同源托管时只运行固定构建，controller 请求必须经服务端代理，secret 不进入浏览器；同源 JS 可访问应用存储/API 的风险必须记录并接受。
 - 只读服务不显示写动作，后端写接口继续拒绝。
-- 1280/390/320 无页面级横向溢出；iframe 有可用的新标签回退；控制台 0 项目错误。
+- 1280/390/320 无页面级横向溢出；`<768px` 不嵌入 iframe 且有新标签回退；控制台不出现应用同源错误。
 - Oracle 是后端测试、前端测试、真实 mihomo/Webshare 只读核对、8765 走查、截图和审计摘要，不是实现者自述。
 
 ## 接口与行为
@@ -117,11 +117,13 @@ updated: 2026-12-08
 
 ### metacubexd
 
-- `GET /api/proxies/metacubexd/status` 返回已安装版本、SHA、共享目录、各实例 `/ui/` 可用性。
+- `GET /api/proxies/metacubexd/status` 返回已安装版本、SHA、共享目录、在线实例的应用面板可用性。
 - `POST /api/proxies/metacubexd/install` 下载固定版本、校验 SHA-256、解压到 `proxy/metacubexd/<version>/`；失败保留旧版本。
-- `GET /api/proxies/instances/{id}/panel` 返回 iframe URL、是否可用、降级原因；不返回 secret。
-- 应用自有 Webshare 配置写 `external-ui`；learnProxy 实例提供模板片段，由用户重新渲染。
-- iframe 跨源，不与应用同源；局域网访问时显示“仅本机可用”并给新标签回退。
+- `GET /api/proxies/instances/{id}/panel` 返回应用托管 panel URL、是否可用、降级原因；不返回 secret。
+- `GET /api/proxies/instances/{id}/panel/ui/` 同源提供面板壳、`config.js` 和静态资源；`config.js` 预置当前实例的 controller 代理和 `localStorage` 端点。
+- `ANY /api/proxies/instances/{id}/controller/{path}` 转发 HTTP 并注入 secret；`WS` 同路径转发 WebSocket，握手校验应用会话后追加 `token`。
+- 应用自有 Webshare 配置仍可选写 `external-ui`；learnProxy 实例提供模板片段，由用户重新渲染。两者只影响 mihomo 原生 `/ui/`，应用面板不依赖。
+- iframe 与应用同源，controller 不直接暴露给浏览器；局域网访问通过应用会话，不显示“仅本机可用”降级。
 
 ## AC
 
@@ -135,7 +137,7 @@ updated: 2026-12-08
 | AC-06 | MUST | 原生页可切换 Selector 组/节点、单节点/整组测速、刷新 provider、关闭单条/全部连接、切换模式；危险动作有确认；只读服务隐藏并拒绝 |
 | AC-07 | MUST | 应用接管的 Webshare 配置可预览、备份、`mihomo -t` 校验、热重载和失败回滚；端口冲突阻止；provider/运行配置写在 `-d` home，`-f` 配置同步为启动副本；不修改 learnProxy 生成物 |
 | AC-08 | MUST | 应用配置生成后存在 WEBSHARE-ALL/US/EU/GB/DE/FR/ES/IT 八个 `load-balance` 组和 17400–17407 八个 listener；单国 listener 可直接作为任务代理，EU listener 在 GB/DE/FR/IT/ES 聚合池内轮询；切换/应用写审计 |
-| AC-09 | MUST | metacubexd 固定版本安装、SHA 校验、安全解压、保留 LICENSE；各实例 `/ui/` 可用性可检测；iframe 跨源可用；局域网不可用时显示降级；secret 不预填、不日志 |
+| AC-09 | MUST | metacubexd 固定版本安装、SHA 校验、安全解压、保留 LICENSE；所有在线实例的应用面板可用；controller HTTP／WebSocket 经服务端代理；打开即连接、无需手填地址或 secret；离线实例不进入切换器；`<768px` 新标签回退；secret 不返回前端、iframe URL、localStorage 或日志 |
 | AC-10 | MUST | learnProxy 指纹保留；模板新增 `external-ui` 可选配置；`render_profile.py --check` 通过；应用不直接改 `*.generated.yaml` |
 | AC-11 | MUST | controller secret、Webshare API key、名单 URL、代理口令不出现在前端、日志、trace、审计、偏好导出和证据包 |
 | AC-12 | MUST | 1280/390/320 无页面级横向溢出；1280 起左侧实例列表可见，窄屏用下拉；分组/监听/连接/订阅/Webshare 使用标准列表块，1280 表格模式、表头相对容器偏移 0 且不压首行、列 x/宽度对齐，390/320 卡片；页签、确认框、iframe 回退可用键盘完成；状态不只靠颜色 |
@@ -159,6 +161,8 @@ updated: 2026-12-08
 | AC-30 | MUST | 表格行选择统一由 `DataTable`／`ListTable` 的 `selection` 提供 44px 固定左侧列、全选/半选、行可访问名称、禁用原因和卡片模式；`TasksPage`、`WorkbenchTaskRulesTab` 和 Webshare 节点表不再手写选择列；跨筛选或跨页选择显示隐藏数 |
 | AC-31 | MUST | 单节点和批量节点测试点击后立即打开结果弹窗；顶部展示实际请求（方法、URL、User-Agent、读取/连接超时），运行中显示正在测试的节点数、并发状态和待测行，完成后回填汇总（节点/可用/失败/耗时/并发/完成时间）和逐节点明细（节点、地区、HTTP 状态、可用性、延迟、出口 IP、测试时间、错误）；关闭后可从「测试结果」重新打开；弹窗打开时不重复弹 toast；1440/390/320 无横向溢出 |
 | AC-32 | MUST | “检查节点”的作用范围、请求量和耗时用可见文字说明，不能只依赖 title；按钮旁提供可聚焦、可点击固定的信息图标（InfoHint），触摸屏可打开同一说明；执行前弹出二次确认并显示当前池节点数和预计请求量，确认前不发起请求。本地缓存的节点列表在服务重启后仍可直接测试，内存没有凭据时按需从 Webshare 读取并在失败时给出可重试原因，不要求用户手动“重新拉取节点” |
+| AC-33 | MUST | 实例详情「面板」页签：未安装时只显示一个固定版本安装动作；安装走镜像优先＋SHA-256 校验、保留 LICENSE 与 `config.js`；`GET /api/proxies/instances/{id}/panel` 与 `/api/proxies/metacubexd/status` 不返回 controller secret；应用同源托管 `/api/proxies/instances/{id}/panel/ui/`，`config.js` 预置 controller 代理与 `localStorage` 端点，打开即连接、无需手填地址或 secret；HTTP 走 `/controller/*` 注入 secret，WebSocket 走 `/controller/{path}` 并在握手校验应用会话；每个在线实例可用，离线实例不进入切换器；`<768px` 不嵌入 iframe，显示新标签回退；learnProxy 模板 `externalUi`／`panelOrigins` 可选渲染且 `--check` 通过；1440／390／320 无页面级横向溢出 |
+| AC-34 | MUST | 实例切换器只列在线实例；1280 起侧栏 sticky 在应用页眉下方并拥有独立纵向滚动，右侧详情滚动不带动侧栏；切换实例后右侧回到详情顶部；320 下选中页签自动滚入可见区域；带离线实例的旧 URL 自动回退到首个在线实例，不显示离线详情 |
 
 ## 任务与边界
 
@@ -169,7 +173,7 @@ updated: 2026-12-08
 | T-03 只读 API 与代理页壳 | OpenCode | `app/src/ecom_crawler/web/app.py`、`app/frontend/src/features/proxies/**`、`app/frontend/src/app/router.tsx`、`SidebarNav.tsx`、`commands.tsx`、对应测试 | 现有工作台/任务/构建页面行为 | T-01、T-02 的接口契约 | AC-02、AC-03、AC-05、AC-12、AC-14 | 前端单测、lint/typecheck、1280/390/320 | 页面截图和 API 摘要 | IMPLEMENTED |
 | T-04 原生高频控制 | OpenCode | `app/src/ecom_crawler/proxy/actions.py`、`app/src/ecom_crawler/web/app.py`、`app/frontend/src/features/proxies/**`、对应测试 | 配置生成、learnProxy 产物 | T-03 | AC-06、AC-11、AC-14 | 后端单测、controller fixture、只读拒绝 | 动作结果和审计摘要 | IMPLEMENTED |
 | T-05 Webshare 实例配置生成（P2） | OpenCode | `app/src/ecom_crawler/proxy/webshare_config.py`、`service.py`、`mihomo.py`、`schemas.py`、`web/app.py` 代理路由、`app/tests/test_proxy_webshare_config.py`、`test_proxy_monitor.py`、`app/frontend/src/features/proxies/WebshareConfigPanel.tsx`、`ProxiesPage.tsx`、`lib/api.ts`、对应前端测试、`app/schemas/openapi.json`、`docs/124`、本 spec、`docs/30`、`app/README.md` | learnProxy `*.generated.yaml`、其他实例配置 | T-02 | AC-07、AC-08、AC-22～AC-25 | 配置单测、`mihomo -t`、真实端口热重载/回滚、真实出口、前端 `verify`、1280/390/320 截图 | 配置哈希、备份、审计、截图 | IMPLEMENTED |
-| T-06 metacubexd 安装与 iframe（P3 后置） | OpenCode | `app/src/ecom_crawler/proxy/metacubexd.py`、`app/frontend/src/features/proxies/**`、`app/tests/test_proxy_metacubexd.py`；learnProxy 的 `templates/spider_lb.template.yaml`、`render_profile.py`、`templates/spider_lb.profiles*.json`、`tests/**`、`README.md` | 学习仓库的指纹政策；应用同源托管 | T-03、T-05 | AC-09、AC-10 | 安装 fixture、SHA 校验、iframe 走查、learnProxy 单测/`--check` | 版本/SHA、截图、learnProxy 测试 | PLANNED |
+| T-06 metacubexd 安装、应用托管与 iframe（P3） | OpenCode | `app/src/ecom_crawler/proxy/metacubexd.py`、`app/src/ecom_crawler/proxy/panel.py`、`app/src/ecom_crawler/proxy/service.py`、`app/src/ecom_crawler/web/app.py` 的面板与 controller 代理路由、`app/frontend/src/features/proxies/**`、`app/frontend/src/components/ui/Tabs.tsx`、`app/frontend/src/lib/api.ts`、`app/tests/test_proxy_metacubexd.py`、`app/pyproject.toml`、`app/uv.lock`、`scripts/check_ui_geometry.py`、`docs/120`、`app/README.md`；learnProxy 的 `templates/spider_lb.template.yaml`、`render_profile.py`、`templates/spider_lb.profiles*.json`、`tests/**`、`README.md` | 学习仓库的指纹政策；不修改外部实例配置；不暴露 secret | T-03、T-05 | AC-09、AC-10、AC-33、AC-34 | 安装 fixture、SHA 校验、面板静态/HTTP/WS 代理测试、两个实例真实走查、learnProxy 单测/`--check` | 版本/SHA、截图、几何结果、learnProxy 测试 | VERIFIED |
 | T-07 验证、文档与 8765 走查 | OpenCode | 本 spec、`docs/124`、`docs/20`、`docs/37`、`docs/59`、`docs/120`（如确需）；共享文件由协调者更新 | `docs/15`、`docs/specs/README.md`、`docs/README.md`、`AGENTS.md` | T-01～T-06 | AC-13 和真实入口验证 | 全部校验命令、8765、证据落盘 | 测试计数、截图、证据路径 | IMPLEMENTED |
 | T-08 v2rayN 适配（后置） | OpenCode | `app/src/ecom_crawler/proxy/provider.py`、设计文档、spec | v2rayN 实现 | v1 收口 | AC-15 | 接口单测/文档评审 | 接口文档 | PLANNED |
 | T-09 实例切换、列表复用与加载性能 | OpenCode | `app/frontend/src/features/proxies/**`、`app/frontend/src/components/ui/ListTable.tsx`、`ListTable.test.tsx`、`app/frontend/src/components/ui/Tabs.tsx`、`Tabs.test.tsx`、`app/frontend/src/components/ui/LoadingState.tsx`、`LoadingState.test.tsx`、`app/frontend/src/components/ui/SplitPane.tsx`、`SplitPane.test.tsx`、`app/src/ecom_crawler/proxy/**`、`app/src/ecom_crawler/web/app.py` 代理路由、`app/tests/test_proxy_*.py`、`app/schemas/openapi.json`、`scripts/check_ui_geometry.py`、本 spec、`docs/120`、`docs/35`、`docs/30`、`docs/23`、`docs/124`、`app/README.md` | 任务运行/构建/规则/采集执行器 | T-03、T-04 | AC-12、AC-13、AC-16～AC-21 | 后端代理测试、前端 `verify`、几何脚本、1280/390/320 截图审阅 | 截图、`geometry.json`、测试计数、真实节点测试 | IMPLEMENTED |
@@ -217,8 +221,13 @@ updated: 2026-12-08
 - 测试结果弹窗（2026-12-08）：单节点和批量测试点击后立即打开，顶部显示 `GET https://api.ipify.org?format=json`、`User-Agent ecom-crawler-proxy-monitor`、读取 10s / 连接 6s，逐行显示 HTTP 状态。完成态单节点显示 1175ms、HTTP 200、出口 IP `216.173.99.163`；批量 2 节点显示 1193ms、并发 5、两行 HTTP 200 和逐行明细。关闭后账号标题「测试结果」可重新打开；弹窗打开时不重复弹 toast。390/320 弹窗转卡片，无页面横向溢出。
 - 检查节点说明与确认（2026-12-08）：账号标题下常驻说明“检查节点 = 全部节点健康检查（约 100 次请求，约 5 秒，需确认）；测试选中/当前页 = 逐节点测出口 IP（首次测试会先读取节点凭据）”。按钮旁信息图标不再使用 `title`：1440 点击后显示 280px 说明浮层，390/320 触控目标为 44px，浮层不溢出。点击检查节点先打开确认框，显示当前池 100 个节点、约 100 次请求和约 5 秒；确认前 `performance` 中 healthcheck 请求为 0。
 - 缓存节点测试（2026-12-08）：服务重启后内存凭据为空，`/api/proxies/webshare?nodes_only=true` 仍返回 `can_test_nodes=true`，当前页 20 个复选框和“测试当前页（20）”可用。直接测试首行节点时，后端先按需读取节点凭据，再请求 `api.ipify.org`；弹窗返回 HTTP 200、3616ms、出口 IP `216.173.99.163`，接口整体耗时 11063ms；最终重启后 API 复测 HTTP 200、1687ms，整体 4827ms，控制台 0 错误。
-- 选择列、批量测试与信息图标验证：前端本次相关 6 个测试文件、111 项通过（`DataTable`、`ListTable`、`InfoHint`、`TasksPage`、`WorkbenchPage`、`ProxiesPage`）；前端 `lint`、`typecheck`、`design:check`、`build` 通过，本次修改文件 Prettier 通过（全仓 `format:check` 当前被并行新增的 `ProxyPanel.test.tsx` 阻断）。后端 `api` 379 项通过；本次修改的 Python 文件 `ruff check` 通过（全仓检查被并行新增 metacubexd 文件阻断，与本切片无关）；文档链接、示例和导出复核通过；OpenAPI 快照已重生成；几何脚本此前对 `/proxies` 和 `/tasks` 在 1280/390/320 共 6 项 PASS，控制台 0 错误。
+- 选择列、批量测试与信息图标验证：前端本次相关 6 个测试文件、111 项通过（`DataTable`、`ListTable`、`InfoHint`、`TasksPage`、`WorkbenchPage`、`ProxiesPage`）；前端 `lint`、`typecheck`、`design:check`、`build` 通过，本次修改文件 Prettier 通过（全仓 `format:check` 当前被并行新增的 `ProxyPanel.test.tsx` 阻断）。后端 `api` 379 项通过（含并行 metacubexd 用例）；本次修改的 Python 文件 `ruff check` 通过（全仓检查被并行新增 metacubexd 文件阻断，与本切片无关）；文档链接、示例和导出复核通过；OpenAPI 快照已重生成；几何脚本此前对 `/proxies` 和 `/tasks` 在 1280/390/320 共 6 项 PASS，控制台 0 错误。
 - 批量测试证据：仓库外 `C:\repos\ai-ecom-crawler-evidence\workbench\proxy-batch-selection-20261208\`（勾选、批量结果、390/320 卡片和几何截图）。
+- metacubexd 安装与可选原生回退（2026-12-08）：经 `gh-proxy.com` 镜像下载 `1.278.1` 的 `compressed-dist.tgz`（2,550,024 字节），SHA-256 与 GitHub Release `digest` 一致；安装 161 个文件并写入 MIT LICENSE。在 `mihomo/webshare` 的 `-d` home 创建 `metacubexd-ui` 目录链接后，生成配置写 `external-ui: ./metacubexd-ui`，预览与应用 `mihomo -t` 均通过；热重载后原生 `/ui/` 仍 404，确认 v1.19.33 只在启动时挂载，重启后 200。该路径现在只作可选回退，应用面板不依赖它，也不触发重启。
+- 应用同源面板（2026-12-08）：新增 `proxy/panel.py`，以 `/api/proxies/instances/{id}/panel/ui/` 提供固定版本静态面板；`config.js` 在面板启动前写入 `window.location.origin + /controller/`、`selectedEndpoint` 和 `endpointList`，并默认浅色主题。《Clash Verge》与 `mihomo/ch` 两个不同实例切换后都直接进入 overview，不出现连接页；面板显示实时上传/下载、连接数和内存，说明 WebSocket `/traffic`、`/memory`、`/connections` 代理可用。`GET .../controller/version` 返回 `{"meta":true,"version":"v1.19.33"}`；面板写探针 `PUT /controller/proxies/__ecom_write_probe__` 到达 mihomo 并返回 404，证明同源写守卫豁免生效而非 403。
+- 面板代理回归（2026-12-08）：`test_proxy_metacubexd.py` 13→19 项，覆盖 config.js 不含 secret、静态路径穿越、HTTP secret 注入、传入 token 剥离、WS URL 追加 token、面板视图 app-hosted URL 和 secret 不泄漏；`ruff check app` 通过；后端 `api` 407 项通过。前端 `Tabs` 与 `src/features/proxies` 的 3 个测试文件共 25 项通过；全量 `npm test -- --run` 104 个文件 671 项通过，`lint`／`design:check`／`format:check` 通过；本次修改文件在此前 typecheck 通过。当前全量 `typecheck`／`build` 被并行未跟踪的 `SubscriptionUsagePage.tsx` 缺失 `onAdd` 阻断，与本切片无关；本切片 8765 走查使用 16:40 已构建的 `index-DaAa5vyL.js`。锁文件新增 `websockets 15.0.1`。几何脚本对 `view=panel` 在 1280／390／320 均 PASS（`overflow=-15px`），控制台只剩面板可选的 `/api/control/info` 404 和外部 Google／GitHub 探测，已按来源过滤。
+- 验收反馈回归（2026-12-08）：实例切换器只列 4 个在线实例，离线 `mihomo/spider_lb_sticky` 不再出现；带离线实例的 URL 回退到首个在线实例。1280 下侧栏在页面滚动 505px 后顶部仍为 88px，右侧详情独立滚动。320 下选中「面板」页签的 `scrollLeft=136`，页签完整可见；390／320 不再嵌入 iframe，改为明确的新标签回退。
+- learnProxy 模板（2026-12-08）：`spider_lb.template.yaml` 新增可选 `{{EXTERNAL_UI}}` 和 `allow-origins` 的 `{{PANEL_ORIGINS}}`；`render_profile.py` 新增 `externalUi`／`panelOrigins` 字段与校验，61 项单测通过；4 份生成物与旧模板渲染结果相比只多注释行（无 YAML 语义差异），`--check` 为“全部与模板一致”。
 - 安全路径：mihomo v1.19.33 要求 file provider 和 `PUT /configs` 的配置路径位于实例 `-d` home（或 `SAFE_PATHS`）。首次把 provider 放应用数据目录时 `mihomo -t` 与 controller 均报 `path is not subpath of home directory`；改为 `<home>/webshare-provider.yaml` 和 `<home>/webshare.generated.yaml`，原 `-f` 配置同步为启动副本后通过。该约束已写入 `docs/30`。
 - CI 漏网修复：旧用例用 `_webshare_at = 0.0` 表示缓存过期，在 Linux 上 `time.monotonic()` 从开机计时，CI 启动不足 TTL 时判定仍新鲜，跳过用量刷新导致断言失败。改为 `time.monotonic() - 3600` 后，在刚启动的 WSL Ubuntu + Python 3.13 环境复跑 66 个代理用例和 `api` 344 项通过；本机 Windows 同样通过。
 - 真实动作：mihomo/ch 的 EU-LB 测速成功，审计 `proxy/audit.ndjson` 记录 `result=ok`；未执行真实切换节点、关闭全部连接或切 global/direct 模式，避免影响当前浏览和任务。
@@ -228,7 +237,7 @@ updated: 2026-12-08
 
 | 场景 | 截图 | 观察 | 状态 |
 | --- | --- | --- | --- |
-| 1280 实例页 | `listtable/1280-instances.png` | 页面级页签可见；左侧 5 个实例；可见拖拽把手；15 个分组表格；表头无空白、不压首行；操作列固定在右；页面无横向溢出 | PASS |
+| 1280 实例页（2026-12-08 复验） | `metacubexd-panel-20261208/1280x900-instances-online.png` | 页面级页签可见；左侧只列 4 个在线实例，离线 `mihomo/spider_lb_sticky` 不出现；列表 sticky 并有独立滚动；详情表格无横向溢出 | PASS |
 | 1280 实例加载 | `listtable/loading-overview.png`、`listtable/loading-detail.png` | 实例发现和详情读取均显示旋进动画、当前动作和对象；不是空白等待 | PASS |
 | 1280 池加载 | `listtable/loading-webshare.png` | 代理池加载显示「正在加载 Webshare 池」和读取范围；工具栏保留 | PASS |
 | 1280 池缓存与节点测试 | `listtable/1280-pools-node-test.png`、`listtable/1280-node-tested.png` | “重新拉取节点”与普通刷新分离；每行有“测试”按钮；实测节点返回 `1306 ms` 徽标和成功提示；可用性列固定在右 | PASS |
@@ -269,6 +278,10 @@ updated: 2026-12-08
 | 390 卡片选择（2026-12-08） | `proxy-batch-selection-20261208/390-selection-cards.png` | 卡片模式保留「全选」和行复选框，2 行已选；批量条显示 2 个节点；无页面横向溢出 | PASS |
 | 320 卡片选择（2026-12-08） | `proxy-batch-selection-20261208/320-selection-cards.png` | 320 卡片模式可用；全选、行复选框、测试当前页和批量条均可见；无横向溢出 | PASS |
 | 1280 运行记录选择列（2026-12-08） | `proxy-batch-selection-20261208/geometry/1280x900-tasks.png` | `TasksPage` 迁移后选择列固定左侧，表头与行复选框、列对齐正常；页面无横向溢出 | PASS |
+| 1280 面板页签（2026-12-08） | `metacubexd-panel-20261208/panel-1280x900.png` | 在线实例 4 个，离线实例已隐藏；`mihomo/webshare` 面板直接进入浅色 overview，顶部显示「应用内托管 1.278.1」和「自动连接当前实例，secret 由服务端注入」；无连接页、无手动地址/密钥；切换 Clash Verge、mihomo/ch 也直接连接；无页面横向溢出 | PASS |
+| 1280 侧栏 sticky（2026-12-08） | `metacubexd-panel-20261208/1280x900-sticky.png` | 页面滚动 529px 后实例列表顶部仍在 88px；右侧面板内容滚动不带动列表；列表自身可纵向滚动 | PASS |
+| 390 面板页签（2026-12-08） | `metacubexd-panel-20261208/panel-390x844.png` | 实例退化为下拉；在线实例数可见；窄屏不嵌入 iframe，显示「metacubexd 面板」说明和「在新标签打开面板」，刷新/新标签按钮不裁切；无页面横向溢出 | PASS |
+| 320 面板页签（2026-12-08） | `metacubexd-panel-20261208/panel-320x720.png` | 320 下当前「面板」页签自动滚入可见区（监听/连接/订阅/面板）；页面级页签不遮挡；新标签回退可操作；无页面横向溢出 | PASS |
 
-- 控制台：走查期间 0 个项目错误。
-- 已知缺口：P3（metacubexd 安装与 iframe）未实现；其他代理池供应商只预留 `POOL_PROVIDERS` / `provider` 查询和后端适配边界，当前只有 Webshare；局域网与 metacubexd iframe 未验证；390／320 卡片排序仍使用 `DataTable` 内部的紧凑原生选择器（既有模式）；真实触屏和读屏未测；构建／任务列表迁移到 `ListTable` 另列后续任务；`SplitPane` 的键盘/拖拽已在 Chromium 验证，未测读屏宣布和真实触屏拖拽。真实配置应用、provider 刷新和回滚已执行，但只针对当前 Webshare 实例；其他 mihomo 实例未做破坏性写动作。
+- 控制台：应用同源错误为 0。面板可选的 `/api/control/info` 探测返回 404，属于 metacubexd 控制中心而非应用路由；外部 Google `generate_204` 与 GitHub 版本检查不计入应用错误。两者已在 `check_ui_geometry.py` 按来源过滤并保留说明。
+- 已知缺口：应用同源运行固定 SHA-256 的面板 JS，面板因此可以访问应用同源存储和 API；这是为了 universal iframe 和免手填 secret 接受的取舍，未做独立 origin 或 sandbox 隔离。局域网第二台真机仍未实测；应用面板不经 mihomo `/ui/`，但可选原生回退仍受“只在启动时挂载、需重启实例”限制。面板自身 `<768px` 布局不完整，应用改为新标签打开；真实触屏和读屏未测。其他代理池供应商只预留 `POOL_PROVIDERS` / `provider` 查询和后端适配边界，当前只有 Webshare；390／320 卡片排序仍使用 `DataTable` 内部的紧凑原生选择器（既有模式）；构建／任务列表迁移到 `ListTable` 另列后续任务；`SplitPane` 的键盘/拖拽已在 Chromium 验证，未测读屏宣布和真实触屏拖拽。真实配置应用、provider 刷新和回滚已执行，但只针对当前 Webshare 实例；其他 mihomo 实例未做破坏性写动作。

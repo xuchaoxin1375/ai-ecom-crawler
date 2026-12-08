@@ -282,6 +282,7 @@ def build_config(
     controller: str,
     secret: str = "",
     health_check_interval: int = HEALTH_INTERVAL,
+    external_ui: str = "",
 ) -> dict[str, Any]:
     interval = max(0, int(health_check_interval))
     config: dict[str, Any] = {
@@ -295,6 +296,8 @@ def build_config(
     }
     if secret:
         config["secret"] = secret
+    if external_ui:
+        config["external-ui"] = str(external_ui)
     config["proxy-providers"] = {
         PROVIDER_NAME: {
             "type": "file",
@@ -329,6 +332,7 @@ def build_generated_config(
     controller: str = DEFAULT_CONTROLLER,
     secret: str = "",
     health_check_interval: int = HEALTH_INTERVAL,
+    external_ui: str = "",
 ) -> GeneratedWebshareConfig:
     nodes, nodes_by_country, warnings, skipped = build_provider_nodes(
         pool, credentials
@@ -349,6 +353,7 @@ def build_generated_config(
         controller=controller,
         secret=secret,
         health_check_interval=interval,
+        external_ui=external_ui,
     )
     provider_text = yaml_dump(provider)
     config_text = yaml_dump(config)
@@ -360,6 +365,7 @@ def build_generated_config(
         "mixed_port": int(mixed_port),
         "controller": controller,
         "health_check_interval": interval,
+        "external_ui": str(external_ui or ""),
         "provider_path": provider_path.as_posix(),
         "config_hash": _hash_text(config_text),
         "provider_hash": _hash_text(provider_text),

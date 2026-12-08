@@ -22,6 +22,11 @@ import psutil
 import yaml
 
 from .discovery import discover_instances
+from .metacubexd import (
+    EXTERNAL_UI_REFERENCE,
+    MetacubexdManager,
+    read_external_ui,
+)
 from .mihomo import (
     MihomoClient,
     build_groups,
@@ -40,6 +45,7 @@ from .models import (
     isoformat,
     utc_now,
 )
+from .panel import panel_path
 from .settings import ManualInstance, ProxySettingsStore
 from .webshare import (
     WebshareClient,
@@ -111,10 +117,12 @@ class ProxyMonitor:
         discovery_fn: Callable[..., list[InstanceInfo]] = discover_instances,
         mihomo_factory: Callable[..., MihomoClient] = MihomoClient,
         webshare_factory: Callable[..., WebshareClient] = WebshareClient,
+        metacubexd: MetacubexdManager | None = None,
     ) -> None:
         self.data_dir = Path(data_dir)
         self.proxy_dir = self.data_dir / "proxy"
         self.settings = ProxySettingsStore(self.proxy_dir / "proxy-sources.json")
+        self.metacubexd = metacubexd or MetacubexdManager(self.proxy_dir)
         self.audit_path = self.proxy_dir / "audit.ndjson"
         self._discovery_fn = discovery_fn
         self._mihomo_factory = mihomo_factory
@@ -1359,8 +1367,21 @@ class ProxyMonitor:
             controller=self._controller_address(target.controller),
             secret=target.secret,
             health_check_interval=settings.health_check_interval,
+            external_ui=self._metacubexd_external_ui(),
         )
         return generated, pool
+
+    def _metacubexd_external_ui(self) -> str:
+        """Return the relative UI path written into generated configs.
+
+        The install lives under the app data dir, outside every instance home,
+        so each home gets a ``metacubexd-ui`` directory link applied at the
+        same time as the config.  Relative paths keep one generated config
+        valid across instances.
+        """
+
+        current = self.metacubexd.current()
+        return EXTERNAL_UI_REFERENCE if current is not None else ""
 
     def _webshare_listening_ports(self) -> dict[int, int | None]:
         try:
@@ -1467,7 +1488,14 @@ class ProxyMonitor:
             )
             config_path = temporary / CONFIG_FILENAME
             config_path.write_text(generated.config_text, encoding="utf-8")
+            if generated.summary.get("external_ui"):
+                self.metacubexd.link_for_home(temporary)
             return self._run_mihomo_test(binary, config_path, temporary)
+
+    def _ensure_webshare_ui_link(self, target: InstanceInfo) -> dict[str, Any] | None:
+        if not self._metacubexd_external_ui():
+            return None
+        return self.metacubexd.link_for_home(target.home)
 
     def _validate_webshare_apply(
         self,
@@ -1834,6 +1862,114 @@ class ProxyMonitor:
             "warnings": (state or {}).get("warnings", []),
         }
 
+    # ------------------------------------------------------------------
+    # metacubexd panel
+    # ------------------------------------------------------------------
+    def metacubexd_status(self) -> dict[str, Any]:
+        status = self.metacubexd.status()
+        instances = self.discover()
+        target = self._webshare_target()
+        managed_id = target.id if target is not None else ""
+        if not instances:
+            status["instances"] = []
+            return status
+        with ThreadPoolExecutor(max_workers=min(6, len(instances))) as pool:
+            status["instances"] = list(
+                pool.map(
+                    lambda item: self._panel_entry(
+                        item,
+                        status=status,
+                        managed=item.id == managed_id,
+                    ),
+                    instances,
+                )
+            )
+        return status
+
+    def install_metacubexd(self) -> dict[str, Any]:
+        try:
+            result = self.metacubexd.install()
+        except ProxyError as exc:
+            self._audit_metacubexd("error", exc.code, exc.message)
+            raise
+        self._audit_metacubexd(
+            "ok",
+            "",
+            f"version={result.get('version')} source={result.get('source_url')}",
+        )
+        return result
+
+    def panel_view(self, instance_id: str) -> dict[str, Any]:
+        instance = self._get_instance(instance_id)
+        status = self.metacubexd.status()
+        target = self._webshare_target()
+        entry = self._panel_entry(
+            instance,
+            status=status,
+            managed=target is not None and target.id == instance.id,
+        )
+        return {
+            "instance": self._public_instance(instance),
+            "metacubexd": status,
+            "managed": entry["managed"],
+            "external_ui": entry["external_ui"],
+            "panel_url": entry["panel_url"],
+            "available": entry["available"],
+            "reason": entry["reason"],
+            "http_status": entry["http_status"],
+            "elapsed_ms": entry["elapsed_ms"],
+        }
+
+    def _panel_entry(
+        self,
+        instance: InstanceInfo,
+        *,
+        status: Mapping[str, Any],
+        managed: bool = False,
+    ) -> dict[str, Any]:
+        external_ui = (
+            read_external_ui(instance.config_path)
+            if instance.config_path
+            else ""
+        )
+        online = instance.status == "online"
+        installed = bool(status.get("installed"))
+        available = online and installed
+        if not online:
+            reason = "PROXY_CONTROLLER_UNREACHABLE"
+        elif not installed:
+            reason = "METACUBEXD_NOT_INSTALLED"
+        else:
+            reason = ""
+        return {
+            "id": instance.id,
+            "label": instance.label,
+            "status": instance.status,
+            "controller": instance.controller,
+            "managed": managed,
+            "external_ui": external_ui,
+            # The app hosts the same pinned build for every instance and
+            # forwards controller traffic server-side.  The old per-instance
+            # /ui/ route is no longer needed for the in-app panel.
+            "panel_url": panel_path(instance.id),
+            "available": available,
+            "reason": reason,
+            "http_status": None,
+            "elapsed_ms": 0,
+        }
+
+    def panel_controller(self, instance_id: str) -> tuple[str, str]:
+        """Return the loopback controller and secret for the panel proxy."""
+
+        instance = self._get_instance(instance_id)
+        if instance.status != "online":
+            raise ProxyError(
+                "PROXY_CONTROLLER_UNREACHABLE",
+                f"{instance.label} 当前离线，无法转发面板请求",
+                503,
+            )
+        return instance.controller, instance.secret
+
     def preview_webshare_config(self) -> dict[str, Any]:
         target = self._webshare_target()
         if target is None:
@@ -1928,6 +2064,7 @@ class ProxyMonitor:
                 self._write_private(
                     self._webshare_config_path, generated.config_text
                 )
+                self._ensure_webshare_ui_link(target)
                 validation = self._validate_webshare_apply(target)
                 if validation.get("ok") is False:
                     raise ProxyError(
@@ -2230,19 +2367,37 @@ class ProxyMonitor:
         code: str,
         reason: str,
     ) -> None:
-        event = {
-            "ts": isoformat(utc_now()),
-            "action": action,
-            "instance": instance.id,
-            "label": instance.label,
-            "target": target,
-            "result": result,
-            "code": code,
-            "reason": reason,
-        }
+        self._write_audit(
+            {
+                "ts": isoformat(utc_now()),
+                "action": action,
+                "instance": instance.id,
+                "label": instance.label,
+                "target": target,
+                "result": result,
+                "code": code,
+                "reason": reason,
+            }
+        )
+
+    def _audit_metacubexd(self, result: str, code: str, reason: str) -> None:
+        self._write_audit(
+            {
+                "ts": isoformat(utc_now()),
+                "action": "metacubexd_install",
+                "instance": "",
+                "label": "metacubexd",
+                "target": self.metacubexd.status().get("version", ""),
+                "result": result,
+                "code": code,
+                "reason": reason,
+            }
+        )
+
+    def _write_audit(self, event: Mapping[str, Any]) -> None:
         try:
             self.proxy_dir.mkdir(parents=True, exist_ok=True)
             with self.audit_path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(event, ensure_ascii=False) + "\n")
+                handle.write(json.dumps(dict(event), ensure_ascii=False) + "\n")
         except OSError:
             pass

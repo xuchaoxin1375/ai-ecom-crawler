@@ -107,6 +107,7 @@ export function ProxiesPage() {
   const [nodeTestRun, setNodeTestRun] = useState<NodeTestRun | null>(null);
   const [nodeTestDialogOpen, setNodeTestDialogOpen] = useState(false);
   const nodeTestDialogOpenRef = useRef(false);
+  const detailRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     nodeTestDialogOpenRef.current = nodeTestDialogOpen;
@@ -132,19 +133,23 @@ export function ProxiesPage() {
     () => overview.data?.instances ?? [],
     [overview.data?.instances],
   );
+  const onlineInstances = useMemo(
+    () => instances.filter((item) => item.status === "online"),
+    [instances],
+  );
   const activeId = useMemo(() => {
     // Start the detail request from the URL immediately; the overview below
     // only validates/normalizes the selection once discovery finishes. This
     // lets the instance snapshot load in parallel with discovery instead of
-    // waiting for the full overview round-trip.
+    // waiting for the full overview round-trip.  Offline discoveries stay out
+    // of the switcher, so a stale URL falls through to the first online one.
     if (instanceParam) {
       const known = instances.find((item) => item.id === instanceParam);
-      if (known || instances.length === 0) return instanceParam;
+      if (known?.status === "online") return instanceParam;
+      if (!known && instances.length === 0) return instanceParam;
     }
-    return (
-      instances.find((item) => item.status === "online")?.id ?? instances[0]?.id ?? ""
-    );
-  }, [instanceParam, instances]);
+    return onlineInstances[0]?.id ?? "";
+  }, [instanceParam, instances, onlineInstances]);
 
   useEffect(() => {
     if (tab !== "instances" || !activeId || activeId === instanceParam) return;
@@ -476,6 +481,13 @@ export function ProxiesPage() {
     setSearchParams(next, { replace: true });
   }
 
+  function selectInstance(instanceId: string) {
+    updateParams({ instance: instanceId });
+    window.requestAnimationFrame(() => {
+      detailRef.current?.scrollIntoView({ block: "start" });
+    });
+  }
+
   function runAction(payload: ProxyActionRequest) {
     if (!activeId || readOnly) return;
     actionMutation.mutate({ id: activeId, payload });
@@ -529,7 +541,7 @@ export function ProxiesPage() {
       <PageHeader
         eyebrow="运行监控"
         title="代理监控"
-        description="查看本机 mihomo 实例和 Webshare 出口池；实例页负责高频控制，代理池页聚焦账号流量、节点名单与配置。"
+        description="查看本机 mihomo 实例和 Webshare 出口池；实例页负责高频控制，面板页内嵌 metacubexd，代理池页聚焦账号流量、节点名单与配置。"
         actions={
           <>
             <Button variant="secondary" onClick={refresh}>
@@ -611,11 +623,11 @@ export function ProxiesPage() {
             storageKey="proxy-instances"
             asideLabel="调整实例列表宽度"
             aside={
-              <aside className="space-y-3">
+              <aside className="space-y-3 xl:sticky xl:top-[5.5rem] xl:max-h-[calc(100dvh-7.5rem)] xl:overflow-y-auto xl:pr-1">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-ink">实例</h2>
+                  <h2 className="text-sm font-semibold text-ink">在线实例</h2>
                   <span className="text-xs text-ink-3">
-                    {overviewPending ? "正在发现" : `${instances.length} 个`}
+                    {overviewPending ? "正在发现" : `${onlineInstances.length} 个`}
                   </span>
                 </div>
                 {overviewPending ? (
@@ -631,17 +643,20 @@ export function ProxiesPage() {
                     title="还没有发现实例"
                     description="确认 mihomo 正在运行，或到「代理池 → Webshare」的手动实例里补充 controller。"
                   />
+                ) : onlineInstances.length === 0 ? (
+                  <EmptyState
+                    title="没有在线实例"
+                    description="离线实例已从列表隐藏；启动 mihomo 后点「重新发现」。"
+                  />
                 ) : (
                   <>
                     <div className="xl:hidden">
                       <Select
                         aria-label="选择代理实例"
                         value={activeId}
-                        onChange={(event) =>
-                          updateParams({ instance: event.target.value })
-                        }
+                        onChange={(event) => selectInstance(event.target.value)}
                       >
-                        {instances.map((item) => (
+                        {onlineInstances.map((item) => (
                           <option key={item.id} value={item.id}>
                             {item.label} · {instanceStatusLabel(item.status)}
                           </option>
@@ -649,11 +664,11 @@ export function ProxiesPage() {
                       </Select>
                     </div>
                     <div className="hidden space-y-2 xl:block">
-                      {instances.map((item) => (
+                      {onlineInstances.map((item) => (
                         <button
                           key={item.id}
                           type="button"
-                          onClick={() => updateParams({ instance: item.id })}
+                          onClick={() => selectInstance(item.id)}
                           className={
                             item.id === activeId
                               ? "w-full rounded-panel border border-accent bg-accent-soft px-3 py-3 text-left"
@@ -686,7 +701,7 @@ export function ProxiesPage() {
               </aside>
             }
           >
-            <main className="min-w-0">
+            <main ref={detailRef} className="min-w-0 scroll-mt-20">
               {overviewPending ? (
                 <div className="space-y-3">
                   <LoadingState

@@ -4431,6 +4431,58 @@ export interface ProxySnapshot {
   collected_at: string;
 }
 
+export interface ProxyMetacubexdVersion {
+  version: string;
+  directory: string;
+  installed_at: string;
+  current: boolean;
+}
+
+export interface ProxyMetacubexdInstance {
+  id: string;
+  label: string;
+  status: ProxyInstanceStatus;
+  controller: string;
+  managed: boolean;
+  panel_url: string;
+  external_ui: string;
+  available: boolean;
+  reason: string;
+  http_status: number | null;
+  elapsed_ms: number;
+}
+
+export interface ProxyMetacubexdStatus {
+  installed: boolean;
+  version: string;
+  available_version: string;
+  update_available: boolean;
+  sha256: string;
+  source_url: string;
+  installed_at: string;
+  file_count: number;
+  directory: string;
+  shared_dir: string;
+  external_ui_reference: string;
+  license_present: boolean;
+  versions: ProxyMetacubexdVersion[];
+  instances?: ProxyMetacubexdInstance[];
+  already_installed?: boolean;
+  installed_now?: boolean;
+}
+
+export interface ProxyInstancePanel {
+  instance: ProxyInstanceSummary;
+  metacubexd: ProxyMetacubexdStatus;
+  managed: boolean;
+  external_ui: string;
+  panel_url: string;
+  available: boolean;
+  reason: string;
+  http_status: number | null;
+  elapsed_ms: number;
+}
+
 export interface ProxyOverviewInstance extends ProxyInstanceSummary {
   download_rate: number | null;
   upload_rate: number | null;
@@ -4804,6 +4856,28 @@ export function getProxyInstance(
 ): Promise<ProxySnapshot> {
   return getJson<ProxySnapshot>(
     `/api/proxies/instances/${encodeURIComponent(instanceId)}`,
+    signal,
+  );
+}
+
+export function getProxyMetacubexdStatus(
+  signal?: AbortSignal,
+): Promise<ProxyMetacubexdStatus> {
+  return getJson<ProxyMetacubexdStatus>("/api/proxies/metacubexd/status", signal);
+}
+
+export function installProxyMetacubexd(force = false): Promise<ProxyMetacubexdStatus> {
+  return sendJson<ProxyMetacubexdStatus>("/api/proxies/metacubexd/install", "POST", {
+    force,
+  });
+}
+
+export function getProxyInstancePanel(
+  instanceId: string,
+  signal?: AbortSignal,
+): Promise<ProxyInstancePanel> {
+  return getJson<ProxyInstancePanel>(
+    `/api/proxies/instances/${encodeURIComponent(instanceId)}/panel`,
     signal,
   );
 }

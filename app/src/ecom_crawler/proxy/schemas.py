@@ -44,6 +44,10 @@ class ProxyWebshareNodeTestRequest(BaseModel):
     proxy_ids: list[str] = Field(min_length=1, max_length=100)
 
 
+class ProxyMetacubexdInstallRequest(BaseModel):
+    force: bool = False
+
+
 class ProxyManualInstance(BaseModel):
     label: str = Field(default="", max_length=80)
     controller: str = Field(min_length=1, max_length=300)
