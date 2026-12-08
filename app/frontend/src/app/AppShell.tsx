@@ -174,6 +174,7 @@ export function AppShell() {
   const isTaskDetail = /^\/tasks\/[^/]+/.test(location.pathname);
   const isWorkbenchTaskDetail = /^\/workbench\/tasks\/[^/]+/.test(location.pathname);
   const isBuildDetail = /^\/builds\/[^/]+/.test(location.pathname);
+  const isSubscriptionUsage = location.pathname.startsWith("/models/subscriptions");
   const isModelSettings = location.pathname.startsWith("/models");
   const isTrash = location.pathname.startsWith("/settings/trash");
   const isSystemSettings = location.pathname.startsWith("/settings");
@@ -283,25 +284,28 @@ export function AppShell() {
         ? "任务详情"
         : isBuildDetail
           ? "构建详情"
-          : isModelSettings
-            ? "模型配置"
-            : location.pathname.startsWith("/proxies")
-              ? "代理监控"
-              : isTrash
-                ? "回收站"
-                : isSystemSettings
-                  ? (settingsTitle ?? "系统设置")
-                  : location.pathname.startsWith("/workbench")
-                    ? "任务工作台"
-                    : location.pathname.startsWith("/tasks")
-                      ? "Agent 运行记录"
-                      : location.pathname.startsWith("/builds")
-                        ? "构建记录"
-                        : "任务工作台";
+          : isSubscriptionUsage
+            ? "订阅用量"
+            : isModelSettings
+              ? "模型配置"
+              : location.pathname.startsWith("/proxies")
+                ? "代理监控"
+                : isTrash
+                  ? "回收站"
+                  : isSystemSettings
+                    ? (settingsTitle ?? "系统设置")
+                    : location.pathname.startsWith("/workbench")
+                      ? "任务工作台"
+                      : location.pathname.startsWith("/tasks")
+                        ? "Agent 运行记录"
+                        : location.pathname.startsWith("/builds")
+                          ? "构建记录"
+                          : "任务工作台";
     document.title = `${title} · 电商采集`;
   }, [
     isBuildDetail,
     isModelSettings,
+    isSubscriptionUsage,
     isSystemSettings,
     isTaskDetail,
     isTrash,

@@ -497,6 +497,27 @@ describe("model settings", () => {
           code: null,
           checked_at: checkedAt,
           latency_ms: 123,
+          protocol: "opencode",
+          http_status: null,
+          attempts: [
+            {
+              max_tokens_field: "max_tokens",
+              status: "ok",
+              code: null,
+              http_status: null,
+              latency_ms: 100,
+            },
+          ],
+          usage: {
+            input_tokens: null,
+            output_tokens: 2,
+            reasoning_tokens: 0,
+          },
+          output_text: "OK",
+          finish_reason: null,
+          variant: "high",
+          variant_applied: true,
+          variant_note: null,
         });
       }
       throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
@@ -508,6 +529,10 @@ describe("model settings", () => {
     const row = variant.closest("li")!;
     fireEvent.click(within(row).getByRole("button", { name: "测试可用性" }));
     expect(await screen.findByText(/探测通过/)).toBeVisible();
+    fireEvent.click(within(row).getByRole("button", { name: "详情" }));
+    expect(within(row).getByText("OpenCode 会话")).toBeVisible();
+    expect(within(row).getByText("OK")).toBeVisible();
+    expect(within(row).getByText(/第 1 次/)).toBeVisible();
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/builds/models/check",
       expect.objectContaining({ method: "POST" }),
@@ -528,6 +553,16 @@ describe("model settings", () => {
           code: null,
           checked_at: checkedAt,
           latency_ms: 123,
+          protocol: "opencode",
+          usage: {
+            input_tokens: null,
+            output_tokens: 2,
+            reasoning_tokens: 0,
+          },
+          output_text: "OK",
+          variant: "medium",
+          variant_applied: true,
+          variant_note: null,
         });
       }
       throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
@@ -546,6 +581,9 @@ describe("model settings", () => {
 
     fireEvent.click(within(terraRow).getByRole("button", { name: "测试可用性" }));
     expect(await within(terraRow).findByText(/探测通过/)).toBeVisible();
+    fireEvent.click(within(terraRow).getByRole("button", { name: "详情" }));
+    expect(within(terraRow).getByText("OpenCode 会话")).toBeVisible();
+    expect(within(terraRow).getByText("OK")).toBeVisible();
     expect(within(terraRow).getByRole("button", { name: "加入模型池" })).toBeVisible();
     const post = fetchMock.mock.calls.find(
       ([url, init]) => url === "/api/builds/models/check" && init?.method === "POST",

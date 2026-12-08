@@ -1,0 +1,969 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+from typing import ClassVar
+from unittest import mock
+
+import httpx2
+from fastapi.testclient import TestClient
+
+from ecom_crawler.subscriptions.models import (
+    PROVIDER_COMMANDCODE_GOAT,
+    PROVIDER_OPENCODE_GO,
+    SubscriptionError,
+    parse_commandcode_models,
+    parse_commandcode_usage,
+    parse_opencode_models,
+    parse_opencode_usage,
+)
+from ecom_crawler.subscriptions.probe import probe_model
+from ecom_crawler.subscriptions.service import SubscriptionMonitor
+from ecom_crawler.subscriptions.settings import SubscriptionStore
+from ecom_crawler.web.app import create_app
+
+CAPTURED_AT = "2026-12-08T15:00:00Z"
+CLIENT_HEADERS = {
+    "Host": "127.0.0.1:8765",
+    "Origin": "http://127.0.0.1:8765",
+    "X-Requested-With": "XMLHttpRequest",
+}
+
+
+def opencode_payload() -> dict:
+    return {
+        "usage": {
+            "rolling": {
+                "status": "ok",
+                "percent": 32,
+                "resetsAt": "2026-12-08T18:00:00Z",
+            },
+            "weekly": {
+                "status": "ok",
+                "percent": 41,
+                "resetsAt": "2026-12-12T00:00:00Z",
+            },
+            "monthly": {
+                "status": "ok",
+                "percent": 12,
+                "resetsAt": "2027-01-01T00:00:00Z",
+            },
+        }
+    }
+
+
+def commandcode_payloads() -> tuple[dict, dict]:
+    return (
+        {
+            "credits": {
+                "monthlyCredits": 52.5,
+                "monthlyCreditsGranted": 70,
+                "purchasedCredits": 5,
+                "premiumMonthlyCredits": 0,
+                "opensourceMonthlyCredits": 10,
+            },
+            "windowLimits": {
+                "fiveHour": {"cap": 14, "used": 7, "resetAt": 1765200000},
+                "weekly": {
+                    "cap": 35,
+                    "used": 10,
+                    "resetAt": "2026-12-15T00:00:00Z",
+                },
+            },
+        },
+        {
+            "success": True,
+            "data": {
+                "planId": "individual-goat-v1",
+                "status": "active",
+                "currentPeriodEnd": "2027-01-01T00:00:00Z",
+            },
+        },
+    )
+
+
+def opencode_models_payload() -> dict:
+    return {
+        "object": "list",
+        "data": [
+            {
+                "id": "deepseek-v4.1-flash",
+                "name": "DeepSeek V4.1 Flash",
+                "description": "Coding model",
+                "limit": {"context": 1_000_000, "output": 384_000},
+                "capabilities": {"reasoning": {"effort": ["low", "high", "max"]}},
+                "go": {"monthly_usage": {"go": 100, "go-plus": 200}},
+            }
+        ],
+    }
+
+
+def commandcode_models_payload() -> dict:
+    return {
+        "object": "list",
+        "data": [
+            {
+                "id": "claude-sonnet-5-5",
+                "name": "Claude Sonnet 5.5",
+                "context_length": 1_000_000,
+                "supported_endpoints": ["/messages"],
+            }
+        ],
+    }
+
+
+def opencode_models_with_api_payload() -> dict:
+    return {
+        "object": "list",
+        "data": [
+            {
+                "id": "chat-model",
+                "name": "Chat Model",
+                "type": "chat",
+                "recommended_api": "chat-completions",
+                "api": {
+                    "chat-completions": {
+                        "base_url": "https://opencode.ai/inference/go/openai/v1"
+                    }
+                },
+                "limit": {"context": 100_000, "output": 8_000},
+                "capabilities": {
+                    "reasoning": {"effort": ["low", "high"]}
+                },
+            },
+            {
+                "id": "messages-model",
+                "name": "Messages Model",
+                "type": "chat",
+                "recommended_api": "messages",
+                "api": {
+                    "messages": {
+                        "base_url": "https://opencode.ai/inference/go/anthropic/v1"
+                    }
+                },
+            },
+            {
+                "id": "embedding-model",
+                "name": "Embedding Model",
+                "type": "embedding",
+                "api": {
+                    "embeddings": {
+                        "base_url": "https://opencode.ai/inference/go/openai/v1"
+                    }
+                },
+            },
+            {
+                "id": "untrusted-model",
+                "name": "Untrusted Model",
+                "type": "chat",
+                "recommended_api": "chat-completions",
+                "api": {
+                    "chat-completions": {"base_url": "https://evil.example.com/v1"}
+                },
+            },
+        ],
+    }
+
+
+class ParseTests(unittest.TestCase):
+    def test_parse_opencode_usage(self) -> None:
+        snapshot = parse_opencode_usage(opencode_payload(), CAPTURED_AT)
+        self.assertEqual(snapshot["provider"], PROVIDER_OPENCODE_GO)
+        self.assertEqual(
+            [item["key"] for item in snapshot["windows"]],
+            ["five_hour", "weekly", "monthly"],
+        )
+        self.assertEqual(snapshot["windows"][0]["used_percent"], 32.0)
+        self.assertEqual(snapshot["windows"][1]["resets_at"], "2026-12-12T00:00:00Z")
+        self.assertIsNone(snapshot["credits"])
+
+    def test_parse_opencode_usage_rejects_missing_window(self) -> None:
+        payload = opencode_payload()
+        del payload["usage"]["weekly"]
+        with self.assertRaises(SubscriptionError) as raised:
+            parse_opencode_usage(payload, CAPTURED_AT)
+        self.assertEqual(raised.exception.kind, "invalid_response")
+
+    def test_parse_commandcode_usage(self) -> None:
+        credits, subscription = commandcode_payloads()
+        snapshot = parse_commandcode_usage(credits, subscription, CAPTURED_AT)
+        self.assertEqual(snapshot["provider"], PROVIDER_COMMANDCODE_GOAT)
+        windows = {item["key"]: item for item in snapshot["windows"]}
+        self.assertEqual(windows["five_hour"]["used_percent"], 50.0)
+        self.assertEqual(windows["weekly"]["used_percent"], 28.6)
+        self.assertEqual(windows["monthly"]["used_percent"], 25.0)
+        self.assertEqual(windows["monthly"]["limit"], 70.0)
+        self.assertEqual(windows["monthly"]["unit"], "credits")
+        self.assertEqual(snapshot["credits"]["monthly_remaining"], 52.5)
+        self.assertEqual(snapshot["credits"]["unit"], "credits")
+        self.assertEqual(snapshot["plan"]["label"], "GOAT")
+        self.assertEqual(snapshot["billing_period_end"], "2027-01-01T00:00:00Z")
+
+    def test_commandcode_uses_plan_credits_when_grant_is_missing(self) -> None:
+        credits, subscription = commandcode_payloads()
+        del credits["credits"]["monthlyCreditsGranted"]
+        snapshot = parse_commandcode_usage(credits, subscription, CAPTURED_AT)
+        monthly = next(item for item in snapshot["windows"] if item["key"] == "monthly")
+        self.assertEqual(monthly["limit"], 70.0)
+        self.assertEqual(monthly["used_percent"], 25.0)
+        self.assertEqual(monthly["unit"], "credits")
+
+    def test_commandcode_keeps_credits_out_of_dollar_units(self) -> None:
+        credits, subscription = commandcode_payloads()
+        del credits["credits"]["monthlyCreditsGranted"]
+        credits["credits"]["monthlyCredits"] = 69.99996556
+        credits["windowLimits"]["fiveHour"]["used"] = 0.00003444
+        credits["windowLimits"]["weekly"]["used"] = 0.00003444
+        snapshot = parse_commandcode_usage(credits, subscription, CAPTURED_AT)
+        monthly = next(item for item in snapshot["windows"] if item["key"] == "monthly")
+        self.assertEqual(monthly["limit"], 70.0)
+        self.assertEqual(monthly["used"], 0.0)
+        self.assertLess(monthly["used_percent"] or 0, 0.01)
+        self.assertEqual(snapshot["credits"]["monthly_granted"], 70.0)
+
+    def test_commandcode_survives_missing_subscription(self) -> None:
+        credits, _ = commandcode_payloads()
+        del credits["credits"]["monthlyCreditsGranted"]
+        snapshot = parse_commandcode_usage(credits, None, CAPTURED_AT)
+        monthly = next(item for item in snapshot["windows"] if item["key"] == "monthly")
+        self.assertIsNone(monthly["used_percent"])
+        self.assertIsNone(monthly["limit"])
+        self.assertEqual(monthly["status"], "unknown")
+        self.assertIsNone(snapshot["plan"])
+        self.assertEqual(snapshot["credits"]["monthly_remaining"], 52.5)
+
+    def test_parse_opencode_models(self) -> None:
+        models = parse_opencode_models(opencode_models_payload())
+        self.assertEqual(len(models), 1)
+        model = models[0]
+        self.assertEqual(model["id"], "deepseek-v4.1-flash")
+        self.assertEqual(model["name"], "DeepSeek V4.1 Flash")
+        self.assertEqual(model["context"], 1_000_000.0)
+        self.assertEqual(model["variants"], ["low", "high", "max"])
+        self.assertEqual(model["monthly_usage"]["go"], 100.0)
+
+    def test_parse_opencode_models_resolves_test_protocol(self) -> None:
+        models = {
+            item["id"]: item
+            for item in parse_opencode_models(opencode_models_with_api_payload())
+        }
+        chat = models["chat-model"]
+        self.assertTrue(chat["testable"])
+        self.assertEqual(chat["test_protocol"], "chat-completions")
+        self.assertEqual(chat["supported_endpoints"], ["chat-completions"])
+        self.assertEqual(
+            chat["_probe"]["base_url"],
+            "https://opencode.ai/inference/go/openai/v1",
+        )
+        messages = models["messages-model"]
+        self.assertTrue(messages["testable"])
+        self.assertEqual(messages["test_protocol"], "messages")
+        embedding = models["embedding-model"]
+        self.assertFalse(embedding["testable"])
+        self.assertIn("非聊天模型", embedding["test_reason"])
+        untrusted = models["untrusted-model"]
+        self.assertFalse(untrusted["testable"])
+        self.assertIn("受信任", untrusted["test_reason"])
+
+    def test_parse_commandcode_models(self) -> None:
+        models = parse_commandcode_models(commandcode_models_payload())
+        self.assertEqual(len(models), 1)
+        model = models[0]
+        self.assertEqual(model["id"], "claude-sonnet-5-5")
+        self.assertEqual(model["context"], 1_000_000.0)
+        self.assertEqual(model["supported_endpoints"], ["/messages"])
+        self.assertTrue(model["testable"])
+        self.assertEqual(model["test_protocol"], "messages")
+
+    def test_commandcode_prefers_chat_completions_when_available(self) -> None:
+        payload = commandcode_models_payload()
+        payload["data"][0]["supported_endpoints"] = [
+            "/messages",
+            "/chat/completions",
+        ]
+        model = parse_commandcode_models(payload)[0]
+        self.assertEqual(model["test_protocol"], "chat-completions")
+
+
+class StoreTests(unittest.TestCase):
+    def test_account_lifecycle_masks_keys_and_clears_history(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SubscriptionStore(Path(temporary) / "subscriptions")
+            account = store.add_account(PROVIDER_OPENCODE_GO, "主账号", "oc_sk_test_1234")
+            public = store.public_account(account["id"])
+            self.assertEqual(public["key_hint"], "••••1234")
+            self.assertNotIn("key", public)
+            self.assertTrue(public["key_set"])
+
+            snapshot = parse_opencode_usage(opencode_payload(), CAPTURED_AT)
+            store.append_history(account["id"], snapshot)
+            self.assertEqual(len(store.history(account["id"])), 1)
+
+            updated, key_changed = store.update_account(
+                account["id"], label="备用", key="oc_sk_new_5678"
+            )
+            self.assertTrue(key_changed)
+            self.assertEqual(updated["label"], "备用")
+            store.clear_history(account["id"])
+            self.assertEqual(store.history(account["id"]), [])
+
+            store.delete_account(account["id"])
+            with self.assertRaises(SubscriptionError) as raised:
+                store.public_account(account["id"])
+            self.assertEqual(raised.exception.kind, "not_found")
+
+    def test_health_results_are_kept_per_variant_and_cleared(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SubscriptionStore(Path(temporary) / "subscriptions")
+            account = store.add_account(PROVIDER_OPENCODE_GO, "主账号", "oc_sk_test_1234")
+            result = {
+                "status": "ok",
+                "code": None,
+                "checked_at": CAPTURED_AT,
+                "latency_ms": 120,
+            }
+            store.set_health(account["id"], "demo-model", "", result)
+            store.set_health(account["id"], "demo-model", "high", result)
+            health = store.health(account["id"])
+            self.assertEqual(set(health["demo-model"]), {"default", "high"})
+            self.assertEqual(health["demo-model"]["default"]["latency_ms"], 120)
+
+            store.clear_health(account["id"])
+            self.assertEqual(store.health(account["id"]), {})
+
+    def test_read_only_store_rejects_writes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = SubscriptionStore(Path(temporary) / "subscriptions", read_only=True)
+            with self.assertRaises(SubscriptionError) as raised:
+                store.add_account(PROVIDER_OPENCODE_GO, "主账号", "oc_sk_test_1234")
+            self.assertEqual(raised.exception.kind, "read_only")
+
+
+class MonitorTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.fetched: list[tuple[str, str]] = []
+
+    def fake_fetch(self, provider: str, key: str) -> dict:
+        self.fetched.append((provider, key))
+        if provider == PROVIDER_OPENCODE_GO:
+            return parse_opencode_usage(opencode_payload(), CAPTURED_AT)
+        credits, subscription = commandcode_payloads()
+        return parse_commandcode_usage(credits, subscription, CAPTURED_AT)
+
+    def test_create_refresh_replace_and_delete(self) -> None:
+        monitor = SubscriptionMonitor(self.temporary.name, fetcher=self.fake_fetch)
+        account = monitor.create_account(PROVIDER_OPENCODE_GO, "主账号", "oc_sk_test_1234")
+        self.assertNotIn("key", account)
+        self.assertEqual(len(monitor.history(account["id"])["samples"]), 1)
+
+        monitor.refresh(account["id"])
+        self.assertEqual(len(monitor.history(account["id"])["samples"]), 2)
+
+        monitor.store.set_health(
+            account["id"],
+            "demo-model",
+            "default",
+            {
+                "status": "ok",
+                "code": None,
+                "checked_at": CAPTURED_AT,
+                "latency_ms": 100,
+            },
+        )
+        monitor.update_account(account["id"], key="oc_sk_new_5678")
+        samples = monitor.history(account["id"])["samples"]
+        self.assertEqual(len(samples), 1)
+        self.assertEqual(self.fetched[-1][1], "oc_sk_new_5678")
+        self.assertEqual(monitor.store.health(account["id"]), {})
+
+        monitor.delete_account(account["id"])
+        self.assertEqual(monitor.overview()["accounts"], [])
+
+    def test_failed_validation_does_not_store_account(self) -> None:
+        def failing(provider: str, key: str) -> dict:
+            raise SubscriptionError("invalid_key", "rejected", status_code=401)
+
+        monitor = SubscriptionMonitor(self.temporary.name, fetcher=failing)
+        with self.assertRaises(SubscriptionError):
+            monitor.create_account(PROVIDER_COMMANDCODE_GOAT, "主账号", "bad_key_123")
+        self.assertEqual(monitor.overview()["accounts"], [])
+
+    def test_refresh_failure_keeps_last_snapshot(self) -> None:
+        monitor = SubscriptionMonitor(self.temporary.name, fetcher=self.fake_fetch)
+        account = monitor.create_account(PROVIDER_OPENCODE_GO, "主账号", "oc_sk_test_1234")
+
+        def failing(provider: str, key: str) -> dict:
+            raise SubscriptionError("rate_limited", "too many", status_code=429)
+
+        monitor._fetcher = failing
+        result = monitor.refresh(account["id"])
+        current = result["accounts"][0]
+        self.assertIsNotNone(current["snapshot"])
+        self.assertEqual(current["error"]["kind"], "rate_limited")
+
+    def test_read_only_monitor_rejects_writes(self) -> None:
+        monitor = SubscriptionMonitor(self.temporary.name, read_only=True, fetcher=self.fake_fetch)
+        with self.assertRaises(SubscriptionError) as raised:
+            monitor.create_account(PROVIDER_OPENCODE_GO, "主账号", "oc_sk_test_1234")
+        self.assertEqual(raised.exception.kind, "read_only")
+
+    def test_models_returns_catalog_without_changing_usage(self) -> None:
+        def fake_models(provider: str, key: str) -> list[dict]:
+            self.assertEqual(provider, PROVIDER_OPENCODE_GO)
+            return [{"id": "demo-model", "name": "Demo Model"}]
+
+        monitor = SubscriptionMonitor(
+            self.temporary.name,
+            fetcher=self.fake_fetch,
+            model_fetcher=fake_models,
+        )
+        account = monitor.create_account(PROVIDER_OPENCODE_GO, "主账号", "oc_sk_test_1234")
+        result = monitor.models(account["id"])
+        self.assertEqual(result["provider"], PROVIDER_OPENCODE_GO)
+        self.assertEqual(result["models"][0]["id"], "demo-model")
+        self.assertEqual(
+            monitor.overview()["accounts"][0]["snapshot"]["windows"][0]["used_percent"],
+            32.0,
+        )
+
+    def test_check_model_keeps_health_and_hides_probe_target(self) -> None:
+        def fake_models(provider: str, key: str) -> list[dict]:
+            return [
+                {
+                    "id": "demo-model",
+                    "name": "Demo Model",
+                    "testable": True,
+                    "variants": ["low", "high"],
+                    "_probe": {
+                        "protocol": "chat-completions",
+                        "base_url": "https://opencode.ai/inference/go/openai/v1",
+                    },
+                }
+            ]
+
+        monitor = SubscriptionMonitor(
+            self.temporary.name,
+            fetcher=self.fake_fetch,
+            model_fetcher=fake_models,
+        )
+        account = monitor.create_account(PROVIDER_OPENCODE_GO, "主账号", "oc_sk_test_1234")
+        health = {
+            "status": "ok",
+            "code": None,
+            "checked_at": CAPTURED_AT,
+            "latency_ms": 210,
+        }
+        with mock.patch(
+            "ecom_crawler.subscriptions.service.probe_model",
+            return_value=health,
+        ) as probe:
+            payload = monitor.check_model(account["id"], "demo-model", "high")
+        self.assertEqual(payload["result"]["latency_ms"], 210)
+        self.assertEqual(probe.call_args.kwargs["variant"], "high")
+        models = monitor.models(account["id"])["models"]
+        self.assertEqual(models[0]["health"]["high"]["status"], "ok")
+        self.assertNotIn("_probe", models[0])
+
+    def test_check_model_rejects_unsupported_model(self) -> None:
+        def fake_models(provider: str, key: str) -> list[dict]:
+            return [
+                {
+                    "id": "embedding-model",
+                    "name": "Embedding Model",
+                    "testable": False,
+                    "test_reason": "非聊天模型",
+                }
+            ]
+
+        monitor = SubscriptionMonitor(
+            self.temporary.name,
+            fetcher=self.fake_fetch,
+            model_fetcher=fake_models,
+        )
+        account = monitor.create_account(PROVIDER_OPENCODE_GO, "主账号", "oc_sk_test_1234")
+        with self.assertRaises(SubscriptionError) as raised:
+            monitor.check_model(account["id"], "embedding-model", "")
+        self.assertEqual(raised.exception.kind, "model_unsupported")
+
+
+class ProbeTests(unittest.TestCase):
+    class _Response:
+        def __init__(
+            self,
+            payload: object,
+            *,
+            status_code: int = 200,
+            headers: dict[str, str] | None = None,
+        ) -> None:
+            self.payload = payload
+            self.status_code = status_code
+            self.headers = headers or {}
+
+        def json(self) -> object:
+            return self.payload
+
+    class _Client:
+        def __init__(self, responses: list[object]) -> None:
+            self.responses = list(responses)
+            self.calls: list[dict[str, object]] = []
+
+        def __enter__(self) -> ProbeTests._Client:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def post(
+            self, url: str, *, headers: dict[str, str], json: dict[str, object]
+        ) -> object:
+            self.calls.append({"url": url, "headers": headers, "body": json})
+            response = self.responses.pop(0)
+            if isinstance(response, Exception):
+                raise response
+            return response
+
+    def _model(self, protocol: str = "chat-completions") -> dict:
+        base_url = (
+            "https://opencode.ai/inference/go/anthropic/v1"
+            if protocol == "messages"
+            else "https://opencode.ai/inference/go/openai/v1"
+        )
+        return {
+            "id": "demo-model",
+            "variants": ["low", "high"],
+            "_probe": {
+                "protocol": protocol,
+                "base_url": base_url,
+            },
+        }
+
+    def _run(self, responses: list[object], **kwargs: object) -> tuple[dict, _Client]:
+        client = self._Client(responses)
+        with mock.patch(
+            "ecom_crawler.subscriptions.probe.httpx2.Client",
+            return_value=client,
+        ):
+            result = probe_model(
+                provider=PROVIDER_OPENCODE_GO,
+                key="oc_sk_secret_1234",
+                model=self._model(str(kwargs.pop("protocol", "chat-completions"))),
+                **kwargs,
+            )
+        return result, client
+
+    def test_chat_probe_returns_output_usage_and_request_id(self) -> None:
+        result, client = self._run(
+            [
+                self._Response(
+                    {
+                        "choices": [
+                            {
+                                "message": {"content": "OK"},
+                                "finish_reason": "stop",
+                            }
+                        ],
+                        "usage": {
+                            "prompt_tokens": 8,
+                            "completion_tokens": 1,
+                            "completion_tokens_details": {"reasoning_tokens": 3},
+                        },
+                    },
+                    headers={"x-request-id": "req-1"},
+                )
+            ]
+        )
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(result["protocol"], "chat-completions")
+        self.assertEqual(result["output_text"], "OK")
+        self.assertEqual(result["usage"]["output_tokens"], 1)
+        self.assertEqual(result["usage"]["reasoning_tokens"], 3)
+        self.assertEqual(result["request_id"], "req-1")
+        self.assertEqual(client.calls[0]["url"], "https://opencode.ai/inference/go/openai/v1/chat/completions")
+        self.assertEqual(
+            client.calls[0]["headers"]["Authorization"],
+            "Bearer oc_sk_secret_1234",
+        )
+        self.assertTrue(client.calls[0]["headers"].get("x-opencode-session"))
+
+    def test_probe_classifies_invalid_key_and_scrubs_message(self) -> None:
+        result, _ = self._run(
+            [
+                self._Response(
+                    {
+                        "error": {
+                            "type": "authentication_error",
+                            "code": "invalid_api_key",
+                            "message": "bad key oc_sk_secret_1234",
+                        }
+                    },
+                    status_code=401,
+                )
+            ]
+        )
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["code"], "INVALID_KEY")
+        self.assertEqual(result["provider_error"]["type"], "authentication_error")
+        self.assertNotIn("oc_sk_secret_1234", str(result))
+
+    def test_probe_classifies_rate_limit_and_retry_after(self) -> None:
+        result, client = self._run(
+            [
+                self._Response(
+                    {"error": {"code": "rate_limit", "message": "slow down"}},
+                    status_code=429,
+                    headers={"retry-after": "2.5"},
+                )
+            ]
+        )
+        self.assertEqual(result["code"], "RATE_LIMITED")
+        self.assertEqual(result["retry_after"], 2.5)
+        self.assertEqual(len(client.calls), 1)
+
+    def test_chat_probe_retries_alternate_max_tokens_field(self) -> None:
+        result, client = self._run(
+            [
+                self._Response(
+                    {"error": {"message": "unsupported max_tokens"}},
+                    status_code=400,
+                ),
+                self._Response(
+                    {
+                        "choices": [{"message": {"content": "OK"}}],
+                        "usage": {"completion_tokens": 1},
+                    }
+                ),
+            ]
+        )
+        self.assertEqual(result["status"], "ok")
+        self.assertEqual(len(client.calls), 2)
+        self.assertIn("max_tokens", client.calls[0]["body"])
+        self.assertIn("max_completion_tokens", client.calls[1]["body"])
+        self.assertEqual(len(result["attempts"]), 2)
+
+    def test_probe_falls_back_to_default_variant(self) -> None:
+        result, client = self._run(
+            [
+                self._Response(
+                    {"error": {"message": "reasoning_effort unsupported"}},
+                    status_code=400,
+                ),
+                self._Response(
+                    {"error": {"message": "reasoning_effort unsupported"}},
+                    status_code=400,
+                ),
+                self._Response(
+                    {
+                        "choices": [{"message": {"content": "OK"}}],
+                        "usage": {"completion_tokens": 1},
+                    }
+                ),
+            ],
+            variant="low",
+        )
+        self.assertEqual(result["status"], "ok")
+        self.assertFalse(result["variant_applied"])
+        self.assertIn("默认档位", result["variant_note"])
+        self.assertEqual(len(client.calls), 3)
+        self.assertEqual(client.calls[0]["body"]["reasoning_effort"], "low")
+        self.assertNotIn("reasoning_effort", client.calls[2]["body"])
+
+    def test_probe_reports_empty_output(self) -> None:
+        result, _ = self._run(
+            [
+                self._Response(
+                    {
+                        "choices": [{"message": {"content": ""}}],
+                        "usage": {"completion_tokens": 0},
+                    }
+                )
+            ]
+        )
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["code"], "NO_OUTPUT")
+
+    def test_probe_reports_timeout(self) -> None:
+        result, _ = self._run([httpx2.TimeoutException("slow")])
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["code"], "TIMEOUT")
+
+    def test_messages_probe_maps_variant_to_thinking_budget(self) -> None:
+        result, client = self._run(
+            [
+                self._Response(
+                    {
+                        "type": "message",
+                        "content": [{"type": "text", "text": "OK"}],
+                        "stop_reason": "end_turn",
+                        "usage": {"input_tokens": 4, "output_tokens": 2},
+                    }
+                )
+            ],
+            protocol="messages",
+            variant="high",
+        )
+        self.assertEqual(result["status"], "ok")
+        self.assertIsNone(result["provider_error"])
+        self.assertEqual(client.calls[0]["url"], "https://opencode.ai/inference/go/anthropic/v1/messages")
+        self.assertEqual(client.calls[0]["body"]["thinking"]["type"], "adaptive")
+        self.assertEqual(client.calls[0]["body"]["output_config"]["effort"], "high")
+        self.assertEqual(client.calls[0]["body"]["max_tokens"], 256)
+        self.assertEqual(client.calls[0]["headers"]["anthropic-version"], "2023-06-01")
+
+    def test_messages_probe_falls_back_to_legacy_thinking_budget(self) -> None:
+        result, client = self._run(
+            [
+                self._Response(
+                    {
+                        "error": {
+                            "type": "invalid_request_error",
+                            "message": "thinking.type.adaptive unsupported",
+                        }
+                    },
+                    status_code=400,
+                ),
+                self._Response(
+                    {
+                        "type": "message",
+                        "content": [{"type": "text", "text": "OK"}],
+                        "usage": {"input_tokens": 4, "output_tokens": 2},
+                    }
+                ),
+            ],
+            protocol="messages",
+            variant="high",
+        )
+        self.assertEqual(result["status"], "ok")
+        self.assertTrue(result["variant_applied"])
+        self.assertEqual(len(client.calls), 2)
+        self.assertEqual(client.calls[0]["body"]["thinking"]["type"], "adaptive")
+        self.assertEqual(client.calls[1]["body"]["thinking"]["type"], "enabled")
+        self.assertEqual(client.calls[1]["body"]["thinking"]["budget_tokens"], 8192)
+        self.assertEqual(client.calls[1]["body"]["max_tokens"], 8704)
+
+
+class FetcherTests(unittest.TestCase):
+    class _Response:
+        status_code = 200
+        headers: ClassVar[dict[str, str]] = {}
+
+        def __init__(self, payload: dict) -> None:
+            self._payload = payload
+
+        def json(self) -> dict:
+            return self._payload
+
+    class _Client:
+        def __init__(self, payload: dict) -> None:
+            self.payload = payload
+            self.calls: list[tuple[str, dict[str, str]]] = []
+
+        def __enter__(self) -> FetcherTests._Client:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def get(self, url: str, headers: dict[str, str]) -> FetcherTests._Response:
+            self.calls.append((url, headers))
+            return FetcherTests._Response(self.payload)
+
+    def test_opencode_fetcher_sends_bearer_key(self) -> None:
+        from ecom_crawler.subscriptions.service import fetch_subscription_snapshot
+
+        client = self._Client(opencode_payload())
+        with mock.patch("ecom_crawler.subscriptions.service.httpx2.Client", return_value=client):
+            snapshot = fetch_subscription_snapshot(PROVIDER_OPENCODE_GO, "oc_sk_test_1234")
+        self.assertEqual(snapshot["windows"][0]["used_percent"], 32.0)
+        self.assertEqual(client.calls[0][1]["Authorization"], "Bearer oc_sk_test_1234")
+        self.assertIn("/inference/go/v1/usage", client.calls[0][0])
+
+    def test_opencode_fetcher_maps_401(self) -> None:
+        from ecom_crawler.subscriptions.service import fetch_subscription_snapshot
+
+        class Response(self._Response):
+            status_code = 401
+
+        class Client(self._Client):
+            def get(self, url: str, headers: dict[str, str]) -> Response:
+                return Response({})
+
+        with (
+            mock.patch(
+                "ecom_crawler.subscriptions.service.httpx2.Client",
+                return_value=Client({}),
+            ),
+            self.assertRaises(SubscriptionError) as raised,
+        ):
+            fetch_subscription_snapshot(PROVIDER_OPENCODE_GO, "bad_key_123")
+        self.assertEqual(raised.exception.kind, "invalid_key")
+
+
+class WebTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        root = Path(self.temporary.name)
+        self.db_path = root / "tasks.db"
+        self.app = create_app(self.db_path, root / "out", None)
+        self.client = TestClient(self.app, headers=CLIENT_HEADERS)
+        self.addCleanup(self.client.close)
+        self.fetched: list[tuple[str, str]] = []
+
+    def fake_fetch(self, provider: str, key: str) -> dict:
+        self.fetched.append((provider, key))
+        if provider == PROVIDER_OPENCODE_GO:
+            return parse_opencode_usage(opencode_payload(), CAPTURED_AT)
+        credits, subscription = commandcode_payloads()
+        return parse_commandcode_usage(credits, subscription, CAPTURED_AT)
+
+    def test_overview_starts_empty_and_lists_providers(self) -> None:
+        self.app.state.subscription_monitor._fetcher = self.fake_fetch
+        response = self.client.get("/api/subscriptions")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["accounts"], [])
+        self.assertEqual(
+            [item["id"] for item in body["providers"]],
+            [PROVIDER_OPENCODE_GO, PROVIDER_COMMANDCODE_GOAT],
+        )
+
+    def test_create_returns_masked_account_and_history(self) -> None:
+        self.app.state.subscription_monitor._fetcher = self.fake_fetch
+        response = self.client.post(
+            "/api/subscriptions/accounts",
+            json={
+                "provider": PROVIDER_OPENCODE_GO,
+                "label": "主账号",
+                "api_key": "oc_sk_test_1234",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        account = response.json()["account"]
+        self.assertEqual(account["key_hint"], "••••1234")
+        self.assertNotIn("key", account)
+        self.assertNotIn("api_key", account)
+        history = self.client.get(f"/api/subscriptions/accounts/{account['id']}/history")
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual(len(history.json()["samples"]), 1)
+
+    def test_models_endpoint_returns_catalog(self) -> None:
+        self.app.state.subscription_monitor._fetcher = self.fake_fetch
+        self.app.state.subscription_monitor._model_fetcher = lambda provider, key: [
+            {"id": "demo-model", "name": "Demo Model"}
+        ]
+        account = self.client.post(
+            "/api/subscriptions/accounts",
+            json={
+                "provider": PROVIDER_OPENCODE_GO,
+                "label": "主账号",
+                "api_key": "oc_sk_test_1234",
+            },
+        ).json()["account"]
+        response = self.client.get(f"/api/subscriptions/accounts/{account['id']}/models")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["models"][0]["id"], "demo-model")
+
+    def test_check_model_endpoint_returns_and_persists_health(self) -> None:
+        self.app.state.subscription_monitor._fetcher = self.fake_fetch
+        self.app.state.subscription_monitor._model_fetcher = lambda provider, key: [
+            {
+                "id": "demo-model",
+                "name": "Demo Model",
+                "testable": True,
+                "variants": ["low", "high"],
+                "_probe": {
+                    "protocol": "chat-completions",
+                    "base_url": "https://opencode.ai/inference/go/openai/v1",
+                },
+            }
+        ]
+        account = self.client.post(
+            "/api/subscriptions/accounts",
+            json={
+                "provider": PROVIDER_OPENCODE_GO,
+                "label": "主账号",
+                "api_key": "oc_sk_test_1234",
+            },
+        ).json()["account"]
+        health = {
+            "status": "ok",
+            "code": None,
+            "checked_at": CAPTURED_AT,
+            "latency_ms": 88,
+            "output_text": "OK",
+        }
+        with mock.patch(
+            "ecom_crawler.subscriptions.service.probe_model",
+            return_value=health,
+        ):
+            response = self.client.post(
+                f"/api/subscriptions/accounts/{account['id']}/models/check",
+                json={"model_id": "demo-model", "variant": "high"},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["result"]["latency_ms"], 88)
+        models = self.client.get(
+            f"/api/subscriptions/accounts/{account['id']}/models"
+        ).json()["models"]
+        self.assertEqual(models[0]["health"]["high"]["status"], "ok")
+        self.assertNotIn("_probe", models[0])
+
+    def test_invalid_key_is_422_and_is_not_stored(self) -> None:
+        def failing(provider: str, key: str) -> dict:
+            raise SubscriptionError("invalid_key", "rejected", status_code=401)
+
+        self.app.state.subscription_monitor._fetcher = failing
+        response = self.client.post(
+            "/api/subscriptions/accounts",
+            json={
+                "provider": PROVIDER_OPENCODE_GO,
+                "label": "主账号",
+                "api_key": "bad_key_123",
+            },
+        )
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json()["error"]["code"], "INVALID_KEY")
+        self.assertEqual(self.client.get("/api/subscriptions").json()["accounts"], [])
+
+    def test_update_label_and_delete(self) -> None:
+        self.app.state.subscription_monitor._fetcher = self.fake_fetch
+        created = self.client.post(
+            "/api/subscriptions/accounts",
+            json={
+                "provider": PROVIDER_COMMANDCODE_GOAT,
+                "label": "GOAT",
+                "api_key": "user_test_1234",
+            },
+        ).json()["account"]
+        updated = self.client.patch(
+            f"/api/subscriptions/accounts/{created['id']}",
+            json={"label": "备用"},
+        )
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json()["account"]["label"], "备用")
+        deleted = self.client.delete(f"/api/subscriptions/accounts/{created['id']}")
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(deleted.json()["accounts"], [])
+
+    def test_read_only_mode_rejects_writes(self) -> None:
+        root = Path(self.temporary.name)
+        readonly_app = create_app(self.db_path, root / "out", None, read_only=True)
+        client = TestClient(readonly_app, headers=CLIENT_HEADERS)
+        self.addCleanup(client.close)
+        response = client.post(
+            "/api/subscriptions/accounts",
+            json={
+                "provider": PROVIDER_OPENCODE_GO,
+                "label": "主账号",
+                "api_key": "oc_sk_test_1234",
+            },
+        )
+        self.assertIn(response.status_code, {403, 422})
+        self.assertEqual(client.get("/api/subscriptions").status_code, 200)
+
+
+if __name__ == "__main__":
+    unittest.main()

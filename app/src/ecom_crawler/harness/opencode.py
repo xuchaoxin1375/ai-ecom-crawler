@@ -400,26 +400,32 @@ class OpenCodeClient:
     def delete_session(self, session_id: str, *, timeout: float | None = None) -> None:
         self._request("DELETE", f"/api/session/{_quote(session_id)}", timeout=timeout)
 
-    def generate_probe(self, session_id: str) -> int:
+    def generate_probe_detail(self, session_id: str) -> dict[str, Any]:
         result = self._request(
             "POST", f"/api/session/{_quote(session_id)}/generate", {"prompt": "Reply OK."}, timeout=10
         )
         data = result.get("data") if isinstance(result, dict) else None
         if not isinstance(data, dict):
-            return 0
+            return {"text": "", "output_tokens": 0, "reasoning_tokens": 0}
         text = data.get("text")
-        if isinstance(text, str) and text.strip():
-            return 1
         tokens = data.get("tokens")
         tokens = tokens if isinstance(tokens, dict) else {}
         output = tokens.get("output")
         reasoning = tokens.get("reasoning")
-        output = output if type(output) in {int, float} else 0
-        reasoning = reasoning if type(reasoning) in {int, float} else 0
+        return {
+            "text": text if isinstance(text, str) else "",
+            "output_tokens": int(output) if type(output) in {int, float} else 0,
+            "reasoning_tokens": int(reasoning) if type(reasoning) in {int, float} else 0,
+        }
+
+    def generate_probe(self, session_id: str) -> int:
+        detail = self.generate_probe_detail(session_id)
         # Reasoning-only replies (for example a small reasoning model consuming
         # the whole probe budget before visible text) still prove the provider
         # returned a response; only zero activity is NO_OUTPUT.
-        return int(output + reasoning)
+        if detail["text"].strip():
+            return 1
+        return int(detail["output_tokens"] + detail["reasoning_tokens"])
 
     def initialize_probe_plugins(self, directory: str) -> None:
         location = urllib.parse.urlencode({"location[directory]": directory})

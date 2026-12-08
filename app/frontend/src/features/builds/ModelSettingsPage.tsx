@@ -3,8 +3,10 @@ import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowDownUp,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Plus,
   RefreshCw,
   Save,
@@ -36,6 +38,7 @@ import { SearchInput } from "../../components/ui/SearchInput";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { formatNumber, formatTime, type Tone } from "../../lib/format";
 import { modelRef, probeErrorLabels } from "./modelHealth";
+import { ModelHealthDetails } from "./ModelHealthDetails";
 
 interface DraftModel {
   id: string;
@@ -278,6 +281,7 @@ function ModelSettingsForm({ config, refreshing, onRefresh }: ModelSettingsFormP
   const [resetting, setResetting] = useState(false);
   const [checking, setChecking] = useState("");
   const [checks, setChecks] = useState<Record<string, BuildModelHealth>>({});
+  const [expandedProbe, setExpandedProbe] = useState<Record<string, boolean>>({});
   const [transferOpen, setTransferOpen] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -827,102 +831,129 @@ function ModelSettingsForm({ config, refreshing, onRefresh }: ModelSettingsFormP
                 .filter(Boolean)
                 .join(" · ");
               const ref = modelRef(item.id, item.variant);
+              const health = checks[ref] ?? saved?.health?.[item.variant];
+              const detailOpen = expandedProbe[ref] === true;
               const canProbe = editable && supported;
               return (
-                <li
-                  key={item.id}
-                  className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-start sm:justify-between"
-                >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-semibold text-ink">{label}</p>
-                      <code className="break-all font-mono text-[11px] text-ink-3">
-                        {item.id}
-                      </code>
-                      {defaultRef === ref ? (
-                        <Badge tone="info" dot={false}>
-                          默认
-                        </Badge>
+                <li key={item.id} className="px-4 py-4">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-semibold text-ink">{label}</p>
+                        <code className="break-all font-mono text-[11px] text-ink-3">
+                          {item.id}
+                        </code>
+                        {defaultRef === ref ? (
+                          <Badge tone="info" dot={false}>
+                            默认
+                          </Badge>
+                        ) : null}
+                      </div>
+                      {limitText ? (
+                        <p className="mt-1 text-xs leading-5 text-ink-3">{limitText}</p>
                       ) : null}
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <label className="flex items-center gap-2 text-xs text-ink-3">
+                          <span>默认思考等级</span>
+                          {hasMetadata ? (
+                            <Select
+                              className="h-8 w-36"
+                              aria-label={`${label} 默认思考等级`}
+                              value={item.variant}
+                              disabled={!editable || busy}
+                              onChange={(event) =>
+                                changeVariant(item.id, event.target.value)
+                              }
+                            >
+                              {variantOptions.map((variant) => (
+                                <option key={variant} value={variant}>
+                                  {variant || "供应商默认"}
+                                </option>
+                              ))}
+                            </Select>
+                          ) : (
+                            <Input
+                              className="h-8 w-40"
+                              aria-label={`${label} 默认思考等级`}
+                              value={item.variant}
+                              placeholder="供应商默认"
+                              disabled={!editable || busy}
+                              onChange={(event) =>
+                                changeVariant(item.id, event.target.value)
+                              }
+                            />
+                          )}
+                        </label>
+                        <span className="text-xs text-ink-3">
+                          {probeText(item, saved)}
+                        </span>
+                      </div>
                     </div>
-                    {limitText ? (
-                      <p className="mt-1 text-xs leading-5 text-ink-3">{limitText}</p>
-                    ) : null}
-                    <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <label className="flex items-center gap-2 text-xs text-ink-3">
-                        <span>默认思考等级</span>
-                        {hasMetadata ? (
-                          <Select
-                            className="h-8 w-36"
-                            aria-label={`${label} 默认思考等级`}
-                            value={item.variant}
-                            disabled={!editable || busy}
-                            onChange={(event) =>
-                              changeVariant(item.id, event.target.value)
-                            }
-                          >
-                            {variantOptions.map((variant) => (
-                              <option key={variant} value={variant}>
-                                {variant || "供应商默认"}
-                              </option>
-                            ))}
-                          </Select>
-                        ) : (
-                          <Input
-                            className="h-8 w-40"
-                            aria-label={`${label} 默认思考等级`}
-                            value={item.variant}
-                            placeholder="供应商默认"
-                            disabled={!editable || busy}
-                            onChange={(event) =>
-                              changeVariant(item.id, event.target.value)
-                            }
-                          />
-                        )}
-                      </label>
-                      <span className="text-xs text-ink-3">
-                        {probeText(item, saved)}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    {defaultRef !== ref ? (
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {defaultRef !== ref ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={!editable || busy}
+                          onClick={() => chooseDefault(ref, label)}
+                        >
+                          <Star size={14} aria-hidden="true" />
+                          设为默认
+                        </Button>
+                      ) : null}
+                      {supported ? (
+                        <Button
+                          size="sm"
+                          onClick={() => void probe(item)}
+                          disabled={!canProbe || busy}
+                          title={
+                            canProbe
+                              ? "发送一个有界的合成文本请求"
+                              : "当前配置只读或模型不可测试"
+                          }
+                        >
+                          {checking === ref ? "测试中…" : "测试可用性"}
+                        </Button>
+                      ) : (
+                        <span className="text-xs text-ink-3">未配置小请求探测</span>
+                      )}
+                      {health ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-expanded={detailOpen}
+                          aria-controls={`build-model-detail-${ref}`}
+                          onClick={() =>
+                            setExpandedProbe((current) => ({
+                              ...current,
+                              [ref]: !detailOpen,
+                            }))
+                          }
+                        >
+                          {detailOpen ? (
+                            <ChevronUp size={14} aria-hidden="true" />
+                          ) : (
+                            <ChevronDown size={14} aria-hidden="true" />
+                          )}
+                          详情
+                        </Button>
+                      ) : null}
                       <Button
+                        variant="ghost"
                         size="sm"
-                        variant="secondary"
+                        aria-label={`移除 ${label}`}
                         disabled={!editable || busy}
-                        onClick={() => chooseDefault(ref, label)}
+                        onClick={() => removeModel(item.id)}
                       >
-                        <Star size={14} aria-hidden="true" />
-                        设为默认
+                        <Trash2 size={14} aria-hidden="true" />
                       </Button>
-                    ) : null}
-                    {supported ? (
-                      <Button
-                        size="sm"
-                        onClick={() => void probe(item)}
-                        disabled={!canProbe || busy}
-                        title={
-                          canProbe
-                            ? "发送一个有界的合成文本请求"
-                            : "当前配置只读或模型不可测试"
-                        }
-                      >
-                        {checking === ref ? "测试中…" : "测试可用性"}
-                      </Button>
-                    ) : (
-                      <span className="text-xs text-ink-3">未配置小请求探测</span>
-                    )}
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`移除 ${label}`}
-                      disabled={!editable || busy}
-                      onClick={() => removeModel(item.id)}
-                    >
-                      <Trash2 size={14} aria-hidden="true" />
-                    </Button>
+                    </div>
                   </div>
+                  {health && detailOpen ? (
+                    <div id={`build-model-detail-${ref}`} className="mt-3">
+                      <ModelHealthDetails result={health} />
+                    </div>
+                  ) : null}
                 </li>
               );
             })}
@@ -1072,93 +1103,121 @@ function ModelSettingsForm({ config, refreshing, onRefresh }: ModelSettingsFormP
                   const pooledRef = pooled ? modelRef(pooled.id, pooled.variant) : "";
                   const isDefault = added && defaultRef === pooledRef;
                   const probeRef = modelRef(entry.id, preferredVariant(entry.variants));
+                  const availableHealth = !added ? checks[probeRef] : undefined;
+                  const availableDetailOpen =
+                    expandedProbe[`available:${probeRef}`] === true;
                   return (
-                    <li
-                      key={entry.id}
-                      className="flex flex-col gap-3 px-3 py-3 sm:flex-row sm:items-center sm:justify-between"
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-semibold text-ink">
-                            {entry.label}
-                          </p>
-                          <Badge tone={entry.known ? "info" : "neutral"} dot={false}>
-                            {entry.known ? "OpenCode 元数据" : "缺少元数据"}
-                          </Badge>
-                          {added ? (
-                            <Badge tone="success" dot={false}>
-                              已在模型池
+                    <li key={entry.id} className="px-3 py-3">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-sm font-semibold text-ink">
+                              {entry.label}
+                            </p>
+                            <Badge tone={entry.known ? "info" : "neutral"} dot={false}>
+                              {entry.known ? "OpenCode 元数据" : "缺少元数据"}
                             </Badge>
+                            {added ? (
+                              <Badge tone="success" dot={false}>
+                                已在模型池
+                              </Badge>
+                            ) : null}
+                          </div>
+                          <code className="mt-0.5 block break-all font-mono text-[11px] text-ink-3">
+                            {entry.id}
+                          </code>
+                          {entry.known ? (
+                            <>
+                              <p className="mt-1 text-xs leading-5 text-ink-3">
+                                {modelLimitText(entry)}
+                              </p>
+                              {modelCapabilityText(entry) ? (
+                                <p className="mt-0.5 text-xs leading-5 text-ink-3">
+                                  {modelCapabilityText(entry)}
+                                </p>
+                              ) : null}
+                            </>
+                          ) : (
+                            <p className="mt-1 text-xs leading-5 text-ink-3">
+                              OpenCode
+                              未返回该模型的名称、档位或上下文元数据；可加入后手动填写档位。
+                            </p>
+                          )}
+                          {!added ? (
+                            <p className="mt-0.5 text-xs leading-5 text-ink-3">
+                              {availableProbeText(entry)}
+                            </p>
                           ) : null}
                         </div>
-                        <code className="mt-0.5 block break-all font-mono text-[11px] text-ink-3">
-                          {entry.id}
-                        </code>
-                        {entry.known ? (
-                          <>
-                            <p className="mt-1 text-xs leading-5 text-ink-3">
-                              {modelLimitText(entry)}
-                            </p>
-                            {modelCapabilityText(entry) ? (
-                              <p className="mt-0.5 text-xs leading-5 text-ink-3">
-                                {modelCapabilityText(entry)}
-                              </p>
-                            ) : null}
-                          </>
-                        ) : (
-                          <p className="mt-1 text-xs leading-5 text-ink-3">
-                            OpenCode
-                            未返回该模型的名称、档位或上下文元数据；可加入后手动填写档位。
-                          </p>
-                        )}
-                        {!added ? (
-                          <p className="mt-0.5 text-xs leading-5 text-ink-3">
-                            {availableProbeText(entry)}
-                          </p>
-                        ) : null}
-                      </div>
-                      {added ? (
-                        isDefault ? (
-                          <Badge
-                            tone="info"
-                            dot={false}
-                            className="shrink-0 self-start sm:self-auto"
-                          >
-                            当前默认
-                          </Badge>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            className="shrink-0"
-                            disabled={!editable || busy}
-                            onClick={() => chooseDefault(pooledRef, entry.label)}
-                          >
-                            <Star size={14} aria-hidden="true" />
-                            设为默认
-                          </Button>
-                        )
-                      ) : (
-                        <div className="flex shrink-0 flex-wrap items-center gap-2">
-                          {entry.probe_supported ? (
+                        {added ? (
+                          isDefault ? (
+                            <Badge
+                              tone="info"
+                              dot={false}
+                              className="shrink-0 self-start sm:self-auto"
+                            >
+                              当前默认
+                            </Badge>
+                          ) : (
                             <Button
                               size="sm"
-                              variant="ghost"
+                              variant="secondary"
+                              className="shrink-0"
                               disabled={!editable || busy}
-                              onClick={() => void probeAvailable(entry)}
+                              onClick={() => chooseDefault(pooledRef, entry.label)}
                             >
-                              {checking === probeRef ? "测试中…" : "测试可用性"}
+                              <Star size={14} aria-hidden="true" />
+                              设为默认
                             </Button>
-                          ) : null}
-                          <Button
-                            size="sm"
-                            onClick={() => addAvailable(entry)}
-                            disabled={!editable || busy}
-                          >
-                            加入模型池
-                          </Button>
+                          )
+                        ) : (
+                          <div className="flex shrink-0 flex-wrap items-center gap-2">
+                            {entry.probe_supported ? (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={!editable || busy}
+                                onClick={() => void probeAvailable(entry)}
+                              >
+                                {checking === probeRef ? "测试中…" : "测试可用性"}
+                              </Button>
+                            ) : null}
+                            {availableHealth ? (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                aria-expanded={availableDetailOpen}
+                                aria-controls={`available-model-detail-${probeRef}`}
+                                onClick={() =>
+                                  setExpandedProbe((current) => ({
+                                    ...current,
+                                    [`available:${probeRef}`]: !availableDetailOpen,
+                                  }))
+                                }
+                              >
+                                {availableDetailOpen ? (
+                                  <ChevronUp size={14} aria-hidden="true" />
+                                ) : (
+                                  <ChevronDown size={14} aria-hidden="true" />
+                                )}
+                                详情
+                              </Button>
+                            ) : null}
+                            <Button
+                              size="sm"
+                              onClick={() => addAvailable(entry)}
+                              disabled={!editable || busy}
+                            >
+                              加入模型池
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                      {availableHealth && availableDetailOpen ? (
+                        <div id={`available-model-detail-${probeRef}`} className="mt-3">
+                          <ModelHealthDetails result={availableHealth} />
                         </div>
-                      )}
+                      ) : null}
                     </li>
                   );
                 })}

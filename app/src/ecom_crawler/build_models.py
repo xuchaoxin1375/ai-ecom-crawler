@@ -351,12 +351,12 @@ def _probe_fields_for(
     return DEFAULT_PROBE_FIELDS
 
 
-def probe_chat(
+def probe_chat_detail(
     model: dict[str, str],
     *,
     inherit_env: bool,
     max_tokens_field: str = "max_tokens",
-) -> int:
+) -> dict[str, Any]:
     """Use OpenCode's credentials without sending build context or registering tools."""
     limit = {max_tokens_field: PROBE_MAX_TOKENS}
     overrides: dict[str, Any] = {"body": limit}
@@ -395,7 +395,7 @@ def probe_chat(
                     raise ModelPoolError("OpenCode 探测插件未就绪，未发出模型请求")
                 time.sleep(0.05)
             try:
-                return client.generate_probe(session_id)
+                return client.generate_probe_detail(session_id)
             except OpenCodeHttpError:
                 upstream = directory / "probe-upstream.status"
                 if upstream.is_file():
@@ -414,6 +414,20 @@ def probe_chat(
                 pass
             finally:
                 server.stop()
+
+
+def probe_chat(
+    model: dict[str, str],
+    *,
+    inherit_env: bool,
+    max_tokens_field: str = "max_tokens",
+) -> int:
+    detail = probe_chat_detail(
+        model, inherit_env=inherit_env, max_tokens_field=max_tokens_field
+    )
+    if detail["text"].strip():
+        return 1
+    return int(detail["output_tokens"] + detail["reasoning_tokens"])
 
 
 def _variants_for_key(key: str) -> tuple[str, ...] | None:
@@ -579,40 +593,111 @@ class BuildModelPool:
             self._probe_busy = True
         started = time.monotonic()
         status, code = "ok", None
+        attempts: list[dict[str, Any]] = []
+        detail: dict[str, Any] | None = None
         try:
             for index, max_tokens_field in enumerate(fields):
+                attempt_started = time.monotonic()
                 try:
-                    output = probe_chat(
+                    detail = probe_chat_detail(
                         model,
                         inherit_env=self._inherit_env,
                         max_tokens_field=max_tokens_field,
                     )
-                    if output < 1:
+                    activity = bool(detail["text"].strip()) or (
+                        detail["output_tokens"] + detail["reasoning_tokens"] > 0
+                    )
+                    attempts.append(
+                        {
+                            "max_tokens_field": max_tokens_field,
+                            "variant": variant or "",
+                            "status": "ok" if activity else "failed",
+                            "code": None if activity else "NO_OUTPUT",
+                            "http_status": None,
+                            "latency_ms": round(
+                                (time.monotonic() - attempt_started) * 1000
+                            ),
+                            "output_tokens": detail["output_tokens"],
+                            "reasoning_tokens": detail["reasoning_tokens"],
+                        }
+                    )
+                    if not activity:
                         status, code = "failed", "NO_OUTPUT"
                     break
                 except OpenCodeHttpError as exc:
+                    upstream = (
+                        exc.body.get("status") if isinstance(exc.body, dict) else None
+                    )
+                    upstream_status = (
+                        upstream
+                        if type(upstream) is int and 100 <= upstream <= 599
+                        else None
+                    )
+                    if type(upstream) is int and 100 <= upstream <= 599:
+                        attempt_code = f"HTTP_{upstream}"
+                    elif exc.code in {"ModelNotFoundError", "ProviderNotFoundError"}:
+                        attempt_code = "MODEL_UNAVAILABLE"
+                    else:
+                        attempt_code = f"HTTP_{exc.status}"
+                    attempts.append(
+                        {
+                            "max_tokens_field": max_tokens_field,
+                            "variant": variant or "",
+                            "status": "failed",
+                            "code": attempt_code,
+                            "http_status": upstream_status or exc.status,
+                            "latency_ms": round(
+                                (time.monotonic() - attempt_started) * 1000
+                            ),
+                        }
+                    )
                     if exc.status in {400, 422} and index + 1 < len(fields):
                         # Provider schemas differ on max_tokens vs
                         # max_completion_tokens; retry once with the other
                         # bounded request shape.
                         continue
-                    upstream = (
-                        exc.body.get("status") if isinstance(exc.body, dict) else None
-                    )
-                    if type(upstream) is int and 100 <= upstream <= 599:
-                        code = f"HTTP_{upstream}"
-                    elif exc.code in {"ModelNotFoundError", "ProviderNotFoundError"}:
-                        code = "MODEL_UNAVAILABLE"
-                    else:
-                        code = f"HTTP_{exc.status}"
+                    code = attempt_code
                     status = "failed"
                     break
                 except (OSError, OpenCodeError):
+                    attempts.append(
+                        {
+                            "max_tokens_field": max_tokens_field,
+                            "variant": variant or "",
+                            "status": "failed",
+                            "code": "CONNECTION_ERROR",
+                            "http_status": None,
+                            "latency_ms": round(
+                                (time.monotonic() - attempt_started) * 1000
+                            ),
+                        }
+                    )
                     status, code = "failed", "CONNECTION_ERROR"
                     break
+            usage = (
+                {
+                    "input_tokens": None,
+                    "output_tokens": detail["output_tokens"],
+                    "reasoning_tokens": detail["reasoning_tokens"],
+                }
+                if detail is not None
+                else None
+            )
             result = {
-                "status": status, "code": code, "checked_at": utc_now(),
+                "status": status,
+                "code": code,
+                "checked_at": utc_now(),
                 "latency_ms": round((time.monotonic() - started) * 1000),
+                "protocol": "opencode",
+                "attempts": attempts,
+                "usage": usage,
+                "output_text": (
+                    str(detail.get("text") or "")[:500] if detail is not None else ""
+                ),
+                "finish_reason": None,
+                "variant": variant or "",
+                "variant_applied": bool(variant),
+                "variant_note": None,
             }
             with self._lock:
                 self._results[_full_ref(model)] = result

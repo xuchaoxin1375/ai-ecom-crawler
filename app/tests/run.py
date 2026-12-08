@@ -44,6 +44,7 @@ GROUPS = {
         "test_proxy_webshare_config",
         "test_proxy_service",
         "test_proxy_monitor",
+        "test_subscriptions",
     ),
     "build": (
         "test_builds",

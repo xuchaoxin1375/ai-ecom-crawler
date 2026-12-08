@@ -72,6 +72,13 @@ export function createAppCommands({
       navigate,
     ),
     pageCommand(
+      "page-subscriptions",
+      "订阅用量",
+      "/models/subscriptions",
+      "订阅 用量 额度 go opencode commandcode quota usage",
+      navigate,
+    ),
+    pageCommand(
       "page-proxies",
       "代理监控",
       "/proxies",

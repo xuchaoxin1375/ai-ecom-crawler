@@ -1152,7 +1152,12 @@ class BuildWorkflowTests(unittest.TestCase):
         manager.model_pool = BuildModelPool("opencode-go/deepseek-v4.1-flash#high")
         with (
             mock.patch(
-                "ecom_crawler.build_models.probe_chat", return_value=5
+                "ecom_crawler.build_models.probe_chat_detail",
+                return_value={
+                    "text": "OK",
+                    "output_tokens": 5,
+                    "reasoning_tokens": 0,
+                },
             ) as probe,
             self._client(manager) as client,
         ):
@@ -1161,7 +1166,10 @@ class BuildWorkflowTests(unittest.TestCase):
                 json={"model_ref": "yjwd-gpt-enterprise/gpt-6.1-terra#medium"},
             )
             self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.json()["status"], "ok")
+            body = response.json()
+            self.assertEqual(body["status"], "ok")
+            self.assertEqual(body["usage"]["output_tokens"], 5)
+            self.assertEqual(body["attempts"][0]["variant"], "medium")
             self.assertEqual(probe.call_count, 1)
             self.assertNotIn(
                 "yjwd-gpt-enterprise/gpt-6.1-terra",
@@ -1176,8 +1184,11 @@ class BuildWorkflowTests(unittest.TestCase):
         error = OpenCodeHttpError(400, "HTTP_ERROR", "bad parameter", None)
         with (
             mock.patch(
-                "ecom_crawler.build_models.probe_chat",
-                side_effect=[error, 9],
+                "ecom_crawler.build_models.probe_chat_detail",
+                side_effect=[
+                    error,
+                    {"text": "OK", "output_tokens": 9, "reasoning_tokens": 0},
+                ],
             ) as probe,
             mock.patch(
                 "ecom_crawler.build_models.model_metadata", return_value=None

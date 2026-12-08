@@ -10,8 +10,6 @@ import { NavLink, useLocation } from "react-router-dom";
 import {
   ChevronRight,
   Cpu,
-  ExternalLink,
-  Gauge,
   ListTodo,
   ListTree,
   Network,
@@ -31,8 +29,7 @@ const BRANCH_STORAGE_KEY = "ecom.sidebar.branches";
 const HOVER_BRANCH_INTENT_MS = 140;
 const HOVER_BRANCH_RETIRE_MS = 150;
 const SETTINGS_BRANCH_KEY = "settings";
-const GO_MONITOR_URL =
-  import.meta.env.VITE_OPENCODE_GO_MONITOR_URL || "http://127.0.0.1:8787/";
+const MODELS_BRANCH_KEY = "models";
 
 interface SidebarNavProps {
   expanded: boolean;
@@ -145,57 +142,6 @@ function SidebarSubLink({
   );
 }
 
-function SidebarExternalLink({
-  href,
-  icon,
-  label,
-  expanded,
-  onNavigate,
-}: {
-  href: string;
-  icon: ReactNode;
-  label: string;
-  expanded: boolean;
-  onNavigate: () => void;
-}) {
-  const hint = `${label}（在新标签页打开）`;
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noreferrer"
-      aria-label={expanded ? undefined : hint}
-      title={hint}
-      onClick={onNavigate}
-      className="flex h-9 items-center gap-2.5 overflow-hidden rounded-control px-2.5 text-sm text-ink-2 transition-colors hover:bg-surface-muted hover:text-ink"
-    >
-      <span
-        className="flex h-5 w-5 shrink-0 items-center justify-center text-ink-3"
-        aria-hidden="true"
-      >
-        {icon}
-      </span>
-      <span
-        className={cn(
-          "overflow-hidden whitespace-nowrap transition-[max-width,transform]",
-          SIDEBAR_DURATION,
-          SIDEBAR_EASE_SOFT,
-          expanded ? "max-w-[180px] translate-x-0" : "max-w-0 -translate-x-1",
-        )}
-        aria-hidden={!expanded || undefined}
-      >
-        {label}
-        <span className="sr-only">（在新标签页打开）</span>
-      </span>
-      <ExternalLink
-        size={12}
-        className={cn("ml-auto shrink-0 text-ink-4", !expanded && "hidden")}
-        aria-hidden="true"
-      />
-    </a>
-  );
-}
-
 function SidebarGroup({
   label,
   expanded,
@@ -245,12 +191,19 @@ export function SidebarNav({
 }: SidebarNavProps) {
   const location = useLocation();
   const activeSettingsBranch = isSettingsWorkspacePath(location.pathname);
+  const activeModelsBranch =
+    location.pathname === "/models" || location.pathname.startsWith("/models/");
   const [branches, setBranches] = useState<Record<string, boolean>>(readBranchState);
   const [collapsedActiveKey, setCollapsedActiveKey] = useState<string | null>(null);
+  const [collapsedModelsKey, setCollapsedModelsKey] = useState<string | null>(null);
   const settingsOpen =
     expanded &&
     (Boolean(branches[SETTINGS_BRANCH_KEY]) ||
       (activeSettingsBranch && collapsedActiveKey !== location.key));
+  const modelsOpen =
+    expanded &&
+    (Boolean(branches[MODELS_BRANCH_KEY]) ||
+      (activeModelsBranch && collapsedModelsKey !== location.key));
   const branchToggleRef = useRef<HTMLButtonElement | null>(null);
   const hoverPreviewsRef = useRef<Set<string>>(new Set());
   const hoverSuppressedRef = useRef("");
@@ -258,6 +211,7 @@ export function SidebarNav({
   const hoverIntentTimerRef = useRef<number | null>(null);
   const hoverRetireTimerRef = useRef<number | null>(null);
   const childrenId = `sidebar-${idPrefix}-settings-children`;
+  const modelsChildrenId = `sidebar-${idPrefix}-models-children`;
 
   function clearHoverIntent() {
     if (hoverIntentTimerRef.current !== null) {
@@ -325,8 +279,19 @@ export function SidebarNav({
     });
   }
 
+  function toggleModelsBranch() {
+    const next = !modelsOpen;
+    setCollapsedModelsKey(next ? null : activeModelsBranch ? location.key : null);
+    setBranches((previous) => {
+      const nextState = { ...previous, [MODELS_BRANCH_KEY]: next };
+      persistBranchState(nextState);
+      return nextState;
+    });
+  }
+
   function branchExpanded(key: string): boolean {
     if (key === SETTINGS_BRANCH_KEY) return settingsOpen;
+    if (key === MODELS_BRANCH_KEY) return modelsOpen;
     return expanded && Boolean(branches[key]);
   }
 
@@ -408,6 +373,18 @@ export function SidebarNav({
     });
   }
 
+  function handleModelsKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const next = event.key === "ArrowRight";
+    setCollapsedModelsKey(next ? null : activeModelsBranch ? location.key : null);
+    setBranches((previous) => {
+      const nextState = { ...previous, [MODELS_BRANCH_KEY]: next };
+      persistBranchState(nextState);
+      return nextState;
+    });
+  }
+
   return (
     <nav
       className="flex-1 overflow-y-auto px-3 py-4"
@@ -448,20 +425,67 @@ export function SidebarNav({
             expanded={expanded}
             onNavigate={onNavigate}
           />
-          <SidebarLink
-            to="/models"
-            icon={<Cpu size={17} />}
-            label="模型配置"
-            expanded={expanded}
-            onNavigate={onNavigate}
-          />
-          <SidebarExternalLink
-            href={GO_MONITOR_URL}
-            icon={<Gauge size={17} />}
-            label="OpenCode Go 用量"
-            expanded={expanded}
-            onNavigate={onNavigate}
-          />
+          <div className="relative">
+            <button
+              type="button"
+              className={cn(
+                "flex h-9 w-full items-center gap-2.5 overflow-hidden rounded-control px-2.5 text-sm text-ink-2 transition-colors hover:bg-surface-muted hover:text-ink",
+                activeModelsBranch && "font-semibold text-ink",
+              )}
+              aria-expanded={modelsOpen}
+              aria-controls={modelsChildrenId}
+              title={expanded ? undefined : "模型配置"}
+              onClick={toggleModelsBranch}
+              onKeyDown={handleModelsKeyDown}
+            >
+              <span
+                className="flex h-5 w-5 shrink-0 items-center justify-center text-ink-3"
+                aria-hidden="true"
+              >
+                <Cpu size={17} />
+              </span>
+              <span
+                className={cn(
+                  "overflow-hidden whitespace-nowrap transition-[max-width,transform]",
+                  SIDEBAR_DURATION,
+                  SIDEBAR_EASE_SOFT,
+                  expanded ? "max-w-[180px] translate-x-0" : "max-w-0 -translate-x-1",
+                )}
+                aria-hidden={!expanded || undefined}
+              >
+                模型配置
+              </span>
+              <ChevronRight
+                size={15}
+                className={cn(
+                  "ml-auto shrink-0 text-ink-3 transition-transform duration-200",
+                  modelsOpen && "rotate-90",
+                  !expanded && "hidden",
+                )}
+                aria-hidden="true"
+              />
+            </button>
+            <div
+              id={modelsChildrenId}
+              className={cn(
+                "grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none",
+                modelsOpen ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+              )}
+              aria-hidden={!modelsOpen || undefined}
+              inert={!modelsOpen || undefined}
+            >
+              <div className="min-h-0 overflow-hidden">
+                <div className="ml-[22px] border-l border-line py-0.5 pl-2">
+                  <SidebarSubLink to="/models" label="模型池" onNavigate={onNavigate} />
+                  <SidebarSubLink
+                    to="/models/subscriptions"
+                    label="订阅用量"
+                    onNavigate={onNavigate}
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
 
           <div className="relative">
             <button

@@ -2361,11 +2361,175 @@ export interface AvailableBuildModelsResponse {
   error: string | null;
 }
 
+export type SubscriptionProviderID = "opencode-go" | "commandcode-goat";
+
+export interface SubscriptionProviderWindow {
+  key: string;
+  label: string;
+}
+
+export interface SubscriptionProvider {
+  id: string;
+  label: string;
+  description: string;
+  docs_url: string;
+  windows: SubscriptionProviderWindow[];
+}
+
+export interface SubscriptionWindow {
+  key: string;
+  label: string;
+  used_percent: number | null;
+  resets_at: string | null;
+  status: string;
+  used?: number | null;
+  limit?: number | null;
+  unit?: string | null;
+}
+
+export interface SubscriptionCredits {
+  monthly_remaining: number;
+  monthly_granted: number | null;
+  purchased: number;
+  premium: number;
+  opensource: number;
+  unit?: string | null;
+}
+
+export interface SubscriptionPlan {
+  id: string;
+  label: string;
+  status: string | null;
+  monthly_grant: number | null;
+}
+
+export interface SubscriptionSnapshot {
+  captured_at: string;
+  provider: string;
+  windows: SubscriptionWindow[];
+  credits: SubscriptionCredits | null;
+  plan: SubscriptionPlan | null;
+  billing_period_end: string | null;
+}
+
+export interface SubscriptionAccountError {
+  kind: string;
+  message: string;
+  status_code?: number | null;
+  retry_after?: number | null;
+  at?: string;
+}
+
+export interface SubscriptionAccount {
+  id: string;
+  provider: string;
+  label: string;
+  key_hint: string;
+  key_set: boolean;
+  created_at: string;
+  updated_at: string;
+  snapshot: SubscriptionSnapshot | null;
+  error: SubscriptionAccountError | null;
+}
+
+export interface SubscriptionOverview {
+  providers: SubscriptionProvider[];
+  accounts: SubscriptionAccount[];
+  updated_at: string;
+  refreshed_at?: string;
+  account?: SubscriptionAccount;
+}
+
+export interface SubscriptionHistorySample {
+  captured_at: string;
+  provider: string;
+  windows: Array<{ key: string; used_percent: number | null }>;
+}
+
+export interface SubscriptionHistoryResponse {
+  account_id: string;
+  hours: number;
+  samples: SubscriptionHistorySample[];
+}
+
+export interface SubscriptionModel {
+  id: string;
+  name: string;
+  context: number | null;
+  output: number | null;
+  variants: string[];
+  description: string;
+  monthly_usage: Record<string, number>;
+  supported_endpoints: string[];
+  kind?: string;
+  testable?: boolean;
+  test_protocol?: string | null;
+  test_reason?: string | null;
+  health?: Record<string, BuildModelHealth>;
+}
+
+export interface SubscriptionModelsResponse {
+  account_id: string;
+  provider: string;
+  models: SubscriptionModel[];
+  fetched_at: string;
+}
+
+export interface ModelProbeAttempt {
+  protocol?: string;
+  max_tokens_field?: string | null;
+  variant?: string;
+  variant_style?: string;
+  status: "ok" | "failed";
+  code: string | null;
+  http_status?: number | null;
+  request_id?: string | null;
+  provider_error?: {
+    type?: string;
+    code?: string;
+    message?: string;
+  } | null;
+  latency_ms?: number;
+  output_tokens?: number;
+  reasoning_tokens?: number;
+}
+
 export interface BuildModelHealth {
   status: "ok" | "failed";
   code: string | null;
   checked_at: string;
   latency_ms: number;
+  protocol?: string;
+  http_status?: number | null;
+  request_id?: string | null;
+  provider_error?: {
+    type?: string;
+    code?: string;
+    message?: string;
+  } | null;
+  attempts?: ModelProbeAttempt[];
+  usage?: {
+    input_tokens?: number | null;
+    output_tokens?: number | null;
+    reasoning_tokens?: number | null;
+  } | null;
+  output_text?: string;
+  finish_reason?: string | null;
+  variant?: string;
+  variant_style?: string;
+  variant_applied?: boolean;
+  variant_note?: string | null;
+  catalog_ms?: number;
+  retry_after?: number | null;
+  error?: string | null;
+}
+
+export interface SubscriptionModelCheckResponse {
+  account_id: string;
+  provider: string;
+  model_id: string;
+  variant: string;
+  result: BuildModelHealth;
 }
 
 export interface BuildModelOption {
@@ -4189,6 +4353,79 @@ export function updateBuildModels(
 
 export function resetBuildModels(): Promise<BuildConfig> {
   return sendJson<BuildConfig>("/api/builds/config/models", "DELETE");
+}
+
+export function getSubscriptions(signal?: AbortSignal): Promise<SubscriptionOverview> {
+  return getJson<SubscriptionOverview>("/api/subscriptions", signal);
+}
+
+export function createSubscriptionAccount(payload: {
+  provider: SubscriptionProviderID;
+  label: string;
+  api_key: string;
+}): Promise<SubscriptionOverview> {
+  return sendJson<SubscriptionOverview>("/api/subscriptions/accounts", "POST", payload);
+}
+
+export function updateSubscriptionAccount(
+  accountId: string,
+  payload: { label?: string; api_key?: string },
+): Promise<SubscriptionOverview> {
+  return sendJson<SubscriptionOverview>(
+    `/api/subscriptions/accounts/${encodeURIComponent(accountId)}`,
+    "PATCH",
+    payload,
+  );
+}
+
+export function deleteSubscriptionAccount(
+  accountId: string,
+): Promise<SubscriptionOverview> {
+  return sendJson<SubscriptionOverview>(
+    `/api/subscriptions/accounts/${encodeURIComponent(accountId)}`,
+    "DELETE",
+  );
+}
+
+export function refreshSubscriptions(
+  accountId?: string,
+): Promise<SubscriptionOverview> {
+  return sendJson<SubscriptionOverview>("/api/subscriptions/refresh", "POST", {
+    account_id: accountId ?? null,
+  });
+}
+
+export function getSubscriptionHistory(
+  accountId: string,
+  hours = 24,
+  signal?: AbortSignal,
+): Promise<SubscriptionHistoryResponse> {
+  return getJson<SubscriptionHistoryResponse>(
+    `/api/subscriptions/accounts/${encodeURIComponent(accountId)}/history?hours=${hours}`,
+    signal,
+  );
+}
+
+export function getSubscriptionModels(
+  accountId: string,
+  signal?: AbortSignal,
+): Promise<SubscriptionModelsResponse> {
+  return getJson<SubscriptionModelsResponse>(
+    `/api/subscriptions/accounts/${encodeURIComponent(accountId)}/models`,
+    signal,
+  );
+}
+
+export function checkSubscriptionModel(
+  accountId: string,
+  modelId: string,
+  variant = "",
+): Promise<SubscriptionModelCheckResponse> {
+  return sendJson<SubscriptionModelCheckResponse>(
+    `/api/subscriptions/accounts/${encodeURIComponent(accountId)}/models/check`,
+    "POST",
+    { model_id: modelId, variant },
+  );
 }
 
 export function pauseBuild(buildId: string): Promise<BuildResponse> {

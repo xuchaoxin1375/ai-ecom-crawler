@@ -234,6 +234,7 @@ from ..runtime.trash import (
     trash_relative,
 )
 from ..runtime.worker import Worker
+from ..subscriptions import SubscriptionError, SubscriptionMonitor
 from .access import (
     LOOPBACK_HOSTS,
     SESSION_COOKIE_NAME,
@@ -880,6 +881,34 @@ class BuildTraceSettingsRequest(BaseModel):
 
     reasoning_limit: StrictInt = 12000
     reasoning_total_limit: StrictInt = 100000
+
+
+class SubscriptionAccountCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = Field(min_length=1, max_length=40)
+    label: str = Field(min_length=1, max_length=60)
+    api_key: str = Field(min_length=8, max_length=500)
+
+
+class SubscriptionAccountUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str | None = Field(default=None, min_length=1, max_length=60)
+    api_key: str | None = Field(default=None, min_length=8, max_length=500)
+
+
+class SubscriptionRefreshRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    account_id: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class SubscriptionModelCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_id: str = Field(min_length=1, max_length=200)
+    variant: str = Field(default="", max_length=40)
 
 
 class PreferencesRequest(BaseModel):
@@ -6463,6 +6492,10 @@ def create_app(
     )
     app.state.store = store
     app.state.proxy_monitor = ProxyMonitor(Path(store.path).resolve().parent)
+    app.state.subscription_monitor = SubscriptionMonitor(
+        Path(store.path).resolve().parent,
+        read_only=read_only,
+    )
     app.state.out_root = root
     app.state.rules_dir = rules
     app.state.worker_managed = manage_worker
@@ -15623,6 +15656,112 @@ def create_app(
             return build_manager.model_pool.check(payload.model_ref)
         except ModelPoolError as exc:
             raise _error("MODEL_CHECK_UNAVAILABLE", str(exc), 409) from exc
+
+    def subscription_http_error(exc: SubscriptionError) -> HTTPException:
+        status = {
+            "invalid_provider": 422,
+            "invalid_label": 422,
+            "invalid_key": 422,
+            "invalid_variant": 422,
+            "model_unsupported": 422,
+            "forbidden": 422,
+            "rate_limited": 429,
+            "probe_busy": 409,
+            "not_found": 404,
+            "read_only": 403,
+            "config_invalid": 500,
+        }.get(exc.kind, 502)
+        details: dict[str, Any] = {}
+        if exc.retry_after is not None:
+            details["retry_after"] = exc.retry_after
+        return _error(exc.kind.upper(), exc.message, status, details)
+
+    def subscription_monitor() -> SubscriptionMonitor:
+        return app.state.subscription_monitor
+
+    @app.get("/api/subscriptions")
+    def get_subscriptions() -> dict[str, Any]:
+        return subscription_monitor().overview()
+
+    @app.post("/api/subscriptions/accounts")
+    def create_subscription_account(
+        payload: SubscriptionAccountCreateRequest,
+    ) -> dict[str, Any]:
+        monitor = subscription_monitor()
+        try:
+            account = monitor.create_account(
+                payload.provider, payload.label, payload.api_key
+            )
+        except SubscriptionError as exc:
+            raise subscription_http_error(exc) from exc
+        return {**monitor.overview(), "account": account}
+
+    @app.patch("/api/subscriptions/accounts/{account_id}")
+    def update_subscription_account(
+        account_id: str,
+        payload: SubscriptionAccountUpdateRequest,
+    ) -> dict[str, Any]:
+        if payload.label is None and payload.api_key is None:
+            raise _error("VALIDATION_ERROR", "至少提供名称或 API key", 422)
+        monitor = subscription_monitor()
+        try:
+            account = monitor.update_account(
+                account_id,
+                label=payload.label,
+                key=payload.api_key,
+            )
+        except SubscriptionError as exc:
+            raise subscription_http_error(exc) from exc
+        return {**monitor.overview(), "account": account}
+
+    @app.delete("/api/subscriptions/accounts/{account_id}")
+    def delete_subscription_account(account_id: str) -> dict[str, Any]:
+        monitor = subscription_monitor()
+        try:
+            monitor.delete_account(account_id)
+        except SubscriptionError as exc:
+            raise subscription_http_error(exc) from exc
+        return monitor.overview()
+
+    @app.post("/api/subscriptions/refresh")
+    def refresh_subscriptions(
+        payload: SubscriptionRefreshRequest,
+    ) -> dict[str, Any]:
+        monitor = subscription_monitor()
+        try:
+            result = monitor.refresh(payload.account_id)
+        except SubscriptionError as exc:
+            raise subscription_http_error(exc) from exc
+        return {**monitor.overview(), "refreshed_at": result["refreshed_at"]}
+
+    @app.get("/api/subscriptions/accounts/{account_id}/history")
+    def subscription_history(
+        account_id: str,
+        hours: int = Query(default=24, ge=1, le=168),
+    ) -> dict[str, Any]:
+        try:
+            return subscription_monitor().history(account_id, hours=hours)
+        except SubscriptionError as exc:
+            raise subscription_http_error(exc) from exc
+
+    @app.get("/api/subscriptions/accounts/{account_id}/models")
+    def subscription_models(account_id: str) -> dict[str, Any]:
+        try:
+            return subscription_monitor().models(account_id)
+        except SubscriptionError as exc:
+            raise subscription_http_error(exc) from exc
+
+    @app.post("/api/subscriptions/accounts/{account_id}/models/check")
+    def check_subscription_model(
+        account_id: str,
+        payload: SubscriptionModelCheckRequest,
+    ) -> dict[str, Any]:
+        try:
+            return subscription_monitor().check_model(
+                account_id, payload.model_id, payload.variant
+            )
+        except SubscriptionError as exc:
+            raise subscription_http_error(exc) from exc
 
     @app.get("/api/builds/{build_id}")
     def get_build(build_id: str) -> dict[str, Any]:

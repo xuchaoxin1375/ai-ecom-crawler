@@ -104,12 +104,46 @@ describe("sidebar settings branch", () => {
     expect(screen.queryByRole("link", { name: "设置总览" })).toBeNull();
   });
 
-  it("links the OpenCode Go monitor in a new tab", () => {
+  it("opens the model branch that owns the current page", () => {
+    renderNav("/models");
+
+    const toggle = screen.getByRole("button", { name: /模型配置/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: "模型池" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    expect(screen.getByRole("link", { name: "订阅用量" })).toBeVisible();
+  });
+
+  it("marks the subscription page and keeps the model branch open", () => {
+    renderNav("/models/subscriptions");
+
+    expect(screen.getByRole("button", { name: /模型配置/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByRole("link", { name: "订阅用量" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("toggles and persists the model branch on click", () => {
     renderNav("/workbench");
 
-    const link = screen.getByRole("link", { name: /OpenCode Go 用量/ });
-    expect(link).toHaveAttribute("href", "http://127.0.0.1:8787/");
-    expect(link).toHaveAttribute("target", "_blank");
-    expect(link).toHaveAttribute("rel", "noreferrer");
+    const toggle = screen.getByRole("button", { name: /模型配置/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("link", { name: "订阅用量" })).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("link", { name: "订阅用量" })).toBeVisible();
+    expect(
+      JSON.parse(String(localStorage.getItem("ecom.sidebar.branches"))),
+    ).toMatchObject({ models: true });
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 });

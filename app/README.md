@@ -36,7 +36,7 @@
 - 构建 harness 适配器：`harness/` 提供 `HarnessAdapter`、`OpenCodeHttpAdapter`、`OpenCodeServer`、构建工作区、HTTP/SSE 客户端和事件归一化；真实 `opencode serve` 的 session／事件／权限探针已跑通。
 - 构建期依赖请求桥：每个工作区写入 `request-dependency` 插件，Agent 调用 `request_dependency` 后写 `control/dependencies/requests/<id>.json`；`DependencyBridge` 在 host 侧按 `DependencyPolicy` 返回基线／allowlist 结果、安装 allowlist 包、挂起一次性审批或取消未决请求，再写 `responses/<id>.json`。安装支持 build 解释器的 `pip` 和 `uv pip --python`，安装后用 `importlib.metadata` 验证版本。
 - 任务树与批次退役（2026-12-02）：`batches`、`batch_sites`、`batch_id`、`batch_folders`、`/api/batches/*`、隐藏接入批次和批次导入弹窗均已删除；旧库首次以可写模式打开时直接删除旧表、旧列和旧索引。工作台仅用目录与任务节点组织规则、运行和接入状态；历史设计见 `docs/48`、`docs/58`。
-- 前端：`frontend/` 是唯一 React 前端，覆盖任务工作台（任务树、最近任务、运行信息）、任务列表／详情、构建记录／详情、模型配置、代理监控和系统设置；批次列表、批次详情、站点详情和批次导入弹窗已退役。
+- 前端：`frontend/` 是唯一 React 前端，覆盖任务工作台（任务树、最近任务、运行信息）、任务列表／详情、构建记录／详情、模型配置、订阅用量、代理监控和系统设置；批次列表、批次详情、站点详情和批次导入弹窗已退役。
 - 任务接入入口：没有规则的任务节点在启动时创建接入构建；构建成功后规则以 `candidate` 安装，任务节点随即拥有可用规则。已有规则的任务可启动运行、查看构建时间线和候选版本；修复默认只产生候选，需在任务详情人工激活。修复 brief 自动带当前任务的计数、覆盖、内容审计、前 10 条质量异常和最多 8 个样本 URL。任务详情提供 SSE 构建时间线（思考、工具调用、可见文本按时间合并；思考默认展开并实时追加）、“验证失败后自动修复 1 轮”、“全量目录”和“归档样例页面”；本地试点默认开启实时思考并写入 trace，`ECOM_BUILD_CAPTURE_REASONING=0`／`ECOM_BUILD_PERSIST_REASONING=0` 可关闭；构建启动前 host 机会式探测 robots.txt，只把 `Sitemap:` URL 注入 brief，失败不阻塞，不读整份、不按 disallow 拦截；构建 workspace 写入 `work/AGENTS.md` 固定阅读顺序和“不要读 robots 全文”的规则；全量目录只提高规则目标商品数，验证仍用少量商品，通过后从任务节点启动全量采集，不设商品数或时长上限。
 - 描述块合成与审计：规则可用 `compose` 按 DOM 顺序合并叙事正文、`ul.feature-list`、规格标签页等多个块，块级去重并支持 `exclude_selectors` 排除促销角标；`extract.fields.description_html.audit.blocks` 声明必须进入最终描述的页面块。主机验证会检查 `content_audit.description_gaps`，有缺口时触发自动修复；任务结果的 `content_audit` 记录审计商品数和缺口样例，任务详情显示“内容完整度”。
 - 已采数据预览：站点详情在任务运行中每 3 秒刷新最近有效商品，展示图片、名称、价格、品牌／分类和来源链接；任务结束后保留最近 10 条预览。下方“CSV 表格预览”按导出 9 列结构分页展示（运行中读 `products.jsonl`，结束后读 `products.csv`），支持关键词搜索、字段范围、缺图／缺价／缺描述筛选、表头排序和行复制；输入完整 URL 可核查本次运行的 CSV 命中与工作项状态；点击主图在弹窗内查看大图并支持缩放、复制 URL、下载和打开原图，点击“查看全文”在弹窗内查看完整描述并支持复制文本／HTML 和打开商品页链接。
@@ -58,7 +58,7 @@
 - `src/ecom_crawler/`：应用代码。
 - `src/ecom_crawler/runtime/`、`executor/`：从 R06 抽取的静态运行时和提取器；`runtime/browser.py` 是 Patchright CDP 浏览器 fetcher。
 - `src/ecom_crawler/web/`：本地 FastAPI 应用。
-- `frontend/`：React 19 + TypeScript + Vite + Tailwind v4 的唯一前端（任务工作台 + 任务列表／详情 + 构建记录 + 模型配置 + 代理监控 + 系统设置）；批次管理面已删除；构建产物挂在 `/`；设计依据见 `docs/35` 和 ADR 0012。
+- `frontend/`：React 19 + TypeScript + Vite + Tailwind v4 的唯一前端（任务工作台 + 任务列表／详情 + 构建记录 + 模型配置 + 订阅用量 + 代理监控 + 系统设置）；批次管理面已删除；构建产物挂在 `/`；设计依据见 `docs/35` 和 ADR 0012。
 - `src/ecom_crawler/execution.py`、`bridge.py`：执行入口与 R06→D02 转换。
 - `schemas/`：候选输入、内部商品记录和任务结果的 JSON Schema。
 - `tests/`：T1 契约／单元测试和本地 fixture 集成测试，无外部网络。
@@ -539,6 +539,19 @@ runtime:
 - `DELETE /api/builds/config/models`
 - `POST /api/builds/models/check`
 
+**订阅用量**
+
+- `GET /api/subscriptions`
+- `POST /api/subscriptions/accounts`
+- `PATCH /api/subscriptions/accounts/{id}`
+- `DELETE /api/subscriptions/accounts/{id}`
+- `POST /api/subscriptions/refresh`
+- `GET /api/subscriptions/accounts/{id}/history?hours=24`
+- `GET /api/subscriptions/accounts/{id}/models`
+- `POST /api/subscriptions/accounts/{id}/models/check`
+
+支持 OpenCode Go 与 CommandCode GOAT 的 5 小时、每周、每月窗口和重置时间。页面入口是 `/models/subscriptions`，侧栏“规则与设置 → 模型配置 → 订阅用量”。多个账号支持双栏卡片和列表两种视图（选择会记住），窄屏单列；列表视图可勾选多个账号批量刷新或删除。每张卡片/每行可单独刷新、编辑、删除、打开模型目录或展开 24 小时趋势，自动刷新只刷新用量。key 保存在 `<db 目录>/subscriptions/accounts.json`，历史保存在同目录 `history/<account>.json`，最多保留 7 天；接口只返回掩码后的末四位，保存前会调用上游验证，替换 key 会清空该账号历史。`/models` 端点读取供应商公开模型目录，目录本身只作参考，不会加入构建模型池；只有 `/models/check` 会用当前账号发一次最小请求验证模型权限。模型目录里的 `testable`／`test_protocol` 表示能否测试；测试只在用户点击“测试可用性”或“重测”时触发，不会自动测试或巡检。结果保存在同目录 `health/<account>.json`，每个账号、模型和思考档位保留最近一次，最多 7 天，替换 key 或删除账号时清空。CommandCode 的 5 小时、每周和月度额度单位是 credits，不是美元；解析时优先用供应商返回的授予额度，缺少时按套餐 credits 回退（GOAT 70），不会把剩余 credits 直接当美元。DeepSeek V4.1 Flash 的 70 credits 约等于 $100 用量。测试会按模型目录的协议请求供应商，可能消耗少量额度或 credits；详情包含 HTTP 状态、供应商错误、请求 ID、token 用量和尝试记录，完整 key 不会返回。明文存储与文件权限边界见源码注释。上游请求跟随 `HTTP_PROXY`／`HTTPS_PROXY`／`NO_PROXY` 环境变量；需要代理时在启动服务前设置。
+
 **数据清理**
 
 - `GET /api/workbench/nodes/{id}/cleanup-preview`
@@ -576,7 +589,7 @@ runtime:
 - 导出 zip 只允许 `products.csv`、`task-result.json`、`records.jsonl` 和 `diagnostics/` 下的排除／失败文件；`partial=true` 才允许导出未结束任务。运行详情页的单项下载走 `/api/tasks/{id}/download/{kind}`：产品运行 CSV 优先读 `products.csv`、缺失时从 `products.jsonl` 生成；发现型运行 CSV 读 `urls.csv`；`summary` 只对终态返回。规则 YAML 复用规则版本源码接口。`POST /open-directory` 只在回环请求下打开运行目录，远程用户使用 `GET /data-directory` 返回的路径自行打开。
 - 下载文件名统一为 `{站点域名}-{运行开始时间}-{类型}.{扩展名}`：运行时间取 UTC、格式 `YYYYMMDD-HHmmssZ`，类型为 `products`、`urls`、`summary`、`rule` 或 `run`；同一运行的文件共用前缀，例如 `familidoo.fr-20261202-222641Z-products.csv`、`familidoo.fr-20261202-222641Z-run.zip`。
 - 页面支持列表（状态、结果／覆盖、质量异常数）、创建（市场／语言由规则包确定并显示）、详情、控制按钮、计数（7 张主卡 + 完整计数行）、质量异常、商品预览（价格、币种、正文状态、缺失字段、可展开字段来源）、items 和导出；页首显示服务／worker 状态，`QUEUED` 详情显示排队原因；控制请求显示“已受理”，最终状态以账本为准；取消需二次确认。真实案例走查见 `experiments/d08/ui-preview/`（`web-946474de5cf1`，familidoo 6／6、0 失败、0 条质量异常；暂停／恢复／取消、归档／还原、导出和错误提示通过）。
-- `frontend/` 构建后由 FastAPI 在根路径提供 React 前端，静态资源挂在 `/assets/`。入口是 `http://127.0.0.1:<port>/workbench`，任务入口是 `/tasks`，构建记录是 `/builds`，回收站是 `/settings/trash`。前端未构建时，`/` 返回 503 `UI_NOT_BUILT`，提示先构建 `frontend/dist`。
+- `frontend/` 构建后由 FastAPI 在根路径提供 React 前端，静态资源挂在 `/assets/`。入口是 `http://127.0.0.1:<port>/workbench`，任务入口是 `/tasks`，构建记录是 `/builds`，订阅用量是 `/models/subscriptions`，回收站是 `/settings/trash`。前端未构建时，`/` 返回 503 `UI_NOT_BUILT`，提示先构建 `frontend/dist`。
 - 原网页预览：工作台实时数据、任务详情 CSV、商品／属性弹窗、运行日志、请求日志、失败样例、缺口样本、结果验收和建议入口的商品页链接支持应用内浮动窗口。鼠标悬停约 220ms 弹出“内部窗口预览／新标签页打开”菜单，普通点击按系统设置 `source_link_mode` 执行（默认新标签页），`Ctrl`／`Cmd` 点击保持新标签页；工作台实时数据和 CSV 的商品页链接在 `tab` 模式下是普通新标签页链接，不显示预览菜单。实时数据和 CSV 的缩略图／「图片」入口共用同款菜单，提供“弹窗内预览／新标签页打开原图”，实时数据商品列显示图片 URL 和复制按钮。系统设置和页内“预览设置”的「列表与预览」卡片可改「商品页链接与图片默认行为」。窗口优先显示任务抓取时存档，实时抓取按任务 → 服务 → 系统预览代理 → 直连尝试；站点用 `X-Frame-Options` 或 CSP `frame-ancestors` 禁止内嵌时自动切换清洗后的源码渲染，内嵌页面由浏览器直连。设计见 [`docs/67`](../docs/67-原网页预览与加载策略设计.md)。
 - 托管 worker 在服务生命周期内执行 `QUEUED` 任务；服务退出时先停止领取新任务，再等待已启动任务结束。
 - `--no-worker` 时创建／启动的任务保持 `QUEUED`，需要另跑 `ecom-crawler worker`；设计门已于 2026-11-22 通过，A16 1280 已于 2026-11-23 验收；四引擎跨浏览器已自验，真实 Safari／读屏未测。

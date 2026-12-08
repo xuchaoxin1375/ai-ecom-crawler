@@ -131,6 +131,16 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        path: "models/subscriptions",
+        element: lazyPage(() =>
+          import("../features/builds/SubscriptionUsagePage").then(
+            ({ SubscriptionUsagePage }) => ({
+              default: SubscriptionUsagePage,
+            }),
+          ),
+        ),
+      },
+      {
         path: "proxies",
         element: lazyPage(() =>
           import("../features/proxies/ProxiesPage").then(({ ProxiesPage }) => ({
