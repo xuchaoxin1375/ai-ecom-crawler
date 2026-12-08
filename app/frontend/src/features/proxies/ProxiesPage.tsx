@@ -46,6 +46,7 @@ import { SplitPane } from "../../components/ui/SplitPane";
 import { Tabs } from "../../components/ui/Tabs";
 import { Toast, useToast } from "../../components/ui/Toast";
 import { ProxyInstanceDetail } from "./ProxyInstanceDetail";
+import { ProxyPanelDialog } from "./ProxyPanelDialog";
 import { NodeTestResultsDialog, type NodeTestRun } from "./NodeTestResultsDialog";
 import { WebshareActivityDialog } from "./WebshareActivityDialog";
 import { WebshareConfigPanel } from "./WebshareConfigPanel";
@@ -488,6 +489,14 @@ export function ProxiesPage() {
     });
   }
 
+  function closePanelDialog() {
+    updateParams({ view: "" });
+  }
+
+  function selectPanelInstance(instanceId: string) {
+    updateParams({ instance: instanceId });
+  }
+
   function runAction(payload: ProxyActionRequest) {
     if (!activeId || readOnly) return;
     actionMutation.mutate({ id: activeId, payload });
@@ -535,6 +544,7 @@ export function ProxiesPage() {
   const usageLoading = webshareUsage.isFetching || refreshUsageMutation.isPending;
   const activeInstanceLabel =
     instances.find((item) => item.id === activeId)?.label ?? "实例";
+  const panelDialogOpen = tab === "instances" && view === "panel" && Boolean(activeId);
 
   return (
     <div className="space-y-6">
@@ -931,6 +941,18 @@ export function ProxiesPage() {
           runAction({ action: "close_all_connections", confirmation: true });
           setCloseAllOpen(false);
         }}
+      />
+
+      <ProxyPanelDialog
+        open={panelDialogOpen}
+        onOpenChange={(open) => {
+          if (!open) closePanelDialog();
+        }}
+        instanceId={activeId}
+        instances={onlineInstances}
+        onSelectInstance={selectPanelInstance}
+        readOnly={readOnly}
+        onCopy={copy}
       />
 
       <WebshareActivityDialog open={activityOpen} onOpenChange={setActivityOpen} />

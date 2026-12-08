@@ -67,6 +67,7 @@ export function Tabs<K extends string>({
             key={item.key}
             type="button"
             role="tab"
+            data-tab-key={item.key}
             aria-selected={selected}
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(item.key)}

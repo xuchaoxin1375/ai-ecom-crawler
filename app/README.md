@@ -253,7 +253,7 @@ python -m uv run --project app ecom-crawler serve --db "$data\tasks.db" --out-ro
 
 ### 代理监控
 
-入口是 `http://127.0.0.1:8765/proxies`（侧栏“采集工作台 → 代理监控”）。页面级页签是 `mihomo 实例` 和 `代理池`：实例页自动发现本机 mihomo（进程、常见配置目录和手动 controller），读取控制 API 的版本、模式、分组、listener、provider 订阅、累计流量和活动连接；1280 起左侧在线实例列表可见（离线实例不进入切换器），列表 sticky 在视口内并独立滚动，右侧详情滚动不带动列表；窄屏用下拉切换。列表宽度可拖拽或键盘调整，双击/Enter 还原并持久化；窗口窄于 `xl` 时上下堆叠。代理池页按供应商展示，当前供应商 Webshare，按“全部／美国／欧洲／英国／德国／法国／意大利／西班牙／其他”分组，显示账号套餐、带宽、请求和失败统计；`provider` 查询和 `POOL_PROVIDERS` 注册表为后续供应商预留，不按供应商新增顶级页签。实例发现、实例详情和池加载显示旋进动画与当前动作，不把空白等待留给用户。原生页提供切换 Selector 节点、按组测速、刷新 provider、关闭单条／全部连接和切换模式；实例详情的「面板」页签内嵌应用托管的 metacubexd，切换在线实例后自动连接，不需要手填 controller 地址或 secret。
+入口是 `http://127.0.0.1:8765/proxies`（侧栏“采集工作台 → 代理监控”）。页面级页签是 `mihomo 实例` 和 `代理池`：实例页自动发现本机 mihomo（进程、常见配置目录和手动 controller），读取控制 API 的版本、模式、分组、listener、provider 订阅、累计流量和活动连接；1280 起左侧在线实例列表可见（离线实例不进入切换器），列表 sticky 在视口内并独立滚动，右侧详情滚动不带动列表；窄屏用下拉切换。列表宽度可拖拽或键盘调整，双击/Enter 还原并持久化；窗口窄于 `xl` 时上下堆叠。代理池页按供应商展示，当前供应商 Webshare，按“全部／美国／欧洲／英国／德国／法国／意大利／西班牙／其他”分组，显示账号套餐、带宽、请求和失败统计；`provider` 查询和 `POOL_PROVIDERS` 注册表为后续供应商预留，不按供应商新增顶级页签。实例发现、实例详情和池加载显示旋进动画与当前动作，不把空白等待留给用户。原生页提供切换 Selector 节点、按组测速、刷新 provider、关闭单条／全部连接和切换模式；实例详情的「面板」页签打开应用托管的 metacubexd 工作区弹窗（页眉下方、应用导航右侧，接近铺满主内容区），弹窗顶部可切换在线实例、刷新或在新标签打开，切换实例后自动连接，不需要手填 controller 地址或 secret；关闭后回到概览。
 
 - 只接受回环 controller（`localhost`、`127.0.0.0/8`、`::1`）；controller secret 从运行时配置读取，不返回前端、不写日志或偏好导出。
 - Webshare API key、名单下载 URL 和出站代理保存在 `<db 所在目录>/proxy/proxy-sources.json`（仓库外私有配置），也支持 `ECOM_WEBSHARE_API_KEY`、`ECOM_WEBSHARE_DOWNLOAD_URL`、`ECOM_WEBSHARE_PROXY` 环境变量覆盖；API 只返回掩码，页面可保存、测试或清除 key。
@@ -261,7 +261,7 @@ python -m uv run --project app ecom-crawler serve --db "$data\tasks.db" --out-ro
 - provider 和运行配置写到目标实例的 `-d` home（`<home>/webshare-provider.yaml`、`<home>/webshare.generated.yaml`），原 `-f` 配置同步为启动副本；这是 mihomo 的安全路径限制。应用/回滚需要确认，先备份再 `mihomo -t` 校验，失败恢复；主配置和 API 不含节点口令，口令只在 0600 provider 文件。
 - 流量／连接 5 秒刷新，分组／provider 结构 30 秒，实例发现 60 秒；`--read-only` 下隐藏控制、保存、手动实例编辑和配置应用，写接口返回 403 `READ_ONLY`。
 - metacubexd：应用按固定版本 `1.278.1` 与 SHA-256 安装到 `<db 所在目录>/proxy/metacubexd/<version>/`（镜像优先，原站回退，保留 LICENSE 和 `config.js`），由应用同源托管 `/api/proxies/instances/{id}/panel/ui/`；面板的 controller HTTP 和 WebSocket 请求经应用回环代理转发，secret 只在服务端注入，不进入 iframe URL、localStorage 或日志。生成配置仍可选写 `external-ui: ./metacubexd-ui`，作为 mihomo 原生 `/ui/` 回退；实测 mihomo 只在启动时挂载该路由，热重载后仍 404，原生回退需要重启实例，应用面板不依赖重启。
-- 边界：不支持非回环 controller、TUN／系统代理管理、任务自动选出口或 v2rayN；应用面板只代理已发现回环实例的 controller，不提供远程 mihomo 或云面板；面板宽度小于 768px 时改为新标签打开，不嵌入窄屏。
+- 边界：不支持非回环 controller、TUN／系统代理管理、任务自动选出口或 v2rayN；应用面板只代理已发现回环实例的 controller，不提供远程 mihomo 或云面板；面板宽度小于 768px 时弹窗内改为新标签打开，不嵌入窄屏。
 - 分组、监听、连接、订阅、Webshare 池和 mihomo 配置组统一走 `components/ui/ListTable`（组合 `DataTable` 和标准工具条），提供列宽、列显隐、密度、排序和默认 `top-0`；宽表操作列固定在右侧，页面本身不横向溢出。
 - 设计见 [124](../docs/124-代理监控与出口控制设计.md)，spec 与验证记录见 [SPEC-124](../docs/specs/SPEC-124.md)。后端 `api` 组包含代理监控模块；前端使用共享 `ListTable`、`DataTable`、`Badge`、`MetricStrip` 和 `ConfirmActionDialog`。
 

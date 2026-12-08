@@ -33,7 +33,6 @@ import {
   providerFreshnessLabel,
   providerFreshnessTone,
 } from "./proxyFormat";
-import { ProxyPanel } from "./ProxyPanel";
 import { ProxyTrafficChart } from "./ProxyTrafficChart";
 
 const VIEWS = [
@@ -480,6 +479,9 @@ export function ProxyInstanceDetail({
 }: ProxyInstanceDetailProps) {
   const [modeConfirm, setModeConfirm] = useState<"global" | "direct" | null>(null);
   const currentView = viewKey(view);
+  // The panel is a workspace dialog in ProxiesPage; keep the detail surface on
+  // its previous readable view so closing the dialog lands on overview.
+  const bodyView = currentView === "panel" ? "overview" : currentView;
   const errors = Object.values(snapshot.errors ?? {});
   const counts = useMemo(
     () => ({
@@ -554,7 +556,7 @@ export function ProxyInstanceDetail({
           </InlineNotice>
         ) : null}
 
-        {currentView === "overview" ? (
+        {bodyView === "overview" ? (
           <div className="space-y-4 pb-5" role="tabpanel" aria-label="概览">
             <MetricStrip
               label="实例概览"
@@ -622,7 +624,7 @@ export function ProxyInstanceDetail({
           </div>
         ) : null}
 
-        {currentView === "groups" ? (
+        {bodyView === "groups" ? (
           <div className="pb-5" role="tabpanel" aria-label="分组">
             <ListTable
               tableKey="proxy-groups"
@@ -644,7 +646,7 @@ export function ProxyInstanceDetail({
           </div>
         ) : null}
 
-        {currentView === "listeners" ? (
+        {bodyView === "listeners" ? (
           <div className="pb-5" role="tabpanel" aria-label="监听">
             <ListTable
               tableKey="proxy-listeners"
@@ -660,7 +662,7 @@ export function ProxyInstanceDetail({
           </div>
         ) : null}
 
-        {currentView === "connections" ? (
+        {bodyView === "connections" ? (
           <div className="space-y-3 pb-5" role="tabpanel" aria-label="连接">
             <ListTable
               tableKey="proxy-connections"
@@ -678,7 +680,7 @@ export function ProxyInstanceDetail({
           </div>
         ) : null}
 
-        {currentView === "providers" ? (
+        {bodyView === "providers" ? (
           <div className="pb-5" role="tabpanel" aria-label="订阅">
             <ListTable
               tableKey="proxy-providers"
@@ -692,15 +694,6 @@ export function ProxyInstanceDetail({
               cardTitleKey="name"
             />
           </div>
-        ) : null}
-
-        {currentView === "panel" ? (
-          <ProxyPanel
-            key={snapshot.instance.id}
-            instanceId={snapshot.instance.id}
-            readOnly={readOnly}
-            onCopy={onCopy}
-          />
         ) : null}
       </div>
 

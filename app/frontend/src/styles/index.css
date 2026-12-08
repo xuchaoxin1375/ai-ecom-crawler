@@ -49,6 +49,8 @@
 }
 
 :root {
+  /* 应用侧边栏占位；AppShell 按展开/轨道状态覆盖，供 body 下的 portal 弹窗使用。 */
+  --sidebar-slot: 0px;
   /* 外壳展开：容器宽度用强 S 曲线，标签/内边距等内层元素用柔和曲线。 */
   --sidebar-duration: 250ms;
   --sidebar-ease: cubic-bezier(0.77, 0, 0.175, 1);

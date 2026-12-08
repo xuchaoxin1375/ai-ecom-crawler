@@ -3,6 +3,7 @@ import {
   useEffect,
   lazy,
   Suspense,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -256,6 +257,16 @@ export function AppShell() {
   useEffect(() => {
     persistPinned(pinned);
   }, [pinned]);
+
+  // Portaled dialogs render under <body>; expose the reserved sidebar width
+  // there too so a workspace dialog can sit exactly beside the app navigation.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty("--sidebar-slot", `${slotWidth}px`);
+    return () => {
+      root.style.removeProperty("--sidebar-slot");
+    };
+  }, [slotWidth]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("workbench-fullbleed", isWorkbench);

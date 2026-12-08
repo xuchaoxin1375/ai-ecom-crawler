@@ -616,17 +616,45 @@ describe("ProxiesPage", () => {
     );
   });
 
-  it("opens the app-hosted metacubexd panel for the selected instance", async () => {
+  it("opens the app-hosted metacubexd panel in a workspace dialog", async () => {
     installFetch();
     renderPage("/proxies", "/proxies", <ProxiesPage />);
 
     const panelTab = await screen.findByRole("tab", { name: /面板/ });
     panelTab.click();
-    const frame = await screen.findByTitle("metacubexd · mihomo/ch");
+    const dialog = await screen.findByRole("dialog", { name: "metacubexd 面板" });
+    const frame = await within(dialog).findByTitle("metacubexd · mihomo/ch");
     expect(frame).toHaveAttribute("src", "/api/proxies/instances/mh-1/panel/ui/");
     expect(
-      screen.getByText("自动连接当前实例，secret 由服务端注入"),
+      await within(dialog).findByText("自动连接当前实例，secret 由服务端注入"),
     ).toBeInTheDocument();
+  });
+
+  it("opens the panel dialog from the URL and closes back to overview", async () => {
+    installFetch();
+    renderPage(
+      "/proxies",
+      { pathname: "/proxies", search: "?view=panel&instance=mh-1" },
+      <ProxiesPage />,
+    );
+
+    const dialog = await screen.findByRole("dialog", { name: "metacubexd 面板" });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "关闭 metacubexd 面板" }),
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "metacubexd 面板" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(await screen.findByRole("tab", { name: /概览/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("tab", { name: /面板/ })).toHaveFocus(),
+    );
   });
 
   it("hides offline instances and falls back from a stale offline URL", async () => {
