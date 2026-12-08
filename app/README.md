@@ -549,8 +549,13 @@ runtime:
 - `GET /api/subscriptions/accounts/{id}/history?hours=24`
 - `GET /api/subscriptions/accounts/{id}/models`
 - `POST /api/subscriptions/accounts/{id}/models/check`
+- `GET /api/subscriptions/opencode`
+- `POST /api/subscriptions/opencode/import`
+- `POST /api/subscriptions/accounts/{id}/opencode/apply`
+- `POST /api/subscriptions/accounts/{id}/opencode/activate`
+- `DELETE /api/subscriptions/accounts/{id}/opencode`
 
-支持 OpenCode Go 与 CommandCode GOAT 的 5 小时、每周、每月窗口和重置时间。页面入口是 `/models/subscriptions`，侧栏“规则与设置 → 模型配置 → 订阅用量”。多个账号支持双栏卡片和列表两种视图（选择会记住），窄屏单列；列表视图可勾选多个账号批量刷新或删除。每张卡片/每行可单独刷新、编辑、删除、打开模型目录或展开 24 小时趋势，自动刷新只刷新用量。key 保存在 `<db 目录>/subscriptions/accounts.json`，历史保存在同目录 `history/<account>.json`，最多保留 7 天；接口只返回掩码后的末四位，保存前会调用上游验证，替换 key 会清空该账号历史。`/models` 端点读取供应商公开模型目录，目录本身只作参考，不会加入构建模型池；只有 `/models/check` 会用当前账号发一次最小请求验证模型权限。模型目录里的 `testable`／`test_protocol` 表示能否测试；测试只在用户点击“测试可用性”或“重测”时触发，不会自动测试或巡检。结果保存在同目录 `health/<account>.json`，每个账号、模型和思考档位保留最近一次，最多 7 天，替换 key 或删除账号时清空。CommandCode 的 5 小时、每周和月度额度单位是 credits，不是美元；解析时优先用供应商返回的授予额度，缺少时按套餐 credits 回退（GOAT 70），不会把剩余 credits 直接当美元。DeepSeek V4.1 Flash 的 70 credits 约等于 $100 用量。测试会按模型目录的协议请求供应商，可能消耗少量额度或 credits；详情包含 HTTP 状态、供应商错误、请求 ID、token 用量和尝试记录，完整 key 不会返回。明文存储与文件权限边界见源码注释。上游请求跟随 `HTTP_PROXY`／`HTTPS_PROXY`／`NO_PROXY` 环境变量；需要代理时在启动服务前设置。
+支持 OpenCode Go 与 CommandCode GOAT 的 5 小时、每周、每月窗口和重置时间。页面入口是 `/models/subscriptions`，侧栏“规则与设置 → 模型配置 → 订阅用量”。多个账号支持双栏卡片和列表两种视图（选择会记住），窄屏单列；列表视图可勾选多个账号批量刷新或删除。每张卡片/每行可单独刷新、编辑、删除、打开模型目录或展开 24 小时趋势，自动刷新只刷新用量。key 保存在 `<db 目录>/subscriptions/accounts.json`，历史保存在同目录 `history/<account>.json`，最多保留 7 天；接口只返回掩码后的末四位，保存前会调用上游验证，替换 key 会清空该账号历史。`/models` 端点读取供应商公开模型目录，目录本身只作参考，不会加入构建模型池；只有 `/models/check` 会用当前账号发一次最小请求验证模型权限。模型目录里的 `testable`／`test_protocol` 表示能否测试；测试只在用户点击“测试可用性”或“重测”时触发，不会自动测试或巡检。结果保存在同目录 `health/<account>.json`，每个账号、模型和思考档位保留最近一次，最多 7 天，替换 key 或删除账号时清空。CommandCode 的 5 小时、每周和月度额度单位是 credits，不是美元；解析时优先用供应商返回的授予额度，缺少时按套餐 credits 回退（GOAT 70），不会把剩余 credits 直接当美元。DeepSeek V4.1 Flash 的 70 credits 约等于 $100 用量。测试会按模型目录的协议请求供应商，可能消耗少量额度或 credits；详情包含 HTTP 状态、供应商错误、请求 ID、token 用量和尝试记录，完整 key 不会返回。订阅账号还可显式关联本机 OpenCode：从 OpenCode 导入、把面板 key 写入 OpenCode、设为当前或取消关联；写入和激活都要二次确认，不自动执行。构建 harness 启动的 `opencode serve` 与用户 OpenCode 共用凭据库，因此激活后的账号对下一次构建生效；OpenCode 服务地址和密码只在服务端使用，完整 key 不返回浏览器。明文存储与文件权限边界见源码注释。上游请求跟随 `HTTP_PROXY`／`HTTPS_PROXY`／`NO_PROXY` 环境变量；需要代理时在启动服务前设置。
 
 **数据清理**
 

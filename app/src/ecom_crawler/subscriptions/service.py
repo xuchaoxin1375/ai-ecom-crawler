@@ -24,6 +24,10 @@ from .models import (
     public_model,
     utc_now,
 )
+from .opencode import (
+    PROVIDER_TO_INTEGRATION,
+    OpenCodeBridge,
+)
 from .probe import probe_model
 from .settings import SubscriptionStore
 
@@ -146,12 +150,14 @@ class SubscriptionMonitor:
         read_only: bool = False,
         fetcher: Callable[[str, str], dict[str, Any]] | None = None,
         model_fetcher: Callable[[str, str], list[dict[str, Any]]] | None = None,
+        opencode: OpenCodeBridge | None = None,
     ) -> None:
         self.data_dir = Path(data_dir)
         self.read_only = read_only
         self.store = SubscriptionStore(self.data_dir / "subscriptions", read_only=read_only)
         self._fetcher = fetcher or fetch_subscription_snapshot
         self._model_fetcher = model_fetcher or fetch_subscription_models
+        self._opencode = opencode or OpenCodeBridge()
         self._lock = threading.RLock()
         self._probe_busy: set[str] = set()
 
@@ -294,6 +300,213 @@ class SubscriptionMonitor:
         finally:
             with self._lock:
                 self._probe_busy.discard(account_id)
+
+    def opencode_status(self, *, refresh: bool = False) -> dict[str, Any]:
+        status = self._opencode.status(refresh=refresh, include_keys=True)
+        if not status.get("available"):
+            return status
+        accounts = self.store.raw_accounts()
+        linked = {
+            str(account.get("opencode_credential_id")): account
+            for account in accounts
+            if account.get("opencode_credential_id")
+        }
+        by_key = {
+            (str(account["provider"]), str(account["key"])): account
+            for account in accounts
+        }
+        connections: list[dict[str, Any]] = []
+        for connection in status.get("connections") or []:
+            public = {
+                key: value
+                for key, value in connection.items()
+                if key != "key"
+            }
+            account = linked.get(str(public.get("credential_id") or ""))
+            matching = by_key.get(
+                (str(public.get("provider") or ""), str(connection.get("key") or ""))
+            )
+            public["linked_account_id"] = account["id"] if account else None
+            public["matching_account_id"] = (
+                matching["id"] if matching is not None else None
+            )
+            public["key_matches"] = bool(
+                account is not None and account["key"] == connection.get("key")
+            )
+            connections.append(public)
+        return {**status, "connections": connections}
+
+    def import_opencode_accounts(
+        self, credential_ids: list[str] | None = None
+    ) -> dict[str, Any]:
+        self._require_writable()
+        credentials = self._opencode.credentials()
+        selected = set(credential_ids) if credential_ids is not None else None
+        imported: list[str] = []
+        linked: list[str] = []
+        skipped: list[dict[str, str]] = []
+        labels = {str(item["id"]): str(item["label"]) for item in PROVIDERS}
+        by_id = {
+            str(item.get("credential_id") or ""): item for item in credentials
+        }
+        with self._lock:
+            for credential in credentials:
+                credential_id = str(credential.get("credential_id") or "")
+                if selected is not None and credential_id not in selected:
+                    continue
+                provider = str(credential["provider"])
+                key = str(credential["key"])
+                existing = self.store.find_by_key(provider, key)
+                if existing is not None:
+                    current = by_id.get(
+                        str(existing.get("opencode_credential_id") or "")
+                    )
+                    if current is None or current.get("key") != key:
+                        self.store.set_opencode_link(
+                            existing["id"],
+                            credential_id=credential_id,
+                            integration=str(credential["integration_id"]),
+                            origin="opencode",
+                        )
+                        linked.append(existing["id"])
+                    continue
+                label = str(credential.get("label") or "").strip()
+                if not label:
+                    label = labels.get(provider, "OpenCode 账号")
+                try:
+                    account = self.store.add_account(
+                        provider, label[:60], key
+                    )
+                except SubscriptionError as exc:
+                    skipped.append(
+                        {"credential_id": credential_id, "reason": exc.message}
+                    )
+                    continue
+                self.store.set_opencode_link(
+                    account["id"],
+                    credential_id=credential_id,
+                    integration=str(credential["integration_id"]),
+                    origin="opencode",
+                )
+                imported.append(account["id"])
+        return {
+            "imported": [
+                self.store.public_account(account_id) for account_id in imported
+            ],
+            "linked": [
+                self.store.public_account(account_id) for account_id in linked
+            ],
+            "skipped": skipped,
+        }
+
+    def apply_opencode(
+        self, account_id: str, *, activate: bool = False
+    ) -> dict[str, Any]:
+        self._require_writable()
+        account = self.store.get_account(account_id)
+        provider = str(account["provider"])
+        integration = PROVIDER_TO_INTEGRATION.get(provider)
+        if integration is None:
+            raise SubscriptionError("invalid_provider", "未知的订阅供应商")
+        key = str(account["key"])
+        current_id = account.get("opencode_credential_id")
+        current: dict[str, Any] | None = None
+        created = False
+        with self._lock:
+            credentials = self._opencode.credentials()
+            if current_id:
+                current = next(
+                    (
+                        item
+                        for item in credentials
+                        if item["credential_id"] == current_id
+                    ),
+                    None,
+                )
+            reusable = next(
+                (
+                    item
+                    for item in credentials
+                    if item["integration_id"] == integration
+                    and item["key"] == key
+                ),
+                None,
+            )
+            credential = reusable
+            if credential is None:
+                try:
+                    credential = self._opencode.connect_key(
+                        provider, key, str(account["label"])
+                    )
+                except SubscriptionError as exc:
+                    if key and key in exc.message:
+                        exc.message = exc.message.replace(key, "••••")
+                    raise
+                created = True
+            was_active = bool(current and current.get("active"))
+            should_activate = activate or (created and was_active)
+            if should_activate and not credential.get("active"):
+                self._opencode.activate(str(credential["credential_id"]))
+            if (
+                created
+                and current is not None
+                and current_id
+                and current_id != credential["credential_id"]
+                and account.get("opencode_origin") == "panel"
+            ):
+                try:
+                    self._opencode.delete_credential(current_id)
+                except SubscriptionError:
+                    # The new credential is already usable; leave a stale
+                    # inactive entry rather than failing the whole operation.
+                    pass
+            origin = (
+                "panel"
+                if created
+                else (account.get("opencode_origin") or "opencode")
+            )
+            self.store.set_opencode_link(
+                account_id,
+                credential_id=str(credential["credential_id"]),
+                integration=integration,
+                origin=origin,
+            )
+        return self.store.public_account(account_id)
+
+    def activate_opencode(self, account_id: str) -> dict[str, Any]:
+        self._require_writable()
+        account = self.store.get_account(account_id)
+        credential_id = account.get("opencode_credential_id")
+        if not credential_id:
+            raise SubscriptionError(
+                "opencode_not_linked", "该账号还没有关联到 OpenCode"
+            )
+        linked = next(
+            (
+                item
+                for item in self._opencode.credentials()
+                if item["credential_id"] == credential_id
+            ),
+            None,
+        )
+        if linked is None:
+            raise SubscriptionError(
+                "opencode_not_found",
+                "OpenCode 中的关联凭据已不存在，请重新应用",
+                status_code=404,
+            )
+        if linked["key"] != account["key"]:
+            raise SubscriptionError(
+                "opencode_link_stale",
+                "OpenCode 中的关联凭据与面板 key 不一致，请重新应用",
+            )
+        self._opencode.activate(str(credential_id))
+        return self.store.public_account(account_id)
+
+    def unlink_opencode(self, account_id: str) -> dict[str, Any]:
+        self._require_writable()
+        self.store.clear_opencode_link(account_id)
+        return self.store.public_account(account_id)
 
     def _refresh_one(self, account: dict[str, Any]) -> None:
         account_id = str(account["id"])

@@ -3285,6 +3285,40 @@
         "title": "SubscriptionModelCheckRequest",
         "type": "object"
       },
+      "SubscriptionOpenCodeApplyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "activate": {
+            "default": false,
+            "title": "Activate",
+            "type": "boolean"
+          }
+        },
+        "title": "SubscriptionOpenCodeApplyRequest",
+        "type": "object"
+      },
+      "SubscriptionOpenCodeImportRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "credential_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Ids"
+          }
+        },
+        "title": "SubscriptionOpenCodeImportRequest",
+        "type": "object"
+      },
       "SubscriptionRefreshRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8767,6 +8801,228 @@
           }
         },
         "summary": "Check Subscription Model"
+      }
+    },
+    "/api/subscriptions/accounts/{account_id}/opencode": {
+      "delete": {
+        "operationId": "unlink_subscription_opencode_api_subscriptions_accounts__account_id__opencode_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Unlink Subscription Opencode Api Subscriptions Accounts  Account Id  Opencode Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unlink Subscription Opencode"
+      }
+    },
+    "/api/subscriptions/accounts/{account_id}/opencode/activate": {
+      "post": {
+        "operationId": "activate_subscription_opencode_api_subscriptions_accounts__account_id__opencode_activate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Activate Subscription Opencode Api Subscriptions Accounts  Account Id  Opencode Activate Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Activate Subscription Opencode"
+      }
+    },
+    "/api/subscriptions/accounts/{account_id}/opencode/apply": {
+      "post": {
+        "operationId": "apply_subscription_opencode_api_subscriptions_accounts__account_id__opencode_apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionOpenCodeApplyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Apply Subscription Opencode Api Subscriptions Accounts  Account Id  Opencode Apply Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Subscription Opencode"
+      }
+    },
+    "/api/subscriptions/opencode": {
+      "get": {
+        "operationId": "get_subscription_opencode_api_subscriptions_opencode_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Subscription Opencode Api Subscriptions Opencode Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Subscription Opencode"
+      }
+    },
+    "/api/subscriptions/opencode/import": {
+      "post": {
+        "operationId": "import_subscription_opencode_api_subscriptions_opencode_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SubscriptionOpenCodeImportRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Import Subscription Opencode Api Subscriptions Opencode Import Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Import Subscription Opencode"
       }
     },
     "/api/subscriptions/refresh": {

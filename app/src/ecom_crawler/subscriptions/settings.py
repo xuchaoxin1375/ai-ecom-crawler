@@ -84,6 +84,18 @@ class SubscriptionStore:
                     "updated_at": str(item.get("updated_at") or utc_now()),
                     "snapshot": item.get("snapshot"),
                     "error": item.get("error"),
+                    "opencode_credential_id": str(
+                        item.get("opencode_credential_id") or ""
+                    )
+                    or None,
+                    "opencode_integration": str(
+                        item.get("opencode_integration") or ""
+                    )
+                    or None,
+                    "opencode_synced_at": str(item.get("opencode_synced_at") or "")
+                    or None,
+                    "opencode_origin": str(item.get("opencode_origin") or "")
+                    or None,
                 }
             )
         self._data = {"version": 1, "accounts": cleaned}
@@ -158,6 +170,10 @@ class SubscriptionStore:
                 "updated_at": now,
                 "snapshot": None,
                 "error": None,
+                "opencode_credential_id": None,
+                "opencode_integration": None,
+                "opencode_synced_at": None,
+                "opencode_origin": None,
             }
             data = {
                 "version": 1,
@@ -202,6 +218,64 @@ class SubscriptionStore:
             self._history_path(account_id).unlink(missing_ok=True)
             self._health_path(account_id).unlink(missing_ok=True)
 
+    def find_by_key(self, provider: str, key: str) -> dict[str, Any] | None:
+        with self._lock:
+            for account in self._load()["accounts"]:
+                if account["provider"] == provider and account["key"] == key:
+                    return dict(account)
+        return None
+
+    def set_opencode_link(
+        self,
+        account_id: str,
+        *,
+        credential_id: str,
+        integration: str,
+        origin: str,
+    ) -> dict[str, Any]:
+        with self._lock:
+            data = self._load()
+            self._raw_account(account_id)
+            accounts: list[dict[str, Any]] = []
+            updated: dict[str, Any] | None = None
+            for item in data["accounts"]:
+                if item["id"] != account_id:
+                    accounts.append(item)
+                    continue
+                updated = {
+                    **item,
+                    "opencode_credential_id": credential_id,
+                    "opencode_integration": integration,
+                    "opencode_synced_at": utc_now(),
+                    "opencode_origin": origin,
+                    "updated_at": utc_now(),
+                }
+                accounts.append(updated)
+            self._write({"version": 1, "accounts": accounts})
+            return dict(updated or {})
+
+    def clear_opencode_link(self, account_id: str) -> dict[str, Any]:
+        with self._lock:
+            data = self._load()
+            self._raw_account(account_id)
+            accounts: list[dict[str, Any]] = []
+            updated: dict[str, Any] | None = None
+            for item in data["accounts"]:
+                if item["id"] != account_id:
+                    accounts.append(item)
+                    continue
+                updated = {
+                    **item,
+                    "opencode_credential_id": None,
+                    "opencode_integration": None,
+                    "opencode_synced_at": None,
+                    "opencode_origin": None,
+                    "updated_at": utc_now(),
+                }
+                accounts.append(updated)
+            self._write({"version": 1, "accounts": accounts})
+            return dict(updated or {})
+
     def set_result(
         self,
         account_id: str,
@@ -239,6 +313,12 @@ class SubscriptionStore:
             "updated_at": account.get("updated_at"),
             "snapshot": account.get("snapshot"),
             "error": account.get("error"),
+            "opencode": {
+                "credential_id": account.get("opencode_credential_id"),
+                "integration": account.get("opencode_integration"),
+                "synced_at": account.get("opencode_synced_at"),
+                "origin": account.get("opencode_origin"),
+            },
         }
 
     # ------------------------------------------------------------------

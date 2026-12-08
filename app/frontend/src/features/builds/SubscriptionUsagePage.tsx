@@ -1,28 +1,39 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronLeft,
+  Download,
   LayoutGrid,
   Library,
+  Link2,
   Pencil,
   Plus,
+  Power,
   RefreshCw,
   Rows3,
   Trash2,
   TrendingUp,
+  Unplug,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  activateSubscriptionOpenCode,
+  applySubscriptionOpenCode,
   createSubscriptionAccount,
   deleteSubscriptionAccount,
   getSubscriptionHistory,
   getSubscriptionModels,
+  getSubscriptionOpenCode,
   getSubscriptions,
+  importSubscriptionOpenCode,
   refreshSubscriptions,
+  unlinkSubscriptionOpenCode,
   updateSubscriptionAccount,
   type SubscriptionAccount,
   type SubscriptionModelCheckResponse,
   type SubscriptionModelsResponse,
+  type SubscriptionOpenCodeConnection,
+  type SubscriptionOpenCodeStatus,
   type SubscriptionOverview,
   type SubscriptionProvider,
   type SubscriptionProviderID,
@@ -37,9 +48,11 @@ import { Button } from "../../components/ui/Button";
 import { ConfirmActionDialog } from "../../components/ui/ConfirmActionDialog";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
+import { InlineNotice } from "../../components/ui/InlineNotice";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { Select } from "../../components/ui/Input";
 import { DataTable, type DataTableColumn } from "../../components/ui/DataTable";
+import { RowActionsMenu, type RowActionItem } from "../../components/ui/DropdownMenu";
 import { TableViewToggle } from "../../components/ui/TableViewToggle";
 import { RowControlButton } from "../../components/ui/RowControlButton";
 import { Toast, useToast } from "../../components/ui/Toast";
@@ -178,6 +191,178 @@ function accountStatus(account: SubscriptionAccount): { tone: Tone; label: strin
   if (peak >= 90) return { tone: "danger", label: "接近上限" };
   if (peak >= 70) return { tone: "warning", label: "偏高" };
   return { tone: "success", label: "正常" };
+}
+
+type OpenCodeAction = "apply" | "apply-activate" | "activate" | "unlink";
+
+function opencodeConnectionFor(
+  account: SubscriptionAccount,
+  status: SubscriptionOpenCodeStatus | undefined,
+): SubscriptionOpenCodeConnection | undefined {
+  if (!status?.available) return undefined;
+  return (
+    status.connections.find(
+      (connection) => connection.linked_account_id === account.id,
+    ) ??
+    status.connections.find(
+      (connection) => connection.credential_id === account.opencode.credential_id,
+    )
+  );
+}
+
+function opencodeBadge(
+  account: SubscriptionAccount,
+  status: SubscriptionOpenCodeStatus | undefined,
+  connection: SubscriptionOpenCodeConnection | undefined,
+): { tone: Tone; label: string } | null {
+  if (!account.opencode.credential_id) return null;
+  if (!status || !status.available) {
+    return { tone: "neutral", label: "OpenCode 离线" };
+  }
+  if (!connection) return { tone: "warning", label: "OpenCode 链接失效" };
+  if (!connection.key_matches) {
+    return { tone: "warning", label: "OpenCode 待同步" };
+  }
+  if (connection.active) return { tone: "success", label: "OpenCode 当前" };
+  return { tone: "neutral", label: "OpenCode 已关联" };
+}
+
+function OpenCodeMenu({
+  account,
+  connection,
+  available,
+  compact = false,
+  disabled,
+  onAction,
+}: {
+  account: SubscriptionAccount;
+  connection: SubscriptionOpenCodeConnection | undefined;
+  available: boolean;
+  compact?: boolean;
+  disabled: boolean;
+  onAction: (account: SubscriptionAccount, action: OpenCodeAction) => void;
+}) {
+  const linked = Boolean(account.opencode.credential_id);
+  const stale = linked && (!connection || !connection.key_matches);
+  const current = Boolean(connection?.active && connection?.key_matches);
+  const groups: RowActionItem[][] = [
+    [
+      {
+        key: "apply",
+        label: linked ? "重新应用到 OpenCode" : "应用到 OpenCode",
+        icon: <Link2 size={14} aria-hidden="true" />,
+        onSelect: () => onAction(account, "apply"),
+        disabled: !available,
+      },
+      {
+        key: "apply-activate",
+        label: "应用并设为当前",
+        icon: <Power size={14} aria-hidden="true" />,
+        onSelect: () => onAction(account, "apply-activate"),
+        disabled: !available,
+      },
+    ],
+  ];
+  if (linked) {
+    groups.push([
+      {
+        key: "activate",
+        label: "设为 OpenCode 当前",
+        icon: <Power size={14} aria-hidden="true" />,
+        onSelect: () => onAction(account, "activate"),
+        disabled: !available || current || stale,
+        hint: current ? "已是当前" : stale ? "先重新应用" : undefined,
+      },
+      {
+        key: "unlink",
+        label: "取消关联",
+        icon: <Unplug size={14} aria-hidden="true" />,
+        onSelect: () => onAction(account, "unlink"),
+        danger: true,
+      },
+    ]);
+  }
+  const label = `OpenCode ${account.label}`;
+  const trigger = compact ? (
+    <button
+      type="button"
+      className="flex h-6 w-6 items-center justify-center rounded-control text-ink-3 transition-colors hover:bg-surface-muted hover:text-ink disabled:pointer-events-none disabled:opacity-40"
+      aria-label={label}
+      title="OpenCode 凭据关联"
+    >
+      <Link2 size={12} aria-hidden="true" />
+    </button>
+  ) : (
+    <button
+      type="button"
+      className="inline-flex h-8 items-center gap-1 rounded-control px-2 text-xs font-medium text-ink-2 transition-colors hover:bg-surface-muted hover:text-ink disabled:pointer-events-none disabled:opacity-40"
+      aria-label={label}
+      title="OpenCode 凭据关联"
+    >
+      <Link2 size={13} aria-hidden="true" />
+      OpenCode
+    </button>
+  );
+  return (
+    <RowActionsMenu
+      label={label}
+      groups={groups}
+      disabled={disabled}
+      trigger={trigger}
+    />
+  );
+}
+
+function opencodeActionText(
+  action: OpenCodeAction,
+  account: SubscriptionAccount,
+  providerLabel: string,
+): {
+  title: string;
+  description: string;
+  consequence: string;
+  confirmLabel: string;
+  tone: "warning" | "danger";
+} {
+  const who = `${providerLabel} ${account.label}`;
+  if (action === "apply") {
+    return {
+      title: "应用到 OpenCode？",
+      description: `将把「${who}」的 key 写入 OpenCode 的凭据存储。`,
+      consequence:
+        "只写入凭据，不主动调用激活接口；如果 OpenCode 把新凭据设为当前，页面会显示“OpenCode 当前”。",
+      confirmLabel: "写入 OpenCode",
+      tone: "warning",
+    };
+  }
+  if (action === "apply-activate") {
+    return {
+      title: "应用并设为 OpenCode 当前？",
+      description: `将把「${who}」的 key 写入 OpenCode，并设为当前账号。`,
+      consequence:
+        "你自己的 OpenCode 会话和采集 agent 之后都会使用这个账号；OpenCode 当前凭据会被替换。",
+      confirmLabel: "写入并设为当前",
+      tone: "warning",
+    };
+  }
+  if (action === "activate") {
+    return {
+      title: "设为 OpenCode 当前账号？",
+      description: `将把「${who}」设为 OpenCode 当前凭据。`,
+      consequence:
+        "这会影响你自己的 OpenCode 会话；采集 agent 下一次构建会使用这个账号。",
+      confirmLabel: "设为当前",
+      tone: "warning",
+    };
+  }
+  return {
+    title: "取消 OpenCode 关联？",
+    description: `面板将不再关联「${who}」与 OpenCode 凭据。`,
+    consequence:
+      "只移除面板关联，不删除 OpenCode 中已保存的 key；OpenCode 当前账号不会改变。",
+    confirmLabel: "取消关联",
+    tone: "warning",
+  };
 }
 
 function UsageWindowCard({ window, now }: { window: SubscriptionWindow; now: number }) {
@@ -356,11 +541,14 @@ function AccountCard({
   refreshing,
   disabled,
   trendOpen,
+  opencode,
+  opencodeAvailable,
   onRefresh,
   onEdit,
   onDelete,
   onModels,
   onTrend,
+  onOpenCode,
 }: {
   account: SubscriptionAccount;
   providerLabel: string;
@@ -368,13 +556,18 @@ function AccountCard({
   refreshing: boolean;
   disabled: boolean;
   trendOpen: boolean;
+  opencode: SubscriptionOpenCodeStatus | undefined;
+  opencodeAvailable: boolean;
   onRefresh: () => void;
   onEdit: () => void;
   onDelete: () => void;
   onModels: () => void;
   onTrend: () => void;
+  onOpenCode: (account: SubscriptionAccount, action: OpenCodeAction) => void;
 }) {
   const titleId = `subscription-account-${account.id}-title`;
+  const connection = opencodeConnectionFor(account, opencode);
+  const linkBadge = opencodeBadge(account, opencode, connection);
 
   return (
     <section
@@ -390,6 +583,11 @@ function AccountCard({
             {account.snapshot?.plan ? (
               <Badge tone="neutral" dot={false}>
                 {account.snapshot.plan.label}
+              </Badge>
+            ) : null}
+            {linkBadge ? (
+              <Badge tone={linkBadge.tone} dot={false}>
+                {linkBadge.label}
               </Badge>
             ) : null}
           </div>
@@ -453,15 +651,24 @@ function AccountCard({
         )}
 
         <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-1">
-          <Button
-            size="sm"
-            variant="secondary"
-            aria-label={`${providerLabel} ${account.label} 模型目录`}
-            disabled={disabled}
-            onClick={onModels}
-          >
-            模型目录
-          </Button>
+          <div className="flex flex-wrap items-center gap-1">
+            <Button
+              size="sm"
+              variant="secondary"
+              aria-label={`${providerLabel} ${account.label} 模型目录`}
+              disabled={disabled}
+              onClick={onModels}
+            >
+              模型目录
+            </Button>
+            <OpenCodeMenu
+              account={account}
+              connection={connection}
+              available={opencodeAvailable}
+              disabled={disabled}
+              onAction={onOpenCode}
+            />
+          </div>
           <Button
             size="sm"
             variant="ghost"
@@ -485,11 +692,14 @@ function AccountList({
   selection,
   busyId,
   disabled,
+  opencode,
+  opencodeAvailable,
   onRefresh,
   onEdit,
   onDelete,
   onModels,
   onTrend,
+  onOpenCode,
 }: {
   accounts: SubscriptionAccount[];
   providers: SubscriptionProvider[];
@@ -497,21 +707,26 @@ function AccountList({
   selection: TableSelection<SubscriptionAccount>;
   busyId: string;
   disabled: boolean;
+  opencode: SubscriptionOpenCodeStatus | undefined;
+  opencodeAvailable: boolean;
   onRefresh: (account: SubscriptionAccount) => void;
   onEdit: (account: SubscriptionAccount) => void;
   onDelete: (account: SubscriptionAccount) => void;
   onModels: (account: SubscriptionAccount) => void;
   onTrend: (account: SubscriptionAccount) => void;
+  onOpenCode: (account: SubscriptionAccount, action: OpenCodeAction) => void;
 }) {
   const columns: DataTableColumn<SubscriptionAccount>[] = [
     {
       key: "account",
       header: "账号",
       label: "账号",
-      width: 210,
-      minWidth: 160,
+      width: 200,
+      minWidth: 148,
       cell: (account) => {
         const providerLabel = providerLabelFor(providers, account);
+        const connection = opencodeConnectionFor(account, opencode);
+        const linkBadge = opencodeBadge(account, opencode, connection);
         return (
           <div className="min-w-0">
             <p className="truncate font-medium text-ink" title={account.label}>
@@ -528,9 +743,26 @@ function AccountList({
                 </>
               ) : null}
             </p>
-            <p className="mt-0.5 text-[11px] leading-4 text-ink-3">
-              上次同步{" "}
-              {account.snapshot ? formatTime(account.snapshot.captured_at) : "尚未同步"}
+            <p className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] leading-4 text-ink-3">
+              <span>
+                上次同步{" "}
+                {account.snapshot
+                  ? formatTime(account.snapshot.captured_at)
+                  : "尚未同步"}
+              </span>
+              {linkBadge ? (
+                <Badge tone={linkBadge.tone} dot={false}>
+                  {linkBadge.label}
+                </Badge>
+              ) : null}
+              <OpenCodeMenu
+                account={account}
+                connection={connection}
+                available={opencodeAvailable}
+                compact
+                disabled={disabled}
+                onAction={onOpenCode}
+              />
             </p>
           </div>
         );
@@ -799,6 +1031,7 @@ export function SubscriptionUsagePage() {
       setDialogOpen(false);
       showToast("success", "账号已添加并完成首次同步。");
       void queryClient.invalidateQueries({ queryKey: ["subscription-history"] });
+      void queryClient.invalidateQueries({ queryKey: ["subscription-opencode"] });
     },
     onError: (error) => setDialogError(errorText(error)),
   });
@@ -817,6 +1050,7 @@ export function SubscriptionUsagePage() {
       showToast("success", "账号已更新。");
       void queryClient.invalidateQueries({ queryKey: ["subscription-history"] });
       void queryClient.invalidateQueries({ queryKey: ["subscription-models"] });
+      void queryClient.invalidateQueries({ queryKey: ["subscription-opencode"] });
     },
     onError: (error) => setDialogError(errorText(error)),
   });
@@ -834,8 +1068,73 @@ export function SubscriptionUsagePage() {
       }
       if (trendId === accountId) setTrendId(null);
       void queryClient.invalidateQueries({ queryKey: ["subscription-models"] });
+      void queryClient.invalidateQueries({ queryKey: ["subscription-opencode"] });
     },
     onError: (error) => setDeleteError(errorText(error)),
+  });
+
+  const opencodeQuery = useQuery({
+    queryKey: ["subscription-opencode"],
+    queryFn: ({ signal }) => getSubscriptionOpenCode(signal),
+    staleTime: 10_000,
+    retry: false,
+  });
+
+  const [opencodeTarget, setOpencodeTarget] = useState<{
+    account: SubscriptionAccount;
+    action: OpenCodeAction;
+  } | null>(null);
+  const [opencodeError, setOpencodeError] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const [importError, setImportError] = useState("");
+
+  const opencodeMutation = useMutation({
+    mutationFn: ({
+      account,
+      action,
+    }: {
+      account: SubscriptionAccount;
+      action: OpenCodeAction;
+    }) => {
+      if (action === "apply") return applySubscriptionOpenCode(account.id);
+      if (action === "apply-activate") {
+        return applySubscriptionOpenCode(account.id, true);
+      }
+      if (action === "activate") {
+        return activateSubscriptionOpenCode(account.id);
+      }
+      return unlinkSubscriptionOpenCode(account.id);
+    },
+    onSuccess: (data, variables) => {
+      applyOverview(data);
+      setOpencodeTarget(null);
+      void queryClient.invalidateQueries({ queryKey: ["subscription-opencode"] });
+      const messages: Record<OpenCodeAction, string> = {
+        apply: "已写入 OpenCode；需要时再设为当前账号。",
+        "apply-activate": "已写入 OpenCode 并设为当前账号。",
+        activate: "已设为 OpenCode 当前账号。",
+        unlink: "已取消面板与 OpenCode 的关联。",
+      };
+      showToast("success", messages[variables.action]);
+    },
+    onError: (error) => setOpencodeError(errorText(error)),
+  });
+
+  const importMutation = useMutation({
+    mutationFn: () => importSubscriptionOpenCode(),
+    onSuccess: (data) => {
+      applyOverview(data);
+      setImportOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ["subscription-opencode"] });
+      const imported = data.imported.length;
+      const linked = data.linked.length;
+      if (!imported && !linked) {
+        showToast("info", "OpenCode 中没有新的受支持凭据。");
+        return;
+      }
+      showToast("success", `已导入 ${imported} 个账号，关联 ${linked} 个已有账号。`);
+    },
+    onError: (error) => setImportError(errorText(error)),
   });
 
   const { mutate: refreshNow } = refreshMutation;
@@ -901,6 +1200,7 @@ export function SubscriptionUsagePage() {
       }
       if (trendId && removed.includes(trendId)) setTrendId(null);
       void queryClient.invalidateQueries({ queryKey: ["subscription-models"] });
+      void queryClient.invalidateQueries({ queryKey: ["subscription-opencode"] });
     }
     if (failures.length) {
       setBulkDeleteTargets(failedAccounts);
@@ -953,6 +1253,16 @@ export function SubscriptionUsagePage() {
     setModelsOpen(true);
   }
 
+  function openOpenCode(account: SubscriptionAccount, action: OpenCodeAction) {
+    setOpencodeError("");
+    setOpencodeTarget({ account, action });
+  }
+
+  function openImport() {
+    setImportError("");
+    setImportOpen(true);
+  }
+
   function submitAccount(payload: {
     provider: SubscriptionProviderID;
     label: string;
@@ -979,6 +1289,18 @@ export function SubscriptionUsagePage() {
 
   const refreshing = refreshMutation.isPending;
   const dialogBusy = createMutation.isPending || updateMutation.isPending;
+  const opencodeStatus = opencodeQuery.data;
+  const opencodeAvailable = Boolean(opencodeStatus?.available);
+  const importableConnections = (opencodeStatus?.connections ?? []).filter(
+    (connection) => !connection.linked_account_id,
+  );
+  const opencodeCopy = opencodeTarget
+    ? opencodeActionText(
+        opencodeTarget.action,
+        opencodeTarget.account,
+        providerLabelFor(providers, opencodeTarget.account),
+      )
+    : null;
 
   function cardRefreshing(accountId: string): boolean {
     if (!refreshMutation.isPending) return false;
@@ -999,9 +1321,27 @@ export function SubscriptionUsagePage() {
       <PageHeader
         eyebrow="模型配置"
         title="订阅用量"
-        description="支持卡片和列表两种视图：卡片按双栏摊开，列表可勾选多个账号批量刷新或删除。每个账号显示 5 小时、每周、每月窗口和重置时间；key 由本机服务保存，页面只显示末四位。"
+        description="每个账号显示 5 小时、每周、每月窗口和重置时间；key 由本机服务保存，页面只显示末四位。可把账号显式应用到本机 OpenCode，供你自己的会话和采集 agent 共用。"
         actions={
           <>
+            <Button
+              onClick={openImport}
+              disabled={
+                !opencodeAvailable ||
+                !importableConnections.length ||
+                importMutation.isPending
+              }
+              title={
+                opencodeAvailable
+                  ? importableConnections.length
+                    ? "从 OpenCode 导入受支持的凭据"
+                    : "OpenCode 中没有新的受支持凭据"
+                  : "OpenCode 服务不可用"
+              }
+            >
+              <Download size={14} aria-hidden="true" />从 OpenCode 导入
+              {importableConnections.length ? ` (${importableConnections.length})` : ""}
+            </Button>
             <Button variant="primary" onClick={() => openCreate()}>
               <Plus size={14} aria-hidden="true" />
               添加账号
@@ -1020,6 +1360,26 @@ export function SubscriptionUsagePage() {
           </>
         }
       />
+
+      {opencodeQuery.isError || opencodeStatus?.available === false ? (
+        <InlineNotice tone="warning" title="OpenCode 关联不可用">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              {opencodeQuery.isError
+                ? errorText(opencodeQuery.error)
+                : opencodeStatus?.error || "未检测到运行中的 OpenCode 服务。"}
+            </span>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void opencodeQuery.refetch()}
+              disabled={opencodeQuery.isFetching}
+            >
+              重试
+            </Button>
+          </div>
+        </InlineNotice>
+      ) : null}
 
       {overviewQuery.isPending ? (
         <p className="py-6 text-sm text-ink-2" role="status">
@@ -1094,6 +1454,8 @@ export function SubscriptionUsagePage() {
                   refreshing={cardRefreshing(account.id)}
                   disabled={Boolean(bulkBusy)}
                   trendOpen={trendAccount?.id === account.id}
+                  opencode={opencodeStatus}
+                  opencodeAvailable={opencodeAvailable}
                   onRefresh={() => refreshMutation.mutate({ accountId: account.id })}
                   onEdit={() => openEdit(account)}
                   onDelete={() => openDelete(account)}
@@ -1103,6 +1465,7 @@ export function SubscriptionUsagePage() {
                       current === account.id ? null : account.id,
                     )
                   }
+                  onOpenCode={openOpenCode}
                 />
               ))}
             </div>
@@ -1118,6 +1481,8 @@ export function SubscriptionUsagePage() {
                     : ""
                 }
                 disabled={Boolean(bulkBusy)}
+                opencode={opencodeStatus}
+                opencodeAvailable={opencodeAvailable}
                 selection={{
                   selection,
                   selectAllLabel: "选择全部订阅账号",
@@ -1133,6 +1498,7 @@ export function SubscriptionUsagePage() {
                 onTrend={(account) =>
                   setTrendId((current) => (current === account.id ? null : account.id))
                 }
+                onOpenCode={openOpenCode}
               />
             </section>
           )}
@@ -1170,8 +1536,9 @@ export function SubscriptionUsagePage() {
           ) : null}
 
           <p className="text-xs leading-5 text-ink-3">
-            自动刷新只刷新用量，不会触发模型测试；模型测试只在模型目录里点击“测试可用性”或“重测”时发送，不会自动测试或巡检。列表视图可勾选多个账号批量刷新或删除；账号与
-            key 保存在本机数据目录的 subscriptions/accounts.json；接口不会把完整 key
+            自动刷新只刷新用量，不会触发模型测试；模型测试只在模型目录里点击“测试可用性”或“重测”时发送，不会自动测试或巡检。列表视图可勾选多个账号批量刷新或删除；OpenCode
+            菜单可显式导入、应用、设为当前或取消关联，写操作都要二次确认。账号与 key
+            保存在本机数据目录的 subscriptions/accounts.json；接口不会把完整 key
             返回给浏览器。服务端以明文保存，请限制本机数据目录的访问权限。
           </p>
 
@@ -1224,7 +1591,11 @@ export function SubscriptionUsagePage() {
           open
           title="删除订阅账号"
           description={`将删除“${deleteAccount.label}”及其历史快照。`}
-          consequence="删除后无法恢复；已保存的 API key 也会从本机服务移除。"
+          consequence={`删除后无法恢复；已保存的 API key 也会从本机服务移除。${
+            deleteAccount.opencode.credential_id
+              ? "OpenCode 中已应用的凭据不会被删除。"
+              : ""
+          }`}
           confirmLabel="删除账号"
           tone="danger"
           busy={deleteMutation.isPending}
@@ -1245,7 +1616,11 @@ export function SubscriptionUsagePage() {
               (account) => `${providerLabelFor(providers, account)} ${account.label}`,
             )
             .join("、")}。`}
-          consequence="删除后无法恢复；这些账号的历史快照和已保存的 API key 都会从本机服务移除。"
+          consequence={`删除后无法恢复；这些账号的历史快照和已保存的 API key 都会从本机服务移除。${
+            bulkDeleteTargets.some((account) => account.opencode.credential_id)
+              ? "OpenCode 中已应用的凭据不会被删除。"
+              : ""
+          }`}
           confirmLabel="删除所选账号"
           tone="danger"
           busy={bulkBusy === "delete"}
@@ -1271,6 +1646,50 @@ export function SubscriptionUsagePage() {
           onOpenChange={setModelsOpen}
           onRetry={() => void modelsQuery.refetch()}
           onHealth={applyModelHealth}
+        />
+      ) : null}
+
+      {importOpen ? (
+        <ConfirmActionDialog
+          open
+          title={`从 OpenCode 导入 ${importableConnections.length} 个凭据？`}
+          description={
+            importableConnections.length
+              ? `将导入：${importableConnections
+                  .map(
+                    (connection) =>
+                      `${providers.find((item) => item.id === connection.provider)?.label ?? connection.provider} ${connection.label}（${connection.key_hint}）`,
+                  )
+                  .join("、")}。`
+              : "OpenCode 中没有新的受支持凭据。"
+          }
+          consequence="相同 key 的账号只建立关联，不重复创建；导入后不会自动刷新用量，也不会切换 OpenCode 当前账号。"
+          confirmLabel="导入"
+          busy={importMutation.isPending}
+          error={importError}
+          onOpenChange={(open) => {
+            if (!open && !importMutation.isPending) setImportOpen(false);
+          }}
+          onConfirm={() => importMutation.mutate()}
+        />
+      ) : null}
+
+      {opencodeTarget && opencodeCopy ? (
+        <ConfirmActionDialog
+          open
+          title={opencodeCopy.title}
+          description={opencodeCopy.description}
+          consequence={opencodeCopy.consequence}
+          confirmLabel={opencodeCopy.confirmLabel}
+          tone={opencodeCopy.tone}
+          busy={opencodeMutation.isPending}
+          error={opencodeError}
+          onOpenChange={(open) => {
+            if (!open && !opencodeMutation.isPending) {
+              setOpencodeTarget(null);
+            }
+          }}
+          onConfirm={() => opencodeMutation.mutate(opencodeTarget)}
         />
       ) : null}
 

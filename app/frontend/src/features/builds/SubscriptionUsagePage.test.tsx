@@ -2,6 +2,8 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   SubscriptionAccount,
+  SubscriptionOpenCodeConnection,
+  SubscriptionOpenCodeStatus,
   SubscriptionOverview,
   SubscriptionProvider,
   SubscriptionSnapshot,
@@ -132,6 +134,12 @@ function account(overrides: Partial<SubscriptionAccount> = {}): SubscriptionAcco
     updated_at: "2026-12-08T15:00:00Z",
     snapshot: snapshot(),
     error: null,
+    opencode: {
+      credential_id: null,
+      integration: null,
+      synced_at: null,
+      origin: null,
+    },
     ...overrides,
   };
 }
@@ -141,6 +149,17 @@ function overview(accounts: SubscriptionAccount[]): SubscriptionOverview {
     providers,
     accounts,
     updated_at: "2026-12-08T15:00:00Z",
+  };
+}
+
+function opencodeStatus(
+  connections: SubscriptionOpenCodeConnection[] = [],
+): SubscriptionOpenCodeStatus {
+  return {
+    available: true,
+    error: null,
+    connections,
+    checked_at: "2026-12-08T15:00:00Z",
   };
 }
 
@@ -806,11 +825,228 @@ describe("subscription usage page", () => {
     });
   });
 
+  it("applies an account to OpenCode after confirmation", async () => {
+    const linked = account({
+      opencode: {
+        credential_id: "cred_1",
+        integration: "opencode-go",
+        synced_at: "2026-12-08T15:05:00Z",
+        origin: "panel",
+      },
+    });
+    let current = overview([account()]);
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/subscriptions" && !init?.method) {
+        return Response.json(current);
+      }
+      if (url.startsWith("/api/subscriptions/opencode") && !init?.method) {
+        return Response.json(opencodeStatus([]));
+      }
+      if (
+        url === "/api/subscriptions/accounts/acc-1/opencode/apply" &&
+        init?.method === "POST"
+      ) {
+        current = overview([linked]);
+        return Response.json({
+          ...current,
+          account: linked,
+          opencode: opencodeStatus([
+            {
+              provider: "opencode-go",
+              integration_id: "opencode-go",
+              credential_id: "cred_1",
+              label: "主账号",
+              active: true,
+              key_hint: "••••1234",
+              linked_account_id: "acc-1",
+              matching_account_id: "acc-1",
+              key_matches: true,
+            },
+          ]),
+        });
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderPage(
+      "/models/subscriptions",
+      "/models/subscriptions",
+      <SubscriptionUsagePage />,
+    );
+
+    const trigger = await screen.findByRole("button", { name: "OpenCode 主账号" });
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    const menu = await screen.findByRole("menu");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "应用到 OpenCode" }));
+    expect(await screen.findByText("应用到 OpenCode？")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "写入 OpenCode" }));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([url, init]) =>
+            url === "/api/subscriptions/accounts/acc-1/opencode/apply" &&
+            init?.method === "POST",
+        ),
+      ).toBe(true);
+    });
+    const call = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        url === "/api/subscriptions/accounts/acc-1/opencode/apply" &&
+        init?.method === "POST",
+    );
+    expect(jsonBody(call?.[1])).toEqual({ activate: false });
+    expect(
+      await screen.findByText("已写入 OpenCode；需要时再设为当前账号。"),
+    ).toBeVisible();
+  });
+
+  it("activates a linked account in OpenCode", async () => {
+    const linked = account({
+      opencode: {
+        credential_id: "cred_1",
+        integration: "opencode-go",
+        synced_at: "2026-12-08T15:05:00Z",
+        origin: "panel",
+      },
+    });
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/subscriptions" && !init?.method) {
+        return Response.json(overview([linked]));
+      }
+      if (url.startsWith("/api/subscriptions/opencode") && !init?.method) {
+        return Response.json(
+          opencodeStatus([
+            {
+              provider: "opencode-go",
+              integration_id: "opencode-go",
+              credential_id: "cred_1",
+              label: "主账号",
+              active: false,
+              key_hint: "••••1234",
+              linked_account_id: "acc-1",
+              matching_account_id: "acc-1",
+              key_matches: true,
+            },
+          ]),
+        );
+      }
+      if (
+        url === "/api/subscriptions/accounts/acc-1/opencode/activate" &&
+        init?.method === "POST"
+      ) {
+        return Response.json({ ...overview([linked]), account: linked });
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderPage(
+      "/models/subscriptions",
+      "/models/subscriptions",
+      <SubscriptionUsagePage />,
+    );
+
+    expect(await screen.findByText("OpenCode 已关联")).toBeVisible();
+    const trigger = screen.getByRole("button", { name: "OpenCode 主账号" });
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    const menu = await screen.findByRole("menu");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "设为 OpenCode 当前" }));
+    expect(await screen.findByText("设为 OpenCode 当前账号？")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "设为当前" }));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([url, init]) =>
+            url === "/api/subscriptions/accounts/acc-1/opencode/activate" &&
+            init?.method === "POST",
+        ),
+      ).toBe(true);
+    });
+    expect(await screen.findByText("已设为 OpenCode 当前账号。")).toBeVisible();
+  });
+
+  it("imports supported credentials from OpenCode", async () => {
+    const imported = account({
+      id: "acc-imported",
+      label: "OpenCode Go",
+      opencode: {
+        credential_id: "cred_9",
+        integration: "opencode-go",
+        synced_at: "2026-12-08T15:05:00Z",
+        origin: "opencode",
+      },
+    });
+    const connection: SubscriptionOpenCodeConnection = {
+      provider: "opencode-go",
+      integration_id: "opencode-go",
+      credential_id: "cred_9",
+      label: "OpenCode Go",
+      active: true,
+      key_hint: "••••J6Zy",
+      linked_account_id: null,
+      matching_account_id: null,
+      key_matches: false,
+    };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/subscriptions" && !init?.method) {
+        return Response.json(overview([]));
+      }
+      if (url.startsWith("/api/subscriptions/opencode") && !init?.method) {
+        return Response.json(opencodeStatus([connection]));
+      }
+      if (url === "/api/subscriptions/opencode/import" && init?.method === "POST") {
+        return Response.json({
+          ...overview([imported]),
+          imported: [imported],
+          linked: [],
+          skipped: [],
+          opencode: opencodeStatus([
+            { ...connection, linked_account_id: "acc-imported", key_matches: true },
+          ]),
+        });
+      }
+      throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderPage(
+      "/models/subscriptions",
+      "/models/subscriptions",
+      <SubscriptionUsagePage />,
+    );
+
+    const button = await screen.findByRole("button", {
+      name: "从 OpenCode 导入 (1)",
+    });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(await screen.findByText("从 OpenCode 导入 1 个凭据？")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([url, init]) =>
+            url === "/api/subscriptions/opencode/import" && init?.method === "POST",
+        ),
+      ).toBe(true);
+    });
+    expect(
+      await screen.findByText("已导入 1 个账号，关联 0 个已有账号。"),
+    ).toBeVisible();
+  });
+
   it("deletes the current account after confirmation", async () => {
     let current = overview([account()]);
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url === "/api/subscriptions" && !init?.method) {
         return Response.json(current);
+      }
+      if (url.startsWith("/api/subscriptions/opencode") && !init?.method) {
+        return Response.json(opencodeStatus([]));
       }
       if (url.startsWith("/api/subscriptions/accounts/acc-1/history")) {
         return Response.json({ account_id: "acc-1", hours: 24, samples: [] });

@@ -911,6 +911,18 @@ class SubscriptionModelCheckRequest(BaseModel):
     variant: str = Field(default="", max_length=40)
 
 
+class SubscriptionOpenCodeApplyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    activate: bool = False
+
+
+class SubscriptionOpenCodeImportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    credential_ids: list[str] | None = Field(default=None, max_length=20)
+
+
 class PreferencesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -15670,6 +15682,13 @@ def create_app(
             "not_found": 404,
             "read_only": 403,
             "config_invalid": 500,
+            "opencode_unavailable": 503,
+            "opencode_auth": 502,
+            "opencode_invalid_response": 502,
+            "opencode_error": 502,
+            "opencode_not_found": 404,
+            "opencode_not_linked": 409,
+            "opencode_link_stale": 409,
         }.get(exc.kind, 502)
         details: dict[str, Any] = {}
         if exc.retry_after is not None:
@@ -15762,6 +15781,68 @@ def create_app(
             )
         except SubscriptionError as exc:
             raise subscription_http_error(exc) from exc
+
+    @app.get("/api/subscriptions/opencode")
+    def get_subscription_opencode(refresh: bool = False) -> dict[str, Any]:
+        try:
+            return subscription_monitor().opencode_status(refresh=refresh)
+        except SubscriptionError as exc:
+            raise subscription_http_error(exc) from exc
+
+    @app.post("/api/subscriptions/opencode/import")
+    def import_subscription_opencode(
+        payload: SubscriptionOpenCodeImportRequest | None = None,
+    ) -> dict[str, Any]:
+        monitor = subscription_monitor()
+        try:
+            result = monitor.import_opencode_accounts(
+                payload.credential_ids if payload is not None else None
+            )
+        except SubscriptionError as exc:
+            raise subscription_http_error(exc) from exc
+        return {
+            **monitor.overview(),
+            **result,
+            "opencode": monitor.opencode_status(),
+        }
+
+    @app.post("/api/subscriptions/accounts/{account_id}/opencode/apply")
+    def apply_subscription_opencode(
+        account_id: str,
+        payload: SubscriptionOpenCodeApplyRequest,
+    ) -> dict[str, Any]:
+        monitor = subscription_monitor()
+        try:
+            account = monitor.apply_opencode(account_id, activate=payload.activate)
+        except SubscriptionError as exc:
+            raise subscription_http_error(exc) from exc
+        return {
+            **monitor.overview(),
+            "account": account,
+            "opencode": monitor.opencode_status(),
+        }
+
+    @app.post("/api/subscriptions/accounts/{account_id}/opencode/activate")
+    def activate_subscription_opencode(account_id: str) -> dict[str, Any]:
+        monitor = subscription_monitor()
+        try:
+            account = monitor.activate_opencode(account_id)
+        except SubscriptionError as exc:
+            raise subscription_http_error(exc) from exc
+        return {
+            **monitor.overview(),
+            "account": account,
+            "opencode": monitor.opencode_status(),
+        }
+
+    @app.delete("/api/subscriptions/accounts/{account_id}/opencode")
+    def unlink_subscription_opencode(account_id: str) -> dict[str, Any]:
+        monitor = subscription_monitor()
+        try:
+            account = monitor.unlink_opencode(account_id)
+        except SubscriptionError as exc:
+            raise subscription_http_error(exc) from exc
+        return {**monitor.overview(), "account": account}
 
     @app.get("/api/builds/{build_id}")
     def get_build(build_id: str) -> dict[str, Any]:

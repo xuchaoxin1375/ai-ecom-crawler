@@ -18,6 +18,7 @@ from ecom_crawler.subscriptions.models import (
     parse_opencode_models,
     parse_opencode_usage,
 )
+from ecom_crawler.subscriptions.opencode import OpenCodeBridge
 from ecom_crawler.subscriptions.probe import probe_model
 from ecom_crawler.subscriptions.service import SubscriptionMonitor
 from ecom_crawler.subscriptions.settings import SubscriptionStore
@@ -489,6 +490,294 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(raised.exception.kind, "model_unsupported")
 
 
+class FakeOpenCodeBridge:
+    """Small in-memory double for the local OpenCode credential API."""
+
+    INTEGRATION: ClassVar[dict[str, str]] = {
+        PROVIDER_OPENCODE_GO: "opencode-go",
+        PROVIDER_COMMANDCODE_GOAT: "commandcode",
+    }
+
+    def __init__(self, credentials: list[dict] | None = None) -> None:
+        self.credentials_list = [dict(item) for item in credentials or []]
+        self.activated: list[str] = []
+        self.deleted: list[str] = []
+        self.available = True
+        self.error = "OpenCode 服务未运行"
+
+    def status(
+        self, *, refresh: bool = False, include_keys: bool = False
+    ) -> dict:
+        if not self.available:
+            return {
+                "available": False,
+                "error": self.error,
+                "connections": [],
+                "checked_at": CAPTURED_AT,
+            }
+        return {
+            "available": True,
+            "error": None,
+            "connections": [
+                (
+                    dict(item)
+                    if include_keys
+                    else {key: value for key, value in item.items() if key != "key"}
+                )
+                for item in self.credentials_list
+            ],
+            "checked_at": CAPTURED_AT,
+        }
+
+    def credentials(self) -> list[dict]:
+        if not self.available:
+            raise SubscriptionError("opencode_unavailable", self.error)
+        return [dict(item) for item in self.credentials_list]
+
+    def connect_key(self, provider: str, key: str, label: str) -> dict:
+        integration = self.INTEGRATION[provider]
+        existing = next(
+            (
+                item
+                for item in self.credentials_list
+                if item["integration_id"] == integration and item["key"] == key
+            ),
+            None,
+        )
+        if existing is not None:
+            return dict(existing)
+        credential = {
+            "provider": provider,
+            "integration_id": integration,
+            "credential_id": f"cred_{len(self.credentials_list) + 1}",
+            "label": label,
+            "active": False,
+            "key": key,
+            "key_hint": f"••••{key[-4:]}",
+        }
+        self.credentials_list.append(credential)
+        return dict(credential)
+
+    def activate(self, credential_id: str) -> None:
+        if not any(
+            item["credential_id"] == credential_id
+            for item in self.credentials_list
+        ):
+            raise SubscriptionError("opencode_not_found", "credential missing", status_code=404)
+        self.activated.append(credential_id)
+        for item in self.credentials_list:
+            item["active"] = item["credential_id"] == credential_id
+
+    def delete_credential(self, credential_id: str) -> None:
+        self.deleted.append(credential_id)
+        self.credentials_list = [
+            item
+            for item in self.credentials_list
+            if item["credential_id"] != credential_id
+        ]
+
+
+class OpenCodeLinkTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+
+    def monitor(self, bridge: FakeOpenCodeBridge) -> SubscriptionMonitor:
+        monitor = SubscriptionMonitor(
+            self.temporary.name,
+            fetcher=lambda provider, key: parse_opencode_usage(
+                opencode_payload(), CAPTURED_AT
+            ),
+            opencode=bridge,
+        )
+        return monitor
+
+    def test_status_masks_keys_and_reports_matching_account(self) -> None:
+        bridge = FakeOpenCodeBridge(
+            [
+                {
+                    "provider": PROVIDER_OPENCODE_GO,
+                    "integration_id": "opencode-go",
+                    "credential_id": "cred_1",
+                    "label": "OpenCode Go",
+                    "active": True,
+                    "key": "oc_sk_test_1234",
+                    "key_hint": "••••1234",
+                }
+            ]
+        )
+        monitor = self.monitor(bridge)
+        account = monitor.store.add_account(
+            PROVIDER_OPENCODE_GO, "主账号", "oc_sk_test_1234"
+        )
+        status = monitor.opencode_status()
+        self.assertTrue(status["available"])
+        connection = status["connections"][0]
+        self.assertNotIn("key", connection)
+        self.assertEqual(connection["matching_account_id"], account["id"])
+        self.assertIsNone(connection["linked_account_id"])
+        self.assertFalse(connection["key_matches"])
+
+    def test_import_links_same_key_and_adds_new_credentials(self) -> None:
+        bridge = FakeOpenCodeBridge(
+            [
+                {
+                    "provider": PROVIDER_OPENCODE_GO,
+                    "integration_id": "opencode-go",
+                    "credential_id": "cred_1",
+                    "label": "OpenCode Go",
+                    "active": True,
+                    "key": "oc_sk_test_1234",
+                    "key_hint": "••••1234",
+                },
+                {
+                    "provider": PROVIDER_COMMANDCODE_GOAT,
+                    "integration_id": "commandcode",
+                    "credential_id": "cred_2",
+                    "label": "CommandCode",
+                    "active": True,
+                    "key": "user_test_1234",
+                    "key_hint": "••••1234",
+                },
+            ]
+        )
+        monitor = self.monitor(bridge)
+        existing = monitor.store.add_account(
+            PROVIDER_OPENCODE_GO, "主账号", "oc_sk_test_1234"
+        )
+        result = monitor.import_opencode_accounts()
+        self.assertEqual(len(result["linked"]), 1)
+        self.assertEqual(result["linked"][0]["id"], existing["id"])
+        self.assertEqual(len(result["imported"]), 1)
+        linked = monitor.store.get_account(existing["id"])
+        self.assertEqual(linked["opencode_credential_id"], "cred_1")
+        imported = result["imported"][0]
+        self.assertEqual(imported["provider"], PROVIDER_COMMANDCODE_GOAT)
+        self.assertEqual(imported["opencode"]["credential_id"], "cred_2")
+        self.assertEqual(len(monitor.overview()["accounts"]), 2)
+
+    def test_apply_creates_activates_and_replaces_panel_credential(self) -> None:
+        bridge = FakeOpenCodeBridge()
+        monitor = self.monitor(bridge)
+        account = monitor.store.add_account(
+            PROVIDER_OPENCODE_GO, "主账号", "oc_sk_test_1234"
+        )
+        applied = monitor.apply_opencode(account["id"], activate=True)
+        self.assertEqual(applied["opencode"]["credential_id"], "cred_1")
+        self.assertEqual(applied["opencode"]["origin"], "panel")
+        self.assertEqual(bridge.activated, ["cred_1"])
+        self.assertTrue(bridge.credentials_list[0]["active"])
+
+        updated = monitor.update_account(account["id"], key="oc_sk_new_5678")
+        self.assertEqual(updated["opencode"]["credential_id"], "cred_1")
+        reapplied = monitor.apply_opencode(account["id"], activate=True)
+        self.assertEqual(reapplied["opencode"]["credential_id"], "cred_2")
+        self.assertIn("cred_1", bridge.deleted)
+        self.assertEqual(bridge.activated[-1], "cred_2")
+
+    def test_activate_rejects_missing_or_stale_links(self) -> None:
+        bridge = FakeOpenCodeBridge()
+        monitor = self.monitor(bridge)
+        account = monitor.store.add_account(
+            PROVIDER_OPENCODE_GO, "主账号", "oc_sk_test_1234"
+        )
+        with self.assertRaises(SubscriptionError) as missing:
+            monitor.activate_opencode(account["id"])
+        self.assertEqual(missing.exception.kind, "opencode_not_linked")
+
+        monitor.store.set_opencode_link(
+            account["id"],
+            credential_id="cred_missing",
+            integration="opencode-go",
+            origin="panel",
+        )
+        with self.assertRaises(SubscriptionError) as stale:
+            monitor.activate_opencode(account["id"])
+        self.assertEqual(stale.exception.kind, "opencode_not_found")
+
+
+class OpenCodeBridgeTests(unittest.TestCase):
+    def test_credentials_map_supported_integrations_and_mask_keys(self) -> None:
+        bridge = OpenCodeBridge(command=["opencode"])
+        payload = {
+            "data": [
+                {
+                    "id": "cred_1",
+                    "integrationID": "commandcode",
+                    "label": "CommandCode",
+                    "active": True,
+                    "value": {"type": "key", "key": "user_test_1234"},
+                },
+                {
+                    "id": "cred_2",
+                    "integrationID": "kilo",
+                    "label": "Kilo",
+                    "active": True,
+                    "value": {"type": "key", "key": "kilo_test_1234"},
+                },
+            ]
+        }
+        with mock.patch.object(bridge, "_request", return_value=payload) as request:
+            credentials = bridge.credentials()
+            public = bridge.public_credentials()
+        request.assert_any_call("GET", "/api/credential")
+        self.assertEqual(len(credentials), 1)
+        self.assertEqual(credentials[0]["provider"], PROVIDER_COMMANDCODE_GOAT)
+        self.assertEqual(credentials[0]["key_hint"], "••••1234")
+        self.assertNotIn("key", public[0])
+
+    def test_connect_key_finds_the_new_credential(self) -> None:
+        bridge = OpenCodeBridge(command=["opencode"])
+        before = [
+            {
+                "provider": PROVIDER_COMMANDCODE_GOAT,
+                "integration_id": "commandcode",
+                "credential_id": "cred_old",
+                "label": "Old",
+                "active": True,
+                "key": "old_test_1234",
+                "key_hint": "••••1234",
+            }
+        ]
+        after = [
+            *before,
+            {
+                "provider": PROVIDER_COMMANDCODE_GOAT,
+                "integration_id": "commandcode",
+                "credential_id": "cred_new",
+                "label": "CC",
+                "active": False,
+                "key": "user_test_5678",
+                "key_hint": "••••5678",
+            },
+        ]
+        with (
+            mock.patch.object(bridge, "credentials", side_effect=[before, after]),
+            mock.patch.object(bridge, "_request") as request,
+        ):
+            credential = bridge.connect_key(
+                PROVIDER_COMMANDCODE_GOAT, "user_test_5678", "CC"
+            )
+        self.assertEqual(credential["credential_id"], "cred_new")
+        self.assertEqual(
+            request.call_args.args[:2],
+            ("POST", "/api/integration/commandcode/connect/key"),
+        )
+        self.assertEqual(request.call_args.args[2]["key"], "user_test_5678")
+
+    def test_status_reports_unavailable_without_exposing_an_exception(self) -> None:
+        bridge = OpenCodeBridge(command=["opencode"])
+        with mock.patch.object(
+            bridge,
+            "credentials",
+            side_effect=SubscriptionError("opencode_unavailable", "服务未运行"),
+        ):
+            status = bridge.status(include_keys=True)
+        self.assertFalse(status["available"])
+        self.assertEqual(status["error"], "服务未运行")
+        self.assertEqual(status["connections"], [])
+
+
 class ProbeTests(unittest.TestCase):
     class _Response:
         def __init__(
@@ -947,6 +1236,56 @@ class WebTests(unittest.TestCase):
         deleted = self.client.delete(f"/api/subscriptions/accounts/{created['id']}")
         self.assertEqual(deleted.status_code, 200)
         self.assertEqual(deleted.json()["accounts"], [])
+
+    def test_opencode_endpoints_import_apply_activate_and_unlink(self) -> None:
+        self.app.state.subscription_monitor._fetcher = self.fake_fetch
+        bridge = FakeOpenCodeBridge(
+            [
+                {
+                    "provider": PROVIDER_COMMANDCODE_GOAT,
+                    "integration_id": "commandcode",
+                    "credential_id": "cred_1",
+                    "label": "CommandCode",
+                    "active": True,
+                    "key": "user_test_1234",
+                    "key_hint": "••••1234",
+                }
+            ]
+        )
+        self.app.state.subscription_monitor._opencode = bridge
+
+        status = self.client.get("/api/subscriptions/opencode")
+        self.assertEqual(status.status_code, 200)
+        self.assertTrue(status.json()["available"])
+        self.assertNotIn("key", status.json()["connections"][0])
+
+        imported = self.client.post(
+            "/api/subscriptions/opencode/import", json={}
+        )
+        self.assertEqual(imported.status_code, 200, imported.text)
+        self.assertEqual(len(imported.json()["imported"]), 1)
+        account = imported.json()["imported"][0]
+        self.assertEqual(account["opencode"]["credential_id"], "cred_1")
+
+        applied = self.client.post(
+            f"/api/subscriptions/accounts/{account['id']}/opencode/apply",
+            json={"activate": True},
+        )
+        self.assertEqual(applied.status_code, 200, applied.text)
+        self.assertEqual(applied.json()["account"]["opencode"]["credential_id"], "cred_1")
+        self.assertTrue(applied.json()["opencode"]["available"])
+
+        activated = self.client.post(
+            f"/api/subscriptions/accounts/{account['id']}/opencode/activate"
+        )
+        self.assertEqual(activated.status_code, 200, activated.text)
+        self.assertIn("cred_1", bridge.activated)
+
+        unlinked = self.client.delete(
+            f"/api/subscriptions/accounts/{account['id']}/opencode"
+        )
+        self.assertEqual(unlinked.status_code, 200, unlinked.text)
+        self.assertIsNone(unlinked.json()["account"]["opencode"]["credential_id"])
 
     def test_read_only_mode_rejects_writes(self) -> None:
         root = Path(self.temporary.name)

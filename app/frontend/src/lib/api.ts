@@ -2430,6 +2430,38 @@ export interface SubscriptionAccount {
   updated_at: string;
   snapshot: SubscriptionSnapshot | null;
   error: SubscriptionAccountError | null;
+  opencode: {
+    credential_id: string | null;
+    integration: string | null;
+    synced_at: string | null;
+    origin: string | null;
+  };
+}
+
+export interface SubscriptionOpenCodeConnection {
+  provider: SubscriptionProviderID;
+  integration_id: string;
+  credential_id: string;
+  label: string;
+  active: boolean;
+  key_hint: string;
+  linked_account_id: string | null;
+  matching_account_id: string | null;
+  key_matches: boolean;
+}
+
+export interface SubscriptionOpenCodeStatus {
+  available: boolean;
+  error: string | null;
+  connections: SubscriptionOpenCodeConnection[];
+  checked_at: string;
+}
+
+export interface SubscriptionOpenCodeImportResponse extends SubscriptionOverview {
+  imported: SubscriptionAccount[];
+  linked: SubscriptionAccount[];
+  skipped: unknown[];
+  opencode: SubscriptionOpenCodeStatus;
 }
 
 export interface SubscriptionOverview {
@@ -4393,6 +4425,55 @@ export function refreshSubscriptions(
   return sendJson<SubscriptionOverview>("/api/subscriptions/refresh", "POST", {
     account_id: accountId ?? null,
   });
+}
+
+export function getSubscriptionOpenCode(
+  signal?: AbortSignal,
+  refresh = false,
+): Promise<SubscriptionOpenCodeStatus> {
+  return getJson<SubscriptionOpenCodeStatus>(
+    `/api/subscriptions/opencode${refresh ? "?refresh=true" : ""}`,
+    signal,
+  );
+}
+
+export function importSubscriptionOpenCode(
+  credentialIds?: string[],
+): Promise<SubscriptionOpenCodeImportResponse> {
+  return sendJson<SubscriptionOpenCodeImportResponse>(
+    "/api/subscriptions/opencode/import",
+    "POST",
+    credentialIds ? { credential_ids: credentialIds } : {},
+  );
+}
+
+export function applySubscriptionOpenCode(
+  accountId: string,
+  activate = false,
+): Promise<SubscriptionOverview> {
+  return sendJson<SubscriptionOverview>(
+    `/api/subscriptions/accounts/${encodeURIComponent(accountId)}/opencode/apply`,
+    "POST",
+    { activate },
+  );
+}
+
+export function activateSubscriptionOpenCode(
+  accountId: string,
+): Promise<SubscriptionOverview> {
+  return sendJson<SubscriptionOverview>(
+    `/api/subscriptions/accounts/${encodeURIComponent(accountId)}/opencode/activate`,
+    "POST",
+  );
+}
+
+export function unlinkSubscriptionOpenCode(
+  accountId: string,
+): Promise<SubscriptionOverview> {
+  return sendJson<SubscriptionOverview>(
+    `/api/subscriptions/accounts/${encodeURIComponent(accountId)}/opencode`,
+    "DELETE",
+  );
 }
 
 export function getSubscriptionHistory(
