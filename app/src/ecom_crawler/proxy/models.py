@@ -736,6 +736,7 @@ class WebshareSettings:
     download_url: str = field(default="", repr=False)
     outbound_proxy: str = field(default="", repr=False)
     refresh_interval: int = 900
+    health_check_interval: int = 86400
     enabled: bool = True
     source: str = "none"
 
@@ -746,6 +747,7 @@ class WebshareSettings:
             "download_url_masked": mask_download_url(self.download_url),
             "outbound_proxy_masked": mask_url_credentials(self.outbound_proxy),
             "refresh_interval": self.refresh_interval,
+            "health_check_interval": self.health_check_interval,
             "enabled": self.enabled,
             "source": self.source,
         }

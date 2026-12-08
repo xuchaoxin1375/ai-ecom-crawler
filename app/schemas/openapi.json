@@ -1733,6 +1733,19 @@
             ],
             "title": "Enabled"
           },
+          "health_check_interval": {
+            "anyOf": [
+              {
+                "maximum": 604800.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Check Interval"
+          },
           "outbound_proxy": {
             "anyOf": [
               {
@@ -6889,6 +6902,16 @@
               "title": "Refresh",
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "nodes_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Nodes Only",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -6916,6 +6939,82 @@
           }
         },
         "summary": "Proxy Webshare"
+      }
+    },
+    "/api/proxies/webshare/activity": {
+      "get": {
+        "operationId": "proxy_webshare_activity_api_proxies_webshare_activity_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "minutes",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 129600,
+              "minimum": 1,
+              "title": "Minutes",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "failed_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Failed Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "starting_after",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Starting After",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Webshare Activity Api Proxies Webshare Activity Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Proxy Webshare Activity"
       }
     },
     "/api/proxies/webshare/config": {
@@ -7038,6 +7137,26 @@
         "summary": "Proxy Webshare Groups Rollback"
       }
     },
+    "/api/proxies/webshare/healthcheck": {
+      "post": {
+        "operationId": "proxy_webshare_healthcheck_api_proxies_webshare_healthcheck_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Webshare Healthcheck Api Proxies Webshare Healthcheck Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Proxy Webshare Healthcheck"
+      }
+    },
     "/api/proxies/webshare/nodes/{proxy_id}/test": {
       "post": {
         "operationId": "proxy_webshare_node_test_api_proxies_webshare_nodes__proxy_id__test_post",
@@ -7102,6 +7221,18 @@
     "/api/proxies/webshare/refresh": {
       "post": {
         "operationId": "proxy_webshare_refresh_api_proxies_webshare_refresh_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "nodes_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Nodes Only",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -7114,6 +7245,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Proxy Webshare Refresh"
@@ -7195,6 +7336,48 @@
           }
         },
         "summary": "Proxy Webshare Test"
+      }
+    },
+    "/api/proxies/webshare/usage": {
+      "get": {
+        "operationId": "proxy_webshare_usage_api_proxies_webshare_usage_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Webshare Usage Api Proxies Webshare Usage Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Proxy Webshare Usage"
       }
     },
     "/api/rules": {

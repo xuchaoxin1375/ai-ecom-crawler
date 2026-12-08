@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import threading
 import unittest
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -10,6 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 from ecom_crawler.proxy.models import ProxyError
 from ecom_crawler.proxy.webshare import (
     WebshareClient,
+    activity_summary,
     build_pool,
     parse_download_list,
 )
@@ -79,6 +81,44 @@ class _Handler(BaseHTTPRequestHandler):
                     "requests_successful": 98,
                     "requests_failed": 2,
                     "last_request_sent_at": "2026-12-07T07:40:21Z",
+                },
+            )
+            return
+        if parsed.path == "/api/v2/proxy/activity/":
+            self._respond(
+                200,
+                {
+                    "count": 2,
+                    "next": "https://proxy.webshare.io/api/v2/proxy/activity/?starting_after=2026-12-08T02%3A01%3A40Z",
+                    "previous": None,
+                    "results": [
+                        {
+                            "timestamp": "2026-12-08T02:01:40.823470Z",
+                            "protocol": "http",
+                            "domain": "gstatic.com",
+                            "hostname": "gstatic.com",
+                            "port": 443,
+                            "bytes": 182,
+                            "request_duration": 0.25,
+                            "error_reason": None,
+                            "proxy_address": "82.23.207.246",
+                            "client_address": "120.40.158.77",
+                            "auth_username": "pool-user",
+                        },
+                        {
+                            "timestamp": "2026-12-08T02:01:30.000000Z",
+                            "protocol": "http",
+                            "domain": "example.com",
+                            "hostname": "example.com",
+                            "port": 443,
+                            "bytes": 64,
+                            "request_duration": 0.5,
+                            "error_reason": "client_connect_forbidden_host",
+                            "proxy_address": "82.23.207.247",
+                            "client_address": "120.40.158.77",
+                            "auth_username": "pool-user",
+                        },
+                    ],
                 },
             )
             return
@@ -195,6 +235,72 @@ class WebshareClientTests(unittest.TestCase):
         with self.assertRaises(ProxyError) as raised:
             self.client.stats("15087365")
         self.assertEqual(raised.exception.code, "WEBSHARE_RATE_LIMITED")
+
+    def test_activity_window_and_cursor(self) -> None:
+        page = self.client.activity(
+            "15087365",
+            limit=2,
+            starting_after="2026-12-08T02:01:40.823470Z",
+            minutes=10,
+            failed_only=True,
+        )
+        self.assertEqual(page["count"], 2)
+        request = urlsplit(self.server.requests[-1]["path"])
+        query = parse_qs(request.query)
+        self.assertEqual(query["page_size"], ["2"])
+        self.assertEqual(query["plan_id"], ["15087365"])
+        self.assertEqual(query["starting_after"], ["2026-12-08T02:01:40.823470Z"])
+        self.assertEqual(query["error_reason"], ["*"])
+        start = datetime.fromisoformat(query["timestamp__gte"][0])
+        end = datetime.fromisoformat(query["timestamp__lte"][0])
+        self.assertAlmostEqual((end - start).total_seconds(), 600, delta=2)
+
+    def test_activity_summary_masks_private_fields(self) -> None:
+        summary = activity_summary(
+            {
+                "count": 2,
+                "next": "https://proxy.webshare.io/api/v2/proxy/activity/",
+                "results": [
+                    {
+                        "timestamp": "2026-12-08T02:01:40.823470Z",
+                        "protocol": "http",
+                        "domain": "gstatic.com",
+                        "hostname": "gstatic.com",
+                        "port": 443,
+                        "bytes": 182,
+                        "request_duration": 0.25,
+                        "error_reason": None,
+                        "proxy_address": "82.23.207.246",
+                        "client_address": "120.40.158.77",
+                        "auth_username": "pool-user",
+                    },
+                    {
+                        "timestamp": "2026-12-08T02:01:30Z",
+                        "protocol": "http",
+                        "domain": "example.com",
+                        "bytes": 64,
+                        "request_duration": 0.5,
+                        "error_reason": "client_connect_forbidden_host",
+                        "proxy_address": "82.23.207.247",
+                    },
+                ],
+            },
+            minutes=30,
+            failed_only=False,
+            limit=50,
+        )
+        self.assertEqual(summary["items"][0]["proxy_address"], "82.23.*.*")
+        self.assertEqual(summary["minutes"], 30)
+        self.assertEqual(summary["items"][1]["error_reason"], "client_connect_forbidden_host")
+        self.assertFalse(summary["items"][1]["success"])
+        self.assertTrue(summary["has_more"])
+        self.assertEqual(
+            summary["next_starting_after"], "2026-12-08T02:01:30Z"
+        )
+        dumped = json.dumps(summary, ensure_ascii=False)
+        self.assertNotIn("client_address", dumped)
+        self.assertNotIn("auth_username", dumped)
+        self.assertNotIn("82.23.207.246", dumped)
 
     def test_parse_download_list(self) -> None:
         items = parse_download_list("1.2.3.4:8000:user:pass\ninvalid\n5.6.7.8:9000:u:p\n")

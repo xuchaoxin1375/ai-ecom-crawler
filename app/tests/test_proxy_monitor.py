@@ -50,9 +50,44 @@ class FakeMonitor:
         self.calls.append(("action", instance_id, payload))
         return {"ok": True, "action": payload["action"], "result": {}}
 
-    def webshare_view(self, *, refresh: bool = False) -> dict[str, Any]:
+    def webshare_view(self, *, refresh: bool = False, nodes_only: bool = False) -> dict[str, Any]:
         self.calls.append(("webshare_view", refresh))
         return {"configured": False, "settings": {}, "pool": None, "error": None}
+
+    def webshare_usage(self, *, refresh: bool = False) -> dict[str, Any]:
+        self.calls.append(("webshare_usage", refresh))
+        return {"mode": "none", "bandwidth": None, "error": None, "fetched_at": ""}
+
+    def webshare_activity(
+        self,
+        *,
+        minutes: int = 30,
+        failed_only: bool = False,
+        limit: int = 50,
+        starting_after: str = "",
+    ) -> dict[str, Any]:
+        self.calls.append(("webshare_activity", minutes, failed_only, limit, starting_after))
+        return {
+            "mode": "api",
+            "items": [],
+            "count": 0,
+            "has_more": False,
+            "next_starting_after": "",
+            "minutes": minutes,
+            "failed_only": failed_only,
+            "fetched_at": "2026-12-08T00:00:00Z",
+        }
+
+    def check_webshare_health(self) -> dict[str, Any]:
+        self.calls.append(("check_webshare_health",))
+        return {
+            "group": "WEBSHARE-ALL",
+            "checked": 2,
+            "alive": 1,
+            "failed": 1,
+            "duration_ms": 100,
+            "checked_at": "2026-12-08T00:00:00Z",
+        }
 
     def test_webshare_node(self, proxy_id: str) -> dict[str, Any]:
         self.calls.append(("test_webshare_node", proxy_id))
@@ -146,6 +181,10 @@ class ProxyRouteTests(unittest.TestCase):
         response = self.client.get("/api/proxies/webshare")
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.json()["configured"])
+        response = self.client.get("/api/proxies/webshare/usage?refresh=true")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["mode"], "none")
+        self.assertIn(("webshare_usage", True), self.monitor.calls)
         response = self.client.get("/api/proxies/webshare/settings")
         self.assertEqual(response.status_code, 200)
         response = self.client.put(
@@ -197,7 +236,24 @@ class ProxyRouteTests(unittest.TestCase):
         schema = self.app.openapi()
         self.assertIn("/api/proxies/instances", schema["paths"])
         self.assertIn("/api/proxies/instances/{instance_id}/actions", schema["paths"])
+        self.assertIn("/api/proxies/webshare/activity", schema["paths"])
         self.assertIn("ProxyActionRequest", schema["components"]["schemas"])
+
+    def test_webshare_activity_route(self) -> None:
+        response = self.client.get(
+            "/api/proxies/webshare/activity",
+            params={"minutes": 10, "failed_only": True, "limit": 5, "starting_after": "x"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            self.monitor.calls[-1],
+            ("webshare_activity", 10, True, 5, "x"),
+        )
+
+    def test_webshare_healthcheck_route(self) -> None:
+        response = self.client.post("/api/proxies/webshare/healthcheck")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.monitor.calls[-1], ("check_webshare_health",))
 
     def test_read_only_blocks_writes(self) -> None:
         read_only_app = create_app(

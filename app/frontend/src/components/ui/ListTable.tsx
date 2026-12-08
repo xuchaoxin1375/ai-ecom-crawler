@@ -37,6 +37,8 @@ export interface ListTableProps<T> {
   status?: ReactNode;
   toolbarStart?: ReactNode;
   toolbarEnd?: ReactNode;
+  /** Extra classes for the right-hand toolbar action group. */
+  toolbarActionsClassName?: string;
   footer?: ReactNode;
   showToolbar?: boolean;
   showViewToggle?: boolean;
@@ -81,6 +83,7 @@ export function ListTable<T>({
   status,
   toolbarStart,
   toolbarEnd,
+  toolbarActionsClassName,
   footer,
   showToolbar = true,
   showViewToggle = true,
@@ -130,7 +133,9 @@ export function ListTable<T>({
             ) : null}
             {toolbarStart}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div
+            className={cn("flex flex-wrap items-center gap-2", toolbarActionsClassName)}
+          >
             {toolbarEnd}
             {showViewToggle ? (
               <TableViewToggle

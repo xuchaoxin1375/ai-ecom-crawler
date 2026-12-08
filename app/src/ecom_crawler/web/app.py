@@ -7903,20 +7903,46 @@ def create_app(
             raise proxy_error(exc) from exc
 
     @app.get("/api/proxies/webshare")
-    def proxy_webshare(refresh: bool = False) -> dict[str, Any]:
+    def proxy_webshare(refresh: bool = False, nodes_only: bool = False) -> dict[str, Any]:
         monitor: ProxyMonitor = app.state.proxy_monitor
         try:
             # ``refresh`` is the explicit node-list pull; the default read
             # only refreshes account usage and reuses the cached list.
-            return monitor.webshare_view(refresh=refresh)
+            return monitor.webshare_view(refresh=refresh, nodes_only=nodes_only)
         except ProxyError as exc:
             raise proxy_error(exc) from exc
 
     @app.post("/api/proxies/webshare/refresh")
-    def proxy_webshare_refresh() -> dict[str, Any]:
+    def proxy_webshare_refresh(nodes_only: bool = False) -> dict[str, Any]:
         monitor: ProxyMonitor = app.state.proxy_monitor
         try:
-            return monitor.webshare_view(refresh=True)
+            return monitor.webshare_view(refresh=True, nodes_only=nodes_only)
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.get("/api/proxies/webshare/usage")
+    def proxy_webshare_usage(refresh: bool = False) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.webshare_usage(refresh=refresh)
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.get("/api/proxies/webshare/activity")
+    def proxy_webshare_activity(
+        minutes: int = Query(default=30, ge=1, le=129600),
+        failed_only: bool = False,
+        limit: int = Query(default=50, ge=1, le=100),
+        starting_after: str = "",
+    ) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.webshare_activity(
+                minutes=minutes,
+                failed_only=failed_only,
+                limit=limit,
+                starting_after=starting_after,
+            )
         except ProxyError as exc:
             raise proxy_error(exc) from exc
 
@@ -7973,6 +7999,14 @@ def create_app(
         monitor: ProxyMonitor = app.state.proxy_monitor
         try:
             return monitor.refresh_webshare_provider()
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.post("/api/proxies/webshare/healthcheck")
+    def proxy_webshare_healthcheck() -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.check_webshare_health()
         except ProxyError as exc:
             raise proxy_error(exc) from exc
 

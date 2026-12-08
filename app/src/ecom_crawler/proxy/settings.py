@@ -27,6 +27,8 @@ from .models import (
 DEFAULT_REFRESH_SECONDS = 900
 MIN_REFRESH_SECONDS = 60
 MAX_REFRESH_SECONDS = 86400
+DEFAULT_HEALTH_CHECK_SECONDS = 86400
+MAX_HEALTH_CHECK_SECONDS = 7 * 86400
 
 
 @dataclass
@@ -143,11 +145,19 @@ class ProxySettingsStore:
         except (TypeError, ValueError):
             refresh = DEFAULT_REFRESH_SECONDS
         refresh = max(MIN_REFRESH_SECONDS, min(MAX_REFRESH_SECONDS, refresh))
+        try:
+            health_check = int(
+                raw.get("health_check_interval", DEFAULT_HEALTH_CHECK_SECONDS)
+            )
+        except (TypeError, ValueError):
+            health_check = DEFAULT_HEALTH_CHECK_SECONDS
+        health_check = max(0, min(MAX_HEALTH_CHECK_SECONDS, health_check))
         return WebshareSettings(
             api_key=api_key,
             download_url=download_url,
             outbound_proxy=outbound_proxy,
             refresh_interval=refresh,
+            health_check_interval=health_check,
             enabled=bool(raw.get("enabled", True)),
             source=source,
         )
@@ -159,6 +169,7 @@ class ProxySettingsStore:
         download_url: str | None = None,
         outbound_proxy: str | None = None,
         refresh_interval: int | None = None,
+        health_check_interval: int | None = None,
         enabled: bool | None = None,
     ) -> WebshareSettings:
         data = self._load()
@@ -176,6 +187,16 @@ class ProxySettingsStore:
                 raise ProxyError("PROXY_CONFIG_INVALID", "刷新间隔必须是整数") from exc
             webshare["refresh_interval"] = max(
                 MIN_REFRESH_SECONDS, min(MAX_REFRESH_SECONDS, value)
+            )
+        if health_check_interval is not None:
+            try:
+                value = int(health_check_interval)
+            except (TypeError, ValueError) as exc:
+                raise ProxyError(
+                    "PROXY_CONFIG_INVALID", "健康检查间隔必须是整数"
+                ) from exc
+            webshare["health_check_interval"] = max(
+                0, min(MAX_HEALTH_CHECK_SECONDS, value)
             )
         if enabled is not None:
             webshare["enabled"] = bool(enabled)

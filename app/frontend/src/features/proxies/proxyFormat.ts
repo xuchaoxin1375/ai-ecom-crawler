@@ -171,6 +171,14 @@ export function formatTimestamp(value: string | null | undefined): string {
   return formatTime(value, true);
 }
 
+export function formatDate(value: string | null | undefined): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 export function formatSubscriptionExpire(value: string | null | undefined): string {
   if (!value) return "—";
   return formatTime(value);

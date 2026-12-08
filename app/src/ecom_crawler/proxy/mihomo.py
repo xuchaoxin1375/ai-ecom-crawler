@@ -40,15 +40,19 @@ class MihomoClient:
         secret: str = "",
         *,
         timeout: float = DEFAULT_TIMEOUT,
+        connect_timeout: float = 1.5,
     ) -> None:
         self.controller = validate_loopback_controller(controller)
         self._secret = str(secret or "")
         self._timeout = float(timeout)
+        self._connect_timeout = connect_timeout
         self._headers = {"Accept": "application/json"}
         if self._secret:
             self._headers["Authorization"] = f"Bearer {self._secret}"
         self._client = httpx2.Client(
-            timeout=httpx2.Timeout(self._timeout, connect=min(self._timeout, 1.5)),
+            timeout=httpx2.Timeout(
+                self._timeout, connect=min(self._timeout, self._connect_timeout)
+            ),
             trust_env=False,
             headers=self._headers,
         )
@@ -76,7 +80,9 @@ class MihomoClient:
                 method,
                 f"{self.controller}{path}",
                 json=json_body,
-                timeout=httpx2.Timeout(request_timeout, connect=min(request_timeout, 1.5)),
+                timeout=httpx2.Timeout(
+                    request_timeout, connect=min(request_timeout, self._connect_timeout)
+                ),
             )
         except httpx2.TimeoutException as exc:
             raise ProxyError(

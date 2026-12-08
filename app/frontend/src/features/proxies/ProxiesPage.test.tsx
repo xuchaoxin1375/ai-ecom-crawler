@@ -7,6 +7,7 @@ import type {
   ProxySnapshot,
   ProxyWebshareConfigPreview,
   ProxyWebshareConfigView,
+  ProxyWebshareUsage,
   ProxyWebshareView,
 } from "../../lib/api";
 import { renderPage } from "../../test/renderPage";
@@ -161,6 +162,7 @@ const webshareView: ProxyWebshareView = {
     download_url_masked: "",
     outbound_proxy_masked: "",
     refresh_interval: 900,
+    health_check_interval: 86400,
     enabled: true,
     source: "private",
   },
@@ -225,6 +227,7 @@ const webshareView: ProxyWebshareView = {
     },
     subscription: {
       plan: 15087365,
+      term: "monthly",
       will_renew: true,
       start_date: "2026-12-04T03:48:27Z",
       end_date: "2027-01-03T03:48:27Z",
@@ -364,11 +367,81 @@ function response(data: unknown): Response {
   return Response.json(data);
 }
 
-function installFetch() {
+const webshareUsage: ProxyWebshareUsage = {
+  mode: "api",
+  bandwidth: { used_bytes: 1024, limit_bytes: 4096, remaining_bytes: 3072 },
+  subscription: {
+    plan: 15087365,
+    term: "monthly",
+    will_renew: true,
+    start_date: "2026-12-04T03:48:27Z",
+    end_date: "2027-01-03T03:48:27Z",
+  },
+  requests: {
+    total: 100,
+    successful: 98,
+    failed: 2,
+    last_request_sent_at: "2026-12-07T08:11:50Z",
+  },
+  fetched_at: "2026-12-07T08:11:52Z",
+  error: null,
+};
+
+const webshareActivity = {
+  mode: "api" as const,
+  items: [
+    {
+      timestamp: "2026-12-07T08:11:50Z",
+      protocol: "http",
+      domain: "gstatic.com",
+      hostname: "gstatic.com",
+      port: 443,
+      bytes: 182,
+      request_duration: 0.25,
+      error_reason: "",
+      success: true,
+      proxy_address: "82.23.*.*",
+    },
+    {
+      timestamp: "2026-12-07T08:10:30Z",
+      protocol: "http",
+      domain: "example.com",
+      hostname: "example.com",
+      port: 443,
+      bytes: 64,
+      request_duration: 0.5,
+      error_reason: "client_connect_forbidden_host",
+      success: false,
+      proxy_address: "82.23.*.*",
+    },
+  ],
+  count: 2,
+  has_more: false,
+  next_starting_after: "",
+  minutes: 30,
+  failed_only: false,
+  fetched_at: "2026-12-07T08:11:52Z",
+};
+
+function installFetch(
+  overrides: Record<string, (input: string) => Promise<Response>> = {},
+) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = String(input);
     const path = raw.split("?")[0];
     const method = init?.method ?? "GET";
+    if (overrides[path]) return overrides[path](raw);
+    if (path === "/api/proxies/webshare/usage") return response(webshareUsage);
+    if (path === "/api/proxies/webshare/activity") return response(webshareActivity);
+    if (path === "/api/proxies/webshare/healthcheck")
+      return response({
+        group: "WEBSHARE-ALL",
+        checked: 100,
+        alive: 95,
+        failed: 5,
+        duration_ms: 120,
+        checked_at: "2026-12-08T08:11:52Z",
+      });
     if (path === "/api/system") return response(systemInfo());
     if (path === "/api/proxies/overview") return response(overview);
     if (path === "/api/proxies/instances/mh-1/actions" && method === "POST") {
@@ -463,6 +536,7 @@ describe("ProxiesPage", () => {
     const fetchMock = installFetch();
     renderPage("/proxies", "/proxies?tab=pools", <ProxiesPage />);
 
+    fireEvent.click(screen.getByText("mihomo 配置"));
     fireEvent.click(await screen.findByRole("button", { name: "预览配置" }));
     expect(await screen.findByText("配置预览")).toBeInTheDocument();
     expect(await screen.findByText("WEBSHARE-US")).toBeInTheDocument();
@@ -485,6 +559,83 @@ describe("ProxiesPage", () => {
     });
   });
 
+  it("loads the node list with the tab and keeps settings and mihomo config lazy", async () => {
+    let finishSettings!: (value: Response) => void;
+    const fetchMock = installFetch({
+      "/api/proxies/webshare/settings": () =>
+        new Promise((resolve) => {
+          finishSettings = resolve;
+        }),
+    });
+    renderPage("/proxies", "/proxies?tab=pools", <ProxiesPage />);
+
+    await screen.findByText("剩余流量");
+    const requests = (path: string) =>
+      fetchMock.mock.calls.filter(([input]) => String(input) === path).length;
+    expect(requests("/api/proxies/webshare/usage")).toBe(1);
+    expect(requests("/api/proxies/webshare?nodes_only=true")).toBe(1);
+    expect(requests("/api/proxies/webshare/settings")).toBe(0);
+    expect(requests("/api/proxies/webshare/config")).toBe(0);
+
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await waitFor(() =>
+      expect(requests("/api/proxies/webshare/usage?refresh=true")).toBe(1),
+    );
+    await waitFor(() =>
+      expect(requests("/api/proxies/webshare?nodes_only=true")).toBe(2),
+    );
+    expect(requests("/api/proxies/webshare/settings")).toBe(0);
+    expect(requests("/api/proxies/webshare/config")).toBe(0);
+
+    fireEvent.click(screen.getByText("账号与实例设置"));
+    await screen.findByText("正在读取 Webshare 设置");
+    expect(screen.getByText("剩余流量")).toBeVisible();
+    expect(requests("/api/proxies/webshare/settings")).toBe(1);
+    expect(requests("/api/proxies/webshare/config")).toBe(0);
+    finishSettings(response(settingsView));
+    const input = await screen.findByLabelText("API key");
+    expect(screen.getByLabelText(/节点健康检查/)).toHaveValue("86400");
+    fireEvent.change(input, { target: { value: "draft" } });
+    fireEvent.click(screen.getByText("账号与实例设置"));
+    await waitFor(() => expect(input).not.toBeVisible());
+    fireEvent.click(screen.getByText("账号与实例设置"));
+    await waitFor(() => expect(input).toBeVisible());
+    expect(input).toHaveValue("draft");
+    expect(requests("/api/proxies/webshare/settings")).toBe(1);
+
+    fireEvent.click(screen.getByText("mihomo 配置"));
+    expect(await screen.findByRole("button", { name: "预览配置" })).toBeVisible();
+    expect(requests("/api/proxies/webshare/config")).toBe(1);
+  });
+
+  it("reports the initial pool read and keeps nodes visible during a re-pull", async () => {
+    let finishLoad!: (value: Response) => void;
+    let finishRefresh!: (value: Response) => void;
+    installFetch({
+      "/api/proxies/webshare": () =>
+        new Promise((resolve) => {
+          finishLoad = resolve;
+        }),
+      "/api/proxies/webshare/refresh": () =>
+        new Promise((resolve) => {
+          finishRefresh = resolve;
+        }),
+    });
+    renderPage("/proxies", "/proxies?tab=pools", <ProxiesPage />);
+
+    await screen.findByText("正在读取 Webshare 节点缓存");
+    finishLoad(response(webshareView));
+    expect(await screen.findByText("1.2.*.*:8000")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "重新拉取节点" }));
+    await screen.findByText("正在重新拉取 Webshare 节点");
+    expect(screen.getByText("1.2.*.*:8000")).toBeVisible();
+    finishRefresh(response(webshareView));
+    await waitFor(() =>
+      expect(screen.queryByText("正在重新拉取 Webshare 节点")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByText("1.2.*.*:8000")).toBeVisible();
+  });
+
   it("tests one Webshare node on demand", async () => {
     const fetchMock = installFetch();
     renderPage("/proxies", "/proxies?tab=pools", <ProxiesPage />);
@@ -501,6 +652,158 @@ describe("ProxiesPage", () => {
       ).toBe(true);
     });
     expect((await screen.findAllByText(/42 ms/)).length).toBeGreaterThan(0);
+  });
+
+  it("pages the node list and lets the operator change the page size", async () => {
+    const proxies = Array.from({ length: 25 }, (_, index) => ({
+      id: String(index + 1),
+      address: `10.0.0.${index + 1}`,
+      port: 8000 + index,
+      country: index % 2 ? "DE" : "US",
+      city: "City",
+      asn: "AS-Test",
+      asn_number: 64500,
+      valid: true,
+      last_verification: "2026-12-07T07:41:14Z",
+    }));
+    const pagedView: ProxyWebshareView = {
+      ...webshareView,
+      pool: {
+        ...webshareView.pool!,
+        total: proxies.length,
+        valid: proxies.length,
+        groups: [
+          {
+            ...webshareView.pool!.groups[0],
+            total: proxies.length,
+            valid: proxies.length,
+          },
+        ],
+        proxies,
+      },
+    };
+    installFetch({
+      "/api/proxies/webshare": () => Promise.resolve(response(pagedView)),
+    });
+    renderPage("/proxies", "/proxies?tab=pools", <ProxiesPage />);
+
+    expect(await screen.findByText("第 1 / 2 页")).toBeVisible();
+    expect(screen.getByText("全部 · 第 1–20 / 25 个")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    expect(await screen.findByText("第 2 / 2 页")).toBeVisible();
+    expect(screen.getByText("全部 · 第 21–25 / 25 个")).toBeVisible();
+    expect(screen.getByText("10.0.0.21:8020")).toBeVisible();
+    expect(screen.queryByText("10.0.0.1:8000")).not.toBeInTheDocument();
+
+    fireEvent.change(await screen.findByLabelText("每页节点数"), {
+      target: { value: "10" },
+    });
+    expect(await screen.findByText("第 1 / 3 页")).toBeVisible();
+    expect(screen.getByText("全部 · 第 1–10 / 25 个")).toBeVisible();
+  });
+
+  it("opens the recent request dialog and masks private activity fields", async () => {
+    installFetch();
+    renderPage("/proxies", "/proxies?tab=pools", <ProxiesPage />);
+
+    await screen.findByText("剩余流量");
+    expect(await screen.findByText("成功率 98.0% · 失败 2")).toBeVisible();
+    fireEvent.click(await screen.findByRole("button", { name: "最近请求" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(await within(dialog).findByText("gstatic.com:443")).toBeVisible();
+    expect(await within(dialog).findByText("目标站点拒绝代理")).toBeVisible();
+    expect(within(dialog).getAllByText("失败").length).toBeGreaterThan(0);
+    expect(within(dialog).queryByText(/120\.40\.158\.77/)).not.toBeInTheDocument();
+    expect(within(dialog).getByLabelText("请求时间范围")).toHaveValue("30");
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭最近请求" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("runs an explicit Webshare node health check", async () => {
+    const fetchMock = installFetch();
+    renderPage("/proxies", "/proxies?tab=pools", <ProxiesPage />);
+
+    await screen.findByText("剩余流量");
+    fireEvent.click(await screen.findByRole("button", { name: "检查节点" }));
+    expect(
+      await screen.findByText("节点检查完成：95 可用 / 5 失败 · 120 ms"),
+    ).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/proxies/webshare/healthcheck",
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+
+  it("pages recent requests with cursors and resets to page one on range change", async () => {
+    const activityCalls: string[] = [];
+    const activityRow = (page: number, index: number) => ({
+      timestamp: `2026-12-07T08:${String(10 - page).padStart(2, "0")}:${String(
+        59 - index,
+      ).padStart(2, "0")}Z`,
+      protocol: "http",
+      domain: `page-${page}-${index}.example`,
+      hostname: `page-${page}-${index}.example`,
+      port: 443,
+      bytes: 64,
+      request_duration: 0.2,
+      error_reason: "",
+      success: true,
+      proxy_address: "82.23.*.*",
+    });
+    const firstPage = {
+      ...webshareActivity,
+      items: Array.from({ length: 10 }, (_, index) => activityRow(1, index)),
+      count: 15,
+      has_more: true,
+      next_starting_after: "2026-12-07T08:09:50Z",
+    };
+    const secondPage = {
+      ...webshareActivity,
+      items: Array.from({ length: 5 }, (_, index) => activityRow(2, index)),
+      count: 15,
+      has_more: false,
+      next_starting_after: "",
+    };
+    installFetch({
+      "/api/proxies/webshare/activity": (raw) => {
+        activityCalls.push(raw);
+        const startingAfter = new URL(raw, "http://localhost").searchParams.get(
+          "starting_after",
+        );
+        return Promise.resolve(response(startingAfter ? secondPage : firstPage));
+      },
+    });
+    renderPage("/proxies", "/proxies?tab=pools", <ProxiesPage />);
+
+    await screen.findByText("剩余流量");
+    fireEvent.click(await screen.findByRole("button", { name: "最近请求" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("page-1-0.example:443");
+
+    fireEvent.change(within(dialog).getByLabelText("每页请求数"), {
+      target: { value: "10" },
+    });
+    expect(await within(dialog).findByText("15 条 · 第 1 / 2 页")).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "上一页" })).toBeDisabled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "下一页" }));
+    expect(await within(dialog).findByText("page-2-0.example:443")).toBeVisible();
+    expect(await within(dialog).findByText("15 条 · 第 2 / 2 页")).toBeVisible();
+    expect(activityCalls.at(-1)).toContain("starting_after=");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "上一页" }));
+    expect(await within(dialog).findByText("page-1-0.example:443")).toBeVisible();
+    expect(within(dialog).getByText("15 条 · 第 1 / 2 页")).toBeVisible();
+
+    fireEvent.change(within(dialog).getByLabelText("请求时间范围"), {
+      target: { value: "10" },
+    });
+    expect(await within(dialog).findByText("page-1-0.example:443")).toBeVisible();
+    const latest = new URL(activityCalls.at(-1) ?? "", "http://localhost");
+    expect(latest.searchParams.get("minutes")).toBe("10");
+    expect(latest.searchParams.get("starting_after")).toBeNull();
+    expect(within(dialog).getByText("15 条 · 第 1 / 2 页")).toBeVisible();
   });
 
   it("submits a native group selection action", async () => {

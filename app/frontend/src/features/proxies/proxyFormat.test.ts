@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   countryLabel,
+  formatDate,
   formatDelay,
   formatPercent,
   formatRate,
@@ -28,6 +29,8 @@ describe("proxyFormat", () => {
     expect(formatPercent(0.123)).toBe("12.3%");
     expect(formatDelay(120)).toBe("120 ms");
     expect(formatDelay(null)).toBe("—");
+    expect(formatDate(new Date(2026, 11, 4, 12).toISOString())).toBe("2026-12-04");
+    expect(formatDate(null)).toBe("—");
     expect(countryLabel("US")).toBe("美国");
     expect(countryLabel("EU")).toBe("欧洲");
     expect(countryLabel("")).toBe("—");

@@ -6,6 +6,9 @@ import time
 import unittest
 from pathlib import Path
 from typing import Any, ClassVar
+from unittest.mock import patch
+
+import httpx2
 
 from ecom_crawler.proxy.models import InstanceInfo, ListenerInfo, ProxyError
 from ecom_crawler.proxy.service import ProxyMonitor
@@ -135,6 +138,34 @@ class FakeWebshare:
     def stats(self, plan_id: str) -> dict[str, Any]:
         return {"requests_total": 1}
 
+    def activity(
+        self,
+        plan_id: str | None = None,
+        *,
+        limit: int = 50,
+        starting_after: str = "",
+        minutes: int = 30,
+        failed_only: bool = False,
+    ) -> dict[str, Any]:
+        return {
+            "count": 1,
+            "next": "https://proxy.webshare.io/api/v2/proxy/activity/",
+            "results": [
+                {
+                    "timestamp": "2026-12-08T02:01:40Z",
+                    "protocol": "http",
+                    "domain": "gstatic.com",
+                    "port": 443,
+                    "bytes": 182,
+                    "request_duration": 0.25,
+                    "error_reason": "client_connect_forbidden_host",
+                    "proxy_address": "82.23.207.246",
+                    "client_address": "120.40.158.77",
+                    "auth_username": "pool-user",
+                }
+            ],
+        }
+
 
 def make_instance() -> InstanceInfo:
     return InstanceInfo(
@@ -155,7 +186,9 @@ class ProxyMonitorTests(unittest.TestCase):
         self.monitor = ProxyMonitor(
             self.root,
             discovery_fn=lambda _manual: [make_instance()],
-            mihomo_factory=lambda controller, secret, timeout=2.0: FakeMihomo(controller, secret, timeout),
+            mihomo_factory=lambda controller, secret, timeout=2.0, **_client_options: FakeMihomo(
+                controller, secret, timeout
+            ),
             webshare_factory=lambda api_key, outbound_proxy="": FakeWebshare(api_key, outbound_proxy=outbound_proxy),
         )
 
@@ -186,6 +219,22 @@ class ProxyMonitorTests(unittest.TestCase):
         self.assertEqual(overview["totals"]["active_connections"], 1)
         self.assertIsNone(overview["webshare"])
 
+    def test_discovery_shortens_only_the_connection_timeout(self) -> None:
+        monitor = ProxyMonitor(self.root, discovery_fn=lambda _manual: [make_instance()])
+        with patch.object(
+            httpx2.Client, "request", return_value=httpx2.Response(200, json={})
+        ) as request:
+            self.assertEqual(monitor.list_instances()[0]["status"], "online")
+            discovery_timeout = request.call_args.kwargs["timeout"]
+            self.assertEqual(discovery_timeout.connect, 0.35)
+            self.assertEqual(discovery_timeout.read, 1.5)
+
+            request.reset_mock()
+            monitor.snapshot("mh-test")
+            self.assertTrue(request.call_args_list)
+            for call in request.call_args_list:
+                self.assertEqual(call.kwargs["timeout"].connect, 1.5)
+
     def test_overview_skips_offline_snapshot(self) -> None:
         online = make_instance()
         offline = make_instance()
@@ -210,7 +259,7 @@ class ProxyMonitorTests(unittest.TestCase):
         monitor = ProxyMonitor(
             self.root,
             discovery_fn=lambda _manual: [online, offline],
-            mihomo_factory=lambda controller, secret, timeout=2.0: (
+            mihomo_factory=lambda controller, secret, timeout=2.0, **_client_options: (
                 OfflineMihomo(controller, secret, timeout)
                 if controller == offline.controller
                 else FakeMihomo(controller, secret, timeout)
@@ -274,6 +323,95 @@ class ProxyMonitorTests(unittest.TestCase):
         self.assertEqual(second["pool"]["total"], 1)
         self.assertEqual(second["pool"]["stats"]["requests_total"], 2)
         self.assertEqual(len(self.monitor._webshare_credentials), before)
+
+    def test_health_interval_update_keeps_cached_pool(self) -> None:
+        self.monitor.update_webshare_settings({"api_key": "webshare-key"})
+        first = self.monitor.webshare_view()
+        self.assertEqual(first["pool"]["total"], 1)
+        cached = self.monitor._webshare_pool
+        self.monitor.update_webshare_settings({"health_check_interval": 43200})
+        self.assertIs(self.monitor._webshare_pool, cached)
+        self.assertEqual(self.monitor.settings.webshare().health_check_interval, 43200)
+
+    def test_webshare_activity_is_masked(self) -> None:
+        self.monitor.update_webshare_settings({"api_key": "webshare-key"})
+        client = FakeWebshare("webshare-key")
+        self.monitor._webshare_factory = lambda *args, **kwargs: client
+        with patch.object(client, "activity", wraps=client.activity) as activity:
+            page = self.monitor.webshare_activity(
+                minutes=30,
+                failed_only=True,
+                limit=10,
+                starting_after="2026-12-08T02:01:40Z",
+            )
+        self.assertEqual(page["items"][0]["proxy_address"], "82.23.*.*")
+        self.assertEqual(page["minutes"], 30)
+        self.assertFalse(page["items"][0]["success"])
+        self.assertTrue(page["failed_only"])
+        self.assertNotIn("client_address", json.dumps(page))
+        self.assertNotIn("120.40.158.77", json.dumps(page))
+        activity.assert_called_once()
+
+    def test_webshare_activity_requires_api_key(self) -> None:
+        with self.assertRaises(ProxyError) as raised:
+            self.monitor.webshare_activity()
+        self.assertEqual(raised.exception.code, "WEBSHARE_NOT_CONFIGURED")
+
+    def test_webshare_bandwidth_uses_cached_plan_and_leaves_nodes_unloaded(self) -> None:
+        self.monitor.update_webshare_settings({"api_key": "webshare-key"})
+        client = FakeWebshare("webshare-key")
+        self.monitor._webshare_factory = lambda *args, **kwargs: client
+        with (
+            patch.object(client, "usage", wraps=client.usage) as usage,
+            patch.object(client, "stats", return_value={"bandwidth_total": 2048}) as stats,
+            patch.object(client, "snapshot", wraps=client.snapshot) as snapshot,
+        ):
+            first = self.monitor.webshare_usage()
+            self.assertEqual(first["bandwidth"]["used_bytes"], 1024)
+            self.assertEqual(first["bandwidth"]["remaining_bytes"], 250 * 1024**3 - 1024)
+            self.assertEqual(first["subscription"]["plan"], 1)
+            self.assertEqual(first["requests"]["total"], 2)
+            self.assertEqual(self.monitor.webshare_usage(), first)
+            stats.assert_not_called()
+
+            renewed = self.monitor.webshare_usage(refresh=True)
+            self.assertEqual(renewed["bandwidth"]["used_bytes"], 2048)
+            usage.assert_called_once_with()
+            stats.assert_called_once_with("1")
+            snapshot.assert_not_called()
+
+            stats.side_effect = ProxyError("WEBSHARE_TIMEOUT", "timeout", 504)
+            failed = self.monitor.webshare_usage(refresh=True)
+            self.assertEqual(failed["bandwidth"], renewed["bandwidth"])
+            self.assertEqual(failed["fetched_at"], renewed["fetched_at"])
+            self.assertEqual(failed["error"]["code"], "WEBSHARE_TIMEOUT")
+
+    def test_webshare_node_read_reuses_cached_list_even_when_usage_is_expired(self) -> None:
+        self.monitor.update_webshare_settings({"api_key": "webshare-key"})
+        first = self.monitor.webshare_view(refresh=True, nodes_only=True)
+        restarted = ProxyMonitor(self.root)
+        with patch.object(restarted, "_webshare_factory") as factory:
+            self.assertEqual(restarted.webshare_view(nodes_only=True), first)
+            restarted.update_webshare_settings({"api_key": "another-key"})
+            self.assertIsNone(restarted.webshare_view(nodes_only=True)["pool"])
+            factory.assert_not_called()
+
+    def test_webshare_nodes_can_read_existing_provider_without_a_remote_request(self) -> None:
+        self.monitor.update_webshare_settings({"api_key": "webshare-key"})
+        provider = self.root / "provider.yaml"
+        provider.write_text(
+            "proxies:\n- name: ws-us-001\n  server: 192.0.2.1\n  port: 80\n  password: fixture-secret\n",
+            encoding="utf-8",
+        )
+        self.monitor._write_webshare_state({"provider_path": str(provider)})
+        with patch.object(self.monitor, "_webshare_factory") as factory:
+            view = self.monitor.webshare_view(nodes_only=True)
+            self.assertEqual(view["pool"]["source"], "provider")
+            self.assertEqual(view["pool"]["proxies"][0]["country"], "US")
+            self.assertFalse(view["can_test_nodes"])
+            self.assertNotIn("fixture-secret", json.dumps(view))
+            self.assertNotIn("192.0.2.1", json.dumps(view))
+            factory.assert_not_called()
 
     def test_webshare_node_test_requires_cached_credentials(self) -> None:
         self.monitor.update_webshare_settings({"api_key": "webshare-key"})

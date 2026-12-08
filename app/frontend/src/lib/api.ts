@@ -4510,6 +4510,7 @@ export interface ProxyWebsharePool {
   };
   subscription: {
     plan: number | null;
+    term: string | null;
     will_renew: boolean;
     start_date: string | null;
     end_date: string | null;
@@ -4539,6 +4540,7 @@ export interface ProxyWebshareSettings {
   download_url_masked: string;
   outbound_proxy_masked: string;
   refresh_interval: number;
+  health_check_interval: number;
   enabled: boolean;
   source: "env" | "private" | "none";
 }
@@ -4560,6 +4562,49 @@ export interface ProxyWebshareView {
   settings: ProxyWebshareSettings;
   pool: ProxyWebsharePool | null;
   error: { code: string; message: string } | null;
+  can_test_nodes?: boolean;
+}
+
+export interface ProxyWebshareUsage {
+  mode: "api" | "download" | "none";
+  bandwidth: {
+    used_bytes: number | null;
+    limit_bytes: number | null;
+    remaining_bytes: number | null;
+  } | null;
+  subscription: ProxyWebsharePool["subscription"] | null;
+  requests: {
+    total: number;
+    successful: number;
+    failed: number;
+    last_request_sent_at: string | null;
+  } | null;
+  fetched_at: string;
+  error: { code: string; message: string } | null;
+}
+
+export interface ProxyWebshareActivityItem {
+  timestamp: string;
+  protocol: string;
+  domain: string;
+  hostname: string;
+  port: number | null;
+  bytes: number;
+  request_duration: number | null;
+  error_reason: string;
+  success: boolean;
+  proxy_address: string;
+}
+
+export interface ProxyWebshareActivityPage {
+  mode: "api";
+  items: ProxyWebshareActivityItem[];
+  count: number;
+  has_more: boolean;
+  next_starting_after: string;
+  minutes: number;
+  failed_only: boolean;
+  fetched_at: string;
 }
 
 export interface ProxyWebshareConfigGroup {
@@ -4705,6 +4750,7 @@ export interface ProxyWebshareSettingsUpdate {
   download_url?: string;
   outbound_proxy?: string;
   refresh_interval?: number;
+  health_check_interval?: number;
   enabled?: boolean;
 }
 
@@ -4793,7 +4839,62 @@ export function getProxyWebshare(
 }
 
 export function refreshProxyWebshare(): Promise<ProxyWebshareView> {
-  return sendJson<ProxyWebshareView>("/api/proxies/webshare/refresh", "POST");
+  return sendJson<ProxyWebshareView>(
+    "/api/proxies/webshare/refresh?nodes_only=true",
+    "POST",
+  );
+}
+
+export function getProxyWebshareNodes(
+  signal?: AbortSignal,
+): Promise<ProxyWebshareView> {
+  return getJson<ProxyWebshareView>("/api/proxies/webshare?nodes_only=true", signal);
+}
+
+export function getProxyWebshareUsage(
+  refresh = false,
+  signal?: AbortSignal,
+): Promise<ProxyWebshareUsage> {
+  return getJson<ProxyWebshareUsage>(
+    `/api/proxies/webshare/usage${query({ refresh })}`,
+    signal,
+  );
+}
+
+export function getProxyWebshareActivity(
+  params: {
+    minutes?: number;
+    failedOnly?: boolean;
+    limit?: number;
+    startingAfter?: string;
+  } = {},
+  signal?: AbortSignal,
+): Promise<ProxyWebshareActivityPage> {
+  const search = new URLSearchParams();
+  search.set("minutes", String(params.minutes ?? 30));
+  search.set("limit", String(params.limit ?? 50));
+  if (params.failedOnly) search.set("failed_only", "true");
+  if (params.startingAfter) search.set("starting_after", params.startingAfter);
+  return getJson<ProxyWebshareActivityPage>(
+    `/api/proxies/webshare/activity?${search.toString()}`,
+    signal,
+  );
+}
+
+export interface ProxyWebshareHealthCheck {
+  group: string;
+  checked: number;
+  alive: number;
+  failed: number;
+  duration_ms: number;
+  checked_at: string;
+}
+
+export function checkProxyWebshareHealth(): Promise<ProxyWebshareHealthCheck> {
+  return sendJson<ProxyWebshareHealthCheck>(
+    "/api/proxies/webshare/healthcheck",
+    "POST",
+  );
 }
 
 export function getProxyWebshareConfig(

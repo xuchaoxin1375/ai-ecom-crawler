@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -12,7 +13,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -35,12 +36,15 @@ from .models import (
     ListenerInfo,
     ProxyError,
     TrafficSample,
+    WebshareSettings,
     isoformat,
     utc_now,
 )
 from .settings import ManualInstance, ProxySettingsStore
 from .webshare import (
     WebshareClient,
+    activity_summary,
+    bandwidth_summary,
     build_pool,
     parse_download_list,
     proxy_credentials,
@@ -52,6 +56,7 @@ from .webshare_config import (
     CONFIG_FILENAME,
     DEFAULT_CONTROLLER,
     DEFAULT_MIXED_PORT,
+    GROUP_PLANS,
     MAX_BACKUPS,
     PROVIDER_FILENAME,
     PROVIDER_NAME,
@@ -62,11 +67,22 @@ from .webshare_config import (
 )
 
 DISCOVERY_TTL_SECONDS = 60.0
+DISCOVERY_CONNECT_TIMEOUT = 0.35
 STRUCTURE_TTL_SECONDS = 15.0
 TRAFFIC_TTL_SECONDS = 4.0
 MAX_TRAFFIC_SAMPLES = 120
 MAX_CONNECTIONS = 200
 WEBSHARE_MAX_PUBLIC_PROXIES = 200
+WEBSHARE_PLAN_TTL_SECONDS = 3600.0
+
+
+@dataclass(frozen=True)
+class WebshareUsageSample:
+    account: dict[str, Any]
+    settings: WebshareSettings
+    plan_at: float
+    sampled_at: float
+    fetched_at: str
 
 
 class ProxyMonitor:
@@ -98,6 +114,8 @@ class ProxyMonitor:
         self._webshare_at = 0.0
         self._webshare_error: dict[str, str] | None = None
         self._webshare_credentials: dict[str, dict[str, Any]] = {}
+        self._webshare_usage: WebshareUsageSample | None = None
+        self._webshare_usage_lock = threading.Lock()
         self._webshare_config_lock = threading.Lock()
 
     # ------------------------------------------------------------------
@@ -116,8 +134,8 @@ class ProxyMonitor:
             manual = self.settings.manual_instances()
             discovered = list(self._discovery_fn(manual))
             if discovered:
-                # Probe controllers concurrently; each has a 1.5s timeout, so a
-                # sequential loop would multiply the wait by instance count.
+                # Probe controllers concurrently to keep independent waits off
+                # the same critical path.
                 with ThreadPoolExecutor(max_workers=min(6, len(discovered))) as pool:
                     list(pool.map(self._probe_instance, discovered))
             with self._lock:
@@ -137,7 +155,14 @@ class ProxyMonitor:
                 return list(self._instances.values())
 
     def _probe_instance(self, instance: InstanceInfo) -> None:
-        client = self._mihomo_factory(instance.controller, instance.secret, timeout=1.5)
+        # An unused loopback port can consume the full TCP connect timeout on
+        # Windows. Keep the HTTP read budget for controllers that accept it.
+        client = self._mihomo_factory(
+            instance.controller,
+            instance.secret,
+            timeout=1.5,
+            connect_timeout=DISCOVERY_CONNECT_TIMEOUT,
+        )
         try:
             version = client.version()
             instance.version = str(version.get("version") or "")
@@ -534,11 +559,27 @@ class ProxyMonitor:
                 download_url=payload.get("download_url") if "download_url" in payload else None,
                 outbound_proxy=payload.get("outbound_proxy") if "outbound_proxy" in payload else None,
                 refresh_interval=payload.get("refresh_interval") if "refresh_interval" in payload else None,
+                health_check_interval=payload.get("health_check_interval")
+                if "health_check_interval" in payload
+                else None,
                 enabled=payload.get("enabled") if "enabled" in payload else None,
             )
-            self._webshare_pool = None
-            self._webshare_at = 0.0
-            self._webshare_error = None
+            # Changing only the mihomo health-check cadence does not invalidate
+            # the account snapshot or credentials.
+            if any(
+                key in payload
+                for key in (
+                    "api_key",
+                    "download_url",
+                    "outbound_proxy",
+                    "enabled",
+                )
+            ):
+                self._webshare_pool = None
+                self._webshare_at = 0.0
+                self._webshare_error = None
+                self._webshare_credentials = {}
+                self._webshare_usage = None
             return self.settings.masked()
 
     def test_webshare(self) -> dict[str, Any]:
@@ -563,7 +604,111 @@ class ProxyMonitor:
         finally:
             client.close()
 
-    def webshare_view(self, *, refresh: bool = False) -> dict[str, Any]:
+    def webshare_usage(self, *, refresh: bool = False) -> dict[str, Any]:
+        with self._webshare_usage_lock:
+            with self._lock:
+                settings = self.settings.webshare()
+                sample = self._webshare_usage
+            mode = "api" if settings.api_key else "download" if settings.download_url else "none"
+            view: dict[str, Any] = {
+                "mode": mode,
+                "bandwidth": None,
+                "subscription": None,
+                "requests": None,
+                "fetched_at": "",
+                "error": None,
+            }
+            if mode != "api":
+                return view
+            if sample is not None and sample.settings != settings:
+                sample = None
+            now = time.monotonic()
+            if refresh or sample is None or now - sample.sampled_at >= settings.refresh_interval:
+                try:
+                    sample = self._read_webshare_usage(settings, sample, now)
+                except ProxyError as exc:
+                    view["error"] = {"code": exc.code, "message": exc.message}
+                else:
+                    with self._lock:
+                        if self.settings.webshare() != settings:
+                            raise ProxyError("WEBSHARE_SETTINGS_CHANGED", "Webshare 设置已变更，请重试", 409)
+                        self._webshare_usage = sample
+            if sample is not None:
+                summary = usage_summary(sample.account["plan"], sample.account["stats"])
+                view["bandwidth"] = bandwidth_summary(sample.account["plan"], sample.account["stats"])
+                view["subscription"] = subscription_summary(
+                    dict(sample.account.get("subscription") or {})
+                )
+                view["requests"] = {
+                    "total": summary["stats"]["requests_total"],
+                    "successful": summary["stats"]["requests_successful"],
+                    "failed": summary["stats"]["requests_failed"],
+                    "last_request_sent_at": summary["stats"]["last_request_sent_at"],
+                }
+                view["fetched_at"] = sample.fetched_at
+            return view
+
+    def webshare_activity(
+        self,
+        *,
+        minutes: int = 30,
+        failed_only: bool = False,
+        limit: int = 50,
+        starting_after: str = "",
+    ) -> dict[str, Any]:
+        """Return a masked page of recent Webshare proxy activity."""
+
+        settings = self.settings.webshare()
+        if not settings.api_key:
+            raise ProxyError(
+                "WEBSHARE_NOT_CONFIGURED",
+                "最近请求需要 Webshare API key",
+                400,
+            )
+        with self._lock:
+            cached = self._webshare_pool
+            plan_id = str((cached or {}).get("plan_id") or "").strip() or None
+        client = self._webshare_factory(
+            settings.api_key,
+            outbound_proxy=settings.outbound_proxy,
+        )
+        try:
+            data = client.activity(
+                plan_id,
+                limit=limit,
+                starting_after=starting_after,
+                minutes=minutes,
+                failed_only=failed_only,
+            )
+        finally:
+            client.close()
+        return {
+            "mode": "api",
+            "fetched_at": isoformat(utc_now()),
+            **activity_summary(
+                data,
+                minutes=minutes,
+                failed_only=failed_only,
+                limit=limit,
+            ),
+        }
+
+    def _read_webshare_usage(
+        self, settings: WebshareSettings, previous: WebshareUsageSample | None, now: float
+    ) -> WebshareUsageSample:
+        client = self._webshare_factory(settings.api_key, outbound_proxy=settings.outbound_proxy)
+        try:
+            if previous is not None and now - previous.plan_at < WEBSHARE_PLAN_TTL_SECONDS:
+                account = previous.account | {"stats": client.stats(previous.account["plan_id"])}
+                plan_at = previous.plan_at
+            else:
+                account = client.usage()
+                plan_at = now
+        finally:
+            client.close()
+        return WebshareUsageSample(account, settings, plan_at, time.monotonic(), isoformat(utc_now()))
+
+    def webshare_view(self, *, refresh: bool = False, nodes_only: bool = False) -> dict[str, Any]:
         """Return the pool view.
 
         The proxy list is stable, so a normal read uses the cached list and
@@ -580,6 +725,8 @@ class ProxyMonitor:
                 "pool": None,
                 "error": None,
             }
+        if nodes_only and not refresh:
+            return self._read_webshare_nodes(settings)
         now = time.monotonic()
         ttl = max(60, settings.refresh_interval)
         with self._lock:
@@ -593,17 +740,31 @@ class ProxyMonitor:
                 "error": self._webshare_error,
             }
         try:
+            credentials = None
             if not refresh and cached_pool is not None:
                 # Node list unchanged; refresh only the bandwidth/request
                 # counters so the page stays current without a 5-request pull.
                 pool = self._refresh_webshare_usage(settings, cached_pool)
             else:
-                with self._lock:
-                    # Node ids can change when the user re-pulls the list;
-                    # drop credentials so tests cannot target a stale node.
-                    self._webshare_credentials = {}
-                pool = self._fetch_webshare(settings)
+                pool, credentials = self._fetch_webshare(settings, nodes_only=nodes_only)
+            with self._lock:
+                if self.settings.webshare() != settings:
+                    raise ProxyError("WEBSHARE_SETTINGS_CHANGED", "Webshare 设置已变更，请重试", 409)
+                if credentials is not None:
+                    try:
+                        self._save_webshare_nodes(settings, pool)
+                    except OSError as exc:
+                        if nodes_only:
+                            raise ProxyError("WEBSHARE_CACHE_WRITE_FAILED", "无法保存 Webshare 节点缓存", 500) from exc
+                    self._webshare_credentials = credentials
+                self._webshare_pool = pool
+                self._webshare_at = 0.0 if nodes_only else time.monotonic()
+                self._webshare_error = None
+            if nodes_only:
+                return self._read_webshare_nodes(settings)
         except ProxyError as exc:
+            if nodes_only:
+                return self._read_webshare_nodes(settings) | {"error": {"code": exc.code, "message": exc.message}}
             with self._lock:
                 cached = self._public_webshare(self._webshare_pool) if self._webshare_pool else None
                 self._webshare_error = {"code": exc.code, "message": exc.message}
@@ -613,10 +774,6 @@ class ProxyMonitor:
                 "pool": cached,
                 "error": self._webshare_error,
             }
-        with self._lock:
-            self._webshare_pool = pool
-            self._webshare_at = time.monotonic()
-            self._webshare_error = None
         return {
             "configured": True,
             "settings": settings.masked(),
@@ -718,6 +875,49 @@ class ProxyMonitor:
         self._audit_webshare_test(str(proxy_id), result["ok"], result["tested_at"])
         return result
 
+    def check_webshare_health(self) -> dict[str, Any]:
+        """Run one explicit health check for the Webshare provider group.
+
+        Automatic checks are intentionally infrequent; this endpoint gives the
+        operator an on-demand check without changing the generated config.
+        """
+
+        target = self._webshare_target()
+        if target is None:
+            raise ProxyError(
+                "WEBSHARE_CONFIG_TARGET_MISSING",
+                "没有发现带配置路径的 mihomo 实例，无法检查 Webshare 节点",
+                409,
+            )
+        group = GROUP_PLANS[0].name
+        started = time.monotonic()
+        client = self._mihomo_factory(target.controller, target.secret, timeout=2.0)
+        try:
+            proxies = client.proxies().get("proxies") or {}
+            group_data = proxies.get(group) if isinstance(proxies, Mapping) else None
+            expected = (
+                len(group_data.get("all") or [])
+                if isinstance(group_data, Mapping)
+                else 0
+            )
+            delays = client.group_delay(group)
+        finally:
+            client.close()
+        alive = sum(
+            1
+            for value in delays.values()
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0
+        )
+        checked = expected or len(delays)
+        return {
+            "group": group,
+            "checked": checked,
+            "alive": alive,
+            "failed": max(0, checked - alive),
+            "duration_ms": round((time.monotonic() - started) * 1000),
+            "checked_at": isoformat(utc_now()),
+        }
+
     def _audit_webshare_test(self, proxy_id: str, ok: bool, tested_at: str) -> None:
         event = {
             "ts": tested_at,
@@ -736,7 +936,9 @@ class ProxyMonitor:
         except OSError:
             pass
 
-    def _fetch_webshare(self, settings: Any) -> dict[str, Any]:
+    def _fetch_webshare(
+        self, settings: WebshareSettings, *, nodes_only: bool = False
+    ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
         if settings.api_key:
             client = self._webshare_factory(
                 settings.api_key,
@@ -744,25 +946,88 @@ class ProxyMonitor:
             )
             try:
                 if hasattr(client, "snapshot_with_credentials"):
-                    pool, credentials = client.snapshot_with_credentials()
+                    with self._lock:
+                        usage = self._webshare_usage
+                    if nodes_only and usage is not None and usage.settings == settings and time.monotonic() - usage.plan_at < WEBSHARE_PLAN_TTL_SECONDS:
+                        return client.snapshot_with_credentials(account=usage.account)
+                    return client.snapshot_with_credentials(nodes_only=nodes_only)
                 else:  # test doubles that only implement snapshot()
-                    pool, credentials = client.snapshot(), {}
+                    return client.snapshot(), {}
             finally:
                 client.close()
-            self._remember_webshare_credentials(credentials)
-            return pool
         text = self._fetch_download_list(settings.download_url, settings.outbound_proxy)
         raw = parse_download_list(text)
-        self._remember_webshare_credentials(proxy_credentials(raw))
-        return build_pool(raw, source="download", fetched_at=utc_now())
+        credentials = proxy_credentials(raw)
+        return build_pool(raw, source="download", fetched_at=utc_now()), credentials
 
-    def _remember_webshare_credentials(
-        self, credentials: Mapping[str, Mapping[str, Any]]
-    ) -> None:
+    @staticmethod
+    def _webshare_nodes_source(settings: WebshareSettings) -> str:
+        source = f"api:{settings.api_key}" if settings.api_key else f"download:{settings.download_url}"
+        return hashlib.sha256(source.encode()).hexdigest()
+
+    def _read_webshare_nodes(self, settings: WebshareSettings) -> dict[str, Any]:
+        pool = None
+        try:
+            cache = json.loads(
+                (self.proxy_dir / "webshare-nodes.json").read_text(encoding="utf-8")
+            )
+            if isinstance(cache, dict) and cache.get("source") == self._webshare_nodes_source(settings):
+                pool = cache.get("pool")
+        except FileNotFoundError:
+            pool = self._read_applied_webshare_nodes()
+        except (OSError, ValueError):
+            pass
         with self._lock:
-            self._webshare_credentials = {
-                str(key): dict(value) for key, value in credentials.items()
-            }
+            can_test_nodes = bool(
+                settings.api_key and self._webshare_credentials
+                and isinstance(pool, dict) and pool.get("source") == "api"
+            )
+        return {
+            "configured": True,
+            "settings": settings.masked(),
+            "pool": pool if isinstance(pool, dict) else None,
+            "error": None,
+            "can_test_nodes": can_test_nodes,
+        }
+
+    def _read_applied_webshare_nodes(self) -> dict[str, Any] | None:
+        state = self._read_webshare_state()
+        if not state or state.get("rolled_back_at") or not state.get("provider_path"):
+            return None
+        try:
+            provider = yaml.safe_load(Path(state["provider_path"]).read_text(encoding="utf-8"))
+        except (OSError, ValueError, yaml.YAMLError):
+            return None
+        entries = provider.get("proxies") if isinstance(provider, Mapping) else None
+        if not isinstance(entries, list):
+            return None
+        raw = []
+        for item in entries:
+            if not isinstance(item, Mapping) or not item.get("server"):
+                continue
+            parts = str(item.get("name") or "").split("-")
+            raw.append({
+                "id": item.get("name"),
+                "proxy_address": item["server"],
+                "port": item.get("port"),
+                "country_code": parts[1] if len(parts) == 3 and parts[0] == "ws" else "",
+            })
+        return self._public_webshare(
+            build_pool(
+                raw,
+                source="provider",
+                fetched_at=state.get("provider_refreshed_at") or state.get("applied_at"),
+            )
+        )
+
+    def _save_webshare_nodes(self, settings: WebshareSettings, pool: Mapping[str, Any]) -> None:
+        self._write_private(
+            self.proxy_dir / "webshare-nodes.json",
+            json.dumps(
+                {"source": self._webshare_nodes_source(settings), "pool": self._public_webshare(pool)},
+                ensure_ascii=False,
+            ),
+        )
 
     def _fetch_download_list(self, url: str, outbound_proxy: str) -> str:
         if not url:
@@ -925,6 +1190,7 @@ class ProxyMonitor:
         provider_path = self._webshare_provider_path(target)
         if provider_path is None:
             provider_path = self._webshare_config_dir / PROVIDER_FILENAME
+        settings = self.settings.webshare()
         generated = build_generated_config(
             pool,
             credentials,
@@ -933,6 +1199,7 @@ class ProxyMonitor:
             mixed_port=target.mixed_port or DEFAULT_MIXED_PORT,
             controller=self._controller_address(target.controller),
             secret=target.secret,
+            health_check_interval=settings.health_check_interval,
         )
         return generated, pool
 

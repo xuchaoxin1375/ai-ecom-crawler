@@ -14,6 +14,31 @@ interface TablePreferencesOptions<T> {
   onSortChange?: (sort: TableSort) => void;
 }
 
+export function sortTableRows<T>(
+  rows: T[],
+  columns: DataTableColumn<T>[],
+  sort: TableSort,
+): T[] {
+  if (!sort) return rows;
+  const column = columns.find((item) => item.key === sort.key);
+  const valueOf = column?.sortValue;
+  if (!valueOf) return rows;
+  const direction = sort.direction === "asc" ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const left = valueOf(a);
+    const right = valueOf(b);
+    if (typeof left === "number" && typeof right === "number") {
+      return (left - right) * direction;
+    }
+    return (
+      String(left ?? "").localeCompare(String(right ?? ""), "zh-CN", {
+        numeric: true,
+        sensitivity: "base",
+      }) * direction
+    );
+  });
+}
+
 export interface TablePreferences<T> {
   tableKey: string;
   allColumns: DataTableColumn<T>[];
@@ -128,24 +153,7 @@ export function useTablePreferences<T>({
   }
 
   function sortRows(rows: T[]): T[] {
-    if (!sort) return rows;
-    const column = columns.find((item) => item.key === sort.key);
-    const valueOf = column?.sortValue;
-    if (!valueOf) return rows;
-    const direction = sort.direction === "asc" ? 1 : -1;
-    return [...rows].sort((a, b) => {
-      const left = valueOf(a);
-      const right = valueOf(b);
-      if (typeof left === "number" && typeof right === "number") {
-        return (left - right) * direction;
-      }
-      return (
-        String(left ?? "").localeCompare(String(right ?? ""), "zh-CN", {
-          numeric: true,
-          sensitivity: "base",
-        }) * direction
-      );
-    });
+    return sortTableRows(rows, columns, sort);
   }
 
   const visibleColumns = useMemo(

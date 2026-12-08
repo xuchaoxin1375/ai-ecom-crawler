@@ -140,7 +140,38 @@ class WebshareConfigBuilderTests(unittest.TestCase):
             generated.config["proxy-groups"][2]["filter"],
             "ws-(gb|de|fr|it|es)-",
         )
+        health = generated.config["proxy-providers"][PROVIDER_NAME]["health-check"]
+        self.assertEqual(health["interval"], 86400)
+        self.assertTrue(health["enable"])
+        self.assertEqual(generated.config["proxy-groups"][0]["interval"], 86400)
+        self.assertEqual(generated.summary["health_check_interval"], 86400)
         self.assertEqual(generated.config["rules"], ["MATCH,WEBSHARE-ALL"])
+
+    def test_health_check_interval_can_be_manual_or_shortened(self) -> None:
+        manual = build_generated_config(
+            self.pool,
+            self.credentials,
+            provider_path=Path("provider.yaml"),
+            health_check_interval=0,
+        )
+        health = manual.config["proxy-providers"][PROVIDER_NAME]["health-check"]
+        self.assertEqual(health["interval"], 0)
+        self.assertFalse(health["enable"])
+        self.assertEqual(manual.config["proxy-groups"][0]["interval"], 0)
+
+        frequent = build_generated_config(
+            self.pool,
+            self.credentials,
+            provider_path=Path("provider.yaml"),
+            health_check_interval=21600,
+        )
+        self.assertEqual(
+            frequent.config["proxy-providers"][PROVIDER_NAME]["health-check"][
+                "interval"
+            ],
+            21600,
+        )
+        self.assertEqual(frequent.config["proxy-groups"][0]["interval"], 21600)
 
     def test_duplicate_and_missing_credentials_are_skipped(self) -> None:
         raw = self.raw + [
@@ -201,6 +232,16 @@ class FakeMihomo:
     def refresh_provider(self, name: str) -> None:
         FakeMihomo.calls.append(("refresh", name))
 
+    def group_delay(
+        self,
+        name: str,
+        *,
+        url: str = "",
+        timeout_ms: int = 5000,
+    ) -> dict[str, Any]:
+        FakeMihomo.calls.append(("group_delay", name))
+        return {"ws-us-001": 120, "ws-de-001": 0}
+
 
 class WebshareConfigServiceTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -224,7 +265,7 @@ class WebshareConfigServiceTests(unittest.TestCase):
         self.monitor = ProxyMonitor(
             self.root,
             discovery_fn=lambda _manual: [self.target],
-            mihomo_factory=lambda controller, secret, timeout=2.0: FakeMihomo(
+            mihomo_factory=lambda controller, secret, timeout=2.0, **_client_options: FakeMihomo(
                 controller, secret, timeout
             ),
         )
@@ -260,6 +301,14 @@ class WebshareConfigServiceTests(unittest.TestCase):
             (Path(self.target.home) / RUNTIME_CONFIG_FILENAME).exists()
         )
         self.assertEqual(self.live.read_text(encoding="utf-8"), "mixed-port: 17397\n")
+
+    def test_manual_health_check_uses_all_group(self) -> None:
+        result = self.monitor.check_webshare_health()
+        self.assertEqual(result["group"], "WEBSHARE-ALL")
+        self.assertEqual(result["checked"], 2)
+        self.assertEqual(result["alive"], 1)
+        self.assertEqual(result["failed"], 1)
+        self.assertIn(("group_delay", "WEBSHARE-ALL"), FakeMihomo.calls)
 
     def test_apply_writes_config_backup_and_reloads(self) -> None:
         with patch.object(

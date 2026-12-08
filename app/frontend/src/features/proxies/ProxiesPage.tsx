@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw, RotateCw } from "lucide-react";
+import { ChevronDown, RefreshCw, RotateCw } from "lucide-react";
 
 import {
   getProxyInstance,
   getProxyInstances,
   getProxyOverview,
-  getProxyWebshare,
+  getProxyWebshareNodes,
+  getProxyWebshareUsage,
   getProxyWebshareConfig,
   getProxyWebshareSettings,
+  checkProxyWebshareHealth,
   refreshProxyWebshare,
   refreshProxyWebshareProvider,
   applyProxyWebshareConfig,
@@ -43,8 +45,13 @@ import { SplitPane } from "../../components/ui/SplitPane";
 import { Tabs } from "../../components/ui/Tabs";
 import { Toast, useToast } from "../../components/ui/Toast";
 import { ProxyInstanceDetail } from "./ProxyInstanceDetail";
+import { WebshareActivityDialog } from "./WebshareActivityDialog";
 import { WebshareConfigPanel } from "./WebshareConfigPanel";
-import { WebsharePanel } from "./WebsharePanel";
+import {
+  WebsharePanel,
+  parseWebsharePage,
+  parseWebsharePageSize,
+} from "./WebsharePanel";
 import { instanceStatusLabel, instanceStatusTone } from "./proxyFormat";
 
 const PAGE_TABS = [
@@ -99,6 +106,11 @@ export function ProxiesPage() {
     null,
   );
   const [configError, setConfigError] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [webshareConfigOpen, setWebshareConfigOpen] = useState(false);
+  const nodePage = parseWebsharePage(searchParams.get("node_page"));
+  const nodePageSize = parseWebsharePageSize(searchParams.get("node_size"));
 
   const overview = useQuery({
     queryKey: ["proxies", "overview"],
@@ -139,24 +151,46 @@ export function ProxiesPage() {
     refetchInterval: 5_000,
     refetchIntervalInBackground: false,
   });
+  const refreshWebshareMutation = useMutation({
+    mutationFn: refreshProxyWebshare,
+    onSuccess: (data) => {
+      queryClient.setQueryData(["proxies", "webshare"], data);
+      queryClient.invalidateQueries({ queryKey: ["proxies", "webshare", "config"] });
+      if (data.error) showToast("error", data.error.message);
+      else showToast("success", "Webshare 池已刷新");
+    },
+    onError: (error) => showToast("error", errorText(error)),
+  });
   const webshare = useQuery({
     queryKey: ["proxies", "webshare"],
-    queryFn: ({ signal }) => getProxyWebshare(false, signal),
+    queryFn: ({ signal }) => getProxyWebshareNodes(signal),
     enabled: tab === "pools",
-    refetchInterval: 60_000,
+    staleTime: Infinity,
+  });
+  const webshareUsage = useQuery({
+    queryKey: ["proxies", "webshare-usage"],
+    queryFn: ({ signal }) => getProxyWebshareUsage(false, signal),
+    enabled: tab === "pools",
+    staleTime: 60_000,
+    refetchInterval: (query) => (query.state.data?.mode === "api" ? 60_000 : false),
     refetchIntervalInBackground: false,
+  });
+  const refreshUsageMutation = useMutation({
+    mutationFn: () => getProxyWebshareUsage(true),
+    onSuccess: (data) => queryClient.setQueryData(["proxies", "webshare-usage"], data),
+    onError: (error) => showToast("error", errorText(error)),
   });
   const settings = useQuery({
     queryKey: ["proxies", "settings"],
     queryFn: ({ signal }) => getProxyWebshareSettings(signal),
-    enabled: tab === "pools",
-    refetchInterval: 60_000,
-    refetchIntervalInBackground: false,
+    enabled: tab === "pools" && settingsOpen,
+    staleTime: 60_000,
   });
   const webshareConfig = useQuery({
     queryKey: ["proxies", "webshare", "config"],
     queryFn: ({ signal }) => getProxyWebshareConfig(signal),
-    enabled: tab === "pools",
+    enabled: tab === "pools" && webshareConfigOpen,
+    staleTime: 60_000,
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
   });
@@ -186,16 +220,6 @@ export function ProxiesPage() {
       setActionError(message);
       showToast("error", message);
     },
-  });
-
-  const refreshWebshareMutation = useMutation({
-    mutationFn: refreshProxyWebshare,
-    onSuccess: (data) => {
-      queryClient.setQueryData(["proxies", "webshare"], data);
-      queryClient.invalidateQueries({ queryKey: ["proxies", "webshare", "config"] });
-      showToast("success", "Webshare 池已刷新");
-    },
-    onError: (error) => showToast("error", errorText(error)),
   });
 
   const previewConfigMutation = useMutation({
@@ -271,6 +295,8 @@ export function ProxiesPage() {
     onSuccess: (data) => {
       queryClient.setQueryData(["proxies", "settings"], data);
       queryClient.invalidateQueries({ queryKey: ["proxies", "webshare"] });
+      refreshUsageMutation.reset();
+      queryClient.resetQueries({ queryKey: ["proxies", "webshare-usage"] });
       showToast("success", "Webshare 设置已保存");
     },
     onError: (error) => showToast("error", errorText(error)),
@@ -307,11 +333,25 @@ export function ProxiesPage() {
     onSettled: () => setTestingNodeId(null),
   });
 
+  const healthCheckMutation = useMutation({
+    mutationFn: checkProxyWebshareHealth,
+    onSuccess: (data) => {
+      showToast(
+        data.failed > 0 ? "info" : "success",
+        `节点检查完成：${data.alive} 可用 / ${data.failed} 失败 · ${data.duration_ms} ms`,
+      );
+      queryClient.invalidateQueries({ queryKey: ["proxies", "webshare"] });
+      queryClient.invalidateQueries({ queryKey: ["proxies", "webshare-usage"] });
+    },
+    onError: (error) => showToast("error", errorText(error)),
+  });
+
   const manualMutation = useMutation({
     mutationFn: updateProxyManualInstances,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["proxies", "settings"] });
       queryClient.invalidateQueries({ queryKey: ["proxies", "overview"] });
+      queryClient.invalidateQueries({ queryKey: ["proxies", "webshare", "config"] });
       showToast("success", "手动实例已更新");
     },
     onError: (error) => showToast("error", errorText(error)),
@@ -324,8 +364,10 @@ export function ProxiesPage() {
     refreshProviderMutation.isPending;
   const webshareBusy =
     refreshWebshareMutation.isPending ||
+    refreshUsageMutation.isPending ||
     saveSettingsMutation.isPending ||
     testMutation.isPending ||
+    healthCheckMutation.isPending ||
     manualMutation.isPending ||
     configBusy;
 
@@ -349,9 +391,23 @@ export function ProxiesPage() {
       if (activeId) snapshot.refetch();
       return;
     }
+    if (!refreshUsageMutation.isPending) refreshUsageMutation.mutate();
     webshare.refetch();
-    settings.refetch();
-    webshareConfig.refetch();
+    if (settingsOpen) settings.refetch();
+    if (webshareConfigOpen) webshareConfig.refetch();
+  }
+
+  function retryWebshare() {
+    if (
+      !readOnly &&
+      webshare.data?.error &&
+      refreshWebshareMutation.data?.error &&
+      !webshare.error
+    ) {
+      refreshWebshareMutation.mutate();
+    } else {
+      webshare.refetch();
+    }
   }
 
   function copy(text: string, label: string) {
@@ -364,6 +420,11 @@ export function ProxiesPage() {
   const totals = overview.data?.totals;
   const overviewPending = overview.isPending && !overview.data;
   const websharePending = webshare.isPending && !webshare.data;
+  const usage = webshareUsage.data;
+  const usageError = usage?.bandwidth
+    ? null
+    : (refreshUsageMutation.error ?? webshareUsage.error);
+  const usageLoading = webshareUsage.isFetching || refreshUsageMutation.isPending;
   const activeInstanceLabel =
     instances.find((item) => item.id === activeId)?.label ?? "实例";
 
@@ -372,7 +433,7 @@ export function ProxiesPage() {
       <PageHeader
         eyebrow="运行监控"
         title="代理监控"
-        description="按页签查看本机 mihomo 实例和代理池；实例页负责高频控制，代理池页按供应商查看账号、分组和成员。"
+        description="查看本机 mihomo 实例和 Webshare 出口池；实例页负责高频控制，代理池页聚焦账号流量、节点名单与配置。"
         actions={
           <>
             <Button variant="secondary" onClick={refresh}>
@@ -413,7 +474,7 @@ export function ProxiesPage() {
       />
 
       {tab === "instances" ? (
-        <>
+        <div role="tabpanel" aria-label="mihomo 实例" className="space-y-6">
           {overview.error ? (
             <ErrorNotice
               title="无法读取代理概览"
@@ -579,17 +640,11 @@ export function ProxiesPage() {
               ) : null}
             </main>
           </SplitPane>
-        </>
+        </div>
       ) : (
-        <section className="space-y-4">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold text-ink">代理池</h2>
-              <p className="mt-1 text-sm text-ink-2">
-                按供应商查看账号、套餐、国家分组和代理成员；其他供应商接入时沿用此页签。
-              </p>
-            </div>
-            {POOL_PROVIDERS.length > 1 ? (
+        <section className="space-y-4" role="tabpanel" aria-label="代理池">
+          {POOL_PROVIDERS.length > 1 ? (
+            <div className="flex justify-end">
               <label className="flex flex-col gap-1 text-xs text-ink-3">
                 供应商
                 <Select
@@ -604,22 +659,63 @@ export function ProxiesPage() {
                   ))}
                 </Select>
               </label>
-            ) : (
-              <Badge tone="info" dot={false}>
-                {activeProvider.label}
-              </Badge>
-            )}
-          </div>
+            </div>
+          ) : null}
           {activeProvider.id === "webshare" ? (
             <>
               <WebsharePanel
+                usage={usage}
+                usageLoading={usageLoading}
+                usageError={
+                  usageError
+                    ? errorText(usageError)
+                    : usage?.error
+                      ? usage.error.message
+                      : ""
+                }
+                onRetryUsage={() => refreshUsageMutation.mutate()}
                 view={webshare.data}
                 settings={settings.data}
+                settingsOpen={settingsOpen}
+                onSettingsOpenChange={setSettingsOpen}
+                onOpenSettings={() => {
+                  setSettingsOpen(true);
+                  document
+                    .getElementById("webshare-settings")
+                    ?.scrollIntoView({ behavior: "smooth", block: "start" });
+                }}
+                onOpenActivity={() => setActivityOpen(true)}
+                canViewActivity={usage?.mode === "api"}
+                onCheckHealth={() => healthCheckMutation.mutate()}
+                checkingHealth={healthCheckMutation.isPending}
+                settingsLoading={settings.isFetching}
+                settingsError={settings.error ? errorText(settings.error) : ""}
+                onRetrySettings={() => settings.refetch()}
                 selectedGroup={poolGroup}
+                page={nodePage}
+                pageSize={nodePageSize}
+                onPageChange={(page) =>
+                  updateParams({ node_page: page <= 1 ? "" : String(page) })
+                }
+                onPageSizeChange={(size) =>
+                  updateParams({
+                    node_size: size === 20 ? "" : String(size),
+                    node_page: "",
+                  })
+                }
                 readOnly={readOnly}
                 busy={webshareBusy}
                 loading={websharePending}
-                onGroupChange={(group) => updateParams({ pool: group })}
+                updating={webshare.isFetching && Boolean(webshare.data)}
+                reloadingNodes={refreshWebshareMutation.isPending}
+                loadError={webshare.error ? errorText(webshare.error) : ""}
+                onRetry={retryWebshare}
+                onGroupChange={(group) =>
+                  updateParams({
+                    pool: group === "all" ? "" : group,
+                    node_page: "",
+                  })
+                }
                 onRefresh={() => refreshWebshareMutation.mutate()}
                 onSaveSettings={(payload: ProxyWebshareSettingsUpdate) =>
                   saveSettingsMutation.mutate(payload)
@@ -632,19 +728,43 @@ export function ProxiesPage() {
                 nodeTests={nodeTests}
                 onTestNode={(proxyId) => nodeTestMutation.mutate(proxyId)}
               />
-              <WebshareConfigPanel
-                view={webshareConfig.data}
-                loading={webshareConfig.isPending && !webshareConfig.data}
-                busy={configBusy}
-                readOnly={readOnly}
-                preview={configPreview}
-                previewPending={previewConfigMutation.isPending}
-                error={configError}
-                onPreview={() => previewConfigMutation.mutate()}
-                onApply={() => applyConfigMutation.mutate()}
-                onRollback={() => rollbackConfigMutation.mutate()}
-                onRefreshProvider={() => refreshProviderMutation.mutate()}
-              />
+              <details
+                id="webshare-config"
+                className="group/config rounded-panel border border-line bg-surface"
+                open={webshareConfigOpen}
+                onToggle={(event) => {
+                  if (event.target === event.currentTarget)
+                    setWebshareConfigOpen(event.currentTarget.open);
+                }}
+              >
+                <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-semibold text-ink sm:px-6">
+                  <ChevronDown
+                    size={16}
+                    className="shrink-0 -rotate-90 group-open/config:rotate-0"
+                    aria-hidden="true"
+                  />
+                  mihomo 配置
+                </summary>
+                {webshareConfigOpen ? (
+                  <WebshareConfigPanel
+                    view={webshareConfig.data}
+                    loading={webshareConfig.isFetching}
+                    loadError={
+                      webshareConfig.error ? errorText(webshareConfig.error) : ""
+                    }
+                    onRetry={() => webshareConfig.refetch()}
+                    busy={configBusy}
+                    readOnly={readOnly}
+                    preview={configPreview}
+                    previewPending={previewConfigMutation.isPending}
+                    error={configError}
+                    onPreview={() => previewConfigMutation.mutate()}
+                    onApply={() => applyConfigMutation.mutate()}
+                    onRollback={() => rollbackConfigMutation.mutate()}
+                    onRefreshProvider={() => refreshProviderMutation.mutate()}
+                  />
+                ) : null}
+              </details>
             </>
           ) : (
             <EmptyState
@@ -690,6 +810,8 @@ export function ProxiesPage() {
           setCloseAllOpen(false);
         }}
       />
+
+      <WebshareActivityDialog open={activityOpen} onOpenChange={setActivityOpen} />
 
       <Toast toast={toast} onDismiss={dismissToast} />
     </div>

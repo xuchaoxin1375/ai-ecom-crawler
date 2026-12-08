@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import hashlib
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,7 @@ from .settings import ManualInstance
 MAX_CONFIG_BYTES = 5 * 1024 * 1024
 MAX_CONFIG_FILES = 40
 _PROCESS_HINTS = ("mihomo", "clash")
+ConfigReader = Callable[[Path], dict[str, Any] | None]
 
 
 def _read_yaml(path: Path) -> dict[str, Any] | None:
@@ -117,9 +119,9 @@ def _instance_from_config(
     config_path: Path | None,
     pid: int | None,
     source: str,
+    config: Mapping[str, Any] | None,
     secret_override: str = "",
 ) -> InstanceInfo | None:
-    config = _read_yaml(config_path) if config_path is not None else None
     config = config or {}
     secret = str(config.get("secret") or secret_override or "")
     mixed_port = config.get("mixed-port")
@@ -179,7 +181,7 @@ def _parse_cmdline(cmdline: Iterable[str]) -> dict[str, str]:
     return result
 
 
-def _process_candidates() -> list[InstanceInfo]:
+def _process_candidates(read_config: ConfigReader) -> list[InstanceInfo]:
     try:
         import psutil
     except ImportError:  # pragma: no cover - psutil is a runtime dependency
@@ -203,9 +205,9 @@ def _process_candidates() -> list[InstanceInfo]:
             config_path = Path(parsed["config"]).expanduser() if parsed.get("config") else None
             if config_path is not None and home is not None and not config_path.is_absolute():
                 config_path = home / config_path
+            config = read_config(config_path) if config_path is not None else None
             controller = _normalize_controller(parsed.get("controller"))
             if controller is None:
-                config = _read_yaml(config_path) if config_path is not None else None
                 controller = _normalize_controller((config or {}).get("external-controller"))
             if controller is None:
                 continue
@@ -216,6 +218,7 @@ def _process_candidates() -> list[InstanceInfo]:
                 config_path=config_path,
                 pid=int(info.get("pid") or 0) or None,
                 source="process",
+                config=config,
                 secret_override=str(parsed.get("secret") or ""),
             )
             if instance is not None:
@@ -261,10 +264,10 @@ def _known_config_paths() -> list[Path]:
     return unique
 
 
-def _config_candidates() -> list[InstanceInfo]:
+def _config_candidates(read_config: ConfigReader) -> list[InstanceInfo]:
     candidates: list[InstanceInfo] = []
     for path in _known_config_paths():
-        config = _read_yaml(path)
+        config = read_config(path)
         if not config:
             continue
         controller = _normalize_controller(config.get("external-controller"))
@@ -277,6 +280,7 @@ def _config_candidates() -> list[InstanceInfo]:
             config_path=path,
             pid=None,
             source="config",
+            config=config,
         )
         if instance is not None:
             stem = path.name.removesuffix(".generated.yaml").removesuffix(".yaml")
@@ -286,7 +290,9 @@ def _config_candidates() -> list[InstanceInfo]:
     return candidates
 
 
-def _manual_candidates(manual: Iterable[ManualInstance]) -> list[InstanceInfo]:
+def _manual_candidates(
+    manual: Iterable[ManualInstance], read_config: ConfigReader
+) -> list[InstanceInfo]:
     candidates: list[InstanceInfo] = []
     for item in manual:
         try:
@@ -294,13 +300,15 @@ def _manual_candidates(manual: Iterable[ManualInstance]) -> list[InstanceInfo]:
         except ProxyError:
             continue
         config_path = Path(item.config_path).expanduser() if item.config_path else None
+        existing_path = config_path if config_path and config_path.is_file() else None
         instance = _instance_from_config(
             controller,
             name="mihomo",
             home=config_path.parent if config_path is not None else None,
-            config_path=config_path if config_path and config_path.is_file() else None,
+            config_path=existing_path,
             pid=None,
             source="manual",
+            config=read_config(existing_path) if existing_path is not None else None,
             secret_override=item.secret,
         )
         if instance is None:
@@ -315,10 +323,14 @@ def discover_instances(
 ) -> list[InstanceInfo]:
     """Return deduplicated local instances, manual entries first."""
 
+    @cache
+    def read_config(path: Path) -> dict[str, Any] | None:
+        return _read_yaml(path)
+
     merged: dict[str, InstanceInfo] = {}
-    for instance in _manual_candidates(manual or []):
+    for instance in _manual_candidates(manual or [], read_config):
         merged[instance.controller] = instance
-    for instance in _process_candidates():
+    for instance in _process_candidates(read_config):
         current = merged.get(instance.controller)
         if current is None:
             merged[instance.controller] = instance
@@ -332,7 +344,7 @@ def discover_instances(
         current.listeners = current.listeners or instance.listeners
         current.provider_intervals = current.provider_intervals or instance.provider_intervals
         current.secret = current.secret or instance.secret
-    for instance in _config_candidates():
+    for instance in _config_candidates(read_config):
         current = merged.get(instance.controller)
         if current is None:
             merged[instance.controller] = instance

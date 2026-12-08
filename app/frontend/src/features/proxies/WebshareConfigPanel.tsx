@@ -11,6 +11,7 @@ import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { ConfirmActionDialog } from "../../components/ui/ConfirmActionDialog";
 import type { DataTableColumn } from "../../components/ui/DataTable";
+import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InlineNotice } from "../../components/ui/InlineNotice";
 import { ListTable } from "../../components/ui/ListTable";
 import { LoadingState } from "../../components/ui/LoadingState";
@@ -19,6 +20,8 @@ import { MetricStrip } from "../../components/ui/MetricStrip";
 interface WebshareConfigPanelProps {
   view: ProxyWebshareConfigView | undefined;
   loading: boolean;
+  loadError: string;
+  onRetry: () => void;
   busy: boolean;
   readOnly: boolean;
   preview: ProxyWebshareConfigPreview | null;
@@ -103,6 +106,8 @@ function configStatus(view: ProxyWebshareConfigView | undefined) {
 export function WebshareConfigPanel({
   view,
   loading,
+  loadError,
+  onRetry,
   busy,
   readOnly,
   preview,
@@ -125,11 +130,10 @@ export function WebshareConfigPanel({
   const canRollback = Boolean(view?.backups.some((backup) => backup.rollback_eligible));
 
   return (
-    <section className="space-y-4 rounded-panel border border-line bg-surface p-4 sm:p-5">
+    <section className="space-y-4 border-t border-line p-4 sm:p-5">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-ink">mihomo 配置</h3>
-          <p className="mt-1 max-w-3xl text-sm text-ink-2">
+          <p className="max-w-3xl text-sm text-ink-2">
             按国家/地区生成 load-balance 组和独立监听端口，欧洲国家聚合为一个 EU
             组；节点来自文件 provider，刷新节点不需要重写主配置。
           </p>
@@ -151,16 +155,20 @@ export function WebshareConfigPanel({
         </InlineNotice>
       ) : null}
 
-      {loading && !view ? (
+      {loading ? (
         <LoadingState
           label="正在读取 Webshare mihomo 配置"
           description="检查目标实例、provider、监听端口和备份"
         />
-      ) : !view ? (
-        <InlineNotice tone="warning" title="配置状态不可用">
-          暂时无法读取 mihomo 配置状态，请刷新或检查服务日志。
-        </InlineNotice>
-      ) : (
+      ) : loadError ? (
+        <ErrorNotice
+          compact
+          title="无法读取 mihomo 配置"
+          message={loadError}
+          onRetry={onRetry}
+        />
+      ) : null}
+      {view ? (
         <>
           <MetricStrip
             label="mihomo 配置概览"
@@ -368,7 +376,7 @@ export function WebshareConfigPanel({
             </details>
           ) : null}
         </>
-      )}
+      ) : null}
 
       <ConfirmActionDialog
         open={applyOpen}

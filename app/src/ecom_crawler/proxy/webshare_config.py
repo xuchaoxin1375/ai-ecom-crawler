@@ -25,7 +25,7 @@ RUNTIME_CONFIG_FILENAME = "webshare.generated.yaml"
 STATE_FILENAME = "state.json"
 BACKUP_DIRNAME = "backups"
 HEALTH_URL = "https://www.gstatic.com/generate_204"
-HEALTH_INTERVAL = 300
+HEALTH_INTERVAL = 86400
 HEALTH_TIMEOUT_MS = 5000
 HEALTH_EXPECTED_STATUS = 204
 DEFAULT_MIXED_PORT = 17397
@@ -223,11 +223,13 @@ def build_group_entries(
     nodes_by_country: Mapping[str, int],
     *,
     total: int,
+    health_check_interval: int = HEALTH_INTERVAL,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
     groups: list[dict[str, Any]] = []
     listeners: list[dict[str, Any]] = []
     summaries: list[dict[str, Any]] = []
     warnings: list[str] = []
+    interval = max(0, int(health_check_interval))
     for plan in GROUP_PLANS:
         if plan.key == "all":
             count = total
@@ -242,7 +244,7 @@ def build_group_entries(
             "strategy": "round-robin",
             "use": [PROVIDER_NAME],
             "url": HEALTH_URL,
-            "interval": HEALTH_INTERVAL,
+            "interval": interval,
             "expected-status": HEALTH_EXPECTED_STATUS,
         }
         if plan.filter:
@@ -279,7 +281,9 @@ def build_config(
     mixed_port: int,
     controller: str,
     secret: str = "",
+    health_check_interval: int = HEALTH_INTERVAL,
 ) -> dict[str, Any]:
+    interval = max(0, int(health_check_interval))
     config: dict[str, Any] = {
         "mixed-port": int(mixed_port),
         "allow-lan": False,
@@ -296,9 +300,9 @@ def build_config(
             "type": "file",
             "path": provider_reference,
             "health-check": {
-                "enable": True,
+                "enable": interval > 0,
                 "url": HEALTH_URL,
-                "interval": HEALTH_INTERVAL,
+                "interval": interval,
                 "timeout": HEALTH_TIMEOUT_MS,
                 "expected-status": HEALTH_EXPECTED_STATUS,
                 "lazy": False,
@@ -324,12 +328,14 @@ def build_generated_config(
     mixed_port: int = DEFAULT_MIXED_PORT,
     controller: str = DEFAULT_CONTROLLER,
     secret: str = "",
+    health_check_interval: int = HEALTH_INTERVAL,
 ) -> GeneratedWebshareConfig:
     nodes, nodes_by_country, warnings, skipped = build_provider_nodes(
         pool, credentials
     )
+    interval = max(0, int(health_check_interval))
     groups, listeners, group_summaries, group_warnings = build_group_entries(
-        nodes_by_country, total=len(nodes)
+        nodes_by_country, total=len(nodes), health_check_interval=interval
     )
     warnings.extend(group_warnings)
     provider = {"proxies": nodes}
@@ -342,6 +348,7 @@ def build_generated_config(
         mixed_port=mixed_port,
         controller=controller,
         secret=secret,
+        health_check_interval=interval,
     )
     provider_text = yaml_dump(provider)
     config_text = yaml_dump(config)
@@ -352,6 +359,7 @@ def build_generated_config(
         "listeners": listeners,
         "mixed_port": int(mixed_port),
         "controller": controller,
+        "health_check_interval": interval,
         "provider_path": provider_path.as_posix(),
         "config_hash": _hash_text(config_text),
         "provider_hash": _hash_text(provider_text),

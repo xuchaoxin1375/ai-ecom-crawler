@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from typing import Any, Self
 from urllib.parse import urlencode
 
@@ -18,6 +19,7 @@ from .models import (
     ProxyError,
     WebshareStatus,
     isoformat,
+    mask_proxy_address,
     parse_datetime,
     utc_now,
     validate_outbound_proxy,
@@ -122,6 +124,39 @@ class WebshareClient:
         data = self._request("/api/v2/stats/aggregate/", params={"plan_id": plan_id})
         return data if isinstance(data, dict) else {}
 
+    def activity(
+        self,
+        plan_id: str | int | None = None,
+        *,
+        limit: int = 50,
+        starting_after: str = "",
+        minutes: int = 30,
+        failed_only: bool = False,
+    ) -> dict[str, Any]:
+        """Read per-request activity, newest first.
+
+        Webshare caps the default window at six days and activity history at
+        90 days; callers pass an explicit lookback so the UI and the API agree
+        on the range. ``starting_after`` is the last activity timestamp from
+        the previous page, as documented by Webshare.
+        """
+
+        now = utc_now()
+        lookback = max(1, min(int(minutes), 24 * 90 * 60))
+        params: dict[str, Any] = {
+            "page_size": max(1, min(int(limit), 100)),
+            "timestamp__gte": isoformat(now - timedelta(minutes=lookback)),
+            "timestamp__lte": isoformat(now),
+        }
+        if plan_id:
+            params["plan_id"] = plan_id
+        if starting_after:
+            params["starting_after"] = starting_after
+        if failed_only:
+            params["error_reason"] = "*"
+        data = self._request("/api/v2/proxy/activity/", params=params)
+        return data if isinstance(data, dict) else {}
+
     def proxy_list(self, plan_id: str | int) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
         expected: int | None = None
@@ -175,12 +210,34 @@ class WebshareClient:
         }
 
     def snapshot_with_credentials(
-        self, plan_id: str | int | None = None
+        self,
+        plan_id: str | int | None = None,
+        *,
+        account: Mapping[str, Any] | None = None,
+        nodes_only: bool = False,
     ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+        if account is not None:
+            resolved_plan = account["plan_id"]
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                status_future = pool.submit(self.list_status, resolved_plan)
+                raw_proxies = self.proxy_list(resolved_plan)
+                list_status = status_future.result()
+            return build_pool(
+                raw_proxies,
+                subscription=account["subscription"],
+                plan=account["plan"],
+                stats=account["stats"],
+                list_status=list_status,
+                plan_id=resolved_plan,
+            ), proxy_credentials(raw_proxies)
         subscription = self.subscription()
         resolved_plan = str(plan_id or subscription.get("plan") or "").strip()
         if not resolved_plan:
             raise ProxyError("WEBSHARE_API_ERROR", "Webshare 订阅没有 plan_id", 502)
+        if nodes_only:
+            return self.snapshot_with_credentials(account={
+                "plan_id": resolved_plan, "subscription": subscription, "plan": {}, "stats": {},
+            })
         with ThreadPoolExecutor(max_workers=4) as pool:
             plan_future = pool.submit(self.plan, resolved_plan)
             stats_future = pool.submit(self.stats, resolved_plan)
@@ -278,6 +335,7 @@ def _plan_summary(plan: Mapping[str, Any]) -> dict[str, Any]:
 def subscription_summary(subscription: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "plan": subscription.get("plan"),
+        "term": subscription.get("term"),
         "will_renew": bool(subscription.get("will_renew")),
         "start_date": subscription.get("start_date"),
         "end_date": subscription.get("end_date"),
@@ -316,6 +374,56 @@ def _stats_summary(stats: Mapping[str, Any], plan: Mapping[str, Any]) -> dict[st
         "requests_failed": requests_failed,
         "last_request_sent_at": stats.get("last_request_sent_at"),
         "bandwidth_warning": bool(used_ratio is not None and used_ratio >= 0.9),
+    }
+
+
+def activity_summary(
+    data: Mapping[str, Any],
+    *,
+    minutes: int,
+    failed_only: bool,
+    limit: int,
+) -> dict[str, Any]:
+    """Public, masked per-request activity page.
+
+    Target host/domain is kept for debugging; client IPs, target IPs, auth
+    usernames and full proxy addresses are deliberately not returned.
+    """
+
+    results = data.get("results") if isinstance(data, Mapping) else None
+    raw_items = results if isinstance(results, list) else []
+    items: list[dict[str, Any]] = []
+    for row in raw_items:
+        if not isinstance(row, Mapping):
+            continue
+        error_reason = str(row.get("error_reason") or "").strip()
+        try:
+            byte_count = int(row.get("bytes") or 0)
+        except (TypeError, ValueError):
+            byte_count = 0
+        items.append(
+            {
+                "timestamp": row.get("timestamp") or "",
+                "protocol": row.get("protocol") or "",
+                "domain": row.get("domain") or "",
+                "hostname": row.get("hostname") or "",
+                "port": row.get("port"),
+                "bytes": byte_count,
+                "request_duration": row.get("request_duration"),
+                "error_reason": error_reason,
+                "success": not error_reason,
+                "proxy_address": mask_proxy_address(row.get("proxy_address")),
+            }
+        )
+    items = items[: max(0, min(int(limit), 100))]
+    has_more = bool(data.get("next")) if isinstance(data, Mapping) else False
+    return {
+        "items": items,
+        "count": int(data.get("count") or 0) if isinstance(data, Mapping) else 0,
+        "has_more": has_more,
+        "next_starting_after": items[-1]["timestamp"] if has_more and items else "",
+        "minutes": max(1, min(int(minutes), 24 * 90 * 60)),
+        "failed_only": bool(failed_only),
     }
 
 
@@ -364,6 +472,26 @@ def usage_summary(
         "plan": _plan_summary(plan_data),
         "stats": _stats_summary(stats_data, plan_data),
         "status": account_status(plan_data, stats_data),
+    }
+
+
+def bandwidth_summary(plan: Mapping[str, Any], stats: Mapping[str, Any]) -> dict[str, Any]:
+    try:
+        used = int(stats["bandwidth_total"])
+        if used < 0:
+            used = None
+    except (KeyError, TypeError, ValueError, OverflowError):
+        used = None
+    try:
+        limit = int(float(plan["bandwidth_limit"]) * 1024**3)
+        if limit <= 0:
+            limit = None
+    except (KeyError, TypeError, ValueError, OverflowError):
+        limit = None
+    return {
+        "used_bytes": used,
+        "limit_bytes": limit,
+        "remaining_bytes": max(0, limit - used) if limit is not None and used is not None else None,
     }
 
 

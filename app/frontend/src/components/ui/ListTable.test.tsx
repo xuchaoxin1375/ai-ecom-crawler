@@ -59,6 +59,24 @@ describe("ListTable", () => {
     expect(screen.getByRole("columnheader", { name: /名称/ })).toHaveClass("top-0");
   });
 
+  it("applies extra classes to the toolbar action group", () => {
+    render(
+      <ListTable
+        tableKey="test-list-actions"
+        caption="测试操作区"
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => row.id}
+        toolbarActionsClassName="hidden sm:flex"
+      />,
+    );
+
+    const viewToggle = screen.getByRole("group", { name: "表格视图" });
+    const toolbar = screen.getByRole("toolbar", { name: "测试操作区工具栏" });
+    expect(viewToggle).toBeInTheDocument();
+    expect(toolbar.lastElementChild).toHaveClass("hidden", "sm:flex");
+  });
+
   it("sorts rows and hides a column through the shared toolbar", async () => {
     render(
       <ListTable

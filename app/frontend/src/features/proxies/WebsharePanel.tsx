@@ -1,5 +1,15 @@
 import { useMemo, useState } from "react";
-import { RefreshCw, Save, Trash2, Wifi } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
+  Save,
+  ScrollText,
+  ShieldCheck,
+  Trash2,
+  Wifi,
+} from "lucide-react";
 
 import type {
   ProxyManualInstanceInput,
@@ -8,6 +18,7 @@ import type {
   ProxyWebshareNodeTest,
   ProxyWebshareProxy,
   ProxyWebshareSettingsUpdate,
+  ProxyWebshareUsage,
   ProxyWebshareView,
 } from "../../lib/api";
 import { formatBytes, formatNumber } from "../../lib/format";
@@ -16,14 +27,17 @@ import { Button } from "../../components/ui/Button";
 import { ConfirmActionDialog } from "../../components/ui/ConfirmActionDialog";
 import type { DataTableColumn } from "../../components/ui/DataTable";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InlineNotice } from "../../components/ui/InlineNotice";
-import { Input } from "../../components/ui/Input";
+import { Input, Select } from "../../components/ui/Input";
 import { ListTable } from "../../components/ui/ListTable";
 import { LoadingState } from "../../components/ui/LoadingState";
-import { MetricStrip } from "../../components/ui/MetricStrip";
+import { MetricStrip, type MetricItem } from "../../components/ui/MetricStrip";
 import { Switch } from "../../components/ui/Switch";
+import { sortTableRows, type TableSort } from "../../components/ui/tablePreferences";
 import {
   countryLabel,
+  formatDate,
   formatPercent,
   formatTimestamp,
   planStatusLabel,
@@ -31,13 +45,51 @@ import {
   webshareStatusTone,
 } from "./proxyFormat";
 
+export const WEBSHARE_PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
+
+const DEFAULT_PAGE_SIZE = 20;
+
+export function parseWebsharePageSize(value: string | null | undefined): number {
+  const parsed = Number(value);
+  return (WEBSHARE_PAGE_SIZE_OPTIONS as readonly number[]).includes(parsed)
+    ? parsed
+    : DEFAULT_PAGE_SIZE;
+}
+
+export function parseWebsharePage(value: string | null | undefined): number {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
+}
+
 interface WebsharePanelProps {
+  usage: ProxyWebshareUsage | undefined;
+  usageLoading: boolean;
+  usageError: string;
+  onRetryUsage: () => void;
   view: ProxyWebshareView | undefined;
   settings: ProxySettingsView | undefined;
+  settingsOpen: boolean;
+  settingsLoading: boolean;
+  settingsError: string;
+  onSettingsOpenChange: (open: boolean) => void;
+  onOpenSettings: () => void;
+  onOpenActivity: () => void;
+  canViewActivity: boolean;
+  onCheckHealth: () => void;
+  checkingHealth: boolean;
+  onRetrySettings: () => void;
   selectedGroup: string;
+  page: number;
+  pageSize: number;
+  onPageChange: (page: number) => void;
+  onPageSizeChange: (pageSize: number) => void;
   readOnly: boolean;
   busy: boolean;
   loading: boolean;
+  updating: boolean;
+  reloadingNodes: boolean;
+  loadError: string;
+  onRetry: () => void;
   onGroupChange: (group: string) => void;
   onRefresh: () => void;
   onSaveSettings: (payload: ProxyWebshareSettingsUpdate) => void;
@@ -69,7 +121,7 @@ function groupChips(
 ) {
   return (
     <div
-      className="flex gap-1.5 overflow-x-auto pb-1"
+      className="flex gap-1.5 overflow-x-auto pb-0.5"
       role="group"
       aria-label="Webshare 国家分组"
     >
@@ -92,11 +144,13 @@ function groupChips(
 
 function proxyColumns({
   readOnly,
+  hasVerification,
   testingNodeId,
   nodeTests,
   onTestNode,
 }: {
   readOnly: boolean;
+  hasVerification: boolean;
   testingNodeId: string | null;
   nodeTests: Record<string, ProxyWebshareNodeTest>;
   onTestNode: (proxyId: string) => void;
@@ -133,21 +187,30 @@ function proxyColumns({
       hideable: true,
       sortable: true,
       sortValue: (proxy) => proxy.city || "",
-      cell: (proxy) => <span className="text-xs text-ink-2">{proxy.city || "—"}</span>,
+      cell: (proxy) => (
+        <span className="block truncate text-xs text-ink-2" title={proxy.city || "—"}>
+          {proxy.city || "—"}
+        </span>
+      ),
     },
     {
       key: "asn",
       header: "ASN",
-      width: 150,
+      width: 170,
       hideable: true,
       sortable: true,
-      sortValue: (proxy) => proxy.asn || "",
-      cell: (proxy) => (
-        <span className="text-xs text-ink-2">
-          {proxy.asn || "—"}
-          {proxy.asn_number ? ` (${proxy.asn_number})` : ""}
-        </span>
-      ),
+      sortValue: (proxy) => proxy.asn_number ?? proxy.asn ?? "",
+      cell: (proxy) => {
+        const label = `${proxy.asn || "—"}${proxy.asn_number ? ` (${proxy.asn_number})` : ""}`;
+        return (
+          <span
+            className="block max-w-[220px] truncate text-xs text-ink-2"
+            title={label}
+          >
+            {label}
+          </span>
+        );
+      },
     },
     {
       key: "valid",
@@ -157,8 +220,11 @@ function proxyColumns({
       sortable: true,
       sortValue: (proxy) => (proxy.valid ? 1 : 0),
       cell: (proxy) => (
-        <Badge tone={proxy.valid ? "success" : "danger"} dot>
-          {proxy.valid ? "有效" : "失效"}
+        <Badge
+          tone={hasVerification ? (proxy.valid ? "success" : "danger") : "neutral"}
+          dot
+        >
+          {hasVerification ? (proxy.valid ? "有效" : "失效") : "未知"}
         </Badge>
       ),
     },
@@ -170,7 +236,7 @@ function proxyColumns({
       sortable: true,
       sortValue: (proxy) => proxy.last_verification,
       cell: (proxy) => (
-        <span className="text-xs text-ink-3">
+        <span className="text-xs whitespace-nowrap text-ink-3">
           {formatTimestamp(proxy.last_verification)}
         </span>
       ),
@@ -214,20 +280,20 @@ function SettingsForm({
   onTest,
   onUpdateManual,
 }: {
-  settings: ProxySettingsView | undefined;
+  settings: ProxySettingsView;
   readOnly: boolean;
   busy: boolean;
   onSaveSettings: (payload: ProxyWebshareSettingsUpdate) => void;
   onTest: () => void;
   onUpdateManual: (instances: ProxyManualInstanceInput[]) => void;
 }) {
-  const webshare = settings?.webshare;
-  const [open, setOpen] = useState(!webshare?.configured);
+  const webshare = settings.webshare;
   const [clearOpen, setClearOpen] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [downloadUrl, setDownloadUrl] = useState("");
   const [outboundProxy, setOutboundProxy] = useState("");
   const [refreshDraft, setRefreshDraft] = useState<string | null>(null);
+  const [healthCheckDraft, setHealthCheckDraft] = useState<string | null>(null);
   const [enabledDraft, setEnabledDraft] = useState<boolean | null>(null);
   const [draft, setDraft] = useState<ProxyManualInstanceInput>({
     label: "",
@@ -237,12 +303,15 @@ function SettingsForm({
   });
 
   const refreshInterval = refreshDraft ?? String(webshare?.refresh_interval ?? 900);
+  const healthCheckInterval =
+    healthCheckDraft ?? String(webshare?.health_check_interval ?? 86400);
   const enabled = enabledDraft ?? webshare?.enabled ?? true;
-  const manual = settings?.instances ?? [];
+  const manual = settings.instances;
 
   function save() {
     const payload: ProxyWebshareSettingsUpdate = {
       refresh_interval: Number(refreshInterval) || 900,
+      health_check_interval: Number(healthCheckInterval),
       enabled,
     };
     if (apiKey.trim()) payload.api_key = apiKey.trim();
@@ -278,14 +347,7 @@ function SettingsForm({
   }
 
   return (
-    <details
-      className="rounded-panel border border-line bg-surface"
-      open={open}
-      onToggle={(event) => setOpen(event.currentTarget.open)}
-    >
-      <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-ink sm:px-6">
-        Webshare 与手动实例配置
-      </summary>
+    <>
       <div className="space-y-5 border-t border-line px-4 py-5 sm:px-6">
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="space-y-1.5 text-sm" htmlFor="proxy-webshare-api-key">
@@ -352,6 +414,26 @@ function SettingsForm({
               disabled={readOnly || busy}
               onChange={(event) => setRefreshDraft(event.target.value)}
             />
+          </label>
+          <label
+            className="space-y-1.5 text-sm"
+            htmlFor="proxy-webshare-health-check-interval"
+          >
+            <span className="font-medium text-ink">节点健康检查</span>
+            <Select
+              id="proxy-webshare-health-check-interval"
+              value={healthCheckInterval}
+              disabled={readOnly || busy}
+              onChange={(event) => setHealthCheckDraft(event.target.value)}
+            >
+              <option value={0}>仅手动检查</option>
+              <option value={21600}>每 6 小时</option>
+              <option value={43200}>每 12 小时</option>
+              <option value={86400}>每 24 小时</option>
+            </Select>
+            <span className="text-xs text-ink-3">
+              保存后需在下方 mihomo 配置卡重新预览并应用；手动检查不受影响。
+            </span>
           </label>
         </div>
         <div className="flex flex-wrap items-center gap-4">
@@ -491,17 +573,43 @@ function SettingsForm({
           setClearOpen(false);
         }}
       />
-    </details>
+    </>
   );
 }
 
+function bytesOrDash(value: number | null | undefined): string {
+  return value === null || value === undefined ? "—" : formatBytes(value);
+}
+
 export function WebsharePanel({
+  usage,
+  usageLoading,
+  usageError,
+  onRetryUsage,
   view,
   settings,
+  settingsOpen,
+  settingsLoading,
+  settingsError,
+  onSettingsOpenChange,
+  onOpenSettings,
+  onOpenActivity,
+  canViewActivity,
+  onCheckHealth,
+  checkingHealth,
+  onRetrySettings,
   selectedGroup,
+  page,
+  pageSize,
+  onPageChange,
+  onPageSizeChange,
   readOnly,
   busy,
   loading,
+  updating,
+  reloadingNodes,
+  loadError,
+  onRetry,
   onGroupChange,
   onRefresh,
   onSaveSettings,
@@ -512,195 +620,454 @@ export function WebsharePanel({
   onTestNode,
 }: WebsharePanelProps) {
   const pool = view?.pool;
+  const hasVerification = pool?.source === "api";
   const groups = pool?.groups ?? [];
   const selected = groups.find((group) => group.key === selectedGroup) ?? groups[0];
   const proxies = useMemo(
     () => filterProxies(pool?.proxies ?? [], selected),
     [pool?.proxies, selected],
   );
-  const groupKey = selected?.key ?? "all";
-  const [page, setPage] = useState({ key: groupKey, count: 20 });
-  const visibleCount = page.key === groupKey ? page.count : 20;
-  const visibleProxies = proxies.slice(0, visibleCount);
-  const stats = pool?.stats;
-  const plan = pool?.plan;
+  const [sort, setSort] = useState<TableSort>(null);
+  const columns = proxyColumns({
+    readOnly: readOnly || view?.can_test_nodes === false,
+    hasVerification,
+    testingNodeId,
+    nodeTests,
+    onTestNode,
+  });
+  const sorted = sortTableRows(proxies, columns, sort);
+  const size = parseWebsharePageSize(String(pageSize));
+  const pageCount = Math.max(1, Math.ceil(sorted.length / size));
+  const currentPage = Math.min(Math.max(1, page), pageCount);
+  const start = (currentPage - 1) * size;
+  const visibleProxies = sorted.slice(start, start + size);
+  const countryCount = pool
+    ? new Set(pool.proxies.map((proxy) => proxy.country).filter(Boolean)).size
+    : 0;
+  const cityCount = pool
+    ? new Set(pool.proxies.map((proxy) => proxy.city).filter(Boolean)).size
+    : 0;
+  const asnCount = pool
+    ? new Set(
+        pool.proxies
+          .map((proxy) => proxy.asn_number ?? proxy.asn)
+          .filter((value) => value !== null && value !== undefined && value !== ""),
+      ).size
+    : 0;
+  const bandwidth = usage?.bandwidth;
+  const usedRatio =
+    bandwidth?.used_bytes !== null &&
+    bandwidth?.used_bytes !== undefined &&
+    bandwidth.limit_bytes !== null &&
+    bandwidth.limit_bytes !== undefined &&
+    bandwidth.limit_bytes > 0
+      ? bandwidth.used_bytes / bandwidth.limit_bytes
+      : null;
+  const remainingRatio = usedRatio === null ? null : 1 - usedRatio;
+  const remainingTone =
+    remainingRatio === null
+      ? undefined
+      : remainingRatio <= 0.03
+        ? ("danger" as const)
+        : remainingRatio <= 0.1
+          ? ("warning" as const)
+          : undefined;
+  const missingApi =
+    !usageError && (usage?.mode === "download" || usage?.mode === "none");
+  const planStatus = pool?.plan.status ? planStatusLabel(pool.plan.status) : "";
+  const subscription = usage?.subscription ?? pool?.subscription;
+  const termLabel =
+    subscription?.term === "yearly"
+      ? "按年计费"
+      : subscription?.term === "monthly"
+        ? "按月计费"
+        : "";
+  const subscriptionText =
+    subscription?.start_date && subscription.end_date
+      ? `本计费周期 ${formatDate(subscription.start_date)} → ${formatDate(
+          subscription.end_date,
+        )}${termLabel ? ` · ${termLabel}` : ""}${
+          subscription.will_renew ? " · 自动续费" : " · 不自动续费"
+        }`
+      : "";
+  const requests = usage?.requests
+    ? {
+        total: usage.requests.total,
+        successful: usage.requests.successful,
+        failed: usage.requests.failed,
+        last: usage.requests.last_request_sent_at,
+      }
+    : pool?.stats
+      ? {
+          total: pool.stats.requests_total,
+          successful: pool.stats.requests_successful,
+          failed: pool.stats.requests_failed,
+          last: pool.stats.last_request_sent_at,
+        }
+      : null;
+  const requestRate =
+    requests && requests.total > 0 ? requests.successful / requests.total : null;
+  const lastRequestText = requests?.last
+    ? `最近请求 ${formatTimestamp(requests.last)}`
+    : "";
+  const metrics: MetricItem[] = [
+    {
+      label: "剩余流量",
+      value: bytesOrDash(bandwidth?.remaining_bytes),
+      hint:
+        bandwidth?.limit_bytes !== null && bandwidth?.limit_bytes !== undefined
+          ? `套餐 ${formatBytes(bandwidth.limit_bytes)}`
+          : missingApi
+            ? "需要 API key"
+            : usageLoading
+              ? "正在读取账号流量"
+              : "暂无流量数据",
+      progress: remainingRatio,
+      progressLabel: "剩余流量比例",
+      tone: remainingTone,
+      progressTone: remainingTone ? remainingTone : "success",
+    },
+    {
+      label: "已用流量",
+      value: bytesOrDash(bandwidth?.used_bytes),
+      hint: usedRatio !== null ? `占套餐 ${formatPercent(usedRatio)}` : "账号级统计",
+    },
+    {
+      label: "套餐限额",
+      value: bytesOrDash(bandwidth?.limit_bytes),
+      hint: planStatus || "账号级配额",
+    },
+    {
+      label: "请求",
+      value: requests ? formatNumber(requests.total) : "—",
+      hint: requests
+        ? requests.total > 0
+          ? `成功率 ${formatPercent(requestRate)} · 失败 ${formatNumber(
+              requests.failed,
+            )}`
+          : "当前计费周期暂无请求"
+        : missingApi
+          ? "需要 API key"
+          : usageLoading
+            ? "正在读取请求统计"
+            : "账号级统计",
+    },
+    {
+      label: "有效节点",
+      value: pool ? `${pool.valid} / ${pool.total}` : "—",
+      hint: pool
+        ? `${countryCount} 个国家/地区 · ${cityCount} 城市`
+        : loading
+          ? "正在读取节点名单"
+          : view?.configured === false
+            ? "尚未配置 Webshare"
+            : "等待节点名单",
+      progress: pool && pool.total > 0 ? pool.valid / pool.total : null,
+      progressLabel: "有效节点比例",
+      progressTone: pool && pool.valid === pool.total ? "success" : "warning",
+    },
+  ];
+
+  function handleSortChange(next: TableSort) {
+    setSort(next);
+    onPageChange(1);
+  }
 
   return (
-    <section className="space-y-4">
-      <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-ink">Webshare 账号与池</h2>
-          <p className="mt-1 text-sm text-ink-2">
-            节点列表默认复用缓存，套餐和流量按刷新间隔更新；需要新节点时手动“重新拉取节点”。
-            API key 只保存在服务端私有配置或环境变量。
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {pool ? (
-            <Badge tone={webshareStatusTone(pool.status)} dot>
-              {webshareStatusLabel(pool.status)}
-            </Badge>
+    <section className="space-y-4" aria-label="Webshare 账号与节点池">
+      <header className="flex flex-wrap items-end justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-lg font-semibold text-ink">Webshare 账号与池</h2>
+            {pool?.status ? (
+              <Badge tone={webshareStatusTone(pool.status)}>
+                {webshareStatusLabel(pool.status)}
+              </Badge>
+            ) : null}
+          </div>
+          {subscriptionText ? (
+            <p className="mt-0.5 text-xs leading-5 text-ink-3">{subscriptionText}</p>
           ) : null}
-          {view?.error ? <Badge tone="danger">{view.error.code}</Badge> : null}
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={readOnly || busy || !view?.configured}
-            onClick={onRefresh}
-          >
-            <RefreshCw size={14} aria-hidden="true" />
-            重新拉取节点
-          </Button>
+          {lastRequestText ? (
+            <p className="mt-0.5 text-xs leading-5 text-ink-3">{lastRequestText}</p>
+          ) : null}
+        </div>
+        <div className="flex w-full flex-wrap items-center justify-end gap-2 sm:w-auto">
+          <p className="hidden text-xs text-ink-3 sm:block">
+            {usage?.fetched_at
+              ? `流量更新于 ${formatTimestamp(usage.fetched_at)}${
+                  usageLoading ? " · 更新中…" : ""
+                }`
+              : usageLoading
+                ? "正在读取流量"
+                : "流量未读取"}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={readOnly || busy || checkingHealth}
+              title="立即检查全部 Webshare 节点，会产生约 100 次健康检查请求"
+              onClick={onCheckHealth}
+            >
+              <ShieldCheck
+                size={14}
+                className={checkingHealth ? "animate-pulse" : undefined}
+                aria-hidden="true"
+              />
+              {checkingHealth ? "检查中…" : "检查节点"}
+            </Button>
+            {canViewActivity ? (
+              <Button variant="secondary" size="sm" onClick={onOpenActivity}>
+                <ScrollText size={14} aria-hidden="true" />
+                最近请求
+              </Button>
+            ) : null}
+          </div>
         </div>
       </header>
 
-      {readOnly ? (
-        <InlineNotice tone="info" title="只读预览">
-          Webshare 设置、刷新和手动实例编辑已隐藏。
-        </InlineNotice>
-      ) : null}
+      <MetricStrip label="Webshare 关键指标" items={metrics} />
 
-      {view?.error ? (
-        <InlineNotice tone="danger" title="Webshare 请求失败">
-          {view.error.message}
-        </InlineNotice>
-      ) : null}
-
-      {settings ? (
-        <SettingsForm
-          settings={settings}
-          readOnly={readOnly}
-          busy={busy}
-          onSaveSettings={onSaveSettings}
-          onTest={onTest}
-          onUpdateManual={onUpdateManual}
+      {usageError ? (
+        <ErrorNotice
+          compact
+          title="无法读取 Webshare 流量"
+          message={usageError}
+          onRetry={onRetryUsage}
         />
-      ) : null}
-
-      {loading ? (
-        <div className="space-y-3">
-          <LoadingState
-            label="正在加载 Webshare 池"
-            description="读取账号套餐、带宽、国家分组和代理成员"
-          />
-          <div className="h-40 animate-pulse rounded-panel border border-line bg-surface-muted" />
-        </div>
-      ) : !view ? (
-        <InlineNotice tone="warning" title="Webshare 状态不可用">
-          暂时无法读取 Webshare 状态，请稍后刷新或检查服务日志。
-        </InlineNotice>
-      ) : !view.configured ? (
-        <EmptyState
-          title="尚未配置 Webshare"
-          description="填入 Webshare API key 后，可以查看套餐、带宽、请求统计和按国家分组的代理池。也支持只填名单下载 URL 的降级模式。"
+      ) : usage?.error ? (
+        <ErrorNotice
+          compact
+          title="无法读取 Webshare 流量"
+          message={usage.error.message}
+          onRetry={onRetryUsage}
         />
-      ) : null}
-
-      {pool ? (
-        <>
-          <MetricStrip
-            label="Webshare 概览"
-            items={[
-              {
-                label: "代理",
-                value: `${formatNumber(pool.valid)} / ${formatNumber(pool.total)}`,
-                hint: `有效 / 总数 · ${pool.source === "download" ? "名单模式" : "API 模式"}`,
-              },
-              {
-                label: "套餐",
-                value: planStatusLabel(plan?.status),
-                hint: plan?.bandwidth_limit_gb
-                  ? `${formatNumber(plan.bandwidth_limit_gb)} GB · ${plan.proxy_type ?? "—"}`
-                  : "未读取到套餐",
-              },
-              {
-                label: "已用带宽",
-                value: formatBytes(stats?.bandwidth_total),
-                hint: stats?.bandwidth_limit_bytes
-                  ? `限额 ${formatBytes(stats.bandwidth_limit_bytes)} · ${formatPercent(stats.used_ratio)}`
-                  : "账号级汇总",
-              },
-              {
-                label: "请求",
-                value: stats ? formatNumber(stats.requests_total) : "—",
-                hint: stats
-                  ? `失败 ${formatNumber(stats.requests_failed)}`
-                  : "账号级汇总",
-              },
-            ]}
-          />
-          {stats?.bandwidth_warning ? (
-            <InlineNotice tone="warning" title="带宽接近上限">
-              账号已使用 {formatPercent(stats.used_ratio)} 的套餐带宽。达到上限时
-              Webshare 可能返回 402。
-            </InlineNotice>
-          ) : null}
-          <div className="space-y-3 rounded-panel border border-line bg-surface p-4 sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-ink">国家/地区分组</h3>
-              <span className="text-xs text-ink-3">
-                拉取 {formatTimestamp(pool.fetched_at)} ·{" "}
-                {pool.list_status.is_proxy_used ? "账号已有使用记录" : "账号未使用"}
-              </span>
-            </div>
-            {groupChips(groups, selected?.key ?? "all", onGroupChange)}
-            {selected ? (
-              <div className="grid gap-3 text-sm sm:grid-cols-3">
-                <div>
-                  <p className="text-xs text-ink-3">分组</p>
-                  <p className="mt-0.5 text-ink">
-                    {selected.label} · {selected.valid} / {selected.total} 有效
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-ink-3">最后验证</p>
-                  <p className="mt-0.5 text-ink">
-                    {formatTimestamp(selected.last_verification)}
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-ink-3">城市 / ASN</p>
-                  <p className="mt-0.5 text-ink">
-                    {Object.keys(selected.cities).length} 城市 · {selected.asn_count}{" "}
-                    ASN
-                  </p>
-                </div>
-              </div>
+      ) : missingApi ? (
+        <InlineNotice tone="info" title="剩余流量需要 Webshare API key">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>当前只能读取节点名单；填写 API key 后可查看账号级流量。</span>
+            {!readOnly ? (
+              <Button variant="ghost" size="sm" onClick={onOpenSettings}>
+                配置 API key
+              </Button>
             ) : null}
-            <ListTable
-              tableKey="proxy-webshare"
-              caption="Webshare 代理列表"
-              rows={visibleProxies}
-              rowKey={(proxy) => proxy.id || `${proxy.address}:${proxy.port}`}
-              columns={proxyColumns({
-                readOnly,
-                testingNodeId,
-                nodeTests,
-                onTestNode,
-              })}
-              status={`显示 ${Math.min(visibleCount, proxies.length)} / ${proxies.length}`}
-              toolbarEnd={
-                visibleCount < proxies.length ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setPage({ key: groupKey, count: visibleCount + 20 })}
-                  >
-                    显示更多
-                  </Button>
-                ) : null
-              }
-              empty="当前分组没有代理"
-              mobileCards
-              cardTitleKey="address"
+          </div>
+        </InlineNotice>
+      ) : null}
+
+      <section className="overflow-hidden rounded-panel border border-line bg-surface">
+        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-semibold text-ink">节点名单</h3>
+              {pool ? (
+                <Badge
+                  tone={pool.source === "provider" ? "info" : "neutral"}
+                  dot={false}
+                >
+                  {pool.source === "provider" ? "已部署到实例" : "本地缓存"}
+                </Badge>
+              ) : null}
+              {updating ? <span className="text-xs text-ink-3">更新中…</span> : null}
+            </div>
+            <p className="mt-0.5 text-xs leading-5 text-ink-3">
+              {pool ? (
+                <>
+                  {pool.total} 个节点 · {pool.valid} 有效 · {countryCount} 个国家/地区
+                  <span className="mx-1.5" aria-hidden="true">
+                    ·
+                  </span>
+                  {cityCount} 城市 · {asnCount} ASN
+                  <span className="mx-1.5" aria-hidden="true">
+                    ·
+                  </span>
+                  名单 {formatTimestamp(pool.fetched_at)} · 地址已掩码
+                </>
+              ) : loading ? (
+                "正在读取节点缓存"
+              ) : (
+                "等待节点数据"
+              )}
+            </p>
+          </div>
+          {view?.configured && !readOnly ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy || updating || reloadingNodes}
+              onClick={onRefresh}
+            >
+              <RefreshCw size={14} aria-hidden="true" />
+              重新拉取节点
+            </Button>
+          ) : null}
+        </header>
+
+        {groups.length ? (
+          <div className="border-b border-line px-4 py-2.5 sm:px-5">
+            {groupChips(groups, selected?.key ?? "all", onGroupChange)}
+          </div>
+        ) : null}
+
+        {reloadingNodes ? (
+          <div className="border-b border-line px-4 py-3 sm:px-5">
+            <LoadingState
+              label="正在重新拉取 Webshare 节点"
+              className="border-0 bg-transparent px-0 py-0"
             />
           </div>
-          <p className="text-xs text-ink-3">
-            账号统计来自 Webshare
-            账号级汇总，不按单个套餐区分；代理地址已掩码，账号口令不会返回前端。
-          </p>
-        </>
-      ) : null}
+        ) : null}
+
+        {loading && !pool ? (
+          <div className="px-4 py-5 sm:px-5">
+            <LoadingState
+              label="正在读取 Webshare 节点缓存"
+              className="border-0 bg-transparent px-0 py-0"
+            />
+          </div>
+        ) : null}
+
+        {loadError || view?.error ? (
+          <div className="border-b border-line px-4 py-3 sm:px-5">
+            <ErrorNotice
+              compact
+              title="Webshare 请求失败"
+              message={loadError || view?.error?.message || ""}
+              onRetry={onRetry}
+            />
+          </div>
+        ) : null}
+
+        {!loading && view && !view.configured ? (
+          <EmptyState
+            title="尚未配置 Webshare"
+            description="展开下方「账号与实例设置」，填写 Webshare API key 或名单下载 URL。"
+          />
+        ) : null}
+
+        {!loading && view?.configured && !pool && !loadError && !view.error ? (
+          <EmptyState
+            title="暂无本地节点缓存"
+            description="使用「重新拉取节点」保存首份名单。"
+          />
+        ) : null}
+
+        {pool ? (
+          <ListTable
+            key={`${selected?.key ?? "all"}:${currentPage}:${size}`}
+            tableKey="proxy-webshare"
+            caption="Webshare 代理列表"
+            rows={visibleProxies}
+            rowKey={(proxy) => proxy.id || `${proxy.address}:${proxy.port}`}
+            columns={columns}
+            manualSorting
+            sort={sort}
+            onSortChange={handleSortChange}
+            status={
+              sorted.length
+                ? `${selected?.label ?? "全部"} · 第 ${start + 1}–${
+                    start + visibleProxies.length
+                  } / ${sorted.length} 个`
+                : `${selected?.label ?? "全部"} · 0 个节点`
+            }
+            toolbarEnd={
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1.5 text-xs text-ink-3">
+                  每页
+                  <Select
+                    aria-label="每页节点数"
+                    className="h-10 w-20 lg:h-8"
+                    value={size}
+                    onChange={(event) => onPageSizeChange(Number(event.target.value))}
+                  >
+                    {WEBSHARE_PAGE_SIZE_OPTIONS.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </Select>
+                  个
+                </label>
+                <span className="text-xs whitespace-nowrap text-ink-3">
+                  第 {currentPage} / {pageCount} 页
+                </span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  aria-label="上一页"
+                  disabled={currentPage <= 1}
+                  onClick={() => onPageChange(currentPage - 1)}
+                >
+                  <ChevronLeft size={14} aria-hidden="true" />
+                  <span className="hidden sm:inline">上一页</span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  aria-label="下一页"
+                  disabled={currentPage >= pageCount}
+                  onClick={() => onPageChange(currentPage + 1)}
+                >
+                  <span className="hidden sm:inline">下一页</span>
+                  <ChevronRight size={14} aria-hidden="true" />
+                </Button>
+              </div>
+            }
+            empty="当前分组没有代理"
+            mobileCards
+            cardTitleKey="address"
+            headerTopClassName="top-0"
+            scrollerClassName="list-scroll max-h-[clamp(320px,60dvh,560px)] overflow-y-auto lg:max-h-[clamp(320px,calc(100dvh-32rem),560px)]"
+          />
+        ) : null}
+      </section>
+
+      <details
+        id="webshare-settings"
+        className="group/settings rounded-panel border border-line bg-surface"
+        open={settingsOpen}
+        onToggle={(event) => {
+          if (event.target === event.currentTarget)
+            onSettingsOpenChange(event.currentTarget.open);
+        }}
+      >
+        <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-semibold text-ink sm:px-6">
+          <ChevronDown
+            size={16}
+            className="shrink-0 -rotate-90 group-open/settings:rotate-0"
+            aria-hidden="true"
+          />
+          账号与实例设置
+        </summary>
+        {settingsLoading || settingsError ? (
+          <div className="px-4 pb-3 sm:px-6">
+            {settingsLoading ? (
+              <LoadingState
+                label="正在读取 Webshare 设置"
+                className="border-0 bg-transparent px-0 py-0"
+              />
+            ) : (
+              <ErrorNotice
+                compact
+                title="无法读取 Webshare 设置"
+                message={settingsError}
+                onRetry={onRetrySettings}
+              />
+            )}
+          </div>
+        ) : null}
+        {settings ? (
+          <SettingsForm
+            settings={settings}
+            readOnly={readOnly}
+            busy={busy || settingsLoading}
+            onSaveSettings={onSaveSettings}
+            onTest={onTest}
+            onUpdateManual={onUpdateManual}
+          />
+        ) : null}
+      </details>
     </section>
   );
 }

@@ -27,17 +27,27 @@ class ProxySettingsTests(unittest.TestCase):
             download_url="https://proxy.webshare.io/api/v2/proxy/list/download/token/-/any/username/direct/-/?plan_id=1",
             outbound_proxy="http://127.0.0.1:7897",
             refresh_interval=120,
+            health_check_interval=43200,
         )
         self.assertTrue(settings.api_key)
         self.assertEqual(settings.refresh_interval, 120)
+        self.assertEqual(settings.health_check_interval, 43200)
         masked = settings.masked()
         self.assertEqual(masked["api_key_masked"], "****ijkl")
+        self.assertEqual(masked["health_check_interval"], 43200)
         self.assertIn("/download/***", masked["download_url_masked"])
         self.assertNotIn("token", json.dumps(masked))
         self.assertTrue(self.path.exists())
         mode = self.path.stat().st_mode & 0o777
         if os.name != "nt":
             self.assertEqual(mode, 0o600)
+
+    def test_health_check_interval_defaults_and_clamps(self) -> None:
+        self.assertEqual(self.store.webshare().health_check_interval, 86400)
+        settings = self.store.update_webshare(health_check_interval=0)
+        self.assertEqual(settings.health_check_interval, 0)
+        settings = self.store.update_webshare(health_check_interval=9999999)
+        self.assertEqual(settings.health_check_interval, 7 * 86400)
 
     def test_outbound_proxy_validation(self) -> None:
         with self.assertRaises(ProxyError):

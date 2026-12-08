@@ -3,11 +3,13 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from ecom_crawler.proxy.discovery import (
     _normalize_controller,
     _parse_cmdline,
+    _read_yaml,
     discover_instances,
 )
 from ecom_crawler.proxy.settings import ManualInstance
@@ -109,6 +111,35 @@ class DiscoveryTests(unittest.TestCase):
             )
         self.assertEqual(instances[0].secret, "manual-secret")
         self.assertEqual(instances[0].listeners, [])
+
+    def test_discovery_reads_shared_config_once_per_scan(self) -> None:
+        manual = ManualInstance(
+            label="manual",
+            controller="http://127.0.0.1:19097",
+            config_path=str(self.config),
+        )
+        process = SimpleNamespace(
+            info={"pid": 123, "name": "mihomo"},
+            cmdline=lambda: ["mihomo", "-f", str(self.config)],
+        )
+        with (
+            patch("psutil.process_iter", return_value=[process]),
+            patch(
+                "ecom_crawler.proxy.discovery._known_config_paths", return_value=[self.config]
+            ),
+            patch("ecom_crawler.proxy.discovery._read_yaml", wraps=_read_yaml) as read_yaml,
+        ):
+            first = discover_instances([manual])
+            self.assertEqual(len(first), 1)
+            self.assertEqual(first[0].label, "manual")
+            self.assertEqual(first[0].pid, 123)
+            self.assertEqual(first[0].mixed_port, 17897)
+            self.assertEqual(read_yaml.call_count, 1)
+
+            self.config.write_text(CONFIG.replace("17897", "17898"), encoding="utf-8")
+            second = discover_instances([manual])
+            self.assertEqual(second[0].mixed_port, 17898)
+            self.assertEqual(read_yaml.call_count, 2)
 
     def test_non_loopback_manual_entry_is_skipped(self) -> None:
         with patch("ecom_crawler.proxy.discovery._process_candidates", return_value=[]), patch(

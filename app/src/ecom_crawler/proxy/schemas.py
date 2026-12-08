@@ -32,6 +32,7 @@ class ProxyWebshareSettingsUpdate(BaseModel):
     download_url: str | None = Field(default=None, max_length=2048)
     outbound_proxy: str | None = Field(default=None, max_length=500)
     refresh_interval: int | None = Field(default=None, ge=60, le=86400)
+    health_check_interval: int | None = Field(default=None, ge=0, le=604800)
     enabled: bool | None = None
 
 
