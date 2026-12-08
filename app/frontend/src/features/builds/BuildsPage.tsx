@@ -1,12 +1,23 @@
 import { useMemo, useRef, useState, type MouseEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
-import { RefreshCw, Search } from "lucide-react";
-import { getBuilds, type BuildStatus } from "../../lib/api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Ban, Pause, Play, RefreshCw, Search, Trash2 } from "lucide-react";
+import {
+  bulkControlBuilds,
+  cancelBuild,
+  getBuilds,
+  pauseBuild,
+  resumeBuild,
+  type BuildDeleteResult,
+  type BuildStatus,
+  type BulkBuildControlAction,
+  type BulkBuildControlResult,
+} from "../../lib/api";
 import {
   buildOutcomeLabel,
   buildStateLabel,
   buildTone,
+  formatBytes,
   formatTime,
 } from "../../lib/format";
 import { buildIsActive } from "../sites/site";
@@ -17,14 +28,22 @@ import {
 } from "../sites/build";
 import { useDelayedFlag, useManualRefresh } from "../../lib/liveRefresh";
 import { rememberListReturn, useListReturnRestore } from "../../lib/listReturn";
+import { cn } from "../../lib/cn";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
+import { BulkActionBar, type BulkAction } from "../../components/ui/BulkActionBar";
+import { ConfirmActionDialog } from "../../components/ui/ConfirmActionDialog";
 import { DataTable, type DataTableColumn } from "../../components/ui/DataTable";
+import { RowActionsMenu } from "../../components/ui/DropdownMenu";
+import { InlineNotice, type InlineNoticeTone } from "../../components/ui/InlineNotice";
+import { RowControlButton } from "../../components/ui/RowControlButton";
 import { TableDisplayOptions } from "../../components/ui/TableDisplayOptions";
+import { Toast, useToast } from "../../components/ui/Toast";
 import {
   densityViewOptions,
   TableViewToggle,
 } from "../../components/ui/TableViewToggle";
+import { useRowSelection } from "../../components/ui/useRowSelection";
 import { useTablePreferences } from "../../components/ui/tablePreferences";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
@@ -32,6 +51,7 @@ import { Select } from "../../components/ui/Input";
 import { SearchInput } from "../../components/ui/SearchInput";
 import { MetricStrip } from "../../components/ui/MetricStrip";
 import { PageHeader } from "../../components/ui/PageHeader";
+import { BuildDeleteDialog } from "./BuildDeleteDialog";
 
 const LIMIT = 100;
 
@@ -49,10 +69,66 @@ function matchesQuery(build: BuildStatus, query: string): boolean {
     .some((value) => String(value).toLowerCase().includes(text));
 }
 
+const PAUSABLE_BUILD_STATES = new Set(["RUNNING"]);
+const RESUMABLE_BUILD_STATES = new Set(["PAUSED"]);
+const CANCELABLE_BUILD_STATES = new Set([
+  "QUEUED",
+  "CREATED",
+  "RUNNING",
+  "PAUSING",
+  "PAUSED",
+]);
+
+type BuildControl = "pause" | "resume" | "cancel";
+
+const BULK_ACTION_LABELS: Record<BulkBuildControlAction, string> = {
+  pause: "暂停",
+  resume: "继续",
+  cancel: "取消",
+};
+
+/** Row primary control; mirrors the availability rules on the build detail page. */
+export function buildPrimaryControl(state: string): BuildControl | null {
+  if (state === "QUEUED" || state === "CREATED") return "cancel";
+  if (PAUSABLE_BUILD_STATES.has(state)) return "pause";
+  if (RESUMABLE_BUILD_STATES.has(state)) return "resume";
+  return null;
+}
+
+interface BulkReport {
+  tone: InlineNoticeTone;
+  title: string;
+  details: string[];
+}
+
+function bulkReportFor(result: BulkBuildControlResult): BulkReport {
+  const label = BULK_ACTION_LABELS[result.action];
+  const tone: InlineNoticeTone =
+    result.failed > 0 ? "danger" : result.skipped > 0 ? "warning" : "success";
+  const details = result.items
+    .filter((item) => !item.ok)
+    .slice(0, 3)
+    .map((item) => `${item.build_id}：${item.message ?? item.code ?? "未执行"}`);
+  const extra = result.items.filter((item) => !item.ok).length - details.length;
+  if (extra > 0) details.push(`另有 ${extra} 项未执行，见逐项结果。`);
+  return {
+    tone,
+    title:
+      result.failed > 0 || result.skipped > 0
+        ? `批量${label}部分完成`
+        : `批量${label}已完成`,
+    details: [
+      `成功 ${result.succeeded} 个，跳过 ${result.skipped} 个，失败 ${result.failed} 个。`,
+      ...details,
+    ],
+  };
+}
+
 export function BuildsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const listRef = useRef<HTMLDivElement>(null);
   const state = searchParams.get("state") ?? "";
   const mode = searchParams.get("mode") ?? "";
@@ -60,12 +136,30 @@ export function BuildsPage() {
   const [queryDraft, setQueryDraft] = useState(queryParam);
   const resetWidthsRef = useRef<(() => void) | null>(null);
   const [widthsCustomized, setWidthsCustomized] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState<BulkReport | null>(null);
+  const [busy, setBusy] = useState("");
+  const [bulkBusy, setBulkBusy] = useState<BulkBuildControlAction | "">("");
+  const [confirmCancel, setConfirmCancel] = useState<{
+    ids: string[];
+    title: string;
+    description: string;
+    consequence: string;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState("");
+  const [deleteIds, setDeleteIds] = useState<string[] | null>(null);
+  const { toast, showToast, dismissToast } = useToast();
 
   const query = useQuery({
     queryKey: ["builds", LIMIT],
     queryFn: ({ signal }) => getBuilds({ limit: LIMIT }, signal),
     refetchInterval: (current) =>
-      (current.state.data?.builds ?? []).some(buildIsActive) ? 5_000 : 60_000,
+      bulkBusy || confirmBusy
+        ? false
+        : (current.state.data?.builds ?? []).some(buildIsActive)
+          ? 5_000
+          : 60_000,
     refetchIntervalInBackground: false,
   });
 
@@ -81,6 +175,12 @@ export function BuildsPage() {
         return matchesQuery(build, queryParam);
       }),
     [builds, mode, queryParam, state],
+  );
+  const selectionResetKey = [state, mode, queryParam].join("|");
+  const selection = useRowSelection(
+    builds,
+    (build) => build.build_id,
+    selectionResetKey,
   );
   useListReturnRestore({
     ready: Boolean(query.data),
@@ -140,6 +240,169 @@ export function BuildsPage() {
         focusKey: build.build_id,
       }),
     });
+  }
+
+  function applyBuildPatch(buildId: string, patch: Partial<BuildStatus>) {
+    queryClient.setQueriesData<{ builds: BuildStatus[] }>(
+      { queryKey: ["builds"] },
+      (data) => {
+        if (!data) return data;
+        let changed = false;
+        const next = data.builds.map((build) => {
+          if (build.build_id !== buildId) return build;
+          changed = true;
+          return { ...build, ...patch };
+        });
+        return changed ? { ...data, builds: next } : data;
+      },
+    );
+  }
+
+  function applyBulkResult(result: BulkBuildControlResult) {
+    const patches = new Map(
+      result.items.filter((item) => item.ok).map((item) => [item.build_id, item]),
+    );
+    if (patches.size === 0) return;
+    queryClient.setQueriesData<{ builds: BuildStatus[] }>(
+      { queryKey: ["builds"] },
+      (data) => {
+        if (!data) return data;
+        let changed = false;
+        const next = data.builds.map((build) => {
+          const patch = patches.get(build.build_id);
+          if (!patch) return build;
+          changed = true;
+          return {
+            ...build,
+            state: patch.state ?? build.state,
+            outcome: patch.outcome === undefined ? build.outcome : patch.outcome,
+            updated_at: patch.updated_at ?? build.updated_at,
+          };
+        });
+        return changed ? { ...data, builds: next } : data;
+      },
+    );
+  }
+
+  async function executeBulkControl(
+    action: BulkBuildControlAction,
+    ids: string[],
+  ): Promise<BulkBuildControlResult> {
+    const result = await bulkControlBuilds(action, [...new Set(ids)]);
+    applyBulkResult(result);
+    selection.remove(
+      result.items.filter((item) => item.ok).map((item) => item.build_id),
+    );
+    setNotice(bulkReportFor(result));
+    return result;
+  }
+
+  async function runBulkControl(action: BulkBuildControlAction, ids: string[]) {
+    if (!ids.length) return;
+    setBulkBusy(action);
+    setError("");
+    setNotice(null);
+    try {
+      await executeBulkControl(action, ids);
+      if (action === "cancel") void query.refetch();
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : String(exc));
+    } finally {
+      setBulkBusy("");
+    }
+  }
+
+  async function runBuildControl(build: BuildStatus, action: "pause" | "resume") {
+    const key = `${action}:${build.build_id}`;
+    setBusy(key);
+    setError("");
+    setNotice(null);
+    try {
+      const response =
+        action === "pause"
+          ? await pauseBuild(build.build_id)
+          : await resumeBuild(build.build_id);
+      applyBuildPatch(build.build_id, {
+        state: response.build.state,
+        outcome: response.build.outcome,
+        updated_at: response.build.updated_at,
+      });
+      setNotice({
+        tone: "success",
+        title: action === "pause" ? "暂停请求已受理" : "继续请求已受理",
+        details: [build.build_id],
+      });
+    } catch (exc) {
+      setError(exc instanceof Error ? exc.message : String(exc));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function askCancel(build: BuildStatus) {
+    setConfirmError("");
+    setConfirmCancel({
+      ids: [build.build_id],
+      title: build.state === "QUEUED" ? "取消排队中的构建？" : "取消这次构建？",
+      description: `构建 ${build.build_id} 会结束当前 OpenCode 会话，不能在该记录里继续输入。`,
+      consequence: "取消构建不影响已有采集运行和结果；之后可以重新开始构建。",
+    });
+  }
+
+  function askBulkCancel(ids: string[]) {
+    setConfirmError("");
+    setConfirmCancel({
+      ids,
+      title: `取消所选 ${ids.length} 个构建？`,
+      description: "可取消的构建会结束当前 OpenCode 会话；排队中的构建会直接退出队列。",
+      consequence:
+        "取消构建不影响已有采集运行和结果；不可执行的构建会跳过并保留在选择中。",
+    });
+  }
+
+  async function confirmCancelBuilds() {
+    if (!confirmCancel) return;
+    setConfirmBusy(true);
+    setConfirmError("");
+    setNotice(null);
+    try {
+      if (confirmCancel.ids.length === 1) {
+        const response = await cancelBuild(confirmCancel.ids[0]);
+        applyBuildPatch(response.build.build_id, {
+          state: response.build.state,
+          outcome: response.build.outcome,
+          updated_at: response.build.updated_at,
+        });
+        selection.remove([response.build.build_id]);
+        setNotice({
+          tone: "success",
+          title: "取消请求已受理",
+          details: [response.build.build_id],
+        });
+      } else {
+        await executeBulkControl("cancel", confirmCancel.ids);
+      }
+      setConfirmCancel(null);
+      void query.refetch();
+    } catch (exc) {
+      setConfirmError(exc instanceof Error ? exc.message : String(exc));
+    } finally {
+      setConfirmBusy(false);
+    }
+  }
+
+  function handleDeleted(result: BuildDeleteResult) {
+    selection.clear();
+    setDeleteIds(null);
+    setError("");
+    setNotice(null);
+    showToast(
+      "success",
+      `已删除 ${result.deleted} 条构建记录${
+        result.bytes > 0 ? `，释放 ${formatBytes(result.bytes)}` : ""
+      }。`,
+    );
+    void query.refetch();
   }
 
   const columns: DataTableColumn<BuildStatus>[] = [
@@ -323,28 +586,133 @@ export function BuildsPage() {
       key: "actions",
       header: "操作",
       label: "操作",
-      width: 116,
-      minWidth: 100,
-      maxWidth: 180,
+      width: 210,
+      minWidth: 184,
+      maxWidth: 280,
       resizable: false,
       sticky: "right",
       hideable: false,
       align: "right",
       skeleton: false,
-      cell: (build) => (
-        <div className="flex justify-end">
-          <Button asChild size="sm">
-            <Link
-              to={`/builds/${encodeURIComponent(build.build_id)}`}
-              onClick={(event) => openBuild(build, event)}
-            >
-              查看详情
-            </Link>
-          </Button>
-        </div>
-      ),
+      cell: (build) => {
+        const control = buildPrimaryControl(build.state);
+        const controlKey = control ? `${control}:${build.build_id}` : "";
+        return (
+          <div className="flex items-center justify-end gap-1">
+            {control === "cancel" ? (
+              <RowControlButton
+                label={build.state === "QUEUED" ? "取消排队" : "取消构建"}
+                icon={<Ban size={15} aria-hidden="true" />}
+                busy={busy === controlKey}
+                onClick={() => askCancel(build)}
+              />
+            ) : control ? (
+              <RowControlButton
+                label={control === "pause" ? "暂停构建" : "继续构建"}
+                icon={
+                  control === "pause" ? (
+                    <Pause size={15} aria-hidden="true" />
+                  ) : (
+                    <Play size={15} aria-hidden="true" />
+                  )
+                }
+                busy={busy === controlKey}
+                onClick={() => void runBuildControl(build, control)}
+              />
+            ) : null}
+            <Button asChild size="sm">
+              <Link
+                to={`/builds/${encodeURIComponent(build.build_id)}`}
+                onClick={(event) => openBuild(build, event)}
+              >
+                查看详情
+              </Link>
+            </Button>
+            <RowActionsMenu
+              label={`打开构建「${build.build_id}」的更多操作`}
+              groups={[
+                [
+                  {
+                    key: "delete",
+                    label: "删除构建…",
+                    icon: <Trash2 size={14} aria-hidden="true" />,
+                    danger: true,
+                    disabled: buildIsActive(build),
+                    hint: buildIsActive(build) ? "进行中" : undefined,
+                    onSelect: () => setDeleteIds([build.build_id]),
+                  },
+                ],
+              ]}
+            />
+          </div>
+        );
+      },
     },
   ];
+
+  const selectedBuilds = selection.selectedRows;
+  const pauseIds = selectedBuilds
+    .filter((build) => PAUSABLE_BUILD_STATES.has(build.state))
+    .map((build) => build.build_id);
+  const resumeIds = selectedBuilds
+    .filter((build) => RESUMABLE_BUILD_STATES.has(build.state))
+    .map((build) => build.build_id);
+  const cancelIds = selectedBuilds
+    .filter((build) => CANCELABLE_BUILD_STATES.has(build.state))
+    .map((build) => build.build_id);
+
+  const bulkActions: BulkAction[] = [
+    {
+      key: "pause",
+      label: pauseIds.length ? `暂停（${pauseIds.length}）` : "暂停",
+      icon: <Pause size={14} aria-hidden="true" />,
+      disabled: pauseIds.length === 0,
+      hint:
+        pauseIds.length === 0
+          ? "所选构建中没有运行中项；排队构建只能取消。"
+          : undefined,
+      onClick: () => void runBulkControl("pause", pauseIds),
+    },
+    {
+      key: "resume",
+      label: resumeIds.length ? `继续（${resumeIds.length}）` : "继续",
+      icon: <Play size={14} aria-hidden="true" />,
+      disabled: resumeIds.length === 0,
+      hint: resumeIds.length === 0 ? "所选构建中没有已暂停项。" : undefined,
+      onClick: () => void runBulkControl("resume", resumeIds),
+    },
+    {
+      key: "cancel",
+      label: cancelIds.length ? `取消（${cancelIds.length}）` : "取消",
+      icon: <Ban size={14} aria-hidden="true" />,
+      danger: true,
+      disabled: cancelIds.length === 0,
+      hint:
+        cancelIds.length === 0
+          ? "所选构建中没有可取消项；验证中或已结束的构建不能取消。"
+          : undefined,
+      onClick: () => askBulkCancel(cancelIds),
+    },
+    {
+      key: "delete",
+      label: "删除所选…",
+      icon: <Trash2 size={14} aria-hidden="true" />,
+      danger: true,
+      hint: "永久删除构建记录、续话记录和工作区；活动或被引用的构建会在预检中阻断。",
+      onClick: () =>
+        setDeleteIds(selection.selectedRows.map((build) => build.build_id)),
+    },
+  ];
+
+  const visibleIdSet = new Set(visible.map((build) => build.build_id));
+  const hiddenSelected = selection.selectedRows.filter(
+    (build) => !visibleIdSet.has(build.build_id),
+  ).length;
+  const tableSelection = {
+    selection,
+    selectAllLabel: "选择当前页全部构建",
+    rowLabel: (build: BuildStatus) => `选择构建 ${build.build_id}`,
+  };
 
   const table = useTablePreferences({
     tableKey: "builds",
@@ -353,7 +721,11 @@ export function BuildsPage() {
   });
 
   return (
-    <div ref={listRef} tabIndex={-1} className="space-y-6">
+    <div
+      ref={listRef}
+      tabIndex={-1}
+      className={cn("space-y-6", selection.selectedCount > 0 && "pb-56 lg:pb-24")}
+    >
       <PageHeader
         eyebrow="规则生产"
         title="构建记录"
@@ -409,6 +781,23 @@ export function BuildsPage() {
         />
       ) : null}
 
+      {error ? <ErrorNotice title="操作失败" message={error} compact /> : null}
+
+      {notice ? (
+        <InlineNotice tone={notice.tone} title={notice.title}>
+          {notice.details.map((detail) => (
+            <p key={detail}>{detail}</p>
+          ))}
+          <button
+            type="button"
+            className="mt-1 text-xs font-medium underline underline-offset-2"
+            onClick={() => setNotice(null)}
+          >
+            关闭提示
+          </button>
+        </InlineNotice>
+      ) : null}
+
       <section className="rounded-panel border border-line bg-surface">
         <div className="flex flex-wrap items-end gap-3 border-b border-line px-5 py-3">
           <div className="flex min-w-[220px] flex-1 flex-col gap-1">
@@ -440,6 +829,7 @@ export function BuildsPage() {
               <option value="">全部状态</option>
               <option value="active">进行中</option>
               <option value="QUEUED">排队中</option>
+              <option value="PAUSED">已暂停</option>
               <option value="FINISHED">已结束</option>
               <option value="CANCELLED">已取消</option>
             </Select>
@@ -496,6 +886,10 @@ export function BuildsPage() {
           columns={table.visibleColumns}
           rows={table.sortRows(visible)}
           rowKey={(build) => build.build_id}
+          selection={tableSelection}
+          rowClassName={(build) =>
+            selection.isSelected(build) ? "bg-surface-muted" : ""
+          }
           density={table.density}
           resizeKey="builds"
           sort={table.sort}
@@ -528,6 +922,48 @@ export function BuildsPage() {
           }
         />
       </section>
+
+      <BulkActionBar
+        count={selection.selectedCount}
+        noun="个构建"
+        hiddenCount={hiddenSelected}
+        actions={bulkActions}
+        onClear={selection.clear}
+        busy={Boolean(bulkBusy) || confirmBusy}
+        busyAction={bulkBusy || undefined}
+      />
+
+      <ConfirmActionDialog
+        open={Boolean(confirmCancel)}
+        title={confirmCancel?.title ?? ""}
+        description={confirmCancel?.description ?? ""}
+        consequence={confirmCancel?.consequence ?? ""}
+        confirmLabel={
+          confirmCancel && confirmCancel.ids.length > 1
+            ? `确认取消 ${confirmCancel.ids.length} 个构建`
+            : "确认取消构建"
+        }
+        tone="danger"
+        busy={confirmBusy}
+        error={confirmError}
+        onOpenChange={(next) => {
+          if (!next && !confirmBusy) setConfirmCancel(null);
+        }}
+        onConfirm={() => void confirmCancelBuilds()}
+      />
+
+      {deleteIds !== null ? (
+        <BuildDeleteDialog
+          open
+          buildIds={deleteIds}
+          onOpenChange={(next) => {
+            if (!next) setDeleteIds(null);
+          }}
+          onCompleted={handleDeleted}
+        />
+      ) : null}
+
+      <Toast toast={toast} onDismiss={dismissToast} />
     </div>
   );
 }

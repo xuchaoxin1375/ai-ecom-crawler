@@ -527,6 +527,9 @@ runtime:
 
 **构建**
 
+- `POST /api/builds/bulk/control`：批量暂停、继续或取消，逐项返回成功、跳过和失败。
+- `POST /api/builds/delete-preview`：预检构建删除；返回可删除项、缺失项、工作区大小、续话数和规则版本／反馈引用阻断。
+- `POST /api/builds/batch-delete`：永久删除终态且未被引用的构建记录、续话记录和 `out/builds/<build_id>` 工作区；写 `data_cleanups` 审计，不进入回收站。
 - `POST /api/builds/{id}/pause`
 - `POST /api/builds/{id}/resume`
 - `POST /api/builds/{id}/cancel`

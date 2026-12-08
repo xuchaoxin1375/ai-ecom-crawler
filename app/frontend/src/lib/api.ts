@@ -600,6 +600,26 @@ export interface BulkTaskControlResult {
   failed: number;
 }
 
+export type BulkBuildControlAction = "pause" | "resume" | "cancel";
+
+export interface BulkBuildControlItem {
+  build_id: string;
+  ok: boolean;
+  state?: string;
+  outcome?: string | null;
+  updated_at?: string;
+  code?: "NOT_FOUND" | "INVALID_STATE" | "ERROR" | string;
+  message?: string;
+}
+
+export interface BulkBuildControlResult {
+  action: BulkBuildControlAction;
+  items: BulkBuildControlItem[];
+  succeeded: number;
+  skipped: number;
+  failed: number;
+}
+
 export interface WorkbenchLimits {
   max_urls?: number | null;
   max_products?: number | null;
@@ -2088,6 +2108,59 @@ export interface BuildListItem {
   updated_at: string;
   started_at: string | null;
   finished_at: string | null;
+}
+
+export interface BuildDeleteRuleReference {
+  rule_id: string;
+  rule_version: string;
+}
+
+export interface BuildDeleteFeedbackReference {
+  feedback_id: string;
+  task_id: string;
+  status: string;
+}
+
+export interface BuildDeleteBlocker {
+  build_id: string;
+  code: string;
+  message: string;
+}
+
+export interface BuildDeletePreviewItem {
+  build_id: string;
+  site_key: string;
+  state: string;
+  outcome: string | null;
+  workspace_exists: boolean;
+  bytes: number;
+  files: number;
+  continuations: number;
+  rule_references: BuildDeleteRuleReference[];
+  feedback_references: BuildDeleteFeedbackReference[];
+  blockers: BuildDeleteBlocker[];
+  can_delete: boolean;
+}
+
+export interface BuildDeletePreview {
+  requested: number;
+  items: BuildDeletePreviewItem[];
+  missing: string[];
+  deletable_build_ids: string[];
+  blocked_build_ids: string[];
+  blockers: BuildDeleteBlocker[];
+  can_delete: boolean;
+  total_bytes: number;
+  total_files: number;
+}
+
+export interface BuildDeleteResult {
+  duplicate?: boolean;
+  deleted: number;
+  build_ids: string[];
+  bytes: number;
+  files: number;
+  cleanup?: Record<string, unknown>;
 }
 
 export interface BuildEvent {
@@ -4333,6 +4406,23 @@ export function getBuildsSummary(
   );
 }
 
+export function previewBuildDelete(buildIds: string[]): Promise<BuildDeletePreview> {
+  return sendJson<BuildDeletePreview>("/api/builds/delete-preview", "POST", {
+    build_ids: buildIds,
+  });
+}
+
+export function batchDeleteBuilds(
+  buildIds: string[],
+  requestId: string,
+): Promise<BuildDeleteResult> {
+  return sendJson<BuildDeleteResult>("/api/builds/batch-delete", "POST", {
+    build_ids: buildIds,
+    request_id: requestId,
+    accept_delete: true,
+  });
+}
+
 export function getBuildMessages(
   buildId: string,
   signal?: AbortSignal,
@@ -4528,6 +4618,16 @@ export function cancelBuild(buildId: string): Promise<BuildResponse> {
     `/api/builds/${encodeURIComponent(buildId)}/cancel`,
     "POST",
   );
+}
+
+export function bulkControlBuilds(
+  action: BulkBuildControlAction,
+  buildIds: string[],
+): Promise<BulkBuildControlResult> {
+  return sendJson<BulkBuildControlResult>("/api/builds/bulk/control", "POST", {
+    action,
+    build_ids: buildIds,
+  });
 }
 
 export function continueBuild(

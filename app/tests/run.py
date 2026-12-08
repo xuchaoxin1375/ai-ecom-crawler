@@ -33,6 +33,7 @@ GROUPS = {
         "test_preferences",
         "test_preview_settings",
         "test_workbench",
+        "test_build_delete",
         "test_run_config",
         "test_system_metrics",
         "test_diagnostics",

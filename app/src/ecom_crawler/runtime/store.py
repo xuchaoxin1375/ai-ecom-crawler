@@ -503,6 +503,16 @@ class CleanupError(ValueError):
     """A cleanup request is blocked by task state or retained references."""
 
 
+class BuildDeleteError(ValueError):
+    """A build record cannot be deleted because it is active or referenced."""
+
+    def __init__(
+        self, message: str, *, blockers: list[dict[str, Any]] | None = None
+    ) -> None:
+        super().__init__(message)
+        self.blockers = blockers or []
+
+
 class TrashError(ValueError):
     """A trash item cannot be created, restored or purged."""
 
@@ -4506,6 +4516,145 @@ class TaskStore:
         with self._connect() as connection:
             rows = connection.execute(query, values).fetchall()
         return [_build_from_row(row) for row in rows]
+
+    def build_delete_references(
+        self, build_ids: list[str]
+    ) -> dict[str, dict[str, list[dict[str, Any]]]]:
+        """Return rule-version and feedback rows that point at these builds."""
+
+        ids = sorted({item for item in build_ids if item})
+        references: dict[str, dict[str, list[dict[str, Any]]]] = {
+            build_id: {"rule_versions": [], "feedback": []} for build_id in ids
+        }
+        if not ids:
+            return references
+        placeholders = ", ".join("?" for _ in ids)
+        with self._connect() as connection:
+            for row in connection.execute(
+                f"SELECT rule_id, rule_version, source_build_id FROM rule_versions "
+                f"WHERE source_build_id IN ({placeholders}) "
+                "ORDER BY rule_id, rule_version",
+                ids,
+            ):
+                references[str(row["source_build_id"])]["rule_versions"].append(
+                    {
+                        "rule_id": str(row["rule_id"]),
+                        "rule_version": str(row["rule_version"]),
+                    }
+                )
+            for row in connection.execute(
+                f"SELECT feedback_id, task_id, status, repair_build_id "
+                f"FROM quality_feedback WHERE repair_build_id IN ({placeholders}) "
+                "ORDER BY created_at DESC",
+                ids,
+            ):
+                references[str(row["repair_build_id"])]["feedback"].append(
+                    {
+                        "feedback_id": str(row["feedback_id"]),
+                        "task_id": str(row["task_id"]),
+                        "status": str(row["status"]),
+                    }
+                )
+        return references
+
+    def build_continuation_counts(self, build_ids: list[str]) -> dict[str, int]:
+        ids = sorted({item for item in build_ids if item})
+        counts = {build_id: 0 for build_id in ids}
+        if not ids:
+            return counts
+        placeholders = ", ".join("?" for _ in ids)
+        with self._connect() as connection:
+            for row in connection.execute(
+                f"SELECT build_id, COUNT(*) AS total FROM build_continuations "
+                f"WHERE build_id IN ({placeholders}) GROUP BY build_id",
+                ids,
+            ):
+                counts[str(row["build_id"])] = int(row["total"])
+        return counts
+
+    def delete_builds(self, build_ids: list[str]) -> dict[str, Any]:
+        """Delete terminal, unreferenced build rows and their continuations.
+
+        Callers remove workspaces first.  This transaction refuses to delete an
+        active build or one still referenced by a rule version or feedback row,
+        so a stale preview cannot silently remove live audit links.
+        """
+
+        if self.read_only:
+            raise RuntimeError("task ledger is read-only")
+        ids = sorted({item for item in build_ids if item})
+        if not ids:
+            raise ValueError("build_ids is required")
+        placeholders = ", ".join("?" for _ in ids)
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                rows = connection.execute(
+                    f"SELECT build_id, state FROM builds WHERE build_id IN ({placeholders})",
+                    ids,
+                ).fetchall()
+                states = {str(row["build_id"]): str(row["state"]) for row in rows}
+                blockers: list[dict[str, Any]] = []
+                missing = [build_id for build_id in ids if build_id not in states]
+                for build_id in missing:
+                    blockers.append(
+                        {
+                            "build_id": build_id,
+                            "code": "BUILD_NOT_FOUND",
+                            "message": "构建记录已不存在",
+                        }
+                    )
+                for build_id in ids:
+                    state = states.get(build_id)
+                    if state is not None and state not in {"CANCELLED", "FINISHED"}:
+                        blockers.append(
+                            {
+                                "build_id": build_id,
+                                "code": "BUILD_ACTIVE",
+                                "message": f"构建仍在进行（{state}）",
+                            }
+                        )
+                references = self.build_delete_references(ids)
+                for build_id in ids:
+                    for rule in references[build_id]["rule_versions"]:
+                        blockers.append(
+                            {
+                                "build_id": build_id,
+                                "code": "BUILD_REFERENCED_BY_RULE",
+                                "message": (
+                                    "被规则版本 "
+                                    f"{rule['rule_id']}@{rule['rule_version']} 引用"
+                                ),
+                            }
+                        )
+                    for feedback in references[build_id]["feedback"]:
+                        blockers.append(
+                            {
+                                "build_id": build_id,
+                                "code": "BUILD_REFERENCED_BY_FEEDBACK",
+                                "message": (
+                                    "被验收反馈 "
+                                    f"{feedback['feedback_id']}（任务 {feedback['task_id']}）引用"
+                                ),
+                            }
+                        )
+                if blockers:
+                    raise BuildDeleteError(
+                        "构建记录仍有阻断项，不能删除", blockers=blockers
+                    )
+                connection.execute(
+                    f"DELETE FROM build_continuations WHERE build_id IN ({placeholders})",
+                    ids,
+                )
+                deleted = connection.execute(
+                    f"DELETE FROM builds WHERE build_id IN ({placeholders})",
+                    ids,
+                ).rowcount
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        return {"deleted": int(deleted), "build_ids": ids}
 
     def last_balanced_build_model(self) -> str | None:
         with self._connect() as connection:

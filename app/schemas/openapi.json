@@ -23,6 +23,56 @@
         "title": "BuildContinueRequest",
         "type": "object"
       },
+      "BuildDeletePreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "build_ids": {
+            "items": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Build Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "build_ids"
+        ],
+        "title": "BuildDeletePreviewRequest",
+        "type": "object"
+      },
+      "BuildDeleteRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "accept_delete": {
+            "default": false,
+            "title": "Accept Delete",
+            "type": "boolean"
+          },
+          "build_ids": {
+            "items": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Build Ids",
+            "type": "array"
+          },
+          "request_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "build_ids",
+          "request_id"
+        ],
+        "title": "BuildDeleteRequest",
+        "type": "object"
+      },
       "BuildDependencyRequest": {
         "properties": {
           "decision": {
@@ -332,6 +382,34 @@
           }
         },
         "title": "BuildTraceSettingsRequest",
+        "type": "object"
+      },
+      "BulkBuildControlRequest": {
+        "properties": {
+          "action": {
+            "enum": [
+              "pause",
+              "resume",
+              "cancel"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "build_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Build Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "action",
+          "build_ids"
+        ],
+        "title": "BulkBuildControlRequest",
         "type": "object"
       },
       "BulkTaskControlRequest": {
@@ -5027,6 +5105,86 @@
         "summary": "List Builds"
       }
     },
+    "/api/builds/batch-delete": {
+      "post": {
+        "operationId": "delete_builds_api_builds_batch_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildDeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Builds Api Builds Batch Delete Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Builds"
+      }
+    },
+    "/api/builds/bulk/control": {
+      "post": {
+        "operationId": "bulk_build_control_api_builds_bulk_control_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkBuildControlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Bulk Build Control Api Builds Bulk Control Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Bulk Build Control"
+      }
+    },
     "/api/builds/config": {
       "get": {
         "operationId": "get_build_config_api_builds_config_get",
@@ -5161,6 +5319,46 @@
           }
         },
         "summary": "Update Onboarding Budget"
+      }
+    },
+    "/api/builds/delete-preview": {
+      "post": {
+        "operationId": "preview_build_delete_api_builds_delete_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BuildDeletePreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Build Delete Api Builds Delete Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Build Delete"
       }
     },
     "/api/builds/models/available": {

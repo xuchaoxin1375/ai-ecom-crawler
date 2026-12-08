@@ -64,6 +64,7 @@ from ..builds import (
     ACTIVE_BUILD_STATES,
     DEFAULT_BUILD_SECONDS,
     MARKET_CURRENCY,
+    TERMINAL_BUILD_STATES,
     BuildError,
     BuildManager,
 )
@@ -203,6 +204,7 @@ from ..runtime.request_log import (
 from ..runtime.rule import RuleError, RulePackage, load_rule
 from ..runtime.store import (
     BuildContinuationConflictError,
+    BuildDeleteError,
     CleanupError,
     FeedbackNotFoundError,
     FeedbackRequestConflictError,
@@ -418,6 +420,11 @@ class WorkbenchRecentDismissRequest(BaseModel):
 class BulkTaskControlRequest(BaseModel):
     action: Literal["pause", "resume", "cancel"]
     task_ids: list[str] = Field(min_length=1, max_length=200)
+
+
+class BulkBuildControlRequest(BaseModel):
+    action: Literal["pause", "resume", "cancel"]
+    build_ids: list[str] = Field(min_length=1, max_length=100)
 
 
 class WorkbenchCleanupRequest(BaseModel):
@@ -965,6 +972,20 @@ class BuildStartRequest(BaseModel):
     feedback_id: str | None = Field(default=None, max_length=200)
     origin_task_id: str | None = Field(default=None, max_length=40)
     request_id: str | None = Field(default=None, max_length=200)
+
+
+class BuildDeletePreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    build_ids: list[Annotated[str, Field(max_length=200)]] = Field(max_length=100)
+
+
+class BuildDeleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    build_ids: list[Annotated[str, Field(max_length=200)]] = Field(max_length=100)
+    request_id: str = Field(min_length=1, max_length=200)
+    accept_delete: bool = False
 
 
 class BuildRebuildRequest(BaseModel):
@@ -15189,6 +15210,311 @@ def create_app(
             ]
         }
 
+    def _build_workspace_stats(path: Path) -> tuple[bool, int, int]:
+        if not path.is_dir():
+            return False, 0, 0
+        total_bytes = 0
+        total_files = 0
+        for directory, _, filenames in os.walk(path):
+            for filename in filenames:
+                try:
+                    total_bytes += (Path(directory) / filename).stat().st_size
+                    total_files += 1
+                except OSError:
+                    continue
+        return True, total_bytes, total_files
+
+    def _normalize_build_delete_ids(build_ids: list[str]) -> list[str]:
+        normalized = list(
+            dict.fromkeys(value.strip() for value in build_ids if value.strip())
+        )
+        if not normalized:
+            raise _error("INVALID_BUILD_IDS", "至少选择一个构建记录", 400)
+        for build_id in normalized:
+            if (
+                "/" in build_id
+                or "\\" in build_id
+                or build_id in {".", ".."}
+                or ".." in build_id
+            ):
+                raise _error(
+                    "INVALID_BUILD_IDS",
+                    f"构建编号不合法：{build_id}",
+                    400,
+                )
+        return normalized
+
+    def _build_delete_preview(build_ids: list[str]) -> dict[str, Any]:
+        ids = _normalize_build_delete_ids(build_ids)
+        references = store.build_delete_references(ids)
+        continuations = store.build_continuation_counts(ids)
+        items: list[dict[str, Any]] = []
+        missing: list[str] = []
+        blockers: list[dict[str, Any]] = []
+        total_bytes = 0
+        total_files = 0
+        for build_id in ids:
+            record = store.get_build(build_id)
+            if record is None:
+                missing.append(build_id)
+                continue
+            workspace_exists, bytes_count, files_count = _build_workspace_stats(
+                root / "builds" / build_id
+            )
+            total_bytes += bytes_count
+            total_files += files_count
+            item_blockers: list[dict[str, Any]] = []
+            if record.state not in {"CANCELLED", "FINISHED"}:
+                item_blockers.append(
+                    {
+                        "build_id": build_id,
+                        "code": "BUILD_ACTIVE",
+                        "message": f"构建仍在进行（{record.state}）",
+                    }
+                )
+            rule_references = references[build_id]["rule_versions"]
+            feedback_references = references[build_id]["feedback"]
+            for rule in rule_references:
+                item_blockers.append(
+                    {
+                        "build_id": build_id,
+                        "code": "BUILD_REFERENCED_BY_RULE",
+                        "message": (
+                            f"被规则版本 {rule['rule_id']}@{rule['rule_version']} 引用"
+                        ),
+                    }
+                )
+            for feedback in feedback_references:
+                item_blockers.append(
+                    {
+                        "build_id": build_id,
+                        "code": "BUILD_REFERENCED_BY_FEEDBACK",
+                        "message": (
+                            f"被验收反馈 {feedback['feedback_id']}"
+                            f"（任务 {feedback['task_id']}）引用"
+                        ),
+                    }
+                )
+            item = {
+                "build_id": build_id,
+                "site_key": record.site_key,
+                "state": record.state,
+                "outcome": record.outcome,
+                "workspace_exists": workspace_exists,
+                "bytes": bytes_count,
+                "files": files_count,
+                "continuations": continuations.get(build_id, 0),
+                "rule_references": rule_references,
+                "feedback_references": feedback_references,
+                "blockers": item_blockers,
+                "can_delete": not item_blockers,
+            }
+            items.append(item)
+            blockers.extend(item_blockers)
+        deletable = [item["build_id"] for item in items if item["can_delete"]]
+        blocked = [item["build_id"] for item in items if not item["can_delete"]]
+        return {
+            "requested": len(ids),
+            "items": items,
+            "missing": missing,
+            "deletable_build_ids": deletable,
+            "blocked_build_ids": blocked,
+            "blockers": blockers,
+            "can_delete": bool(deletable) and not blockers and not missing,
+            "total_bytes": total_bytes,
+            "total_files": total_files,
+        }
+
+    def _build_delete_duplicate(
+        request_id: str, ids: list[str]
+    ) -> dict[str, Any] | None:
+        existing = store.get_data_cleanup_by_request(request_id)
+        if existing is None:
+            return None
+        summary = existing.get("summary") or {}
+        existing_ids = sorted(str(item) for item in (summary.get("build_ids") or []))
+        if (
+            existing.get("target_type") != "build"
+            or existing.get("level") != "build_record"
+            or sorted(existing.get("components") or [])
+            != ["build_record", "build_workspace"]
+            or existing.get("disposition") != "purge"
+            or existing_ids != sorted(ids)
+        ):
+            raise _error(
+                "BUILD_DELETE_CONFLICT",
+                "这个请求编号已被其他构建集合或目标使用",
+                409,
+                {"cleanup": existing},
+            )
+        if existing["status"] == "DONE":
+            return {
+                "duplicate": True,
+                "deleted": len(existing_ids),
+                "build_ids": existing_ids,
+                "bytes": existing["bytes"],
+                "files": existing["files"],
+                "cleanup": existing,
+            }
+        if existing["status"] == "RUNNING":
+            raise _error(
+                "BUILD_DELETE_IN_PROGRESS",
+                "同一构建删除请求仍在执行",
+                409,
+                {"cleanup": existing},
+            )
+        raise _error(
+            "BUILD_DELETE_REQUEST_REUSED",
+            "这次删除请求已失败或部分完成，请使用新的请求编号重试",
+            409,
+            {"cleanup": existing},
+        )
+
+    @app.post("/api/builds/delete-preview")
+    def preview_build_delete(payload: BuildDeletePreviewRequest) -> dict[str, Any]:
+        return _build_delete_preview(payload.build_ids)
+
+    @app.post("/api/builds/batch-delete")
+    def delete_builds(payload: BuildDeleteRequest) -> dict[str, Any]:
+        ids = _normalize_build_delete_ids(payload.build_ids)
+        request_id = payload.request_id.strip()
+        if not request_id:
+            raise _error("INVALID_REQUEST_ID", "请求编号不能为空", 400)
+        if not payload.accept_delete:
+            raise _error(
+                "BUILD_DELETE_CONFIRMATION_REQUIRED",
+                "永久删除构建记录需要确认",
+                409,
+            )
+        duplicate = _build_delete_duplicate(request_id, ids)
+        if duplicate is not None:
+            return duplicate
+        preview = _build_delete_preview(ids)
+        if preview["missing"]:
+            raise _error(
+                "BUILD_NOT_FOUND",
+                "部分构建记录已不存在",
+                404,
+                {"missing": preview["missing"], "preview": preview},
+            )
+        if not preview["can_delete"]:
+            raise _error(
+                "BUILD_DELETE_BLOCKED",
+                "所选构建仍有阻断项，不能删除",
+                409,
+                {"preview": preview, "blockers": preview["blockers"]},
+            )
+        audit = store.start_data_cleanup(
+            request_id=request_id,
+            target_type="build",
+            target_id=",".join(ids),
+            level="build_record",
+            components=["build_record", "build_workspace"],
+            task_ids=[],
+            feedback_ids=[],
+            summary={
+                "build_ids": ids,
+                "requested": len(ids),
+                "deleted": len(ids),
+            },
+            disposition="purge",
+        )
+        if audit["status"] != "RUNNING":
+            if audit["status"] == "DONE":
+                return {
+                    "duplicate": True,
+                    "deleted": len(ids),
+                    "build_ids": ids,
+                    "bytes": audit["bytes"],
+                    "files": audit["files"],
+                    "cleanup": audit,
+                }
+            raise _error(
+                "BUILD_DELETE_REQUEST_REUSED",
+                "这次删除请求已失败或部分完成，请使用新的请求编号重试",
+                409,
+                {"cleanup": audit},
+            )
+        total_bytes = 0
+        total_files = 0
+        residual_paths: list[str] = []
+        for build_id in ids:
+            path = root / "builds" / build_id
+            exists, bytes_count, files_count = _build_workspace_stats(path)
+            if not exists:
+                continue
+            total_bytes += bytes_count
+            total_files += files_count
+            try:
+                shutil.rmtree(path)
+            except OSError as exc:
+                residual_paths.append(f"{build_id}: {exc}")
+        if residual_paths:
+            store.finish_data_cleanup(
+                request_id,
+                status="PARTIAL",
+                bytes=total_bytes,
+                files=total_files,
+                residual_paths=residual_paths,
+                error="; ".join(residual_paths),
+            )
+            raise _error(
+                "BUILD_DELETE_FILES",
+                "删除构建工作区失败，构建记录仍保留",
+                409,
+                {"residual_paths": residual_paths},
+            )
+        try:
+            result = store.delete_builds(ids)
+        except BuildDeleteError as exc:
+            store.finish_data_cleanup(
+                request_id,
+                status="FAILED",
+                bytes=total_bytes,
+                files=total_files,
+                error=str(exc),
+            )
+            missing = [
+                item["build_id"]
+                for item in exc.blockers
+                if item.get("code") == "BUILD_NOT_FOUND"
+            ]
+            if missing and len(missing) == len(exc.blockers):
+                raise _error(
+                    "BUILD_NOT_FOUND",
+                    "部分构建记录已不存在",
+                    404,
+                    {"missing": missing},
+                ) from exc
+            raise _error(
+                "BUILD_DELETE_BLOCKED",
+                str(exc),
+                409,
+                {"blockers": exc.blockers},
+            ) from exc
+        except Exception as exc:
+            store.finish_data_cleanup(
+                request_id,
+                status="FAILED",
+                bytes=total_bytes,
+                files=total_files,
+                error=str(exc),
+            )
+            raise
+        finished = store.finish_data_cleanup(
+            request_id,
+            status="DONE",
+            bytes=total_bytes,
+            files=total_files,
+        )
+        return {
+            "deleted": result["deleted"],
+            "build_ids": result["build_ids"],
+            "bytes": total_bytes,
+            "files": total_files,
+            "cleanup": finished or audit,
+        }
+
     @app.post("/api/builds/{build_id}/rebuild", status_code=202)
     def rebuild_build(
         build_id: str, payload: BuildRebuildRequest | None = None
@@ -16004,6 +16330,82 @@ def create_app(
             filename=f"{build_id}-opencode.log",
             headers={"Cache-Control": "no-store"},
         )
+
+    @app.post("/api/builds/bulk/control", status_code=202)
+    def bulk_build_control(payload: BulkBuildControlRequest) -> dict[str, Any]:
+        if build_manager is None or builds_disabled:
+            raise _error(
+                "BUILD_UNAVAILABLE",
+                "build agent is not available",
+                409,
+            )
+        build_ids = list(dict.fromkeys(item for item in payload.build_ids if item))
+        if not build_ids:
+            raise _error("INVALID_CONTROL_TARGET", "build_ids 不能为空", 400)
+        allowed_states = {
+            "pause": {"RUNNING"},
+            "resume": {"PAUSING", "PAUSED"},
+            "cancel": {"QUEUED", "CREATED", "RUNNING", "PAUSING", "PAUSED"},
+        }[payload.action]
+        items: list[dict[str, Any]] = []
+        succeeded = 0
+        skipped = 0
+        failed = 0
+        for build_id in build_ids:
+            record = store.get_build(build_id)
+            if record is None:
+                failed += 1
+                items.append(
+                    {
+                        "build_id": build_id,
+                        "ok": False,
+                        "code": "NOT_FOUND",
+                        "message": f"unknown build: {build_id}",
+                    }
+                )
+                continue
+            if record.state in TERMINAL_BUILD_STATES or record.state not in allowed_states:
+                skipped += 1
+                items.append(
+                    {
+                        "build_id": build_id,
+                        "ok": False,
+                        "code": "INVALID_STATE",
+                        "state": record.state,
+                        "message": f"cannot {payload.action} build in state {record.state}",
+                    }
+                )
+                continue
+            try:
+                described = getattr(build_manager, payload.action)(build_id)
+            except (BuildError, HarnessStateError, KeyError, ValueError) as exc:
+                failed += 1
+                items.append(
+                    {
+                        "build_id": build_id,
+                        "ok": False,
+                        "code": "ERROR",
+                        "message": str(exc),
+                    }
+                )
+                continue
+            succeeded += 1
+            items.append(
+                {
+                    "build_id": build_id,
+                    "ok": True,
+                    "state": described.get("state"),
+                    "outcome": described.get("outcome"),
+                    "updated_at": described.get("updated_at"),
+                }
+            )
+        return {
+            "action": payload.action,
+            "items": items,
+            "succeeded": succeeded,
+            "skipped": skipped,
+            "failed": failed,
+        }
 
     @app.post("/api/builds/{build_id}/pause", status_code=202)
     def pause_build(build_id: str) -> dict[str, Any]:
