@@ -600,7 +600,7 @@ export interface BulkTaskControlResult {
   failed: number;
 }
 
-export type BulkBuildControlAction = "pause" | "resume" | "cancel";
+export type BulkBuildControlAction = "pause" | "resume" | "cancel" | "stop";
 
 export interface BulkBuildControlItem {
   build_id: string;
@@ -4628,6 +4628,13 @@ export function bulkControlBuilds(
     action,
     build_ids: buildIds,
   });
+}
+
+export function stopBuild(buildId: string): Promise<BuildResponse> {
+  return sendJson<BuildResponse>(
+    `/api/builds/${encodeURIComponent(buildId)}/stop`,
+    "POST",
+  );
 }
 
 export function continueBuild(

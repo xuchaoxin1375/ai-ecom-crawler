@@ -5604,6 +5604,10 @@ correct the rule; a currency or market mismatch fails host validation.
             record = self.store.get_build(build_id)
             if record is None:
                 return None
+            if record.state in TERMINAL_BUILD_STATES and error is None:
+                # The operator stopped the turn (or it was cancelled elsewhere)
+                # before the agent finished; never run host validation on it.
+                return None
             target = self.target_for_record(record)
             session = self._session(build_id)
             if session is None:
@@ -8135,6 +8139,61 @@ correct the rule; a currency or market mismatch fails host validation.
             )
         session = self._service_for(build_id).resume(build_id)
         self.store.update_build(build_id, state=session.state)
+        return self.describe(build_id)
+
+    def stop(self, build_id: str) -> dict[str, Any]:
+        """Interrupt the current turn but keep the conversation to continue later.
+
+        This is the operator-facing "stop" action: it detaches the remote turn
+        (interrupt + reject stale approvals) without deleting the OpenCode
+        session, releases the slot and records ``FINISHED``/``interrupted`` so
+        :meth:`continue_session` can pick the same build back up.  Explicit
+        :meth:`cancel` keeps its delete-the-session semantics and stays a
+        separate action.
+        """
+        with self._install_lock:
+            record = self.store.get_build(build_id)
+            if record is None:
+                raise KeyError(f"unknown build: {build_id}")
+            if record.state in TERMINAL_BUILD_STATES:
+                raise BuildError(
+                    f"build {build_id} is {record.state}; already finished"
+                )
+            if record.state == "VALIDATING":
+                raise BuildError(
+                    "agent already finished; host validation is running"
+                )
+            if record.state not in {"RUNNING", "PAUSING", "PAUSED"}:
+                raise BuildError(
+                    f"build {build_id} is {record.state}; nothing to stop yet"
+                )
+            session = self._session(build_id)
+            if session is None or not record.session_id or not record.workspace:
+                raise BuildError(
+                    "build session is no longer available; start a new build instead"
+                )
+            message = "已停止本轮；会话已保留，可在构建详情继续"
+            # Mark the record terminal before interrupting so the watcher sees a
+            # terminal state and never finalizes this as failed validation.
+            self.store.update_build(
+                build_id,
+                state="FINISHED",
+                outcome="interrupted",
+                error=message,
+                error_class="user_stop",
+                finished_at=utc_now(),
+            )
+            try:
+                self._service_for(build_id).detach(build_id)
+            except Exception as exc:  # noqa: BLE001 - stop boundary
+                logger.warning(
+                    "build stop detach failed for %s: %s", build_id, exc
+                )
+            self._release_feedback(build_id, message)
+            self._write_trace(build_id, session, error=message)
+        # The watcher sees the terminal record or session and releases the slot;
+        # do not release it here, or an adapter-owned server could be stopped
+        # before the trace export above.
         return self.describe(build_id)
 
     def cancel(self, build_id: str) -> dict[str, Any]:

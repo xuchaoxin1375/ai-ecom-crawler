@@ -12,17 +12,29 @@
  * - 收起时预留“更多”按钮和它的间距。
  */
 
-export type HeaderItemKey = "agent" | "resources" | "uptime" | "dev";
+export type HeaderItemKey = "agent" | "build" | "resources" | "uptime" | "dev";
 
 /** 全部可收纳项。 */
-export const HEADER_ITEMS: HeaderItemKey[] = ["uptime", "dev", "agent", "resources"];
+export const HEADER_ITEMS: HeaderItemKey[] = [
+  "uptime",
+  "dev",
+  "agent",
+  "build",
+  "resources",
+];
 
 /** 页眉右侧的视觉顺序；运行时长位于品牌区之后，不在此列。 */
-export const HEADER_RIGHT_ITEM_ORDER: HeaderItemKey[] = ["dev", "agent", "resources"];
+export const HEADER_RIGHT_ITEM_ORDER: HeaderItemKey[] = [
+  "dev",
+  "agent",
+  "build",
+  "resources",
+];
 
-/** 越靠前越重要；收起顺序从末尾开始（dev → uptime → resources → agent）。 */
+/** 越靠前越重要；收起顺序从末尾开始（dev → uptime → resources → build → agent）。 */
 export const HEADER_ITEM_PRIORITY: HeaderItemKey[] = [
   "agent",
+  "build",
   "resources",
   "uptime",
   "dev",

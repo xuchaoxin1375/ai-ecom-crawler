@@ -390,7 +390,8 @@
             "enum": [
               "pause",
               "resume",
-              "cancel"
+              "cancel",
+              "stop"
             ],
             "title": "Action",
             "type": "string"
@@ -6287,6 +6288,47 @@
           }
         },
         "summary": "Get Build Session Link"
+      }
+    },
+    "/api/builds/{build_id}/stop": {
+      "post": {
+        "operationId": "stop_build_api_builds__build_id__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "build_id",
+            "required": true,
+            "schema": {
+              "title": "Build Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Stop Build Api Builds  Build Id  Stop Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop Build"
       }
     },
     "/api/builds/{build_id}/trace": {

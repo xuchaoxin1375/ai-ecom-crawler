@@ -9,6 +9,7 @@ import threading
 import time
 import unittest
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -529,6 +530,33 @@ class BuildWorkflowTests(unittest.TestCase):
         )
         self.target = BuildTarget.from_workbench_definition(self.definition)
         self.target.collection_mode = None
+
+    def _queued_target(self) -> BuildTarget:
+        """A second site target so a build can wait in the queue."""
+        now = utc_now()
+        definition = replace(
+            self.definition,
+            node_id="n-other",
+            input_url="https://other.fr/",
+            domain="other.fr",
+            site_key="other.fr",
+            rule_id="task-n-other",
+            created_at=now,
+            updated_at=now,
+        )
+        self.store.create_workbench_task(
+            WorkbenchNode(
+                node_id="n-other",
+                node_type="task",
+                name="other.fr",
+                created_at=now,
+                updated_at=now,
+            ),
+            definition,
+        )
+        target = BuildTarget.from_workbench_definition(definition)
+        target.collection_mode = None
+        return target
 
     def _clean_workspace(self) -> None:
         # BuildManager releases its slot before dispatching the next build. A
@@ -2981,6 +3009,191 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertIn(result["state"], {"CANCELLED", "FINISHED"})
             if result["state"] == "FINISHED":
                 self.assertIn("cancel", (result.get("error") or "").lower())
+
+    def test_stop_interrupts_turn_and_keeps_session_for_continue(self) -> None:
+        adapter = FakeBuildAdapter(self.root, hang=True)
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            record = manager.start(self.target)
+            self._wait_for_build_state(client, record.build_id, "RUNNING")
+            stopped = client.post(f"/api/builds/{record.build_id}/stop")
+            self.assertEqual(stopped.status_code, 202, stopped.text)
+            payload = stopped.json()["build"]
+            self.assertEqual(payload["state"], "FINISHED")
+            self.assertEqual(payload["outcome"], "interrupted")
+            self.assertEqual(payload["error_class"], "user_stop")
+            self.assertTrue(payload["session_id"])
+            self.assertTrue(payload["workspace"])
+            # The same build can be continued; no new build id is created.
+            continued = client.post(
+                f"/api/builds/{record.build_id}/continue",
+                json={"message": "继续", "request_id": "stop-then-continue"},
+            )
+            self.assertEqual(continued.status_code, 202, continued.text)
+            self.assertEqual(
+                continued.json()["build"]["build_id"], record.build_id
+            )
+            client.post(f"/api/builds/{record.build_id}/cancel")
+
+    def test_stop_rejects_terminal_and_queued_builds(self) -> None:
+        adapter = FakeBuildAdapter(self.root, hang=True)
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            running = manager.start(self.target)
+            self._wait_for_build_state(client, running.build_id, "RUNNING")
+            queued = manager.start(self._queued_target())
+            self._wait_for_build_state(client, queued.build_id, "QUEUED")
+            queued_stop = client.post(f"/api/builds/{queued.build_id}/stop")
+            self.assertIn(queued_stop.status_code, {404, 409}, queued_stop.text)
+            cancel_running = client.post(f"/api/builds/{running.build_id}/cancel")
+            self.assertEqual(cancel_running.status_code, 202, cancel_running.text)
+            terminal_stop = client.post(f"/api/builds/{running.build_id}/stop")
+            self.assertEqual(terminal_stop.status_code, 409, terminal_stop.text)
+
+    def test_bulk_stop_marks_only_live_builds_interrupted(self) -> None:
+        adapter = FakeBuildAdapter(self.root, hang=True)
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            running = manager.start(self.target)
+            self._wait_for_build_state(client, running.build_id, "RUNNING")
+            queued = manager.start(self._queued_target())
+            self._wait_for_build_state(client, queued.build_id, "QUEUED")
+            response = client.post(
+                "/api/builds/bulk/control",
+                json={
+                    "action": "stop",
+                    "build_ids": [running.build_id, queued.build_id],
+                },
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            payload = response.json()
+            self.assertEqual(payload["succeeded"], 1, payload)
+            self.assertEqual(payload["skipped"], 1, payload)
+            by_id = {item["build_id"]: item for item in payload["items"]}
+            self.assertTrue(by_id[running.build_id]["ok"])
+            self.assertEqual(by_id[running.build_id]["outcome"], "interrupted")
+            self.assertEqual(by_id[queued.build_id]["code"], "INVALID_STATE")
+            client.post(f"/api/builds/{queued.build_id}/cancel")
+
+    def test_bulk_control_cancels_running_and_queued_builds(self) -> None:
+        adapter = FakeBuildAdapter(self.root, hang=True)
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            running = manager.start(self.target)
+            self._wait_for_build_state(client, running.build_id, "RUNNING")
+            queued = manager.start(self._queued_target())
+            self._wait_for_build_state(client, queued.build_id, "QUEUED")
+            response = client.post(
+                "/api/builds/bulk/control",
+                json={
+                    "action": "cancel",
+                    "build_ids": [
+                        running.build_id,
+                        queued.build_id,
+                        running.build_id,
+                    ],
+                },
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            payload = response.json()
+            self.assertEqual(payload["succeeded"], 2, payload)
+            self.assertEqual(payload["skipped"], 0, payload)
+            self.assertEqual(payload["failed"], 0, payload)
+            self.assertEqual(len(payload["items"]), 2, payload)
+            self.assertEqual(
+                {item["state"] for item in payload["items"]},
+                {"CANCELLED"},
+                payload,
+            )
+            again = client.post(
+                "/api/builds/bulk/control",
+                json={
+                    "action": "cancel",
+                    "build_ids": [running.build_id, queued.build_id],
+                },
+            )
+            self.assertEqual(again.status_code, 202, again.text)
+            self.assertEqual(again.json()["skipped"], 2, again.json())
+
+    def test_bulk_pause_skips_queued_and_reports_unknown_builds(self) -> None:
+        adapter = FakeBuildAdapter(self.root, hang=True)
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            running = manager.start(self.target)
+            self._wait_for_build_state(client, running.build_id, "RUNNING")
+            queued = manager.start(self._queued_target())
+            self._wait_for_build_state(client, queued.build_id, "QUEUED")
+            response = client.post(
+                "/api/builds/bulk/control",
+                json={
+                    "action": "pause",
+                    "build_ids": [queued.build_id, "build-missing"],
+                },
+            )
+            self.assertEqual(response.status_code, 202, response.text)
+            payload = response.json()
+            self.assertEqual(payload["succeeded"], 0, payload)
+            self.assertEqual(payload["skipped"], 1, payload)
+            self.assertEqual(payload["failed"], 1, payload)
+            by_id = {item["build_id"]: item for item in payload["items"]}
+            self.assertEqual(by_id[queued.build_id]["code"], "INVALID_STATE")
+            self.assertEqual(by_id[queued.build_id]["state"], "QUEUED")
+            self.assertEqual(by_id["build-missing"]["code"], "NOT_FOUND")
+            client.post(
+                "/api/builds/bulk/control",
+                json={
+                    "action": "cancel",
+                    "build_ids": [running.build_id, queued.build_id],
+                },
+            )
+
+    def test_bulk_pause_and_resume_round_trip(self) -> None:
+        adapter = FakeBuildAdapter(self.root, hang=True)
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            record = manager.start(self.target)
+            self._wait_for_build_state(client, record.build_id, "RUNNING")
+            paused = client.post(
+                "/api/builds/bulk/control",
+                json={"action": "pause", "build_ids": [record.build_id]},
+            )
+            self.assertEqual(paused.status_code, 202, paused.text)
+            self.assertEqual(paused.json()["succeeded"], 1, paused.json())
+            self._wait_for_build_state(
+                client, record.build_id, "PAUSING", "PAUSED", timeout=10
+            )
+            resumed = client.post(
+                "/api/builds/bulk/control",
+                json={"action": "resume", "build_ids": [record.build_id]},
+            )
+            self.assertEqual(resumed.status_code, 202, resumed.text)
+            self.assertEqual(resumed.json()["succeeded"], 1, resumed.json())
+            self.assertEqual(resumed.json()["items"][0]["state"], "RUNNING")
+            client.post(f"/api/builds/{record.build_id}/cancel")
+
+    def test_control_without_a_live_session_reports_not_found(self) -> None:
+        # A ledger row can survive without a live harness session (crash,
+        # external session cleanup).  Control must report that, not 500.
+        adapter = FakeBuildAdapter(self.root, hang=True)
+        manager = self._manager(adapter)
+        with self._client(manager) as client:
+            self.store.create_build(
+                BuildRecord(
+                    build_id="build-no-session",
+                    site_key="example.fr",
+                    state="PAUSED",
+                    mode="build",
+                    created_at="2026-12-08T10:00:00Z",
+                    updated_at="2026-12-08T10:00:00Z",
+                )
+            )
+            described = client.get("/api/builds/build-no-session")
+            self.assertEqual(described.status_code, 200, described.text)
+            resumed = client.post("/api/builds/build-no-session/resume")
+            self.assertEqual(resumed.status_code, 404, resumed.text)
+            self.assertEqual(resumed.json()["error"]["code"], "NOT_FOUND")
+            paused = client.post("/api/builds/build-no-session/pause")
+            self.assertEqual(paused.status_code, 404, paused.text)
 
     def test_paused_build_can_receive_an_interjection(self) -> None:
         adapter = FakeBuildAdapter(self.root, hang=True)

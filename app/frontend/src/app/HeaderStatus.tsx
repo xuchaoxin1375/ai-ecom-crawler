@@ -1,4 +1,12 @@
-import { Bot, Clock3, Cpu, FlaskConical, HardDrive, MemoryStick } from "lucide-react";
+import {
+  Bot,
+  Clock3,
+  Cpu,
+  FlaskConical,
+  Hammer,
+  HardDrive,
+  MemoryStick,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -163,6 +171,64 @@ export function HeaderUptimeStatus({ measure }: StatusProps) {
     <span data-header-item="uptime" className="inline-flex">
       <UptimeBody />
     </span>
+  );
+}
+
+export interface BuildHeaderSummary {
+  stateText: string;
+  detail: string;
+  target: string;
+  tone: StatusTone;
+}
+
+/** 页眉“构建”状态；没有活动或排队构建时返回 null，不占位。 */
+export function describeBuildStatus(work: SystemWork): BuildHeaderSummary | null {
+  const active = work.builds_active;
+  const queued = work.builds_queued;
+  if (active === 0 && queued === 0) return null;
+  return {
+    stateText: active > 0 ? `活动 ${active}` : `排队 ${queued}`,
+    detail: [active > 0 ? `活动 ${active}` : "", queued > 0 ? `排队 ${queued}` : ""]
+      .filter(Boolean)
+      .join("，"),
+    tone: active > 0 ? "info" : "warning",
+    target: active > 0 ? "/builds?state=active" : "/builds?state=QUEUED",
+  };
+}
+
+export function HeaderBuildStatus({ measure }: StatusProps) {
+  const work = useSystemInfo().data?.work;
+  if (!work) return null;
+  const summary = describeBuildStatus(work);
+  if (!summary) return null;
+  const label = `构建 Agent ${summary.detail}；打开构建记录`;
+  const body = (
+    <>
+      <Hammer size={12} aria-hidden="true" />
+      <span>构建</span>
+      <span className="tabular font-medium">{summary.stateText}</span>
+      {work.builds_active > 0 && work.builds_queued > 0 ? (
+        <span className="hidden 2xl:inline">· 排队 {work.builds_queued}</span>
+      ) : null}
+    </>
+  );
+  if (measure) {
+    return (
+      <span data-header-measure="build" className={cn(PILL, toneClass(summary.tone))}>
+        {body}
+      </span>
+    );
+  }
+  return (
+    <Link
+      to={summary.target}
+      data-header-item="build"
+      className={cn(PILL, toneClass(summary.tone))}
+      title={label}
+      aria-label={label}
+    >
+      {body}
+    </Link>
   );
 }
 

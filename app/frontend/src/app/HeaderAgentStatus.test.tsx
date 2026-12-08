@@ -1,10 +1,10 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SystemInfo } from "../lib/api";
 import { getSystemInfo } from "../lib/api";
 import { renderPage } from "../test/renderPage";
-import { HeaderAgentStatus } from "./HeaderStatus";
+import { HeaderAgentStatus, HeaderBuildStatus } from "./HeaderStatus";
 
 vi.mock("../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/api")>();
@@ -70,5 +70,38 @@ describe("header agent status", () => {
 
     const link = await screen.findByRole("link", { name: /Agent 暂停 1/ });
     expect(link).toHaveAttribute("href", "/tasks?state=PAUSED");
+  });
+});
+
+describe("header build status", () => {
+  it("hides when no build is active or queued", async () => {
+    vi.mocked(getSystemInfo).mockResolvedValue(systemWithWork());
+    renderPage("/", "/", <HeaderBuildStatus />);
+
+    await waitFor(() => {
+      expect(screen.queryByRole("link", { name: /构建 Agent/ })).toBeNull();
+    });
+  });
+
+  it("summarizes active builds and links to the active filter", async () => {
+    vi.mocked(getSystemInfo).mockResolvedValue(
+      systemWithWork({ builds_active: 2, builds_queued: 1 }),
+    );
+    renderPage("/", "/", <HeaderBuildStatus />);
+
+    const link = await screen.findByRole("link", {
+      name: /构建 Agent 活动 2，排队 1/,
+    });
+    expect(link).toHaveAttribute("href", "/builds?state=active");
+    expect(link).toHaveTextContent("活动 2");
+    expect(link).toHaveTextContent("排队 1");
+  });
+
+  it("shows queued builds when nothing is active", async () => {
+    vi.mocked(getSystemInfo).mockResolvedValue(systemWithWork({ builds_queued: 3 }));
+    renderPage("/", "/", <HeaderBuildStatus />);
+
+    const link = await screen.findByRole("link", { name: /构建 Agent 排队 3/ });
+    expect(link).toHaveAttribute("href", "/builds?state=QUEUED");
   });
 });

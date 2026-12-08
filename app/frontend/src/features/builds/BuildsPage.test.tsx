@@ -47,7 +47,7 @@ function installFetch(builds: BuildStatus[]) {
     }
     if (path === "/api/builds/bulk/control" && init?.method === "POST") {
       const body = JSON.parse(String(init.body)) as {
-        action: "pause" | "resume" | "cancel";
+        action: "pause" | "resume" | "cancel" | "stop";
         build_ids: string[];
       };
       const items = body.build_ids.map((buildId) => ({
@@ -58,8 +58,10 @@ function installFetch(builds: BuildStatus[]) {
             ? "PAUSED"
             : body.action === "resume"
               ? "RUNNING"
-              : "CANCELLED",
-        outcome: null,
+              : body.action === "stop"
+                ? "FINISHED"
+                : "CANCELLED",
+        outcome: body.action === "stop" ? "interrupted" : null,
         updated_at: "2026-12-08T10:05:00Z",
       }));
       return Response.json({
@@ -68,6 +70,12 @@ function installFetch(builds: BuildStatus[]) {
         succeeded: items.length,
         skipped: 0,
         failed: 0,
+      });
+    }
+    if (path.endsWith("/stop") && init?.method === "POST") {
+      return Response.json({
+        accepted: true,
+        build: { state: "FINISHED", outcome: "interrupted" },
       });
     }
     throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
@@ -141,6 +149,32 @@ describe("builds page controls", () => {
       });
     });
     expect(await screen.findByText("批量暂停已完成")).toBeVisible();
+  });
+
+  it("stops the running turn without cancelling the build", async () => {
+    const fetchMock = installFetch([
+      makeBuild("build-run", "RUNNING"),
+      makeBuild("build-paused", "PAUSED"),
+    ]);
+    renderPage("/builds", "/builds", <BuildsPage />);
+
+    fireEvent.click(await screen.findByLabelText("选择构建 build-run"));
+    fireEvent.click(screen.getByLabelText("选择构建 build-paused"));
+
+    const bar = screen.getByRole("region", { name: "批量操作" });
+    fireEvent.click(within(bar).getByRole("button", { name: "停止本轮（2）" }));
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(([url]) =>
+        String(url).includes("/api/builds/bulk/control"),
+      );
+      expect(call).toBeTruthy();
+      expect(bodyOf(call!)).toEqual({
+        action: "stop",
+        build_ids: ["build-run", "build-paused"],
+      });
+    });
+    expect(await screen.findByText("批量停止本轮已完成")).toBeVisible();
   });
 
   it("confirms before cancelling selected builds", async () => {

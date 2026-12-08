@@ -1,13 +1,14 @@
 import { useMemo, useRef, useState, type MouseEvent } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ban, Pause, Play, RefreshCw, Search, Trash2 } from "lucide-react";
+import { Ban, Pause, Play, RefreshCw, Search, Square, Trash2 } from "lucide-react";
 import {
   bulkControlBuilds,
   cancelBuild,
   getBuilds,
   pauseBuild,
   resumeBuild,
+  stopBuild,
   type BuildDeleteResult,
   type BuildStatus,
   type BulkBuildControlAction,
@@ -71,6 +72,7 @@ function matchesQuery(build: BuildStatus, query: string): boolean {
 
 const PAUSABLE_BUILD_STATES = new Set(["RUNNING"]);
 const RESUMABLE_BUILD_STATES = new Set(["PAUSED"]);
+const STOPPABLE_BUILD_STATES = new Set(["RUNNING", "PAUSING", "PAUSED"]);
 const CANCELABLE_BUILD_STATES = new Set([
   "QUEUED",
   "CREATED",
@@ -85,6 +87,7 @@ const BULK_ACTION_LABELS: Record<BulkBuildControlAction, string> = {
   pause: "暂停",
   resume: "继续",
   cancel: "取消",
+  stop: "停止本轮",
 };
 
 /** Row primary control; mirrors the availability rules on the build detail page. */
@@ -304,7 +307,7 @@ export function BuildsPage() {
     setNotice(null);
     try {
       await executeBulkControl(action, ids);
-      if (action === "cancel") void query.refetch();
+      if (action === "cancel" || action === "stop") void query.refetch();
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
     } finally {
@@ -312,7 +315,10 @@ export function BuildsPage() {
     }
   }
 
-  async function runBuildControl(build: BuildStatus, action: "pause" | "resume") {
+  async function runBuildControl(
+    build: BuildStatus,
+    action: "pause" | "resume" | "stop",
+  ) {
     const key = `${action}:${build.build_id}`;
     setBusy(key);
     setError("");
@@ -321,7 +327,9 @@ export function BuildsPage() {
       const response =
         action === "pause"
           ? await pauseBuild(build.build_id)
-          : await resumeBuild(build.build_id);
+          : action === "resume"
+            ? await resumeBuild(build.build_id)
+            : await stopBuild(build.build_id);
       applyBuildPatch(build.build_id, {
         state: response.build.state,
         outcome: response.build.outcome,
@@ -329,8 +337,17 @@ export function BuildsPage() {
       });
       setNotice({
         tone: "success",
-        title: action === "pause" ? "暂停请求已受理" : "继续请求已受理",
-        details: [build.build_id],
+        title:
+          action === "pause"
+            ? "暂停请求已受理"
+            : action === "resume"
+              ? "继续请求已受理"
+              : "已停止本轮",
+        details: [
+          action === "stop"
+            ? `${build.build_id}：会话已保留，可在构建详情继续`
+            : build.build_id,
+        ],
       });
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
@@ -657,6 +674,9 @@ export function BuildsPage() {
   const resumeIds = selectedBuilds
     .filter((build) => RESUMABLE_BUILD_STATES.has(build.state))
     .map((build) => build.build_id);
+  const stopIds = selectedBuilds
+    .filter((build) => STOPPABLE_BUILD_STATES.has(build.state))
+    .map((build) => build.build_id);
   const cancelIds = selectedBuilds
     .filter((build) => CANCELABLE_BUILD_STATES.has(build.state))
     .map((build) => build.build_id);
@@ -680,6 +700,17 @@ export function BuildsPage() {
       disabled: resumeIds.length === 0,
       hint: resumeIds.length === 0 ? "所选构建中没有已暂停项。" : undefined,
       onClick: () => void runBulkControl("resume", resumeIds),
+    },
+    {
+      key: "stop",
+      label: stopIds.length ? `停止本轮（${stopIds.length}）` : "停止本轮",
+      icon: <Square size={14} aria-hidden="true" />,
+      disabled: stopIds.length === 0,
+      hint:
+        stopIds.length === 0
+          ? "所选构建中没有在跑的回合；停止只在运行中或暂停时可用。"
+          : "打断当前回合但保留会话，之后可在构建详情继续。",
+      onClick: () => void runBulkControl("stop", stopIds),
     },
     {
       key: "cancel",

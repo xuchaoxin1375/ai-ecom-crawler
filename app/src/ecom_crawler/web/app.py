@@ -423,7 +423,7 @@ class BulkTaskControlRequest(BaseModel):
 
 
 class BulkBuildControlRequest(BaseModel):
-    action: Literal["pause", "resume", "cancel"]
+    action: Literal["pause", "resume", "cancel", "stop"]
     build_ids: list[str] = Field(min_length=1, max_length=100)
 
 
@@ -16345,6 +16345,7 @@ def create_app(
         allowed_states = {
             "pause": {"RUNNING"},
             "resume": {"PAUSING", "PAUSED"},
+            "stop": {"RUNNING", "PAUSING", "PAUSED"},
             "cancel": {"QUEUED", "CREATED", "RUNNING", "PAUSING", "PAUSED"},
         }[payload.action]
         items: list[dict[str, Any]] = []
@@ -16412,7 +16413,7 @@ def create_app(
         require_build(build_id)
         try:
             payload = build_manager.pause(build_id)
-        except (HarnessStateError, ValueError) as exc:
+        except (BuildError, HarnessStateError, KeyError, ValueError) as exc:
             raise build_failure(exc) from exc
         return {"accepted": True, "build": payload}
 
@@ -16421,7 +16422,7 @@ def create_app(
         require_build(build_id)
         try:
             payload = build_manager.resume(build_id)
-        except (HarnessStateError, ValueError) as exc:
+        except (BuildError, HarnessStateError, KeyError, ValueError) as exc:
             raise build_failure(exc) from exc
         return {"accepted": True, "build": payload}
 
@@ -16518,6 +16519,15 @@ def create_app(
             )
             raise _error(code, str(exc), 409) from exc
         return {"accepted": True, "build": described}
+
+    @app.post("/api/builds/{build_id}/stop", status_code=202)
+    def stop_build(build_id: str) -> dict[str, Any]:
+        require_build(build_id)
+        try:
+            payload = build_manager.stop(build_id)
+        except (BuildError, HarnessStateError, KeyError, ValueError) as exc:
+            raise build_failure(exc) from exc
+        return {"accepted": True, "build": payload}
 
     @app.post("/api/builds/{build_id}/cancel", status_code=202)
     def cancel_build(build_id: str) -> dict[str, Any]:

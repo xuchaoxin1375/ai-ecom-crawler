@@ -36,6 +36,7 @@ import {
   resumeBuild,
   rerunFeedback,
   rebuildBuild,
+  stopBuild,
   repairCandidateBuild,
   rewriteBuild,
   buildHarnessLogUrl,
@@ -354,6 +355,8 @@ export function BuildDetailPage() {
   const [notice, setNotice] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [confirmError, setConfirmError] = useState("");
+  const [confirmStop, setConfirmStop] = useState(false);
+  const [confirmStopError, setConfirmStopError] = useState("");
   const [confirmRebuild, setConfirmRebuild] = useState(false);
   const [rebuildBusy, setRebuildBusy] = useState(false);
   const [rebuildError, setRebuildError] = useState("");
@@ -522,7 +525,7 @@ export function BuildDetailPage() {
     void queryClient.invalidateQueries({ queryKey: ["builds"] });
   }
 
-  async function runControl(kind: "pause" | "resume" | "cancel") {
+  async function runControl(kind: "pause" | "resume" | "cancel" | "stop") {
     if (!build) return;
     setBusy(kind);
     setError("");
@@ -533,19 +536,25 @@ export function BuildDetailPage() {
           ? await pauseBuild(build.build_id)
           : kind === "resume"
             ? await resumeBuild(build.build_id)
-            : await cancelBuild(build.build_id);
+            : kind === "stop"
+              ? await stopBuild(build.build_id)
+              : await cancelBuild(build.build_id);
       apply(response);
       setConfirmCancel(false);
+      setConfirmStop(false);
       setNotice(
         kind === "pause"
           ? "构建暂停请求已受理。"
           : kind === "resume"
             ? "构建继续请求已受理。"
-            : "构建取消请求已受理。",
+            : kind === "stop"
+              ? "已停止本轮；会话已保留，可在下方继续对话。"
+              : "构建取消请求已受理。",
       );
     } catch (exc) {
       const message = exc instanceof Error ? exc.message : String(exc);
       if (kind === "cancel") setConfirmError(message);
+      else if (kind === "stop") setConfirmStopError(message);
       else setError(message);
     } finally {
       setBusy("");
@@ -798,6 +807,11 @@ export function BuildDetailPage() {
                 : "");
   const canPause = build?.state === "RUNNING";
   const canResume = pausedForInterject;
+  // "Stop this turn" only makes sense while the agent still owns a live turn.
+  const canStop =
+    Boolean(build?.session_id) &&
+    Boolean(build?.workspace) &&
+    (build?.state === "RUNNING" || pausedForInterject);
   const dependencyDetails = new Map(
     (build?.pending_dependency_requests ?? []).map((item) => [item.request_id, item]),
   );
@@ -981,6 +995,18 @@ export function BuildDetailPage() {
 
   const moreGroups: RowActionItem[][] = [];
   const primaryActions: RowActionItem[] = [];
+  if (canStop) {
+    primaryActions.push({
+      key: "stop",
+      label: "停止本轮…",
+      icon: <Square size={14} />,
+      hint: "打断当前回合但保留会话；之后可在下方继续对话",
+      onSelect: () => {
+        setConfirmStopError("");
+        setConfirmStop(true);
+      },
+    });
+  }
   if (canCancel && primary?.kind !== "cancel") {
     primaryActions.push({
       key: "cancel",
@@ -1644,6 +1670,19 @@ export function BuildDetailPage() {
                 {busy && primary.kind !== "continue" ? "处理中…" : primary.label}
               </Button>
             ) : null}
+            {canStop ? (
+              <Button
+                onClick={() => {
+                  setConfirmStopError("");
+                  setConfirmStop(true);
+                }}
+                disabled={Boolean(busy)}
+                title="打断当前回合但保留会话；之后可在下方继续对话"
+              >
+                <Square size={13} aria-hidden="true" />
+                停止本轮
+              </Button>
+            ) : null}
             {canCancel && primary?.kind !== "cancel" ? (
               <Button
                 variant="danger"
@@ -1653,7 +1692,7 @@ export function BuildDetailPage() {
                 }}
                 disabled={Boolean(busy)}
               >
-                <Square size={13} aria-hidden="true" />
+                <ShieldAlert size={13} aria-hidden="true" />
                 取消构建
               </Button>
             ) : null}
@@ -1955,6 +1994,21 @@ export function BuildDetailPage() {
           if (!next && !forkRepairBusy) setConfirmForkRepair(false);
         }}
         onConfirm={() => void runForkRepair()}
+      />
+
+      <ConfirmActionDialog
+        open={confirmStop}
+        title="停止本轮？"
+        description="会打断当前回合，但保留 OpenCode 会话和工作区；停止后可在下方「继续对话」接着做。"
+        consequence="与「取消构建」不同：停止不删除会话，也不会安装候选规则；已产生的中间文件保留。"
+        confirmLabel="确认停止本轮"
+        tone="warning"
+        busy={busy === "stop"}
+        error={confirmStopError}
+        onOpenChange={(next) => {
+          if (!next) setConfirmStop(false);
+        }}
+        onConfirm={() => void runControl("stop")}
       />
 
       <ConfirmActionDialog

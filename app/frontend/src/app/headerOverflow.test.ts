@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { HEADER_ITEMS, selectHeaderItems, sameHeaderItems } from "./headerOverflow";
 
-const WIDTHS = { uptime: 120, dev: 90, agent: 100, resources: 170 };
+const WIDTHS = { uptime: 120, dev: 90, agent: 100, build: 95, resources: 170 };
 
 function select(contentWidth: number) {
   return selectHeaderItems({
@@ -28,13 +28,13 @@ describe("selectHeaderItems", () => {
     // 全部放不下时，最先收起的是“开发免登录”。
     expect(all.shown).toContain("dev");
     expect(oneLess.shown).not.toContain("dev");
-    expect(oneLess.shown).toEqual(expect.arrayContaining(["agent", "resources"]));
+    expect(oneLess.shown).toEqual(expect.arrayContaining(["agent", "build"]));
   });
 
   it("keeps the visible set as a high-priority prefix", () => {
     const result = select(520);
     expect(result.shown).toEqual(["agent"]);
-    expect(result.collapsed).toEqual(["uptime", "dev", "resources"]);
+    expect(result.collapsed).toEqual(["uptime", "dev", "build", "resources"]);
   });
 
   it("collapses everything when even one item plus the menu does not fit", () => {

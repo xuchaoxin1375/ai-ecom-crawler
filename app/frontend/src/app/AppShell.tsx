@@ -18,6 +18,7 @@ import {
   Clock3,
   Cpu,
   FlaskConical,
+  Hammer,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -46,9 +47,11 @@ const HeaderMoreMenu = lazy(() =>
 );
 import {
   describeAgentStatus,
+  describeBuildStatus,
   describeResources,
   describeUptime,
   HeaderAgentStatus,
+  HeaderBuildStatus,
   HeaderDevModeStatus,
   HeaderResourceStatus,
   HeaderUptimeStatus,
@@ -182,6 +185,7 @@ export function AppShell() {
 
   const uptime = metrics.data ? describeUptime(metrics.data) : null;
   const agentStatus = system.data?.work ? describeAgentStatus(system.data.work) : null;
+  const buildStatus = system.data?.work ? describeBuildStatus(system.data.work) : null;
   const resourceStatus = describeResources(metrics.data);
   const devMode = Boolean(server?.dev_no_auth_active && server?.auth_required);
   // 只有“该项是否有数据”变化时才需要重算；数值变化沿用同一份宽度口径。
@@ -189,6 +193,7 @@ export function AppShell() {
     1 +
     (uptime ? 1 : 0) +
     (agentStatus ? 1 : 0) +
+    (buildStatus ? 1 : 0) +
     (resourceStatus ? 1 : 0) +
     (devMode ? 1 : 0);
   const shownItems = useHeaderOverflow(headerRef, headerRevision);
@@ -216,6 +221,17 @@ export function AppShell() {
               meta: agentStatus.detail || "空闲",
               icon: <Bot size={14} aria-hidden="true" />,
               to: agentStatus.target,
+            },
+          ]
+        : []),
+      ...(buildStatus && collapsedItems.includes("build")
+        ? [
+            {
+              key: "build",
+              label: `构建 ${buildStatus.stateText}`,
+              meta: buildStatus.detail,
+              icon: <Hammer size={14} aria-hidden="true" />,
+              to: buildStatus.target,
             },
           ]
         : []),
@@ -604,6 +620,7 @@ export function AppShell() {
           </button>
           {shownItems.includes("dev") ? <HeaderDevModeStatus /> : null}
           {shownItems.includes("agent") ? <HeaderAgentStatus /> : null}
+          {shownItems.includes("build") ? <HeaderBuildStatus /> : null}
           {shownItems.includes("resources") ? <HeaderResourceStatus /> : null}
           <ServicePill />
           {collapsedItems.length ? (
@@ -626,6 +643,7 @@ export function AppShell() {
           <HeaderUptimeStatus measure />
           <HeaderDevModeStatus measure />
           <HeaderAgentStatus measure />
+          <HeaderBuildStatus measure />
           <HeaderResourceStatus measure />
           <span
             data-header-more-measure=""

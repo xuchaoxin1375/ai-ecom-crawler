@@ -110,6 +110,7 @@ describe("builds page deletion", () => {
 
     fireEvent.click(await screen.findByLabelText("选择构建 build-done"));
     const bar = screen.getByRole("region", { name: "批量操作" });
+    expect(within(bar).getByRole("button", { name: "停止本轮" })).toBeDisabled();
     fireEvent.click(within(bar).getByRole("button", { name: "删除所选…" }));
 
     const dialog = await screen.findByRole("dialog");

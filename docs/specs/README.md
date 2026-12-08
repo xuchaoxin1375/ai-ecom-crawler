@@ -34,6 +34,8 @@ updated: 2026-12-06
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [SPEC-126](SPEC-126.md) | 构建 Agent 集中控制 | implemented | OpenCode | [126](../126-构建Agent集中控制设计.md) | 按本 spec 任务表；待项目方验收 | 行内暂停／继续／取消、批量控制、`/api/builds/bulk/control` 与页眉构建胶囊已完成 | 后端 `build` 200 项（含 3 项新增）、ruff；前端 110 文件 711 项、verify；8765 走查待补 |
+| [SPEC-125](SPEC-125.md) | 构建记录列表与批量删除 | implemented | OpenCode | [125](../125-构建记录列表与批量删除设计.md) | 按本 spec 任务表；待项目方验收 | 选择列、批量条中的删除、预检与批量删除、`data_cleanups` 审计已完成；与 SPEC-126 共用选择列 | 后端 `api` 442 项、删除专项 11 项、ruff／OpenAPI；前端删除相关 8 项、verify；8765 预检与临时 8898 删除 |
 | [SPEC-123](SPEC-123.md) | 规则版本删除与批量删除 | implemented | OpenCode | [123](../123-规则版本删除与批量管理设计.md) | 按本 spec 任务表；待项目方验收 | 单版本删除、表格／卡片多选、批量预检与清理、可选关联运行彻底删除、子版本血缘降为警告已完成 | 后端 `api` 278 项、ruff／OpenAPI；前端 93 文件 620 项、lint／typecheck／design:check／format:check／build；8765 `n-ff444e03c9a6` 1280／390 走查 |
 | [SPEC-122](SPEC-122.md) | 页眉状态按空间收纳 | implemented | OpenCode | [122](../122-页眉状态按空间收纳设计.md) | 按本 spec 任务表；待项目方验收 | 动态收纳、更多菜单、移除面包屑、39 宽度走查已完成 | 前端 93 文件 618 项、verify；8765 320–1600 走查 |
 | [SPEC-118](SPEC-118.md) | 全局命令面板 | verified | OpenCode | [118](../118-命令面板设计.md) | 已验收（2026-12-06）；本切片收口 | 页眉入口、双快捷键、17 条纯文本命令、工作台 `?new=` 深链和退出登录确认已完成 | 前端 90 文件 582 项、lint／typecheck／format／build；8765 1280／390／320 与临时 8896 退出登录走查；证据在仓库外 `workbench/command-palette-20261205/` |
