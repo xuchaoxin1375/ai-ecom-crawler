@@ -594,35 +594,13 @@ export function TasksPage() {
     },
   ];
 
+  const tableSelection = {
+    selection,
+    selectAllLabel: "选择当前页全部运行",
+    rowLabel: (task: TaskSummary) => `选择运行 ${task.task_id}`,
+  };
+
   const columns: DataTableColumn<TaskSummary>[] = [
-    {
-      key: "select",
-      header: (
-        <Checkbox
-          aria-label="选择当前页全部运行"
-          checked={selection.allSelected(items)}
-          indeterminate={selection.someSelected(items)}
-          onChange={() => selection.toggleVisible(items)}
-        />
-      ),
-      label: "选择",
-      width: 44,
-      minWidth: 44,
-      maxWidth: 44,
-      resizable: false,
-      hideable: false,
-      sticky: "left",
-      headerClassName: "px-2",
-      cellClassName: "px-2",
-      skeleton: false,
-      cell: (task) => (
-        <Checkbox
-          aria-label={`选择运行 ${task.task_id}`}
-          checked={selection.isSelected(task)}
-          onChange={() => selection.toggle(task.task_id)}
-        />
-      ),
-    },
     {
       key: "task",
       header: "站点 / 运行",
@@ -1071,6 +1049,7 @@ export function TasksPage() {
           columns={table.visibleColumns}
           rows={items}
           rowKey={(task) => task.task_id}
+          selection={tableSelection}
           density={table.density}
           resizeKey="agent-runs"
           sort={table.sort}

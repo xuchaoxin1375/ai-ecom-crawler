@@ -74,6 +74,24 @@ MAX_TRAFFIC_SAMPLES = 120
 MAX_CONNECTIONS = 200
 WEBSHARE_MAX_PUBLIC_PROXIES = 200
 WEBSHARE_PLAN_TTL_SECONDS = 3600.0
+WEBSHARE_NODE_TEST_CONCURRENCY = 5
+WEBSHARE_NODE_TEST_URL = "https://api.ipify.org?format=json"
+WEBSHARE_NODE_TEST_USER_AGENT = "ecom-crawler-proxy-monitor"
+WEBSHARE_NODE_TEST_TIMEOUT_SECONDS = 10.0
+WEBSHARE_NODE_TEST_CONNECT_TIMEOUT_SECONDS = 6.0
+
+
+def webshare_node_test_request(status_code: int | None = None) -> dict[str, Any]:
+    """Describe the fixed probe request without exposing credentials."""
+
+    return {
+        "method": "GET",
+        "url": WEBSHARE_NODE_TEST_URL,
+        "user_agent": WEBSHARE_NODE_TEST_USER_AGENT,
+        "timeout_ms": int(WEBSHARE_NODE_TEST_TIMEOUT_SECONDS * 1000),
+        "connect_timeout_ms": int(WEBSHARE_NODE_TEST_CONNECT_TIMEOUT_SECONDS * 1000),
+        "status_code": status_code,
+    }
 
 
 @dataclass(frozen=True)
@@ -116,6 +134,7 @@ class ProxyMonitor:
         self._webshare_credentials: dict[str, dict[str, Any]] = {}
         self._webshare_usage: WebshareUsageSample | None = None
         self._webshare_usage_lock = threading.Lock()
+        self._webshare_test_lock = threading.Lock()
         self._webshare_config_lock = threading.Lock()
 
     # ------------------------------------------------------------------
@@ -807,27 +826,153 @@ class ProxyMonitor:
         # Download-list mode has no usage API; report the cached pool as-is.
         return dict(cached_pool)
 
-    def test_webshare_node(self, proxy_id: str) -> dict[str, Any]:
-        """Check whether one Webshare proxy can reach the outside world."""
+    def _webshare_test_credentials(self) -> dict[str, dict[str, Any]]:
+        """Return node credentials for testing, reading upstream only on demand.
+
+        Credentials stay out of the public pool cache and API responses. After a
+        restart the cached node list is still testable: the first test fetches
+        the credentials again from the configured Webshare source.
+        """
 
         settings = self.settings.webshare()
-        if not settings.api_key:
+        if not settings.api_key and not settings.download_url:
             raise ProxyError(
                 "WEBSHARE_NOT_CONFIGURED",
-                "节点可用性测试需要 Webshare API key",
+                "节点可用性测试需要配置 Webshare API key 或名单 URL",
                 400,
             )
         with self._lock:
             pool = self._webshare_pool
-            raw = dict(self._webshare_credentials.get(str(proxy_id)) or {})
+            credentials = {
+                str(key): dict(value)
+                for key, value in self._webshare_credentials.items()
+            }
         if pool is None:
+            view = self.webshare_view(nodes_only=True)
+            error = view.get("error")
+            if error:
+                raise ProxyError(
+                    str(error.get("code") or "WEBSHARE_UNAVAILABLE"),
+                    str(error.get("message") or "无法读取 Webshare 节点列表"),
+                    409,
+                )
+            cached_pool = view.get("pool")
+            if isinstance(cached_pool, dict):
+                pool = cached_pool
+        if not isinstance(pool, dict):
             raise ProxyError(
                 "WEBSHARE_POOL_EMPTY",
-                "还没有拉取 Webshare 节点列表，请先重新拉取节点",
+                "还没有可测试的 Webshare 节点列表，请先重新拉取节点",
                 409,
             )
+        if credentials:
+            return credentials
+        with self._webshare_test_lock:
+            with self._lock:
+                credentials = {
+                    str(key): dict(value)
+                    for key, value in self._webshare_credentials.items()
+                }
+            if credentials:
+                return credentials
+            _, fetched = self._fetch_webshare(settings, nodes_only=True)
+            if not fetched:
+                raise ProxyError(
+                    "WEBSHARE_CREDENTIALS_MISSING",
+                    "无法读取节点测试凭据，请稍后重试或重新拉取节点",
+                    409,
+                )
+            with self._lock:
+                if self.settings.webshare() != settings:
+                    raise ProxyError(
+                        "WEBSHARE_SETTINGS_CHANGED",
+                        "Webshare 设置已变更，请重试",
+                        409,
+                    )
+                self._webshare_credentials = fetched
+            return {str(key): dict(value) for key, value in fetched.items()}
+
+    def test_webshare_node(self, proxy_id: str) -> dict[str, Any]:
+        """Check whether one Webshare proxy can reach the outside world."""
+
+        credentials = self._webshare_test_credentials()
+        raw = dict(credentials.get(str(proxy_id)) or {})
         if not raw:
             raise ProxyError("WEBSHARE_PROXY_NOT_FOUND", "节点不在当前池中", 404)
+        result = self._probe_webshare_node(str(proxy_id), raw)
+        self._audit_webshare_test(proxy_id, result["ok"], result["tested_at"])
+        return result
+
+    def test_webshare_nodes(self, proxy_ids: list[str]) -> dict[str, Any]:
+        """Test selected nodes with bounded concurrency and per-node errors."""
+
+        # Preserve request order while avoiding duplicate probes.
+        ids = list(dict.fromkeys(str(proxy_id) for proxy_id in proxy_ids if proxy_id))
+        if not ids:
+            raise ProxyError("WEBSHARE_PROXY_IDS_EMPTY", "请选择要测试的节点", 400)
+        credentials = self._webshare_test_credentials()
+        started = time.monotonic()
+
+        def run(proxy_id: str) -> dict[str, Any]:
+            raw = dict(credentials.get(proxy_id) or {})
+            probe_started = time.monotonic()
+            if not raw:
+                return {
+                    "proxy_id": proxy_id,
+                    "ok": False,
+                    "latency_ms": 0,
+                    "exit_ip": "",
+                    "tested_at": isoformat(utc_now()),
+                    "error": {
+                        "code": "WEBSHARE_PROXY_NOT_FOUND",
+                        "message": "节点不在当前池中",
+                    },
+                    "request": webshare_node_test_request(),
+                }
+            try:
+                return self._probe_webshare_node(proxy_id, raw)
+            except ProxyError as exc:
+                return {
+                    "proxy_id": proxy_id,
+                    "ok": False,
+                    "latency_ms": round((time.monotonic() - probe_started) * 1000),
+                    "exit_ip": "",
+                    "tested_at": isoformat(utc_now()),
+                    "error": {"code": exc.code, "message": exc.message},
+                    "request": webshare_node_test_request(),
+                }
+
+        with ThreadPoolExecutor(
+            max_workers=min(WEBSHARE_NODE_TEST_CONCURRENCY, len(ids))
+        ) as executor:
+            results = list(executor.map(run, ids))
+        for result in results:
+            error = result.get("error") or {}
+            self._audit_webshare_test(
+                result["proxy_id"],
+                bool(result["ok"]),
+                result["tested_at"],
+                code=str(error.get("code") or ""),
+                reason=str(error.get("message") or ""),
+            )
+        ok = sum(1 for result in results if result["ok"])
+        return {
+            "summary": {
+                "requested": len(ids),
+                "ok": ok,
+                "failed": len(ids) - ok,
+                "duration_ms": round((time.monotonic() - started) * 1000),
+                "tested_at": isoformat(utc_now()),
+                "concurrency": WEBSHARE_NODE_TEST_CONCURRENCY,
+            },
+            "results": results,
+        }
+
+    def _probe_webshare_node(
+        self,
+        proxy_id: str,
+        raw: Mapping[str, Any],
+    ) -> dict[str, Any]:
         address = str(raw.get("address") or "").strip()
         try:
             port = int(raw.get("port") or 0)
@@ -839,17 +984,22 @@ class ProxyMonitor:
             raise ProxyError("WEBSHARE_PROXY_INVALID", "节点地址或端口无效", 409)
         proxy_url = f"http://{username}:{password}@{address}:{port}" if username else f"http://{address}:{port}"
         started = time.monotonic()
+        status_code: int | None = None
         try:
             with httpx2.Client(
                 proxy=proxy_url,
-                timeout=httpx2.Timeout(10.0, connect=6.0),
+                timeout=httpx2.Timeout(
+                    WEBSHARE_NODE_TEST_TIMEOUT_SECONDS,
+                    connect=WEBSHARE_NODE_TEST_CONNECT_TIMEOUT_SECONDS,
+                ),
                 trust_env=False,
             ) as client:
                 response = client.get(
-                    "https://api.ipify.org?format=json",
-                    headers={"User-Agent": "ecom-crawler-proxy-monitor"},
+                    WEBSHARE_NODE_TEST_URL,
+                    headers={"User-Agent": WEBSHARE_NODE_TEST_USER_AGENT},
                 )
-                ok = response.status_code == 200
+                status_code = response.status_code
+                ok = status_code == 200
                 latency_ms = round((time.monotonic() - started) * 1000)
                 payload: Any = None
                 try:
@@ -865,15 +1015,15 @@ class ProxyMonitor:
                 502,
             ) from exc
         exit_ip = str((payload or {}).get("ip") or "") if isinstance(payload, Mapping) else ""
-        result = {
+        return {
             "proxy_id": str(proxy_id),
             "ok": ok,
             "latency_ms": latency_ms,
             "exit_ip": exit_ip,
             "tested_at": isoformat(utc_now()),
+            "error": None,
+            "request": webshare_node_test_request(status_code),
         }
-        self._audit_webshare_test(str(proxy_id), result["ok"], result["tested_at"])
-        return result
 
     def check_webshare_health(self) -> dict[str, Any]:
         """Run one explicit health check for the Webshare provider group.
@@ -918,7 +1068,15 @@ class ProxyMonitor:
             "checked_at": isoformat(utc_now()),
         }
 
-    def _audit_webshare_test(self, proxy_id: str, ok: bool, tested_at: str) -> None:
+    def _audit_webshare_test(
+        self,
+        proxy_id: str,
+        ok: bool,
+        tested_at: str,
+        *,
+        code: str = "",
+        reason: str = "",
+    ) -> None:
         event = {
             "ts": tested_at,
             "action": "webshare_test",
@@ -926,8 +1084,8 @@ class ProxyMonitor:
             "label": "webshare",
             "target": proxy_id,
             "result": "ok" if ok else "error",
-            "code": "" if ok else "WEBSHARE_PROXY_HTTP_ERROR",
-            "reason": "",
+            "code": "" if ok else (code or "WEBSHARE_PROXY_HTTP_ERROR"),
+            "reason": "" if ok else reason,
         }
         try:
             self.proxy_dir.mkdir(parents=True, exist_ok=True)
@@ -979,8 +1137,9 @@ class ProxyMonitor:
             pass
         with self._lock:
             can_test_nodes = bool(
-                settings.api_key and self._webshare_credentials
-                and isinstance(pool, dict) and pool.get("source") == "api"
+                (settings.api_key or settings.download_url)
+                and isinstance(pool, dict)
+                and pool.get("source") in {"api", "provider", "download"}
             )
         return {
             "configured": True,

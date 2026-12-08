@@ -1696,6 +1696,24 @@
         "title": "ProxyWebshareConfigRequest",
         "type": "object"
       },
+      "ProxyWebshareNodeTestRequest": {
+        "properties": {
+          "proxy_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Proxy Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "proxy_ids"
+        ],
+        "title": "ProxyWebshareNodeTestRequest",
+        "type": "object"
+      },
       "ProxyWebshareSettingsUpdate": {
         "properties": {
           "api_key": {
@@ -7155,6 +7173,46 @@
           }
         },
         "summary": "Proxy Webshare Healthcheck"
+      }
+    },
+    "/api/proxies/webshare/nodes/test": {
+      "post": {
+        "operationId": "proxy_webshare_nodes_test_api_proxies_webshare_nodes_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProxyWebshareNodeTestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Webshare Nodes Test Api Proxies Webshare Nodes Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Proxy Webshare Nodes Test"
       }
     },
     "/api/proxies/webshare/nodes/{proxy_id}/test": {

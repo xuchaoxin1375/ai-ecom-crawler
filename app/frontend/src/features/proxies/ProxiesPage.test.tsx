@@ -459,6 +459,38 @@ function installFetch(
     if (path === "/api/proxies/webshare/settings") {
       return response(settingsView);
     }
+    if (path === "/api/proxies/webshare/nodes/test" && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        proxy_ids?: string[];
+      };
+      const proxyIds = body.proxy_ids ?? [];
+      return response({
+        summary: {
+          requested: proxyIds.length,
+          ok: proxyIds.length,
+          failed: 0,
+          duration_ms: 320,
+          tested_at: "2026-12-08T08:11:52Z",
+          concurrency: 5,
+        },
+        results: proxyIds.map((proxyId) => ({
+          proxy_id: proxyId,
+          ok: true,
+          latency_ms: 42,
+          exit_ip: "1.2.3.4",
+          tested_at: "2026-12-08T08:11:52Z",
+          error: null,
+          request: {
+            method: "GET",
+            url: "https://api.ipify.org?format=json",
+            user_agent: "ecom-crawler-proxy-monitor",
+            timeout_ms: 10000,
+            connect_timeout_ms: 6000,
+            status_code: 200,
+          },
+        })),
+      });
+    }
     if (path.endsWith("/test") && path.includes("/webshare/nodes/")) {
       return response({
         test: {
@@ -467,6 +499,14 @@ function installFetch(
           latency_ms: 42,
           exit_ip: "1.2.3.4",
           tested_at: "2026-12-07T08:11:52Z",
+          request: {
+            method: "GET",
+            url: "https://api.ipify.org?format=json",
+            user_agent: "ecom-crawler-proxy-monitor",
+            timeout_ms: 10000,
+            connect_timeout_ms: 6000,
+            status_code: 200,
+          },
         },
       });
     }
@@ -526,10 +566,13 @@ describe("ProxiesPage", () => {
 
     const usChip = await screen.findByRole("button", { name: /美国\s*1/ });
     usChip.click();
-    await waitFor(() => {
-      expect(screen.getByText("1.2.*.*:8000")).toBeInTheDocument();
-      expect(screen.queryByText("5.6.*.*:8001")).not.toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByText("1.2.*.*:8000")).toBeInTheDocument();
+        expect(screen.queryByText("5.6.*.*:8001")).not.toBeInTheDocument();
+      },
+      { timeout: 3000 },
+    );
   });
 
   it("previews and applies the Webshare mihomo config", async () => {
@@ -651,7 +694,185 @@ describe("ProxiesPage", () => {
         ),
       ).toBe(true);
     });
-    expect((await screen.findAllByText(/42 ms/)).length).toBeGreaterThan(0);
+    const dialog = await screen.findByRole("dialog", {
+      name: "单节点测试结果",
+    });
+    expect(within(dialog).getAllByText("42 ms").length).toBeGreaterThan(0);
+    expect(within(dialog).getByText("1.2.3.4")).toBeVisible();
+    expect(
+      within(dialog).getByText(/GET https:\/\/api\.ipify\.org\?format=json/),
+    ).toBeVisible();
+    expect(within(dialog).getByText(/ecom-crawler-proxy-monitor/)).toBeVisible();
+    expect(within(dialog).getByText("HTTP 200")).toBeVisible();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭测试结果" }));
+    expect(await screen.findByRole("button", { name: "测试结果" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "测试结果" }));
+    expect(await screen.findByRole("dialog", { name: "单节点测试结果" })).toBeVisible();
+  });
+
+  it("opens the test result dialog before the node probe finishes", async () => {
+    let finish: ((value: Response) => void) | null = null;
+    installFetch({
+      "/api/proxies/webshare/nodes/1/test": () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    });
+    renderPage("/proxies", "/proxies?tab=pools", <ProxiesPage />);
+
+    const testButtons = await screen.findAllByRole("button", { name: "测试" });
+    fireEvent.click(testButtons[0]);
+    const dialog = await screen.findByRole("dialog", {
+      name: "单节点测试结果",
+    });
+    expect(within(dialog).getByText(/正在测试 1 个节点/)).toBeVisible();
+    expect(within(dialog).getAllByText("测试中").length).toBeGreaterThan(0);
+    expect(within(dialog).getByText("等待响应")).toBeVisible();
+
+    await waitFor(() => expect(finish).not.toBeNull());
+    finish!(
+      response({
+        test: {
+          proxy_id: "1",
+          ok: true,
+          latency_ms: 42,
+          exit_ip: "1.2.3.4",
+          tested_at: "2026-12-07T08:11:52Z",
+          request: {
+            method: "GET",
+            url: "https://api.ipify.org?format=json",
+            user_agent: "ecom-crawler-proxy-monitor",
+            timeout_ms: 10000,
+            connect_timeout_ms: 6000,
+            status_code: 200,
+          },
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(within(dialog).getAllByText("可用").length).toBeGreaterThan(0),
+    );
+  });
+
+  it("tests selected Webshare nodes in one batch and fills results", async () => {
+    const fetchMock = installFetch();
+    renderPage("/proxies", "/proxies?tab=pools", <ProxiesPage />);
+
+    fireEvent.click(
+      await screen.findByRole("checkbox", { name: "选择节点 1.2.*.*:8000" }),
+    );
+    const bulk = await screen.findByRole("region", { name: "批量操作" });
+    expect(bulk).toHaveTextContent("已选 1 个节点");
+    fireEvent.click(within(bulk).getByRole("button", { name: /测试选中（1）/ }));
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input) === "/api/proxies/webshare/nodes/test" &&
+          (init as RequestInit | undefined)?.method === "POST",
+      );
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String((call?.[1] as RequestInit).body))).toEqual({
+        proxy_ids: ["1"],
+      });
+    });
+    const dialog = await screen.findByRole("dialog", {
+      name: "批量节点测试结果",
+    });
+    expect(within(dialog).getByText("320 ms")).toBeVisible();
+    expect(within(dialog).getByText("5")).toBeVisible();
+    expect(within(dialog).getAllByText("42 ms").length).toBeGreaterThan(0);
+    expect(within(dialog).getByText("1.2.3.4")).toBeVisible();
+    expect(
+      within(dialog).getByText(/GET https:\/\/api\.ipify\.org\?format=json/),
+    ).toBeVisible();
+    expect(within(dialog).getByText(/ecom-crawler-proxy-monitor/)).toBeVisible();
+    expect(within(dialog).getByText("HTTP 200")).toBeVisible();
+  });
+
+  it("tests the current Webshare page without selecting rows", async () => {
+    const fetchMock = installFetch();
+    renderPage("/proxies", "/proxies?tab=pools", <ProxiesPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "测试当前页（2）" }));
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([input, init]) =>
+          String(input) === "/api/proxies/webshare/nodes/test" &&
+          (init as RequestInit | undefined)?.method === "POST",
+      );
+      expect(call).toBeTruthy();
+      expect(JSON.parse(String((call?.[1] as RequestInit).body))).toEqual({
+        proxy_ids: ["1", "2"],
+      });
+    });
+  });
+
+  it("marks failed nodes from a batch result", async () => {
+    installFetch({
+      "/api/proxies/webshare/nodes/test": () =>
+        Promise.resolve(
+          response({
+            summary: {
+              requested: 2,
+              ok: 1,
+              failed: 1,
+              duration_ms: 600,
+              tested_at: "2026-12-08T08:11:52Z",
+              concurrency: 5,
+            },
+            results: [
+              {
+                proxy_id: "1",
+                ok: true,
+                latency_ms: 42,
+                exit_ip: "1.2.3.4",
+                tested_at: "2026-12-08T08:11:52Z",
+                error: null,
+                request: {
+                  method: "GET",
+                  url: "https://api.ipify.org?format=json",
+                  user_agent: "ecom-crawler-proxy-monitor",
+                  timeout_ms: 10000,
+                  connect_timeout_ms: 6000,
+                  status_code: 200,
+                },
+              },
+              {
+                proxy_id: "2",
+                ok: false,
+                latency_ms: 1500,
+                exit_ip: "",
+                tested_at: "2026-12-08T08:11:52Z",
+                error: {
+                  code: "WEBSHARE_PROXY_TIMEOUT",
+                  message: "节点测试超时",
+                },
+                request: {
+                  method: "GET",
+                  url: "https://api.ipify.org?format=json",
+                  user_agent: "ecom-crawler-proxy-monitor",
+                  timeout_ms: 10000,
+                  connect_timeout_ms: 6000,
+                  status_code: null,
+                },
+              },
+            ],
+          }),
+        ),
+    });
+    renderPage("/proxies", "/proxies?tab=pools", <ProxiesPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "测试当前页（2）" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "批量节点测试结果",
+    });
+    expect(within(dialog).getByText("600 ms")).toBeVisible();
+    expect(within(dialog).getByText("不可用")).toBeVisible();
+    expect(within(dialog).getByText("节点测试超时")).toBeVisible();
+    expect(within(dialog).getByText("HTTP 200")).toBeVisible();
+    expect(within(dialog).getByText("无响应")).toBeVisible();
   });
 
   it("pages the node list and lets the operator change the page size", async () => {
@@ -720,12 +941,28 @@ describe("ProxiesPage", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
-  it("runs an explicit Webshare node health check", async () => {
+  it("confirms and runs an explicit Webshare node health check", async () => {
     const fetchMock = installFetch();
     renderPage("/proxies", "/proxies?tab=pools", <ProxiesPage />);
 
     await screen.findByText("剩余流量");
-    fireEvent.click(await screen.findByRole("button", { name: "检查节点" }));
+    const healthButton = await screen.findByRole("button", { name: "检查节点" });
+    expect(healthButton).not.toHaveAttribute("title");
+    fireEvent.click(screen.getByRole("button", { name: "检查节点说明" }));
+    expect(screen.getByRole("tooltip")).toHaveTextContent(/执行前会再次确认/);
+
+    fireEvent.click(healthButton);
+    const dialog = await screen.findByRole("dialog", {
+      name: "检查全部 Webshare 节点？",
+    });
+    expect(within(dialog).getByText(/2 次健康检查请求/)).toBeVisible();
+    expect(
+      fetchMock.mock.calls.some(
+        ([input]) => String(input) === "/api/proxies/webshare/healthcheck",
+      ),
+    ).toBe(false);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "开始检查" }));
     expect(
       await screen.findByText("节点检查完成：95 可用 / 5 失败 · 120 ms"),
     ).toBeVisible();

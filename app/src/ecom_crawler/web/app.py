@@ -130,6 +130,7 @@ from ..proxy.schemas import (
     ProxyActionRequest,
     ProxyManualInstancesUpdate,
     ProxyWebshareConfigRequest,
+    ProxyWebshareNodeTestRequest,
     ProxyWebshareSettingsUpdate,
 )
 from ..proxy.service import ProxyMonitor
@@ -7943,6 +7944,16 @@ def create_app(
                 limit=limit,
                 starting_after=starting_after,
             )
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+
+    @app.post("/api/proxies/webshare/nodes/test")
+    def proxy_webshare_nodes_test(
+        payload: ProxyWebshareNodeTestRequest,
+    ) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.test_webshare_nodes(payload.proxy_ids)
         except ProxyError as exc:
             raise proxy_error(exc) from exc
 

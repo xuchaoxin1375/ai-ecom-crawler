@@ -24,10 +24,11 @@ interface TooltipPosition {
 }
 
 /**
- * Small information control for table cells. The native hover target is a
- * 16px icon with a 24px invisible hit area; the explanation is portalled to
- * the body so it is not clipped by table overflow containers. Click pins the
- * hint for touch users, Escape or an outside pointer press closes it.
+ * Small information control for table cells and action buttons. The native
+ * hover target is a 16px icon with a 24px invisible hit area; the explanation
+ * is portalled to the body so it is not clipped by table overflow containers.
+ * Click pins the hint for touch users, Escape or an outside pointer press
+ * closes it.
  */
 export function InfoHint({ content, label, className }: InfoHintProps) {
   const id = useId();
@@ -140,6 +141,7 @@ export function InfoHint({ content, label, className }: InfoHintProps) {
               style={{
                 top: position.top,
                 left: position.left,
+                width: "max-content",
                 maxWidth: position.maxWidth,
                 transform: position.above
                   ? "translate(-50%, -100%)"

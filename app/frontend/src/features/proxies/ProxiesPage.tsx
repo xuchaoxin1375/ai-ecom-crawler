@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, RefreshCw, RotateCw } from "lucide-react";
@@ -22,6 +22,7 @@ import {
   updateProxyManualInstances,
   updateProxyWebshareSettings,
   testProxyWebshareNode,
+  testProxyWebshareNodes,
   type ProxyActionRequest,
   type ProxyManualInstanceInput,
   type ProxyProvider,
@@ -45,6 +46,7 @@ import { SplitPane } from "../../components/ui/SplitPane";
 import { Tabs } from "../../components/ui/Tabs";
 import { Toast, useToast } from "../../components/ui/Toast";
 import { ProxyInstanceDetail } from "./ProxyInstanceDetail";
+import { NodeTestResultsDialog, type NodeTestRun } from "./NodeTestResultsDialog";
 import { WebshareActivityDialog } from "./WebshareActivityDialog";
 import { WebshareConfigPanel } from "./WebshareConfigPanel";
 import {
@@ -102,6 +104,13 @@ export function ProxiesPage() {
   const [closeAllOpen, setCloseAllOpen] = useState(false);
   const [testingNodeId, setTestingNodeId] = useState<string | null>(null);
   const [nodeTests, setNodeTests] = useState<Record<string, ProxyWebshareNodeTest>>({});
+  const [nodeTestRun, setNodeTestRun] = useState<NodeTestRun | null>(null);
+  const [nodeTestDialogOpen, setNodeTestDialogOpen] = useState(false);
+  const nodeTestDialogOpenRef = useRef(false);
+
+  useEffect(() => {
+    nodeTestDialogOpenRef.current = nodeTestDialogOpen;
+  }, [nodeTestDialogOpen]);
   const [configPreview, setConfigPreview] = useState<ProxyWebshareConfigPreview | null>(
     null,
   );
@@ -318,19 +327,105 @@ export function ProxiesPage() {
     mutationFn: testProxyWebshareNode,
     onMutate: (proxyId: string) => {
       setTestingNodeId(proxyId);
+      setNodeTestRun({
+        mode: "single",
+        proxyIds: [proxyId],
+        status: "running",
+        results: [],
+        summary: null,
+        error: "",
+        startedAt: new Date().toISOString(),
+      });
+      setNodeTestDialogOpen(true);
     },
     onSuccess: (data) => {
       const test = data.test;
       setNodeTests((current) => ({ ...current, [test.proxy_id]: test }));
-      showToast(
-        test.ok ? "success" : "error",
-        test.ok
-          ? `节点可用 · ${test.latency_ms} ms`
-          : `节点不可用${test.exit_ip ? ` · ${test.exit_ip}` : ""}`,
+      setNodeTestRun((current) =>
+        current?.mode === "single" && current.proxyIds[0] === test.proxy_id
+          ? {
+              ...current,
+              status: "success",
+              results: [test],
+              summary: {
+                requested: 1,
+                ok: test.ok ? 1 : 0,
+                failed: test.ok ? 0 : 1,
+                duration_ms: test.latency_ms,
+                tested_at: test.tested_at,
+                concurrency: 1,
+              },
+            }
+          : current,
       );
+      if (!nodeTestDialogOpenRef.current) {
+        showToast(
+          test.ok ? "success" : "error",
+          test.ok
+            ? `节点可用 · ${test.latency_ms} ms`
+            : `节点不可用${test.exit_ip ? ` · ${test.exit_ip}` : ""}`,
+        );
+      }
     },
-    onError: (error) => showToast("error", errorText(error)),
+    onError: (error, proxyId) => {
+      const message = errorText(error);
+      setNodeTestRun((current) =>
+        current?.mode === "single" && current.proxyIds[0] === proxyId
+          ? { ...current, status: "error", error: message }
+          : current,
+      );
+      if (!nodeTestDialogOpenRef.current) showToast("error", message);
+    },
     onSettled: () => setTestingNodeId(null),
+  });
+
+  const nodeBatchTestMutation = useMutation({
+    mutationFn: (input: { proxyIds: string[]; mode: "selected" | "page" }) =>
+      testProxyWebshareNodes(input.proxyIds),
+    onMutate: (input) => {
+      setNodeTestRun({
+        mode: "batch",
+        proxyIds: input.proxyIds,
+        status: "running",
+        results: [],
+        summary: null,
+        error: "",
+        startedAt: new Date().toISOString(),
+      });
+      setNodeTestDialogOpen(true);
+    },
+    onSuccess: (data) => {
+      setNodeTests((current) => {
+        const next = { ...current };
+        for (const result of data.results) next[result.proxy_id] = result;
+        return next;
+      });
+      setNodeTestRun((current) =>
+        current?.mode === "batch"
+          ? {
+              ...current,
+              status: "success",
+              results: data.results,
+              summary: data.summary,
+            }
+          : current,
+      );
+      if (!nodeTestDialogOpenRef.current) {
+        showToast(
+          data.summary.failed > 0 ? "info" : "success",
+          `批量测试完成：${data.summary.ok} 可用 / ${data.summary.failed} 失败 · ${data.summary.duration_ms} ms`,
+        );
+      }
+    },
+    onError: (error) => {
+      const message = errorText(error);
+      setNodeTestRun((current) =>
+        current?.mode === "batch"
+          ? { ...current, status: "error", error: message }
+          : current,
+      );
+      if (!nodeTestDialogOpenRef.current) showToast("error", message);
+    },
   });
 
   const healthCheckMutation = useMutation({
@@ -367,6 +462,7 @@ export function ProxiesPage() {
     refreshUsageMutation.isPending ||
     saveSettingsMutation.isPending ||
     testMutation.isPending ||
+    nodeBatchTestMutation.isPending ||
     healthCheckMutation.isPending ||
     manualMutation.isPending ||
     configBusy;
@@ -727,6 +823,17 @@ export function ProxiesPage() {
                 testingNodeId={testingNodeId}
                 nodeTests={nodeTests}
                 onTestNode={(proxyId) => nodeTestMutation.mutate(proxyId)}
+                hasTestResults={nodeTestRun !== null}
+                onOpenTestResults={() => setNodeTestDialogOpen(true)}
+                batchTesting={nodeBatchTestMutation.isPending}
+                batchTestMode={
+                  nodeBatchTestMutation.isPending
+                    ? (nodeBatchTestMutation.variables?.mode ?? null)
+                    : null
+                }
+                onTestNodes={(proxyIds, mode) =>
+                  nodeBatchTestMutation.mutate({ proxyIds, mode })
+                }
               />
               <details
                 id="webshare-config"
@@ -812,6 +919,13 @@ export function ProxiesPage() {
       />
 
       <WebshareActivityDialog open={activityOpen} onOpenChange={setActivityOpen} />
+
+      <NodeTestResultsDialog
+        open={nodeTestDialogOpen}
+        onOpenChange={setNodeTestDialogOpen}
+        run={nodeTestRun}
+        nodes={webshare.data?.pool?.proxies ?? []}
+      />
 
       <Toast toast={toast} onDismiss={dismissToast} />
     </div>

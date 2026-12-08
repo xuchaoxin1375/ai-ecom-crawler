@@ -22,6 +22,7 @@ import {
   useColumnWidths,
   type ColumnWidthSpec,
 } from "./columnResize";
+import { selectionColumn, type TableSelection } from "./tableSelection";
 import type { TableDensity, TableSort } from "./tablePreferences";
 
 export interface TableCellContext {
@@ -63,6 +64,8 @@ interface DataTableProps<T> {
   columns: DataTableColumn<T>[];
   rows: T[];
   rowKey: (row: T) => string;
+  /** Standard 44px select column; state stays in useRowSelection. */
+  selection?: TableSelection<T>;
   loading?: boolean;
   loadingRows?: number;
   empty?: ReactNode;
@@ -122,6 +125,7 @@ export function DataTable<T>({
   columns,
   rows,
   rowKey,
+  selection,
   loading = false,
   loadingRows = 6,
   empty,
@@ -149,11 +153,14 @@ export function DataTable<T>({
   onWidthsCustomizedChange,
   onResetWidthsReady,
 }: DataTableProps<T>) {
+  const tableColumns = selection
+    ? [selectionColumn(selection, rows), ...columns]
+    : columns;
   const resizable = Boolean(resizeKey);
   const needsContainerWidth = resizable || mobileCards;
   const storageKey = resizeKey ? `ecom.table.${resizeKey}.columns.v1` : undefined;
   const specs: ColumnWidthSpec[] = resizable
-    ? columns.map((column) => ({
+    ? tableColumns.map((column) => ({
         key: column.key,
         defaultWidth: typeof column.width === "number" ? column.width : 160,
         minWidth: column.minWidth ?? DEFAULT_COLUMN_MIN_WIDTH,
@@ -224,13 +231,13 @@ export function DataTable<T>({
     onWidthsCustomizedChange?.(isCustomized);
   }, [isCustomized, onWidthsCustomizedChange]);
 
-  const fixedTotal = columns.reduce((sum, column) => {
+  const fixedTotal = tableColumns.reduce((sum, column) => {
     if (column.resizable === false || typeof column.width !== "number") {
       return sum + (typeof column.width === "number" ? column.width : 0);
     }
     return sum;
   }, 0);
-  const resizableDefaultTotal = columns.reduce((sum, column) => {
+  const resizableDefaultTotal = tableColumns.reduce((sum, column) => {
     if (column.resizable === false || typeof column.width !== "number") return sum;
     return sum + column.width;
   }, 0);
@@ -242,7 +249,7 @@ export function DataTable<T>({
   const scaledBaselines: Record<string, number> = {};
   if (fillWidth && containerWidth > 0 && resizableDefaultTotal > 0) {
     const available = Math.max(0, containerWidth - fixedTotal);
-    const adjustable = columns.filter(
+    const adjustable = tableColumns.filter(
       (column) => typeof column.width === "number" && column.resizable !== false,
     );
     let allocated = 0;
@@ -289,7 +296,7 @@ export function DataTable<T>({
 
   function baseWidths(): Record<string, number> {
     const base: Record<string, number> = {};
-    for (const column of columns) {
+    for (const column of tableColumns) {
       const current = columnWidth(column);
       if (typeof current === "number") base[column.key] = current;
     }
@@ -297,7 +304,7 @@ export function DataTable<T>({
   }
 
   function previewWidth(key: string, width: number) {
-    const column = columns.find((item) => item.key === key);
+    const column = tableColumns.find((item) => item.key === key);
     if (!column || typeof column.width !== "number" || column.resizable === false) {
       return;
     }
@@ -326,7 +333,7 @@ export function DataTable<T>({
 
   function baselineWidths(): Record<string, number> {
     const baseline: Record<string, number> = {};
-    for (const column of columns) {
+    for (const column of tableColumns) {
       const width = baselineWidth(column);
       if (typeof width === "number") baseline[column.key] = width;
     }
@@ -339,7 +346,7 @@ export function DataTable<T>({
     const target = baseline[key];
     if (typeof target !== "number") return;
     const next = { ...widths, [key]: target };
-    const matchesBaseline = columns.every((column) => {
+    const matchesBaseline = tableColumns.every((column) => {
       if (!(column.key in baseline)) return true;
       return next[column.key] === baseline[column.key];
     });
@@ -364,25 +371,25 @@ export function DataTable<T>({
     return width ? { width } : undefined;
   }
 
-  const totalWidth = columns.reduce((sum, column) => {
+  const totalWidth = tableColumns.reduce((sum, column) => {
     const width = columnWidth(column);
     return sum + (typeof width === "number" ? width : 0);
   }, 0);
 
-  const stickyIndex = columns.findIndex((column) => column.sticky === "right");
+  const stickyIndex = tableColumns.findIndex((column) => column.sticky === "right");
   const fillerIndex = resizable
     ? stickyIndex >= 0
       ? stickyIndex
-      : columns.length
+      : tableColumns.length
     : -1;
   const renderEntries: RenderEntry<T>[] = [];
-  columns.forEach((column, index) => {
+  tableColumns.forEach((column, index) => {
     if (resizable && index === fillerIndex) {
       renderEntries.push({ kind: "filler", id: "__filler" });
     }
     renderEntries.push({ kind: "column", column });
   });
-  if (resizable && fillerIndex === columns.length) {
+  if (resizable && fillerIndex === tableColumns.length) {
     renderEntries.push({ kind: "filler", id: "__filler" });
   }
 
@@ -545,11 +552,12 @@ export function DataTable<T>({
     );
   }
 
-  const selectColumn = columns.find(
-    (column) => column.key === "select" || column.sticky === "left",
+  const selectColumn = tableColumns.find(
+    (column) =>
+      column.key === "__select" || column.key === "select" || column.sticky === "left",
   );
-  const actionColumn = columns.find((column) => column.sticky === "right");
-  const dataColumns = columns.filter(
+  const actionColumn = tableColumns.find((column) => column.sticky === "right");
+  const dataColumns = tableColumns.filter(
     (column) => column !== selectColumn && column !== actionColumn,
   );
   const dataColumnCount = dataColumns.length;
@@ -562,9 +570,9 @@ export function DataTable<T>({
       ? dataColumns.find((column) => column.key === cardTitleKey)
       : undefined) ??
     dataColumns[0] ??
-    columns[0];
+    tableColumns[0];
   const bodyColumns = dataColumns.filter((column) => column !== titleColumn);
-  const sortableColumns = columns.filter((column) => column.sortable);
+  const sortableColumns = tableColumns.filter((column) => column.sortable);
   const cardSortValue =
     sort && sortableColumns.some((column) => column.key === sort.key)
       ? `${sort.key}:${sort.direction}`
@@ -795,7 +803,9 @@ export function DataTable<T>({
                             className={cn(
                               "h-3 animate-pulse rounded bg-surface-sunken",
                               entry.column.align === "right" ? "ml-auto" : "",
-                              entry.column.key === columns[0]?.key ? "w-3/4" : "w-1/2",
+                              entry.column.key === tableColumns[0]?.key
+                                ? "w-3/4"
+                                : "w-1/2",
                             )}
                           />
                         )}

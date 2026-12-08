@@ -14,6 +14,7 @@ import {
   type TableDensity,
   type TableSort,
 } from "./tablePreferences";
+import type { TableSelection } from "./tableSelection";
 
 export interface ListTableProps<T> {
   /** Stable key for column widths, density and visible-column preferences. */
@@ -22,6 +23,7 @@ export interface ListTableProps<T> {
   columns: DataTableColumn<T>[];
   rows: T[];
   rowKey: (row: T) => string;
+  selection?: TableSelection<T>;
   empty?: ReactNode;
   loading?: boolean;
   loadingRows?: number;
@@ -70,6 +72,7 @@ export function ListTable<T>({
   columns,
   rows,
   rowKey,
+  selection,
   empty,
   loading = false,
   loadingRows,
@@ -161,6 +164,7 @@ export function ListTable<T>({
         columns={table.visibleColumns}
         rows={visibleRows}
         rowKey={rowKey}
+        selection={selection}
         loading={loading}
         loadingRows={loadingRows}
         empty={empty}

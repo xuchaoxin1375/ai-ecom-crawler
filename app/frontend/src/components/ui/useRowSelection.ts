@@ -4,6 +4,7 @@ export interface RowSelection<T> {
   selectedKeys: ReadonlySet<string>;
   selectedRows: T[];
   selectedCount: number;
+  keyOf: (row: T) => string;
   isSelected: (row: T) => boolean;
   toggle: (key: string) => void;
   toggleVisible: (visibleRows: T[]) => void;
@@ -95,6 +96,7 @@ export function useRowSelection<T>(
     selectedKeys,
     selectedRows,
     selectedCount: selectedRows.length,
+    keyOf,
     isSelected,
     toggle,
     toggleVisible,

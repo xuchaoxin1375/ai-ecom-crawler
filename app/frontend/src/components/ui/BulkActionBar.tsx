@@ -18,6 +18,8 @@ interface BulkActionBarProps {
   count: number;
   noun: string;
   hiddenCount?: number;
+  /** Text after the hidden count; defaults to "个不在当前筛选". */
+  hiddenLabel?: string;
   actions: BulkAction[];
   onClear: () => void;
   busy?: boolean;
@@ -29,6 +31,7 @@ export function BulkActionBar({
   count,
   noun,
   hiddenCount = 0,
+  hiddenLabel = "个不在当前筛选",
   actions,
   onClear,
   busy = false,
@@ -42,15 +45,17 @@ export function BulkActionBar({
       role="region"
       aria-label="批量操作"
     >
-      <div className="flex flex-wrap items-center gap-3 rounded-panel border border-line bg-surface px-4 py-3 shadow-overlay">
+      <div className="relative flex flex-wrap items-center gap-2 rounded-panel border border-line bg-surface px-3 py-2.5 pr-10 shadow-overlay sm:gap-3 sm:px-4 sm:py-3 sm:pr-12">
         <p className="min-w-0 text-sm text-ink" role="status">
           已选 <span className="font-semibold tabular">{count}</span> {noun}
           {hiddenCount > 0 ? (
-            <span className="text-ink-3">（其中 {hiddenCount} 个不在当前筛选）</span>
+            <span className="text-ink-3">
+              （其中 {hiddenCount} {hiddenLabel}）
+            </span>
           ) : null}
         </p>
 
-        <span className="h-5 w-px bg-line" aria-hidden="true" />
+        <span className="hidden h-5 w-px bg-line sm:block" aria-hidden="true" />
 
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {actions.map((action) => (
@@ -77,7 +82,7 @@ export function BulkActionBar({
 
         <button
           type="button"
-          className="ml-auto flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-surface-muted hover:text-ink disabled:opacity-40"
+          className="absolute top-1/2 right-2 flex h-7 w-7 -translate-y-1/2 shrink-0 items-center justify-center rounded-control text-ink-3 hover:bg-surface-muted hover:text-ink disabled:opacity-40"
           aria-label="清除选择"
           title="清除选择"
           onClick={onClear}

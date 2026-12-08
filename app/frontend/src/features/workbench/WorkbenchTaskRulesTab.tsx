@@ -28,12 +28,17 @@ import { ConfirmActionDialog } from "../../components/ui/ConfirmActionDialog";
 import { DataTable, type DataTableColumn } from "../../components/ui/DataTable";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InlineNotice } from "../../components/ui/InlineNotice";
-import { Checkbox, Select } from "../../components/ui/Input";
+import { Select } from "../../components/ui/Input";
 import {
   TableViewToggle,
   type TableViewOption,
 } from "../../components/ui/TableViewToggle";
 import { useRowSelection } from "../../components/ui/useRowSelection";
+import {
+  RowSelectionCheckbox,
+  SelectionSelectAll,
+  type TableSelection,
+} from "../../components/ui/tableSelection";
 import { cn } from "../../lib/cn";
 import { RuleVersionBatchCleanupDialog } from "../rules/RuleVersionBatchCleanupDialog";
 import { RuleVersionCleanupDialog } from "../rules/RuleVersionCleanupDialog";
@@ -186,6 +191,14 @@ export function WorkbenchTaskRulesTab({
     [selection.selectedRows],
   );
   const showSelection = !readOnly && selectableVersions.length > 0;
+  const tableSelection: TableSelection<WorkbenchTaskRuleRecord> = {
+    selection,
+    selectAllLabel: "选择当前列表全部可删除版本",
+    selectableRows: selectableVersions,
+    rowLabel: (version) => `选择规则版本 ${version.rule_version}`,
+    disabledReason: (version) =>
+      version.is_current ? "当前规则不能删除；先切换到其他版本" : null,
+  };
 
   function changeView(next: RuleView) {
     setView(next);
@@ -282,47 +295,6 @@ export function WorkbenchTaskRulesTab({
   }
 
   const columns: DataTableColumn<WorkbenchTaskRuleRecord>[] = [
-    ...(showSelection
-      ? [
-          {
-            key: "select",
-            header: (
-              <Checkbox
-                aria-label="选择当前列表全部可删除版本"
-                checked={selection.allSelected(selectableVersions)}
-                indeterminate={selection.someSelected(selectableVersions)}
-                onChange={() => selection.toggleVisible(selectableVersions)}
-              />
-            ),
-            label: "选择",
-            width: 44,
-            minWidth: 44,
-            maxWidth: 44,
-            resizable: false,
-            hideable: false,
-            sticky: "left" as const,
-            headerClassName: "px-2",
-            cellClassName: "px-2",
-            skeleton: false,
-            cell: (version: WorkbenchTaskRuleRecord) =>
-              version.is_current ? (
-                <Checkbox
-                  aria-label={`规则版本 ${version.rule_version} 是当前版本，不能删除`}
-                  checked={false}
-                  disabled
-                  title="当前规则不能删除；先切换到其他版本"
-                  onChange={() => undefined}
-                />
-              ) : (
-                <Checkbox
-                  aria-label={`选择规则版本 ${version.rule_version}`}
-                  checked={selection.isSelected(version)}
-                  onChange={() => selection.toggle(version.rule_version)}
-                />
-              ),
-          },
-        ]
-      : []),
     {
       key: "version",
       header: "版本",
@@ -599,6 +571,7 @@ export function WorkbenchTaskRulesTab({
             columns={columns}
             rows={sortedVersions}
             rowKey={(version) => `${version.rule_id}@${version.rule_version}`}
+            selection={showSelection ? tableSelection : undefined}
             rowClassName={(version) => (version.is_current ? "bg-accent-soft/25" : "")}
             sort={{ key: sortKey, direction: sortDirection }}
             onSort={(key) => toggleSort(key as RuleSortKey)}
@@ -610,12 +583,7 @@ export function WorkbenchTaskRulesTab({
             <div className="flex flex-wrap items-center justify-start gap-2 border-b border-line px-4 py-2.5 sm:justify-end">
               {showSelection ? (
                 <div className="mr-auto flex min-h-10 items-center gap-2 text-[11px] text-ink-3 lg:min-h-8">
-                  <Checkbox
-                    aria-label="选择当前列表全部可删除版本"
-                    checked={selection.allSelected(selectableVersions)}
-                    indeterminate={selection.someSelected(selectableVersions)}
-                    onChange={() => selection.toggleVisible(selectableVersions)}
-                  />
+                  <SelectionSelectAll config={tableSelection} rows={sortedVersions} />
                   <span>全选可删除版本</span>
                 </div>
               ) : null}
@@ -685,23 +653,7 @@ export function WorkbenchTaskRulesTab({
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       {showSelection ? (
-                        <Checkbox
-                          aria-label={
-                            version.is_current
-                              ? `规则版本 ${version.rule_version} 是当前版本，不能删除`
-                              : `选择规则版本 ${version.rule_version}`
-                          }
-                          checked={
-                            version.is_current ? false : selection.isSelected(version)
-                          }
-                          disabled={version.is_current}
-                          title={
-                            version.is_current
-                              ? "当前规则不能删除；先切换到其他版本"
-                              : undefined
-                          }
-                          onChange={() => selection.toggle(version.rule_version)}
-                        />
+                        <RowSelectionCheckbox config={tableSelection} row={version} />
                       ) : null}
                       <span className="font-mono text-xs font-medium text-ink">
                         {version.rule_version}

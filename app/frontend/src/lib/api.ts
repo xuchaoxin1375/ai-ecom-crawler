@@ -4475,12 +4475,35 @@ export interface ProxyWebshareProxy {
   last_verification: string | null;
 }
 
+export interface ProxyWebshareNodeTestRequestDetails {
+  method: string;
+  url: string;
+  user_agent: string;
+  timeout_ms: number;
+  connect_timeout_ms: number;
+  status_code: number | null;
+}
+
 export interface ProxyWebshareNodeTest {
   proxy_id: string;
   ok: boolean;
   latency_ms: number;
   exit_ip: string;
   tested_at: string;
+  error?: { code: string; message: string } | null;
+  request?: ProxyWebshareNodeTestRequestDetails | null;
+}
+
+export interface ProxyWebshareNodeTestBatch {
+  summary: {
+    requested: number;
+    ok: number;
+    failed: number;
+    duration_ms: number;
+    tested_at: string;
+    concurrency: number;
+  };
+  results: ProxyWebshareNodeTest[];
 }
 
 export interface ProxyWebshareStats {
@@ -4939,6 +4962,16 @@ export function testProxyWebshareNode(
   return sendJson<{ test: ProxyWebshareNodeTest }>(
     `/api/proxies/webshare/nodes/${encodeURIComponent(proxyId)}/test`,
     "POST",
+  );
+}
+
+export function testProxyWebshareNodes(
+  proxyIds: string[],
+): Promise<ProxyWebshareNodeTestBatch> {
+  return sendJson<ProxyWebshareNodeTestBatch>(
+    "/api/proxies/webshare/nodes/test",
+    "POST",
+    { proxy_ids: proxyIds },
   );
 }
 

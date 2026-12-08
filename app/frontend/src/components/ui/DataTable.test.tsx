@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DataTable, type DataTableColumn } from "./DataTable";
+import { useRowSelection } from "./useRowSelection";
 
 interface Row {
   id: string;
@@ -53,6 +54,32 @@ function renderTable(resizeKey: string | null = "test-table") {
       rowKey={(row) => row.id}
       resizeKey={resizeKey ?? undefined}
     />,
+  );
+}
+
+function SelectionTable({
+  disabledId,
+  mobileCards = false,
+}: {
+  disabledId?: string;
+  mobileCards?: boolean;
+}) {
+  const selection = useRowSelection(rows, (row) => row.id);
+  return (
+    <DataTable
+      caption="选择测试列表"
+      columns={columns}
+      rows={rows}
+      rowKey={(row) => row.id}
+      resizeKey={mobileCards ? "selection-card" : undefined}
+      mobileCards={mobileCards}
+      selection={{
+        selection,
+        selectAllLabel: "选择全部测试行",
+        rowLabel: (row) => `选择 ${row.name}`,
+        disabledReason: (row) => (row.id === disabledId ? "固定行不可选" : null),
+      }}
+    />
   );
 }
 
@@ -314,6 +341,17 @@ describe("DataTable mobile cards", () => {
     });
   });
 
+  it("keeps the shared select column in card mode", () => {
+    withNarrowContainer(() => {
+      render(<SelectionTable mobileCards />);
+
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("checkbox", { name: "选择全部测试行" }));
+      expect(screen.getByRole("checkbox", { name: "选择 Alpha" })).toBeChecked();
+      expect(screen.getByRole("checkbox", { name: "选择 Beta" })).toBeChecked();
+    });
+  });
+
   it("uses cardTitleKey for the card title instead of the first data column", () => {
     withNarrowContainer(() => {
       render(
@@ -400,6 +438,33 @@ describe("DataTable mobile cards", () => {
       expect(screen.getByRole("table")).toBeInTheDocument();
       expect(screen.queryByRole("listitem")).not.toBeInTheDocument();
     });
+  });
+});
+
+describe("DataTable selection", () => {
+  it("renders the shared select column and reports partial selection", () => {
+    render(<SelectionTable />);
+    const selectAll = screen.getByRole("checkbox", { name: "选择全部测试行" });
+    const alpha = screen.getByRole("checkbox", { name: "选择 Alpha" });
+
+    expect(
+      screen.getByRole("columnheader", { name: "选择全部测试行" }),
+    ).toBeInTheDocument();
+    fireEvent.click(alpha);
+    expect(alpha).toBeChecked();
+    expect(selectAll).toBePartiallyChecked();
+  });
+
+  it("keeps disabled rows out of select-all and labels the reason", () => {
+    render(<SelectionTable disabledId="b" />);
+    const beta = screen.getByRole("checkbox", {
+      name: "选择 Beta（固定行不可选）",
+    });
+    expect(beta).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "选择全部测试行" }));
+    expect(screen.getByRole("checkbox", { name: "选择 Alpha" })).toBeChecked();
+    expect(beta).not.toBeChecked();
   });
 });
 

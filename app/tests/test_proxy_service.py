@@ -5,13 +5,13 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Self
 from unittest.mock import patch
 
 import httpx2
 
 from ecom_crawler.proxy.models import InstanceInfo, ListenerInfo, ProxyError
-from ecom_crawler.proxy.service import ProxyMonitor
+from ecom_crawler.proxy.service import ProxyMonitor, webshare_node_test_request
 
 
 class FakeMihomo:
@@ -101,7 +101,6 @@ class FakeWebshare:
     def __init__(self, api_key: str, *, outbound_proxy: str = "") -> None:
         self.api_key = api_key
         self.outbound_proxy = outbound_proxy
-
     def close(self) -> None:
         return None
 
@@ -165,6 +164,76 @@ class FakeWebshare:
                 }
             ],
         }
+
+
+class FakeNodeWebshare(FakeWebshare):
+    """Webshare double that returns one node and its credentials."""
+
+    def snapshot_with_credentials(
+        self,
+        plan_id: str | int | None = None,
+        *,
+        account: dict[str, Any] | None = None,
+        nodes_only: bool = False,
+    ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+        pool = {
+            "plan_id": "1",
+            "source": "api",
+            "fetched_at": "2026-12-08T00:00:00Z",
+            "total": 1,
+            "valid": 1,
+            "groups": [],
+            "plan": {"status": "active"},
+            "subscription": {},
+            "stats": {},
+            "list_status": {},
+            "status": "active",
+            "proxies": [
+                {
+                    "id": "1",
+                    "address": "192.0.2.1",
+                    "port": 80,
+                    "country_code": "US",
+                    "country": "美国",
+                }
+            ],
+        }
+        credentials = {
+            "1": {
+                "address": "192.0.2.1",
+                "port": 80,
+                "username": "fixture-user",
+                "password": "fixture-password",
+            }
+        }
+        return pool, credentials
+
+
+class FakeNodeResponse:
+    status_code = 200
+
+    def json(self) -> dict[str, Any]:
+        return {"ip": "198.51.100.7"}
+
+
+class FakeNodeClient:
+    def __init__(self, **kwargs: Any) -> None:
+        self.kwargs = kwargs
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> bool:
+        return False
+
+    def get(
+        self,
+        url: str,
+        headers: dict[str, str] | None = None,
+    ) -> FakeNodeResponse:
+        assert url == "https://api.ipify.org?format=json"
+        assert headers == {"User-Agent": "ecom-crawler-proxy-monitor"}
+        return FakeNodeResponse()
 
 
 def make_instance() -> InstanceInfo:
@@ -408,17 +477,157 @@ class ProxyMonitorTests(unittest.TestCase):
             view = self.monitor.webshare_view(nodes_only=True)
             self.assertEqual(view["pool"]["source"], "provider")
             self.assertEqual(view["pool"]["proxies"][0]["country"], "US")
-            self.assertFalse(view["can_test_nodes"])
+            self.assertTrue(view["can_test_nodes"])
             self.assertNotIn("fixture-secret", json.dumps(view))
             self.assertNotIn("192.0.2.1", json.dumps(view))
             factory.assert_not_called()
 
-    def test_webshare_node_test_requires_cached_credentials(self) -> None:
+    def test_webshare_cached_nodes_fetch_credentials_after_restart(self) -> None:
+        self.monitor.update_webshare_settings({"api_key": "webshare-key"})
+        self.monitor._webshare_factory = lambda *args, **kwargs: FakeNodeWebshare(
+            "webshare-key"
+        )
+        view = self.monitor.webshare_view(refresh=True, nodes_only=True)
+        self.assertTrue(view["can_test_nodes"])
+        self.assertEqual(view["pool"]["total"], 1)
+        cached = json.loads(
+            (self.root / "proxy" / "webshare-nodes.json").read_text(encoding="utf-8")
+        )
+        self.assertNotIn("fixture-password", json.dumps(cached))
+
+        restarted = ProxyMonitor(self.root)
+        restarted._webshare_factory = lambda *args, **kwargs: FakeNodeWebshare(
+            "webshare-key"
+        )
+        with patch.object(
+            restarted,
+            "_probe_webshare_node",
+            return_value={
+                "proxy_id": "1",
+                "ok": True,
+                "latency_ms": 12,
+                "exit_ip": "198.51.100.1",
+                "tested_at": "2026-12-08T00:00:00Z",
+                "error": None,
+                "request": webshare_node_test_request(200),
+            },
+        ) as probe:
+            result = restarted.test_webshare_node("1")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["exit_ip"], "198.51.100.1")
+        self.assertTrue(probe.called)
+        self.assertEqual(
+            restarted._webshare_credentials["1"]["password"],
+            "fixture-password",
+        )
+
+    def test_webshare_node_test_reports_missing_node(self) -> None:
         self.monitor.update_webshare_settings({"api_key": "webshare-key"})
         self.monitor.webshare_view()
+        self.monitor._webshare_credentials = {
+            "1": {
+                "address": "192.0.2.1",
+                "port": 80,
+                "username": "fixture-user",
+                "password": "fixture-password",
+            }
+        }
         with self.assertRaises(ProxyError) as raised:
             self.monitor.test_webshare_node("missing")
         self.assertEqual(raised.exception.code, "WEBSHARE_PROXY_NOT_FOUND")
+
+    def test_webshare_node_test_requires_cached_pool(self) -> None:
+        self.monitor.update_webshare_settings({"api_key": "webshare-key"})
+        with (
+            patch.object(self.monitor, "_webshare_factory") as factory,
+            self.assertRaises(ProxyError) as raised,
+        ):
+            self.monitor.test_webshare_node("1")
+        self.assertEqual(raised.exception.code, "WEBSHARE_POOL_EMPTY")
+        factory.assert_not_called()
+
+    def test_webshare_batch_node_test_keeps_partial_failures(self) -> None:
+        self.monitor.update_webshare_settings({"api_key": "webshare-key"})
+        self.monitor.webshare_view()
+        self.monitor._webshare_credentials = {
+            "1": {
+                "address": "192.0.2.1",
+                "port": 80,
+                "username": "fixture-user",
+                "password": "fixture-password",
+            },
+            "2": {
+                "address": "192.0.2.2",
+                "port": 80,
+                "username": "fixture-user",
+                "password": "fixture-password",
+            },
+        }
+
+        def probe(proxy_id: str, _raw: dict[str, Any]) -> dict[str, Any]:
+            if proxy_id == "2":
+                raise ProxyError("WEBSHARE_PROXY_TIMEOUT", "节点测试超时", 504)
+            return {
+                "proxy_id": proxy_id,
+                "ok": True,
+                "latency_ms": 12,
+                "exit_ip": "198.51.100.1",
+                "tested_at": "2026-12-08T00:00:00Z",
+                "error": None,
+            }
+
+        with patch.object(self.monitor, "_probe_webshare_node", side_effect=probe):
+            batch = self.monitor.test_webshare_nodes(["1", "2", "missing", "1"])
+
+        self.assertEqual(batch["summary"]["requested"], 3)
+        self.assertEqual(batch["summary"]["ok"], 1)
+        self.assertEqual(batch["summary"]["failed"], 2)
+        self.assertEqual(batch["summary"]["concurrency"], 5)
+        self.assertEqual(
+            [result["proxy_id"] for result in batch["results"]],
+            ["1", "2", "missing"],
+        )
+        self.assertEqual(batch["results"][1]["error"]["code"], "WEBSHARE_PROXY_TIMEOUT")
+        self.assertEqual(
+            batch["results"][2]["error"]["code"], "WEBSHARE_PROXY_NOT_FOUND"
+        )
+        self.assertIsNone(batch["results"][1]["request"]["status_code"])
+        self.assertEqual(
+            batch["results"][2]["request"]["url"],
+            "https://api.ipify.org?format=json",
+        )
+        audit = (self.root / "proxy" / "audit.ndjson").read_text(encoding="utf-8")
+        self.assertEqual(audit.count('"action": "webshare_test"'), 3)
+        self.assertNotIn("fixture-password", audit)
+        self.assertNotIn("192.0.2.1", audit)
+
+    def test_webshare_node_probe_reports_request_details(self) -> None:
+        raw = {
+            "address": "192.0.2.1",
+            "port": 8080,
+            "username": "fixture-user",
+            "password": "fixture-password",
+        }
+        with patch(
+            "ecom_crawler.proxy.service.httpx2.Client",
+            FakeNodeClient,
+        ):
+            result = self.monitor._probe_webshare_node("1", raw)
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["exit_ip"], "198.51.100.7")
+        self.assertEqual(
+            result["request"],
+            {
+                "method": "GET",
+                "url": "https://api.ipify.org?format=json",
+                "user_agent": "ecom-crawler-proxy-monitor",
+                "timeout_ms": 10000,
+                "connect_timeout_ms": 6000,
+                "status_code": 200,
+            },
+        )
 
     def test_webshare_error_keeps_cached_pool(self) -> None:
         self.monitor.update_webshare_settings({"api_key": "webshare-key"})

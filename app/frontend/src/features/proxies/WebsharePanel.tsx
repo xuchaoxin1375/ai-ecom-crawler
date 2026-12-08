@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   RefreshCw,
   Save,
   ScrollText,
@@ -22,12 +23,15 @@ import type {
   ProxyWebshareView,
 } from "../../lib/api";
 import { formatBytes, formatNumber } from "../../lib/format";
+import { cn } from "../../lib/cn";
 import { Badge } from "../../components/ui/Badge";
+import { BulkActionBar } from "../../components/ui/BulkActionBar";
 import { Button } from "../../components/ui/Button";
 import { ConfirmActionDialog } from "../../components/ui/ConfirmActionDialog";
 import type { DataTableColumn } from "../../components/ui/DataTable";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
+import { InfoHint } from "../../components/ui/InfoHint";
 import { InlineNotice } from "../../components/ui/InlineNotice";
 import { Input, Select } from "../../components/ui/Input";
 import { ListTable } from "../../components/ui/ListTable";
@@ -35,12 +39,15 @@ import { LoadingState } from "../../components/ui/LoadingState";
 import { MetricStrip, type MetricItem } from "../../components/ui/MetricStrip";
 import { Switch } from "../../components/ui/Switch";
 import { sortTableRows, type TableSort } from "../../components/ui/tablePreferences";
+import type { TableSelection } from "../../components/ui/tableSelection";
+import { useRowSelection } from "../../components/ui/useRowSelection";
 import {
   countryLabel,
   formatDate,
   formatPercent,
   formatTimestamp,
   planStatusLabel,
+  proxyKey,
   webshareStatusLabel,
   webshareStatusTone,
 } from "./proxyFormat";
@@ -98,6 +105,11 @@ interface WebsharePanelProps {
   testingNodeId: string | null;
   nodeTests: Record<string, ProxyWebshareNodeTest>;
   onTestNode: (proxyId: string) => void;
+  hasTestResults: boolean;
+  onOpenTestResults: () => void;
+  batchTesting: boolean;
+  batchTestMode: "selected" | "page" | null;
+  onTestNodes: (proxyIds: string[], mode: "selected" | "page") => void;
 }
 
 const COUNTRY_GROUPS = new Set(["US", "GB", "DE", "FR", "IT", "ES"]);
@@ -112,6 +124,10 @@ function filterProxies(
   }
   const countries = new Set(group.countries);
   return proxies.filter((proxy) => countries.has(proxy.country));
+}
+
+function proxyRowKey(proxy: ProxyWebshareProxy): string {
+  return proxyKey(proxy);
 }
 
 function groupChips(
@@ -148,12 +164,14 @@ function proxyColumns({
   testingNodeId,
   nodeTests,
   onTestNode,
+  batchTesting,
 }: {
   readOnly: boolean;
   hasVerification: boolean;
   testingNodeId: string | null;
   nodeTests: Record<string, ProxyWebshareNodeTest>;
   onTestNode: (proxyId: string) => void;
+  batchTesting: boolean;
 }): DataTableColumn<ProxyWebshareProxy>[] {
   return [
     {
@@ -253,14 +271,16 @@ function proxyColumns({
         return (
           <div className="flex flex-wrap items-center gap-1.5">
             {test ? (
-              <Badge tone={test.ok ? "success" : "danger"} dot>
-                {test.ok ? `${test.latency_ms} ms` : "不可用"}
-              </Badge>
+              <span title={test.error?.message || undefined}>
+                <Badge tone={test.ok ? "success" : "danger"} dot>
+                  {test.ok ? `${test.latency_ms} ms` : "不可用"}
+                </Badge>
+              </span>
             ) : null}
             <Button
               variant="ghost"
               size="sm"
-              disabled={readOnly || testing}
+              disabled={readOnly || batchTesting || Boolean(testingNodeId)}
               onClick={() => onTestNode(proxy.id)}
             >
               {testing ? "测试中…" : test ? "复测" : "测试"}
@@ -618,6 +638,11 @@ export function WebsharePanel({
   testingNodeId,
   nodeTests,
   onTestNode,
+  hasTestResults,
+  onOpenTestResults,
+  batchTesting,
+  batchTestMode,
+  onTestNodes,
 }: WebsharePanelProps) {
   const pool = view?.pool;
   const hasVerification = pool?.source === "api";
@@ -627,13 +652,22 @@ export function WebsharePanel({
     () => filterProxies(pool?.proxies ?? [], selected),
     [pool?.proxies, selected],
   );
+  const selection = useRowSelection(proxies, proxyRowKey, selected?.key ?? "all");
+  const canTestNodes = !readOnly && view?.can_test_nodes !== false;
+  const tableSelection: TableSelection<ProxyWebshareProxy> = {
+    selection,
+    selectAllLabel: "选择当前页全部节点",
+    rowLabel: (proxy) => `选择节点 ${proxy.address}:${proxy.port}`,
+  };
   const [sort, setSort] = useState<TableSort>(null);
+  const [healthConfirmOpen, setHealthConfirmOpen] = useState(false);
   const columns = proxyColumns({
     readOnly: readOnly || view?.can_test_nodes === false,
     hasVerification,
     testingNodeId,
     nodeTests,
     onTestNode,
+    batchTesting,
   });
   const sorted = sortTableRows(proxies, columns, sort);
   const size = parseWebsharePageSize(String(pageSize));
@@ -641,6 +675,7 @@ export function WebsharePanel({
   const currentPage = Math.min(Math.max(1, page), pageCount);
   const start = (currentPage - 1) * size;
   const visibleProxies = sorted.slice(start, start + size);
+  const visibleSelectedCount = visibleProxies.filter(selection.isSelected).length;
   const countryCount = pool
     ? new Set(pool.proxies.map((proxy) => proxy.country).filter(Boolean)).size
     : 0;
@@ -774,7 +809,10 @@ export function WebsharePanel({
   }
 
   return (
-    <section className="space-y-4" aria-label="Webshare 账号与节点池">
+    <section
+      className={cn("space-y-4", selection.selectedCount > 0 && "pb-28 lg:pb-24")}
+      aria-label="Webshare 账号与节点池"
+    >
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -803,20 +841,36 @@ export function WebsharePanel({
                 : "流量未读取"}
           </p>
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={readOnly || busy || checkingHealth}
-              title="立即检查全部 Webshare 节点，会产生约 100 次健康检查请求"
-              onClick={onCheckHealth}
-            >
-              <ShieldCheck
-                size={14}
-                className={checkingHealth ? "animate-pulse" : undefined}
-                aria-hidden="true"
+            <div className="flex items-center gap-1">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={readOnly || busy || checkingHealth}
+                onClick={() => setHealthConfirmOpen(true)}
+              >
+                <ShieldCheck
+                  size={14}
+                  className={checkingHealth ? "animate-pulse" : undefined}
+                  aria-hidden="true"
+                />
+                {checkingHealth ? "检查中…" : "检查节点"}
+              </Button>
+              <InfoHint
+                label="检查节点说明"
+                className="h-11 w-11 md:h-4 md:w-4"
+                content={`检查节点会对当前池的 ${
+                  pool?.total ?? "全部"
+                } 个节点各发起一次健康检查，约 ${
+                  pool?.total ?? 100
+                } 次请求、约 5 秒；只更新可用/延迟状态，不改变节点名单，执行前会再次确认。`}
               />
-              {checkingHealth ? "检查中…" : "检查节点"}
-            </Button>
+            </div>
+            {hasTestResults ? (
+              <Button variant="secondary" size="sm" onClick={onOpenTestResults}>
+                <ClipboardList size={14} aria-hidden="true" />
+                测试结果
+              </Button>
+            ) : null}
             {canViewActivity ? (
               <Button variant="secondary" size="sm" onClick={onOpenActivity}>
                 <ScrollText size={14} aria-hidden="true" />
@@ -826,6 +880,12 @@ export function WebsharePanel({
           </div>
         </div>
       </header>
+
+      <p className="text-xs leading-5 text-ink-3">
+        检查节点 = 全部节点健康检查（约 {pool?.total ?? 100} 次请求，约 5
+        秒，需确认）；测试选中/当前页 = 逐节点测出口
+        IP（首次测试会先读取节点凭据），结果在弹窗中查看。
+      </p>
 
       <MetricStrip label="Webshare 关键指标" items={metrics} />
 
@@ -959,8 +1019,9 @@ export function WebsharePanel({
             tableKey="proxy-webshare"
             caption="Webshare 代理列表"
             rows={visibleProxies}
-            rowKey={(proxy) => proxy.id || `${proxy.address}:${proxy.port}`}
+            rowKey={proxyRowKey}
             columns={columns}
+            selection={canTestNodes ? tableSelection : undefined}
             manualSorting
             sort={sort}
             onSortChange={handleSortChange}
@@ -973,6 +1034,37 @@ export function WebsharePanel({
             }
             toolbarEnd={
               <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={
+                      !canTestNodes ||
+                      batchTesting ||
+                      Boolean(testingNodeId) ||
+                      visibleProxies.length === 0
+                    }
+                    onClick={() => onTestNodes(visibleProxies.map(proxyRowKey), "page")}
+                  >
+                    <Wifi
+                      size={14}
+                      className={
+                        batchTesting && batchTestMode === "page"
+                          ? "animate-pulse"
+                          : undefined
+                      }
+                      aria-hidden="true"
+                    />
+                    {batchTesting && batchTestMode === "page"
+                      ? "测试中…"
+                      : `测试当前页（${visibleProxies.length}）`}
+                  </Button>
+                  <InfoHint
+                    label="测试当前页说明"
+                    className="h-11 w-11 md:h-4 md:w-4"
+                    content="对当前页每个节点请求 api.ipify.org 测出口 IP，每个节点 1 次请求；首次测试会先从 Webshare 读取节点凭据。结果显示在弹窗中。"
+                  />
+                </div>
                 <label className="flex items-center gap-1.5 text-xs text-ink-3">
                   每页
                   <Select
@@ -1023,6 +1115,29 @@ export function WebsharePanel({
         ) : null}
       </section>
 
+      <BulkActionBar
+        count={selection.selectedCount}
+        noun="个节点"
+        hiddenCount={selection.selectedCount - visibleSelectedCount}
+        hiddenLabel="个不在当前页"
+        busy={batchTesting || Boolean(testingNodeId)}
+        busyAction={batchTestMode === "selected" ? "test-selected" : undefined}
+        actions={[
+          {
+            key: "test-selected",
+            label:
+              batchTesting && batchTestMode === "selected"
+                ? "测试中…"
+                : `测试选中（${selection.selectedCount}）`,
+            icon: <Wifi size={14} aria-hidden="true" />,
+            disabled: selection.selectedCount === 0,
+            onClick: () =>
+              onTestNodes(selection.selectedRows.map(proxyRowKey), "selected"),
+          },
+        ]}
+        onClear={selection.clear}
+      />
+
       <details
         id="webshare-settings"
         className="group/settings rounded-panel border border-line bg-surface"
@@ -1068,6 +1183,22 @@ export function WebsharePanel({
           />
         ) : null}
       </details>
+
+      <ConfirmActionDialog
+        open={healthConfirmOpen}
+        title="检查全部 Webshare 节点？"
+        description={`将对当前池的 ${pool?.total ?? "全部"} 个节点发起一次健康检查。`}
+        consequence={`会按组内节点数产生约 ${
+          pool?.total ?? 100
+        } 次健康检查请求，通常约 5 秒；只更新可用/延迟状态，不测试出口 IP，也不改变节点名单。`}
+        confirmLabel="开始检查"
+        busy={checkingHealth}
+        onOpenChange={setHealthConfirmOpen}
+        onConfirm={() => {
+          onCheckHealth();
+          setHealthConfirmOpen(false);
+        }}
+      />
     </section>
   );
 }

@@ -93,6 +93,30 @@ class FakeMonitor:
         self.calls.append(("test_webshare_node", proxy_id))
         return {"proxy_id": proxy_id, "ok": True, "latency_ms": 42, "exit_ip": ""}
 
+    def test_webshare_nodes(self, proxy_ids: list[str]) -> dict[str, Any]:
+        self.calls.append(("test_webshare_nodes", proxy_ids))
+        return {
+            "summary": {
+                "requested": len(proxy_ids),
+                "ok": len(proxy_ids),
+                "failed": 0,
+                "duration_ms": 100,
+                "tested_at": "2026-12-08T00:00:00Z",
+                "concurrency": 5,
+            },
+            "results": [
+                {
+                    "proxy_id": proxy_id,
+                    "ok": True,
+                    "latency_ms": 42,
+                    "exit_ip": "",
+                    "tested_at": "2026-12-08T00:00:00Z",
+                    "error": None,
+                }
+                for proxy_id in proxy_ids
+            ],
+        }
+
     def webshare_config_view(self) -> dict[str, Any]:
         self.calls.append(("webshare_config_view",))
         return {"applied": False, "backups": [], "target": None}
@@ -237,6 +261,7 @@ class ProxyRouteTests(unittest.TestCase):
         self.assertIn("/api/proxies/instances", schema["paths"])
         self.assertIn("/api/proxies/instances/{instance_id}/actions", schema["paths"])
         self.assertIn("/api/proxies/webshare/activity", schema["paths"])
+        self.assertIn("/api/proxies/webshare/nodes/test", schema["paths"])
         self.assertIn("ProxyActionRequest", schema["components"]["schemas"])
 
     def test_webshare_activity_route(self) -> None:
@@ -249,6 +274,23 @@ class ProxyRouteTests(unittest.TestCase):
             self.monitor.calls[-1],
             ("webshare_activity", 10, True, 5, "x"),
         )
+
+    def test_webshare_batch_node_test_route(self) -> None:
+        response = self.client.post(
+            "/api/proxies/webshare/nodes/test",
+            json={"proxy_ids": ["1", "2"]},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["summary"]["requested"], 2)
+        self.assertEqual(response.json()["results"][0]["proxy_id"], "1")
+        self.assertIn(("test_webshare_nodes", ["1", "2"]), self.monitor.calls)
+
+    def test_webshare_batch_node_test_rejects_empty_ids(self) -> None:
+        response = self.client.post(
+            "/api/proxies/webshare/nodes/test",
+            json={"proxy_ids": []},
+        )
+        self.assertEqual(response.status_code, 422)
 
     def test_webshare_healthcheck_route(self) -> None:
         response = self.client.post("/api/proxies/webshare/healthcheck")

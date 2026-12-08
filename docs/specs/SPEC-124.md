@@ -11,7 +11,7 @@ updated: 2026-12-08
 
 # SPEC-124：代理监控与出口控制
 
-> **状态（2026-12-08）**：在 2026-12-07 交付基础上重构代理池页：KPI 改为固定五项（含请求总数/成功率）并补进度条，节点名单改为容器内滚动 + 可调分页，账号设置与 mihomo 配置仍折叠在页面底部；同日加入本计费周期/自动续费、请求汇总和「最近请求」只读弹窗（T-10、T-11），并把 mihomo 节点健康检查默认改为每 24 小时并开放页面配置与手动检查（T-12），T-10～T-12 已通过项目方验收（2026-12-08）。此前已交付本机 mihomo 实例发现、只读快照、Webshare 池按国家/地区分组与账号统计、原生高频控制、连接表、Webshare 设置与手动实例、mihomo 配置预览/应用/回滚和 provider 刷新；metacubexd 自托管与 iframe（T-06）在后续切片继续。v2rayN 只预留适配层，不在本切片实现。
+> **状态（2026-12-08）**：在 2026-12-07 交付基础上重构代理池页：KPI 改为固定五项（含请求总数/成功率）并补进度条，节点名单改为容器内滚动 + 可调分页，账号设置与 mihomo 配置仍折叠在页面底部；同日加入本计费周期/自动续费、请求汇总和「最近请求」只读弹窗（T-10、T-11），并把 mihomo 节点健康检查默认改为每 24 小时并开放页面配置与手动检查（T-12），T-10～T-12 已通过项目方验收（2026-12-08）。随后新增共享表格选择列，TasksPage、WorkbenchTaskRulesTab 和 Webshare 节点表统一复用，并支持勾选节点或测试当前页的批量详细测试；单节点和批量测试点击后立即弹出结果面板，显示运行进度、实际请求、HTTP 状态、汇总和逐节点明细（T-13），T-13 已通过项目方验收（2026-12-08）。T-14 补充重要动作信息图标、确认框和缓存节点按需读取测试凭据，已通过项目方验收（2026-12-08）。此前已交付本机 mihomo 实例发现、只读快照、Webshare 池按国家/地区分组与账号统计、原生高频控制、连接表、Webshare 设置与手动实例、mihomo 配置预览/应用/回滚和 provider 刷新；metacubexd 自托管与 iframe（T-06）在后续切片继续。v2rayN 只预留适配层，不在本切片实现。
 
 ## 用户结果
 
@@ -147,7 +147,7 @@ updated: 2026-12-08
 | AC-18 | MUST | 实例发现、实例详情和 Webshare 池加载显示旋进动画、当前动作和对象；不只放空白或无文案骨架；刷新保留旧数据并标注更新中 |
 | AC-19 | MUST | 实例列表宽度可拖拽、键盘调整、双击/Enter 还原并持久化；有最小/最大宽度和主内容最小宽度，1280 下调整后详情仍保留表格布局；窄屏堆叠且不显示拖拽把手 |
 | AC-20 | MUST | Webshare 普通读取复用节点缓存，只刷新套餐/带宽/请求；只有“重新拉取节点”才请求完整节点列表；单节点可用性测试按用户点击发起，返回延迟/出口 IP，不泄露账号口令 |
-| AC-21 | MUST | 节点凭据只保存在服务端内存，`build_pool` 和 API 响应不含用户名/密码；重新拉取节点后旧凭据被清空，旧节点测试返回 404 |
+| AC-21 | MUST | 节点凭据只保存在服务端内存，`build_pool` 和 API 响应不含用户名/密码；检测时内存没有凭据可按需从已配置的 Webshare 源重新读取，但仍不写入节点缓存；重新拉取节点后旧凭据被清空，旧节点测试返回 404 |
 | AC-22 | MUST | `GET /config` 返回目标/路径/节点数/备份/落后状态；预览不写 live；应用和回滚需确认，失败恢复；provider 刷新只改 provider 文件并调用 provider 刷新接口 |
 | AC-23 | MUST | 主配置和 API 不含 Webshare 口令；口令只在目标实例 `-d` home 的 0600 provider 文件；审计只记录哈希、节点数、端口和错误摘要 |
 | AC-24 | MUST | 真实出口核对：17401→US、17403→GB、17404→DE、17405→FR、17406→ES、17407→IT；17402 在 EU 池轮询；17401 连续新建连接返回不同出口 IP |
@@ -155,6 +155,10 @@ updated: 2026-12-08
 | AC-26 | MUST | 代理池 KPI 固定五项（剩余流量、已用流量、套餐限额、请求、有效节点），请求卡显示总数、成功率和失败数，缺值显示 `—` 且无空单元格；节点名单在窗口内滚动、表头固定，滚动条可见；每页 10/20/50/100 可调，页码和每页条数写入 URL；切换分组或每页条数回到第 1 页；排序覆盖当前分组全部节点后再分页；1440/390/320 页面不横向溢出 |
 | AC-27 | MUST | 代理池显示本计费周期起止、计费周期和自动续费；最近请求接口要求 API key，按 `minutes`/`failed_only`/`limit`/`starting_after` 分页，只返回脱敏字段，不返回客户端 IP、目标 IP、认证用户名和完整代理地址；弹窗默认 30 分钟，支持 1/5/10/15/30 分钟、1/6/24 小时和 6 天窗口、仅失败、每页 10/20/50/100、上一页/下一页，列表窗口内部滚动且表头固定，1440/390 可用且不横向溢出 |
 | AC-28 | MUST | Webshare 节点健康检查默认每 24 小时，页面可选仅手动/6/12/24 小时；保存后重新预览并应用生成配置，provider 和组间隔一致；账号标题提供手动检查全部节点，返回 checked/alive/failed/duration 并刷新池视图；默认配置初始挂载后不出现 5 分钟一轮的 gstatic 全量检查 |
+| AC-29 | MUST | Webshare 节点测试支持勾选节点批量测试和测试当前页，每行保留单节点测试；批量接口接收 `proxy_ids`、去重、并发 5、单批最多 100，单节点失败不中断整批，返回 summary（requested/ok/failed/duration_ms/concurrency）和逐节点结果（含错误码）；结果回填节点表并 toast 汇总 |
+| AC-30 | MUST | 表格行选择统一由 `DataTable`／`ListTable` 的 `selection` 提供 44px 固定左侧列、全选/半选、行可访问名称、禁用原因和卡片模式；`TasksPage`、`WorkbenchTaskRulesTab` 和 Webshare 节点表不再手写选择列；跨筛选或跨页选择显示隐藏数 |
+| AC-31 | MUST | 单节点和批量节点测试点击后立即打开结果弹窗；顶部展示实际请求（方法、URL、User-Agent、读取/连接超时），运行中显示正在测试的节点数、并发状态和待测行，完成后回填汇总（节点/可用/失败/耗时/并发/完成时间）和逐节点明细（节点、地区、HTTP 状态、可用性、延迟、出口 IP、测试时间、错误）；关闭后可从「测试结果」重新打开；弹窗打开时不重复弹 toast；1440/390/320 无横向溢出 |
+| AC-32 | MUST | “检查节点”的作用范围、请求量和耗时用可见文字说明，不能只依赖 title；按钮旁提供可聚焦、可点击固定的信息图标（InfoHint），触摸屏可打开同一说明；执行前弹出二次确认并显示当前池节点数和预计请求量，确认前不发起请求。本地缓存的节点列表在服务重启后仍可直接测试，内存没有凭据时按需从 Webshare 读取并在失败时给出可重试原因，不要求用户手动“重新拉取节点” |
 
 ## 任务与边界
 
@@ -172,6 +176,8 @@ updated: 2026-12-08
 | T-10 代理池 KPI 与节点窗口重构 | OpenCode | `app/frontend/src/features/proxies/ProxiesPage.tsx`、`ProxiesPage.test.tsx`、`WebsharePanel.tsx`、`app/frontend/src/components/ui/MetricStrip.tsx`、`MetricStrip.test.tsx`、`tablePreferences.ts`、`app/frontend/src/styles/index.css`、本 spec、`docs/124` | 代理后端语义、任务运行/构建/规则/采集执行器 | T-03、T-09 | AC-13、AC-26 | 前端 `lint`／`typecheck`／`test`／`build`、`check_ui_geometry.py --require-tables`、1440/390/320 截图审阅 | 截图、测试计数、页面高度与滚动条观察 | VERIFIED |
 | T-11 有效期、请求汇总与最近请求弹窗 | OpenCode | `app/src/ecom_crawler/proxy/webshare.py`、`service.py`、`web/app.py` 代理路由、`app/tests/test_proxy_webshare.py`、`test_proxy_service.py`、`test_proxy_monitor.py`、`app/schemas/openapi.json`、`app/frontend/src/lib/api.ts`、`app/frontend/src/features/proxies/**`、本 spec、`docs/124` | 代理写动作、任务运行/构建/规则/采集执行器 | T-02、T-10 | AC-27 | 代理后端测试、OpenAPI 快照、前端验证、真实 Webshare 活动读取与 1440/390 截图 | API 字段、脱敏断言、真实请求行、截图 | VERIFIED |
 | T-12 请求 KPI 与可配置健康检查 | OpenCode | `app/src/ecom_crawler/proxy/webshare_config.py`、`service.py`、`settings.py`、`schemas.py`、`web/app.py` 代理路由、`app/tests/test_proxy_webshare_config.py`、`test_proxy_settings.py`、`test_proxy_service.py`、`test_proxy_monitor.py`、`app/schemas/openapi.json`、`app/frontend/src/lib/api.ts`、`app/frontend/src/features/proxies/**`、本 spec、`docs/124` | 任务运行/构建/规则/采集执行器 | T-05、T-11 | AC-26、AC-28 | 代理后端测试、`mihomo -t` 预览/应用、真实 8765 手动检查、gstatic 请求前后采样、前端验证、1440/390/320 截图 | 配置间隔、检查结果、30 分钟活动采样、截图 | VERIFIED |
+| T-13 共享表格选择列与 Webshare 批量节点测试 | OpenCode | `app/frontend/src/components/ui/DataTable.tsx`、`ListTable.tsx`、`tableSelection.tsx`、`useRowSelection.ts`、`BulkActionBar.tsx` 及对应测试、`app/frontend/src/features/tasks/TasksPage.tsx`、`app/frontend/src/features/workbench/WorkbenchTaskRulesTab.tsx`、`app/frontend/src/features/proxies/**`、`app/frontend/src/lib/api.ts`、`app/src/ecom_crawler/proxy/service.py`、`schemas.py`、`web/app.py` 代理路由、`app/tests/test_proxy_service.py`、`test_proxy_monitor.py`、`app/schemas/openapi.json`、`docs/120`、`docs/124`、本 spec | 任务运行/构建/规则/采集执行器 | T-09、T-12 | AC-29～AC-31 | 前端相关测试、代理后端测试、OpenAPI 快照、8765 真实单节点/批量测试与弹窗走查、1440/390/320 截图审阅 | 测试计数、批量结果摘要、弹窗截图 | VERIFIED |
+| T-14 检查节点说明、二次确认与缓存节点测试 | OpenCode | `app/frontend/src/features/proxies/WebsharePanel.tsx`、`ProxiesPage.test.tsx`、`app/frontend/src/components/ui/InfoHint.tsx`、`app/src/ecom_crawler/proxy/service.py`、`app/tests/test_proxy_service.py`、`docs/120`、`docs/124`、本 spec | 代理后端语义、任务运行/构建/规则/采集执行器 | T-12、T-13 | AC-32 | 前端相关测试、代理服务测试、8765 信息图标/确认前无请求/确认后健康检查、服务重启后缓存节点直接测试、1440/390 截图 | 信息图标截图、确认框截图、请求计数、缓存测试结果 | VERIFIED |
 
 ## 共享文件
 
@@ -206,6 +212,13 @@ updated: 2026-12-08
 - 健康检查降噪（2026-12-08）：原生成配置为 100 节点 × 每 300 秒全量 `health-check`，30 分钟 Webshare 活动里 `gstatic.com` 634/699 条（90.7%）、3.73 MB，折合约 3 万次/天、180 MB/天。设置新增 `health_check_interval`，默认 86400 秒，页面可选仅手动/6/12/24 小时；provider 与组间隔一起生成。设置 86400 与 0 均通过 `mihomo -t` 预览；应用后 live/runtime 配置均为 86400，备份 `20261208T044630888925Z`，手动检查 `WEBSHARE-ALL` 多次返回约 89–98 可用 / 2–11 失败、约 5.0s；随后 2 分钟活动窗口 11 条、gstatic 0 条，5 分钟窗口的 gstatic 仅来自手动检查突发。新增 `POST /api/proxies/webshare/healthcheck`。
 - 前端测试（2026-12-08）：全套 102 个文件、649 项通过；代理页、活动弹窗、指标组件和格式化的相关用例包含在 `ProxiesPage.test.tsx`、`WebshareActivityDialog` 走查和 `MetricStrip.test.tsx`。`lint`、`typecheck`、`design:check`、`format:check`、`build` 通过。后端 `api` 359 项通过，代理过滤 94 项通过，`ruff check app` 通过；OpenAPI 快照已重生成。
 - 几何与真实入口（2026-12-08）：`check_ui_geometry.py --require-tables` 在 1280x900／390x844／320x720 对用户实际 URL 和 `tab=pools` 共 6 项通过，`overflow=-15px`，1280 表格渲染、390/320 卡片；8765 实际入口打开代理池、点击「最近请求」可读取真实活动，默认 30 分钟，列表内部滚动、上一页/下一页和分钟窗口切换实测可用。
+- 共享表格选择列（2026-12-08）：`DataTable`／`ListTable` 新增 `selection`，统一生成 44px 固定左侧选择列、全选/半选、行可访问名称、禁用原因和卡片模式选择；`TasksPage`、`WorkbenchTaskRulesTab` 和 Webshare 节点表完成迁移，三处手写选择列已删除。选择状态仍由 `useRowSelection` 持有，批量操作条复用 `BulkActionBar`；跨页选择显示隐藏数。
+- 批量节点测试（2026-12-08）：新增 `POST /api/proxies/webshare/nodes/test`，接收 1–100 个 `proxy_ids`，去重后并发 5；单节点超时、不可达或凭据缺失只记为该节点失败，不中断整批。真实 API 测试 3 个节点 3/3 可用、2950ms；8765 勾选 2 个节点 2/2 可用（弹窗走查 1193ms）；测试当前页 20 个节点 20/20 可用、6922ms；单节点复测 1175ms 并显示 HTTP 200、出口 IP。跨页后批量条显示「其中 2 个不在当前页」。
+- 测试结果弹窗（2026-12-08）：单节点和批量测试点击后立即打开，顶部显示 `GET https://api.ipify.org?format=json`、`User-Agent ecom-crawler-proxy-monitor`、读取 10s / 连接 6s，逐行显示 HTTP 状态。完成态单节点显示 1175ms、HTTP 200、出口 IP `216.173.99.163`；批量 2 节点显示 1193ms、并发 5、两行 HTTP 200 和逐行明细。关闭后账号标题「测试结果」可重新打开；弹窗打开时不重复弹 toast。390/320 弹窗转卡片，无页面横向溢出。
+- 检查节点说明与确认（2026-12-08）：账号标题下常驻说明“检查节点 = 全部节点健康检查（约 100 次请求，约 5 秒，需确认）；测试选中/当前页 = 逐节点测出口 IP（首次测试会先读取节点凭据）”。按钮旁信息图标不再使用 `title`：1440 点击后显示 280px 说明浮层，390/320 触控目标为 44px，浮层不溢出。点击检查节点先打开确认框，显示当前池 100 个节点、约 100 次请求和约 5 秒；确认前 `performance` 中 healthcheck 请求为 0。
+- 缓存节点测试（2026-12-08）：服务重启后内存凭据为空，`/api/proxies/webshare?nodes_only=true` 仍返回 `can_test_nodes=true`，当前页 20 个复选框和“测试当前页（20）”可用。直接测试首行节点时，后端先按需读取节点凭据，再请求 `api.ipify.org`；弹窗返回 HTTP 200、3616ms、出口 IP `216.173.99.163`，接口整体耗时 11063ms；最终重启后 API 复测 HTTP 200、1687ms，整体 4827ms，控制台 0 错误。
+- 选择列、批量测试与信息图标验证：前端本次相关 6 个测试文件、111 项通过（`DataTable`、`ListTable`、`InfoHint`、`TasksPage`、`WorkbenchPage`、`ProxiesPage`）；前端 `lint`、`typecheck`、`design:check`、`build` 通过，本次修改文件 Prettier 通过（全仓 `format:check` 当前被并行新增的 `ProxyPanel.test.tsx` 阻断）。后端 `api` 379 项通过；本次修改的 Python 文件 `ruff check` 通过（全仓检查被并行新增 metacubexd 文件阻断，与本切片无关）；文档链接、示例和导出复核通过；OpenAPI 快照已重生成；几何脚本此前对 `/proxies` 和 `/tasks` 在 1280/390/320 共 6 项 PASS，控制台 0 错误。
+- 批量测试证据：仓库外 `C:\repos\ai-ecom-crawler-evidence\workbench\proxy-batch-selection-20261208\`（勾选、批量结果、390/320 卡片和几何截图）。
 - 安全路径：mihomo v1.19.33 要求 file provider 和 `PUT /configs` 的配置路径位于实例 `-d` home（或 `SAFE_PATHS`）。首次把 provider 放应用数据目录时 `mihomo -t` 与 controller 均报 `path is not subpath of home directory`；改为 `<home>/webshare-provider.yaml` 和 `<home>/webshare.generated.yaml`，原 `-f` 配置同步为启动副本后通过。该约束已写入 `docs/30`。
 - CI 漏网修复：旧用例用 `_webshare_at = 0.0` 表示缓存过期，在 Linux 上 `time.monotonic()` 从开机计时，CI 启动不足 TTL 时判定仍新鲜，跳过用量刷新导致断言失败。改为 `time.monotonic() - 3600` 后，在刚启动的 WSL Ubuntu + Python 3.13 环境复跑 66 个代理用例和 `api` 344 项通过；本机 Windows 同样通过。
 - 真实动作：mihomo/ch 的 EU-LB 测速成功，审计 `proxy/audit.ndjson` 记录 `result=ok`；未执行真实切换节点、关闭全部连接或切 global/direct 模式，避免影响当前浏览和任务。
@@ -242,6 +255,20 @@ updated: 2026-12-08
 | 390 最近请求弹窗（2026-12-08） | `proxy-pools-redesign-20261208/390-activity-top.png` | 弹窗转卡片视图；时间窗口、仅失败、刷新同一行，每页条数和上一页/下一页不裁切；列表窗口内部滚动（430px 可视 / 8249px 内容）；无横向溢出；失败项显示中文错误原因 | PASS |
 | 320 最近请求弹窗（2026-12-08） | `proxy-pools-redesign-20261208/320-activity-top.png` | 320 卡片视图；时间/筛选/刷新和分页控件换行不裁切；列表窗口内部滚动（246px 可视）；无横向溢出 | PASS |
 | 390／320 配置卡 | `listtable/390-webshare-config-panel.png`、`listtable/320-webshare-config-panel.png` | 指标卡两列、路径框和按钮换行；目标实例名可读；页面无横向溢出 | PASS |
+| 1440 节点选择与批量条（2026-12-08） | `proxy-batch-selection-20261208/1440-selection.png` | 44px 选择列固定在左侧，表头全选和 2 行复选框可用；批量条显示「已选 2 个节点」和「测试选中（2）」；页面无横向溢出 | PASS |
+| 1440 全选当前页（2026-12-08） | `proxy-batch-selection-20261208/1440-select-all.png` | 表头全选后当前页 20 行全部勾选，批量条显示 20 个节点；点击清除后选中数回到 0 | PASS |
+| 1440 单节点测试弹窗（2026-12-08） | `proxy-batch-selection-20261208/1440-test-dialog-single-request.png` | 点击后立即打开「单节点测试结果」；请求区显示 `GET https://api.ipify.org?format=json`、`User-Agent ecom-crawler-proxy-monitor`、读取 10s / 连接 6s；汇总节点 1 / 可用 1 / 失败 0 / 耗时 1175 ms；行内 HTTP 200、出口 IP 和错误「—」；无重复 toast | PASS |
+| 1440 批量测试弹窗（2026-12-08） | `proxy-batch-selection-20261208/1440-test-dialog-batch-request.png` | 运行态显示「正在测试 2 个节点（并发 5）」；完成后请求区、汇总（可用 2 / 失败 0 / 耗时 1193 ms）和两行 HTTP 200 / 1191、964 ms / 出口 IP 可见；弹窗打开时无重复 toast | PASS |
+| 390 测试弹窗（2026-12-08） | `proxy-batch-selection-20261208/390-test-dialog-batch-request.png` | 弹窗转卡片，请求区、汇总和 2 个节点明细可读；HTTP 状态、延迟、出口 IP 和错误不裁切；无页面横向溢出 | PASS |
+| 320 测试弹窗（2026-12-08） | `proxy-batch-selection-20261208/320-test-dialog-batch-request.png` | 320 卡片弹窗，请求 URL 在请求区内横向滚动；标题、汇总和节点明细可读；列表在弹窗内滚动；无页面横向溢出 | PASS |
+| 1440 检查节点信息图标（2026-12-08） | `proxy-batch-selection-20261208/1440-info-hint-open.png` | 账号标题下常驻范围和代价说明；按钮旁信息图标为真实按钮，无 `title`；点击固定 280px 说明浮层，内容含 100 节点、约 100 次请求、约 5 秒、只更新状态和执行前确认 | PASS |
+| 390／320 检查节点信息图标（2026-12-08） | `proxy-batch-selection-20261208/390-info-hint-open.png`、`320-info-hint-open.png` | 触控目标 44×44px；浮层 280px 宽，390/320 视口内不溢出；常驻说明和按钮可读，页面横向滚动宽度等于视口 | PASS |
+| 1440 缓存节点测试（2026-12-08） | `proxy-batch-selection-20261208/1440-cached-node-test.png` | 服务重启后内存凭据为空，节点表仍有 20 个复选框和可用的“测试当前页（20）”；直接测试首行节点成功，弹窗显示 HTTP 200、3616ms、出口 IP `216.173.99.163`，请求区字段完整 | PASS |
+| 1440 检查节点二次确认（2026-12-08） | `proxy-batch-selection-20261208/1440-health-confirm.png` | 点击检查节点弹出确认框，显示当前池 100 个节点、约 100 次健康检查请求、约 5 秒、只更新可用/延迟状态；确认前未发起 healthcheck | PASS |
+| 1440 检查节点结果（2026-12-08） | `proxy-batch-selection-20261208/1440-health-confirm-result.png` | 确认后仅发起 1 次 healthcheck，返回 98 可用 / 2 失败 / 5030ms；确认框关闭；当前页 20 个复选框可用 | PASS |
+| 390 卡片选择（2026-12-08） | `proxy-batch-selection-20261208/390-selection-cards.png` | 卡片模式保留「全选」和行复选框，2 行已选；批量条显示 2 个节点；无页面横向溢出 | PASS |
+| 320 卡片选择（2026-12-08） | `proxy-batch-selection-20261208/320-selection-cards.png` | 320 卡片模式可用；全选、行复选框、测试当前页和批量条均可见；无横向溢出 | PASS |
+| 1280 运行记录选择列（2026-12-08） | `proxy-batch-selection-20261208/geometry/1280x900-tasks.png` | `TasksPage` 迁移后选择列固定左侧，表头与行复选框、列对齐正常；页面无横向溢出 | PASS |
 
 - 控制台：走查期间 0 个项目错误。
 - 已知缺口：P3（metacubexd 安装与 iframe）未实现；其他代理池供应商只预留 `POOL_PROVIDERS` / `provider` 查询和后端适配边界，当前只有 Webshare；局域网与 metacubexd iframe 未验证；390／320 卡片排序仍使用 `DataTable` 内部的紧凑原生选择器（既有模式）；真实触屏和读屏未测；构建／任务列表迁移到 `ListTable` 另列后续任务；`SplitPane` 的键盘/拖拽已在 Chromium 验证，未测读屏宣布和真实触屏拖拽。真实配置应用、provider 刷新和回滚已执行，但只针对当前 Webshare 实例；其他 mihomo 实例未做破坏性写动作。

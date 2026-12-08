@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DataTableColumn } from "./DataTable";
 import { ListTable } from "./ListTable";
+import { useRowSelection } from "./useRowSelection";
 
 interface Row {
   id: string;
@@ -38,6 +39,24 @@ const rows: Row[] = [
   { id: "b", name: "Beta", market: "DE" },
   { id: "a", name: "Alpha", market: "US" },
 ];
+
+function SelectableListTable() {
+  const selection = useRowSelection(rows, (row) => row.id);
+  return (
+    <ListTable
+      tableKey="test-list-selection"
+      caption="可选择的测试列表"
+      columns={columns}
+      rows={rows}
+      rowKey={(row) => row.id}
+      selection={{
+        selection,
+        selectAllLabel: "选择全部测试记录",
+        rowLabel: (row) => `选择记录 ${row.name}`,
+      }}
+    />
+  );
+}
 
 describe("ListTable", () => {
   it("renders the standard toolbar and a container-scoped sticky header", () => {
@@ -75,6 +94,23 @@ describe("ListTable", () => {
     const toolbar = screen.getByRole("toolbar", { name: "测试操作区工具栏" });
     expect(viewToggle).toBeInTheDocument();
     expect(toolbar.lastElementChild).toHaveClass("hidden", "sm:flex");
+  });
+
+  it("passes the shared selection column through without adding it to display options", async () => {
+    render(<SelectableListTable />);
+
+    expect(
+      screen.getByRole("checkbox", { name: "选择全部测试记录" }),
+    ).toBeInTheDocument();
+    fireEvent.pointerDown(screen.getByRole("button", { name: "显示选项" }), {
+      button: 0,
+    });
+    expect(
+      await screen.findByRole("menuitemcheckbox", { name: "市场" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitemcheckbox", { name: "选择" }),
+    ).not.toBeInTheDocument();
   });
 
   it("sorts rows and hides a column through the shared toolbar", async () => {

@@ -4,10 +4,15 @@ import type {
   ProxyListenerMapping,
   ProxyNodeHealth,
   ProxyInstanceStatus,
+  ProxyWebshareProxy,
   ProxyWebshareStatus,
 } from "../../lib/api";
 
 type Tone = "neutral" | "success" | "warning" | "danger" | "info";
+
+export function proxyKey(proxy: ProxyWebshareProxy): string {
+  return proxy.id || `${proxy.address}:${proxy.port}`;
+}
 
 const INSTANCE_TONES: Record<ProxyInstanceStatus, Tone> = {
   online: "success",
