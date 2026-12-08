@@ -86,6 +86,7 @@ updated: 2026-12-06
 | 按需 | [Agent 时间线代码块分级与 Shiki 精细分包 ADR](adr/0044-Agent时间线代码块分级与Shiki精细分包.md) | L0／L1／L2／L3 + D 分层；L2 用精细 Shiki 按语言懒加载；L3 继续 CodeMirror；拒绝官方全量语言包和第三套高亮 |
 | 按需 | [Electron 桌面壳与环境自检 ADR](adr/0045-Electron桌面壳与环境自检.md) | Electron 作为可选桌面形态；核心包只含壳、前端构建、后端源码和环境清单；Python／Chromium／OpenCode／技能由部署脚本安装；只读检查 + 引导安装；Windows 优先 |
 | 按需 | [任务即规则与任务数据归属 ADR](adr/0046-任务即规则与任务数据归属.md) | 用户层一个任务一条当前规则；首次构建自动、后续一次确认；任务数据取当前完整正式运行；内部保留修订和恢复上一版；不物理合并数据集 |
+| 按需 | [HTTP 响应压缩保持 gzip ADR](adr/0048-HTTP响应压缩保持gzip.md) | 工作台继续用 Starlette `GZipMiddleware`；Vite 的 gzip 数字只是构建报告；本机实测 zstd 默认级别不更小、收益毫秒级；远程／WAN 或 CPU 瓶颈时再评估 zstd 优先 + gzip 回退或 Brotli 预压缩 |
 | 按需 | [方法指导目录](方法指导/README.md) | Skill提炼的选源、发现、恢复、会话和验收方法 |
 | 按需 | [示例说明](示例/README.md) | 合成产品与任务结果；用于沟通，不是线上采集证据 |
 | 按需 | [D01验证模板与通过线](14-D01验证模板.md) | D01 的填写模板、代表站、硬门禁与签字项 |
