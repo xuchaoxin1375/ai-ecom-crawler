@@ -10,6 +10,8 @@ import { NavLink, useLocation } from "react-router-dom";
 import {
   ChevronRight,
   Cpu,
+  ExternalLink,
+  Gauge,
   ListTodo,
   ListTree,
   Network,
@@ -29,6 +31,8 @@ const BRANCH_STORAGE_KEY = "ecom.sidebar.branches";
 const HOVER_BRANCH_INTENT_MS = 140;
 const HOVER_BRANCH_RETIRE_MS = 150;
 const SETTINGS_BRANCH_KEY = "settings";
+const GO_MONITOR_URL =
+  import.meta.env.VITE_OPENCODE_GO_MONITOR_URL || "http://127.0.0.1:8787/";
 
 interface SidebarNavProps {
   expanded: boolean;
@@ -138,6 +142,57 @@ function SidebarSubLink({
     >
       {label}
     </NavLink>
+  );
+}
+
+function SidebarExternalLink({
+  href,
+  icon,
+  label,
+  expanded,
+  onNavigate,
+}: {
+  href: string;
+  icon: ReactNode;
+  label: string;
+  expanded: boolean;
+  onNavigate: () => void;
+}) {
+  const hint = `${label}（在新标签页打开）`;
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      aria-label={expanded ? undefined : hint}
+      title={hint}
+      onClick={onNavigate}
+      className="flex h-9 items-center gap-2.5 overflow-hidden rounded-control px-2.5 text-sm text-ink-2 transition-colors hover:bg-surface-muted hover:text-ink"
+    >
+      <span
+        className="flex h-5 w-5 shrink-0 items-center justify-center text-ink-3"
+        aria-hidden="true"
+      >
+        {icon}
+      </span>
+      <span
+        className={cn(
+          "overflow-hidden whitespace-nowrap transition-[max-width,transform]",
+          SIDEBAR_DURATION,
+          SIDEBAR_EASE_SOFT,
+          expanded ? "max-w-[180px] translate-x-0" : "max-w-0 -translate-x-1",
+        )}
+        aria-hidden={!expanded || undefined}
+      >
+        {label}
+        <span className="sr-only">（在新标签页打开）</span>
+      </span>
+      <ExternalLink
+        size={12}
+        className={cn("ml-auto shrink-0 text-ink-4", !expanded && "hidden")}
+        aria-hidden="true"
+      />
+    </a>
   );
 }
 
@@ -397,6 +452,13 @@ export function SidebarNav({
             to="/models"
             icon={<Cpu size={17} />}
             label="模型配置"
+            expanded={expanded}
+            onNavigate={onNavigate}
+          />
+          <SidebarExternalLink
+            href={GO_MONITOR_URL}
+            icon={<Gauge size={17} />}
+            label="OpenCode Go 用量"
             expanded={expanded}
             onNavigate={onNavigate}
           />

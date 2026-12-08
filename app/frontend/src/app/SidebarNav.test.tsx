@@ -103,4 +103,13 @@ describe("sidebar settings branch", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("link", { name: "设置总览" })).toBeNull();
   });
+
+  it("links the OpenCode Go monitor in a new tab", () => {
+    renderNav("/workbench");
+
+    const link = screen.getByRole("link", { name: /OpenCode Go 用量/ });
+    expect(link).toHaveAttribute("href", "http://127.0.0.1:8787/");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noreferrer");
+  });
 });
