@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>通用人工采集规则编辑器 · 设计草稿 v2</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f5c4a'/%3E%3Cpath d='M9 22V10h5.2c3.1 0 5 1.5 5 4.1 0 1.8-.9 3.1-2.5 3.7L23 22h-4.2l-4.1-4.2h-2V22H9Zm3.7-7.2h1.6c1.2 0 1.9-.6 1.9-1.7s-.7-1.6-1.9-1.6h-1.6v3.3Z' fill='white'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true">
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></symbol>
+    <symbol id="i-flask" viewBox="0 0 24 24"><path d="M10 2v7.31"/><path d="M14 9.3V1.99"/><path d="M8.5 2h7"/><path d="M14 9.3a6.5 6.5 0 1 1-4 0"/><path d="M5.52 16h12.96"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V9a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="i-cursor" viewBox="0 0 24 24"><path d="m4 3 7.5 18 2.5-7.5L21 11z"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3.5 6h.01"/><path d="M3.5 12h.01"/><path d="M3.5 18h.01"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.1 12a9.5 9.5 0 0 1 19.8 0A9.5 9.5 0 0 1 2.1 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  </svg>
+
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand-mark" aria-hidden="true">e</span>
+        <span class="brand-name">采集工作台</span>
+        <span class="topbar-divider" aria-hidden="true"></span>
+        <nav class="breadcrumb" aria-label="面包屑">
+          <span>任务工作台</span><span class="crumb-sep">/</span><span>Atelier Nord</span><span class="crumb-sep">/</span><strong>通用采集规则</strong>
+        </nav>
+      </div>
+      <div class="topbar-right">
+        <span class="draft-state saved" id="draftState"><span class="dot"></span><span id="draftStateText">已保存 · 与基线一致</span></span>
+        <button class="btn ghost" type="button" id="versionHistory"><svg class="icon"><use href="#i-history"/></svg>版本历史</button>
+        <button class="btn secondary" type="button" id="viewYaml"><svg class="icon"><use href="#i-code"/></svg>查看 YAML</button>
+        <button class="btn primary" type="button" id="saveCandidateBtn"><svg class="icon"><use href="#i-save"/></svg>保存候选版本</button>
+      </div>
+    </header>
+
+    <div class="contextbar">
+      <div class="context-group">
+        <span class="context-label" id="recordModeLabel">记录模式</span>
+        <div class="segmented" role="group" aria-labelledby="recordModeLabel">
+          <button type="button" data-record-mode="single" aria-pressed="true">单记录 · 详情页</button>
+          <button type="button" data-record-mode="list" aria-pressed="false">多记录 · 列表页</button>
+        </div>
+      </div>
+      <label class="context-group">
+        <span class="context-label" for="presetSelect">字段预设</span>
+        <select id="presetSelect" class="select-inline">
+          <option value="custom" selected>自定义字段（空白）</option>
+          <option value="article">文章字段</option>
+          <option value="product">商品 9 列（现有口径）</option>
+        </select>
+      </label>
+      <label class="context-group context-sample" for="sampleUrl">
+        <span class="context-label">样本页面</span>
+        <span class="sample-url-row">
+          <input class="input mono" id="sampleUrl" value="https://atelier-nord.fr/journal/matieres-et-lumiere" spellcheck="false">
+          <button class="btn secondary small" type="button" id="fetchSample"><svg class="icon"><use href="#i-play"/></svg><span>抓取样本</span></button>
+        </span>
+      </label>
+      <span class="sample-status" id="fetchMeta"><span class="status-dot ok"></span>10:22 抓取 · HTTP 200 · 静态引擎</span>
+      <span class="context-health" id="healthSummary">必填 2/2 · 命中 5/6 · 警告 1</span>
+      <label class="experimental-toggle" title="实验性能力默认关闭；开启只影响草稿试用，发布时仍单独确认">
+        <span class="toggle-track"><input type="checkbox" id="experimentalToggle"><span class="toggle-thumb"></span></span>
+        <span>实验能力</span>
+      </label>
+    </div>
+
+    <main class="main">
+      <aside class="field-pane" aria-label="字段蓝图">
+        <section class="record-card" id="recordCard"></section>
+        <div class="pane-head">
+          <div>
+            <h2>字段蓝图 <span class="count" id="fieldCount">6</span></h2>
+            <p id="fieldPaneNote">输出字段决定最终列；中间字段只供组合引用。</p>
+          </div>
+          <button class="icon-btn" type="button" id="addFieldBtn" aria-label="添加字段" title="添加字段"><svg class="icon"><use href="#i-plus"/></svg></button>
+        </div>
+        <div class="field-search">
+          <svg class="icon"><use href="#i-search"/></svg>
+          <input type="search" id="fieldSearch" placeholder="搜索字段名或键名" aria-label="搜索字段">
+        </div>
+        <div class="field-list" id="fieldList" data-scroll-region tabindex="0" role="region" aria-label="字段列表（可滚动）"></div>
+        <div class="field-pane-foot" id="fieldFoot"></div>
+      </aside>
+
+      <section class="edit-pane" aria-label="字段编辑">
+        <div class="field-editor" id="fieldEditor"></div>
+      </section>
+
+      <aside class="preview-pane" aria-label="样本预览与验证">
+        <div class="preview-tabs" role="tablist" aria-label="预览视图">
+          <button type="button" role="tab" data-ptab="page" aria-selected="true" class="active">页面预览</button>
+          <button type="button" role="tab" data-ptab="values" aria-selected="false">字段值</button>
+          <button type="button" role="tab" data-ptab="validation" aria-selected="false">验证 <span class="tab-badge warn" id="validationBadge">1 警告</span></button>
+        </div>
+        <div class="preview-scroll" data-scroll-region tabindex="0" role="region" aria-label="预览内容（可滚动）">
+          <section data-ppanel="page">
+            <div class="page-toolbar">
+              <button class="btn secondary small" type="button" id="pickModeBtn" aria-pressed="false"><svg class="icon"><use href="#i-cursor"/></svg>点选模式</button>
+              <span class="page-hint" id="pickHint">点击页面元素可选中对应字段</span>
+            </div>
+            <div id="pagePreview"></div>
+          </section>
+          <section data-ppanel="values" hidden><div id="valuesList"></div></section>
+          <section data-ppanel="validation" hidden><div id="validationPanel"></div></section>
+        </div>
+      </aside>
+    </main>
+
+    <section class="drawer" id="drawer" aria-label="证据抽屉">
+      <div class="drawer-bar">
+        <div class="drawer-tabs" role="tablist" aria-label="证据视图">
+          <button type="button" role="tab" data-dtab="report" aria-selected="true" class="active">验证报告</button>
+          <button type="button" role="tab" data-dtab="log" aria-selected="false">抓取日志</button>
+          <button type="button" role="tab" data-dtab="yaml" aria-selected="false">规则 YAML</button>
+        </div>
+        <span class="drawer-hint" id="drawerHint">示例数据 · 与字段值同源</span>
+        <button class="icon-btn" type="button" id="drawerToggle" aria-expanded="false" aria-label="展开证据抽屉" title="展开证据抽屉"><svg class="icon"><use href="#i-chevron-up"/></svg></button>
+      </div>
+      <div class="drawer-body" id="drawerBody" data-scroll-region tabindex="0" role="region" aria-label="证据内容（可滚动）" hidden></div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="op-menu" id="opMenu" hidden></div>
+
+  <dialog class="modal" id="publishDialog">
+    <div class="modal-shell">
+      <header class="modal-head">
+        <div><h2>保存为候选版本</h2><p>不会直接激活；验证通过后仍需在规则版本中确认。</p></div>
+        <button class="icon-btn" type="button" data-close aria-label="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="modal-body">
+        <div class="publish-summary">
+          <div><span>输出字段</span><strong id="publishFieldSummary">6 个</strong></div>
+          <div><span>警告</span><strong class="warn-text" id="publishWarnings">1 个</strong></div>
+          <div><span>阻断</span><strong id="publishBlockers">0 个</strong></div>
+        </div>
+        <div id="publishIssues" class="publish-issues"></div>
+        <div class="notice info"><svg class="icon"><use href="#i-info"/></svg><div><strong>手动模式不是绕过门禁的快捷方式。</strong><span>保存后生成候选版本并写审计；验证、站点忙检查和激活确认仍按现有规则生命周期执行。</span></div></div>
+        <label class="form-field"><span>版本说明</span><textarea class="input" id="publishNote" rows="3">建立通用详情页字段蓝图：标题、作者、发布时间、正文、标签、来源链接；输出列由用户定义。</textarea></label>
+      </div>
+      <footer class="modal-foot">
+        <span class="foot-note" id="publishFootNote">有警告仍可保存候选，激活前需处理或确认。</span>
+        <button class="btn secondary" type="button" data-close>取消</button>
+        <button class="btn primary" type="button" id="confirmPublish">保存候选版本</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="experimentalDialog">
+    <div class="modal-shell">
+      <header class="modal-head">
+        <div><h2>启用实验性处理？</h2><p>该能力默认关闭，只建议在草稿样本上验证。</p></div>
+        <button class="icon-btn" type="button" data-close aria-label="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="modal-body">
+        <div class="notice warning"><svg class="icon"><use href="#i-alert"/></svg><div><strong>实验性能力不进入默认路径。</strong><span>任意代码、额外 HTTP 或运行期 AI 调用会破坏确定性复现；正式规则启用前需要单独评审并登记风险。</span></div></div>
+        <p class="modal-lead" id="experimentalLead">你正在尝试加入实验性处理。</p>
+        <ul class="plain-list">
+          <li>Python 后处理：规则包内独立文件、子进程执行、只覆盖已声明字段，仍走类型与输出校验。</li>
+          <li>HTTP 请求 / AI 提取 / 随机插入：只作为研究入口，不建议进入生产规则。</li>
+        </ul>
+      </div>
+      <footer class="modal-foot"><button class="btn secondary" type="button" data-close>取消</button><button class="btn primary" type="button" id="enableExperimental">启用并继续</button></footer>
+    </div>
+  </dialog>
+
+  <dialog class="modal" id="fieldDialog">
+    <form class="modal-shell" method="dialog" id="fieldForm">
+      <header class="modal-head">
+        <div><h2>添加字段</h2><p id="fieldDialogNote">新字段会进入当前字段蓝图，并出现在输出映射中。</p></div>
+        <button class="icon-btn" type="button" data-close aria-label="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="modal-body">
+        <label class="form-field"><span>字段名</span><input class="input" id="newFieldLabel" placeholder="例如：作者、发布时间、正文" required></label>
+        <label class="form-field"><span>键名</span><input class="input mono" id="newFieldKey" placeholder="author" required></label>
+        <div class="form-grid compact-grid">
+          <label class="form-field"><span>用途</span><select class="input" id="newFieldGroup"><option value="output">输出字段（进入结果）</option><option value="helper">中间字段（不输出）</option></select></label>
+          <label class="form-field"><span>类型</span><select class="input" id="newFieldType"><option value="text">文本</option><option value="number">数字</option><option value="date">日期</option><option value="url">URL</option><option value="html">HTML</option><option value="list">列表／多值</option></select></label>
+        </div>
+        <div class="form-grid compact-grid">
+          <label class="form-field"><span>首个来源方式</span><select class="input" id="newFieldMethod"><option value="css">CSS</option><option value="css_attr">CSS 属性</option><option value="xpath">XPath</option><option value="json">JSON</option><option value="constant">固定值</option></select></label>
+          <label class="form-field"><span>选择器／表达式</span><input class="input mono" id="newFieldSelector" placeholder="h1.entry-title" spellcheck="false"></label>
+        </div>
+        <label class="check-line"><input type="checkbox" id="newFieldRequired"> 必填字段（验证时按命中检查）</label>
+      </div>
+      <footer class="modal-foot"><button class="btn secondary" type="button" data-close>取消</button><button class="btn primary" type="submit">添加字段</button></footer>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="historyDialog">
+    <div class="modal-shell">
+      <header class="modal-head">
+        <div><h2>版本历史</h2><p>手动保存和 AI 构建共用同一规则版本账本。</p></div>
+        <button class="icon-btn" type="button" data-close aria-label="关闭"><svg class="icon"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="modal-body">
+        <div class="history-list">
+          <div class="history-row current"><div><strong id="historyCurrent">2026.12.09-1</strong><span>手动草稿 · 当前编辑</span></div><span class="badge warning">未验证</span></div>
+          <div class="history-row"><div><strong>2026.12.08-3</strong><span>AI 构建 · 验证通过 · 当前生效</span></div><span class="badge success">当前规则</span></div>
+          <div class="history-row"><div><strong>2026.12.07-2</strong><span>AI 构建 · 已被替代</span></div><span class="badge neutral">历史</span></div>
+        </div>
+        <p class="sub-note">版本切换、恢复上一版和删除仍走任务详情的规则页签，不在编辑器内直接激活。</p>
+      </div>
+      <footer class="modal-foot"><button class="btn secondary" type="button" data-close>关闭</button></footer>
+    </div>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>

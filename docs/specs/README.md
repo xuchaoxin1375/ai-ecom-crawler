@@ -34,6 +34,7 @@ updated: 2026-12-06
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [SPEC-127](SPEC-127.md) | 通用人工采集 P0：字段蓝图、草稿试跑与候选版本 | approved | 待认领 | [127](../127-人工采集规则编辑器设计.md) | 按本 spec 任务表；v2 原型已验收（2026-12-09） | 从 T-01（manual-v0 schema 与通用校验）开工；列表、脚本与可视快照后置 | 静态原型 `experiments/ui-manual-rule-editor/` v2 与 `acceptance_check.py` 41 项探针通过；生产实现未开工，无完成证据 |
 | [SPEC-126](SPEC-126.md) | 构建 Agent 集中控制 | implemented | OpenCode | [126](../126-构建Agent集中控制设计.md) | 按本 spec 任务表；待项目方验收 | 行内暂停／继续／取消、批量控制、`/api/builds/bulk/control` 与页眉构建胶囊已完成 | 后端 `build` 200 项（含 3 项新增）、ruff；前端 110 文件 711 项、verify；8765 走查待补 |
 | [SPEC-125](SPEC-125.md) | 构建记录列表与批量删除 | implemented | OpenCode | [125](../125-构建记录列表与批量删除设计.md) | 按本 spec 任务表；待项目方验收 | 选择列、批量条中的删除、预检与批量删除、`data_cleanups` 审计已完成；与 SPEC-126 共用选择列 | 后端 `api` 442 项、删除专项 11 项、ruff／OpenAPI；前端删除相关 8 项、verify；8765 预检与临时 8898 删除 |
 | [SPEC-123](SPEC-123.md) | 规则版本删除与批量删除 | implemented | OpenCode | [123](../123-规则版本删除与批量管理设计.md) | 按本 spec 任务表；待项目方验收 | 单版本删除、表格／卡片多选、批量预检与清理、可选关联运行彻底删除、子版本血缘降为警告已完成 | 后端 `api` 278 项、ruff／OpenAPI；前端 93 文件 620 项、lint／typecheck／design:check／format:check／build；8765 `n-ff444e03c9a6` 1280／390 走查 |
