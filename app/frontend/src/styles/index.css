@@ -24,6 +24,14 @@
   --color-info: #2c5c78;
   --color-info-soft: #e5eff5;
   --color-focus: #1f5c4a;
+  /* 运行分析曲线系列色：胶囊、曲线与对应坐标轴共用同一令牌（见 chartTheme.ts）。 */
+  --color-chart-processed: #4f46e5;
+  --color-chart-valid: #059669;
+  --color-chart-failed: #dc2626;
+  --color-chart-requests: #2563eb;
+  --color-chart-retries: #d97706;
+  --color-chart-errors: #9333ea;
+  --color-chart-rate-limited: #db2777;
 
   /* Streamdown/shadcn aliases use the project token names. */
   --color-background: var(--color-surface);
@@ -541,6 +549,13 @@
   --color-info: #7db8dd;
   --color-info-soft: #17303f;
   --color-focus: #4cc295;
+  --color-chart-processed: #818cf8;
+  --color-chart-valid: #34d399;
+  --color-chart-failed: #f87171;
+  --color-chart-requests: #60a5fa;
+  --color-chart-retries: #fbbf24;
+  --color-chart-errors: #c084fc;
+  --color-chart-rate-limited: #f472b6;
   --shadow-raised: 0 1px 2px rgb(0 0 0 / 30%);
   --shadow-overlay: 0 12px 32px rgb(0 0 0 / 45%);
 }

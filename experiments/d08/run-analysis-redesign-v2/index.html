@@ -1,0 +1,1102 @@
+<!--
+  运行分析主图重设计稿 v2（设计评审原型，非生产界面）
+  来源机制：web-chart-design skill 参考稿 echarts-chart-reference.html
+  适配对象：任务详情「运行分析」单次运行的时间桶序列
+  数据：确定性合成桶序列（94 个 1 分钟桶，含暂停缺口），未接 API，见同目录 README.md
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>运行分析主图重设计稿 v2 · 设计评审原型</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%234f46e5'/%3E%3Cpath d='M5 17l4-5 3 3 5-7' stroke='%23fff' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --accent:#4f46e5; --accent-soft:#eef2ff; --success:#059669; --danger:#dc2626;
+    --danger-soft:#fef2f2; --warning:#b45309; --warning-soft:#fffbeb; --info:#2563eb;
+    --ink:#0f172a; --ink-2:#475569; --ink-3:#64748b;
+    --line:#e2e8f0; --line-strong:#cbd5e1;
+    --surface:#ffffff; --surface-muted:#f8fafc; --page:#f8fafc;
+    --radius:16px; --radius-sm:10px;
+    --shadow-card:0 1px 3px rgba(15,23,42,.06),0 10px 28px rgba(79,70,229,.06);
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--page);color:var(--ink);
+    font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    font-size:14px;line-height:1.6;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+  button,input,select{font:inherit;color:inherit}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+  .tabular{font-variant-numeric:tabular-nums}
+
+  /* ---------- 评审条（不属于产品界面） ---------- */
+  .review-bar{border-bottom:1.5px dashed var(--warning);background:var(--warning-soft);
+    color:#6d4c00;font-size:12px}
+  .review-bar .inner{max-width:1280px;margin:0 auto;padding:8px 16px;
+    display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
+  .review-bar .seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:9999px;
+    background:var(--surface);padding:2px}
+  .review-bar .seg button{border:0;background:transparent;border-radius:9999px;
+    padding:3px 12px;font-size:12px;cursor:pointer;color:var(--ink-2)}
+  .review-bar .seg button[aria-pressed="true"]{background:var(--accent);color:#fff;font-weight:600}
+
+  .page{max-width:1280px;margin:0 auto;padding:16px 16px 40px}
+  .crumb{font-size:12px;color:var(--ink-3);margin:2px 2px 10px}
+  .crumb b{color:var(--ink-2);font-weight:600}
+
+  /* ---------- KPI ---------- */
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:12px}
+  .kpi{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);
+    padding:14px 18px;box-shadow:var(--shadow-card);transition:transform .18s ease,box-shadow .18s ease}
+  .kpi:hover{transform:translateY(-2px);box-shadow:0 2px 6px rgba(15,23,42,.08),0 14px 32px rgba(79,70,229,.10)}
+  .kpi .label{font-size:12px;color:var(--ink-3)}
+  .kpi .value{font-size:22px;line-height:1.3;font-weight:600;margin-top:2px}
+  .kpi .detail{font-size:11px;color:var(--ink-3)}
+
+  /* ---------- 图表卡 ---------- */
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow-card)}
+  .card-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;
+    gap:12px;padding:16px 20px 12px;border-bottom:1px solid var(--line)}
+  .title-group{display:flex;gap:12px;align-items:flex-start;min-width:0}
+  .title-icon{flex:none;width:36px;height:36px;border-radius:var(--radius-sm);
+    background:var(--accent-soft);color:var(--accent);display:grid;place-items:center}
+  .title-group h1{font-size:17px;margin:0;line-height:1.4}
+  .title-group h1 .scope{font-size:12px;font-weight:400;color:var(--ink-3);margin-left:8px}
+  .title-group p{margin:2px 0 0;font-size:12px;color:var(--ink-3)}
+  .head-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end}
+  .field{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--ink-3)}
+  .field select,.field input{height:32px;border:1px solid var(--line-strong);border-radius:var(--radius-sm);
+    background:var(--surface);padding:0 8px;font-size:12px;color:var(--ink)}
+  .btn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;
+    border:1px solid var(--line-strong);border-radius:var(--radius-sm);background:var(--surface);
+    font-size:12px;font-weight:500;cursor:pointer;color:var(--ink-2);
+    box-shadow:0 1px 2px rgba(15,23,42,.05);transition:all .16s ease}
+  .btn:hover{color:var(--ink);border-color:var(--ink-3)}
+  .btn.primary{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+  .btn.primary:hover{background:var(--accent);color:#fff}
+  .btn[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent);border-color:var(--accent)}
+
+  /* 图例控制行 */
+  .legend-control{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;
+    padding:10px 20px;border-bottom:1px solid var(--line);font-size:12px;color:var(--ink-2)}
+  .legend-control .group-label{color:var(--ink-3);font-size:11px}
+  .seg-ctl{display:inline-flex;border:1px solid var(--line);border-radius:var(--radius-sm);
+    background:#f1f5f9;padding:3px;gap:2px}
+  .seg-ctl button{border:0;background:transparent;border-radius:7px;padding:4px 12px;
+    font-size:12px;cursor:pointer;color:var(--ink-2);transition:all .16s ease}
+  .seg-ctl button[aria-pressed="true"]{background:var(--surface);color:var(--accent);font-weight:600;
+    box-shadow:0 1px 3px rgba(15,23,42,.10)}
+  .legend-control .hint{margin-left:auto;color:var(--ink-3);font-size:11px}
+  .check{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;color:var(--ink-2)}
+  .check input{width:16px;height:16px;accent-color:var(--accent);cursor:pointer;margin:0}
+  .mini-btn{border:1px solid var(--line-strong);background:var(--surface);border-radius:var(--radius-sm);
+    padding:3px 10px;font-size:12px;cursor:pointer;color:var(--ink-2)}
+  .mini-btn:hover{color:var(--ink)}
+
+  /* 设置面板（grid 0fr→1fr 折叠，参考稿同款机制） */
+  .collapse{display:grid;grid-template-rows:0fr;opacity:0;
+    transition:grid-template-rows .32s ease,opacity .28s ease}
+  .collapse.open{grid-template-rows:1fr;opacity:1}
+  .collapse > .collapse-inner{min-height:0;overflow:hidden}
+  .settings{background:var(--surface-muted);border:1px solid var(--line);border-radius:12px;
+    margin:12px 20px 0;padding:14px 16px;font-size:12px;color:var(--ink-2)}
+  .settings-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 20px}
+  .settings-row + .settings-row{margin-top:10px}
+  .settings .sub{font-size:11px;color:var(--ink-3)}
+  .lock-hint{color:var(--warning);font-size:11px;font-weight:600}
+  .check input:disabled{cursor:not-allowed}
+  .check.locked{color:var(--ink-3);cursor:not-allowed}
+  input[type="range"]{accent-color:var(--accent);width:130px}
+  input[type="number"]{width:56px;height:26px;border:1px solid var(--line-strong);
+    border-radius:var(--radius-sm);padding:0 6px;font-size:12px;background:var(--surface)}
+  .settings-note{margin-top:8px;font-size:11px;color:var(--ink-3)}
+
+  /* 状态行 + 暂停提示 */
+  .status-line{padding:8px 20px 0;font-size:11px;color:var(--ink-3);display:flex;
+    flex-wrap:wrap;gap:4px 16px}
+  .status-line b{color:var(--ink-2);font-weight:600}
+  .pause-hint{display:none;margin:10px 20px 0;padding:8px 12px;border-radius:var(--radius-sm);
+    border:1px solid #e5cf8f;background:var(--warning-soft);color:#6d4c00;font-size:12px;
+    align-items:center;justify-content:space-between;gap:12px;animation:hint-in .25s ease}
+  .pause-hint.show{display:flex}
+  @keyframes hint-in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+  /* 系列胶囊（唯一状态源的可见层） */
+  .capsules{display:flex;flex-wrap:wrap;gap:6px;padding:12px 20px 4px}
+  .capsule{display:inline-flex;align-items:center;gap:7px;min-height:28px;padding:4px 13px 4px 10px;
+    border:1px solid var(--line-strong);border-radius:9999px;background:var(--surface);
+    font-size:12px;font-weight:500;color:var(--ink-2);cursor:pointer;
+    box-shadow:0 1px 2px rgba(15,23,42,.05);transition:all .18s ease}
+  .capsule:hover{color:var(--ink);transform:translateY(-1px);box-shadow:0 3px 8px rgba(15,23,42,.10)}
+  .capsule:not(.off){border-color:#c7d2fe;background:#eef2ff40}
+  .capsule .total{font-size:11px;color:var(--ink-3);font-weight:400}
+  .capsule.off{opacity:.45;background:var(--surface-muted)}
+  .capsule.off .name{text-decoration:line-through}
+  .capsule .dot{width:9px;height:9px;border-radius:50%;flex:none;box-shadow:0 0 0 2px #ffffff}
+
+  /* 图表区 */
+  .chart-area{padding:6px 12px 2px}
+  #mainChart{width:100%;height:clamp(340px,52vh,460px);position:relative}
+  .mini-chart{position:relative}
+  .brush-overlay{position:absolute;border:1.5px dashed var(--accent);background:rgba(79,70,229,.08);
+    border-radius:4px;pointer-events:none;display:none;z-index:5}
+  #splitGrid{display:none;grid-template-columns:1fr;gap:14px 18px}
+  #splitGrid.on{display:grid}
+  .mini-row{min-width:0}
+  @keyframes layout-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  .layout-enter{animation:layout-in .35s ease both}
+  .mini-row.single-visible{grid-column:1 / -1}
+  .mini-chart{width:100%;height:110px}
+  .mini-row.single-visible .mini-chart{height:clamp(190px,30vh,260px)}
+  @media (min-width:769px){ .mini-chart{height:150px} }
+  @media (min-width:1024px){ #splitGrid{grid-template-columns:1fr 1fr} }
+  .chart-empty{display:none;margin:18px 20px;padding:28px 16px;text-align:center;
+    border:1px dashed var(--line-strong);border-radius:var(--radius);color:var(--ink-3);
+    background:var(--surface-muted);font-size:13px}
+  .chart-empty.show{display:block}
+
+  /* 滑条带 + 首尾时间 */
+  .slider-band{padding:2px 20px 12px}
+  #sliderChart{width:100%;height:52px}
+  .range-labels{display:flex;justify-content:space-between;font-size:12px;font-weight:600;
+    color:var(--accent);margin-top:2px}
+  .range-labels .end{color:var(--accent)}
+  .one-point-hint{display:none;font-size:11px;color:var(--warning);font-weight:600;padding:2px 0 0}
+  .one-point-hint.show{display:block}
+
+  .table-toggle{border-top:1px solid var(--line);padding:10px 20px}
+  .link-btn{background:none;border:0;color:var(--accent);font-size:12px;font-weight:600;
+    cursor:pointer;padding:2px 0}
+  .link-btn:hover{text-decoration:underline}
+  .data-table-wrap{border-top:1px solid var(--line);padding:12px 20px;overflow-x:auto}
+  table.data{border-collapse:collapse;width:100%;font-size:12px;min-width:640px}
+  table.data caption{text-align:left;color:var(--ink-3);font-size:11px;padding-bottom:8px}
+  table.data th,table.data td{border-bottom:1px solid var(--line);padding:6px 10px;text-align:right}
+  table.data th:first-child,table.data td:first-child{text-align:left}
+  table.data thead th{color:var(--ink-3);font-weight:600;border-bottom-color:var(--line-strong)}
+
+  /* 下方两卡（页面位置示意） */
+  .below{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+  .below .card{padding:16px 20px}
+  .below h2{font-size:15px;margin:0 0 4px}
+  .below .sub{font-size:12px;color:var(--ink-3);margin:0 0 12px}
+  .fail-row{font-size:13px}
+  .fail-row .bar{height:6px;border-radius:3px;background:var(--danger);margin:6px 0 4px}
+  .funnel-row{display:grid;grid-template-columns:72px 1fr 64px;gap:10px;align-items:center;
+    font-size:12px;margin:7px 0;color:var(--ink-2)}
+  .funnel-row .track{height:8px;border-radius:4px;background:var(--surface-muted);
+    border:1px solid var(--line);overflow:hidden}
+  .funnel-row .fill{height:100%;background:var(--success)}
+  .funnel-row .fill.bad{background:var(--danger)}
+  .funnel-row .num{text-align:right}
+
+  /* 使用说明 */
+  .usage{margin-top:12px}
+  .usage summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;
+    padding:14px 20px;font-weight:600;font-size:14px}
+  .usage summary::-webkit-details-marker{display:none}
+  .usage summary .sub{font-weight:400;font-size:12px;color:var(--ink-3)}
+  .usage summary .caret{margin-left:auto;transition:transform .25s;color:var(--ink-3)}
+  .usage[open] summary .caret{transform:rotate(180deg)}
+  .usage-body{display:grid;grid-template-columns:1fr 1fr;gap:0 28px;padding:0 20px 16px}
+  .usage-body h3{font-size:13px;margin:14px 0 6px}
+  .usage-body ul{margin:0;padding-left:18px;font-size:12px;color:var(--ink-2)}
+  .usage-body li{margin:3px 0}
+  .usage-body .first{grid-column:1 / -1}
+
+  @media (max-width:900px){ .kpis{grid-template-columns:repeat(2,1fr)} .below{grid-template-columns:1fr} }
+  @media (max-width:768px){
+    .page{padding:10px 10px 32px}
+    .card-head,.legend-control,.settings,.capsules,.table-toggle,.data-table-wrap{padding-left:14px;padding-right:14px}
+    .status-line,.pause-hint{margin-left:14px;margin-right:14px;padding-left:0;padding-right:0}
+    .pause-hint{padding-left:12px;padding-right:12px}
+    .chart-area{padding:6px 4px 2px}
+    #mainChart{height:300px}
+    .capsule{min-height:36px;font-size:11px;padding:3px 10px 3px 8px;gap:5px}
+    .capsule .dot{width:7px;height:7px}
+    .legend-control .hint{display:none}
+    .usage-body{grid-template-columns:1fr}
+    .btn{min-height:36px}
+    .field select{min-height:36px}
+  }
+  @media (prefers-reduced-motion: reduce){
+    .collapse,.pause-hint{transition:none;animation:none}
+    html{scroll-behavior:auto}
+  }
+</style>
+</head>
+<body>
+
+<div class="review-bar">
+  <div class="inner">
+    <span><strong>设计稿预览</strong> · 非生产界面 · 数据为确定性合成桶序列（94 个 1 分钟桶，含一处暂停缺口），未接 API</span>
+    <span class="seg" role="group" aria-label="评审状态">
+      <button type="button" id="reviewRunning" aria-pressed="true">运行中</button>
+      <button type="button" id="reviewFinished" aria-pressed="false">已结束</button>
+    </span>
+  </div>
+</div>
+
+<div class="page">
+  <p class="crumb">任务详情 / SkatePro España / <b>运行分析</b>（本稿只评审主图区；KPI 与下方两卡为位置示意）</p>
+
+  <!-- KPI 示意 -->
+  <div class="kpis">
+    <div class="kpi"><div class="label">运行时长</div><div class="value">1 小时 34 分</div><div class="detail">暂停不计入累计时长</div></div>
+    <div class="kpi"><div class="label">平均吞吐</div><div class="value" id="kpiThroughput">—</div><div class="detail" id="kpiRecent">—</div></div>
+    <div class="kpi"><div class="label">有效率</div><div class="value" id="kpiYield">—</div><div class="detail" id="kpiYieldDetail">—</div></div>
+    <div class="kpi"><div class="label">失败率</div><div class="value" id="kpiFail">—</div><div class="detail" id="kpiFailDetail">—</div></div>
+  </div>
+
+  <!-- 主图卡 -->
+  <section class="card" aria-label="产出与失败主图">
+    <div class="card-head">
+      <div class="title-group">
+        <div class="title-icon" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16h16"/><path d="M7 15l4-4 3 3 5-6"/></svg>
+        </div>
+        <div>
+          <h1>产出与失败<span class="scope" id="scopeText">本次运行 · 运行中 · 数据截至 10:34</span></h1>
+          <p id="modeNote">速率：每个时间桶内的实际件数；请求指标默认关闭。缺口为暂停区间，不连线、不补零。</p>
+        </div>
+      </div>
+      <div class="head-controls">
+        <label class="field">时间窗口
+          <select id="windowSelect">
+            <option value="full">全览（整次运行）</option>
+            <option value="1800">最近 30 分钟</option>
+            <option value="900" selected>最近 15 分钟</option>
+            <option value="300">最近 5 分钟</option>
+          </select>
+        </label>
+        <label class="field">时间桶
+          <select id="bucketSelect">
+            <option value="60" selected>1 分钟</option>
+            <option value="300">5 分钟</option>
+          </select>
+        </label>
+        <button type="button" class="btn" id="resetViewBtn">重置视角</button>
+        <button type="button" class="btn primary" id="pauseBtn" aria-pressed="false">暂停跟随</button>
+      </div>
+    </div>
+
+    <!-- 图例控制行：全部/反选、快捷线型、设置开关、数值模式 -->
+    <div class="legend-control">
+      <span class="group-label">图例控制</span>
+      <label class="check"><input type="checkbox" id="allCheck"> 全部</label>
+      <button type="button" class="mini-btn" id="invertBtn">反选</button>
+      <span class="seg-ctl" role="group" aria-label="线条样式">
+        <button type="button" id="lineStraightBtn" aria-pressed="true">折线</button>
+        <button type="button" id="lineSmoothBtn" aria-pressed="false">曲线</button>
+      </span>
+      <button type="button" class="mini-btn" id="settingsToggle" aria-expanded="true" aria-controls="settingsPanel">
+        <span aria-hidden="true">☰</span> <span id="settingsToggleText">收起设置面板</span>
+      </button>
+      <span class="seg-ctl" role="group" aria-label="数值模式">
+        <button type="button" id="modeRateBtn" aria-pressed="true">速率</button>
+        <button type="button" id="modeCumBtn" aria-pressed="false">累计</button>
+      </span>
+      <span class="hint">提示：拖动滑条、框选或滚轮缩放即暂停跟随（数据仍在采集）；滑条两端时间常驻显示。</span>
+    </div>
+
+    <!-- 设置面板 -->
+    <div class="collapse open" id="settingsPanel">
+      <div class="collapse-inner">
+        <div class="settings">
+          <div class="settings-row">
+            <label class="check" id="splitCheckWrap"><input type="checkbox" id="splitCheck"> 分图</label>
+            <span class="lock-hint" id="splitLockHint" hidden>仅 1 条曲线，分图/合图不生效，当前视图保持不变</span>
+            <label class="check"><input type="checkbox" id="symbolCheck" checked> 节点</label>
+            <label class="check">线宽
+              <input type="range" id="lineWidthRange" min="1" max="5" step="0.5" value="2" aria-label="线宽">
+              <output id="lineWidthOut" class="tabular">2</output>
+            </label>
+            <label class="check"><input type="checkbox" id="splitXCheck"> 分图X轴</label>
+            <label class="check"><input type="checkbox" id="animationCheck" checked> 入场动画</label>
+          </div>
+          <div class="settings-row">
+            <span class="sub">纵轴</span>
+            <span class="seg-ctl" role="group" aria-label="纵轴范围">
+              <button type="button" id="axisZeroBtn" aria-pressed="true">从零</button>
+              <button type="button" id="axisAdaptiveBtn" aria-pressed="false">自适应</button>
+            </span>
+            <label class="check"><input type="checkbox" id="smoothCheck"> 平滑均值</label>
+            <label class="check">桶数
+              <input type="number" id="smoothBucketsInput" value="3" min="1" max="10" disabled aria-label="平滑桶数">
+            </label>
+            <span class="sub">平滑只作用于速率模式；数据表始终保留原始桶值。设置自动保存在本页（localStorage），刷新不丢失。</span>
+          </div>
+          <p class="settings-note">脱离参考稿的演示控件：数据源切换、每曲线波动滑杆、随机实时推流不进入本稿——真实页面由分析接口的时间桶驱动。</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="status-line" id="statusLine" aria-live="polite"></div>
+
+    <div class="pause-hint" id="pauseHint" role="status">
+      <span>已暂停跟随：视图停留在当前区间，后台仍在采集新桶。点击「继续跟随」回到实时跟随（视角不重置）。</span>
+      <button type="button" class="btn primary" id="resumeBtn">继续跟随</button>
+    </div>
+
+    <!-- 系列胶囊：唯一状态源（与设置面板、图表同步） -->
+    <div class="capsules" id="capsules" role="group" aria-label="系列开关"></div>
+
+    <div class="chart-empty" id="chartEmpty">全部系列已隐藏。点击上方胶囊重新开启任意曲线即可恢复。</div>
+
+    <div class="chart-area" id="chartArea">
+      <div id="mainChart" role="img" aria-label="产出与失败合图。完整数值见下方数据表。"></div>
+      <div id="splitGrid" aria-label="分图小倍数"></div>
+    </div>
+
+    <div class="slider-band">
+      <div id="sliderChart" role="img" aria-label="底部时间区间滑条"></div>
+      <div class="range-labels tabular"><span id="rangeStart">—</span><span class="end" id="rangeEnd">—</span></div>
+      <p class="one-point-hint" id="onePointHint">当前窗口只有 1 个时间桶，无法形成趋势：请增大时间窗口或减小时间桶。</p>
+    </div>
+
+    <div class="table-toggle">
+      <button type="button" class="link-btn" id="tableToggle" aria-expanded="false">展开数据表</button>
+    </div>
+    <div class="data-table-wrap" id="dataTableWrap" hidden></div>
+  </section>
+
+  <!-- 下方两卡：位置示意（本稿不评审） -->
+  <div class="below">
+    <section class="card">
+      <h2>失败构成</h2>
+      <p class="sub">商品级终态原因，不把 404、429 和字段校验混成一个请求失败率。</p>
+      <div class="fail-row">
+        <div>网络或传输失败 <span class="tabular" style="color:var(--ink-3);font-size:11px">transport_error</span>
+          <span class="tabular" style="float:right">21 · 72%</span></div>
+        <div class="bar" style="width:72%"></div>
+        <a href="#" onclick="return false" style="font-size:12px;color:var(--accent)">样例：https://www.skatepro.es/599-43769.htm</a>
+      </div>
+      <p class="sub" style="margin-top:10px">原因来自每个商品的 item 级终态。</p>
+    </section>
+    <section class="card">
+      <h2>发现与预算</h2>
+      <p class="sub">覆盖只代表规则声明的来源，不冒充整站总量；不提供剩余时间估算。</p>
+      <div class="funnel-row"><span>发现网址</span><div class="track"><div class="fill" style="width:100%"></div></div><span class="num tabular">6,623</span></div>
+      <div class="funnel-row"><span>商品候选</span><div class="track"><div class="fill" style="width:99%"></div></div><span class="num tabular">6,620</span></div>
+      <div class="funnel-row"><span>已处理</span><div class="track"><div class="fill" style="width:72%"></div></div><span class="num tabular">4,781</span></div>
+      <div class="funnel-row"><span>有效商品</span><div class="track"><div class="fill" style="width:71%"></div></div><span class="num tabular">4,687</span></div>
+      <div class="funnel-row"><span>失败商品</span><div class="track"><div class="fill bad" style="width:2%"></div></div><span class="num tabular">29</span></div>
+    </section>
+  </div>
+
+  <!-- 使用说明（参考稿同款折叠卡，业务文案已替换） -->
+  <details class="card usage">
+    <summary>
+      <span aria-hidden="true" style="color:var(--accent)">ⓘ</span>
+      使用说明 <span class="sub">点击展开 · 功能速览与交互指南</span>
+      <span class="caret" aria-hidden="true">▾</span>
+    </summary>
+    <div class="usage-body">
+      <div class="first">
+        <h3>曲线开关与分图数量</h3>
+        <ul>
+          <li>分图模式下，每条启用的曲线对应一张独立小表；开几条曲线就有几张分图，关掉即收起。</li>
+          <li>顶部图例控制、「全部/反选」与常驻胶囊区都能控制曲线开关，三处状态实时同步（同一状态源）。</li>
+          <li>只保留 1 条曲线时，分图/合图开关停用并提示原因，当前视图保持不变；重新开启第二条曲线后恢复可切换。</li>
+          <li>全部关掉时图表区显示空态提示，点任意胶囊即可恢复，不会白屏。</li>
+        </ul>
+      </div>
+      <div>
+        <h3>时间窗口与时间桶</h3>
+        <ul>
+          <li>窗口决定看最近多久，时间桶决定每个点代表多久，点数 = 窗口 ÷ 桶宽。</li>
+          <li>如「最近 15 分钟 + 1 分钟桶」约 15 点；改为 5 分钟桶则约 3 点，横轴标签也随之变化。</li>
+          <li>暂停区间是缺口：不连线、不补零；窗口内只有 1 个桶时提示增大窗口或减小桶宽，不画假趋势。</li>
+        </ul>
+      </div>
+      <div>
+        <h3>缩放、暂停与恢复</h3>
+        <ul>
+          <li>拖动底部滑条、框选放大、滚轮缩放都属于人工操作：立即暂停跟随并给出提示，恢复必须点「继续跟随」。</li>
+          <li>程序化刷新保留你的缩放区间，不会被重置到全览；「重置视角」一键回到当前窗口的整段。</li>
+          <li>滑条两端的时间常驻显示在图表下方，随缩放实时更新，不用 hover 才看得到。</li>
+        </ul>
+      </div>
+      <div>
+        <h3>视图与显示设置</h3>
+        <ul>
+          <li>「分图X轴」统一控制小表横坐标（默认关）；开启后每个分图显示时间轴，窄屏自动竖排。</li>
+          <li>设置面板收纳分图、节点、线宽、纵轴与平滑；所有设置自动保存，刷新不丢失。</li>
+          <li>入场动画只在首次渲染与切换合图/分图时触发；开启系统「减弱动效」时自动关闭。</li>
+        </ul>
+      </div>
+      <div>
+        <h3>数据与可访问性</h3>
+        <ul>
+          <li>Canvas 不是唯一信息来源：展开数据表可看到与图同源的每个桶原始值（不含平滑）。</li>
+          <li>系列同时用颜色 + 线型（实/虚/点）+ 胶囊文字区分，不只靠颜色。</li>
+          <li>速率显示每桶实际件数，累计显示从运行开始累计；平滑均值只作用于速率。</li>
+        </ul>
+      </div>
+    </div>
+  </details>
+</div>
+
+<script src="../run-analysis-prototype/vendor/echarts.min.js"></script>
+<script>
+(function(){
+  "use strict";
+  /* ============ 确定性合成数据（94 个 1 分钟桶，含暂停缺口） ============ */
+  function mulberry32(seed){ return function(){ seed|=0; seed=seed+0x6D2B79F5|0;
+    let t=Math.imul(seed^seed>>>15,1|seed); t=t+Math.imul(t^t>>>7,61|t)^t;
+    return ((t^t>>>14)>>>0)/4294967296; }; }
+  const rand = mulberry32(20261209);
+  const GAP = new Set([48,49]); // 暂停缺口：null 断线
+  const N0 = 94, START_MIN = 9*60; // 09:00 起
+  const raw = [];
+  for(let i=0;i<N0;i++){
+    const t = START_MIN + i;
+    const labelMin = String(Math.floor(t/60)).padStart(2,"0");
+    const label = labelMin + ":" + String(t%60).padStart(2,"0");
+    if(GAP.has(i)){ raw.push({t,label,processed:null,valid:null,failed:null,requests:null,retries:null,errors:null,rate_limited:null}); continue; }
+    let base;
+    if(i<20) base = 22 + (118-22)*(i/20);
+    else if(i<48) base = 118 + rand()*22;
+    else if(i<70) base = 96 + rand()*20;
+    else base = 104 + rand()*16 - (i-70)*0.6;
+    const processed = Math.max(4, Math.round(base + (rand()-0.5)*10));
+    let failed = rand()<0.72 ? Math.round(rand()*2) : Math.round(2+rand()*2);
+    if(i===31) failed = 9;
+    if(i===72) failed = 12;
+    const excluded = Math.round(rand()*3);
+    const valid = Math.max(0, processed - failed - excluded);
+    const requests = Math.round(processed*1.12 + rand()*6);
+    const retries = Math.round(requests*0.03 + rand()*2);
+    const errors = Math.round(requests*0.02 + rand()*2);
+    const rateLimited = (i===72?6:(i===73?3:0));
+    raw.push({t,label,processed,valid,failed,requests,retries,errors,rate_limited:rateLimited});
+  }
+  const endLabel = raw[raw.length-1].label;
+
+  const SERIES = [
+    {key:"processed",   label:"处理",     color:"#4f46e5", group:"item"},
+    {key:"valid",       label:"有效",     color:"#059669", group:"item"},
+    {key:"failed",      label:"失败",     color:"#dc2626", group:"item", dashed:true},
+    {key:"requests",    label:"请求",     color:"#2563eb", group:"request"},
+    {key:"retries",     label:"重试",     color:"#d97706", group:"request", dashed:true},
+    {key:"errors",      label:"错误响应", color:"#9333ea", group:"request", dotted:true},
+    {key:"rate_limited",label:"429",      color:"#db2777", group:"request", dashed:true},
+  ];
+  const totals = {};
+  SERIES.forEach(s=>{ totals[s.key]=raw.reduce((a,p)=>a+(p[s.key]||0),0); });
+
+  /* ============ 状态（单一状态源；设置持久化，瞬时缩放/暂停不保存） ============ */
+  const LS_KEY = "ecom.runAnalysisRedesign.v3";
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const defaults = {
+    visible:{processed:true,valid:true,failed:true,requests:false,retries:false,errors:false,rate_limited:false},
+    lineMode:"smooth", lineWidth:2.5, showSymbols:true, split:false, splitX:false,
+    animation:!reducedMotion, axisMode:"zero", smooth:false, smoothBuckets:3,
+    mode:"rate", windowKey:"900", bucketSeconds:60,
+  };
+  let saved = {};
+  try{ saved = JSON.parse(localStorage.getItem(LS_KEY)||"{}"); }catch(e){ saved={}; }
+  const state = Object.assign({}, defaults, saved, {
+    visible:Object.assign({}, defaults.visible, saved.visible||{}),
+  });
+  state.paused = false;          // 瞬时状态：不持久化
+  state.zoom = {start:0,end:100};// 瞬时状态：不持久化
+  state.running = true;          // 评审条状态（运行中/已结束）
+  let programmaticZoom = false;
+  let replayFall = true;
+
+  function persist(){
+    const p = {}; Object.keys(defaults).forEach(k=>{ p[k]=state[k]; });
+    try{ localStorage.setItem(LS_KEY, JSON.stringify(p)); }catch(e){}
+  }
+
+  /* ============ 数据派生：窗口裁剪 → 时间桶聚合 → 速率/累计 → 平滑 ============ */
+  function slicedRaw(){
+    const w = state.windowKey;
+    if(w==="full") return raw.slice();
+    const mins = Number(w)/60;
+    return raw.slice(-mins);
+  }
+  function aggregate(points){
+    const size = state.bucketSeconds/60;
+    if(size<=1) return points.map(p=>Object.assign({},p));
+    const out=[];
+    for(let i=0;i<points.length;i+=size){
+      const chunk = points.slice(i,i+size);
+      const row = {t:chunk[0].t, label:chunk[0].label};
+      SERIES.forEach(s=>{
+        const vals = chunk.map(c=>c[s.key]).filter(v=>v!==null&&v!==undefined);
+        row[s.key] = vals.length===chunk.length ? vals.reduce((a,b)=>a+b,0) : (vals.length? vals.reduce((a,b)=>a+b,0):null);
+      });
+      out.push(row);
+    }
+    return out;
+  }
+  function displayPoints(){
+    const pts = aggregate(slicedRaw());
+    // 累计：以整次运行（raw 全量）为起点累计，窗口裁剪不重置（与现行口径一致的业务事实）
+    if(state.mode==="cumulative"){
+      // 先对 raw 逐桶累计，再按窗口/桶聚合取对应累计值
+      const cumByIndex = new Map();
+      const run = {}; SERIES.forEach(s=>{run[s.key]=0;});
+      raw.forEach((p,idx)=>{
+        SERIES.forEach(s=>{ if(p[s.key]!==null&&p[s.key]!==undefined) run[s.key]+=p[s.key]; });
+        const snap={}; SERIES.forEach(s=>{snap[s.key]=run[s.key];});
+        cumByIndex.set(idx,snap);
+      });
+      const offset = raw.length - slicedRaw().length;
+      return pts.map((p,k)=>{
+        const idx = offset + k*(state.bucketSeconds/60);
+        const snap = cumByIndex.get(Math.min(idx, raw.length-1)) || {};
+        const row = Object.assign({},p);
+        SERIES.forEach(s=>{ row[s.key] = (p[s.key]===null||p[s.key]===undefined)? null : snap[s.key]; });
+        return row;
+      });
+    }
+    return pts.map(p=>Object.assign({},p));
+  }
+  function movingAverage(values,size){
+    if(size<=1) return values;
+    return values.map((v,i)=>{
+      if(v===null||v===undefined) return null;
+      let sum=0,c=0;
+      for(let j=Math.max(0,i-size+1);j<=i;j++){ const x=values[j]; if(x!==null&&x!==undefined){sum+=x;c++;} }
+      return c? sum/c : null;
+    });
+  }
+  function valuesFor(points,key){
+    let vals = points.map(p=>p[key]);
+    if(state.smooth && state.mode==="rate") vals = movingAverage(vals, state.smoothBuckets);
+    return vals;
+  }
+  function unitFor(s){
+    if(s.group==="request") return state.mode==="rate" ? "次/分钟" : "次";
+    return state.mode==="rate" ? "件/分钟" : "件";
+  }
+  function visibleSeries(){ return SERIES.filter(s=>state.visible[s.key]); }
+
+  /* ============ ECharts 实例注册与 resize ============ */
+  const charts = new Map(); // key -> instance
+  function ensureChart(key, el){
+    let inst = charts.get(key);
+    if(!inst){ inst = echarts.init(el, null, {renderer:"canvas"}); charts.set(key,inst); }
+    return inst;
+  }
+  function disposeStale(aliveKeys){
+    charts.forEach((inst,key)=>{ if(!aliveKeys.has(key)){ inst.dispose(); charts.delete(key); } });
+  }
+  const ro = new ResizeObserver(()=>{
+    charts.forEach(inst=>{ const el=inst.getDom(); if(el && el.clientWidth>0 && el.clientHeight>0) inst.resize({width:el.clientWidth,height:el.clientHeight}); });
+  });
+  ro.observe(document.getElementById("chartArea"));
+  ro.observe(document.getElementById("sliderChart"));
+
+  const narrow = ()=> window.innerWidth<=768;
+  function applyOption(inst, option, fall){
+    const eff = Object.assign({}, option);
+    if(fall && state.animation && !reducedMotion){
+      const flat = JSON.parse(JSON.stringify(option));
+      (flat.series||[]).forEach(s=>{
+        const vals=(s.data||[]).filter(v=>v!==null&&v!==undefined);
+        const top = vals.length? Math.max.apply(null,vals) : 0;
+        s.data = (s.data||[]).map(v=> (v===null||v===undefined)? null : top);
+      });
+      flat.animation = true; flat.animationDuration = 0; flat.animationDurationUpdate = 0;
+      inst.setOption(flat, {notMerge:true});
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        const real = Object.assign({}, option, {animationDurationUpdate:900, animationEasingUpdate:"cubicOut"});
+        inst.setOption(real, {notMerge:true});
+      }));
+    }else{
+      eff.animation = !!(state.animation && !reducedMotion);
+      if(!eff.animationDurationUpdate) eff.animationDurationUpdate = 0;
+      inst.setOption(eff, {notMerge:true});
+    }
+  }
+
+  function xAxisOption(points, show){
+    const labels = points.map(p=>p.label);
+    return {
+      type:"category", data:labels, boundaryGap:false,
+      axisLine:{lineStyle:{color:"#c7cbc0"}},
+      axisTick:{show:false},
+      axisLabel:{ show:!!show, color:"#5f665c", fontSize:10, hideOverlap:true,
+        interval: points.length<=16 ? 0 : "auto",
+        rotate: narrow()? 90 : 0, margin:10 },
+      splitLine:{show:false},
+    };
+  }
+  function axisFor(name,color,show,side,offset){
+    return { type:"value", name: show? name : "", position: side||"left", offset: offset||0,
+      show: show, nameTextStyle:{color:color,fontSize:10,fontWeight:600},
+      ...(state.axisMode==="adaptive"? {scale:true}:{min:0}),
+      minInterval:1,
+      splitLine: side? {show:false} : {lineStyle:{color:"#e0e3da",type:"dashed",opacity:.72}},
+      axisLabel:{show:show,color:color,fontSize:11,fontWeight:600,margin:6},
+      axisLine:{show:show,lineStyle:{color:color}} };
+  }
+  function hexA(hex, a){
+    const n=parseInt(hex.slice(1),16);
+    return "rgba("+((n>>16)&255)+","+((n>>8)&255)+","+(n&255)+","+a+")";
+  }
+  function areaGradient(color){
+    return { color:{ type:"linear", x:0, y:0, x2:0, y2:1,
+      colorStops:[{offset:0,color:hexA(color,.20)},{offset:1,color:hexA(color,.01)}] } };
+  }
+  function seriesOption(s, points, yAxisIndex, withArea){
+    const color=s.color;
+    return {
+      name:s.label, type:"line", yAxisIndex:yAxisIndex, data:valuesFor(points,s.key),
+      showSymbol:state.showSymbols, symbol:"circle", symbolSize:state.showSymbols?5:0,
+      smooth: state.lineMode==="smooth"? 0.42 : false, connectNulls:false,
+      lineStyle:{width:state.lineWidth,color:color,type:s.dotted?"dotted":(s.dashed?"dashed":"solid")},
+      itemStyle:{color:color,borderColor:"#fff",borderWidth:1.2},
+      areaStyle: withArea? areaGradient(color) : undefined,
+      emphasis:{focus:"series"}, z: s.key==="processed"?3:2,
+    };
+  }
+  function tooltipFor(){
+    return { trigger:"axis", confine:true, backgroundColor:"#fff", borderColor:"#c7cbc0", borderWidth:1,
+      padding:[8,10], textStyle:{color:"#1a1d19",fontSize:12},
+      axisPointer:{type:"line",lineStyle:{color:"#c7cbc0",type:"dashed"}},
+      formatter:(params)=>{
+        const rows=Array.isArray(params)?params:[params]; if(!rows.length) return "";
+        const lines=rows.map(r=>{
+          const s=SERIES.find(x=>x.label===r.seriesName);
+          const suffix = s? " "+unitFor(s):"";
+          const v = r.value===null||r.value===undefined? "—" : Number(r.value).toLocaleString("zh-CN");
+          return '<div style="display:flex;gap:8px;justify-content:space-between;min-width:170px;line-height:20px"><span>'+(r.marker||"")+r.seriesName+'</span><strong>'+v+suffix+'</strong></div>';
+        }).join("");
+        return '<div style="font-size:12px"><div style="margin-bottom:4px;color:#5f665c">'+rows[0].axisValue+'</div>'+lines+'</div>';
+      } };
+  }
+  function brushTools(rightOffset){
+    return { right: rightOffset||8, top:0, itemWidth:16, itemHeight:16,
+      feature:{ brush:{type:["rect","clear"], title:{rect:"框选放大",clear:"清除框选"}} },
+      brushSelect:true };
+  }
+
+  /* ============ 同步缩放（程序化 guard；用户缩放 → 暂停跟随） ============ */
+  function dispatchZoomToAll(start,end,exceptKey){
+    programmaticZoom = true;
+    charts.forEach((inst,key)=>{
+      if(key===exceptKey) return;
+      try{ inst.dispatchAction({type:"dataZoom", start:start, end:end}); }catch(e){}
+    });
+    programmaticZoom = false;
+  }
+  function onUserZoom(start,end){
+    state.zoom = {start:start,end:end};
+    if(!state.paused){ setPaused(true); }
+    updateRangeLabels();
+  }
+  function bindZoomEvents(key, inst){
+    if(inst.__boundZoom) return; inst.__boundZoom=true;
+    inst.on("datazoom",(e)=>{
+      if(programmaticZoom) return;
+      // batch 来源于滑条/滚轮/框选的用户操作；程序化 dispatch 已 guard
+      const dz = (e.batch && e.batch[0]) || e;
+      const start = dz.start!==undefined? dz.start : state.zoom.start;
+      const end = dz.end!==undefined? dz.end : state.zoom.end;
+      dispatchZoomToAll(start,end,key);
+      onUserZoom(start,end);
+    });
+    inst.on("brushSelected",(params)=>{
+      const areas=(params.areas||[]).filter(a=>a.coordRange && a.coordRange[0] && a.coordRange[0].length===2);
+      if(!areas.length) return;
+      const xRange = areas[0].coordRange[0];
+      const p0 = inst.convertFromPixel({seriesIndex:0}, xRange[0]);
+      const p1 = inst.convertFromPixel({seriesIndex:0}, xRange[1]);
+      const total = inst.getOption().xAxis[0].data.length;
+      if(!total||p0===null||p0===undefined||p1===null||p1===undefined) return;
+      const start = Math.max(0, Math.min(p0,p1)/total*100);
+      const end = Math.min(100, Math.max(p0,p1)/total*100);
+      if(end-start<1) return;
+      inst.dispatchAction({type:"brush", command:"clear", areas:[]});
+      programmaticZoom = true;
+      try{ inst.dispatchAction({type:"dataZoom", start:start, end:end}); }catch(err){}
+      programmaticZoom = false;
+      dispatchZoomToAll(start,end,key);
+      onUserZoom(start,end);
+    });
+  }
+
+  /* 直接拖拽框选（参考稿做法，不依赖工具箱图标）：鼠标拖出矩形，松手缩放并暂停跟随 */
+  function attachBrush(el, key){
+    if(!el || el.dataset.brushBound) return;
+    el.dataset.brushBound = "1";
+    const overlay = document.createElement("div");
+    overlay.className = "brush-overlay";
+    el.appendChild(overlay);
+    let start = null;
+    el.addEventListener("pointerdown", (e)=>{
+      if(e.pointerType!=="mouse" || e.button!==0) return;
+      const r = el.getBoundingClientRect();
+      start = {x:e.clientX-r.left, y:e.clientY-r.top, rect:r};
+      overlay.style.display = "block";
+      overlay.style.left = start.x+"px"; overlay.style.top = start.y+"px";
+      overlay.style.width = "0px"; overlay.style.height = "0px";
+    });
+    window.addEventListener("pointermove", (e)=>{
+      if(!start) return;
+      const r = el.getBoundingClientRect();
+      const x = e.clientX-r.left, y = e.clientY-r.top;
+      overlay.style.left = Math.min(start.x,x)+"px";
+      overlay.style.top = Math.min(start.y,y)+"px";
+      overlay.style.width = Math.abs(x-start.x)+"px";
+      overlay.style.height = Math.abs(y-start.y)+"px";
+    });
+    window.addEventListener("pointerup", (e)=>{
+      if(!start) return;
+      const r = el.getBoundingClientRect();
+      const x1 = Math.min(start.x, e.clientX-r.left), x2 = Math.max(start.x, e.clientX-r.left);
+      const w = x2-x1;
+      start = null;
+      overlay.style.display = "none";
+      if(w < 24) return;
+      const inst = charts.get(key);
+      if(!inst) return;
+      const n = currentPoints.length;
+      if(!n) return;
+      const leftPx = inst.convertToPixel({xAxisIndex:0}, 0);
+      const rightPx = inst.convertToPixel({xAxisIndex:0}, n-1);
+      if(leftPx===null||rightPx===null||rightPx<=leftPx) return;
+      let sPct = (x1-leftPx)/(rightPx-leftPx)*100;
+      let ePct = (x2-leftPx)/(rightPx-leftPx)*100;
+      sPct = Math.max(0, Math.min(100, sPct)); ePct = Math.max(0, Math.min(100, ePct));
+      if(ePct-sPct < 1) return;
+      programmaticZoom = true;
+      try{ inst.dispatchAction({type:"dataZoom", start:sPct, end:ePct}); }catch(err){}
+      programmaticZoom = false;
+      dispatchZoomToAll(sPct, ePct, key);
+      onUserZoom(sPct, ePct);
+    });
+  }
+
+  /* ============ 渲染：合图 / 分图 / 滑条 / 状态行 / 数据表 ============ */
+  const $=id=>document.getElementById(id);
+  let currentPoints = [];
+
+  function combinedOption(points){
+    const vis = visibleSeries();
+    const itemVis = vis.filter(s=>s.group==="item");
+    const failVis = state.visible.failed;
+    const reqVis = vis.some(s=>s.group==="request");
+    const series = vis.map(s=>{
+      const idx = s.group==="request"? 2 : (s.key==="failed"? 1 : 0);
+      return seriesOption(s, points, idx, s.key==="processed");
+    });
+    const yAxis = [
+      axisFor(state.mode==="rate" ? "件/分钟" : "件", "#4f46e5", true, "left", 0),
+      axisFor("失败", "#dc2626", failVis, "right", 0),
+    ];
+    if(reqVis) yAxis.push(axisFor("请求", "#2563eb", true, "right", failVis? 38:0));
+    const rightAxes = Number(failVis)+Number(reqVis);
+    const lastLabel = points.length? points[points.length-1].label : "";
+    const rotate = narrow();
+    return {
+      animationDuration:220, animationDurationUpdate:0,
+      tooltip: tooltipFor(),
+      grid:{ left:10, right: rightAxes? 14+rightAxes*38 : 16, top:30,
+             bottom: rotate? 56 : 24, containLabel:true },
+      xAxis: xAxisOption(points, true),
+      yAxis: yAxis,
+      series: series,
+      dataZoom:[
+        {type:"inside", zoomOnMouseWheel:true, moveOnMouseMove:false, brushSelect:false, preventDefaultMouseWheel:true},
+        {type:"slider", show:false, start:state.zoom.start, end:state.zoom.end},
+      ],
+    };
+  }
+
+  function miniOption(s, points){
+    return {
+      animationDuration:200, animationDurationUpdate:0,
+      tooltip: tooltipFor(),
+      grid:{left:8,right:10,top:22,bottom: state.splitX? (narrow()?52:22):6, containLabel:true},
+      xAxis: xAxisOption(points, state.splitX),
+      yAxis:[ axisFor(s.label, s.color, true, "left", 0) ],
+      series:[ seriesOption(s, points, 0, true) ],
+      dataZoom:[
+        {type:"inside", zoomOnMouseWheel:true, moveOnMouseMove:false, brushSelect:false, preventDefaultMouseWheel:true},
+        {type:"slider", show:false, start:state.zoom.start, end:state.zoom.end},
+      ],
+    };
+  }
+
+  function sliderOption(points){
+    const first = visibleSeries()[0];
+    const data = first? valuesFor(points, first.key) : points.map(()=>0);
+    return {
+      animation:false,
+      grid:{left:10,right:14,top:4,bottom:2,containLabel:true},
+      xAxis:{type:"category",data:points.map(p=>p.label),boundaryGap:false,
+        axisLine:{show:false},axisTick:{show:false},axisLabel:{show:false},splitLine:{show:false}},
+      yAxis:[{type:"value",show:false,min:0,max:1}],
+      series:[{name:"__range",type:"line",data:data.map(()=>0),showSymbol:false,
+        lineStyle:{opacity:0},itemStyle:{opacity:0},tooltip:{show:false},silent:true}],
+      tooltip:{show:false},
+      dataZoom:[{type:"slider", show:true, height:22, bottom:2, showDetail:false, brushSelect:true,
+        borderColor:"transparent", backgroundColor:"#f1f5f9", fillerColor:"rgba(79,70,229,.18)",
+        handleStyle:{color:"#4f46e5",borderColor:"#fff"}, textStyle:{color:"#64748b",fontSize:9},
+        start:state.zoom.start, end:state.zoom.end}],
+    };
+  }
+
+  function sliceByZoom(points){
+    const n=points.length; if(!n) return points;
+    const a=Math.floor(state.zoom.start/100*n), b=Math.max(a+1, Math.ceil(state.zoom.end/100*n));
+    return points.slice(a,b);
+  }
+
+  function updateRangeLabels(){
+    const win = sliceByZoom(currentPoints);
+    if(win.length){
+      $("rangeStart").textContent = win[0].label;
+      $("rangeEnd").textContent = win[win.length-1].label;
+    }
+    updateStatusLine(win);
+  }
+  function updateStatusLine(win){
+    const vis = visibleSeries().length;
+    const wText = state.windowKey==="full"? "整次运行 "+(raw.length*(state.bucketSeconds===60?1:1))+" 分钟" :
+      "最近 "+(Number(state.windowKey)/60)+" 分钟";
+    const zoomText = win&&win.length? ("缩放 "+win[0].label+" – "+win[win.length-1].label) : "";
+    $("statusLine").innerHTML =
+      "<span>窗口 <b>"+wText+"</b></span>"+
+      "<span>时间桶 <b>"+(state.bucketSeconds/60)+" 分钟</b></span>"+
+      "<span>点数 <b>约 "+currentPoints.length+" 点</b></span>"+
+      "<span>单位 <b>"+(state.mode==="rate"?"每桶实际件/次":"累计件/次")+"</b></span>"+
+      "<span>可见系列 <b>"+vis+"/"+SERIES.length+"</b></span>"+
+      (zoomText? "<span>"+zoomText+"</span>":"")+
+      "<span>"+(state.paused? "<b style='color:var(--warning)'>已暂停跟随</b>" : (state.running? "跟随最新数据" : "静态复核"))+"</span>";
+    $("onePointHint").classList.toggle("show", currentPoints.length===1);
+  }
+
+  function renderTable(points){
+    const rows = sliceByZoom(points);
+    const head = ["时间","处理","有效","失败","失败率","请求","重试","错误响应","429"];
+    let html = '<table class="data"><caption>运行分析数据表（原始桶值，不含平滑）；当前显示缩放区间 '+rows.length+' 个桶'+(rows.length>100?"，超出部分请缩小窗口或切换时间桶":"")+'。</caption><thead><tr>';
+    head.forEach(h=>{ html+="<th>"+h+"</th>"; });
+    html+="</tr></thead><tbody>";
+    rows.slice(0,100).forEach(p=>{
+      const fr = (p.processed&&p.failed!==null&&p.failed!==undefined)? (p.failed/p.processed*100).toFixed(1)+"%":"—";
+      const fmt=v=> v===null||v===undefined? "—" : v.toLocaleString("zh-CN");
+      html+="<tr><td class='tabular'>"+p.label+"</td><td class='tabular'>"+fmt(p.processed)+"</td><td class='tabular'>"+fmt(p.valid)+"</td><td class='tabular'>"+fmt(p.failed)+"</td><td class='tabular'>"+fr+"</td><td class='tabular'>"+fmt(p.requests)+"</td><td class='tabular'>"+fmt(p.retries)+"</td><td class='tabular'>"+fmt(p.errors)+"</td><td class='tabular'>"+fmt(p.rate_limited)+"</td></tr>";
+    });
+    html+="</tbody></table>";
+    $("dataTableWrap").innerHTML = html;
+  }
+
+  function render(resetZoom){
+    syncControls();
+    if(resetZoom){ state.zoom={start:0,end:100}; }
+    currentPoints = displayPoints();
+    const vis = visibleSeries();
+    const alive = new Set();
+    const splitWanted = state.split && vis.length>=2;
+
+    $("mainChart").style.display = splitWanted? "none":"block";
+    $("splitGrid").classList.toggle("on", splitWanted);
+    $("chartEmpty").classList.toggle("show", vis.length===0);
+    $("chartArea").style.display = vis.length===0? "none":"block";
+
+    if(vis.length>0 && !splitWanted){
+      alive.add("main");
+      const inst = ensureChart("main", $("mainChart"));
+      attachBrush($("mainChart"), "main");
+      bindZoomEvents("main", inst);
+      let opt = combinedOption(currentPoints);
+      opt.dataZoom[1].start = state.zoom.start; opt.dataZoom[1].end = state.zoom.end;
+      applyOption(inst, opt, replayFall);
+      requestAnimationFrame(()=>inst.resize());
+    }
+    if(splitWanted){
+      const grid = $("splitGrid");
+      // 重建小表行（每条可见系列一张）
+      const wantKeys = vis.map(s=>s.key);
+      const existingKeys = Array.prototype.map.call(grid.children, el=>el.dataset.key);
+      if(existingKeys.join(",")!==wantKeys.join(",")){
+        grid.innerHTML="";
+        vis.forEach((s,i)=>{
+          const row=document.createElement("div");
+          row.className="mini-row layout-enter"+(vis.length===1?" single-visible":"");
+          row.style.animationDelay=(i*55)+"ms";
+          row.dataset.key=s.key;
+          const holder=document.createElement("div");
+          holder.className="mini-chart"; holder.id="mini-"+s.key;
+          holder.setAttribute("role","img");
+          holder.setAttribute("aria-label", s.label+"曲线（分图）。完整数值见下方数据表。");
+          row.appendChild(holder); grid.appendChild(row);
+        });
+      }
+      vis.forEach(s=>{
+        const key="mini:"+s.key; alive.add(key);
+        const el=$("mini-"+s.key); if(!el) return;
+        el.parentElement.classList.toggle("single-visible", vis.length===1);
+        const inst=ensureChart(key, el);
+        attachBrush(el, key);
+        bindZoomEvents(key, inst);
+        let opt=miniOption(s, currentPoints);
+        opt.dataZoom[1].start=state.zoom.start; opt.dataZoom[1].end=state.zoom.end;
+        applyOption(inst, opt, replayFall);
+        requestAnimationFrame(()=>inst.resize());
+      });
+    }else{
+      $("splitGrid").innerHTML="";
+    }
+    // 滑条带（独立同步）
+    if(vis.length>0 && currentPoints.length>=2){
+      alive.add("slider");
+      const sinst=ensureChart("slider", $("sliderChart"));
+      bindZoomEvents("slider", sinst);
+      sinst.setOption(sliderOption(currentPoints), {notMerge:true});
+      requestAnimationFrame(()=>sinst.resize());
+    }
+    disposeStale(alive);
+    replayFall = false;
+    updateRangeLabels();
+    renderTable(currentPoints);
+    updateLockState();
+    updateCapsules();
+    updateKpis();
+  }
+
+  /* ============ 控制状态同步 ============ */
+  function setPaused(v){
+    state.paused=v;
+    $("pauseBtn").textContent = v? "继续跟随":"暂停跟随";
+    $("pauseBtn").setAttribute("aria-pressed", v?"true":"false");
+    $("pauseHint").classList.toggle("show", v);
+    updateStatusLine(sliceByZoom(currentPoints));
+  }
+  function updateLockState(){
+    const vis=visibleSeries().length;
+    const locked = vis<2;
+    $("splitCheck").disabled = locked;
+    $("splitCheckWrap").classList.toggle("locked", locked);
+    $("splitLockHint").hidden = !locked;
+    if(locked && state.split) state.split=false;
+    $("splitCheck").checked = !!state.split;
+  }
+  function updateCapsules(){
+    const wrap=$("capsules"); wrap.innerHTML="";
+    SERIES.forEach(s=>{
+      const b=document.createElement("button");
+      b.type="button"; b.className="capsule"+(state.visible[s.key]?"":" off");
+      b.setAttribute("aria-pressed", state.visible[s.key]?"true":"false");
+      b.setAttribute("aria-label", s.label+"（总数 "+totals[s.key].toLocaleString("zh-CN")+"）");
+      b.innerHTML = '<span class="dot" style="background:'+s.color+'"></span>'+
+        '<span class="name">'+s.label+'</span><span class="total tabular">'+totals[s.key].toLocaleString("zh-CN")+'</span>';
+      b.addEventListener("click",()=>{
+        state.visible[s.key]=!state.visible[s.key];
+        if(visibleSeries().length<2 && state.split){ state.split=false; }
+        persist(); render(false);
+      });
+      wrap.appendChild(b);
+    });
+    const allOn = SERIES.every(s=>state.visible[s.key]);
+    const allOff = SERIES.every(s=>!state.visible[s.key]);
+    $("allCheck").checked = allOn;
+    $("allCheck").indeterminate = !allOn && !allOff;
+  }
+  function syncControls(){
+    $("windowSelect").value = state.windowKey;
+    $("bucketSelect").value = String(state.bucketSeconds);
+    $("lineStraightBtn").setAttribute("aria-pressed", state.lineMode==="straight"?"true":"false");
+    $("lineSmoothBtn").setAttribute("aria-pressed", state.lineMode==="smooth"?"true":"false");
+    $("modeRateBtn").setAttribute("aria-pressed", state.mode==="rate"?"true":"false");
+    $("modeCumBtn").setAttribute("aria-pressed", state.mode==="cumulative"?"true":"false");
+    $("axisZeroBtn").setAttribute("aria-pressed", state.axisMode==="zero"?"true":"false");
+    $("axisAdaptiveBtn").setAttribute("aria-pressed", state.axisMode==="adaptive"?"true":"false");
+    $("symbolCheck").checked = state.showSymbols;
+    $("splitXCheck").checked = state.splitX;
+    $("animationCheck").checked = state.animation && !reducedMotion;
+    $("animationCheck").disabled = reducedMotion;
+    $("lineWidthRange").value = state.lineWidth;
+    $("lineWidthOut").textContent = state.lineWidth;
+    $("smoothCheck").checked = state.smooth;
+    $("smoothBucketsInput").value = state.smoothBuckets;
+    $("smoothBucketsInput").disabled = !state.smooth;
+    $("modeNote").textContent = state.mode==="rate"?
+      "速率：每个时间桶内的实际"+(state.smooth? "（图为 "+state.smoothBuckets+" 桶移动均值，数据表为原始值）":"件数；请求指标默认关闭。") :
+      "累计：从运行开始累计到当前时间桶；请求指标默认关闭，平滑不生效。";
+    $("scopeText").textContent = "本次运行 · "+(state.running?"运行中":"已结束")+" · 数据截至 "+endLabel+" · "+(state.bucketSeconds/60)+" 分钟桶";
+  }
+  function updateKpis(){
+    const sum=k=>raw.reduce((a,p)=>a+(p[k]||0),0);
+    const proc=sum("processed"), valid=sum("valid"), failed=sum("failed");
+    const mins = raw.filter(p=>p.processed!==null).length;
+    $("kpiThroughput").textContent = (mins? (proc/mins).toFixed(1):"—")+" 件/分钟";
+    const last5 = raw.slice(-5).filter(p=>p.processed!==null);
+    $("kpiRecent").textContent = "最近 5 桶 · "+(last5.length? (last5.reduce((a,p)=>a+p.processed,0)/last5.length).toFixed(1):"—")+" 件/分钟";
+    $("kpiYield").textContent = proc? (valid/proc*100).toFixed(1)+"%":"—";
+    $("kpiYieldDetail").textContent = valid.toLocaleString("zh-CN")+" / "+proc.toLocaleString("zh-CN")+" 已处理";
+    $("kpiFail").textContent = proc? (failed/proc*100).toFixed(1)+"%":"—";
+    $("kpiFailDetail").textContent = failed.toLocaleString("zh-CN")+" / "+proc.toLocaleString("zh-CN")+" 已处理";
+  }
+
+  /* ============ 事件 ============ */
+  $("windowSelect").addEventListener("change",e=>{ state.windowKey=e.target.value; persist(); render(true); });
+  $("bucketSelect").addEventListener("change",e=>{ state.bucketSeconds=Number(e.target.value); persist(); render(true); });
+  $("resetViewBtn").addEventListener("click",()=>{ render(true); });
+  $("pauseBtn").addEventListener("click",()=>{ setPaused(!state.paused); });
+  $("resumeBtn").addEventListener("click",()=>{ setPaused(false); });
+  $("allCheck").addEventListener("change",e=>{
+    const v=e.target.checked;
+    SERIES.forEach(s=>{state.visible[s.key]=v;});
+    if(!v) state.split=false;
+    persist(); render(false);
+  });
+  $("invertBtn").addEventListener("click",()=>{
+    SERIES.forEach(s=>{state.visible[s.key]=!state.visible[s.key];});
+    if(visibleSeries().length<2) state.split=false;
+    persist(); render(false);
+  });
+  $("lineStraightBtn").addEventListener("click",()=>{ state.lineMode="straight"; persist(); syncControls(); render(false); });
+  $("lineSmoothBtn").addEventListener("click",()=>{ state.lineMode="smooth"; persist(); syncControls(); render(false); });
+  $("modeRateBtn").addEventListener("click",()=>{ state.mode="rate"; persist(); syncControls(); render(false); });
+  $("modeCumBtn").addEventListener("click",()=>{ state.mode="cumulative"; if(state.smooth){state.smooth=false;} persist(); syncControls(); render(false); });
+  $("settingsToggle").addEventListener("click",()=>{
+    const p=$("settingsPanel"); const open=!p.classList.contains("open");
+    p.classList.toggle("open",open);
+    $("settingsToggle").setAttribute("aria-expanded", open?"true":"false");
+    $("settingsToggleText").textContent = open? "收起设置面板":"展开设置面板";
+    setTimeout(()=>{ charts.forEach(i=>i.resize()); }, 340);
+  });
+  $("splitCheck").addEventListener("change",e=>{ state.split=e.target.checked; replayFall=true; persist(); render(false); });
+  $("splitXCheck").addEventListener("change",e=>{ state.splitX=e.target.checked; persist(); render(false); });
+  $("symbolCheck").addEventListener("change",e=>{ state.showSymbols=e.target.checked; persist(); render(false); });
+  $("animationCheck").addEventListener("change",e=>{ state.animation=e.target.checked; persist(); if(state.animation) replayFall=true; render(false); });
+  $("lineWidthRange").addEventListener("input",e=>{ state.lineWidth=Number(e.target.value); $("lineWidthOut").textContent=state.lineWidth; persist(); render(false); });
+  $("axisZeroBtn").addEventListener("click",()=>{ state.axisMode="zero"; persist(); syncControls(); render(false); });
+  $("axisAdaptiveBtn").addEventListener("click",()=>{ state.axisMode="adaptive"; persist(); syncControls(); render(false); });
+  $("smoothCheck").addEventListener("change",e=>{ state.smooth=e.target.checked; persist(); syncControls(); render(false); });
+  $("smoothBucketsInput").addEventListener("change",e=>{
+    const v=Math.max(1,Math.min(10, Number(e.target.value)||1)); state.smoothBuckets=v; e.target.value=v; persist(); render(false);
+  });
+  $("tableToggle").addEventListener("click",()=>{
+    const w=$("dataTableWrap"); const show=w.hidden; w.hidden=!show;
+    $("tableToggle").textContent = show? "收起数据表":"展开数据表";
+    $("tableToggle").setAttribute("aria-expanded", show?"true":"false");
+  });
+  $("reviewRunning").addEventListener("click",()=>{
+    state.running=true;
+    $("reviewRunning").setAttribute("aria-pressed","true"); $("reviewFinished").setAttribute("aria-pressed","false");
+    syncControls(); updateStatusLine(sliceByZoom(currentPoints));
+  });
+  $("reviewFinished").addEventListener("click",()=>{
+    state.running=false;
+    $("reviewRunning").setAttribute("aria-pressed","false"); $("reviewFinished").setAttribute("aria-pressed","true");
+    syncControls(); updateStatusLine(sliceByZoom(currentPoints));
+  });
+
+  /* ============ 初始化 ============ */
+  syncControls();
+  render(true);
+  window.addEventListener("resize",()=>{ charts.forEach(i=>i.resize()); });
+})();
+</script>
+</body>
+</html>

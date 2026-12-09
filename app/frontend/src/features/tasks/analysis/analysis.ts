@@ -3,7 +3,7 @@ import type {
   AnalysisRequestCounts,
   TaskAnalysis,
 } from "../../../lib/api";
-import { formatClock } from "../../../lib/format";
+import { formatTime } from "../../../lib/format";
 
 export type AnalysisMode = "rate" | "cumulative";
 export type ChartMode = "combined" | "split";
@@ -38,9 +38,9 @@ export const ITEM_SERIES: {
   color: string;
   dashed?: boolean;
 }[] = [
-  { key: "processed", label: "处理", color: "var(--color-accent)" },
-  { key: "valid", label: "有效", color: "var(--color-success)" },
-  { key: "failed", label: "失败", color: "var(--color-danger)", dashed: true },
+  { key: "processed", label: "处理", color: "var(--color-chart-processed)" },
+  { key: "valid", label: "有效", color: "var(--color-chart-valid)" },
+  { key: "failed", label: "失败", color: "var(--color-chart-failed)", dashed: true },
 ];
 
 export const REQUEST_SERIES: {
@@ -50,23 +50,23 @@ export const REQUEST_SERIES: {
   dashed?: boolean;
   dotted?: boolean;
 }[] = [
-  { key: "requests", label: "请求", color: "var(--color-info)" },
+  { key: "requests", label: "请求", color: "var(--color-chart-requests)" },
   {
     key: "retries",
     label: "重试",
-    color: "var(--color-warning)",
+    color: "var(--color-chart-retries)",
     dashed: true,
   },
   {
     key: "errors",
     label: "错误响应",
-    color: "var(--color-danger)",
+    color: "var(--color-chart-errors)",
     dotted: true,
   },
   {
     key: "rate_limited",
     label: "429",
-    color: "var(--color-danger)",
+    color: "var(--color-chart-rate-limited)",
     dashed: true,
   },
 ];
@@ -148,7 +148,8 @@ export function requestReasonLabel(reason: string | null): string {
 }
 
 export function pointLabel(point: AnalysisPoint): string {
-  return formatClock(point.start, true);
+  // 数据表用完整日期时间：跨天运行只写时分会在午夜回绕而无法定位行。
+  return formatTime(point.start, true);
 }
 
 export function toLocalDateTimeInput(value: string | null | undefined): string {
@@ -166,6 +167,34 @@ export function localDateTimeToIso(value: string): string | null {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return null;
   return date.toISOString();
+}
+
+export type AnySeriesKey = ItemSeriesKey | RequestSeriesKey;
+
+/**
+ * 合图轴归属（严格对应）：一条可见曲线对应一条纵轴，按产出在前、请求在后的固定
+ * 顺序排列；关掉一条曲线即收起其轴，轴数始终等于可见系列数。
+ */
+export function axisSeriesOrder(visibility: SeriesVisibility): AnySeriesKey[] {
+  return [...ITEM_SERIES, ...REQUEST_SERIES]
+    .filter((s) => visibility[s.key])
+    .map((s) => s.key);
+}
+
+export type WindowUnit = "minute" | "hour";
+
+export function durationSeconds(amount: number, unit: WindowUnit): number {
+  const safe = Number.isFinite(amount) ? amount : 1;
+  const sec = Math.round(safe * (unit === "hour" ? 3600 : 60));
+  // 上限与后端 window_seconds 的 30 天上限对齐，长运行可一次看完整个跨度。
+  return Math.min(2592000, Math.max(60, sec));
+}
+
+export function formatWindowDuration(seconds: number): string {
+  if (seconds >= 3600) {
+    return `${Number((seconds / 3600).toFixed(2))} 小时`;
+  }
+  return `${Math.round(seconds / 60)} 分钟`;
 }
 
 export function movingAverage(values: number[], window: number): number[] {

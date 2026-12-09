@@ -713,13 +713,11 @@ describe("task detail recovery", () => {
       expect(screen.getByText("98.4%")).toBeVisible();
       expect(screen.getByRole("button", { name: /请求/ })).toBeVisible();
 
-      fireEvent.click(screen.getByRole("button", { name: /请求26/ }));
-      const layout = await screen.findByRole("group", { name: "图表布局" });
-      fireEvent.click(within(layout).getByRole("button", { name: "分图" }));
-      expect(within(layout).getByRole("button", { name: "分图" })).toHaveAttribute(
-        "aria-pressed",
-        "true",
-      );
+      fireEvent.click(screen.getByRole("button", { name: /^请求/ }));
+      const splitToggle = screen.getByLabelText("分图");
+      expect(splitToggle).not.toBeDisabled();
+      fireEvent.click(splitToggle);
+      expect(screen.getByLabelText("分图")).toBeChecked();
 
       fireEvent.click(screen.getByRole("button", { name: /展开数据表/ }));
       expect(
@@ -768,13 +766,14 @@ describe("task detail recovery", () => {
     const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?view=analysis");
     try {
       await screen.findByRole("heading", { name: "产出与失败" });
-      fireEvent.click(screen.getByRole("button", { name: /设置/ }));
+      // 桌面默认展开设置面板（窄屏默认收起），此处不点击切换按钮。
       const panel = document.querySelector("#analysis-chart-settings");
       expect(panel).not.toBeNull();
       expect(panel).not.toHaveAttribute("hidden");
       const settings = within(panel as HTMLElement);
-      fireEvent.click(settings.getByRole("button", { name: "曲线" }));
-      expect(settings.getByRole("button", { name: "曲线" })).toHaveAttribute(
+      // 线型快捷分段在图例控制行：默认曲线，可切回折线。
+      fireEvent.click(screen.getByRole("button", { name: "折线" }));
+      expect(screen.getByRole("button", { name: "折线" })).toHaveAttribute(
         "aria-pressed",
         "true",
       );
@@ -783,14 +782,60 @@ describe("task detail recovery", () => {
         "aria-pressed",
         "true",
       );
-      fireEvent.click(settings.getByLabelText("节点"));
+      // 节点默认开启（参考稿式默认），可关。
       expect(settings.getByLabelText("节点")).toBeChecked();
+      fireEvent.click(settings.getByLabelText("节点"));
+      expect(settings.getByLabelText("节点")).not.toBeChecked();
 
       fireEvent.change(screen.getByLabelText("时间窗口"), {
         target: { value: "custom" },
       });
       expect(await screen.findByLabelText("开始时间（本地）")).not.toHaveValue("");
       expect(screen.getByLabelText("结束时间（本地）")).not.toHaveValue("");
+      expect(screen.getByText(/数据范围/)).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "最近 1 小时" }));
+      expect(screen.getByLabelText("开始时间（本地）")).not.toHaveValue("");
+      expect(screen.getByLabelText("结束时间（本地）")).not.toHaveValue("");
+    } finally {
+      unmount();
+    }
+  });
+
+  it("locks split view for a single series and allows hiding every series", async () => {
+    const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?view=analysis");
+    try {
+      await screen.findByRole("heading", { name: "产出与失败" });
+      fireEvent.click(screen.getByRole("button", { name: /^有效/ }));
+      fireEvent.click(screen.getByRole("button", { name: /^失败/ }));
+      expect(screen.getByLabelText("分图")).toBeDisabled();
+      expect(screen.getByText(/仅 1 条曲线，分图\/合图不生效/)).toBeVisible();
+      expect(screen.getByText("1/7")).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: /^处理/ }));
+      expect(screen.getByText(/全部系列已隐藏/)).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: /^处理/ }));
+      expect(screen.queryByText(/全部系列已隐藏/)).not.toBeInTheDocument();
+      expect(screen.getByLabelText("分图")).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: /^有效/ }));
+      expect(screen.getByLabelText("分图")).not.toBeDisabled();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("offers a custom window duration with minute or hour unit", async () => {
+    const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?view=analysis");
+    try {
+      await screen.findByRole("heading", { name: "产出与失败" });
+      fireEvent.change(screen.getByLabelText("时间窗口"), {
+        target: { value: "duration" },
+      });
+      const amount = await screen.findByLabelText("窗口时长数值");
+      expect(amount).toHaveValue(45);
+      fireEvent.change(amount, { target: { value: "30" } });
+      expect(amount).toHaveValue(30);
+      expect(document.body.textContent).toContain("最近 30 分钟");
+      fireEvent.click(screen.getByRole("button", { name: "小时" }));
+      expect(screen.getByLabelText("窗口时长数值")).toHaveValue(0.5);
     } finally {
       unmount();
     }
@@ -812,7 +857,7 @@ describe("task detail recovery", () => {
     );
     try {
       expect(await screen.findByText("该运行来自旧版本，没有请求记录。")).toBeVisible();
-      expect(screen.getByRole("button", { name: /请求0/ })).toHaveAttribute(
+      expect(screen.getByRole("button", { name: /^请求/ })).toHaveAttribute(
         "aria-disabled",
         "true",
       );

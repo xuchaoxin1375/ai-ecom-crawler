@@ -1,0 +1,878 @@
+<!--
+  运行分析主图重设计稿 B「监控台式」（设计评审原型，非生产界面）
+  来源机制：web-chart-design skill 参考稿组件与交互、ECharts 坑位
+  与主稿 A 的方向差异：左侧竖排深石板控制栏常驻，右侧 KPI 行 + 大图区；
+  砍掉设置抽屉、平滑均值与纵轴模式，默认折线、无面积渐变，信息密度更偏监控台。
+  数据：确定性合成桶序列（90 个 1 分钟桶，含暂停缺口），未接 API。
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>运行分析主图 · 设计稿 B 监控台式</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%231f2d36'/%3E%3Cpath d='M5 17l4-5 3 3 5-7' stroke='%235eead4' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --slate-950:#131e26; --slate-900:#1f2d36; --slate-800:#2a3b46; --slate-700:#364d5c;
+    --ink:#1c2b33; --ink-2:#4d626d; --ink-3:#7a8a93;
+    --line:#d8e0e4; --line-dark:rgba(255,255,255,.14);
+    --teal:#0f766e; --teal-bright:#2f9e93; --teal-soft:#e6f4f1;
+    --amber:#b45309; --amber-bright:#f0b95e; --amber-bg:#fff7e8; --amber-line:#e8cf9e;
+    --danger:#b42318; --bg:#e9eef0; --surface:#ffffff; --surface-2:#f2f5f6;
+    --radius:14px; --radius-sm:9px;
+    --shadow:0 1px 2px rgba(19,30,38,.06),0 10px 26px rgba(19,30,38,.08);
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--ink);overflow-x:clip;
+    font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+  button,input,select{font:inherit}
+  :focus-visible{outline:2px solid var(--teal-bright);outline-offset:2px;border-radius:6px}
+  .tabular{font-variant-numeric:tabular-nums}
+
+  /* ---------- 顶部标识条（评审用，不属于产品界面） ---------- */
+  .topbar{background:var(--slate-900);color:#dce8ec;border-bottom:3px solid var(--teal)}
+  .topbar .inner{max-width:1280px;margin:0 auto;padding:10px 16px;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+  .topbar .badge{font-size:11px;font-weight:700;letter-spacing:.02em;color:#0d2b27;background:#7fd8c8;
+    border-radius:999px;padding:2px 10px}
+  .topbar .title{font-weight:600;font-size:13px}
+  .topbar .sub{font-size:12px;color:#9fb3bd}
+  .topbar .right{margin-left:auto;font-size:12px;color:#9fb3bd}
+
+  .page{max-width:1280px;margin:0 auto;padding:14px 14px 36px}
+  .crumb{font-size:12px;color:var(--ink-3);margin:0 2px 10px}
+  .crumb b{color:var(--ink-2);font-weight:600}
+
+  /* ---------- 工作区：左控制栏 + 右内容 ---------- */
+  .workspace{display:grid;grid-template-columns:254px minmax(0,1fr);gap:14px;align-items:start}
+
+  /* 左竖栏：深石板监控台 */
+  .rail{background:var(--slate-900);color:#e6eff2;border-radius:16px;box-shadow:var(--shadow);
+    padding:16px 16px 14px;position:sticky;top:14px;max-height:calc(100vh - 28px);overflow-y:auto;
+    scrollbar-width:thin;scrollbar-color:#364d5c transparent}
+  .rail-head{display:flex;align-items:center;gap:9px;padding-bottom:12px}
+  .rail-head .icon{width:32px;height:32px;flex:none;border-radius:9px;background:var(--slate-800);
+    color:#7fd8c8;display:grid;place-items:center;border:1px solid var(--line-dark)}
+  .rail-head h1{font-size:14px;margin:0;line-height:1.35}
+  .rail-head p{margin:0;font-size:11px;color:#9fb3bd}
+  .rail section{border-top:1px solid var(--line-dark);padding:12px 0 2px}
+  .rail section:first-of-type{border-top:0}
+  .rail h2{font-size:11px;font-weight:700;letter-spacing:.08em;color:#9fb3bd;margin:0 0 8px;text-transform:none}
+  .rail label.field{display:block;font-size:11px;color:#9fb3bd;margin-bottom:8px}
+  .rail select{width:100%;height:36px;margin-top:4px;border:1px solid var(--slate-700);border-radius:var(--radius-sm);
+    background:var(--slate-800);color:#eef5f7;padding:0 8px;font-size:12px}
+  .seg{display:flex;background:var(--slate-950);border:1px solid var(--slate-700);border-radius:var(--radius-sm);padding:3px;gap:2px}
+  .seg button{flex:1;border:0;background:transparent;border-radius:6px;padding:6px 8px;font-size:12px;cursor:pointer;color:#a9bfc9}
+  .seg button[aria-pressed="true"]{background:var(--teal);color:#fff;font-weight:600}
+  .seg button:disabled{opacity:.45;cursor:not-allowed}
+  .lock-reason{font-size:11px;color:var(--amber-bright);margin:6px 0 0;line-height:1.5}
+  .bulk-row{display:flex;gap:8px;margin-bottom:8px}
+  .rail-btn{flex:1;height:34px;border:1px solid var(--slate-700);border-radius:var(--radius-sm);background:var(--slate-800);
+    color:#dbe7eb;font-size:12px;font-weight:500;cursor:pointer}
+  .rail-btn:hover{border-color:#5b7686;color:#fff}
+  .rail-btn.primary{border-color:var(--teal);background:var(--teal);color:#fff;font-weight:600}
+  .rail-btn.primary:hover{background:var(--teal-bright)}
+  .series-list{display:flex;flex-direction:column;gap:6px}
+  .series-row{display:flex;align-items:center;gap:9px;width:100%;min-height:38px;padding:6px 10px;text-align:left;
+    border:1px solid var(--slate-700);border-radius:var(--radius-sm);background:var(--slate-800);color:#e6eff2;cursor:pointer}
+  .series-row:hover{border-color:#5b7686}
+  .series-row .swatch{flex:none;width:24px;border-top:3px solid #fff}
+  .series-row .name{font-size:12px;font-weight:600}
+  .series-row .total{margin-left:auto;font-size:11px;color:#9fb3bd}
+  .series-row .state{font-size:10px;font-weight:700;border-radius:999px;padding:1px 7px;background:#134e4a;color:#99f6e4}
+  .series-row.off{opacity:.5;background:var(--slate-950)}
+  .series-row.off .name{text-decoration:line-through}
+  .series-row.off .state{background:var(--slate-700);color:#a9bfc9}
+  .check-row{display:flex;align-items:center;gap:8px;font-size:12px;color:#dbe7eb;cursor:pointer;padding:5px 0}
+  .check-row input{width:16px;height:16px;margin:0;accent-color:#2f9e93;cursor:pointer}
+  .check-row input:disabled{cursor:not-allowed}
+  .range-row{display:flex;align-items:center;gap:10px;font-size:12px;color:#dbe7eb;padding:5px 0}
+  .range-row input[type="range"]{flex:1;accent-color:#2f9e93;min-width:0}
+  .range-row output{width:22px;text-align:right;color:#9fb3bd}
+  .rail-note{font-size:11px;color:#8fa5b0;line-height:1.6;margin:10px 0 0}
+  .rail-note b{color:#c3d4db}
+  .rail .view-btns{display:flex;flex-direction:column;gap:8px}
+  .rail .view-btns .rail-btn{flex:none;width:100%}
+
+  /* 右侧：KPI 行 */
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:12px}
+  .kpi{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:12px 16px}
+  .kpi .label{font-size:11px;color:var(--ink-3);font-weight:600;letter-spacing:.04em}
+  .kpi .value{font-size:21px;line-height:1.3;font-weight:700;margin-top:1px}
+  .kpi .value.teal{color:var(--teal)} .kpi .value.red{color:var(--danger)}
+  .kpi .detail{font-size:11px;color:var(--ink-3)}
+
+  /* 右侧：主图面板 */
+  .panel{background:var(--surface);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
+  .panel-head{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:flex-start;justify-content:space-between;
+    padding:14px 18px 10px;border-bottom:1px solid var(--line)}
+  .panel-head h2{font-size:16px;margin:0;line-height:1.4}
+  .panel-head h2 .scope{font-size:12px;font-weight:400;color:var(--ink-3);margin-left:8px}
+  .panel-head p{margin:2px 0 0;font-size:12px;color:var(--ink-3)}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
+  .chip{display:inline-flex;align-items:center;gap:5px;background:var(--surface-2);border:1px solid var(--line);
+    border-radius:999px;padding:3px 10px;font-size:11px;color:var(--ink-2);white-space:nowrap}
+  .chip b{color:var(--ink);font-weight:700}
+  .chip.paused{border-color:var(--amber-line);background:var(--amber-bg);color:var(--amber)}
+  .chip.paused b{color:var(--amber)}
+
+  .pause-hint{display:none;margin:12px 18px 0;padding:9px 12px;border-radius:var(--radius-sm);
+    border:1px solid var(--amber-line);border-left:5px solid var(--amber);background:var(--amber-bg);
+    color:#6d4c00;font-size:12px;align-items:center;justify-content:space-between;gap:12px}
+  .pause-hint.show{display:flex}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 14px;flex:none;
+    border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);font-size:12px;font-weight:600;
+    cursor:pointer;color:var(--ink-2);box-shadow:0 1px 2px rgba(19,30,38,.05)}
+  .btn:hover{color:var(--ink);border-color:var(--ink-3)}
+  .btn.primary{border-color:var(--amber);background:var(--amber);color:#fff}
+  .btn.primary:hover{background:#92400e;color:#fff}
+
+  .chart-area{padding:8px 12px 2px}
+  #mainChart{width:100%;height:clamp(350px,50vh,460px)}
+  #mainChart,#sliderChart,.mini-chart{overflow:hidden}
+  #splitGrid{display:none;grid-template-columns:1fr;gap:12px}
+  #splitGrid.on{display:grid}
+  .mini-row{min-width:0}
+  .mini-row.single-visible{grid-column:1 / -1}
+  .mini-chart{width:100%;height:132px}
+  @media (min-width:1024px){ #splitGrid{grid-template-columns:1fr 1fr} .mini-chart{height:152px} }
+  .chart-empty{display:none;margin:16px 18px;padding:26px 16px;text-align:center;border:1px dashed var(--line);
+    border-radius:var(--radius);color:var(--ink-3);background:var(--surface-2);font-size:13px}
+  .chart-empty.show{display:block}
+
+  .slider-band{padding:4px 18px 12px;border-top:1px solid var(--line)}
+  #sliderChart{width:100%;height:48px}
+  .range-labels{display:flex;justify-content:space-between;gap:12px;font-size:12px;font-weight:700;color:var(--teal)}
+  .one-point-hint{display:none;margin:4px 0 0;font-size:11px;color:var(--amber);font-weight:600}
+  .one-point-hint.show{display:block}
+
+  .table-bar{border-top:1px solid var(--line);padding:10px 18px;display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center}
+  .link-btn{background:none;border:0;color:var(--teal);font-size:12px;font-weight:700;cursor:pointer;padding:2px 0}
+  .link-btn:hover{text-decoration:underline}
+  .table-bar .hint{font-size:11px;color:var(--ink-3)}
+  .data-table-wrap{border-top:1px solid var(--line);padding:12px 18px;overflow-x:auto}
+  table.data{border-collapse:collapse;width:100%;font-size:12px;min-width:620px}
+  table.data caption{text-align:left;color:var(--ink-3);font-size:11px;padding-bottom:8px}
+  table.data th,table.data td{border-bottom:1px solid var(--line);padding:6px 10px;text-align:right}
+  table.data th:first-child,table.data td:first-child{text-align:left}
+  table.data thead th{color:var(--ink-3);font-weight:600;border-bottom-color:var(--line)}
+
+  .notes{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px}
+  .notes .panel{padding:14px 16px}
+  .notes h3{font-size:13px;margin:0 0 6px}
+  .notes ul{margin:0;padding-left:18px;font-size:12px;color:var(--ink-2)}
+  .notes li{margin:3px 0}
+
+  /* ---------- 窄屏：左栏收成顶部横向滚动条，页面不横向溢出 ---------- */
+  @media (max-width:900px){
+    .workspace{grid-template-columns:minmax(0,1fr)}
+    .rail{position:static;padding:12px;max-height:none;overflow:visible}
+    .rail-body{display:flex;gap:14px;overflow-x:auto;overflow-y:hidden;padding-bottom:6px;
+      scrollbar-width:thin;-webkit-overflow-scrolling:touch}
+    .rail section{border-top:0;border-left:1px solid var(--line-dark);padding:2px 0 2px 14px;flex:0 0 216px;min-width:0}
+    .rail section:first-of-type{border-left:0;padding-left:0}
+    .rail section.series-sec{flex-basis:248px}
+    .kpis{grid-template-columns:repeat(2,1fr)}
+    .notes{grid-template-columns:1fr}
+    .chips{justify-content:flex-start}
+  }
+  @media (max-width:768px){
+    .page{padding:10px 10px 30px}
+    #mainChart{height:300px}
+    .mini-chart{height:118px}
+    .kpi{padding:10px 12px} .kpi .value{font-size:18px}
+    .panel-head,.table-bar{padding-left:14px;padding-right:14px}
+    .pause-hint{margin-left:14px;margin-right:14px}
+    .slider-band{padding-left:14px;padding-right:14px}
+    .rail-btn,.series-row{min-height:40px}
+    .seg button{min-height:38px}
+    .rail select{min-height:40px}
+  }
+  @media (prefers-reduced-motion: reduce){
+    html{scroll-behavior:auto}
+    *{transition:none !important;animation:none !important}
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="inner">
+    <span class="badge">设计稿 B · 合成数据未接 API</span>
+    <span class="title">任务详情 / 运行分析主图</span>
+    <span class="sub">监控台式布局 · 左竖栏控制 + 右上 KPI + 大图区</span>
+    <span class="right">SkatePro España · 单次运行 · 90 个 1 分钟桶（含暂停缺口）</span>
+  </div>
+</div>
+
+<div class="page">
+  <p class="crumb">任务详情 / SkatePro España / <b>运行分析</b>（本稿只评审主图区；KPI 为位置示意）</p>
+
+  <div class="workspace">
+    <!-- ================= 左竖栏（常驻，不抽屉） ================= -->
+    <aside class="rail" aria-label="主图控制栏">
+      <div class="rail-head">
+        <div class="icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16h16"/><path d="M7 15l4-4 3 3 5-6"/></svg>
+        </div>
+        <div>
+          <h1>主图控制</h1>
+          <p>时间 · 系列 · 显示</p>
+        </div>
+      </div>
+
+      <div class="rail-body">
+        <section>
+          <h2>时间范围</h2>
+          <label class="field">时间窗口 W
+            <select id="windowSelect">
+              <option value="full">全览（整次运行）</option>
+              <option value="1800">最近 30 分钟</option>
+              <option value="900" selected>最近 15 分钟</option>
+              <option value="300">最近 5 分钟</option>
+            </select>
+          </label>
+          <label class="field">时间桶 S
+            <select id="bucketSelect">
+              <option value="60" selected>1 分钟桶</option>
+              <option value="300">5 分钟桶</option>
+            </select>
+          </label>
+        </section>
+
+        <section>
+          <h2>数值模式</h2>
+          <div class="seg" role="group" aria-label="数值模式">
+            <button type="button" id="modeRateBtn" aria-pressed="true">速率</button>
+            <button type="button" id="modeCumBtn" aria-pressed="false">累计</button>
+          </div>
+        </section>
+
+        <section>
+          <h2>视图</h2>
+          <div class="seg" role="group" aria-label="合图与分图">
+            <button type="button" id="viewCombinedBtn" aria-pressed="true">合图</button>
+            <button type="button" id="viewSplitBtn" aria-pressed="false">分图</button>
+          </div>
+          <p class="lock-reason" id="splitLockReason" hidden></p>
+        </section>
+
+        <section class="series-sec">
+          <h2>系列开关</h2>
+          <div class="bulk-row">
+            <button type="button" class="rail-btn" id="allBtn">全部开启</button>
+            <button type="button" class="rail-btn" id="invertBtn">反选</button>
+          </div>
+          <div class="series-list" id="seriesList" role="group" aria-label="系列开关列表"></div>
+        </section>
+
+        <section>
+          <h2>显示设置</h2>
+          <div class="seg" role="group" aria-label="线条样式" style="margin-bottom:8px">
+            <button type="button" id="lineStraightBtn" aria-pressed="true">折线</button>
+            <button type="button" id="lineSmoothBtn" aria-pressed="false">曲线</button>
+          </div>
+          <label class="check-row"><input type="checkbox" id="symbolCheck" checked> 节点</label>
+          <div class="range-row">
+            <span>线宽</span>
+            <input type="range" id="lineWidthRange" min="1" max="4" step="0.5" value="2" aria-label="线宽">
+            <output id="lineWidthOut" class="tabular">2</output>
+          </div>
+          <label class="check-row"><input type="checkbox" id="splitXCheck"> 分图 X 轴</label>
+          <label class="check-row"><input type="checkbox" id="animationCheck" checked> 入场动画</label>
+        </section>
+
+        <section>
+          <h2>视角与跟随</h2>
+          <div class="view-btns">
+            <button type="button" class="rail-btn" id="resetViewBtn">重置视角</button>
+            <button type="button" class="rail-btn primary" id="pauseToggleBtn" aria-pressed="false">暂停跟随</button>
+          </div>
+          <p class="rail-note">拖滑条、框选、滚轮缩放即暂停跟随，必须手动点「继续跟随」恢复。<br>
+          入场动画<b>仅首绘从天而降</b>一次；系统减弱动效时自动关闭。</p>
+        </section>
+      </div>
+    </aside>
+
+    <!-- ================= 右侧：KPI 行 + 大图 ================= -->
+    <div class="right-col">
+      <div class="kpis">
+        <div class="kpi"><div class="label">处理总量</div><div class="value tabular" id="kpiProcessed">—</div><div class="detail" id="kpiProcessedDetail">—</div></div>
+        <div class="kpi"><div class="label">有效率</div><div class="value teal tabular" id="kpiYield">—</div><div class="detail" id="kpiYieldDetail">—</div></div>
+        <div class="kpi"><div class="label">失败率</div><div class="value red tabular" id="kpiFail">—</div><div class="detail" id="kpiFailDetail">—</div></div>
+        <div class="kpi"><div class="label">平均处理</div><div class="value tabular" id="kpiThroughput">—</div><div class="detail">不计暂停缺口桶</div></div>
+      </div>
+
+      <section class="panel" aria-label="产出与失败主图">
+        <div class="panel-head">
+          <div>
+            <h2>产出与失败<span class="scope" id="scopeText">本次运行 · 数据截至 10:29</span></h2>
+            <p id="modeNote">速率：每个时间桶内的实际件数。缺口为暂停区间，不连线、不补零。</p>
+          </div>
+          <div class="chips" id="statusChips" aria-live="polite"></div>
+        </div>
+
+        <div class="pause-hint" id="pauseHint" role="status">
+          <span><strong>已暂停跟随</strong>：视图停留在当前区间，后台仍在采集新桶。点「继续跟随」回到实时跟随（不重置视角）。</span>
+          <button type="button" class="btn primary" id="resumeBtn">继续跟随</button>
+        </div>
+
+        <div class="chart-empty" id="chartEmpty">全部系列已隐藏。在左栏「系列开关」里重新开启任意系列即可恢复。</div>
+
+        <div class="chart-area" id="chartArea">
+          <div id="mainChart" role="img" aria-label="产出与失败合图。完整数值见下方数据表。"></div>
+          <div id="splitGrid" aria-label="分图小表"></div>
+        </div>
+
+        <div class="slider-band" id="sliderBand">
+          <div id="sliderChart" role="img" aria-label="底部时间区间滑条"></div>
+          <div class="range-labels tabular"><span id="rangeStart">—</span><span id="rangeEnd">—</span></div>
+          <p class="one-point-hint" id="onePointHint">当前窗口只有 1 个时间桶，无法形成趋势：请增大时间窗口或减小时间桶。</p>
+        </div>
+
+        <div class="table-bar">
+          <button type="button" class="link-btn" id="tableToggle" aria-expanded="false">展开数据表</button>
+          <span class="hint">Canvas 的替代读数：与图同源的每个桶值，可键盘到达。</span>
+          <span class="hint" style="margin-left:auto">滚轮在图内缩放；框选走工具栏「框选放大」。</span>
+        </div>
+        <div class="data-table-wrap" id="dataTableWrap" hidden></div>
+      </section>
+
+      <div class="notes">
+        <div class="panel"><h3>怎么读这张图</h3><ul>
+          <li>处理与有效同轴看产出，失败单独右轴看异常，两轴颜色与系列对应。</li>
+          <li>5 分钟桶为整桶求和；含缺口的桶显示断线，不用部分分钟冒充整桶。</li>
+        </ul></div>
+        <div class="panel"><h3>系列不只靠颜色</h3><ul>
+          <li>失败、重试为虚线，错误响应与 429 为点线。</li>
+          <li>左栏每行带线型样例、总数与开/关文字，关掉后仍能找回。</li>
+        </ul></div>
+        <div class="panel"><h3>本稿简化</h3><ul>
+          <li>不持久化设置，刷新恢复默认视图；不做平滑均值与纵轴模式。</li>
+          <li>数据为固定种子的合成桶，无实时推流；暂停/跟随只是视图状态。</li>
+        </ul></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="../run-analysis-prototype/vendor/echarts.min.js"></script>
+<script>
+(function(){
+  "use strict";
+  /* ============ 确定性合成数据（90 个 1 分钟桶，含暂停缺口） ============ */
+  function mulberry32(seed){ return function(){ seed|=0; seed=seed+0x6D2B79F5|0;
+    let t=Math.imul(seed^seed>>>15,1|seed); t=t+Math.imul(t^t>>>7,61|t)^t;
+    return ((t^t>>>14)>>>0)/4294967296; }; }
+  const rand = mulberry32(20261211);
+  const GAP = new Set([52,53]); /* 09:52、09:53 暂停缺口 */
+  const N0 = 90, START_MIN = 9*60;
+  const raw = [];
+  for(let i=0;i<N0;i++){
+    const t = START_MIN + i;
+    const label = String(Math.floor(t/60)).padStart(2,"0") + ":" + String(t%60).padStart(2,"0");
+    if(GAP.has(i)){ raw.push({t:t,label:label,processed:null,valid:null,failed:null,requests:null,retries:null,errors:null,rate_limited:null}); continue; }
+    let base;
+    if(i<18) base = 26 + (122-26)*(i/18);
+    else if(i<52) base = 122 + rand()*18;
+    else if(i<74) base = 98 + rand()*22;
+    else base = 108 + rand()*14 - (i-74)*0.5;
+    const processed = Math.max(5, Math.round(base + (rand()-0.5)*12));
+    let failed = rand()<0.7 ? Math.round(rand()*2) : Math.round(2+rand()*3);
+    if(i===34) failed = 8;
+    if(i===71) failed = 11;
+    const excluded = Math.round(rand()*3);
+    const valid = Math.max(0, processed - failed - excluded);
+    const requests = Math.round(processed*1.14 + rand()*6);
+    const retries = Math.round(requests*0.04 + rand()*2);
+    const errors = Math.round(requests*0.025 + rand()*2);
+    const rateLimited = (i===71 ? 6 : (i===72 ? 3 : 0));
+    raw.push({t:t,label:label,processed:processed,valid:valid,failed:failed,requests:requests,retries:retries,errors:errors,rate_limited:rateLimited});
+  }
+  const endLabel = raw[raw.length-1].label;
+
+  /* 系列：颜色 + 线型 + 文字三重编码（左栏与 tooltip 同源） */
+  const SERIES = [
+    {key:"processed",    label:"处理",     color:"#0f766e", group:"item",    dash:"solid"},
+    {key:"valid",        label:"有效",     color:"#0284c7", group:"item",    dash:"solid"},
+    {key:"failed",       label:"失败",     color:"#b42318", group:"failed",  dash:"dashed"},
+    {key:"requests",     label:"请求",     color:"#475569", group:"request", dash:"solid"},
+    {key:"retries",      label:"重试",     color:"#b45309", group:"request", dash:"dashed"},
+    {key:"errors",       label:"错误响应", color:"#6d28d9", group:"request", dash:"dotted"},
+    {key:"rate_limited", label:"429",      color:"#be185d", group:"request", dash:"dotted"},
+  ];
+  const totals = {};
+  SERIES.forEach(function(s){ totals[s.key] = raw.reduce(function(a,p){ return a + (p[s.key]||0); },0); });
+  /* 累计快照（按原始分钟索引），累计模式不随窗口重置 */
+  const cumSnap = [];
+  (function(){ const run={}; SERIES.forEach(function(s){run[s.key]=0;});
+    raw.forEach(function(p){ SERIES.forEach(function(s){ if(p[s.key]!=null) run[s.key]+=p[s.key]; });
+      cumSnap.push(Object.assign({},run)); }); })();
+
+  /* ============ 状态（单一状态源；本稿不持久化，刷新恢复默认） ============ */
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const state = {
+    visible:{processed:true,valid:true,failed:true,requests:false,retries:false,errors:false,rate_limited:false},
+    lineMode:"straight", lineWidth:2, showSymbols:true, split:false, splitX:false,
+    animation:!reducedMotion, mode:"rate", windowKey:"900", bucketSeconds:60,
+    paused:false, zoom:{start:0,end:100},
+  };
+  let programmaticZoom = false;
+  let firstPaint = true;   /* 入场动画仅首绘 */
+  function visibleSeries(){ return SERIES.filter(function(s){ return state.visible[s.key]; }); }
+
+  /* ============ 数据派生：窗口裁剪 → 时间桶聚合 → 速率/累计 ============ */
+  function slicedRaw(){
+    if(state.windowKey==="full") return raw.slice();
+    return raw.slice(-(Number(state.windowKey)/60));
+  }
+  function displayPoints(){
+    const sliced = slicedRaw(), size = state.bucketSeconds/60, offset = raw.length - sliced.length;
+    if(size<=1){
+      return sliced.map(function(p,k){
+        const row = Object.assign({},p);
+        if(state.mode==="cumulative") SERIES.forEach(function(s){ row[s.key] = p[s.key]==null ? null : cumSnap[offset+k][s.key]; });
+        return row;
+      });
+    }
+    const out = [];
+    for(let i=0;i<sliced.length;i+=size){
+      const chunk = sliced.slice(i,i+size), row = {t:chunk[0].t, label:chunk[0].label};
+      const endIdx = offset + i + chunk.length - 1;
+      SERIES.forEach(function(s){
+        if(state.mode==="cumulative"){
+          row[s.key] = chunk[chunk.length-1][s.key]==null ? null : cumSnap[endIdx][s.key];
+        }else{
+          /* 含缺口的桶不拿部分分钟求和冒充整桶：断线 */
+          row[s.key] = chunk.some(function(c){return c[s.key]==null;}) ? null
+            : chunk.reduce(function(a,c){return a+c[s.key];},0);
+        }
+      });
+      out.push(row);
+    }
+    return out;
+  }
+  function unitFor(s){
+    if(s.group==="item") return state.mode==="rate" ? "件/分钟" : "件";
+    return state.mode==="rate" ? "次/分钟" : "次";
+  }
+
+  /* ============ ECharts：每容器只 init 一次（单一 init 入口），隐藏即 dispose ============ */
+  const charts = new Map();
+  const containerOwners = new Map(); /* el -> key，防止同容器重复 init */
+  function ensureChart(key, el){
+    let inst = charts.get(key);
+    if(!inst){
+      if(containerOwners.has(el)) charts.delete(containerOwners.get(el));
+      inst = echarts.init(el, null, {renderer:"canvas"});
+      charts.set(key, inst); containerOwners.set(el, key);
+    }
+    return inst;
+  }
+  function disposeStale(alive){
+    charts.forEach(function(inst,key){
+      if(!alive.has(key)){ const el = inst.getDom(); inst.dispose(); charts.delete(key); containerOwners.delete(el); }
+    });
+  }
+  function resizeInst(inst){
+    const el = inst.getDom();
+    if(el && el.clientWidth>0 && el.clientHeight>0){
+      /* 尺寸变化先收起 tooltip，避免窄屏下残留浮层跑到画布外撑出横向溢出 */
+      try{ inst.dispatchAction({type:"hideTip"}); }catch(e){}
+      inst.resize({width:el.clientWidth,height:el.clientHeight});
+    }
+  }
+  const ro = new ResizeObserver(function(){
+    let t = null;
+    charts.forEach(function(inst){ if(t===null) t=true; resizeInst(inst); });
+  });
+  const $ = function(id){ return document.getElementById(id); };
+  ro.observe($("chartArea")); ro.observe($("sliderChart")); ro.observe($("splitGrid"));
+  window.addEventListener("resize", function(){ charts.forEach(resizeInst); });
+  window.addEventListener("beforeunload", function(){
+    ro.disconnect(); charts.forEach(function(inst){ inst.dispose(); }); charts.clear(); containerOwners.clear();
+  });
+
+  const narrow = function(){ return window.innerWidth<=768; };
+  /* 首绘从天而降：入场动画仅第一次绘制触发，之后 animationDurationUpdate 为 0 */
+  function applyOption(inst, option, allowFall){
+    const eff = Object.assign({}, option);
+    if(allowFall && firstPaint && state.animation && !reducedMotion){
+      const flatSeries = (option.series||[]).map(function(s){
+        const vals = (s.data||[]).filter(function(v){return v!=null;});
+        const top = vals.length ? Math.max.apply(null,vals) : 0;
+        return Object.assign({}, s, {data:(s.data||[]).map(function(v){ return v==null ? null : top; })});
+      });
+      const flat = Object.assign({}, eff, {series:flatSeries, animation:true, animationDuration:0, animationDurationUpdate:0});
+      inst.setOption(flat, {notMerge:true});
+      requestAnimationFrame(function(){ requestAnimationFrame(function(){
+        inst.setOption(Object.assign({}, eff, {animationDurationUpdate:850, animationEasingUpdate:"cubicOut"}), {notMerge:true});
+      }); });
+    }else{
+      eff.animation = !!(state.animation && !reducedMotion);
+      if(!eff.animationDurationUpdate) eff.animationDurationUpdate = 0;
+      inst.setOption(eff, {notMerge:true});
+    }
+  }
+
+  function xAxisOption(points, show){
+    return { type:"category", data:points.map(function(p){return p.label;}), boundaryGap:false,
+      axisLine:{lineStyle:{color:"#b9c6cc"}}, axisTick:{show:false},
+      axisLabel:{ show:!!show, color:"#687a83", fontSize:10, hideOverlap:true, margin:10,
+        interval: points.length<=16 ? 0 : "auto", rotate: narrow() ? 90 : 0 },
+      splitLine:{show:false} };
+  }
+  function axisFor(name, color, show, side, offset){
+    const o = { type:"value", name:show?name:"", position:side||"left", offset:offset||0, show:show,
+      nameTextStyle:{color:color,fontSize:10,fontWeight:600}, min:0, minInterval:1,
+      axisLabel:{show:show,color:color,fontSize:11,fontWeight:600,margin:6},
+      axisLine:{show:show,lineStyle:{color:color}},
+      splitLine:{ show:!side && show, lineStyle:{color:"#e3eaed",type:"dashed",opacity:.8} } };
+    return o;
+  }
+  function seriesOption(s, points, yAxisIndex){
+    return { name:s.label, type:"line", yAxisIndex:yAxisIndex,
+      data:points.map(function(p){return p[s.key];}),
+      showSymbol:state.showSymbols, symbol:"circle", symbolSize:state.showSymbols?5:0,
+      smooth: state.lineMode==="smooth" ? 0.4 : false, connectNulls:false,
+      lineStyle:{width:state.lineWidth,color:s.color,type:s.dash},
+      itemStyle:{color:s.color,borderColor:"#fff",borderWidth:1.2},
+      emphasis:{focus:"series"} };
+  }
+  function tooltipFor(){
+    return { trigger:"axis", confine:true, backgroundColor:"#fff", borderColor:"#b9c6cc", borderWidth:1,
+      padding:[8,10], textStyle:{color:"#1c2b33",fontSize:12},
+      axisPointer:{type:"line",lineStyle:{color:"#93a6af",type:"dashed"}},
+      formatter:function(params){
+        const rows = Array.isArray(params) ? params : [params]; if(!rows.length) return "";
+        const lines = rows.map(function(r){
+          const s = SERIES.find(function(x){return x.label===r.seriesName;});
+          const v = r.value==null ? "—" : Number(r.value).toLocaleString("zh-CN");
+          return '<div style="display:flex;gap:8px;justify-content:space-between;min-width:170px;line-height:20px"><span>'
+            + (r.marker||"") + r.seriesName + '</span><strong>' + v + (s ? " "+unitFor(s) : "") + '</strong></div>';
+        }).join("");
+        return '<div style="font-size:12px"><div style="margin-bottom:4px;color:#687a83">' + rows[0].axisValue + '</div>' + lines + '</div>';
+      } };
+  }
+  function zoomInside(){
+    return {type:"inside", zoomOnMouseWheel:true, moveOnMouseMove:false, brushSelect:true, preventDefaultMouseWheel:true,
+      start:state.zoom.start, end:state.zoom.end};
+  }
+  function zoomHidden(){
+    return {type:"slider", show:false, start:state.zoom.start, end:state.zoom.end};
+  }
+
+  /* ============ 同步缩放（程序化 guard；用户缩放 → 暂停跟随） ============ */
+  function dispatchZoomToAll(start,end,exceptKey){
+    programmaticZoom = true;
+    charts.forEach(function(inst,key){
+      if(key===exceptKey) return;
+      try{ inst.dispatchAction({type:"dataZoom", start:start, end:end}); }catch(e){}
+    });
+    programmaticZoom = false;
+  }
+  function onUserZoom(start,end){
+    state.zoom = {start:start,end:end};
+    if(!state.paused) setPaused(true);
+    updateRangeLabels();
+  }
+  function bindZoomEvents(key, inst){
+    if(inst.__bound) return; inst.__bound = true;
+    inst.on("datazoom", function(e){
+      if(programmaticZoom) return;
+      const dz = (e.batch && e.batch[0]) || e;
+      const start = dz.start!==undefined ? dz.start : state.zoom.start;
+      const end = dz.end!==undefined ? dz.end : state.zoom.end;
+      dispatchZoomToAll(start,end,key);
+      onUserZoom(start,end);
+    });
+    inst.on("brushSelected", function(params){
+      const areas = (params.areas||[]).filter(function(a){ return a.coordRange && a.coordRange[0] && a.coordRange[0].length===2; });
+      if(!areas.length) return;
+      const xr = areas[0].coordRange[0];
+      const p0 = inst.convertFromPixel({seriesIndex:0}, xr[0]);
+      const p1 = inst.convertFromPixel({seriesIndex:0}, xr[1]);
+      const total = inst.getOption().xAxis[0].data.length;
+      if(!total || p0==null || p1==null) return;
+      const start = Math.max(0, Math.min(p0,p1)/total*100);
+      const end = Math.min(100, Math.max(p0,p1)/total*100);
+      if(end-start<1) return;
+      try{ inst.dispatchAction({type:"brush", command:"clear", areas:[]}); }catch(err){}
+      programmaticZoom = true;
+      try{ inst.dispatchAction({type:"dataZoom", start:start, end:end}); }catch(err){}
+      programmaticZoom = false;
+      dispatchZoomToAll(start,end,key);
+      onUserZoom(start,end);
+    });
+  }
+
+  /* ============ 渲染：合图 / 分图 / 滑条 / 状态条 / 数据表 ============ */
+  let currentPoints = [];
+  function combinedOption(points){
+    const vis = visibleSeries();
+    const itemVis = vis.some(function(s){return s.group==="item";});
+    const failVis = state.visible.failed;
+    const reqVis = vis.some(function(s){return s.group==="request";});
+    const idxFor = function(s){ return s.group==="failed" ? 1 : (s.group==="request" ? 2 : 0); };
+    const yAxis = [
+      axisFor(state.mode==="rate" ? "件/分钟" : "件", "#0f766e", itemVis, "left", 0),
+      axisFor("失败件数", "#b42318", failVis, "right", 0),
+    ];
+    if(reqVis) yAxis.push(axisFor("次", "#475569", true, "right", failVis ? 40 : 0));
+    const rightAxes = Number(failVis) + Number(reqVis);
+    const rotate = narrow();
+    return { animationDuration:200, animationDurationUpdate:0, tooltip:tooltipFor(),
+      toolbox:{ right:8, top:0, itemWidth:16, itemHeight:16,
+        feature:{ brush:{type:["rect","clear"], title:{rect:"框选放大", clear:"清除框选"}} }, brushSelect:true },
+      grid:{ left:8, right: rightAxes ? 16+rightAxes*40 : 18, top:50, bottom: rotate ? 56 : 24, containLabel:true },
+      xAxis:xAxisOption(points,true), yAxis:yAxis,
+      series:vis.map(function(s){ return seriesOption(s,points,idxFor(s)); }),
+      dataZoom:[zoomInside(), zoomHidden()] };
+  }
+  function miniOption(s, points){
+    return { animationDuration:200, animationDurationUpdate:0, tooltip:tooltipFor(),
+      grid:{left:8,right:10,top:24,bottom: state.splitX ? (narrow()?52:22) : 6, containLabel:true},
+      xAxis:xAxisOption(points, state.splitX),
+      yAxis:[axisFor(s.label, s.color, true, "left", 0)],
+      series:[seriesOption(s,points,0)],
+      dataZoom:[zoomInside(), zoomHidden()] };
+  }
+  function sliderOption(points){
+    return { animation:false, tooltip:{show:false},
+      grid:{left:10,right:14,top:4,bottom:2,containLabel:true},
+      xAxis:{type:"category",data:points.map(function(p){return p.label;}),boundaryGap:false,
+        axisLine:{show:false},axisTick:{show:false},axisLabel:{show:false},splitLine:{show:false}},
+      yAxis:[{type:"value",show:false,min:0,max:1}],
+      series:[{name:"__range",type:"line",data:points.map(function(){return 0;}),showSymbol:false,
+        lineStyle:{opacity:0},itemStyle:{opacity:0},tooltip:{show:false},silent:true}],
+      dataZoom:[{type:"slider", show:true, height:22, bottom:2, showDetail:false, brushSelect:true,
+        borderColor:"transparent", backgroundColor:"#eef3f4", fillerColor:"rgba(15,118,110,.20)",
+        handleStyle:{color:"#1f2d36",borderColor:"#fff"}, textStyle:{color:"#687a83",fontSize:9},
+        start:state.zoom.start, end:state.zoom.end}] };
+  }
+  function sliceByZoom(points){
+    const n = points.length; if(!n) return points;
+    const a = Math.floor(state.zoom.start/100*n), b = Math.max(a+1, Math.ceil(state.zoom.end/100*n));
+    return points.slice(a,b);
+  }
+
+  function updateRangeLabels(){
+    const win = sliceByZoom(currentPoints);
+    if(win.length){ $("rangeStart").textContent = win[0].label; $("rangeEnd").textContent = win[win.length-1].label; }
+    updateStatus(win);
+  }
+  function updateStatus(win){
+    const wText = state.windowKey==="full" ? "整次运行 90 分钟" : "最近 " + (Number(state.windowKey)/60) + " 分钟";
+    const zoomText = win && win.length ? win[0].label + " – " + win[win.length-1].label : "—";
+    $("statusChips").innerHTML =
+      '<span class="chip">窗口 W <b>' + wText + '</b></span>' +
+      '<span class="chip">时间桶 S <b>' + (state.bucketSeconds/60) + ' 分钟</b></span>' +
+      '<span class="chip">点数 N <b>' + currentPoints.length + ' 点</b></span>' +
+      '<span class="chip">当前区间 <b>' + zoomText + '</b></span>' +
+      '<span class="chip">可见系列 <b>' + visibleSeries().length + '/' + SERIES.length + '</b></span>' +
+      (state.paused
+        ? '<span class="chip paused"><b>已暂停跟随</b></span>'
+        : '<span class="chip">状态 <b>跟随最新数据</b></span>');
+    $("onePointHint").classList.toggle("show", currentPoints.length===1);
+  }
+
+  function renderTable(points){
+    const rows = sliceByZoom(points);
+    const fmt = function(v){ return v==null ? "—" : Number(v).toLocaleString("zh-CN"); };
+    let html = '<table class="data"><caption>运行分析数据表（' + (state.mode==="rate" ? "每桶速率" : "自运行起点累计")
+      + '，含缺口整桶显示 —）；当前区间 ' + rows.length + ' 个桶。</caption><thead><tr><th>时间</th>';
+    SERIES.forEach(function(s){ html += "<th>" + s.label + "</th>"; });
+    html += "</tr></thead><tbody>";
+    rows.forEach(function(p){
+      html += "<tr><td class='tabular'>" + p.label + "</td>";
+      SERIES.forEach(function(s){ html += "<td class='tabular'>" + fmt(p[s.key]) + "</td>"; });
+      html += "</tr>";
+    });
+    $("dataTableWrap").innerHTML = html + "</tbody></table>";
+  }
+
+  function render(resetZoom){
+    if(resetZoom) state.zoom = {start:0,end:100};
+    syncControls();
+    currentPoints = displayPoints();
+    const vis = visibleSeries();
+    const splitWanted = state.split && vis.length>=2;
+    const alive = new Set();
+
+    $("mainChart").style.display = splitWanted ? "none" : "block";
+    $("splitGrid").classList.toggle("on", splitWanted);
+    $("chartEmpty").classList.toggle("show", vis.length===0);
+    $("chartArea").style.display = vis.length===0 ? "none" : "block";
+    $("sliderBand").style.display = vis.length===0 ? "none" : "block";
+
+    if(vis.length>0 && !splitWanted){
+      alive.add("main");
+      const inst = ensureChart("main", $("mainChart")); bindZoomEvents("main", inst);
+      applyOption(inst, combinedOption(currentPoints), true);
+      requestAnimationFrame(function(){ resizeInst(inst); });
+    }
+    if(splitWanted){
+      const grid = $("splitGrid");
+      const want = vis.map(function(s){return s.key;}).join(",");
+      const existing = Array.prototype.map.call(grid.children, function(el){return el.dataset.key;}).join(",");
+      if(existing !== want){
+        grid.innerHTML = "";
+        vis.forEach(function(s){
+          const row = document.createElement("div");
+          row.className = "mini-row"; row.dataset.key = s.key;
+          const holder = document.createElement("div");
+          holder.className = "mini-chart"; holder.id = "mini-" + s.key;
+          holder.setAttribute("role","img");
+          holder.setAttribute("aria-label", s.label + "分图。完整数值见下方数据表。");
+          row.appendChild(holder); grid.appendChild(row);
+        });
+      }
+      vis.forEach(function(s){
+        const key = "mini:" + s.key; alive.add(key);
+        const el = $("mini-" + s.key); if(!el) return;
+        el.parentElement.classList.toggle("single-visible", vis.length===1);
+        const inst = ensureChart(key, el); bindZoomEvents(key, inst);
+        applyOption(inst, miniOption(s, currentPoints), true);
+        requestAnimationFrame(function(){ resizeInst(inst); });
+      });
+    }else{
+      $("splitGrid").innerHTML = "";
+    }
+    if(vis.length>0 && currentPoints.length>=2){
+      alive.add("slider");
+      const sinst = ensureChart("slider", $("sliderChart")); bindZoomEvents("slider", sinst);
+      sinst.setOption(sliderOption(currentPoints), {notMerge:true});
+      requestAnimationFrame(function(){ resizeInst(sinst); });
+    }
+    disposeStale(alive);
+    firstPaint = false;
+    updateRangeLabels();
+    renderTable(currentPoints);
+    updateSeriesList();
+    updateLockState();
+  }
+
+  /* ============ 控制同步 ============ */
+  function setPaused(v){
+    state.paused = v;
+    $("pauseToggleBtn").textContent = v ? "继续跟随" : "暂停跟随";
+    $("pauseToggleBtn").setAttribute("aria-pressed", v ? "true" : "false");
+    $("pauseHint").classList.toggle("show", v);
+    updateStatus(sliceByZoom(currentPoints));
+  }
+  function updateLockState(){
+    const n = visibleSeries().length, locked = n<2;
+    $("viewSplitBtn").disabled = locked;
+    $("viewCombinedBtn").setAttribute("aria-pressed", state.split ? "false" : "true");
+    $("viewSplitBtn").setAttribute("aria-pressed", state.split ? "true" : "false");
+    const reason = $("splitLockReason");
+    if(locked){
+      state.split = false;
+      reason.textContent = n===1 ? "仅剩 1 条可见系列，分图/合图没有意义，已锁定合图。开启第二条系列后恢复。"
+        : "全部系列已隐藏，分图/合图锁定；开启至少 2 条系列后恢复。";
+      reason.hidden = false;
+    }else reason.hidden = true;
+  }
+  function syncControls(){
+    $("windowSelect").value = state.windowKey;
+    $("bucketSelect").value = String(state.bucketSeconds);
+    $("modeRateBtn").setAttribute("aria-pressed", state.mode==="rate" ? "true" : "false");
+    $("modeCumBtn").setAttribute("aria-pressed", state.mode==="cumulative" ? "true" : "false");
+    $("lineStraightBtn").setAttribute("aria-pressed", state.lineMode==="straight" ? "true" : "false");
+    $("lineSmoothBtn").setAttribute("aria-pressed", state.lineMode==="smooth" ? "true" : "false");
+    $("symbolCheck").checked = state.showSymbols;
+    $("splitXCheck").checked = state.splitX;
+    $("animationCheck").checked = state.animation && !reducedMotion;
+    $("animationCheck").disabled = reducedMotion;
+    $("lineWidthRange").value = state.lineWidth;
+    $("lineWidthOut").textContent = state.lineWidth;
+    $("modeNote").textContent = state.mode==="rate"
+      ? "速率：每个时间桶内的实际" + (state.bucketSeconds===300 ? "件数（5 分钟桶整桶求和，含缺口整桶断线）" : "件数；请求指标默认关闭。")
+      : "累计：从运行开始累计到当前时间桶；暂停缺口处断线，窗口裁剪不重置累计。";
+    $("scopeText").textContent = state.mode==="rate"
+      ? "本次运行 · " + (state.bucketSeconds/60) + " 分钟桶 · 数据截至 " + endLabel
+      : "本次运行 · 累计 · 数据截至 " + endLabel;
+  }
+  function buildSeriesList(){
+    const wrap = $("seriesList");
+    SERIES.forEach(function(s){
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "series-row"; b.dataset.key = s.key;
+      b.setAttribute("aria-pressed", state.visible[s.key] ? "true" : "false");
+      b.setAttribute("aria-label", s.label + "，总数 " + totals[s.key].toLocaleString("zh-CN"));
+      b.innerHTML = '<span class="swatch" style="border-top-color:' + s.color + ';border-top-style:' + s.dash + '"></span>'
+        + '<span class="name">' + s.label + '</span>'
+        + '<span class="total tabular">' + totals[s.key].toLocaleString("zh-CN") + '</span>'
+        + '<span class="state">' + (state.visible[s.key] ? "开" : "关") + '</span>';
+      b.addEventListener("click", function(){
+        state.visible[s.key] = !state.visible[s.key];
+        if(visibleSeries().length<2) state.split = false;
+        render(false);
+      });
+      wrap.appendChild(b);
+    });
+  }
+  function updateSeriesList(){
+    Array.prototype.forEach.call($("seriesList").children, function(b){
+      const s = SERIES.find(function(x){return x.key===b.dataset.key;}); if(!s) return;
+      const on = !!state.visible[s.key];
+      b.classList.toggle("off", !on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+      const st = b.querySelector(".state"); if(st) st.textContent = on ? "开" : "关";
+    });
+  }
+  function updateKpis(){
+    const proc = totals.processed, valid = totals.valid, failed = totals.failed;
+    const mins = raw.filter(function(p){return p.processed!=null;}).length;
+    $("kpiProcessed").textContent = proc.toLocaleString("zh-CN");
+    $("kpiProcessedDetail").textContent = "共 " + mins + " 个非暂停分钟桶";
+    $("kpiYield").textContent = proc ? (valid/proc*100).toFixed(1) + "%" : "—";
+    $("kpiYieldDetail").textContent = valid.toLocaleString("zh-CN") + " / " + proc.toLocaleString("zh-CN") + " 已处理";
+    $("kpiFail").textContent = proc ? (failed/proc*100).toFixed(1) + "%" : "—";
+    $("kpiFailDetail").textContent = failed.toLocaleString("zh-CN") + " / " + proc.toLocaleString("zh-CN") + " 已处理";
+    $("kpiThroughput").textContent = mins ? (proc/mins).toFixed(1) + " 件/分" : "—";
+  }
+
+  /* ============ 事件 ============ */
+  $("windowSelect").addEventListener("change", function(e){ state.windowKey = e.target.value; render(true); });
+  $("bucketSelect").addEventListener("change", function(e){ state.bucketSeconds = Number(e.target.value); render(true); });
+  $("resetViewBtn").addEventListener("click", function(){ render(true); });
+  $("pauseToggleBtn").addEventListener("click", function(){ setPaused(!state.paused); });
+  $("resumeBtn").addEventListener("click", function(){ setPaused(false); });
+  $("modeRateBtn").addEventListener("click", function(){ state.mode = "rate"; render(false); });
+  $("modeCumBtn").addEventListener("click", function(){ state.mode = "cumulative"; render(false); });
+  $("viewCombinedBtn").addEventListener("click", function(){ state.split = false; render(false); });
+  $("viewSplitBtn").addEventListener("click", function(){ if(visibleSeries().length>=2){ state.split = true; render(false); } });
+  $("lineStraightBtn").addEventListener("click", function(){ state.lineMode = "straight"; render(false); });
+  $("lineSmoothBtn").addEventListener("click", function(){ state.lineMode = "smooth"; render(false); });
+  $("symbolCheck").addEventListener("change", function(e){ state.showSymbols = e.target.checked; render(false); });
+  $("splitXCheck").addEventListener("change", function(e){ state.splitX = e.target.checked; render(false); });
+  $("animationCheck").addEventListener("change", function(e){ state.animation = e.target.checked; });
+  $("lineWidthRange").addEventListener("input", function(e){
+    state.lineWidth = Number(e.target.value); $("lineWidthOut").textContent = state.lineWidth; render(false);
+  });
+  $("allBtn").addEventListener("click", function(){
+    SERIES.forEach(function(s){ state.visible[s.key] = true; }); render(false);
+  });
+  $("invertBtn").addEventListener("click", function(){
+    SERIES.forEach(function(s){ state.visible[s.key] = !state.visible[s.key]; });
+    if(visibleSeries().length<2) state.split = false; render(false);
+  });
+  $("tableToggle").addEventListener("click", function(){
+    const w = $("dataTableWrap"), show = w.hidden;
+    w.hidden = !show;
+    $("tableToggle").textContent = show ? "收起数据表" : "展开数据表";
+    $("tableToggle").setAttribute("aria-expanded", show ? "true" : "false");
+    if(show) requestAnimationFrame(function(){ charts.forEach(resizeInst); });
+  });
+
+  /* ============ 初始化 ============ */
+  buildSeriesList();
+  updateKpis();
+  render(true);
+})();
+</script>
+</body>
+</html>

@@ -11,6 +11,13 @@ export interface ChartTheme {
   lineStrong: string;
   surface: string;
   surfaceMuted: string;
+  chartProcessed: string;
+  chartValid: string;
+  chartFailed: string;
+  chartRequests: string;
+  chartRetries: string;
+  chartErrors: string;
+  chartRateLimited: string;
 }
 
 const FALLBACKS: ChartTheme = {
@@ -26,6 +33,13 @@ const FALLBACKS: ChartTheme = {
   lineStrong: "#c7cbc0",
   surface: "#ffffff",
   surfaceMuted: "#f8f9f5",
+  chartProcessed: "#4f46e5",
+  chartValid: "#059669",
+  chartFailed: "#dc2626",
+  chartRequests: "#2563eb",
+  chartRetries: "#d97706",
+  chartErrors: "#9333ea",
+  chartRateLimited: "#db2777",
 };
 
 function token(style: CSSStyleDeclaration, name: string, fallback: string): string {
@@ -48,6 +62,17 @@ export function readChartTheme(element: HTMLElement): ChartTheme {
     lineStrong: token(style, "--color-line-strong", FALLBACKS.lineStrong),
     surface: token(style, "--color-surface", FALLBACKS.surface),
     surfaceMuted: token(style, "--color-surface-muted", FALLBACKS.surfaceMuted),
+    chartProcessed: token(style, "--color-chart-processed", FALLBACKS.chartProcessed),
+    chartValid: token(style, "--color-chart-valid", FALLBACKS.chartValid),
+    chartFailed: token(style, "--color-chart-failed", FALLBACKS.chartFailed),
+    chartRequests: token(style, "--color-chart-requests", FALLBACKS.chartRequests),
+    chartRetries: token(style, "--color-chart-retries", FALLBACKS.chartRetries),
+    chartErrors: token(style, "--color-chart-errors", FALLBACKS.chartErrors),
+    chartRateLimited: token(
+      style,
+      "--color-chart-rate-limited",
+      FALLBACKS.chartRateLimited,
+    ),
   };
 }
 

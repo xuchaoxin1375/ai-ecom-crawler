@@ -42,3 +42,4 @@
 - `manual-engine-probes/`：SPEC-127 引擎前置探针（提取复用与元素选择器生成、通用记录存储），只读结论回写规格；不是生产实现。
 - `code-viewer-prototype/`：源码查看与编辑工作区的 HTML 参考稿、重建依赖和许可说明；示例不读写真实配置。
 - `d08/run-analysis-prototype/`：任务详情「运行分析」Tab 的首版静态原型；生产实现已加入请求遥测和合图/分图，原型保留作布局对照。
+- `d08/run-analysis-redesign-v2/`：运行分析主图重设计稿四稿（A 参考稿式 `index.html`、B 监控台式 `draft-b.html`、C 叙事卡片式 `draft-c.html`、D 大图极简式 `draft-d.html`；共同含每系列分图、底部滑条、暂停跟随与设置面板），静态原型、合成数据、不接后端，对比见该目录 `README.md`「四稿对比」，待评审选定后再落生产。

@@ -1,0 +1,1049 @@
+<!--
+  设计稿 D「大图极简式」（静态评审原型，非生产界面）
+  来源机制：web-chart-design skill（reference-components.md / echarts.md）
+  数据：确定性种子合成桶序列（90 个 1 分钟桶，含暂停缺口 null），未接 API。
+  与主稿 A 的差异：920px 单列窄幅大图主体、系列组合页签条、设置默认收起为底部面板、
+  默认全览窗口只开「处理+有效」两线、单色系（近黑 + 橙红强调）靠线型与节点符号区分。
+  ECharts 本地 vendor：../run-analysis-prototype/vendor/echarts.min.js（无 CDN）
+-->
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>设计稿 D · 运行分析大图极简式（合成数据）</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23141414'/%3E%3Cpath d='M5 17l4-5 3 3 5-7' stroke='%23ff4d00' stroke-width='2' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --ink:#141414; --ink-2:#4a4a45; --ink-3:#8a8a82; --ink-4:#b9b9b1;
+    --paper:#f6f6f3; --sheet:#ffffff; --hair:#e6e6df; --hair-strong:#d4d4cb;
+    --accent:#ff4d00; --accent-dark:#c73e00; --accent-deep:#9e3406;
+    --accent-soft:#fff1e9;
+    --radius:20px; --radius-sm:12px;
+    --shadow-sheet:0 1px 2px rgba(20,20,20,.05),0 28px 56px -28px rgba(20,20,20,.22);
+    --ease:cubic-bezier(.4,0,.2,1);
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--paper);color:var(--ink);
+    font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+  button,input,select{font:inherit;color:inherit}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+  .mono{font-family:ui-monospace,"Cascadia Mono",Consolas,"SF Mono",monospace;font-variant-numeric:tabular-nums}
+
+  /* ---------- 窄列骨架 ---------- */
+  .column{max-width:920px;margin:0 auto;padding:14px 16px 72px}
+  .draft-bar{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;justify-content:space-between;
+    font-size:11px;color:var(--ink-3);padding:2px 2px 10px;border-bottom:1px solid var(--hair)}
+  .draft-bar b{color:var(--ink);font-weight:700}
+  .draft-bar .tag{display:inline-block;border:1px solid var(--hair-strong);border-radius:999px;
+    padding:1px 8px;color:var(--ink-2);background:var(--sheet)}
+  .draft-bar a{color:var(--ink-2);text-decoration:none;border-bottom:1px dashed var(--ink-4);transition:color .18s var(--ease),border-color .18s var(--ease)}
+  .draft-bar a:hover{color:var(--accent-dark);border-bottom-color:var(--accent)}
+
+  /* ---------- 顶部一行：标题 + 窗口/桶 + 暂停 ---------- */
+  .top-row{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 16px;margin-top:16px}
+  .title-block h1{font-size:27px;line-height:1.15;margin:0;letter-spacing:-.02em;font-weight:750}
+  .title-block h1 .dot{color:var(--accent)}
+  .title-block p{margin:3px 0 0;font-size:12px;color:var(--ink-3)}
+  .top-controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+  .ghost-select{display:inline-flex;flex-direction:column;gap:0;font-size:10px;color:var(--ink-3);letter-spacing:.04em}
+  .ghost-select select{border:0;border-bottom:1px solid var(--hair-strong);background:transparent;
+    font-size:13px;font-weight:600;color:var(--ink);padding:2px 2px 3px;cursor:pointer;border-radius:0;
+    transition:border-color .18s var(--ease)}
+  .ghost-select select:hover{border-bottom-color:var(--ink)}
+  .icon-btn{width:32px;height:32px;border-radius:50%;border:1px solid var(--hair-strong);background:var(--sheet);
+    display:grid;place-items:center;cursor:pointer;color:var(--ink-2);font-size:16px;line-height:1;
+    transition:transform .25s var(--ease),color .18s var(--ease),border-color .18s var(--ease)}
+  .icon-btn:hover{color:var(--ink);border-color:var(--ink);transform:rotate(-60deg)}
+  .pause-btn{height:34px;padding:0 16px;border-radius:999px;border:1px solid var(--ink);background:var(--ink);
+    color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;letter-spacing:.02em;
+    transition:background .22s var(--ease),border-color .22s var(--ease),transform .15s var(--ease)}
+  .pause-btn:hover{transform:translateY(-1px)}
+  .pause-btn:active{transform:translateY(0) scale(.98)}
+  .pause-btn.is-paused{background:var(--accent);border-color:var(--accent)}
+
+  /* W / S / N 状态行：一行细字，mono 数字 */
+  .status-line{display:flex;flex-wrap:wrap;gap:4px 18px;align-items:center;margin-top:10px;
+    font-size:11px;color:var(--ink-3)}
+  .status-line b{color:var(--ink);font-weight:650}
+  .status-line .follow{display:inline-flex;align-items:center;gap:6px;margin-left:auto;font-weight:600}
+  .follow-dot{width:7px;height:7px;border-radius:50%;background:var(--accent);flex:none;
+    animation:pulse 2.2s var(--ease) infinite}
+  .follow-dot.still{background:var(--ink-4);animation:none}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+  /* ---------- 大图舞台 ---------- */
+  .stage{position:relative;isolation:isolate;margin-top:14px;background:var(--sheet);border:1px solid var(--hair);
+    border-radius:var(--radius);box-shadow:var(--shadow-sheet);padding:8px 10px 0;overflow:hidden}
+  #mainChart{width:100%;height:500px;position:relative;z-index:1}
+  #splitGrid{display:none;grid-template-columns:1fr;gap:8px;padding:6px 4px 2px}
+  #splitGrid.on{display:grid}
+  .mini-chart{width:100%;height:150px}
+  @keyframes layout-in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+  .layout-enter{animation:layout-in .38s var(--ease) both}
+  .chart-empty{display:none;margin:26px 18px 30px;padding:34px 18px;text-align:center;
+    border:1px dashed var(--hair-strong);border-radius:var(--radius-sm);color:var(--ink-2);background:#fbfbf9;font-size:13px}
+  .chart-empty.show{display:block}
+  .chart-empty .big{font-size:16px;font-weight:700;color:var(--ink);margin-bottom:4px}
+  .chart-empty button{margin-top:12px}
+
+  /* 暂停胶囊：浮在图面上沿中央，恢复必须手动点 */
+  .pause-pill{position:absolute;top:12px;left:50%;transform:translate(-50%,-8px);z-index:10;
+    display:flex;align-items:center;gap:10px;background:var(--ink);color:#fff;border-radius:999px;
+    padding:6px 8px 6px 14px;font-size:12px;box-shadow:0 10px 24px -8px rgba(20,20,20,.45);
+    opacity:0;pointer-events:none;visibility:hidden;
+    transition:opacity .25s var(--ease),transform .25s var(--ease),visibility 0s linear .25s}
+  .pause-pill.show{opacity:1;transform:translate(-50%,0);pointer-events:auto;visibility:visible;
+    transition:opacity .25s var(--ease),transform .25s var(--ease),visibility 0s}
+  .pause-pill .resume{background:var(--accent);border:0;color:#fff;border-radius:999px;height:26px;
+    padding:0 12px;font-size:12px;font-weight:700;cursor:pointer;transition:background .18s var(--ease),transform .15s var(--ease)}
+  .pause-pill .resume:hover{background:#ff6a26}
+  .pause-pill .resume:active{transform:scale(.96)}
+
+  /* 底部独立滑条带（图内下沿）+ 首尾时间常驻 */
+  .slider-band{padding:2px 12px 12px}
+  #sliderChart{width:100%;height:46px}
+  .range-row{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-top:1px}
+  .range-time{font-size:12px;font-weight:700;color:var(--ink)}
+  .range-time.accent{color:var(--accent-dark)}
+  .range-mid{font-size:10.5px;color:var(--ink-4);letter-spacing:.05em}
+  .one-point-hint{display:none;margin:4px 0 0;font-size:11px;color:var(--accent-dark);font-weight:650}
+  .one-point-hint.show{display:block}
+
+  /* ---------- 系列组合页签条（图下方分段标签） ---------- */
+  .tabs-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:18px}
+  .tabs-label{font-size:11px;color:var(--ink-3);letter-spacing:.08em;font-weight:650}
+  .tabs{position:relative;display:inline-flex;gap:2px;background:#e9e9e3;border-radius:999px;padding:4px}
+  #tabIndicator{position:absolute;top:4px;left:4px;height:32px;border-radius:999px;background:var(--ink);
+    transition:left .3s var(--ease),width .3s var(--ease),opacity .2s var(--ease);opacity:0;z-index:0}
+  .tab-btn{position:relative;z-index:1;border:0;background:transparent;height:32px;padding:0 16px;border-radius:999px;
+    font-size:12.5px;font-weight:600;color:var(--ink-2);cursor:pointer;white-space:nowrap;
+    transition:color .22s var(--ease)}
+  .tab-btn:hover{color:var(--ink)}
+  .tab-btn[aria-pressed="true"]{color:#fff}
+  .tab-btn:active{transform:scale(.97)}
+  .custom-btn{margin-left:auto;height:34px;padding:0 15px;border-radius:999px;border:1px solid var(--hair-strong);
+    background:var(--sheet);font-size:12.5px;font-weight:600;color:var(--ink-2);cursor:pointer;
+    display:inline-flex;align-items:center;gap:7px;
+    transition:border-color .18s var(--ease),color .18s var(--ease),background .18s var(--ease),transform .15s var(--ease)}
+  .custom-btn:hover{border-color:var(--ink);color:var(--ink);transform:translateY(-1px)}
+  .custom-btn[aria-expanded="true"]{background:var(--ink);border-color:var(--ink);color:#fff}
+  .custom-btn .caret{font-size:10px;transition:transform .25s var(--ease)}
+  .custom-btn[aria-expanded="true"] .caret{transform:rotate(180deg)}
+  .custom-note{font-size:11px;color:var(--ink-3)}
+
+  /* 自定义系列抽屉：折叠 + 胶囊悬停细腻过渡 */
+  .collapse{display:grid;grid-template-rows:0fr;opacity:0;
+    transition:grid-template-rows .38s var(--ease),opacity .3s var(--ease)}
+  .collapse.open{grid-template-rows:1fr;opacity:1}
+  .collapse>.collapse-inner{min-height:0;overflow:hidden}
+  .custom-panel{margin-top:10px;background:var(--sheet);border:1px solid var(--hair);border-radius:var(--radius-sm);
+    padding:12px 14px}
+  .custom-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-bottom:10px}
+  .custom-head .hint{font-size:11px;color:var(--ink-3)}
+  .text-btn{border:0;background:none;color:var(--ink-2);font-size:12px;font-weight:650;cursor:pointer;padding:2px 2px;
+    border-bottom:1px solid transparent;transition:color .18s var(--ease),border-color .18s var(--ease)}
+  .text-btn:hover{color:var(--accent-dark);border-bottom-color:var(--accent)}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{display:inline-flex;align-items:center;gap:8px;min-height:34px;padding:5px 13px 5px 11px;
+    border:1px solid var(--hair-strong);border-radius:999px;background:var(--sheet);
+    font-size:12.5px;font-weight:600;color:var(--ink-2);cursor:pointer;
+    transition:transform .18s var(--ease),box-shadow .18s var(--ease),border-color .18s var(--ease),opacity .2s var(--ease),background .2s var(--ease)}
+  .chip:hover{transform:translateY(-1px);border-color:var(--ink);color:var(--ink);
+    box-shadow:0 6px 14px -6px rgba(20,20,20,.25)}
+  .chip:active{transform:translateY(0) scale(.97)}
+  .chip .swatch{width:24px;height:4px;border-radius:2px;flex:none}
+  .chip .total{font-size:11px;color:var(--ink-3);font-weight:500}
+  .chip .sym{font-size:10px;color:var(--ink-4);line-height:1}
+  .chip.off{opacity:.42;background:#f3f3ef}
+  .chip.off .name{text-decoration:line-through}
+  .chip:not(.off){border-color:#c9c9c0;background:#fff}
+
+  /* ---------- 底部设置面板（bottom sheet 风格，桌面为下方展开区） ---------- */
+  .sheet{margin-top:14px;background:var(--sheet);border:1px solid var(--hair);border-radius:var(--radius);
+    box-shadow:0 1px 2px rgba(20,20,20,.04);overflow:hidden}
+  .sheet-head{width:100%;border:0;background:none;cursor:pointer;padding:10px 18px 12px;text-align:left}
+  .grab{width:40px;height:4px;border-radius:2px;background:var(--hair-strong);margin:0 auto 10px;
+    transition:background .18s var(--ease),width .25s var(--ease)}
+  .sheet-head:hover .grab{background:var(--ink-3);width:56px}
+  .sheet-title-row{display:flex;align-items:center;gap:10px}
+  .sheet-title{font-size:13.5px;font-weight:700}
+  .sheet-summary{font-size:11.5px;color:var(--ink-3)}
+  .sheet-caret{margin-left:auto;color:var(--ink-3);font-size:12px;transition:transform .3s var(--ease)}
+  .sheet-head[aria-expanded="true"] .sheet-caret{transform:rotate(180deg)}
+  .sheet-body{padding:2px 18px 16px}
+  .sheet-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:9px 0;border-top:1px solid var(--hair)}
+  .sheet-row:first-child{border-top:0}
+  .row-label{width:44px;flex:none;font-size:11px;color:var(--ink-3);letter-spacing:.06em;font-weight:650}
+  .seg{display:inline-flex;background:#efefea;border-radius:999px;padding:3px;gap:2px}
+  .seg button{border:0;background:transparent;border-radius:999px;padding:5px 14px;font-size:12px;font-weight:600;
+    color:var(--ink-2);cursor:pointer;transition:background .2s var(--ease),color .2s var(--ease),box-shadow .2s var(--ease)}
+  .seg button:hover{color:var(--ink)}
+  .seg button[aria-pressed="true"]{background:var(--sheet);color:var(--ink);box-shadow:0 1px 4px rgba(20,20,20,.14)}
+  .seg button:disabled{opacity:.4;cursor:not-allowed;box-shadow:none}
+  .seg button:disabled:hover{color:var(--ink-2)}
+  .check{display:inline-flex;align-items:center;gap:7px;cursor:pointer;font-size:12.5px;color:var(--ink-2);
+    transition:color .18s var(--ease)}
+  .check:hover{color:var(--ink)}
+  .check input{width:16px;height:16px;accent-color:var(--ink);cursor:pointer;margin:0}
+  .check input:disabled{cursor:not-allowed}
+  .lock-hint{font-size:11.5px;color:var(--accent-dark);font-weight:650}
+  .row-note{font-size:11px;color:var(--ink-3)}
+  input[type="range"]{accent-color:var(--accent);width:120px}
+
+  /* ---------- 数据表 ---------- */
+  .table-row{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px;margin-top:16px}
+  .table-toggle{border:0;background:none;color:var(--ink);font-size:13px;font-weight:700;cursor:pointer;padding:2px 0;
+    border-bottom:2px solid var(--accent);transition:color .18s var(--ease)}
+  .table-toggle:hover{color:var(--accent-dark)}
+  .table-row .note{font-size:11px;color:var(--ink-3)}
+  .table-panel{margin-top:10px;background:var(--sheet);border:1px solid var(--hair);border-radius:var(--radius-sm);
+    padding:12px 14px;overflow-x:auto}
+  table.data{border-collapse:collapse;width:100%;font-size:12px;min-width:620px}
+  table.data caption{text-align:left;color:var(--ink-3);font-size:11px;padding-bottom:8px}
+  table.data th,table.data td{border-bottom:1px solid var(--hair);padding:6px 10px;text-align:right}
+  table.data th:first-child,table.data td:first-child{text-align:left}
+  table.data thead th{color:var(--ink-3);font-weight:650;border-bottom-color:var(--hair-strong)}
+  table.data tbody tr{transition:background .15s var(--ease)}
+  table.data tbody tr:hover{background:#fbfbf9}
+
+  .foot-note{margin-top:22px;font-size:11px;color:var(--ink-3);line-height:1.7;border-top:1px solid var(--hair);padding-top:12px}
+
+  @media (max-width:640px){
+    .column{padding:10px 10px 56px}
+    #mainChart{height:340px}
+    .mini-chart{height:130px}
+    #tabIndicator{display:none}
+    .tab-btn[aria-pressed="true"]{background:var(--ink)}
+    .tabs{max-width:100%;overflow-x:auto}
+    .custom-btn{margin-left:0}
+    .range-mid{display:none}
+    .title-block h1{font-size:23px}
+    .status-line .follow{margin-left:0}
+  }
+  @media (prefers-reduced-motion: reduce){
+    *,*::before,*::after{transition:none !important;animation:none !important}
+    .follow-dot{animation:none}
+  }
+</style>
+</head>
+<body>
+<div class="column">
+
+  <div class="draft-bar">
+    <span><b>设计稿 D</b> · 大图极简式 · <span class="tag mono">合成数据，未接 API</span>
+      确定性种子 20261209 · 90 个 1 分钟桶 · 09:46–09:47 暂停缺口</span>
+    <a href="./index.html">主稿 A ↗</a>
+  </div>
+
+  <!-- 顶部一行：标题 + 窗口/桶 + 重置 + 暂停/继续 -->
+  <div class="top-row">
+    <div class="title-block">
+      <h1>运行分析<span class="dot">.</span></h1>
+      <p id="scopeText">本次运行 · 产出与失败 · 数据截至 10:29</p>
+    </div>
+    <div class="top-controls">
+      <label class="ghost-select">窗口 W
+        <select id="windowSelect" aria-label="时间窗口">
+          <option value="full" selected>全览（整次运行）</option>
+          <option value="1800">最近 30 分钟</option>
+          <option value="900">最近 15 分钟</option>
+          <option value="300">最近 5 分钟</option>
+        </select>
+      </label>
+      <label class="ghost-select">时间桶 S
+        <select id="bucketSelect" aria-label="时间桶宽">
+          <option value="60" selected>1 分钟</option>
+          <option value="300">5 分钟</option>
+        </select>
+      </label>
+      <button type="button" class="icon-btn" id="resetViewBtn" aria-label="重置视角" title="重置视角">↺</button>
+      <button type="button" class="pause-btn" id="pauseBtn" aria-pressed="false">暂停跟随</button>
+    </div>
+  </div>
+
+  <!-- W / S / N 状态行 -->
+  <div class="status-line" id="statusLine" aria-live="polite"></div>
+
+  <!-- 大图舞台 -->
+  <section class="stage" id="stage" aria-label="运行分析主图">
+    <div class="pause-pill" id="pausePill" role="status">
+      <span>已暂停跟随 · 视图停留在当前区间，后台仍在采集</span>
+      <button type="button" class="resume" id="resumeBtn">继续跟随</button>
+    </div>
+    <div id="mainChart" role="img" aria-label="产出与失败合图大图。完整数值见下方数据表。"></div>
+    <div id="splitGrid" aria-label="分图小倍数（单列纵向）"></div>
+    <div class="chart-empty" id="chartEmpty">
+      <div class="big">全部系列已隐藏</div>
+      <div>在图下方「系列组合」页签里选一个组合，或打开自定义开关重新点亮任意曲线。</div>
+      <button type="button" class="pause-btn" id="emptyRecoverBtn">回到「产出」组合</button>
+    </div>
+    <div class="slider-band" id="sliderBand">
+      <div id="sliderChart" role="img" aria-label="底部时间区间滑条"></div>
+      <div class="range-row mono">
+        <span class="range-time accent" id="rangeStart">—</span>
+        <span class="range-mid">拖动滑条 / 滚轮 / 框选缩放 · 松手即暂停跟随</span>
+        <span class="range-time accent" id="rangeEnd">—</span>
+      </div>
+      <p class="one-point-hint" id="onePointHint">当前窗口只有 1 个时间桶，无法形成趋势：请增大窗口 W 或减小时间桶 S。</p>
+    </div>
+  </section>
+
+  <!-- 系列组合页签条：组合预设 + 自定义开关 -->
+  <div class="tabs-row">
+    <span class="tabs-label">系列组合</span>
+    <div class="tabs" role="group" aria-label="系列组合预设">
+      <span id="tabIndicator" aria-hidden="true"></span>
+      <button type="button" class="tab-btn" data-preset="output" aria-pressed="true">产出</button>
+      <button type="button" class="tab-btn" data-preset="outputFail" aria-pressed="false">产出+失败</button>
+      <button type="button" class="tab-btn" data-preset="onlyProcessed" aria-pressed="false">仅处理</button>
+      <button type="button" class="tab-btn" data-preset="requestAll" aria-pressed="false">请求全开</button>
+    </div>
+    <button type="button" class="custom-btn" id="customToggle" aria-expanded="false" aria-controls="customPanel">
+      自定义系列 <span class="caret" aria-hidden="true">▾</span>
+    </button>
+    <span class="custom-note" id="customNote">隐藏的系列在这里找回</span>
+  </div>
+
+  <!-- 自定义系列抽屉（唯一状态源的可见层，与页签、图表同步） -->
+  <div class="collapse" id="customPanel">
+    <div class="collapse-inner">
+      <div class="custom-panel">
+        <div class="custom-head">
+          <button type="button" class="text-btn" id="allOnBtn">全部开启</button>
+          <button type="button" class="text-btn" id="invertBtn">反选</button>
+          <span class="hint">点胶囊开关单条曲线；每条带线型样例与总数，不只靠颜色深浅区分。改动后组合页签自动让位到「自定义」。</span>
+        </div>
+        <div class="chips" id="chips" role="group" aria-label="系列开关"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部设置面板：默认收起，需要时在图下方展开 -->
+  <section class="sheet" aria-label="显示设置">
+    <button type="button" class="sheet-head" id="sheetToggle" aria-expanded="false" aria-controls="sheetPanel">
+      <div class="grab" aria-hidden="true"></div>
+      <span class="sheet-title-row">
+        <span class="sheet-title">显示设置</span>
+        <span class="sheet-summary mono" id="sheetSummary">合图 · 曲线 · 速率</span>
+        <span class="sheet-caret" aria-hidden="true">▾</span>
+      </span>
+    </button>
+    <div class="collapse" id="sheetPanel">
+      <div class="collapse-inner">
+        <div class="sheet-body">
+          <div class="sheet-row">
+            <span class="row-label">视图</span>
+            <span class="seg" role="group" aria-label="合图或分图">
+              <button type="button" id="viewCombinedBtn" aria-pressed="true">合图</button>
+              <button type="button" id="viewSplitBtn" aria-pressed="false">分图</button>
+            </span>
+            <span class="lock-hint" id="splitLockHint" hidden></span>
+            <span class="row-note" id="splitNote">分图为 920 列内单列纵向小倍数，每条可见系列一张。</span>
+          </div>
+          <div class="sheet-row">
+            <span class="row-label">数值</span>
+            <span class="seg" role="group" aria-label="数值模式">
+              <button type="button" id="modeRateBtn" aria-pressed="true">速率（每桶）</button>
+              <button type="button" id="modeCumBtn" aria-pressed="false">累计</button>
+            </span>
+            <span class="row-note">速率 = 每桶实际件/次；累计自运行开始累计，窗口裁剪不重置起点。</span>
+          </div>
+          <div class="sheet-row">
+            <span class="row-label">线条</span>
+            <span class="seg" role="group" aria-label="折线或曲线">
+              <button type="button" id="lineStraightBtn" aria-pressed="false">折线</button>
+              <button type="button" id="lineSmoothBtn" aria-pressed="true">曲线</button>
+            </span>
+            <label class="check"><input type="checkbox" id="symbolCheck" checked> 节点</label>
+            <label class="check">线宽
+              <input type="range" id="lineWidthRange" min="1" max="5" step="0.5" value="3" aria-label="线宽">
+              <output id="lineWidthOut" class="mono">3</output>
+            </label>
+          </div>
+          <div class="sheet-row">
+            <span class="row-label">其他</span>
+            <label class="check"><input type="checkbox" id="splitXCheck"> 分图 X 轴</label>
+            <label class="check"><input type="checkbox" id="animationCheck" checked> 入场动画</label>
+            <label class="check"><input type="checkbox" id="wheelCheck" checked> 滚轮缩放（关时页面正常滚动）</label>
+            <span class="row-note">重置视角在页眉 ↺。</span>
+          </div>
+          <div class="sheet-row">
+            <span class="row-label">取舍</span>
+            <span class="row-note">本稿未纳入平滑均值与纵轴自适应：大图已可读，数据表保留原始桶值，避免再加一层口径。本稿状态保存在本页（localStorage），刷新不丢失；缩放与暂停为瞬时状态不保存。</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 数据表 -->
+  <div class="table-row">
+    <button type="button" class="table-toggle" id="tableToggle" aria-expanded="false">展开数据表</button>
+    <span class="note">与图同源 · 原始桶值（速率口径）· 缺口为 — 不补零</span>
+  </div>
+  <div class="collapse" id="tablePanel">
+    <div class="collapse-inner">
+      <div class="table-panel" id="dataTableWrap"></div>
+    </div>
+  </div>
+
+  <p class="foot-note">
+    D 稿主张：把 chrome 让给大图——单列窄幅里只留一张近全幅曲线，系列用「组合页签」一键切换（默认全览只开产出两线），
+    单条开关与一切显示设置收进图下方，眼睛始终先看曲线本身。竖线区分暂停缺口：09:46–09:47 两桶为 null，断线不连、不补零。
+    操作提示：拖滑条、滚轮或框选即暂停跟随并浮出「继续跟随」胶囊，恢复必须手动点击（程序化重置带 guard，不会误恢复）。
+  </p>
+</div>
+
+<script src="../run-analysis-prototype/vendor/echarts.min.js"></script>
+<script>
+(function(){
+  "use strict";
+  /* ============ 确定性合成数据（90 个 1 分钟桶，含暂停缺口） ============ */
+  function mulberry32(seed){ return function(){ seed|=0; seed=seed+0x6D2B79F5|0;
+    let t=Math.imul(seed^seed>>>15,1|seed); t=t+Math.imul(t^t>>>7,61|t)^t;
+    return ((t^t>>>14)>>>0)/4294967296; }; }
+  const rand = mulberry32(20261209);
+  const GAP = new Set([46,47]); /* 09:46–09:47 暂停：null 断线 */
+  const N0 = 90, START_MIN = 9*60;
+  const raw = [];
+  for(let i=0;i<N0;i++){
+    const t = START_MIN + i;
+    const label = String(Math.floor(t/60)).padStart(2,"0") + ":" + String(t%60).padStart(2,"0");
+    if(GAP.has(i)){ raw.push({t,label,processed:null,valid:null,failed:null,requests:null,retries:null,errors:null,rate_limited:null}); continue; }
+    let base;
+    if(i<18) base = 22 + (118-22)*(i/18);
+    else if(i<46) base = 118 + rand()*22;
+    else if(i<66) base = 96 + rand()*20;
+    else base = 104 + rand()*16 - (i-66)*0.6;
+    const processed = Math.max(4, Math.round(base + (rand()-0.5)*10));
+    let failed = rand()<0.72 ? Math.round(rand()*2) : Math.round(2+rand()*2);
+    if(i===31) failed = 9;
+    if(i===66) failed = 12;
+    const excluded = Math.round(rand()*3);
+    const valid = Math.max(0, processed - failed - excluded);
+    const requests = Math.round(processed*1.12 + rand()*6);
+    const retries = Math.round(requests*0.03 + rand()*2);
+    const errors = Math.round(requests*0.02 + rand()*2);
+    const rateLimited = (i===66?6:(i===67?3:0));
+    raw.push({t,label,processed,valid,failed,requests,retries,errors,rate_limited:rateLimited});
+  }
+  const endLabel = raw[raw.length-1].label;
+
+  /* 单色系：近黑 + 橙红家族深浅；区分靠线型（三档虚实组合）+ 节点符号 + 标签，绝不只靠深浅 */
+  const SERIES = [
+    {key:"processed",    label:"处理",     color:"#141414", group:"item",    dash:null,          symbol:"circle"},
+    {key:"valid",        label:"有效",     color:"#ff4d00", group:"item",    dash:null,          symbol:"diamond"},
+    {key:"failed",       label:"失败",     color:"#a53a12", group:"item",    dash:[10,6],        symbol:"triangle"},
+    {key:"requests",     label:"请求",     color:"#55554e", group:"request", dash:[2,4],         symbol:"rect"},
+    {key:"retries",      label:"重试",     color:"#ff7a33", group:"request", dash:[5,5],         symbol:"roundRect"},
+    {key:"errors",       label:"错误响应", color:"#2b2b26", group:"request", dash:[12,4,2,4],    symbol:"diamond"},
+    {key:"rate_limited", label:"429",      color:"#e33e0b", group:"request", dash:[2,3],         symbol:"triangle"},
+  ];
+  const totals = {};
+  SERIES.forEach(s=>{ totals[s.key]=raw.reduce((a,p)=>a+(p[s.key]||0),0); });
+
+  const PRESETS = {
+    output:        ["processed","valid"],
+    outputFail:    ["processed","valid","failed"],
+    onlyProcessed: ["processed"],
+    requestAll:    SERIES.map(s=>s.key),
+  };
+
+  /* ============ 状态（单一状态源；偏好持久化，缩放/暂停为瞬时状态） ============ */
+  const LS_KEY = "ecom.runAnalysisRedesign.draftD.v1";
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const defaults = {
+    visible:{processed:true,valid:true,failed:false,requests:false,retries:false,errors:false,rate_limited:false},
+    lineMode:"smooth", lineWidth:3, showSymbols:true, split:false, splitX:false,
+    animation:!reducedMotion, mode:"rate", windowKey:"full", bucketSeconds:60,
+    wheelZoom:true, sheetOpen:false, customOpen:false,
+  };
+  let saved = {};
+  try{ saved = JSON.parse(localStorage.getItem(LS_KEY)||"{}"); }catch(e){ saved={}; }
+  const state = Object.assign({}, defaults, saved, {
+    visible:Object.assign({}, defaults.visible, saved.visible||{}),
+  });
+  state.paused = false;
+  state.zoom = {start:0,end:100};
+  if(visibleCount() < 2) state.split = false;
+  let programmaticZoom = false;
+  let replayFall = true;
+
+  function visibleCount(){ return SERIES.filter(s=>state.visible[s.key]).length; }
+  function visibleSeries(){ return SERIES.filter(s=>state.visible[s.key]); }
+  function activePreset(){
+    const sig = SERIES.filter(s=>state.visible[s.key]).map(s=>s.key).sort().join(",");
+    for(const k of Object.keys(PRESETS)){
+      if(PRESETS[k].slice().sort().join(",")===sig) return k;
+    }
+    return null;
+  }
+  function persist(){
+    const p = {}; Object.keys(defaults).forEach(k=>{ p[k]=state[k]; });
+    try{ localStorage.setItem(LS_KEY, JSON.stringify(p)); }catch(e){}
+  }
+
+  /* ============ 数据派生：窗口裁剪 → 时间桶聚合 → 速率/累计 ============ */
+  function slicedRaw(){
+    const w = state.windowKey;
+    if(w==="full") return raw.slice();
+    return raw.slice(-(Number(w)/60));
+  }
+  function aggregate(points){
+    const size = state.bucketSeconds/60;
+    if(size<=1) return points.map(p=>Object.assign({},p));
+    const out=[];
+    for(let i=0;i<points.length;i+=size){
+      const chunk = points.slice(i,i+size);
+      const row = {t:chunk[0].t, label:chunk[0].label};
+      SERIES.forEach(s=>{
+        const vals = chunk.map(c=>c[s.key]).filter(v=>v!==null&&v!==undefined);
+        row[s.key] = vals.length ? vals.reduce((a,b)=>a+b,0) : null;
+      });
+      out.push(row);
+    }
+    return out;
+  }
+  function displayPoints(){
+    const pts = aggregate(slicedRaw());
+    if(state.mode==="cumulative"){
+      const cumByIndex = new Map();
+      const run = {}; SERIES.forEach(s=>{ run[s.key]=0; });
+      raw.forEach((p,idx)=>{
+        SERIES.forEach(s=>{ if(p[s.key]!==null&&p[s.key]!==undefined) run[s.key]+=p[s.key]; });
+        const snap={}; SERIES.forEach(s=>{ snap[s.key]=run[s.key]; });
+        cumByIndex.set(idx,snap);
+      });
+      const offset = raw.length - slicedRaw().length;
+      const size = state.bucketSeconds/60;
+      return pts.map((p,k)=>{
+        const idx = Math.min(offset + (k+1)*size - 1, raw.length-1);
+        const snap = cumByIndex.get(idx) || {};
+        const row = Object.assign({},p);
+        SERIES.forEach(s=>{ row[s.key] = (p[s.key]===null||p[s.key]===undefined)? null : snap[s.key]; });
+        return row;
+      });
+    }
+    return pts.map(p=>Object.assign({},p));
+  }
+  function unitFor(s){
+    if(s.group==="request") return state.mode==="rate" ? "次/分钟" : "次";
+    return state.mode==="rate" ? "件/分钟" : "件";
+  }
+
+  /* ============ ECharts 实例与 resize（显式尺寸 + ResizeObserver 兜底） ============ */
+  const charts = new Map();
+  function ensureChart(key, el){
+    let inst = charts.get(key);
+    if(!inst){ inst = echarts.init(el, null, {renderer:"canvas"}); charts.set(key,inst); }
+    return inst;
+  }
+  function disposeStale(aliveKeys){
+    charts.forEach((inst,key)=>{ if(!aliveKeys.has(key)){ inst.dispose(); charts.delete(key); } });
+  }
+  function resizeAll(){
+    charts.forEach(inst=>{
+      const el = inst.getDom();
+      if(el && el.clientWidth>0 && el.clientHeight>0) inst.resize({width:el.clientWidth, height:el.clientHeight});
+    });
+  }
+  const ro = new ResizeObserver(()=>{ resizeAll(); });
+  ro.observe(document.getElementById("stage"));
+  ro.observe(document.getElementById("sliderChart"));
+
+  const narrow = ()=> window.innerWidth<=768;
+  const animOn = ()=> !!(state.animation && !reducedMotion);
+
+  /* 内部程序化 setOption 全程 guard：重渲染触发的 datazoom 不是用户操作，
+     否则「继续跟随」后切预设会被误判为用户缩放而重新暂停（实测踩过，2026-12-09）。 */
+  function setOptGuarded(inst, option, opts){
+    programmaticZoom = true;
+    try{ inst.setOption(option, opts); }finally{ programmaticZoom = false; }
+  }
+  function applyOption(inst, option, fall){
+    if(fall && animOn()){
+      /* 入场：「从天而降」—— 先顶部平线（动画关）→ 下一帧真实值缓动落下 */
+      const flat = JSON.parse(JSON.stringify(option));
+      (flat.series||[]).forEach(s=>{
+        const vals=(s.data||[]).filter(v=>v!==null&&v!==undefined);
+        const top = vals.length? Math.max.apply(null,vals) : 0;
+        s.data = (s.data||[]).map(v=> (v===null||v===undefined)? null : top);
+      });
+      flat.animation = false; flat.animationDuration = 0; flat.animationDurationUpdate = 0;
+      setOptGuarded(inst, flat, {notMerge:true});
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{
+        const real = Object.assign({}, option, {animation:true, animationDuration:0,
+          animationDurationUpdate:1100, animationEasingUpdate:"cubicOut"});
+        setOptGuarded(inst, real, {notMerge:true});
+      }));
+    }else{
+      const eff = Object.assign({}, option, {animation:animOn(),
+        animationDurationUpdate: animOn()? 420:0, animationEasingUpdate:"cubicOut"});
+      setOptGuarded(inst, eff, {notMerge:true});
+    }
+  }
+
+  function xAxisOption(points, show){
+    return {
+      type:"category", data:points.map(p=>p.label), boundaryGap:false,
+      axisLine:{lineStyle:{color:"#d4d4cb"}},
+      axisTick:{show:false},
+      axisLabel:{ show:!!show, color:"#8a8a82", fontSize:10, hideOverlap:true,
+        interval: points.length<=16 ? 0 : "auto",
+        rotate: narrow()? 90 : 0, margin:10 },
+      splitLine:{show:false},
+    };
+  }
+  function axisFor(name,color,show,side,offset){
+    return { type:"value", name: show? name : "", position: side||"left", offset: offset||0,
+      show: show, nameTextStyle:{color:color,fontSize:10,fontWeight:700},
+      min:0, minInterval:1,
+      splitLine: side? {show:false} : {lineStyle:{color:"#ecece6",opacity:.9}},
+      axisLabel:{show:show,color:color,fontSize:11,fontWeight:650,margin:6,fontFamily:"ui-monospace,Consolas,monospace"},
+      axisLine:{show:show,lineStyle:{color:color}} };
+  }
+  function hexA(hex, a){
+    const n=parseInt(hex.slice(1),16);
+    return "rgba("+((n>>16)&255)+","+((n>>8)&255)+","+((n&255)&255)+","+a+")";
+  }
+  function seriesOption(s, points, yAxisIndex, withArea){
+    /* 线宽：主系列（处理）在用户线宽上再 +0.5，形成「粗线打底、细线衬托」的极简层级 */
+    const w = s.key==="processed" ? state.lineWidth+0.5 : state.lineWidth;
+    return {
+      name:s.label, type:"line", yAxisIndex:yAxisIndex,
+      data:points.map(p=>p[s.key]),
+      showSymbol:state.showSymbols, symbol:s.symbol, symbolSize:state.showSymbols?6:0,
+      smooth: state.lineMode==="smooth"? 0.42 : false, connectNulls:false,
+      lineStyle:{width:w, color:s.color, type: s.dash? s.dash : "solid", cap:"round", join:"round"},
+      itemStyle:{color:s.color, borderColor:"#fff", borderWidth:1.4},
+      areaStyle: withArea? { color:{ type:"linear", x:0, y:0, x2:0, y2:1,
+        colorStops:[{offset:0,color:hexA(s.color,.12)},{offset:1,color:hexA(s.color,.01)}] } } : undefined,
+      emphasis:{focus:"series"}, z: s.key==="valid"?4:(s.key==="processed"?3:2),
+    };
+  }
+  function tooltipFor(){
+    return { trigger:"axis", confine:true, backgroundColor:"#141414", borderColor:"#141414", borderWidth:0,
+      padding:[9,12], borderRadius:10, textStyle:{color:"#fff",fontSize:12},
+      axisPointer:{type:"line",lineStyle:{color:"#141414",type:"dashed",width:1}},
+      formatter:(params)=>{
+        const rows=Array.isArray(params)?params:[params]; if(!rows.length) return "";
+        const lines=rows.map(r=>{
+          const s=SERIES.find(x=>x.label===r.seriesName);
+          const suffix = s? " "+unitFor(s):"";
+          const v = r.value===null||r.value===undefined? "—" : Number(r.value).toLocaleString("zh-CN");
+          return '<div style="display:flex;gap:10px;justify-content:space-between;min-width:178px;line-height:21px"><span>'+(r.marker||"")+escapeHtml(r.seriesName)+'</span><strong style="font-family:ui-monospace,Consolas,monospace">'+v+'</strong><span style="color:#b9b9b1;font-size:10px">'+suffix+'</span></div>';
+        }).join("");
+        return '<div style="font-size:12px"><div style="margin-bottom:5px;color:#b9b9b1;font-family:ui-monospace,Consolas,monospace">'+escapeHtml(rows[0].axisValue)+'</div>'+lines+'</div>';
+      } };
+  }
+  function escapeHtml(s){ return String(s).replace(/[&<>"']/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+  function brushToolbox(){
+    return { right:10, top:4, itemSize:15, itemGap:8, iconStyle:{borderColor:"#8a8a82"},
+      emphasis:{iconStyle:{borderColor:"#141414"}},
+      feature:{ brush:{type:["rect","clear"], title:{rect:"框选放大",clear:"清除框选"}} } };
+  }
+
+  /* ============ 同步缩放（程序化 guard；用户缩放 → 暂停并浮出继续胶囊） ============ */
+  function dispatchZoomToAll(start,end,exceptKey){
+    programmaticZoom = true;
+    charts.forEach((inst,key)=>{
+      if(key===exceptKey) return;
+      try{ inst.dispatchAction({type:"dataZoom", start:start, end:end}); }catch(e){}
+    });
+    programmaticZoom = false;
+  }
+  function onUserZoom(start,end){
+    state.zoom = {start:start,end:end};
+    if(!state.paused) setPaused(true);
+    updateRangeLabels();
+  }
+  function bindZoomEvents(key, inst){
+    if(inst.__boundZoom) return; inst.__boundZoom=true;
+    inst.on("datazoom",(e)=>{
+      if(programmaticZoom) return;
+      const dz = (e.batch && e.batch[0]) || e;
+      const start = dz.start!==undefined? dz.start : state.zoom.start;
+      const end = dz.end!==undefined? dz.end : state.zoom.end;
+      dispatchZoomToAll(start,end,key);
+      onUserZoom(start,end);
+    });
+    inst.on("brushSelected",(params)=>{
+      const areas=(params.areas||[]).filter(a=>a.coordRange && a.coordRange[0] && a.coordRange[0].length===2);
+      if(!areas.length) return;
+      const xRange = areas[0].coordRange[0];
+      const p0 = inst.convertFromPixel({seriesIndex:0}, xRange[0]);
+      const p1 = inst.convertFromPixel({seriesIndex:0}, xRange[1]);
+      const total = inst.getOption().xAxis[0].data.length;
+      if(!total||p0===null||p0===undefined||p1===null||p1===undefined) return;
+      const start = Math.max(0, Math.min(p0,p1)/total*100);
+      const end = Math.min(100, Math.max(p0,p1)/total*100);
+      if(end-start<1) return;
+      inst.dispatchAction({type:"brush", command:"clear", areas:[]});
+      programmaticZoom = true;
+      try{ inst.dispatchAction({type:"dataZoom", start:start, end:end}); }catch(err){}
+      programmaticZoom = false;
+      dispatchZoomToAll(start,end,key);
+      onUserZoom(start,end);
+    });
+  }
+
+  /* ============ 渲染：合图 / 分图 / 滑条 / 状态行 / 数据表 ============ */
+  const $=id=>document.getElementById(id);
+  let currentPoints = [];
+
+  function combinedOption(points){
+    const vis = visibleSeries();
+    const failVis = state.visible.failed;
+    const reqVis = vis.some(s=>s.group==="request");
+    const series = vis.map(s=>{
+      const idx = s.group==="request"? 2 : (s.key==="failed"? 1 : 0);
+      return seriesOption(s, points, idx, s.key==="processed");
+    });
+    const yAxis = [
+      axisFor(state.mode==="rate" ? "件/分钟" : "件", "#141414", true, "left", 0),
+      axisFor("失败", "#a53a12", failVis, "right", 0),
+    ];
+    if(reqVis) yAxis.push(axisFor("请求", "#ff4d00", true, "right", failVis? 38:0));
+    const rightAxes = Number(failVis)+Number(reqVis);
+    const rotate = narrow();
+    return {
+      animationDuration:220, animationDurationUpdate:0,
+      toolbox: brushToolbox(),
+      tooltip: tooltipFor(),
+      grid:{ left:10, right: rightAxes? 16+rightAxes*38 : 18, top:38,
+             bottom: rotate? 56 : 26, containLabel:true },
+      xAxis: xAxisOption(points, true),
+      yAxis: yAxis,
+      series: series,
+      dataZoom:[
+        {type:"inside", zoomOnMouseWheel:state.wheelZoom, moveOnMouseMove:false, brushSelect:true, preventDefaultMouseWheel:state.wheelZoom},
+        {type:"slider", show:false, start:state.zoom.start, end:state.zoom.end},
+      ],
+    };
+  }
+
+  function miniOption(s, points){
+    return {
+      animationDuration:220, animationDurationUpdate:0,
+      toolbox: brushToolbox(),
+      tooltip: tooltipFor(),
+      grid:{left:8,right:12,top:26,bottom: state.splitX? (narrow()?54:24):8, containLabel:true},
+      xAxis: xAxisOption(points, state.splitX),
+      yAxis:[ axisFor(s.label, s.color, true, "left", 0) ],
+      series:[ seriesOption(s, points, 0, true) ],
+      dataZoom:[
+        {type:"inside", zoomOnMouseWheel:state.wheelZoom, moveOnMouseMove:false, brushSelect:true, preventDefaultMouseWheel:state.wheelZoom},
+        {type:"slider", show:false, start:state.zoom.start, end:state.zoom.end},
+      ],
+    };
+  }
+
+  function sliderOption(points){
+    return {
+      animation:false,
+      grid:{left:10,right:14,top:4,bottom:2,containLabel:true},
+      xAxis:{type:"category",data:points.map(p=>p.label),boundaryGap:false,
+        axisLine:{show:false},axisTick:{show:false},axisLabel:{show:false},splitLine:{show:false}},
+      yAxis:[{type:"value",show:false,min:0,max:1}],
+      series:[{name:"__range",type:"line",data:points.map(()=>0),showSymbol:false,
+        lineStyle:{opacity:0},itemStyle:{opacity:0},tooltip:{show:false},silent:true}],
+      tooltip:{show:false},
+      dataZoom:[{type:"slider", show:true, height:22, bottom:2, showDetail:false, brushSelect:true,
+        borderColor:"transparent", backgroundColor:"#efefea", fillerColor:"rgba(255,77,0,.16)",
+        handleStyle:{color:"#ff4d00",borderColor:"#fff",borderWidth:2}, moveHandleStyle:{color:"#141414"},
+        textStyle:{color:"#8a8a82",fontSize:9},
+        start:state.zoom.start, end:state.zoom.end}],
+    };
+  }
+
+  function sliceByZoom(points){
+    const n=points.length; if(!n) return points;
+    const a=Math.floor(state.zoom.start/100*n), b=Math.max(a+1, Math.ceil(state.zoom.end/100*n));
+    return points.slice(a,b);
+  }
+
+  function updateRangeLabels(){
+    const win = sliceByZoom(currentPoints);
+    if(win.length){
+      $("rangeStart").textContent = win[0].label;
+      $("rangeEnd").textContent = win[win.length-1].label;
+    }
+    updateStatusLine(win);
+  }
+  function updateStatusLine(win){
+    const wText = state.windowKey==="full"? "整次运行" : "最近 "+(Number(state.windowKey)/60)+" 分钟";
+    const zoomText = win&&win.length? win[0].label+" – "+win[win.length-1].label : "";
+    $("statusLine").innerHTML =
+      "<span class='mono'>W <b>"+wText+"</b></span>"+
+      "<span class='mono'>S <b>"+(state.bucketSeconds/60)+" 分钟/桶</b></span>"+
+      "<span class='mono'>N <b>约 "+currentPoints.length+" 点</b></span>"+
+      "<span>单位 <b>"+(state.mode==="rate"?"每桶实际件/次":"累计件/次")+"</b></span>"+
+      "<span>可见 <b class='mono'>"+visibleSeries().length+"/"+SERIES.length+"</b></span>"+
+      (zoomText? "<span class='mono'>视角 <b>"+zoomText+"</b></span>":"")+
+      "<span class='follow'><span class='follow-dot"+(state.paused?" still":"")+"'></span>"+
+        (state.paused? "已暂停跟随（手动继续）":"跟随最新数据")+"</span>";
+    $("onePointHint").classList.toggle("show", currentPoints.length===1);
+  }
+
+  function renderTable(){
+    const ratePts = aggregate(slicedRaw());
+    const rows = sliceByZoom(ratePts);
+    const fmt=v=> v===null||v===undefined? "—" : v.toLocaleString("zh-CN");
+    let html = '<table class="data"><caption>运行分析数据表 · 原始桶值（速率口径，与累计视图不同）· 当前视角 '+rows.length+' 个桶 · 缺口（暂停）为 —，不补零。</caption><thead><tr>';
+    ["时间","处理","有效","失败","失败率","请求","重试","错误响应","429"].forEach(h=>{ html+="<th>"+h+"</th>"; });
+    html+="</tr></thead><tbody>";
+    rows.slice(0,120).forEach(p=>{
+      const fr = (p.processed&&p.failed!==null&&p.failed!==undefined&&p.processed)? (p.failed/p.processed*100).toFixed(1)+"%":"—";
+      html+="<tr><td class='mono'>"+p.label+"</td><td class='mono'>"+fmt(p.processed)+"</td><td class='mono'>"+fmt(p.valid)+"</td><td class='mono'>"+fmt(p.failed)+"</td><td class='mono'>"+fr+"</td><td class='mono'>"+fmt(p.requests)+"</td><td class='mono'>"+fmt(p.retries)+"</td><td class='mono'>"+fmt(p.errors)+"</td><td class='mono'>"+fmt(p.rate_limited)+"</td></tr>";
+    });
+    html+="</tbody></table>";
+    $("dataTableWrap").innerHTML = html;
+  }
+
+  function render(resetZoom){
+    syncControls();
+    if(resetZoom) state.zoom = {start:0,end:100};
+    currentPoints = displayPoints();
+    const vis = visibleSeries();
+    const alive = new Set();
+    const splitWanted = state.split && vis.length>=2;
+
+    $("mainChart").style.display = splitWanted? "none":"block";
+    $("splitGrid").classList.toggle("on", splitWanted);
+    $("chartEmpty").classList.toggle("show", vis.length===0);
+    $("stage").style.display = "";
+    $("mainChart").style.display = (vis.length===0 || splitWanted)? "none":"block";
+    $("sliderBand").style.display = vis.length===0? "none":"block";
+
+    if(vis.length>0 && !splitWanted){
+      alive.add("main");
+      const inst = ensureChart("main", $("mainChart"));
+      bindZoomEvents("main", inst);
+      const opt = combinedOption(currentPoints);
+      opt.dataZoom[1].start = state.zoom.start; opt.dataZoom[1].end = state.zoom.end;
+      applyOption(inst, opt, replayFall);
+      requestAnimationFrame(()=>resizeAll());
+    }
+    if(splitWanted){
+      const grid = $("splitGrid");
+      const wantKeys = vis.map(s=>s.key);
+      const existingKeys = Array.prototype.map.call(grid.children, el=>el.dataset.key);
+      if(existingKeys.join(",")!==wantKeys.join(",")){
+        grid.innerHTML="";
+        vis.forEach((s,i)=>{
+          const row=document.createElement("div");
+          row.className="mini-row layout-enter";
+          row.style.animationDelay=(i*60)+"ms";
+          row.dataset.key=s.key;
+          const holder=document.createElement("div");
+          holder.className="mini-chart"; holder.id="mini-"+s.key;
+          holder.setAttribute("role","img");
+          holder.setAttribute("aria-label", s.label+"曲线（分图）。完整数值见下方数据表。");
+          row.appendChild(holder); grid.appendChild(row);
+        });
+      }
+      vis.forEach(s=>{
+        const key="mini:"+s.key; alive.add(key);
+        const el=$("mini-"+s.key); if(!el) return;
+        const inst=ensureChart(key, el);
+        bindZoomEvents(key, inst);
+        const opt=miniOption(s, currentPoints);
+        opt.dataZoom[1].start=state.zoom.start; opt.dataZoom[1].end=state.zoom.end;
+        applyOption(inst, opt, replayFall);
+        requestAnimationFrame(()=>resizeAll());
+      });
+    }else{
+      $("splitGrid").innerHTML="";
+    }
+    if(vis.length>0 && currentPoints.length>=2){
+      alive.add("slider");
+      const sinst=ensureChart("slider", $("sliderChart"));
+      bindZoomEvents("slider", sinst);
+      setOptGuarded(sinst, sliderOption(currentPoints), {notMerge:true});
+      requestAnimationFrame(()=>resizeAll());
+    }
+    disposeStale(alive);
+    replayFall = false;
+    /* 空态时暂停胶囊让位给空态说明，避免浮层压在提示框上 */
+    $("pausePill").classList.toggle("show", state.paused && vis.length>0);
+    updateRangeLabels();
+    renderTable();
+    updateLockState();
+    updateChips();
+    updateTabs();
+    updateSheetSummary();
+  }
+
+  /* ============ 控制状态同步 ============ */
+  function setPaused(v){
+    state.paused = v;
+    $("pauseBtn").textContent = v? "继续跟随":"暂停跟随";
+    $("pauseBtn").setAttribute("aria-pressed", v?"true":"false");
+    $("pauseBtn").classList.toggle("is-paused", v);
+    $("pausePill").classList.toggle("show", v);
+    updateStatusLine(sliceByZoom(currentPoints));
+  }
+  function updateLockState(){
+    const vis = visibleSeries().length;
+    const locked = vis<2;
+    $("viewCombinedBtn").disabled = locked;
+    $("viewSplitBtn").disabled = locked;
+    $("splitLockHint").hidden = !locked;
+    if(locked){
+      const names = visibleSeries().map(s=>s.label).join("、") || "无";
+      $("splitLockHint").textContent = vis===0?
+        "无可见系列：开启至少 2 条后可切换分图。" :
+        "仅「"+names+"」1 条可见：分图/合图不生效，当前保持合图。开启第二条系列后恢复。";
+      if(state.split) state.split = false;
+    }
+    $("viewCombinedBtn").setAttribute("aria-pressed", state.split? "false":"true");
+    $("viewSplitBtn").setAttribute("aria-pressed", state.split? "true":"false");
+  }
+  function swatchBg(s){
+    if(!s.dash) return "repeating-linear-gradient(90deg,"+s.color+" 0 24px,"+s.color+" 24px 24px)";
+    const stops = []; let pos = 0;
+    /* dash 数组交替为 实/空 段，拼成 repeating 渐变前段，循环长度为总和 */
+    s.dash.forEach((len,idx)=>{
+      const on = idx%2===0;
+      stops.push((on? s.color : "transparent")+" "+pos+"px "+(pos+len)+"px");
+      pos += len;
+    });
+    return "repeating-linear-gradient(90deg,"+stops.join(",")+")";
+  }
+  const SYM_GLYPH = {circle:"●", diamond:"◆", triangle:"▲", rect:"■", roundRect:"▬"};
+  function updateChips(){
+    const wrap = $("chips"); wrap.innerHTML="";
+    SERIES.forEach(s=>{
+      const b=document.createElement("button");
+      b.type="button"; b.className="chip"+(state.visible[s.key]?"":" off");
+      b.setAttribute("aria-pressed", state.visible[s.key]?"true":"false");
+      b.setAttribute("aria-label", s.label+"（总数 "+totals[s.key].toLocaleString("zh-CN")+"），当前"+(state.visible[s.key]?"显示":"隐藏"));
+      b.innerHTML = '<span class="swatch" style="background:'+swatchBg(s)+'" aria-hidden="true"></span>'+
+        '<span class="sym" aria-hidden="true">'+(SYM_GLYPH[s.symbol]||"●")+'</span>'+
+        '<span class="name">'+s.label+'</span><span class="total mono">'+totals[s.key].toLocaleString("zh-CN")+'</span>';
+      b.addEventListener("click",()=>{
+        state.visible[s.key]=!state.visible[s.key];
+        if(visibleCount()<2) state.split=false;
+        persist(); render(false);
+      });
+      wrap.appendChild(b);
+    });
+  }
+  function placeTabIndicator(){
+    const active = document.querySelector('.tab-btn[aria-pressed="true"]');
+    const ind = $("tabIndicator");
+    if(!active || !ind){ if(ind) ind.style.opacity="0"; return; }
+    ind.style.opacity="1";
+    ind.style.left = active.offsetLeft+"px";
+    ind.style.top = active.offsetTop+"px";
+    ind.style.width = active.offsetWidth+"px";
+    ind.style.height = active.offsetHeight+"px";
+  }
+  function updateTabs(){
+    const act = activePreset();
+    document.querySelectorAll(".tab-btn").forEach(b=>{
+      b.setAttribute("aria-pressed", b.dataset.preset===act? "true":"false");
+    });
+    $("customNote").textContent = act? "隐藏的系列在这里找回" : "自定义组合 · 已偏离预设";
+    requestAnimationFrame(placeTabIndicator);
+  }
+  function updateSheetSummary(){
+    $("sheetSummary").textContent =
+      (state.split? "分图" : "合图")+" · "+(state.lineMode==="smooth"?"曲线":"折线")+" · "+(state.mode==="rate"?"速率":"累计")+
+      " · 线宽 "+state.lineWidth+(state.showSymbols?" · 节点":"");
+  }
+  function syncControls(){
+    $("windowSelect").value = state.windowKey;
+    $("bucketSelect").value = String(state.bucketSeconds);
+    $("lineStraightBtn").setAttribute("aria-pressed", state.lineMode==="straight"?"true":"false");
+    $("lineSmoothBtn").setAttribute("aria-pressed", state.lineMode==="smooth"?"true":"false");
+    $("modeRateBtn").setAttribute("aria-pressed", state.mode==="rate"?"true":"false");
+    $("modeCumBtn").setAttribute("aria-pressed", state.mode==="cumulative"?"true":"false");
+    $("symbolCheck").checked = state.showSymbols;
+    $("splitXCheck").checked = state.splitX;
+    $("animationCheck").checked = animOn();
+    $("animationCheck").disabled = reducedMotion;
+    $("wheelCheck").checked = state.wheelZoom;
+    $("lineWidthRange").value = state.lineWidth;
+    $("lineWidthOut").textContent = state.lineWidth;
+    $("scopeText").textContent = "本次运行 · "+(state.mode==="rate"?"速率：每桶实际件/次":"累计：自运行开始累计")+" · 数据截至 "+endLabel;
+    $("customToggle").setAttribute("aria-expanded", state.customOpen? "true":"false");
+    $("customPanel").classList.toggle("open", state.customOpen);
+    $("sheetToggle").setAttribute("aria-expanded", state.sheetOpen? "true":"false");
+    $("sheetPanel").classList.toggle("open", state.sheetOpen);
+  }
+
+  /* ============ 事件 ============ */
+  function applyPreset(key, fall){
+    SERIES.forEach(s=>{ state.visible[s.key] = PRESETS[key].includes(s.key); });
+    if(visibleCount()<2) state.split = false;
+    replayFall = !!fall;
+    persist(); render(false);
+  }
+  document.querySelectorAll(".tab-btn").forEach(b=>{
+    b.addEventListener("click",()=>applyPreset(b.dataset.preset, true));
+  });
+  $("customToggle").addEventListener("click",()=>{
+    state.customOpen = !state.customOpen;
+    persist(); syncControls();
+    setTimeout(()=>{ placeTabIndicator(); resizeAll(); }, 400);
+  });
+  $("allOnBtn").addEventListener("click",()=>{
+    SERIES.forEach(s=>{ state.visible[s.key]=true; });
+    replayFall = true; persist(); render(false);
+  });
+  $("invertBtn").addEventListener("click",()=>{
+    SERIES.forEach(s=>{ state.visible[s.key]=!state.visible[s.key]; });
+    if(visibleCount()<2) state.split=false;
+    replayFall = true; persist(); render(false);
+  });
+  $("emptyRecoverBtn").addEventListener("click",()=>applyPreset("output", true));
+
+  $("windowSelect").addEventListener("change",e=>{ state.windowKey=e.target.value; persist(); render(true); });
+  $("bucketSelect").addEventListener("change",e=>{ state.bucketSeconds=Number(e.target.value); persist(); render(true); });
+  $("resetViewBtn").addEventListener("click",()=>{
+    setPaused(false);
+    replayFall = false;
+    render(true);
+  });
+  $("pauseBtn").addEventListener("click",()=>setPaused(!state.paused));
+  $("resumeBtn").addEventListener("click",()=>setPaused(false));
+
+  $("viewCombinedBtn").addEventListener("click",()=>{ state.split=false; replayFall=true; persist(); render(false); });
+  $("viewSplitBtn").addEventListener("click",()=>{ state.split=true; replayFall=true; persist(); render(false); });
+  $("modeRateBtn").addEventListener("click",()=>{ state.mode="rate"; replayFall=true; persist(); render(false); });
+  $("modeCumBtn").addEventListener("click",()=>{ state.mode="cumulative"; replayFall=true; persist(); render(false); });
+  $("lineStraightBtn").addEventListener("click",()=>{ state.lineMode="straight"; persist(); render(false); });
+  $("lineSmoothBtn").addEventListener("click",()=>{ state.lineMode="smooth"; persist(); render(false); });
+  $("symbolCheck").addEventListener("change",e=>{ state.showSymbols=e.target.checked; persist(); render(false); });
+  $("splitXCheck").addEventListener("change",e=>{ state.splitX=e.target.checked; persist(); render(false); });
+  $("animationCheck").addEventListener("change",e=>{ state.animation=e.target.checked; if(state.animation) replayFall=true; persist(); render(false); });
+  $("wheelCheck").addEventListener("change",e=>{ state.wheelZoom=e.target.checked; persist(); render(false); });
+  $("lineWidthRange").addEventListener("input",e=>{ state.lineWidth=Number(e.target.value); $("lineWidthOut").textContent=state.lineWidth; persist(); render(false); });
+
+  $("sheetToggle").addEventListener("click",()=>{
+    state.sheetOpen = !state.sheetOpen;
+    persist(); syncControls();
+    setTimeout(()=>resizeAll(), 400);
+  });
+  $("tableToggle").addEventListener("click",()=>{
+    const p=$("tablePanel"); const open=!p.classList.contains("open");
+    p.classList.toggle("open",open);
+    $("tableToggle").textContent = open? "收起数据表":"展开数据表";
+    $("tableToggle").setAttribute("aria-expanded", open?"true":"false");
+  });
+
+  /* ============ 初始化 ============ */
+  syncControls();
+  render(true);
+  let resizeTimer = null;
+  window.addEventListener("resize",()=>{
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(()=>{ resizeAll(); placeTabIndicator(); }, 100);
+  });
+})();
+</script>
+</body>
+</html>
