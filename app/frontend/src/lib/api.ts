@@ -1250,6 +1250,7 @@ export interface WorkbenchRunConfig {
   language_check?: LanguageCheck | null;
   counts: TaskCounts;
   limits: WorkbenchRunLimits;
+  proxy: string | null;
   definition: {
     node_id: string;
     name: string;
@@ -1285,6 +1286,7 @@ export interface WorkbenchRunConfigUpdate {
     per_domain_rps?: number;
     delay_ms?: number;
   };
+  proxy?: string | null;
   sync_definition?: boolean;
   action?: "save" | "continue";
   reset_discovery?: boolean;
@@ -4977,6 +4979,26 @@ export interface ProxyOverview {
   discovered_at: string;
 }
 
+export interface ProxyEntry {
+  url: string;
+  port: number;
+  instance_id: string;
+  instance_label: string;
+  kind: "mixed" | "listener";
+  name: string;
+  country: string | null;
+  group: string | null;
+  alive: number | null;
+  total: number | null;
+  protocol: string;
+}
+
+export interface ProxyEntriesPayload {
+  entries: ProxyEntry[];
+  errors: Record<string, string>;
+  collected_at: string;
+}
+
 export interface ProxyWebshareGroup {
   key: string;
   label: string;
@@ -5312,6 +5334,10 @@ export interface ProxyManualInstanceInput {
 
 export function getProxyOverview(signal?: AbortSignal): Promise<ProxyOverview> {
   return getJson<ProxyOverview>("/api/proxies/overview", signal);
+}
+
+export function getProxyEntries(signal?: AbortSignal): Promise<ProxyEntriesPayload> {
+  return getJson<ProxyEntriesPayload>("/api/proxies/entries", signal);
 }
 
 export function getProxyInstances(

@@ -192,6 +192,7 @@ const runConfig: WorkbenchRunConfig = {
     per_domain_rps: null,
     delay_ms: 0,
   },
+  proxy: null,
   definition: {
     node_id: "n-1",
     name: "fixture.example",

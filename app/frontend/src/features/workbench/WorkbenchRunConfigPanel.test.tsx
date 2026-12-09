@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WorkbenchRunConfigPanel } from "./WorkbenchRunConfigPanel";
@@ -38,6 +38,7 @@ const config: WorkbenchRunConfig = {
     per_domain_rps: null,
     delay_ms: 0,
   },
+  proxy: null,
   definition: {
     node_id: "n-1",
     name: "fixture.example",
@@ -239,6 +240,182 @@ describe("WorkbenchRunConfigPanel", () => {
     fireEvent.click(await screen.findByRole("button", { name: "保存为下次运行" }));
     await waitFor(() => expect(patched).not.toBeNull());
     expect(patched).toMatchObject({ action: "save", sync_definition: true });
+  });
+
+  it("saves a proxy change for a running run", async () => {
+    let patched: Record<string, unknown> | null = null;
+    const running: WorkbenchRunConfig = {
+      ...config,
+      state: "RUNNING",
+      outcome: null,
+      stop_reason: null,
+      can_continue: false,
+      continue_hint: null,
+      proxy: "http://127.0.0.1:17397",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (String(url).includes("/api/workbench/runs/web-1/config")) {
+          if (init?.method === "PATCH") {
+            patched = JSON.parse(String(init.body)) as Record<string, unknown>;
+            return Response.json({
+              ...savedResult,
+              applied: {
+                run: true,
+                definition: true,
+                continued: false,
+                resume_required: true,
+              },
+              warnings: ["代理会在暂停并继续后生效。"],
+            });
+          }
+          return Response.json(running);
+        }
+        return Response.json({});
+      }),
+    );
+    renderWithQuery(
+      <WorkbenchRunConfigPanel taskId="web-1" readOnly={false} onSaved={vi.fn()} />,
+    );
+
+    const proxyInput = await screen.findByLabelText("代理（可选）");
+    expect(proxyInput).toHaveValue("http://127.0.0.1:17397");
+    fireEvent.change(proxyInput, {
+      target: { value: "http://127.0.0.1:17406" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存并应用" }));
+
+    await waitFor(() => expect(patched).not.toBeNull());
+    expect(patched).toMatchObject({
+      action: "save",
+      sync_definition: true,
+      proxy: "http://127.0.0.1:17406",
+    });
+    expect(await screen.findByText(/代理会在暂停并继续后生效/)).toBeVisible();
+  });
+
+  it("fills the proxy from a discovered entry", async () => {
+    let patched: Record<string, unknown> | null = null;
+    const paused: WorkbenchRunConfig = {
+      ...config,
+      state: "PAUSED",
+      can_continue: false,
+      continue_hint: null,
+      proxy: null,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (String(url).includes("/api/proxies/entries")) {
+          return Response.json({
+            entries: [
+              {
+                url: "http://127.0.0.1:17397",
+                port: 17397,
+                instance_id: "mh-1",
+                instance_label: "mihomo/webshare",
+                kind: "mixed",
+                name: "默认 mixed",
+                country: null,
+                group: null,
+                alive: null,
+                total: null,
+                protocol: "mixed",
+              },
+              {
+                url: "http://127.0.0.1:17406",
+                port: 17406,
+                instance_id: "mh-1",
+                instance_label: "mihomo/webshare",
+                kind: "listener",
+                name: "webshare-es",
+                country: "ES",
+                group: "WEBSHARE-ES",
+                alive: 10,
+                total: 16,
+                protocol: "mixed",
+              },
+            ],
+            errors: {},
+            collected_at: "2026-12-09T00:00:00Z",
+          });
+        }
+        if (String(url).includes("/api/workbench/runs/web-1/config")) {
+          if (init?.method === "PATCH") {
+            patched = JSON.parse(String(init.body)) as Record<string, unknown>;
+            return Response.json(savedResult);
+          }
+          return Response.json(paused);
+        }
+        return Response.json({});
+      }),
+    );
+    renderWithQuery(
+      <WorkbenchRunConfigPanel taskId="web-1" readOnly={false} onSaved={vi.fn()} />,
+    );
+
+    const instanceSelect = await screen.findByLabelText("代理实例");
+    expect(screen.getByLabelText("实例出口")).toBeDisabled();
+    await waitFor(() =>
+      expect(
+        within(instanceSelect).getByRole("option", {
+          name: /mihomo\/webshare（2）/,
+        }),
+      ).toBeInTheDocument(),
+    );
+    fireEvent.change(instanceSelect, { target: { value: "mh-1" } });
+    const entrySelect = screen.getByLabelText("实例出口");
+    await waitFor(() =>
+      expect(
+        within(entrySelect).getByRole("option", {
+          name: /ES · 17406 · 10\/16 可用/,
+        }),
+      ).toBeInTheDocument(),
+    );
+    fireEvent.change(entrySelect, {
+      target: { value: "http://127.0.0.1:17406" },
+    });
+    expect(screen.getByLabelText("代理（可选）")).toHaveValue("http://127.0.0.1:17406");
+    fireEvent.click(screen.getByRole("button", { name: "保存并应用" }));
+
+    await waitFor(() => expect(patched).not.toBeNull());
+    expect(patched).toMatchObject({ proxy: "http://127.0.0.1:17406" });
+  });
+
+  it("clears the run proxy to direct", async () => {
+    let patched: Record<string, unknown> | null = null;
+    const paused: WorkbenchRunConfig = {
+      ...config,
+      state: "PAUSED",
+      can_continue: false,
+      continue_hint: null,
+      proxy: "http://127.0.0.1:17397",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (String(url).includes("/api/workbench/runs/web-1/config")) {
+          if (init?.method === "PATCH") {
+            patched = JSON.parse(String(init.body)) as Record<string, unknown>;
+            return Response.json(savedResult);
+          }
+          return Response.json(paused);
+        }
+        return Response.json({});
+      }),
+    );
+    renderWithQuery(
+      <WorkbenchRunConfigPanel taskId="web-1" readOnly={false} onSaved={vi.fn()} />,
+    );
+
+    fireEvent.change(await screen.findByLabelText("代理（可选）"), {
+      target: { value: " " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存并应用" }));
+
+    await waitFor(() => expect(patched).not.toBeNull());
+    expect(patched).toMatchObject({ proxy: null });
   });
 
   it("explains why a cross-mode run cannot continue", async () => {

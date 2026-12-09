@@ -33,9 +33,34 @@ class FakeMonitor:
         if instance_id == "missing":
             raise ProxyError("PROXY_INSTANCE_NOT_FOUND", "不存在", 404)
         return {
-            "instance": {"id": instance_id, "label": "ch", "status": "online"},
-            "groups": [],
-            "listeners": [],
+            "instance": {
+                "id": instance_id,
+                "label": "ch",
+                "status": "online",
+                "mixed_port": 7897,
+            },
+            "groups": [
+                {"name": "G", "alive_count": 1, "member_count": 2},
+                {"name": "DEAD", "alive_count": 0, "member_count": 3},
+            ],
+            "listeners": [
+                {
+                    "name": "crawler-es",
+                    "port": 17406,
+                    "protocol": "mixed",
+                    "listen": "127.0.0.1",
+                    "country": "ES",
+                    "bound_group": "G",
+                },
+                {
+                    "name": "crawler-dead",
+                    "port": 17407,
+                    "protocol": "mixed",
+                    "listen": "127.0.0.1",
+                    "country": "DE",
+                    "bound_group": "DEAD",
+                },
+            ],
             "traffic": {},
             "connections": [],
         }
@@ -215,6 +240,20 @@ class ProxyRouteTests(unittest.TestCase):
         response = self.client.get("/api/proxies/instances/missing")
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json()["error"]["code"], "PROXY_INSTANCE_NOT_FOUND")
+
+    def test_entries_route_lists_usable_local_ports(self) -> None:
+        response = self.client.get("/api/proxies/entries")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(
+            [item["url"] for item in body["entries"]],
+            ["http://127.0.0.1:7897", "http://127.0.0.1:17406"],
+        )
+        listener = body["entries"][1]
+        self.assertEqual(listener["kind"], "listener")
+        self.assertEqual(listener["country"], "ES")
+        self.assertEqual(listener["alive"], 1)
+        self.assertEqual(listener["total"], 2)
 
     def test_action(self) -> None:
         response = self.client.post(

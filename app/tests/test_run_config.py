@@ -50,6 +50,7 @@ class RunConfigApiTests(unittest.TestCase):
         limits: dict[str, object] | None = None,
         *,
         collection_mode: str = "formal",
+        proxy: str | None = None,
     ) -> tuple[str, str]:
         group = self.client.post(
             "/api/workbench/groups", json={"name": "独立任务"}
@@ -71,6 +72,7 @@ class RunConfigApiTests(unittest.TestCase):
                     "max_seconds": 60,
                     "max_attempts": 1,
                 },
+                **({"proxy": proxy} if proxy is not None else {}),
             },
         )
         self.assertEqual(created.status_code, 201, created.text)
@@ -345,6 +347,108 @@ class RunConfigApiTests(unittest.TestCase):
         self.assertEqual(config["limits"]["concurrency"], 4)
         self.assertEqual(config["limits"]["per_domain_rps"], 3.5)
         self.assertEqual(config["limits"]["delay_ms"], 250)
+
+    def test_save_updates_run_proxy_and_requires_resume(self) -> None:
+        _, node_id = self.create_task_node(proxy="http://127.0.0.1:17397")
+        task_id = self.start_task(node_id)
+        claimed = self.store.claim_tasks("test-worker", 1, 60)
+        self.assertEqual(claimed[0][0].state, "RUNNING")
+
+        updated = self.client.patch(
+            f"/api/workbench/runs/{task_id}/config",
+            json={
+                "proxy": "http://127.0.0.1:17406",
+                "sync_definition": True,
+                "action": "save",
+            },
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        applied = updated.json()["applied"]
+        self.assertTrue(applied["run"])
+        self.assertTrue(applied["definition"])
+        self.assertTrue(applied["resume_required"])
+        self.assertIn("代理会在暂停并继续后生效。", updated.json()["warnings"])
+        task = self.store.get_task(task_id)
+        self.assertIsNotNone(task)
+        assert task is not None
+        self.assertEqual(task.input["proxy"], "http://127.0.0.1:17406")
+        definition = self.store.get_workbench_task_def(node_id)
+        self.assertIsNotNone(definition)
+        assert definition is not None
+        self.assertEqual(definition.proxy, "http://127.0.0.1:17406")
+        config = self.client.get(f"/api/workbench/runs/{task_id}/config").json()
+        self.assertEqual(config["proxy"], "http://127.0.0.1:17406")
+
+    def test_save_clears_run_proxy_to_direct(self) -> None:
+        _, node_id = self.create_task_node(proxy="http://127.0.0.1:17397")
+        task_id = self.start_task(node_id)
+
+        updated = self.client.patch(
+            f"/api/workbench/runs/{task_id}/config",
+            json={"proxy": None, "sync_definition": True, "action": "save"},
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertFalse(updated.json()["applied"]["resume_required"])
+        task = self.store.get_task(task_id)
+        self.assertIsNotNone(task)
+        assert task is not None
+        self.assertNotIn("proxy", task.input)
+        definition = self.store.get_workbench_task_def(node_id)
+        self.assertIsNotNone(definition)
+        assert definition is not None
+        self.assertIsNone(definition.proxy)
+        config = self.client.get(f"/api/workbench/runs/{task_id}/config").json()
+        self.assertIsNone(config["proxy"])
+
+    def test_save_rejects_proxy_with_credentials(self) -> None:
+        _, node_id = self.create_task_node()
+        task_id = self.start_task(node_id)
+
+        rejected = self.client.patch(
+            f"/api/workbench/runs/{task_id}/config",
+            json={
+                "proxy": "http://user:secret@127.0.0.1:8080",
+                "sync_definition": True,
+                "action": "save",
+            },
+        )
+        self.assertEqual(rejected.status_code, 422, rejected.text)
+        self.assertIn("不能包含账号或密码", rejected.text)
+        task = self.store.get_task(task_id)
+        self.assertIsNotNone(task)
+        assert task is not None
+        self.assertNotIn("proxy", task.input)
+
+    def test_finished_run_proxy_only_updates_definition(self) -> None:
+        _, node_id = self.create_task_node(proxy="http://127.0.0.1:17397")
+        task_id = self.start_task(node_id)
+        self.mark_budget_exhausted(
+            task_id,
+            stop_detail="task budget exhausted",
+            pending_products=0,
+        )
+
+        updated = self.client.patch(
+            f"/api/workbench/runs/{task_id}/config",
+            json={
+                "proxy": "http://127.0.0.1:17406",
+                "sync_definition": True,
+                "action": "save",
+            },
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        applied = updated.json()["applied"]
+        self.assertFalse(applied["run"])
+        self.assertTrue(applied["definition"])
+        self.assertIn("已结束运行的实际出口不变。", updated.json()["warnings"])
+        task = self.store.get_task(task_id)
+        self.assertIsNotNone(task)
+        assert task is not None
+        self.assertEqual(task.input["proxy"], "http://127.0.0.1:17397")
+        definition = self.store.get_workbench_task_def(node_id)
+        self.assertIsNotNone(definition)
+        assert definition is not None
+        self.assertEqual(definition.proxy, "http://127.0.0.1:17406")
 
     def test_save_unlimited_adds_cancellation_warning(self) -> None:
         _, node_id = self.create_task_node()

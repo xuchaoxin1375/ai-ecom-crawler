@@ -93,6 +93,7 @@ from ..image_proxy import (
     image_proxy_attempts,
     load_image_proxy,
     validate_image_proxy,
+    validate_proxy_url,
 )
 from ..manual.service import (
     ENABLED_SETTING_KEY as MANUAL_ENABLED_SETTING_KEY,
@@ -421,6 +422,7 @@ class WorkbenchRunRateUpdate(BaseModel):
 class WorkbenchRunConfigUpdate(BaseModel):
     limits: WorkbenchRunLimitsUpdate | None = None
     rate: WorkbenchRunRateUpdate | None = None
+    proxy: str | None = Field(default=None, max_length=500)
     sync_definition: bool = True
     action: Literal["save", "continue"] = "save"
     reset_discovery: bool = False
@@ -4103,6 +4105,7 @@ def _workbench_run_config_payload(
         "language_check": result.get("language_check") or None,
         "counts": counts,
         "limits": limits,
+        "proxy": str(task.input.get("proxy") or "").strip() or None,
         "definition": (
             {
                 "node_id": definition.node_id,
@@ -8148,6 +8151,103 @@ def create_app(
             return monitor.overview()
         except ProxyError as exc:
             raise proxy_error(exc) from exc
+
+    @app.get("/api/proxies/entries")
+    def proxy_entries() -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            instances = monitor.list_instances()
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
+        entries: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        errors: dict[str, str] = {}
+
+        def add(item: dict[str, Any]) -> None:
+            if item["url"] in seen:
+                return
+            seen.add(item["url"])
+            entries.append(item)
+
+        for instance in instances:
+            if str(instance.get("status") or "") != "online":
+                continue
+            instance_id = str(instance.get("id") or "")
+            try:
+                snapshot = monitor.snapshot(instance_id)
+            except ProxyError as exc:
+                errors[instance_id] = exc.message
+                continue
+            public = snapshot.get("instance") or {}
+            label = str(public.get("label") or instance.get("label") or instance_id)
+            mixed_port = public.get("mixed_port")
+            if mixed_port:
+                port = int(mixed_port)
+                add(
+                    {
+                        "url": f"http://127.0.0.1:{port}",
+                        "port": port,
+                        "instance_id": instance_id,
+                        "instance_label": label,
+                        "kind": "mixed",
+                        "name": "默认 mixed",
+                        "country": None,
+                        "group": None,
+                        "alive": None,
+                        "total": None,
+                        "protocol": "mixed",
+                    }
+                )
+            groups = {
+                str(group.get("name")): group
+                for group in snapshot.get("groups") or []
+                if group.get("name")
+            }
+            for listener in snapshot.get("listeners") or []:
+                group_name = str(listener.get("bound_group") or "").strip()
+                if not group_name:
+                    continue
+                group = groups.get(group_name)
+                if group is None:
+                    continue
+                alive = int(group.get("alive_count") or 0)
+                if alive <= 0:
+                    continue
+                port = listener.get("port")
+                if not port:
+                    continue
+                host = str(listener.get("listen") or "127.0.0.1")
+                if host in {"", "0.0.0.0", "::"}:
+                    host = "127.0.0.1"
+                port = int(port)
+                add(
+                    {
+                        "url": f"http://{host}:{port}",
+                        "port": port,
+                        "instance_id": instance_id,
+                        "instance_label": label,
+                        "kind": "listener",
+                        "name": str(listener.get("name") or ""),
+                        "country": str(listener.get("country") or "") or None,
+                        "group": group_name,
+                        "alive": alive,
+                        "total": int(group.get("member_count") or 0),
+                        "protocol": str(listener.get("protocol") or "mixed"),
+                    }
+                )
+        entries.sort(
+            key=lambda entry: (
+                entry["instance_label"],
+                0 if entry["kind"] == "mixed" else 1,
+                entry["country"] or "",
+                entry["port"],
+            )
+        )
+        return {
+            "entries": entries,
+            "errors": errors,
+            "collected_at": utc_now(),
+        }
 
     @app.get("/api/proxies/instances/{instance_id}")
     def proxy_instance(instance_id: str) -> dict[str, Any]:
@@ -12310,7 +12410,20 @@ def create_app(
             merged_limits["max_attempts"] = int(limits_update["max_attempts"])
         merged_input = dict(task.input)
         merged_rate = dict(task.input.get("rate_policy") or {})
-        run_changed = any(
+        proxy_update = "proxy" in payload.model_fields_set
+        proxy_value: str | None = None
+        if proxy_update:
+            raw_proxy = str(payload.proxy or "").strip()
+            if raw_proxy:
+                try:
+                    proxy_value = validate_proxy_url(raw_proxy)
+                except ImageProxyConfigError as exc:
+                    raise _error("INVALID_PROXY", str(exc), 422) from exc
+            if proxy_value:
+                merged_input["proxy"] = proxy_value
+            else:
+                merged_input.pop("proxy", None)
+        run_changed = proxy_update or any(
             key in limits_update
             for key in (
                 "max_urls",
@@ -12321,7 +12434,7 @@ def create_app(
                 "max_sitemaps",
             )
         )
-        resume_required = False
+        resume_required = proxy_update and task.state in {"RUNNING", "PAUSING"}
         if "concurrency" in rate_update:
             value = int(rate_update["concurrency"])
             merged_limits["concurrency"] = {
@@ -12406,8 +12519,16 @@ def create_app(
                 applied_run = True
             updated = store.get_task(task_id) or task
             if resume_required:
+                pending_fields: list[str] = []
+                if any(
+                    key in rate_update
+                    for key in ("concurrency", "per_domain_rps", "delay_ms")
+                ):
+                    pending_fields.append("并发、每域 RPS 和请求间隔")
+                if proxy_update:
+                    pending_fields.append("代理")
                 warnings.append(
-                    "并发、每域 RPS 和请求间隔会在暂停并继续后生效。"
+                    f"{'、'.join(pending_fields)}会在暂停并继续后生效。"
                 )
             if task.state == "RUNNING" and any(
                 key in limits_update
@@ -12419,6 +12540,8 @@ def create_app(
         elif definition is not None:
             updated = task
             warnings.append("历史运行限额不变；新参数只用于之后的运行。")
+            if proxy_update:
+                warnings.append("已结束运行的实际出口不变。")
         else:
             raise _error(
                 "TASK_NOT_EDITABLE",
@@ -12444,6 +12567,7 @@ def create_app(
                     definition.node_id,
                     utc_now(),
                     limits=definition_limits,
+                    **({"proxy": proxy_value} if proxy_update else {}),
                 )
                 definition_updated = True
             except (KeyError, ValueError) as exc:

@@ -4344,6 +4344,18 @@
               }
             ]
           },
+          "proxy": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxy"
+          },
           "rate": {
             "anyOf": [
               {
@@ -7225,6 +7237,26 @@
           }
         },
         "summary": "Proxy Discover"
+      }
+    },
+    "/api/proxies/entries": {
+      "get": {
+        "operationId": "proxy_entries_api_proxies_entries_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Entries Api Proxies Entries Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Proxy Entries"
       }
     },
     "/api/proxies/instances": {

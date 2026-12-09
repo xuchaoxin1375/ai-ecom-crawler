@@ -2,15 +2,17 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, RotateCcw, Save, SlidersHorizontal } from "lucide-react";
 import {
+  getProxyEntries,
   getWorkbenchRunConfig,
   updateWorkbenchRunConfig,
+  type ProxyEntry,
   type WorkbenchRunConfig,
   type WorkbenchRunConfigResult,
   type WorkbenchRunConfigUpdate,
 } from "../../lib/api";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { Checkbox, Input } from "../../components/ui/Input";
+import { Checkbox, Input, Select } from "../../components/ui/Input";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import {
@@ -29,6 +31,7 @@ interface RunConfigFormState {
   concurrency: string;
   perDomainRps: string;
   delayMs: string;
+  proxy: string;
 }
 
 interface WorkbenchRunConfigPanelProps {
@@ -41,6 +44,16 @@ function optionalText(value: number | null | undefined): string {
   return value === null || value === undefined ? "" : String(value);
 }
 
+function proxyEntryLabel(entry: ProxyEntry): string {
+  const where =
+    entry.kind === "mixed" ? "默认 mixed" : entry.country || entry.name || "监听";
+  const health =
+    entry.alive !== null && entry.total !== null
+      ? ` · ${entry.alive}/${entry.total} 可用`
+      : "";
+  return `${where} · ${entry.port}${health}`;
+}
+
 function formFromConfig(config: WorkbenchRunConfig): RunConfigFormState {
   return {
     maxProducts: optionalText(config.limits.max_products),
@@ -51,6 +64,7 @@ function formFromConfig(config: WorkbenchRunConfig): RunConfigFormState {
     concurrency: optionalText(config.limits.concurrency),
     perDomainRps: optionalText(config.limits.per_domain_rps),
     delayMs: optionalText(config.limits.delay_ms),
+    proxy: config.proxy ?? "",
   };
 }
 
@@ -111,6 +125,14 @@ export function WorkbenchRunConfigPanel({
         : false;
     },
   });
+  const entriesQuery = useQuery({
+    queryKey: ["workbench-run-proxy-entries"],
+    queryFn: ({ signal }) => getProxyEntries(signal),
+    enabled: Boolean(taskId),
+    staleTime: 30_000,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
 
   if (!taskId) {
     return (
@@ -158,9 +180,12 @@ export function WorkbenchRunConfigPanel({
   return (
     <div role="tabpanel" aria-label="运行配置" className="flex min-h-0 flex-1 flex-col">
       <RunConfigForm
-        key={`${config.task_id}:${config.state}:${JSON.stringify(config.limits)}`}
+        key={`${config.task_id}:${config.state}:${JSON.stringify(config.limits)}:${config.proxy ?? ""}`}
         config={config}
         readOnly={readOnly}
+        proxyEntries={entriesQuery.data?.entries ?? []}
+        proxyEntriesLoading={entriesQuery.isPending}
+        proxyEntriesError={entriesQuery.isError}
         onSaved={(result) => {
           onSaved(result);
           void queryClient.invalidateQueries({
@@ -175,10 +200,16 @@ export function WorkbenchRunConfigPanel({
 function RunConfigForm({
   config,
   readOnly,
+  proxyEntries,
+  proxyEntriesLoading,
+  proxyEntriesError,
   onSaved,
 }: {
   config: WorkbenchRunConfig;
   readOnly: boolean;
+  proxyEntries: ProxyEntry[];
+  proxyEntriesLoading: boolean;
+  proxyEntriesError: boolean;
   onSaved: (result: WorkbenchRunConfigResult) => void;
 }) {
   const isFormal = config.collection_mode === "formal";
@@ -187,6 +218,7 @@ function RunConfigForm({
   const initial = formFromConfig(config);
   const [syncDefinition, setSyncDefinition] = useState(Boolean(config.definition));
   const [resetDiscovery, setResetDiscovery] = useState(Boolean(config.reset_discovery));
+  const [instanceChoice, setInstanceChoice] = useState<string | null>(null);
   const [busy, setBusy] = useState<"save" | "continue" | "">("");
   const [localError, setLocalError] = useState("");
   const [notice, setNotice] = useState("");
@@ -200,6 +232,27 @@ function RunConfigForm({
       numberTextEquals(form.perDomainRps, rateDefaults.per_domain_rps) &&
       numberTextEquals(form.delayMs, rateDefaults.delay_ms)
     : true;
+  const proxyText = form.proxy.trim();
+  const matchedEntry = proxyEntries.find((entry) => entry.url === proxyText);
+  const instanceFilter = instanceChoice ?? matchedEntry?.instance_id ?? "";
+  const instanceEntries = instanceFilter
+    ? proxyEntries.filter((entry) => entry.instance_id === instanceFilter)
+    : [];
+  const entryValue = instanceEntries.some((entry) => entry.url === proxyText)
+    ? proxyText
+    : "";
+  const instanceOptions = new Map<string, { label: string; count: number }>();
+  for (const entry of proxyEntries) {
+    const current = instanceOptions.get(entry.instance_id);
+    if (current) {
+      current.count += 1;
+    } else {
+      instanceOptions.set(entry.instance_id, {
+        label: entry.instance_label,
+        count: 1,
+      });
+    }
+  }
 
   const counts = config.counts ?? {};
   const pendingProducts = Number(counts.pending_products ?? 0);
@@ -318,10 +371,17 @@ function RunConfigForm({
     required("concurrency", rate, "concurrency", "并发", 1, 8);
     required("perDomainRps", rate, "per_domain_rps", "每域 RPS", 0.1, 10);
     required("delayMs", rate, "delay_ms", "请求间隔", 0, 10000);
+    const proxyText = form.proxy.trim();
+    const proxyChanged = proxyText !== initial.proxy.trim();
+    if (proxyChanged && proxyText.length > 500) {
+      validationError = "代理 URL 不能超过 500 个字符";
+    } else if (proxyChanged && proxyText && !/^(https?|socks5):\/\//i.test(proxyText)) {
+      validationError = "代理 URL 只支持 http、https 或 socks5";
+    }
     if (validationError) return { body: {}, error: validationError };
 
     const hasRunChanges =
-      Object.keys(limits).length > 0 || Object.keys(rate).length > 0;
+      Object.keys(limits).length > 0 || Object.keys(rate).length > 0 || proxyChanged;
     if (action === "save" && !hasRunChanges && !syncDefinition) {
       return { body: {}, error: "没有需要保存的修改" };
     }
@@ -344,6 +404,9 @@ function RunConfigForm({
     }
     if (Object.keys(rate).length > 0) {
       body.rate = rate as WorkbenchRunConfigUpdate["rate"];
+    }
+    if (proxyChanged) {
+      body.proxy = proxyText || null;
     }
     return { body, error: "" };
   }
@@ -380,7 +443,7 @@ function RunConfigForm({
 
   const stateHint = editable
     ? config.state === "RUNNING"
-      ? "预算在下一个工作项边界生效；并发、RPS 和请求间隔需暂停并继续后生效。"
+      ? "预算在下一个工作项边界生效；并发、RPS、请求间隔和代理需暂停并继续后生效。"
       : "保存后在本运行恢复或领取时生效。"
     : config.cross_mode
       ? "该运行按原采集模式执行，不能跨模式续采；保存只影响任务的下次运行。"
@@ -681,6 +744,82 @@ function RunConfigForm({
             </div>
           </fieldset>
         </div>
+
+        <fieldset className="mt-3 rounded-panel border border-line bg-surface-muted p-3">
+          <legend className="px-1 text-xs font-medium text-ink-3">出口</legend>
+          <label className="block text-[11px] text-ink-3" htmlFor="run-proxy">
+            代理（可选）
+            <Input
+              id="run-proxy"
+              className="mt-1 h-8 max-w-xl"
+              value={form.proxy}
+              maxLength={500}
+              placeholder="http://127.0.0.1:17397"
+              disabled={readOnly}
+              onChange={(event) => patchForm({ proxy: event.target.value })}
+            />
+          </label>
+          <div className="mt-2 grid max-w-xl gap-2 sm:grid-cols-2">
+            <label
+              className="block text-[11px] text-ink-3"
+              htmlFor="run-proxy-instance"
+            >
+              代理实例
+              <Select
+                id="run-proxy-instance"
+                className="mt-1 h-8"
+                value={instanceFilter}
+                disabled={readOnly || proxyEntriesLoading}
+                onChange={(event) => {
+                  setInstanceChoice(event.target.value);
+                  setLocalError("");
+                  setNotice("");
+                }}
+              >
+                <option value="">
+                  {proxyEntriesLoading
+                    ? "正在读取已发现实例…"
+                    : proxyEntriesError
+                      ? "读取失败，可手动填写"
+                      : "选择实例"}
+                </option>
+                {Array.from(instanceOptions.entries()).map(([id, item]) => (
+                  <option key={id} value={id}>
+                    {item.label}（{item.count}）
+                  </option>
+                ))}
+              </Select>
+            </label>
+            <label className="block text-[11px] text-ink-3" htmlFor="run-proxy-entry">
+              实例出口
+              <Select
+                id="run-proxy-entry"
+                className="mt-1 h-8"
+                value={entryValue}
+                disabled={readOnly || !instanceFilter}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (!value) return;
+                  patchForm({ proxy: value === "__direct__" ? "" : value });
+                }}
+              >
+                <option value="">{instanceFilter ? "选择出口" : "先选择实例"}</option>
+                <option value="__direct__">直连（清空代理）</option>
+                {instanceEntries.map((entry) => (
+                  <option key={entry.url} value={entry.url}>
+                    {proxyEntryLabel(entry)}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          </div>
+          <p className="mt-2 text-[10.5px] leading-4 text-ink-3">
+            先选实例再选出口；只列在线实例的 mixed
+            口和有可用节点的国家监听口。留空表示直连；支持 http、https 或
+            socks5，不支持在 URL 中写账号密码。运行中修改需暂停并继续后生效。
+            {proxyEntriesError ? " 读取已发现代理失败，请直接填写上方 URL。" : ""}
+          </p>
+        </fieldset>
 
         <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-ink-2">
           {config.definition ? (
