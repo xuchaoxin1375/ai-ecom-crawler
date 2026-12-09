@@ -15,6 +15,8 @@ interface TabsProps<K extends string> {
   ariaLabel: string;
   counts?: Partial<Record<K, number>>;
   className?: string;
+  /** sm keeps a 32px desktop height for toolbars; touch height stays 44px. */
+  size?: "sm" | "md";
 }
 
 /**
@@ -30,6 +32,7 @@ export function Tabs<K extends string>({
   ariaLabel,
   counts,
   className,
+  size = "md",
 }: TabsProps<K>) {
   const index = items.findIndex((item) => item.key === value);
   const listRef = useRef<HTMLDivElement>(null);
@@ -89,11 +92,14 @@ export function Tabs<K extends string>({
                 onChange(item.key);
               }
             }}
-            className={
+            className={cn(
+              size === "sm"
+                ? "shrink-0 rounded-control px-2.5 py-2.5 text-xs sm:py-1"
+                : "shrink-0 rounded-control px-3 py-1.5 text-sm",
               selected
-                ? "shrink-0 rounded-control bg-surface px-3 py-1.5 text-sm font-semibold text-ink shadow-raised"
-                : "shrink-0 rounded-control px-3 py-1.5 text-sm text-ink-2 hover:bg-surface hover:text-ink"
-            }
+                ? "bg-surface font-semibold text-ink shadow-raised"
+                : "text-ink-2 hover:bg-surface hover:text-ink",
+            )}
           >
             {item.label}
             {count ? (

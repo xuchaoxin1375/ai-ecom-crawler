@@ -70,6 +70,11 @@ describe("TaskItemsSection discovery columns", () => {
 
     expect(await screen.findByText("分类/列表翻页")).toBeVisible();
     expect(screen.getByText("https://fixture.test/c/1")).toBeVisible();
+    expect(screen.getByText("第 1–1 条，共 1 条 · 第 1/1 页")).toBeVisible();
+    expect(screen.getByRole("tab", { name: "商品" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
 
     fireEvent.change(screen.getByLabelText("按来源筛选"), {
       target: { value: "sitemap" },
@@ -80,5 +85,14 @@ describe("TaskItemsSection discovery columns", () => {
     });
     expect(await screen.findByText("https://fixture.test/sitemap.xml")).toBeVisible();
     expect(screen.getByText("站点地图")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("tab", { name: "网址" }));
+    await waitFor(() => {
+      expect(calls.at(-1)).toContain("kind=url");
+    });
+    expect(screen.getByRole("tab", { name: "网址" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
   });
 });

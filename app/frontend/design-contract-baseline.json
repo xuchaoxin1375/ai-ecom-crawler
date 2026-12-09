@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-06",
+  "updated": "2026-12-09",
   "policy": "docs/120-前端开发契约.md",
   "exceptions": [
     {
@@ -29,13 +29,6 @@
       "count": 1,
       "reason": "任务详情筛选区的既有紧凑选择器。",
       "review": "任务详情筛选下一次改版时迁移 Select；不得新增原生选择器。"
-    },
-    {
-      "file": "src/features/tasks/TaskItemsSection.tsx",
-      "pattern": "select",
-      "count": 1,
-      "reason": "任务明细的类型／状态筛选，需要与明细工具栏同高。",
-      "review": "明细工具栏下一次改版时迁移 Select；不得新增原生选择器。"
     },
     {
       "file": "src/features/tasks/analysis/AnalysisDataTable.tsx",

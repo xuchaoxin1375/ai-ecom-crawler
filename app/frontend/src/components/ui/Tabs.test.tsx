@@ -30,6 +30,26 @@ describe("Tabs", () => {
     expect(onChange).toHaveBeenCalledWith("pools");
   });
 
+  it("renders compact sm tabs for toolbars", () => {
+    const onChange = vi.fn();
+    render(
+      <Tabs
+        size="sm"
+        items={items}
+        value="instances"
+        onChange={onChange}
+        ariaLabel="运行明细类型"
+      />,
+    );
+
+    const instances = screen.getByRole("tab", { name: "mihomo 实例" });
+    expect(instances).toHaveClass("text-xs");
+    expect(instances).toHaveClass("sm:py-1");
+
+    fireEvent.click(screen.getByRole("tab", { name: /代理池/ }));
+    expect(onChange).toHaveBeenCalledWith("pools");
+  });
+
   it("supports arrow, Home and End navigation", () => {
     const onChange = vi.fn();
     render(

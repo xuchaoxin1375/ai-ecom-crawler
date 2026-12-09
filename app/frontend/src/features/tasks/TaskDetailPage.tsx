@@ -98,7 +98,7 @@ const RunAnalysisPanel = lazy(() =>
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3 px-4 py-2.5">
+    <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-3 py-2.5">
       <dt className="text-xs text-ink-3">{label}</dt>
       <dd className="min-w-0 text-xs leading-5 text-ink-2">{children}</dd>
     </div>
@@ -157,20 +157,20 @@ function DetailSkeleton() {
 const TASK_VIEWS = ["data", "quality", "analysis", "requests", "detail"] as const;
 type TaskView = (typeof TASK_VIEWS)[number];
 
-const TASK_GROUP_ORDER = ["result", "quality", "diagnosis"] as const;
+const TASK_GROUP_ORDER = ["result", "quality", "analysis", "diagnosis"] as const;
 type TaskGroup = (typeof TASK_GROUP_ORDER)[number];
 
 const TASK_GROUP_LABELS: Record<TaskGroup, string> = {
   result: "结果",
   quality: "验收",
+  analysis: "运行分析",
   diagnosis: "诊断",
 };
 
-const DIAGNOSIS_VIEWS = ["analysis", "requests", "detail"] as const;
+const DIAGNOSIS_VIEWS = ["requests", "detail"] as const;
 type DiagnosisView = (typeof DIAGNOSIS_VIEWS)[number];
 
 const DIAGNOSIS_LABELS: Record<DiagnosisView, string> = {
-  analysis: "运行分析",
   requests: "请求日志",
   detail: "技术明细",
 };
@@ -192,17 +192,19 @@ function parseTaskView(value: string | null): TaskView {
 function taskGroupForView(view: TaskView): TaskGroup {
   if (view === "data") return "result";
   if (view === "quality") return "quality";
+  if (view === "analysis") return "analysis";
   return "diagnosis";
 }
 
 function defaultViewForGroup(group: TaskGroup): TaskView {
   if (group === "result") return "data";
   if (group === "quality") return "quality";
-  return "analysis";
+  if (group === "analysis") return "analysis";
+  return "requests";
 }
 
 function isDiagnosisView(view: TaskView): view is DiagnosisView {
-  return view === "analysis" || view === "requests" || view === "detail";
+  return view === "requests" || view === "detail";
 }
 
 function newStartRequestId(): string {
@@ -246,7 +248,7 @@ export function TaskDetailPage() {
   const activeGroup = taskGroupForView(activeView);
   const diagnosisView: DiagnosisView = isDiagnosisView(activeView)
     ? activeView
-    : "analysis";
+    : "requests";
   const failedOnly = searchParams.get("items") === "failed";
   const newFeedback = searchParams.get("feedback") === "new";
   const returnTo = readListReturn(location.state);
@@ -990,71 +992,80 @@ export function TaskDetailPage() {
         <div className="border-b border-line px-4 py-4 sm:px-5">
           <h2 className="text-[17px] leading-6 font-semibold text-ink">技术明细</h2>
           <p className="mt-0.5 text-xs leading-5 text-ink-3">
-            状态、规则、构建来源和站点；低频技术信息不占结果首屏。
+            运行编号、规则、构建来源与站点；状态、停止原因和更新时间见页头。
           </p>
         </div>
-        <dl className="grid grid-cols-1 gap-x-6 px-4 py-2 sm:grid-cols-2 sm:px-5">
-          <Fact label="运行编号">
-            <code className="break-all font-mono text-[11px]">{task.task_id}</code>
-          </Fact>
-          <Fact label="类型">{taskTypeLabel(task.task_type)}</Fact>
-          <Fact label="结果规则">
-            <code className="font-mono text-[11px]">
-              {task.plan_id}@{task.plan_version}
-            </code>
-          </Fact>
-          <Fact label="任务当前规则">
-            {activeVersion ? (
-              <span>
-                <code className="font-mono text-[11px]">
-                  {task.rule?.rule_id ?? task.plan_id}@{activeVersion}
+        <div className="space-y-4 px-4 py-3 sm:px-5">
+          <div>
+            <h3 className="text-xs font-semibold text-ink-2">运行与规则</h3>
+            <dl className="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
+              <Fact label="运行编号">
+                <code className="break-all font-mono text-[11px]">{task.task_id}</code>
+              </Fact>
+              <Fact label="结果规则">
+                <code className="break-all font-mono text-[11px]">
+                  {task.plan_id}@{task.plan_version}
                 </code>
-                <span className="ml-1 text-ink-3">
-                  {stale ? "（新于结果）" : "（与结果一致）"}
-                </span>
-              </span>
-            ) : (
-              "—"
-            )}
-          </Fact>
-          <Fact label="构建来源">
-            {relatedBuild ? (
-              <span>
-                <Link
-                  className="font-medium text-accent hover:underline"
-                  to={`/builds/${encodeURIComponent(relatedBuild.build_id)}?view=logs`}
-                >
-                  {relatedBuild.build_id}
-                </Link>
-                <span className="ml-1 text-ink-3">
-                  {relatedBuildMatchesRule ? "（与结果规则一致）" : "（站点最近构建）"}
-                </span>
-              </span>
-            ) : buildsQuery.isPending ? (
-              "读取中…"
-            ) : (
-              "未找到关联构建"
-            )}
-          </Fact>
-          <Fact label="市场">{task.market || "—"}</Fact>
-          <Fact label="站点">{task.site_key || "—"}</Fact>
-          <Fact label="停止原因">{stopReasonLabel(task.stop_reason)}</Fact>
-          <Fact label="更新方式">
-            {active ? (stream.connected ? "实时更新" : "轮询更新") : "已结束"}
-          </Fact>
-          <Fact label="创建">
-            <span className="tabular">{formatTime(task.created_at)}</span>
-          </Fact>
-          <Fact label="开始">
-            <span className="tabular">{formatTime(task.started_at)}</span>
-          </Fact>
-          <Fact label="结束">
-            <span className="tabular">{formatTime(task.finished_at)}</span>
-          </Fact>
-          <Fact label="更新">
-            <span className="tabular">{formatTime(task.updated_at)}</span>
-          </Fact>
-        </dl>
+              </Fact>
+              <Fact label="任务当前规则">
+                {activeVersion ? (
+                  <span>
+                    <code className="break-all font-mono text-[11px]">
+                      {task.rule?.rule_id ?? task.plan_id}@{activeVersion}
+                    </code>
+                    <span className="ml-1 text-ink-3">
+                      {stale ? "（新于结果）" : "（与结果一致）"}
+                    </span>
+                  </span>
+                ) : (
+                  "—"
+                )}
+              </Fact>
+            </dl>
+          </div>
+          <div>
+            <h3 className="text-xs font-semibold text-ink-2">构建来源与站点</h3>
+            <dl className="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
+              <Fact label="构建来源">
+                {relatedBuild ? (
+                  <span>
+                    <Link
+                      className="font-medium text-accent hover:underline"
+                      to={`/builds/${encodeURIComponent(relatedBuild.build_id)}?view=logs`}
+                    >
+                      {relatedBuild.build_id}
+                    </Link>
+                    <span className="ml-1 text-ink-3">
+                      {relatedBuildMatchesRule
+                        ? "（与结果规则一致）"
+                        : "（站点最近构建）"}
+                    </span>
+                  </span>
+                ) : buildsQuery.isPending ? (
+                  "读取中…"
+                ) : (
+                  "未找到关联构建"
+                )}
+              </Fact>
+              <Fact label="市场">{task.market || "—"}</Fact>
+              <Fact label="站点">{task.site_key || "—"}</Fact>
+            </dl>
+          </div>
+          <div>
+            <h3 className="text-xs font-semibold text-ink-2">时间</h3>
+            <dl className="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
+              <Fact label="创建">
+                <span className="tabular">{formatTime(task.created_at)}</span>
+              </Fact>
+              <Fact label="开始">
+                <span className="tabular">{formatTime(task.started_at)}</span>
+              </Fact>
+              <Fact label="结束">
+                <span className="tabular">{formatTime(task.finished_at)}</span>
+              </Fact>
+            </dl>
+          </div>
+        </div>
       </section>
 
       {task.content_audit &&
@@ -1419,6 +1430,9 @@ export function TaskDetailPage() {
                 : ""}
             </option>
           </optgroup>
+          <optgroup label="运行分析">
+            <option value="analysis">{TASK_VIEW_LABELS.analysis}</option>
+          </optgroup>
           <optgroup label="诊断">
             {DIAGNOSIS_VIEWS.map((view) => (
               <option key={view} value={view}>
@@ -1485,6 +1499,7 @@ export function TaskDetailPage() {
       >
         {activeGroup === "result" ? dataContent : null}
         {activeGroup === "quality" ? qualityContent : null}
+        {activeGroup === "analysis" ? analysisContent : null}
         {activeGroup === "diagnosis" ? (
           <>
             <div
@@ -1524,7 +1539,6 @@ export function TaskDetailPage() {
               tabIndex={0}
               className="space-y-5"
             >
-              {diagnosisView === "analysis" ? analysisContent : null}
               {diagnosisView === "requests" ? requestsContent : null}
               {diagnosisView === "detail" ? detailContent : null}
             </section>

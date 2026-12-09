@@ -10,11 +10,12 @@ import {
   itemStateLabel,
   itemStateTone,
 } from "../../lib/format";
-import { cn } from "../../lib/cn";
 import { useDelayedFlag, useManualRefresh } from "../../lib/liveRefresh";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { DataTable, type DataTableColumn } from "../../components/ui/DataTable";
+import { Select } from "../../components/ui/Input";
+import { Tabs } from "../../components/ui/Tabs";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { previewDescriptionStatusRaw, productSummary } from "../sites/site";
@@ -85,21 +86,32 @@ export function TaskItemsSection({
         <div className="min-w-0">
           {taskTab === "product" ? (
             productSummary(item) ? (
-              <p className="truncate text-sm font-medium text-ink">
+              <p
+                className="truncate text-sm font-medium text-ink"
+                title={productSummary(item)}
+              >
                 {productSummary(item)}
               </p>
             ) : (
-              <code className="block truncate font-mono text-[11px] text-ink-2">
+              <code
+                className="block truncate font-mono text-[11px] text-ink-2"
+                title={item.url}
+              >
                 {item.url}
               </code>
             )
           ) : (
-            <code className="block truncate font-mono text-[11px] text-ink-2">
+            <code
+              className="block truncate font-mono text-[11px] text-ink-2"
+              title={item.url}
+            >
               {item.url}
             </code>
           )}
           {taskTab === "product" && productSummary(item) ? (
-            <p className="mt-0.5 truncate text-[11px] text-ink-3">{item.url}</p>
+            <p className="mt-0.5 truncate text-[11px] text-ink-3" title={item.url}>
+              {item.url}
+            </p>
           ) : null}
         </div>
       ),
@@ -179,33 +191,51 @@ export function TaskItemsSection({
 
   return (
     <section id="task-items" className="rounded-panel border border-line bg-surface">
-      <div className="flex items-start justify-between gap-4 border-b border-line px-5 py-4">
-        <div>
-          <h2 className="text-[17px] leading-6 font-semibold text-ink">
-            {failedOnly ? "失败工作项" : "运行明细"}
-          </h2>
-          <p className="mt-0.5 text-xs leading-5 text-ink-3" role="status">
-            {itemsQuery.isPending
-              ? taskActive
-                ? failedOnly
-                  ? "正在读取失败项…"
-                  : "正在读取运行明细…"
-                : failedOnly
-                  ? "运行已结束，正在更新失败项…"
-                  : "运行已结束，正在更新结果…"
-              : `共 ${formatNumber(total)} 条${
-                  failedOnly ? "失败项" : ""
-                }${taskActive ? "，运行中每 3 秒刷新" : ""}${
-                  showUpdating ? " · 更新中…" : ""
-                }`}
-          </p>
+      <div className="space-y-3 border-b border-line px-4 py-4 sm:px-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-[17px] leading-6 font-semibold text-ink">
+              {failedOnly ? "失败工作项" : "运行明细"}
+            </h2>
+            <p className="mt-0.5 text-xs leading-5 text-ink-3" role="status">
+              {itemsQuery.isPending
+                ? taskActive
+                  ? failedOnly
+                    ? "正在读取失败项…"
+                    : "正在读取运行明细…"
+                  : failedOnly
+                    ? "运行已结束，正在更新失败项…"
+                    : "运行已结束，正在更新结果…"
+                : `共 ${formatNumber(total)} 条${
+                    failedOnly ? "失败项" : ""
+                  }${taskActive ? "，运行中每 5 秒刷新" : ""}${
+                    showUpdating ? " · 更新中…" : ""
+                  }`}
+            </p>
+          </div>
+          <Tabs
+            size="sm"
+            ariaLabel="运行明细类型"
+            items={
+              [
+                { key: "product", label: "商品" },
+                { key: "url", label: "网址" },
+              ] as const
+            }
+            value={taskTab}
+            onChange={(next) => {
+              setTaskTab(next);
+              setSourceFilter("");
+              setPage(0);
+            }}
+          />
         </div>
-        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-1.5 text-[11px] text-ink-3">
-            <span className="hidden sm:inline">来源</span>
-            <select
+            来源
+            <Select
               aria-label="按来源筛选"
-              className="h-7 max-w-[180px] rounded-control border border-line-strong bg-surface px-2 text-[11px] text-ink"
+              className="h-8 w-[180px] max-w-[60vw] px-2 text-[11px]"
               value={sourceFilter}
               onChange={(event) => {
                 setSourceFilter(event.target.value);
@@ -221,35 +251,11 @@ export function TaskItemsSection({
                     ）
                   </option>
                 ))}
-            </select>
+            </Select>
           </label>
-          {(
-            [
-              ["product", "商品"],
-              ["url", "网址"],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={taskTab === key}
-              className={cn(
-                "inline-flex h-7 items-center rounded-full border px-2.5 text-[11px] font-medium",
-                taskTab === key
-                  ? "border-accent/30 bg-accent-soft text-accent"
-                  : "border-line bg-surface text-ink-2 hover:bg-surface-muted",
-              )}
-              onClick={() => {
-                setTaskTab(key);
-                setSourceFilter("");
-                setPage(0);
-              }}
-            >
-              {label}
-            </button>
-          ))}
           <Button
             size="sm"
+            className="ml-auto"
             onClick={() => void runRefresh(() => itemsQuery.refetch())}
             disabled={refreshing}
           >
@@ -281,6 +287,7 @@ export function TaskItemsSection({
       ) : null}
 
       <DataTable
+        headerTopClassName="top-0"
         caption={failedOnly ? "失败工作项" : "运行明细"}
         columns={columns}
         rows={itemsQuery.data?.items ?? []}
@@ -305,7 +312,9 @@ export function TaskItemsSection({
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3 sm:px-5">
         <p className="text-xs text-ink-3">
-          {total ? `第 ${page + 1} / ${pageCount} 页` : "没有可翻页的数据"}
+          {total
+            ? `第 ${page * PAGE_SIZE + 1}–${Math.min(total, (page + 1) * PAGE_SIZE)} 条，共 ${formatNumber(total)} 条 · 第 ${page + 1}/${pageCount} 页`
+            : "没有可翻页的数据"}
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <Button

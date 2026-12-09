@@ -687,13 +687,14 @@ describe("task detail recovery", () => {
       fireEvent.click(screen.getByRole("tab", { name: /^验收/ }));
       expect(await screen.findByRole("heading", { name: "结果验收" })).toBeVisible();
 
-      fireEvent.click(screen.getByRole("tab", { name: /^诊断/ }));
+      fireEvent.click(screen.getByRole("tab", { name: "运行分析" }));
       expect(await screen.findByRole("tab", { name: "运行分析" })).toHaveAttribute(
         "aria-selected",
         "true",
       );
       expect(await screen.findByRole("heading", { name: "产出与失败" })).toBeVisible();
 
+      fireEvent.click(screen.getByRole("tab", { name: /^诊断/ }));
       fireEvent.click(screen.getByRole("tab", { name: "技术明细" }));
       expect(await screen.findByRole("heading", { name: "技术明细" })).toBeVisible();
     } finally {
@@ -704,10 +705,6 @@ describe("task detail recovery", () => {
   it("opens run analysis with request series and the accessible data table", async () => {
     const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?view=analysis");
     try {
-      expect(await screen.findByRole("tab", { name: /^诊断/ })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
       expect(await screen.findByRole("tab", { name: "运行分析" })).toHaveAttribute(
         "aria-selected",
         "true",
@@ -1097,15 +1094,19 @@ describe("task detail recovery", () => {
       expect(quality).toHaveAttribute("aria-selected", "true");
 
       fireEvent.keyDown(quality, { key: "ArrowRight" });
-      expect(await screen.findByRole("tab", { name: /^诊断/ })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
       const analysis = await screen.findByRole("tab", { name: "运行分析" });
       expect(analysis).toHaveAttribute("aria-selected", "true");
 
       fireEvent.keyDown(analysis, { key: "ArrowRight" });
-      expect(await screen.findByRole("tab", { name: "请求日志" })).toHaveAttribute(
+      expect(await screen.findByRole("tab", { name: /^诊断/ })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      const requests = await screen.findByRole("tab", { name: "请求日志" });
+      expect(requests).toHaveAttribute("aria-selected", "true");
+
+      fireEvent.keyDown(requests, { key: "ArrowRight" });
+      expect(await screen.findByRole("tab", { name: "技术明细" })).toHaveAttribute(
         "aria-selected",
         "true",
       );
