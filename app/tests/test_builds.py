@@ -2718,6 +2718,10 @@ class BuildWorkflowTests(unittest.TestCase):
                 if run.node_id == node_id
             ]
             self.assertEqual(len(runs), 1)
+            self.assertRegex(
+                runs[0].task_id,
+                r"^web-example\.fr-\d{8}-\d{6}-[0-9a-f]{6}$",
+            )
             task = self.store.get_task(runs[0].task_id)
             self.assertIsNotNone(task)
             assert task is not None

@@ -1311,6 +1311,10 @@ class WebApiTests(unittest.TestCase):
         first = created.json()
         self.assertTrue(first["created"])
         task_id = first["task"]["task_id"]
+        self.assertRegex(
+            task_id,
+            r"^web-familidoo\.fr-\d{8}-\d{6}-[0-9a-f]{6}$",
+        )
         self.assertEqual(first["task"]["state"], "DRAFT")
         self.assertIsNotNone(first["task"]["market"])
 

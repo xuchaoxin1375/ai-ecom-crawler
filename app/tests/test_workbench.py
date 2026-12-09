@@ -1754,6 +1754,10 @@ class WorkbenchApiTests(unittest.TestCase):
         )
         self.assertEqual(rerun.status_code, 202, rerun.text)
         rerun_id = rerun.json()["task"]["task_id"]
+        self.assertRegex(
+            rerun_id,
+            r"^web-fixture\.example-\d{8}-\d{6}-[0-9a-f]{6}$",
+        )
         mapped = self.store.get_workbench_run(rerun_id)
         self.assertIsNotNone(mapped)
         self.assertEqual(mapped.node_id, node_id)
@@ -4314,6 +4318,10 @@ class WorkbenchApiTests(unittest.TestCase):
         _, node_id = self.create_task_node()
         first = self.client.post(f"/api/workbench/tasks/{node_id}/start")
         self.assertEqual(first.status_code, 202, first.text)
+        self.assertRegex(
+            first.json()["task"]["task_id"],
+            r"^web-fixture\.example-\d{8}-\d{6}-[0-9a-f]{6}$",
+        )
         second = self.client.post(f"/api/workbench/tasks/{node_id}/start")
         self.assertEqual(second.status_code, 409)
         self.assertEqual(

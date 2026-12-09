@@ -7,12 +7,13 @@ import types
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from ecom_crawler.cli import main
-from ecom_crawler.execution import build_task, run_and_export, run_task
+from ecom_crawler.execution import build_task, new_web_task_id, run_and_export, run_task
 from ecom_crawler.executor.extract import HtmlPage
 from ecom_crawler.runtime.runner import UNLIMITED_ITEMS, TaskRunner
 from ecom_crawler.runtime.store import TaskStore
@@ -715,6 +716,37 @@ class ExecutionTests(unittest.TestCase):
             export = root / "tasks" / "cli-fixture" / "export"
             self.assertTrue((export / "products.csv").is_file())
             self.assertEqual(validate_run(export), [])
+
+
+class WebTaskIdTests(unittest.TestCase):
+    def test_new_web_task_id_includes_site_and_utc_time(self) -> None:
+        moment = datetime(2026, 12, 9, 15, 30, 12, tzinfo=UTC)
+        task_id = new_web_task_id("www.Skatepro.ES", now=moment)
+        self.assertRegex(
+            task_id,
+            r"^web-skatepro\.es-20261209-153012-[0-9a-f]{6}$",
+        )
+
+    def test_new_web_task_id_handles_urls_and_missing_site(self) -> None:
+        moment = datetime(2026, 12, 9, 15, 30, 12, tzinfo=UTC)
+        from_url = new_web_task_id("https://www.Example.com/path?q=1", now=moment)
+        self.assertRegex(
+            from_url,
+            r"^web-example\.com-20261209-153012-[0-9a-f]{6}$",
+        )
+        no_site = new_web_task_id(None, now=moment)
+        self.assertRegex(
+            no_site,
+            r"^web-20261209-153012-[0-9a-f]{6}$",
+        )
+
+    def test_new_web_task_id_limits_and_cleans_the_site_label(self) -> None:
+        moment = datetime(2026, 12, 9, 15, 30, 12, tzinfo=UTC)
+        task_id = new_web_task_id("www." + "a" * 60 + ".example", now=moment)
+        self.assertRegex(
+            task_id,
+            r"^web-a{32}-20261209-153012-[0-9a-f]{6}$",
+        )
 
 
 class UnlimitedLimitTests(unittest.TestCase):

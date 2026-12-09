@@ -47,7 +47,7 @@ from .collection_policy import (
     formal_collection_limits,
     load_collection_policy,
 )
-from .execution import build_task, run_task
+from .execution import build_task, new_web_task_id, run_task
 from .executor.preflight import format_preflight_errors, preflight_rule
 from .harness import (
     BuildService,
@@ -6151,7 +6151,7 @@ correct the rule; a currency or market mismatch fails host validation.
                 }
                 task = build_task(
                     rule_path=self.rules_dir / rule_name,
-                    task_id=f"web-{uuid.uuid4().hex[:12]}",
+                    task_id=new_web_task_id(target.domain),
                     task_type="product",
                     max_attempts=(
                         rate_policy["max_attempts"]

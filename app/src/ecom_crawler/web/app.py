@@ -77,7 +77,7 @@ from ..collection_policy import (
     load_collection_policy,
     validate_collection_policy,
 )
-from ..execution import build_task
+from ..execution import build_task, new_web_task_id
 from ..executor.normalize import csv_safe, format_price
 from ..executor.runner import CSV_COLUMNS
 from ..harness.adapter import HarnessStateError
@@ -8611,7 +8611,7 @@ def create_app(
             }
             task = build_task(
                 rule_path=rules / str(entry["path"]),
-                task_id=f"web-{uuid.uuid4().hex[:12]}",
+                task_id=new_web_task_id(rule.entry_url),
                 task_type=payload.task_type,
                 max_urls=payload.limits.max_urls,
                 max_products=payload.limits.max_products,
@@ -9954,7 +9954,7 @@ def create_app(
         rule_path = rules / active.path
         if not rule_path.is_file():
             raise _error("RULE_HASH_MISMATCH", "active rule file is missing", 409)
-        task_id = f"web-{uuid.uuid4().hex[:12]}"
+        task_id = new_web_task_id(target.domain)
         source = store.get_task(feedback.task_id)
         limits = payload.limits.model_dump()
         if target.collection_mode and source is not None:
@@ -11808,12 +11808,12 @@ def create_app(
         new_node_id = f"n-{uuid.uuid4().hex[:12]}"
         while new_node_id in existing_node_ids:
             new_node_id = f"n-{uuid.uuid4().hex[:12]}"
-        new_task_id = f"web-{uuid.uuid4().hex[:12]}"
+        new_task_id = new_web_task_id(definition.domain)
         while (
             store.get_task(new_task_id) is not None
             or (root / new_task_id).exists()
         ):
-            new_task_id = f"web-{uuid.uuid4().hex[:12]}"
+            new_task_id = new_web_task_id(definition.domain)
 
         created_rule: Path | None = None
         created_data: Path | None = None
@@ -12915,7 +12915,7 @@ def create_app(
         try:
             task = build_task(
                 rule_path=rule_path,
-                task_id=f"web-{uuid.uuid4().hex[:12]}",
+                task_id=new_web_task_id(definition.domain),
                 task_type=definition.task_type,
                 max_urls=effective_limits["max_urls"],
                 max_products=effective_limits["max_products"],

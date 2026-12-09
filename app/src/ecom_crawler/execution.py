@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -56,6 +59,43 @@ def _archive_input(
     if max_bytes is not None:
         payload["max_bytes"] = max(0, int(max_bytes))
     return payload
+
+
+def _site_label(value: str | None, *, limit: int = 32) -> str:
+    """Return a short, path-safe site label for a readable run id."""
+    raw = (value or "").strip()
+    if "://" in raw:
+        try:
+            raw = urlparse(raw).hostname or raw
+        except ValueError:
+            pass
+    raw = raw.lower().removeprefix("www.")
+    slug = re.sub(r"[^a-z0-9.-]+", "-", raw)
+    slug = re.sub(r"-{2,}", "-", slug).strip("-.")
+    return slug[:limit].strip("-.")
+
+
+def new_web_task_id(
+    site_hint: str | None = None,
+    *,
+    now: datetime | None = None,
+) -> str:
+    """Return a readable web run id with site and UTC creation time.
+
+    The site and timestamp segments are informational only. Callers still treat
+    the full value as an opaque id; older ``web-<hash>`` ids remain valid.
+    """
+    moment = now or datetime.now(UTC)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    else:
+        moment = moment.astimezone(UTC)
+    stamp = moment.strftime("%Y%m%d-%H%M%S")
+    suffix = uuid.uuid4().hex[:6]
+    slug = _site_label(site_hint)
+    if slug:
+        return f"web-{slug}-{stamp}-{suffix}"
+    return f"web-{stamp}-{suffix}"
 
 
 def build_task(
