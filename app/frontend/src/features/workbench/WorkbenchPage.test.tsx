@@ -670,7 +670,7 @@ function stubFetch(
     if (path === "/api/workbench/runs/web-1/config") {
       return Response.json(runConfig);
     }
-    if (path === "/api/tasks/web-1/events/history") {
+    if (/^\/api\/tasks\/[^/]+\/events\/history$/.test(path)) {
       return Response.json({
         items: [{ ts: date, event: "task_started", url: "https://fixture.example/" }],
         total: 1,
@@ -841,6 +841,113 @@ it("renders the task tree, recent run and structured events", async () => {
   expect((await screen.findAllByText("task_started")).length).toBeGreaterThan(0);
   expect(screen.getByRole("button", { name: "暂停 web-1" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /更多 web-1 操作/ })).toBeInTheDocument();
+});
+
+it("auto-selects the first unfinished run including paused, skipping finished runs", async () => {
+  const finished = {
+    ...recent.items[0],
+    task_id: "web-2",
+    definition_name: "done.example",
+    state: "FINISHED",
+    outcome: "COMPLETED",
+  };
+  const paused = {
+    ...recent.items[0],
+    task_id: "web-1",
+    state: "PAUSED",
+    outcome: null,
+  };
+  stubFetch(false, { ...recent, total: 2, items: [finished, paused] });
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  expect((await screen.findAllByText("task_started")).length).toBeGreaterThan(0);
+  expect(screen.queryByText("未选择运行")).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("tab", { name: "运行摘要" }));
+  const summary = await screen.findByRole("tabpanel", { name: "运行摘要" });
+  expect(within(summary).getByText("web-1")).toBeInTheDocument();
+  expect(
+    within(summary).getByRole("button", { name: "导出任务结果" }),
+  ).toBeInTheDocument();
+});
+
+it("leaves the bottom panel unselected when every run has finished and there are several", async () => {
+  const finished = (taskId: string) => ({
+    ...recent.items[0],
+    task_id: taskId,
+    state: "FINISHED",
+    outcome: "COMPLETED",
+  });
+  stubFetch(false, {
+    ...recent,
+    total: 2,
+    items: [finished("web-2"), finished("web-3")],
+  });
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  expect(
+    await screen.findByText("从左侧或最近运行选择一条运行，查看运行日志。"),
+  ).toBeInTheDocument();
+  expect(screen.getByText("未选择运行")).toBeInTheDocument();
+});
+
+it("auto-selects the sole run when it is the only item even though it finished", async () => {
+  const finished = {
+    ...recent.items[0],
+    state: "FINISHED",
+    outcome: "COMPLETED",
+  };
+  stubFetch(false, { ...recent, items: [finished] });
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  expect((await screen.findAllByText("task_started")).length).toBeGreaterThan(0);
+  expect(screen.queryByText("未选择运行")).not.toBeInTheDocument();
+});
+
+it("keeps an explicit task url selection instead of auto-selecting", async () => {
+  const finished = {
+    ...recent.items[0],
+    task_id: "web-2",
+    definition_name: "done.example",
+    state: "FINISHED",
+    outcome: "COMPLETED",
+  };
+  stubFetch(false, { ...recent, total: 2, items: [recent.items[0], finished] });
+  renderPage(
+    "/workbench",
+    { pathname: "/workbench", search: "?task=web-2" },
+    <WorkbenchPage />,
+  );
+
+  await screen.findByLabelText("最近运行");
+  fireEvent.click(screen.getByRole("tab", { name: "运行摘要" }));
+  const summary = await screen.findByRole("tabpanel", { name: "运行摘要" });
+  await waitFor(() => expect(within(summary).getByText("web-2")).toBeInTheDocument());
+  expect(within(summary).queryByText("web-1")).not.toBeInTheDocument();
+});
+
+it("does not bounce back after manually selecting a tree task without a run", async () => {
+  stubFetch();
+  const { container } = renderPage(
+    "/workbench",
+    { pathname: "/workbench" },
+    <WorkbenchPage />,
+  );
+
+  expect((await screen.findAllByText("task_started")).length).toBeGreaterThan(0);
+  const treeSelect = container.querySelector(
+    '[data-tree-node-id="n-1"] [data-tree-select]',
+  );
+  expect(treeSelect).toBeTruthy();
+  fireEvent.click(treeSelect!);
+
+  expect(
+    await screen.findByText("从左侧或最近运行选择一条运行，查看运行日志。"),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "新建" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "新建单个任务" }));
+  const dialog = await screen.findByRole("dialog", { name: "新建单个任务" });
+  expect(within(dialog).getByLabelText("目标目录")).toHaveValue("g-1");
 });
 
 it("shows request totals and live speed in the recent run list", async () => {
@@ -1429,7 +1536,8 @@ it("runs header bulk actions and exports the selected run", async () => {
   );
 
   const exportButton = screen.getByRole("button", { name: "导出本次运行" });
-  expect(exportButton).toBeDisabled();
+  // 首次加载已自动选中最近的未结束运行，导出无需先手动点选。
+  await waitFor(() => expect(exportButton).toBeEnabled());
   fireEvent.click(within(await screen.findByLabelText("最近运行")).getByText(/web-1/));
   await waitFor(() => expect(exportButton).toBeEnabled());
 

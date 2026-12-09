@@ -966,7 +966,43 @@ export function WorkbenchPage() {
     treeQuery.isError,
     treeQuery.isPending,
   ]);
-  const recentItems = visibleRecent?.items ?? [];
+  const recentItems = useMemo(() => visibleRecent?.items ?? [], [visibleRecent]);
+  const autoRunSelectionRef = useRef(false);
+  const autoSelectionRef = useRef<{ nodeId: string | null; taskId: string } | null>(
+    null,
+  );
+  // 首次加载无显式选择时，底部面板默认跟随第一个未结束运行；显式参数或手动点击优先，且只尝试一次。
+  useEffect(() => {
+    if (autoRunSelectionRef.current) return;
+    if (continueTaskId || requestedTaskId || requestedNodeId) {
+      autoRunSelectionRef.current = true;
+      return;
+    }
+    if (selectedTaskId || selectedNodeId) {
+      autoRunSelectionRef.current = true;
+      return;
+    }
+    if (!recentQuery.isSuccess || recentQuery.isPlaceholderData) return;
+    autoRunSelectionRef.current = true;
+    const candidate =
+      recentItems.find((item) => ACTIVE_TASK_STATES.has(item.state)) ??
+      (recentItems.length === 1 ? recentItems[0] : undefined);
+    if (!candidate) return;
+    autoSelectionRef.current = { nodeId: candidate.node_id, taskId: candidate.task_id };
+    /* eslint-disable react-hooks/set-state-in-effect */
+    if (candidate.node_id) setSelectedNodeId(candidate.node_id);
+    setSelectedTaskId(candidate.task_id);
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [
+    continueTaskId,
+    recentItems,
+    recentQuery.isPlaceholderData,
+    recentQuery.isSuccess,
+    requestedNodeId,
+    requestedTaskId,
+    selectedNodeId,
+    selectedTaskId,
+  ]);
   const selectedNode = nodes.find((node) => node.node_id === selectedNodeId) ?? null;
   const selectedRecent =
     recentItems.find((item) => item.task_id === selectedTaskId) ?? null;
@@ -1142,12 +1178,25 @@ export function WorkbenchPage() {
     return [...runs.values()];
   }, [nodes, selectedNodeIds]);
 
+  function clearAutoSelection() {
+    autoSelectionRef.current = null;
+  }
+
+  function autoSelectionIsCurrent(): boolean {
+    const auto = autoSelectionRef.current;
+    return Boolean(
+      auto && selectedNodeId === auto.nodeId && selectedTaskId === auto.taskId,
+    );
+  }
+
   function selectNode(node: WorkbenchNode) {
+    clearAutoSelection();
     setSelectedNodeId(node.node_id);
     setSelectedTaskId(node.current_run?.task_id ?? null);
   }
 
   function selectRecent(item: WorkbenchRecentItem) {
+    clearAutoSelection();
     if (item.node_id) setSelectedNodeId(item.node_id);
     setSelectedTaskId(item.task_id);
   }
@@ -1316,6 +1365,10 @@ export function WorkbenchPage() {
   }
 
   function parentForCreate(): string | null {
+    // 自动选中的节点只是为了让底部面板有内容，不改变新建任务的默认目录（Default 兜底）；手动选中后恢复按选中节点推导。
+    if (autoSelectionIsCurrent()) {
+      return null;
+    }
     if (!selectedNode) return null;
     return selectedNode.node_type === "group"
       ? selectedNode.node_id
@@ -4104,8 +4157,9 @@ export function WorkbenchPage() {
   }
 
   const rootNodes = children.get(null) ?? [];
-  const headerCreateParent =
-    selectedNode?.node_type === "group"
+  const headerCreateParent = autoSelectionIsCurrent()
+    ? null
+    : selectedNode?.node_type === "group"
       ? selectedNode
       : selectedNode?.parent_id
         ? (nodesById.get(selectedNode.parent_id) ?? null)
