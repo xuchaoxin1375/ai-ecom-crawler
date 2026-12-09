@@ -419,6 +419,20 @@ CREATE TABLE IF NOT EXISTS app_settings (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS manual_drafts (
+    draft_id TEXT PRIMARY KEY,
+    node_id TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    base_version TEXT,
+    document_json TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_manual_drafts_node
+    ON manual_drafts(node_id, updated_at DESC);
+
 CREATE INDEX IF NOT EXISTS idx_task_resources_task
     ON task_resources(task_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_task_resources_browser_slot
@@ -5031,6 +5045,114 @@ class TaskStore:
         if created is None:
             raise RuleVersionError("rule version insert was not visible")
         return created
+
+    # -- manual drafts (SPEC-127 T-02) --------------------------------------
+    # Drafts are working copies, not rule versions: they live in their own
+    # table and only enter rule_versions when published as a candidate.
+    @staticmethod
+    def _manual_draft_from_row(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "draft_id": row["draft_id"],
+            "node_id": row["node_id"],
+            "rule_id": row["rule_id"],
+            "base_version": row["base_version"],
+            "document": json.loads(row["document_json"]),
+            "revision": int(row["revision"]),
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def create_manual_draft(
+        self,
+        *,
+        draft_id: str,
+        node_id: str,
+        rule_id: str,
+        base_version: str | None,
+        document: dict[str, Any],
+    ) -> dict[str, Any]:
+        if self.read_only:
+            raise RuntimeError("task ledger is read-only")
+        now = utc_now()
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO manual_drafts (draft_id, node_id, rule_id, base_version,"
+                " document_json, revision, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+                (
+                    draft_id,
+                    node_id,
+                    rule_id,
+                    base_version,
+                    json.dumps(document, ensure_ascii=False),
+                    now,
+                    now,
+                ),
+            )
+        created = self.get_manual_draft(draft_id)
+        if created is None:
+            raise RuntimeError("manual draft insert was not visible")
+        return created
+
+    def get_manual_draft(self, draft_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM manual_drafts WHERE draft_id = ?", (draft_id,)
+            ).fetchone()
+        return self._manual_draft_from_row(row) if row else None
+
+    def list_manual_drafts(self, node_id: str) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM manual_drafts WHERE node_id = ? ORDER BY updated_at DESC",
+                (node_id,),
+            ).fetchall()
+        return [self._manual_draft_from_row(row) for row in rows]
+
+    def update_manual_draft(
+        self,
+        draft_id: str,
+        *,
+        document: dict[str, Any],
+        expected_revision: int,
+    ) -> tuple[str, Any]:
+        """Atomic revision-checked update.
+
+        Returns ("ok", draft), ("conflict", current_revision), or ("missing", None).
+        """
+        if self.read_only:
+            raise RuntimeError("task ledger is read-only")
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE manual_drafts SET document_json = ?, revision = revision + 1,"
+                " updated_at = ? WHERE draft_id = ? AND revision = ?",
+                (
+                    json.dumps(document, ensure_ascii=False),
+                    utc_now(),
+                    draft_id,
+                    expected_revision,
+                ),
+            )
+            if cursor.rowcount == 1:
+                status: tuple[str, Any] = ("ok", None)
+            else:
+                row = connection.execute(
+                    "SELECT revision FROM manual_drafts WHERE draft_id = ?", (draft_id,)
+                ).fetchone()
+                status = ("missing", None) if row is None else ("conflict", int(row["revision"]))
+        if status[0] != "ok":
+            return status
+        draft = self.get_manual_draft(draft_id)
+        return ("ok", draft)
+
+    def delete_manual_draft(self, draft_id: str) -> bool:
+        if self.read_only:
+            raise RuntimeError("task ledger is read-only")
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM manual_drafts WHERE draft_id = ?", (draft_id,)
+            )
+        return cursor.rowcount > 0
 
     def get_rule_version(
         self, rule_id: str, rule_version: str

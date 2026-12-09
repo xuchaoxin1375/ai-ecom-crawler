@@ -1,0 +1,246 @@
+from __future__ import annotations
+
+import copy
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from ecom_crawler.runtime.models import Task
+from ecom_crawler.runtime.store import TaskStore
+from ecom_crawler.web.app import create_app
+
+CLIENT_HEADERS = {
+    "Host": "127.0.0.1:8765",
+    "Origin": "http://127.0.0.1:8765",
+    "X-Requested-With": "XMLHttpRequest",
+}
+
+
+def publishable_fields(title_label: str = "标题") -> dict:
+    return {
+        "title": {
+            "label": title_label,
+            "type": "text",
+            "required": True,
+            "output": "title",
+            "sources": [{"type": "css_text", "selector": "h1.entry-title"}],
+            "transforms": [{"op": "trim"}],
+        },
+        "source_url": {
+            "label": "来源链接",
+            "type": "url",
+            "required": True,
+            "sources": [{"type": "canonical"}],
+        },
+    }
+
+
+class ManualDraftApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.db_path = self.root / "tasks.db"
+        self.out_root = self.root / "out"
+        self.rules_dir = self.root / "rules"
+        self.store = TaskStore(self.db_path)
+        self.store.create_task(
+            Task(
+                task_id="task-1",
+                plan_id="fixture-plan",
+                plan_version="2026.12.01-3",
+                task_type="product",
+                state="DRAFT",
+            )
+        )
+        self.client = TestClient(
+            create_app(self.db_path, self.out_root, self.rules_dir),
+            headers=CLIENT_HEADERS,
+        )
+        self.addCleanup(self.client.close)
+
+    def tearDown(self) -> None:
+        self.temporary.cleanup()
+
+    def _enable(self) -> None:
+        response = self.client.put(
+            "/api/system/manual-settings", json={"manual_collector_enabled": True}
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+
+    def _create(self) -> dict:
+        response = self.client.post("/api/tasks/task-1/manual-drafts", json={})
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()
+
+    def test_disabled_by_default_returns_404(self) -> None:
+        settings = self.client.get("/api/system/manual-settings")
+        self.assertEqual(settings.status_code, 200)
+        self.assertEqual(settings.json(), {"enabled": False})
+        response = self.client.post("/api/tasks/task-1/manual-drafts", json={})
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["error"]["code"], "MANUAL_DISABLED")
+
+    def test_create_binds_server_rule_id_and_base_version(self) -> None:
+        self._enable()
+        draft = self._create()
+        self.assertEqual(draft["revision"], 1)
+        self.assertEqual(draft["base_version"], "2026.12.01-3")
+        self.assertTrue(draft["rule_id"].startswith("manual-"))
+        self.assertEqual(draft["document"]["rule_id"], draft["rule_id"])
+        self.assertEqual(draft["document"]["fields"], {})
+
+        listing = self.client.get("/api/tasks/task-1/manual-drafts")
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual([i["draft_id"] for i in listing.json()["items"]], [draft["draft_id"]])
+        self.assertNotIn("document", listing.json()["items"][0])
+
+    def test_create_for_unknown_node_is_404(self) -> None:
+        self._enable()
+        response = self.client.post("/api/tasks/nope/manual-drafts", json={})
+        self.assertEqual(response.status_code, 404)
+
+    def test_update_revision_conflict_and_validation(self) -> None:
+        self._enable()
+        draft = self._create()
+        document = copy.deepcopy(draft["document"])
+        document["fields"] = publishable_fields()
+
+        updated = self.client.put(
+            f"/api/manual-drafts/{draft['draft_id']}",
+            json={"document": document, "revision": 1},
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()["revision"], 2)
+
+        stale = self.client.put(
+            f"/api/manual-drafts/{draft['draft_id']}",
+            json={"document": document, "revision": 1},
+        )
+        self.assertEqual(stale.status_code, 409)
+        detail = stale.json()["error"]
+        self.assertEqual(detail["code"], "REVISION_CONFLICT")
+        self.assertEqual(detail["details"]["revision"], 2)
+
+        invalid = copy.deepcopy(document)
+        invalid["fields"]["source_url"]["output"] = "title"
+        response = self.client.put(
+            f"/api/manual-drafts/{draft['draft_id']}",
+            json={"document": invalid, "revision": 2},
+        )
+        self.assertEqual(response.status_code, 422)
+        issues = response.json()["error"]["details"]["issues"]
+        self.assertIn("DUPLICATE_OUTPUT", {i["code"] for i in issues})
+
+    def test_update_cannot_change_server_rule_id(self) -> None:
+        self._enable()
+        draft = self._create()
+        document = copy.deepcopy(draft["document"])
+        document["fields"] = publishable_fields()
+        document["rule_id"] = "manual-other"
+        response = self.client.put(
+            f"/api/manual-drafts/{draft['draft_id']}",
+            json={"document": document, "revision": 1},
+        )
+        self.assertEqual(response.status_code, 422)
+
+    def test_publish_blocked_until_publishable_then_dedupes(self) -> None:
+        self._enable()
+        draft = self._create()
+        blocked = self.client.post(
+            f"/api/manual-drafts/{draft['draft_id']}/publish", json={"note": "first"}
+        )
+        self.assertEqual(blocked.status_code, 422)
+        self.assertEqual(blocked.json()["error"]["code"], "PUBLISH_BLOCKED")
+
+        document = copy.deepcopy(draft["document"])
+        document["fields"] = publishable_fields()
+        put = self.client.put(
+            f"/api/manual-drafts/{draft['draft_id']}",
+            json={"document": document, "revision": 1},
+        )
+        self.assertEqual(put.status_code, 200, put.text)
+
+        published = self.client.post(
+            f"/api/manual-drafts/{draft['draft_id']}/publish", json={"note": "v1"}
+        )
+        self.assertEqual(published.status_code, 200, published.text)
+        body = published.json()
+        self.assertFalse(body["deduped"])
+        self.assertRegex(body["rule_version"], r"^\d{4}\.\d{2}\.\d{2}-\d+$")
+        rule_file = self.rules_dir / f"{draft['rule_id']}-{body['rule_version']}.yaml"
+        self.assertTrue(rule_file.is_file(), rule_file)
+        self.assertIn("manual-v0", rule_file.read_text(encoding="utf-8"))
+
+        record = self.store.get_rule_version(draft["rule_id"], body["rule_version"])
+        self.assertIsNotNone(record)
+        assert record is not None
+        self.assertEqual(record.status, "candidate")
+        self.assertIsNone(record.source_build_id)
+        self.assertIn("v1", record.notes or "")
+        self.assertIn(draft["draft_id"], record.notes or "")
+
+        again = self.client.post(
+            f"/api/manual-drafts/{draft['draft_id']}/publish", json={"note": "dup"}
+        )
+        self.assertEqual(again.status_code, 200, again.text)
+        self.assertTrue(again.json()["deduped"])
+        self.assertEqual(again.json()["rule_version"], body["rule_version"])
+
+    def test_publish_after_edit_creates_next_version(self) -> None:
+        self._enable()
+        draft = self._create()
+        document = copy.deepcopy(draft["document"])
+        document["fields"] = publishable_fields()
+        self.client.put(
+            f"/api/manual-drafts/{draft['draft_id']}",
+            json={"document": document, "revision": 1},
+        )
+        first = self.client.post(
+            f"/api/manual-drafts/{draft['draft_id']}/publish", json={}
+        ).json()
+
+        changed = copy.deepcopy(document)
+        changed["fields"] = publishable_fields(title_label="标题（修订）")
+        revision = self.client.get(f"/api/manual-drafts/{draft['draft_id']}").json()["revision"]
+        self.client.put(
+            f"/api/manual-drafts/{draft['draft_id']}",
+            json={"document": changed, "revision": revision},
+        )
+        second = self.client.post(
+            f"/api/manual-drafts/{draft['draft_id']}/publish", json={}
+        ).json()
+        self.assertFalse(second["deduped"])
+        self.assertNotEqual(second["rule_version"], first["rule_version"])
+
+    def test_delete_draft(self) -> None:
+        self._enable()
+        draft = self._create()
+        deleted = self.client.delete(f"/api/manual-drafts/{draft['draft_id']}")
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(deleted.json(), {"deleted": True})
+        gone = self.client.get(f"/api/manual-drafts/{draft['draft_id']}")
+        self.assertEqual(gone.status_code, 404)
+        again = self.client.delete(f"/api/manual-drafts/{draft['draft_id']}")
+        self.assertEqual(again.status_code, 404)
+
+    def test_read_only_client_cannot_write(self) -> None:
+        self._enable()
+        read_only = TestClient(
+            create_app(self.db_path, self.out_root, self.rules_dir, read_only=True),
+            headers=CLIENT_HEADERS,
+        )
+        self.addCleanup(read_only.close)
+        self.assertEqual(read_only.get("/api/system/manual-settings").status_code, 200)
+        response = read_only.post("/api/tasks/task-1/manual-drafts", json={})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()["error"]["code"], "READ_ONLY")
+
+    def test_version_name_pattern(self) -> None:
+        self.assertIsNotNone(re.match(r"^\d{4}\.\d{2}\.\d{2}-\d+$", "2026.12.09-2"))
+
+
+if __name__ == "__main__":
+    unittest.main()

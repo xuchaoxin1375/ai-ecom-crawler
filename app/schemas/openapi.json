@@ -1541,6 +1541,71 @@
         "title": "LoginRequest",
         "type": "object"
       },
+      "ManualDraftCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "preset": {
+            "default": "custom",
+            "enum": [
+              "custom",
+              "article",
+              "product"
+            ],
+            "title": "Preset",
+            "type": "string"
+          }
+        },
+        "title": "ManualDraftCreateRequest",
+        "type": "object"
+      },
+      "ManualDraftUpdateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "additionalProperties": true,
+            "title": "Document",
+            "type": "object"
+          },
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "document",
+          "revision"
+        ],
+        "title": "ManualDraftUpdateRequest",
+        "type": "object"
+      },
+      "ManualPublishRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "title": "ManualPublishRequest",
+        "type": "object"
+      },
+      "ManualSettingsRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "manual_collector_enabled": {
+            "title": "Manual Collector Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "manual_collector_enabled"
+        ],
+        "title": "ManualSettingsRequest",
+        "type": "object"
+      },
       "OnboardingBudgetRequest": {
         "properties": {
           "max_input_tokens": {
@@ -6831,6 +6896,186 @@
         "summary": "Health"
       }
     },
+    "/api/manual-drafts/{draft_id}": {
+      "delete": {
+        "operationId": "delete_manual_draft_api_manual_drafts__draft_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Manual Draft Api Manual Drafts  Draft Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Manual Draft"
+      },
+      "get": {
+        "operationId": "get_manual_draft_api_manual_drafts__draft_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Manual Draft Api Manual Drafts  Draft Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Manual Draft"
+      },
+      "put": {
+        "operationId": "update_manual_draft_api_manual_drafts__draft_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualDraftUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Update Manual Draft Api Manual Drafts  Draft Id  Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Manual Draft"
+      }
+    },
+    "/api/manual-drafts/{draft_id}/publish": {
+      "post": {
+        "operationId": "publish_manual_draft_api_manual_drafts__draft_id__publish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualPublishRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Publish Manual Draft Api Manual Drafts  Draft Id  Publish Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Manual Draft"
+      }
+    },
     "/api/media/image": {
       "get": {
         "operationId": "media_image_api_media_image_get",
@@ -9766,6 +10011,64 @@
         "summary": "Put Image Proxy"
       }
     },
+    "/api/system/manual-settings": {
+      "get": {
+        "operationId": "get_manual_settings_api_system_manual_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Manual Settings Api System Manual Settings Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Manual Settings"
+      },
+      "put": {
+        "operationId": "put_manual_settings_api_system_manual_settings_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Put Manual Settings Api System Manual Settings Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Manual Settings"
+      }
+    },
     "/api/system/metrics": {
       "get": {
         "operationId": "system_resource_metrics_api_system_metrics_get",
@@ -10326,6 +10629,96 @@
           }
         },
         "summary": "Bulk Task Control"
+      }
+    },
+    "/api/tasks/{node_id}/manual-drafts": {
+      "get": {
+        "operationId": "list_manual_drafts_api_tasks__node_id__manual_drafts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Manual Drafts Api Tasks  Node Id  Manual Drafts Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Manual Drafts"
+      },
+      "post": {
+        "operationId": "create_manual_draft_api_tasks__node_id__manual_drafts_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node_id",
+            "required": true,
+            "schema": {
+              "title": "Node Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualDraftCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Manual Draft Api Tasks  Node Id  Manual Drafts Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Manual Draft"
       }
     },
     "/api/tasks/{task_id}": {

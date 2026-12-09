@@ -11,7 +11,7 @@ updated: 2026-12-09
 
 # SPEC-127：通用人工采集 P0（通用详情页 + 自定义字段）
 
-> **状态（2026-12-09，in-progress）**：用户已验收 v2 静态原型（`experiments/ui-manual-rule-editor/`，含滚动可达探针）并确认本切片范围。T-01（manual-v0 schema 与通用校验）已实现，T-03/T-04 引擎前置探针已完成（结论见 `experiments/manual-engine-probes/README.md`）；T-02/T-05 及 T-03/T-04 生产实现未开工。没有实际证据不得把状态写成 `verified`。
+> **状态（2026-12-09，in-progress）**：用户已验收 v2 静态原型（`experiments/ui-manual-rule-editor/`，含滚动可达探针）并确认本切片范围。T-01（manual-v0 schema 与通用校验）与 T-02（草稿存储与 API，含发布候选）已实现，T-03/T-04 引擎前置探针已完成（结论见 `experiments/manual-engine-probes/README.md`）；T-05 及 T-03/T-04 生产实现未开工。没有实际证据不得把状态写成 `verified`。
 
 ## 用户结果
 
@@ -135,7 +135,7 @@ output:
 | 任务 | 负责人 | 允许修改 | 只读／禁止 | 依赖 | 完成判据 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | T-01 schema 与通用校验 | OpenCode | 新增 `app/src/ecom_crawler/manual/__init__.py`、`schema.py`（document 模型与校验）、`app/tests/test_manual_schema.py`；`executor/transforms.py` 新增 `max_length` 算子及 `app/tests/test_transforms.py` 用例 | 现有商品 schema、`validate_product`、其余执行器语义（`max_length` 为纯增量算子，拒绝超长候选） | 无 | AC-03、AC-08（类型口径） | `test_manual_schema` 18 项、`test_transforms` 16 项、ruff | 两测试文件通过；`run.py all -k transform/manual` 通过 | IMPLEMENTED |
-| T-02 草稿存储与 API | 待认领 | `app/src/ecom_crawler/manual/service.py`、`runtime/store.py`（`manual_drafts` 表与存取方法，增量建表）、`web/app.py` 路由段、设置项 `manual_collector_enabled`、`app/schemas/openapi.json`、`app/tests/test_manual_drafts.py` | 规则版本账本语义、现有规则接口、迁移旧数据 | T-01 | AC-01、AC-02、AC-06（发布段） | 后端 `api` 分组相关用例、ruff、OpenAPI 快照 | 同左 | PLANNED |
+| T-02 草稿存储与 API | OpenCode | `app/src/ecom_crawler/manual/service.py`、`runtime/store.py`（`manual_drafts` 表与存取方法，增量建表）、`web/app.py` 路由段、设置项 `manual_collector_enabled`、`app/schemas/openapi.json`、`app/tests/test_manual_drafts.py` | 规则版本账本语义、现有规则接口、迁移旧数据 | T-01 | AC-01、AC-02、AC-06（发布段；试跑阻断待 T-03 并入同一问题列表） | `test_manual_drafts` 10 项、后端 `api` 分组 451 项、ruff、OpenAPI 快照已重新生成 | 同左（见验证记录） | IMPLEMENTED |
 | T-03 试跑与元素清单 | 待认领 | `app/src/ecom_crawler/manual/testing.py`（或并入 service）、`executor/extract.py` 与 `executor/transforms.py` 的只读复用点（仅新增薄封装，不改现有行为）、相关测试 | 正式运行管线、抓取预算与出口策略语义、任务写入路径 | T-01、T-02；探针已完成，生产实现吸收其两项 FINDING（json_ld 块语义、匹配计数） | AC-04、AC-05、AC-11 | 新测试断言无任务/结果写入、超限与越界来源拒绝 | 探针 `experiments/manual-engine-probes/probe_t03_extract_elements.py`：19 项 ok（含 2 项 FINDING），manual 规格与 `extract_field` 一对一兼容、选择器生成 5/5 唯一、子树即页面可行 | PLANNED |
 | T-04 运行时分流与输出 | 待认领 | 新增 `executor/manual_record.py`（字段构建与输出渲染）、`executor/runner.py` 或 `runtime/rule.py` 的 schema 分流点（以实现时定位为准，只加分支不改商品分支）、相关测试 | 商品提取／规范化／CSV 路径、发现与调度语义 | T-01；探针已确认存储层可容纳通用记录、商品形状假设集中在两个 runner（见验证记录），实现仍需逐项核对数据页／导出入口 | AC-07、AC-08 | `runtime` 分组、manual 运行与输出用例、ruff | 探针 `experiments/manual-engine-probes/probe_t04_storage.py`：6 项 ok（含 3 项 FINDING），`result_json` TEXT 往返成功、`create_rule_version` + `notes` 现成可用 | PLANNED |
 | T-05 前端编辑器 | 待认领 | 新增 `app/frontend/src/features/manual/`（页面与组件）、`app/frontend/src/lib/api.ts` 类型与调用、路由表入口、任务详情规则页签入口、设置开关 UI、对应测试 | 共享组件契约（复用 `components/ui`，不手写第二套表格/选择器）、任务树与构建页行为 | T-02、T-03 契约冻结后联调 | AC-09、AC-10 | 前端 `verify`；8765 实际入口走查（1280 与 390，含滚动走查） | 测试与走查记录（截图放仓库外证据目录） | PLANNED |
@@ -148,7 +148,8 @@ output:
 - T-01：`tests.test_manual_schema` 18 项、`tests.test_transforms` 16 项（含新增 `max_length` 3 项）通过；`tests/run.py all -k transform`（21 项）与 `-k manual`（25 项）通过，新测试文件能被 `all` 全量发现；ruff 对 `manual/`、`transforms.py` 与新测试无报错。
 - T-03 探针：`probe_t03_extract_elements.py` 19 项 ok、0 失败，含 2 项 FINDING——`json_ld` 只解析 Product/ProductGroup 块（Article 块返回空，T-03 须定通用块解析或明示限制），整页多匹配静默取第一条（试跑 API 必须返回匹配计数并在验证中告警）。选择器生成 5/5 唯一、子树即页面提取成立。
 - T-04 探针：`probe_t04_storage.py` 6 项 ok、0 失败，含 3 项 FINDING——商品形状引用集中在 `executor/runner.py`（ExtractedProduct 3、validate_product 2）与 `runtime/runner.py`（validate_product 4）；`task_items.result_json` 为 TEXT 且通用记录 JSON 往返成功；`create_rule_version` 与 `RuleVersion.notes` 可直接承载 manual 候选，无需改账本结构。结论全文见 `experiments/manual-engine-probes/README.md`。
-- 未执行：T-02/T-05 未实现，无 API 与 8765 走查证据；本节只覆盖 T-01 与两项探针，不得据此把 spec 写成 `verified`。后续任务按 AC 回填；触及用户入口的完成结论必须用 8765 实际走查。
+- T-02：`tests.test_manual_drafts` 10 项通过（开关默认 404、创建绑定服务端 rule_id 与基线版本、revision 冲突 409、校验 422 带问题路径、发布阻断/成功/同内容去重/改版次版本、删除、只读 403）；后端 `api` 分组 451 项通过；全仓 ruff 通过；OpenAPI 快照已重新生成（仅新增 manual 路由段）。发布时的试跑阻断（必填未命中）依赖 T-03，当前以发布级 schema 完整性为阻断口径，警告列表暂为空，T-03 落地时并入同一响应结构。
+- 未执行：T-05 未实现，无前端与 8765 走查证据；本节覆盖 T-01、T-02 与两项探针，不得据此把 spec 写成 `verified`。后续任务按 AC 回填；触及用户入口的完成结论必须用 8765 实际走查。
 
 ## 未覆盖与已知边界
 
