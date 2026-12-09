@@ -52,5 +52,8 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: "./src/test/setup.ts",
+    // vmThreads 在 VM 上下文里跑文件（保隔离），环境创建比默认 forks 池便宜；
+    // 实测对比 isolate:false（复用环境快但跨文件污染 128 项失败，不采用）。
+    pool: "vmThreads",
   },
 });

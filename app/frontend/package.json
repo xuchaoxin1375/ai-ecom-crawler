@@ -16,6 +16,7 @@
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css}\" \"scripts/**/*.mjs\" \"*.{ts,js,json,md}\"",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:changed": "vitest run --changed",
     "verify": "npm run lint && npm run typecheck && npm run design:check && npm test && npm run format:check && npm run build"
   },
   "dependencies": {

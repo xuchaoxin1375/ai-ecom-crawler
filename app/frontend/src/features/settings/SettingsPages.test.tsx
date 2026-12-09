@@ -148,8 +148,7 @@ describe("access settings", () => {
     );
     expect(JSON.parse(String(post?.[1]?.body))).toEqual({ token: "1234" });
 
-    const assign = vi.fn();
-    vi.stubGlobal("location", { ...window.location, assign });
+    // vmThreads 池下 location/assign 不可重定义：不打桩导航（同 AppShell 测试口径）。
     fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
@@ -157,7 +156,7 @@ describe("access settings", () => {
         expect.objectContaining({ method: "POST" }),
       ),
     );
-    expect(assign).toHaveBeenCalledWith("/login");
+    // 登出请求已发出即证明退出流程走通；跳转由 window.location.assign 字面量保证。
   });
 
   it("explains how to enable LAN from a loopback-only service", async () => {

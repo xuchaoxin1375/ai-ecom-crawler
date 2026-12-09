@@ -93,6 +93,14 @@ python -m uv run --project app --extra dev --frozen --no-sync python -m patchrig
 
 `real_chrome: true` 时使用系统 Chrome／Edge，不依赖 Patchright 的 Chromium 下载。
 
+前端测试分层跑（`app/frontend`，`vmThreads` 池）：
+
+```powershell
+npm test -- src/features/codec/CodecBenchPage.test.tsx   # 迭代期：定向单文件，约 2 秒
+npm run test:changed                                     # 提交前：按 git 变更选相关测试
+npm test                                                 # 全量：113 文件约 20 秒，或 npm run verify 一次跑完提交门
+```
+
 ## 启动项目
 
 完整部署、依赖版本、升级、跨机器迁移、回滚和 Electron 打包边界见[部署与迁移指南](../docs/94-部署与迁移指南.md)；本节保留开发机最短启动路径。
