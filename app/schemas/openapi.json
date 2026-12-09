@@ -7848,6 +7848,16 @@
               "title": "Until",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "outbound",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Outbound",
+              "type": "string"
+            }
           }
         ],
         "responses": {

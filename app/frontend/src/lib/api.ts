@@ -5186,6 +5186,7 @@ export interface ProxyWebshareActivityPage {
   failed_only: boolean;
   window_start?: string;
   window_end?: string;
+  outbound_masked?: string;
   fetched_at: string;
 }
 
@@ -5481,6 +5482,7 @@ export function getProxyWebshareActivity(
     limit?: number;
     startingAfter?: string;
     until?: string;
+    outbound?: string;
   } = {},
   signal?: AbortSignal,
 ): Promise<ProxyWebshareActivityPage> {
@@ -5490,6 +5492,7 @@ export function getProxyWebshareActivity(
   if (params.failedOnly) search.set("failed_only", "true");
   if (params.startingAfter) search.set("starting_after", params.startingAfter);
   if (params.until) search.set("until", params.until);
+  if (params.outbound) search.set("outbound", params.outbound);
   return getJson<ProxyWebshareActivityPage>(
     `/api/proxies/webshare/activity?${search.toString()}`,
     signal,

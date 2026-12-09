@@ -1167,6 +1167,63 @@ describe("ProxiesPage", () => {
     expect(within(dialog).getByText("15 条 · 第 1 / 2 页")).toBeVisible();
   });
 
+  it("switches the activity fetch outbound from the dialog header", async () => {
+    const activityCalls: string[] = [];
+    installFetch({
+      "/api/proxies/webshare/settings": () =>
+        Promise.resolve(
+          response({
+            webshare: {
+              ...webshareView.settings,
+              outbound_proxies: ["http://127.0.0.1:7897", "http://127.0.0.1:17400"],
+              outbound_active_masked: "http://127.0.0.1:7897",
+            },
+            instances: [],
+          }),
+        ),
+      "/api/proxies/webshare/activity": (raw) => {
+        activityCalls.push(raw);
+        return Promise.resolve(response(webshareActivity));
+      },
+    });
+    renderPage("/proxies", "/proxies?tab=pools", <ProxiesPage />);
+
+    await screen.findByText("剩余流量");
+    fireEvent.click(await screen.findByRole("button", { name: "最近请求" }));
+    const dialog = await screen.findByRole("dialog");
+    const outboundSelect = await within(dialog).findByLabelText("拉取出口");
+    expect(outboundSelect).toHaveValue("auto");
+    expect(
+      within(outboundSelect as HTMLElement).getByRole("option", {
+        name: "自动（http://127.0.0.1:7897）",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(outboundSelect as HTMLElement).getByRole("option", {
+        name: "http://127.0.0.1:17400",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(outboundSelect as HTMLElement).getByRole("option", {
+        name: "直连",
+      }),
+    ).toBeInTheDocument();
+    // Default fetch carries the auto token explicitly.
+    await waitFor(() =>
+      expect(activityCalls.some((raw) => raw.includes("outbound=auto"))).toBe(true),
+    );
+
+    fireEvent.change(outboundSelect, { target: { value: "direct" } });
+    await waitFor(() =>
+      expect(activityCalls.some((raw) => raw.includes("outbound=direct"))).toBe(true),
+    );
+
+    fireEvent.change(outboundSelect, { target: { value: "1" } });
+    await waitFor(() =>
+      expect(activityCalls.some((raw) => raw.includes("outbound=1"))).toBe(true),
+    );
+  });
+
   it("submits a native group selection action", async () => {
     const fetchMock = installFetch();
     renderPage("/proxies", "/proxies", <ProxiesPage />);

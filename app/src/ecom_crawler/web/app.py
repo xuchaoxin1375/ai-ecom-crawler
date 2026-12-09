@@ -8320,6 +8320,7 @@ def create_app(
         limit: int = Query(default=50, ge=1, le=100),
         starting_after: str = "",
         until: str = "",
+        outbound: str = "",
     ) -> dict[str, Any]:
         monitor: ProxyMonitor = app.state.proxy_monitor
         try:
@@ -8329,6 +8330,7 @@ def create_app(
                 limit=limit,
                 starting_after=starting_after,
                 until=until,
+                outbound=outbound,
             )
         except ProxyError as exc:
             raise proxy_error(exc) from exc

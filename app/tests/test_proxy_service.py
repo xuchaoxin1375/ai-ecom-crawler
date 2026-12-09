@@ -422,6 +422,42 @@ class ProxyMonitorTests(unittest.TestCase):
         self.assertNotIn("120.40.158.77", json.dumps(page))
         activity.assert_called_once()
 
+    def test_webshare_activity_outbound_override_tokens(self) -> None:
+        self.monitor.update_webshare_settings(
+            {
+                "api_key": "webshare-key",
+                "outbound_proxies": [
+                    "http://127.0.0.1:7897",
+                    "http://127.0.0.1:17400",
+                ],
+            }
+        )
+        created: list[str] = []
+
+        def factory(api_key: str, *, outbound_proxy: str = "") -> FakeWebshare:
+            created.append(outbound_proxy)
+            return FakeWebshare(api_key, outbound_proxy=outbound_proxy)
+
+        self.monitor._webshare_factory = factory
+        self.monitor._outbound_probe = lambda candidate: True
+
+        direct = self.monitor.webshare_activity(outbound="direct")
+        self.assertEqual(created[-1], "")
+        self.assertEqual(direct["outbound_masked"], "")
+
+        by_index = self.monitor.webshare_activity(outbound="1")
+        self.assertEqual(created[-1], "http://127.0.0.1:17400")
+        self.assertEqual(by_index["outbound_masked"], "http://127.0.0.1:17400")
+
+        auto = self.monitor.webshare_activity(outbound="auto")
+        self.assertEqual(created[-1], "http://127.0.0.1:7897")
+        self.assertEqual(auto["outbound_masked"], "http://127.0.0.1:7897")
+
+        for bad_token in ("2", "http://127.0.0.1:9999", "-1"):
+            with self.assertRaises(ProxyError) as raised:
+                self.monitor.webshare_activity(outbound=bad_token)
+            self.assertEqual(raised.exception.code, "WEBSHARE_OUTBOUND_INVALID")
+
     def test_webshare_activity_requires_api_key(self) -> None:
         with self.assertRaises(ProxyError) as raised:
             self.monitor.webshare_activity()

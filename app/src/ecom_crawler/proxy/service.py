@@ -44,6 +44,7 @@ from .models import (
     TrafficSample,
     WebshareSettings,
     isoformat,
+    mask_url_credentials,
     utc_now,
 )
 from .panel import panel_path
@@ -668,11 +669,49 @@ class ProxyMonitor:
             503,
         )
 
-    def _webshare_client(self, settings: WebshareSettings) -> Any:
+    def _webshare_client(
+        self, settings: WebshareSettings, outbound_override: str | None = None
+    ) -> Any:
+        outbound = (
+            self._select_outbound(settings)
+            if outbound_override is None
+            else outbound_override
+        )
         return self._webshare_factory(
             settings.api_key,
-            outbound_proxy=self._select_outbound(settings),
+            outbound_proxy=outbound,
         )
+
+    def _resolve_activity_outbound(
+        self, settings: WebshareSettings, outbound: str
+    ) -> str | None:
+        """Resolve a dialog outbound token to a concrete proxy or None=auto.
+
+        Tokens are ``auto`` (configured candidate chain), ``direct`` (no
+        proxy), or a decimal index into the configured candidate chain.
+        Indices keep credentials out of the request and make anything
+        outside the configured list rejectable instead of arbitrary.
+        """
+
+        token = str(outbound or "").strip()
+        if token in ("", "auto"):
+            return None
+        if token == "direct":
+            return ""
+        chain = list(settings.outbound_proxies or []) or (
+            [settings.outbound_proxy] if settings.outbound_proxy else []
+        )
+        try:
+            index = int(token)
+        except ValueError:
+            index = -1
+        if not 0 <= index < len(chain):
+            raise ProxyError(
+                "WEBSHARE_OUTBOUND_INVALID",
+                "所选出口不在已配置的出站候选列表中",
+                400,
+            )
+        return chain[index]
 
     def manual_instances_view(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -808,8 +847,14 @@ class ProxyMonitor:
         limit: int = 50,
         starting_after: str = "",
         until: str = "",
+        outbound: str = "",
     ) -> dict[str, Any]:
-        """Return a masked page of recent Webshare proxy activity."""
+        """Return a masked page of recent Webshare proxy activity.
+
+        ``outbound`` is a transient per-request override (``auto`` /
+        ``direct`` / candidate index); it never rewrites the configured
+        candidate chain used by other Webshare calls.
+        """
 
         settings = self.settings.webshare()
         if not settings.api_key:
@@ -818,10 +863,14 @@ class ProxyMonitor:
                 "最近请求需要 Webshare API key",
                 400,
             )
+        override = self._resolve_activity_outbound(settings, outbound)
+        resolved_outbound = (
+            self._select_outbound(settings) if override is None else override
+        )
         with self._lock:
             cached = self._webshare_pool
             plan_id = str((cached or {}).get("plan_id") or "").strip() or None
-        client = self._webshare_client(settings)
+        client = self._webshare_client(settings, resolved_outbound)
         try:
             data = client.activity(
                 plan_id,
@@ -836,6 +885,7 @@ class ProxyMonitor:
         return {
             "mode": "api",
             "fetched_at": isoformat(utc_now()),
+            "outbound_masked": mask_url_credentials(resolved_outbound),
             **activity_summary(
                 data,
                 minutes=minutes,

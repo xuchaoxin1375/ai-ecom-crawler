@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 
 import {
   getProxyWebshareActivity,
+  getProxyWebshareSettings,
   type ProxyWebshareActivityItem,
 } from "../../lib/api";
 import { formatBytes, formatNumber } from "../../lib/format";
@@ -161,6 +162,9 @@ export function WebshareActivityDialog({
   const [pageSize, setPageSize] = useState(50);
   const [cursorStack, setCursorStack] = useState<string[]>([]);
   const [windowEnd, setWindowEnd] = useState(() => new Date().toISOString());
+  // Transient per-dialog outbound token: "auto", "direct", or a decimal
+  // index into the configured candidate chain. Never persisted.
+  const [outboundSelection, setOutboundSelection] = useState("auto");
   const [wasOpen, setWasOpen] = useState(open);
   // Adjust during render so the first enabled query already uses the fresh
   // anchor instead of fetching once with the stale mount-time window.
@@ -168,12 +172,28 @@ export function WebshareActivityDialog({
     setWasOpen(true);
     setWindowEnd(new Date().toISOString());
     setCursorStack([]);
+    setOutboundSelection("auto");
   }
   if (!open && wasOpen) {
     setWasOpen(false);
   }
   const cursor = cursorStack.at(-1) ?? "";
   const page = cursorStack.length + 1;
+  const settingsQuery = useQuery({
+    queryKey: ["proxies", "settings"],
+    queryFn: ({ signal }) => getProxyWebshareSettings(signal),
+    enabled: open,
+    staleTime: 60_000,
+  });
+  const outboundCandidates = (
+    settingsQuery.data?.webshare.outbound_proxies?.length
+      ? settingsQuery.data.webshare.outbound_proxies
+      : settingsQuery.data?.webshare.outbound_proxy_masked
+        ? [settingsQuery.data.webshare.outbound_proxy_masked]
+        : []
+  ) as string[];
+  const outboundActiveMasked =
+    settingsQuery.data?.webshare.outbound_active_masked ?? "";
   const activity = useQuery({
     queryKey: [
       "proxies",
@@ -183,6 +203,7 @@ export function WebshareActivityDialog({
       pageSize,
       cursor,
       windowEnd,
+      outboundSelection,
     ],
     queryFn: ({ signal }) =>
       getProxyWebshareActivity(
@@ -192,6 +213,7 @@ export function WebshareActivityDialog({
           limit: pageSize,
           startingAfter: cursor,
           until: windowEnd,
+          outbound: outboundSelection,
         },
         signal,
       ),
@@ -209,6 +231,9 @@ export function WebshareActivityDialog({
   const rangeLabel =
     RANGE_OPTIONS.find((option) => option.value === minutes)?.label ?? "最近 30 分钟";
   const loadedAt = activity.data?.fetched_at;
+  const effectiveOutbound = activity.data
+    ? (activity.data.outbound_masked ?? "") || "直连"
+    : "";
   const nextCursor = activity.data?.next_starting_after ?? "";
   const canGoNext = Boolean(activity.data?.has_more && nextCursor);
   const summary = activity.isPending
@@ -232,6 +257,7 @@ export function WebshareActivityDialog({
         pageSize,
         nextCursor,
         windowEnd,
+        outboundSelection,
       ],
       queryFn: ({ signal }) =>
         getProxyWebshareActivity(
@@ -241,6 +267,7 @@ export function WebshareActivityDialog({
             limit: pageSize,
             startingAfter: nextCursor,
             until: windowEnd,
+            outbound: outboundSelection,
           },
           signal,
         ),
@@ -254,6 +281,7 @@ export function WebshareActivityDialog({
     failedOnly,
     pageSize,
     windowEnd,
+    outboundSelection,
     queryClient,
     activity.isPlaceholderData,
   ]);
@@ -362,8 +390,30 @@ export function WebshareActivityDialog({
               />
               刷新
             </Button>
+            <label className="flex items-center gap-1.5 text-xs text-ink-3">
+              <span className="hidden sm:inline">出口</span>
+              <Select
+                aria-label="拉取出口"
+                className="h-10 w-48 lg:h-8"
+                value={outboundSelection}
+                onChange={(event) => setOutboundSelection(event.target.value)}
+              >
+                <option value="auto">
+                  {outboundActiveMasked
+                    ? `自动（${outboundActiveMasked}）`
+                    : "自动（候选链）"}
+                </option>
+                {outboundCandidates.map((candidate, index) => (
+                  <option key={`${index}:${candidate}`} value={String(index)}>
+                    {candidate}
+                  </option>
+                ))}
+                <option value="direct">直连</option>
+              </Select>
+            </label>
             <span className="ml-auto hidden text-xs text-ink-3 sm:inline">
               {rangeLabel}
+              {effectiveOutbound ? ` · 出口 ${effectiveOutbound}` : ""}
               {loadedAt ? ` · 更新于 ${formatTimestamp(loadedAt)}` : ""}
             </span>
           </div>

@@ -91,9 +91,18 @@ class FakeMonitor:
         limit: int = 50,
         starting_after: str = "",
         until: str = "",
+        outbound: str = "",
     ) -> dict[str, Any]:
         self.calls.append(
-            ("webshare_activity", minutes, failed_only, limit, starting_after, until)
+            (
+                "webshare_activity",
+                minutes,
+                failed_only,
+                limit,
+                starting_after,
+                until,
+                outbound,
+            )
         )
         return {
             "mode": "api",
@@ -343,12 +352,13 @@ class ProxyRouteTests(unittest.TestCase):
                 "limit": 5,
                 "starting_after": "x",
                 "until": "2026-12-08T02:10:00Z",
+                "outbound": "direct",
             },
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             self.monitor.calls[-1],
-            ("webshare_activity", 10, True, 5, "x", "2026-12-08T02:10:00Z"),
+            ("webshare_activity", 10, True, 5, "x", "2026-12-08T02:10:00Z", "direct"),
         )
 
     def test_webshare_batch_node_test_route(self) -> None:
