@@ -2994,6 +2994,10 @@ export function WorkbenchPage() {
         const progress = progressFor(item);
         const processed = formatNumber(progress.processed);
         const total = progress.total ? formatNumber(progress.total) : "—";
+        // The bar carries the run's status colour so paused, failed and
+        // finished runs read differently at a glance; the status badge
+        // remains the text/icon source per the design system rules.
+        const barTone = TREE_TONE_BG[taskStatusTone(item.state, item.outcome)];
         if (compact) {
           return (
             <div
@@ -3002,7 +3006,7 @@ export function WorkbenchPage() {
             >
               <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-sunken">
                 <span
-                  className="block h-full rounded-full bg-accent"
+                  className={cn("block h-full rounded-full", barTone)}
                   style={{ width: `${progress.percent}%` }}
                 />
               </span>
@@ -3017,7 +3021,7 @@ export function WorkbenchPage() {
             <div className="flex items-center gap-2">
               <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-sunken">
                 <span
-                  className="block h-full rounded-full bg-accent"
+                  className={cn("block h-full rounded-full", barTone)}
                   style={{ width: `${progress.percent}%` }}
                 />
               </span>

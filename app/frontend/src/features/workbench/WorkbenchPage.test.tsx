@@ -851,6 +851,34 @@ it("shows request totals and live speed in the recent run list", async () => {
   expect(row).toHaveTextContent("22.5/分");
 });
 
+it("colours the recent run progress bar by status", async () => {
+  const paused = {
+    ...recent.items[0],
+    task_id: "web-2",
+    node_id: null,
+    state: "PAUSED",
+    outcome: null,
+    stop_reason: null,
+  };
+  const page: WorkbenchRecentPage = {
+    ...recent,
+    total: 2,
+    counts: { ...recent.counts, recent: 2 },
+    items: [recent.items[0], paused],
+  };
+  stubFetch(false, page);
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const barTone = (row: HTMLElement) =>
+    within(row).getByText("12 / 30").parentElement?.querySelector("span > span")
+      ?.className;
+
+  const runningRow = await screen.findByRole("row", { name: "运行 web-1，运行中" });
+  const pausedRow = await screen.findByRole("row", { name: "运行 web-2，已暂停" });
+  expect(barTone(runningRow)).toContain("bg-info");
+  expect(barTone(pausedRow)).toContain("bg-warning");
+});
+
 it("shows the task proxy in the recent run list without credentials", async () => {
   const proxied: WorkbenchRecentPage = {
     ...recent,
