@@ -114,7 +114,7 @@ output:
 ```
 
 - 来源类型只允许现有提取原语映射：`css_text`／`css_attr`／`css_html`、`xpath_text`／`xpath_attr`／`xpath_html`、`json_ld`（字段路径）、`title`、`canonical`、`breadcrumb`、`constant`；实现时按 `executor/extract.py` 的真实类型名对齐，文档中的名字只是本文命名。
-- transforms 只允许现有基础集：`trim`、`collapse_whitespace`、`strip_prefix`、`strip_suffix`、`prefix`、`suffix`、`replace_literals`、`regex_replace`、`accept_if`、`reject_if`、`html_to_text`、`clean_description`（html 类型字段）、`decode_entities`、`max_length`。其余算子 422。
+- transforms 只允许现有基础集：`trim`、`collapse_whitespace`、`strip_prefix`、`strip_suffix`、`prefix`、`suffix`、`replace_literals`、`regex_replace`、`accept_if`、`reject_if`、`max_length`，以及编解码组 `html_encode`、`html_decode`（别名 `decode_entities`）、`url_encode`、`url_decode`、`unicode_encode`、`unicode_decode`、`js_string_encode`、`js_string_decode`、`base64_encode`、`base64_decode`（语义见 [60](../60-字段级后处理与组合设计.md#算子)）。其余算子 422。（2026-12-09 纠正：此前误列 `html_to_text`／`clean_description`，二者是 `normalize`/`extract` 内部函数、不是 transforms 算子。）
 - 中间字段无 `required` 与 `output`；P0 中间字段只参与试跑预览（在字段值中以中间值区展示），不被引用、不进输出。
 
 ### 草稿与试跑 API
@@ -149,6 +149,7 @@ output:
 - T-03 探针：`probe_t03_extract_elements.py` 19 项 ok、0 失败，含 2 项 FINDING——`json_ld` 只解析 Product/ProductGroup 块（Article 块返回空，T-03 须定通用块解析或明示限制），整页多匹配静默取第一条（试跑 API 必须返回匹配计数并在验证中告警）。选择器生成 5/5 唯一、子树即页面提取成立。
 - T-04 探针：`probe_t04_storage.py` 6 项 ok、0 失败，含 3 项 FINDING——商品形状引用集中在 `executor/runner.py`（ExtractedProduct 3、validate_product 2）与 `runtime/runner.py`（validate_product 4）；`task_items.result_json` 为 TEXT 且通用记录 JSON 往返成功；`create_rule_version` 与 `RuleVersion.notes` 可直接承载 manual 候选，无需改账本结构。结论全文见 `experiments/manual-engine-probes/README.md`。
 - T-02：`tests.test_manual_drafts` 10 项通过（开关默认 404、创建绑定服务端 rule_id 与基线版本、revision 冲突 409、校验 422 带问题路径、发布阻断/成功/同内容去重/改版次版本、删除、只读 403）；后端 `api` 分组 451 项通过；全仓 ruff 通过；OpenAPI 快照已重新生成（仅新增 manual 路由段）。发布时的试跑阻断（必填未命中）依赖 T-03，当前以发布级 schema 完整性为阻断口径，警告列表暂为空，T-03 落地时并入同一响应结构。
+- 编解码算子包（2026-12-09，T-01 后增量）：transforms 新增 `html_encode`/`html_decode`（别名 `decode_entities`）、`url_encode`/`url_decode`（`encoding`／`safe`／`plus_as_space` 参数，加载时校验 codec）、`unicode_encode`/`unicode_decode`、`js_string_encode`/`js_string_decode`、`base64_encode`/`base64_decode`（非法载荷拒绝候选不抛错）；`tests.test_transforms` 增至 26 项全部通过，含 GBK 百分号解码、代理对往返与提取链集成用例。manual schema 经既有 `validate_transforms` 自动接纳该组算子（仅此组，不放开实验算子）。
 - 未执行：T-05 未实现，无前端与 8765 走查证据；本节覆盖 T-01、T-02 与两项探针，不得据此把 spec 写成 `verified`。后续任务按 AC 回填；触及用户入口的完成结论必须用 8765 实际走查。
 
 ## 未覆盖与已知边界

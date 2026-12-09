@@ -359,3 +359,119 @@ class MaxLengthTransformTests(unittest.TestCase):
                 validate_transforms([{"op": "max_length", "value": bad}], "name.transforms")  # type: ignore[arg-type]
         with self.assertRaises(PlanError):
             validate_transforms([{"op": "max_length"}], "name.transforms")
+
+
+class CodecTransformTests(unittest.TestCase):
+    def apply_one(self, value: str, transform: dict):
+        result = apply_transforms(value, [transform])
+        return None if result is None else result.value
+
+    def test_html_decode_and_encode(self) -> None:
+        self.assertEqual(
+            self.apply_one("Tom &amp; Jerry &lt;3 &#x4E2D;", {"op": "html_decode"}),
+            "Tom & Jerry <3 中",
+        )
+        # decode_entities is an alias with identical behaviour.
+        self.assertEqual(
+            self.apply_one("Tom &amp; Jerry", {"op": "decode_entities"}), "Tom & Jerry"
+        )
+        self.assertEqual(
+            self.apply_one('<a href="x">&</a>', {"op": "html_encode"}),
+            "&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;",
+        )
+        self.assertEqual(
+            self.apply_one("it's", {"op": "html_encode", "quote": False}), "it's"
+        )
+
+    def test_url_decode_percent_and_plus(self) -> None:
+        self.assertEqual(
+            self.apply_one("caf%C3%A9+%E4%B8%AD%E6%96%87", {"op": "url_decode"}),
+            "café+中文",
+        )
+        self.assertEqual(
+            self.apply_one("a+b%20c", {"op": "url_decode", "plus_as_space": True}),
+            "a b c",
+        )
+        # Malformed percent sequences survive literally; invalid bytes are replaced.
+        self.assertEqual(self.apply_one("100% sure %FF", {"op": "url_decode"}), "100% sure �")
+
+    def test_url_decode_with_declared_charset(self) -> None:
+        from urllib.parse import quote_from_bytes
+
+        encoded = quote_from_bytes("中文标题".encode("gbk"))
+        self.assertEqual(
+            self.apply_one(encoded, {"op": "url_decode", "encoding": "gbk"}), "中文标题"
+        )
+
+    def test_url_encode(self) -> None:
+        self.assertEqual(self.apply_one("a b/中文", {"op": "url_encode"}), "a+b%2F%E4%B8%AD%E6%96%87")
+        self.assertEqual(
+            self.apply_one("a b/c", {"op": "url_encode", "plus_as_space": False, "safe": "/"}),
+            "a%20b/c",
+        )
+
+    def test_unicode_decode_variants(self) -> None:
+        self.assertEqual(self.apply_one(r"\u4e2d\u6587", {"op": "unicode_decode"}), "中文")
+        self.assertEqual(self.apply_one(r"\uD83D\uDE00", {"op": "unicode_decode"}), "\U0001F600")
+        self.assertEqual(self.apply_one(r"smile \u{1F600}", {"op": "unicode_decode"}), "smile \U0001F600")
+        self.assertEqual(self.apply_one(r"caf\xe9", {"op": "unicode_decode"}), "café")
+        # Malformed escapes stay literal instead of eating the backslash.
+        self.assertEqual(self.apply_one(r"bad \uZZZZ path", {"op": "unicode_decode"}), r"bad \uZZZZ path")
+        self.assertEqual(self.apply_one(r"C:\data\qfile", {"op": "unicode_decode"}), r"C:\data\qfile")
+
+    def test_unicode_encode_round_trip(self) -> None:
+        encoded = self.apply_one("中文\\test\n", {"op": "unicode_encode"})
+        self.assertEqual(encoded, r"\u4E2D\u6587\\test\n")
+        self.assertEqual(self.apply_one(encoded or "", {"op": "unicode_decode"}), "中文\\test\n")
+
+    def test_js_string_round_trip(self) -> None:
+        raw = 'say "hi" <b>\n中文'
+        encoded = self.apply_one(raw, {"op": "js_string_encode"})
+        self.assertEqual(encoded, 'say \\"hi\\" \\u003Cb\\u003E\\n中文')
+        self.assertEqual(self.apply_one(encoded or "", {"op": "js_string_decode"}), raw)
+        ascii_only = self.apply_one("中文", {"op": "js_string_encode", "escape_non_ascii": True})
+        self.assertEqual(ascii_only, r"\u4E2D\u6587")
+        # Existing JS escapes found in pages decode through the same operator.
+        self.assertEqual(self.apply_one(r"a\/b\x41", {"op": "js_string_decode"}), "a/bA")
+
+    def test_base64_round_trip_and_invalid_payload_rejection(self) -> None:
+        encoded = self.apply_one("中文 hello", {"op": "base64_encode"})
+        self.assertEqual(encoded, "5Lit5paHIGhlbGxv")
+        self.assertEqual(self.apply_one(encoded or "", {"op": "base64_decode"}), "中文 hello")
+        urlsafe = self.apply_one("???", {"op": "base64_encode", "urlsafe": True})
+        self.assertEqual(urlsafe, "Pz8_")
+        self.assertEqual(
+            self.apply_one(urlsafe or "", {"op": "base64_decode", "urlsafe": True}), "???"
+        )
+        # Invalid Base64 rejects the candidate (next fallback wins), not a crash.
+        self.assertIsNone(self.apply_one("!!!not-base64!!!", {"op": "base64_decode"}))
+
+    def test_codec_parameter_validation(self) -> None:
+        bad_transforms = [
+            {"op": "url_decode", "encoding": "no-such-codec"},
+            {"op": "url_decode", "plus_as_space": "yes"},
+            {"op": "url_encode", "safe": 1},
+            {"op": "html_encode", "quote": "yes"},
+            {"op": "base64_decode", "urlsafe": 1},
+            {"op": "url_decode", "encoding": ""},
+        ]
+        for transform in bad_transforms:
+            with self.subTest(transform=transform), self.assertRaises(PlanError):
+                validate_transforms([transform], "name.transforms")  # type: ignore[arg-type]
+
+    def test_codec_ops_work_inside_extraction_chain(self) -> None:
+        hit = extract_field(
+            HtmlPage(
+                "<html><head><meta charset='utf-8'></head><body>"
+                "<span class='t'>%E4%B8%AD%E6%96%87 &amp; co</span></body></html>",
+                "https://example.test/p",
+            ),
+            "name",
+            {
+                "fallbacks": [{"type": "css_text", "selector": ".t"}],
+                "transforms": [{"op": "url_decode"}, {"op": "html_decode"}],
+            },
+            {"site": {"name": "Fixture", "locale": "en-GB"}},
+        )
+        assert hit is not None
+        self.assertEqual(hit.value, "中文 & co")
