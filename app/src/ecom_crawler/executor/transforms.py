@@ -44,6 +44,7 @@ _OPERATOR_KEYS: dict[str, set[str]] = {
     "suffix": {"value"},
     "reject_if": {"pattern", "ignore_case"},
     "accept_if": {"pattern", "ignore_case"},
+    "max_length": {"value"},
 }
 
 
@@ -167,6 +168,12 @@ def apply_transforms(
             bool(transform.get("ignore_case", False)),
         ).search(text):
             return None
+        elif op == "max_length":
+            limit = transform.get("value")
+            if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+                raise PlanError(f"{item_path}.value must be a positive integer")
+            if len(text) > limit:
+                return None
 
         if not text:
             return None
@@ -203,6 +210,11 @@ def _validate_operator(op: str, transform: dict[str, Any], path: str) -> None:
         return
     if op == "replace_literals":
         _literal_items(transform.get("values"), path)
+        return
+    if op == "max_length":
+        limit = transform.get("value")
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 100000:
+            raise PlanError(f"{path}.value must be an integer between 1 and 100000")
         return
 
 

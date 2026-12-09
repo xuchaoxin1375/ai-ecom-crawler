@@ -11,6 +11,7 @@ from ecom_crawler.executor.extract import HtmlPage, extract_field
 from ecom_crawler.executor.transforms import (
     apply_transforms,
     validate_field_transforms,
+    validate_transforms,
 )
 from ecom_crawler.runtime.rule import RuleError, load_rule
 
@@ -327,3 +328,34 @@ class TransformValidationTests(unittest.TestCase):
         )
         rule = yaml.safe_load(RULE_TEMPLATE)
         self.assertEqual(list(validator.iter_errors(rule)), [])
+
+
+class MaxLengthTransformTests(unittest.TestCase):
+    def test_overlong_value_is_rejected_so_next_fallback_wins(self) -> None:
+        hit = extract_field(
+            HtmlPage("<html><body><h1>TooLongIndeed</h1></body></html>", "https://example.test/p"),
+            "name",
+            {
+                "transforms": [{"op": "max_length", "value": 5}],
+                "fallbacks": [
+                    {"type": "css_text", "selector": "h1"},
+                    {"type": "constant", "value": "Short"},
+                ],
+            },
+            {"site": {"name": "Fixture", "locale": "en-GB"}},
+        )
+        assert hit is not None
+        self.assertEqual(hit.value, "Short")
+
+    def test_value_at_limit_passes(self) -> None:
+        result = apply_transforms("12345", [{"op": "max_length", "value": 5}])
+        assert result is not None
+        self.assertEqual(result.value, "12345")
+        self.assertEqual(result.applied, ("max_length",))
+
+    def test_invalid_limits_are_rejected_at_validation(self) -> None:
+        for bad in (0, -1, "10", True, 100001, None):
+            with self.subTest(value=bad), self.assertRaises(PlanError):
+                validate_transforms([{"op": "max_length", "value": bad}], "name.transforms")  # type: ignore[arg-type]
+        with self.assertRaises(PlanError):
+            validate_transforms([{"op": "max_length"}], "name.transforms")
