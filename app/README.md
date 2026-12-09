@@ -159,6 +159,7 @@ python scripts/serve_dev.py status
 python scripts/serve_dev.py status --scan 8700-8899
 python scripts/serve_dev.py start --db "$data\tasks.db" --out-root "$data\out" --rules-dir "$data\rules"
 python scripts/serve_dev.py restart
+python scripts/serve_dev.py restart --host 0.0.0.0   # 切到局域网可访问，见下方「局域网访问」
 python scripts/serve_dev.py stop
 python scripts/serve_dev.py prune --ports 8775,8877-8879
 ```
@@ -167,6 +168,7 @@ python scripts/serve_dev.py prune --ports 8775,8877-8879
 - 启动参数、PID 和日志写入仓库外可忽略的 `.runtime/`；`start` 在端口已占用时拒绝再开一个实例。`prune` 默认预演，加 `--yes` 才停止可确认的 ecom-crawler 实例。
 - 前端日常迭代用 Vite：`npm run dev` 打开 `http://127.0.0.1:5175/`，HMR 立即生效；代理目标默认 `http://127.0.0.1:8765`，需要临时实例时用 `ECOM_API_TARGET` 覆盖。
 - 验证构建产物时执行 `npm run build` 后打开 8765；已打开页面命中旧 chunk 时会自动刷新一次（20 秒内只尝试一次），通常不用手动刷新。只有启动时 `frontend/dist` 不存在、前端未挂载，或后端代码／启动参数变化时才执行 `restart`。停止或重启会中断在途采集；构建在服务停止后标记中断，可在构建详情继续。
+- `--host` 会写入 `.runtime` 并在之后的 `restart` 中复用；切回仅本机用 `python scripts/serve_dev.py restart --host 127.0.0.1`。账本已保存访问密钥哈希时，不需要再传 `ECOM_SERVE_TOKEN`；`--dev-no-auth` 只免本机回环登录，局域网设备仍需访问密钥。计划内重启先把运行中任务暂停到 `PAUSED`，重启后再手动继续。
 
 详细决策与失败边界见[开发实例管理与前端热更新](../docs/50-开发实例与前端热更新.md)。
 
@@ -226,7 +228,7 @@ python -m uv run --project app ecom-crawler reset-content --db "$data\tasks.db" 
 
 ### 局域网访问
 
-默认只绑定回环地址。需要从同一可信局域网的另一台电脑操作任务或构建时，显式绑定 `0.0.0.0` 并提供访问密钥：
+默认只绑定回环地址。需要从同一可信局域网的另一台电脑操作任务或构建时，显式绑定 `0.0.0.0` 并提供访问密钥。开发期已用 `scripts/serve_dev.py` 管理实例时，不必改用下面的直启命令，直接 `python scripts/serve_dev.py restart --host 0.0.0.0` 即可：它复用 `.runtime` 保存的参数，账本已有访问密钥哈希时无需再传 `ECOM_SERVE_TOKEN`；切回仅本机用 `restart --host 127.0.0.1`。直启方式（首次启动、没有已存密钥时用）如下：
 
 ```powershell
 $env:ECOM_SERVE_TOKEN = python -c "import secrets; print(secrets.token_urlsafe(24))"
@@ -240,7 +242,7 @@ python -m uv run --project app ecom-crawler serve --db "$data\tasks.db" --out-ro
 - Host 只接受回环、本机检测到的地址／主机名，以及 `--allow-host <名称>` 追加的名称；用 mDNS 名称（如 `my-pc.local`）访问时把它加进 `--allow-host`，可重复传入。
 - 写请求仍要求同源 `Origin` 和 `X-Requested-With`；`--read-only` 下开放局域网时，认证通过后写接口仍返回 403 `READ_ONLY`，但登录和退出仍可用。
 - 局域网入口使用 FastAPI 托管的根路径（需要先构建 `frontend/dist`）；Vite 开发服务仍绑定 `127.0.0.1:5175`，不作为局域网入口。
-- Windows 首次启动时允许专用网络的 8765 入站；只允许专用网络，不要开放公用网络。
+- Windows 防火墙：前台直启时系统可能弹出入站允许对话框，只允许专用网络。`serve_dev.py` 是后台启动、不会弹窗，本机网络分类为公用时也不会自动放行；此情形在管理员 PowerShell 执行下面命令，只放行本地子网的 8765 入站，不要放行任意来源：`New-NetFirewallRule -DisplayName "ecom-crawler 8765 (LAN)" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8765 -RemoteAddress LocalSubnet -Profile Any`。重启后用 `netstat -ano -p tcp` 确认监听是 `0.0.0.0:8765`，并在另一台设备打开局域网地址（API 未登录应返回 401、页面应能打开登录页）；只在本机用局域网 IP 访问不能单独证明另一台设备经防火墙可达。
 - 这是**可信局域网**的临时访问方式：HTTP 明文传输，访问密钥和会话 Cookie 可被同网段嗅探；不提供 TLS、多用户、独立账号或公网暴露。不要做端口映射、反向代理公网或跨不可信网络使用；需要这些能力时另做安全设计。
 - 启动输出只打印可用地址和认证方式，不打印密钥；密钥轮换后所有设备需要重新登录。
 

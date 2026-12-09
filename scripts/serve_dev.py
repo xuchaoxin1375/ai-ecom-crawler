@@ -8,6 +8,8 @@
     python scripts/serve_dev.py status
     python scripts/serve_dev.py start --db /path/to/tasks.db --out-root /path/to/out --rules-dir /path/to/rules
     python scripts/serve_dev.py restart
+    python scripts/serve_dev.py restart --host 0.0.0.0   # 局域网可访问（需账本已存访问密钥）
+    python scripts/serve_dev.py restart --host 127.0.0.1  # 切回仅本机
     python scripts/serve_dev.py stop
     python scripts/serve_dev.py prune --ports 8775,8877-8879
 
@@ -1074,7 +1076,7 @@ def add_start_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--db", help="任务账本路径；第一次启动必须提供，restart 可复用")
     parser.add_argument("--out-root", help="输出目录；第一次启动必须提供，restart 可复用")
     parser.add_argument("--rules-dir", help="受管规则包目录")
-    parser.add_argument("--host", help=f"监听地址，默认 {DEFAULT_HOST}")
+    parser.add_argument("--host", help=f"监听地址，默认 {DEFAULT_HOST}；0.0.0.0 为局域网可访问（需账本已存访问密钥），会保存到 .runtime 供 restart 复用")
     parser.add_argument("--port", type=int, default=CANONICAL_PORT, help=f"端口，默认 {CANONICAL_PORT}")
     parser.add_argument("--no-worker", action="store_true", default=None, help="只提供 API，不托管 worker")
     parser.add_argument("--read-only", action="store_true", default=None, help="只读预览")
@@ -1111,6 +1113,7 @@ def build_parser() -> argparse.ArgumentParser:
             "  python scripts/serve_dev.py start --db /path/to/tasks.db "
             "--out-root /path/to/out --rules-dir /path/to/rules\n"
             "  python scripts/serve_dev.py restart\n"
+            "  python scripts/serve_dev.py restart --host 0.0.0.0\n"
             "  python scripts/serve_dev.py prune --ports 8775,8877-8879"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
