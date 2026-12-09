@@ -69,6 +69,128 @@ function snapshot(): SubscriptionSnapshot {
   };
 }
 
+function enrichedSnapshot(): SubscriptionSnapshot {
+  const base = snapshot();
+  return {
+    ...base,
+    plan: {
+      id: "go",
+      label: "Go",
+      status: "active",
+      monthly_grant: null,
+      renews_at: "2026-12-15T12:00:00Z",
+      payment_method: "alipay",
+      workspace: "Default",
+      cancel_at_period_end: false,
+    },
+    wallet: { balance: 1.4, available: 1.4, currency: "USD" },
+    billing_period_end: "2026-12-15T12:00:00Z",
+    usage: {
+      plan_id: "go",
+      period_start: "2026-11-15T09:19:27Z",
+      period_end: "2026-12-15T09:19:27Z",
+      range_start: "2026-11-16",
+      range_end: "2026-12-09",
+      total_cost_usd: 90.16,
+      models: [
+        {
+          id: "deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash 1017",
+          limit_usd: 100,
+          requests: 39509,
+          input_tokens: 100100000,
+          output_tokens: 27200000,
+          cache_read_tokens: 11808000000,
+          cost_usd: 90.16,
+        },
+        {
+          id: "gpt-6-luna",
+          name: "GPT-6 Luna",
+          limit_usd: null,
+          requests: 9,
+          input_tokens: 4517,
+          output_tokens: 102,
+          cache_read_tokens: 0,
+          cost_usd: 0,
+        },
+      ],
+    },
+  };
+}
+
+function rangeSnapshot(): SubscriptionSnapshot {
+  const base = enrichedSnapshot();
+  return {
+    ...base,
+    usage: {
+      ...base.usage!,
+      range_start: "2026-11-16",
+      range_end: "2026-12-09",
+      available_start: "2026-11-16",
+      available_end: "2026-12-09",
+      total_cost_usd: 15,
+      models: [
+        {
+          id: "deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          limit_usd: 100,
+          requests: 150,
+          input_tokens: 0,
+          output_tokens: 0,
+          cache_read_tokens: 0,
+          cost_usd: 15,
+        },
+      ],
+      daily: [
+        {
+          day: "2026-11-16",
+          model_id: "deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          limit_usd: 100,
+          requests: 80,
+          input_tokens: 0,
+          output_tokens: 0,
+          cache_read_tokens: 0,
+          cost_usd: 8,
+        },
+        {
+          day: "2026-12-03",
+          model_id: "deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          limit_usd: 100,
+          requests: 10,
+          input_tokens: 0,
+          output_tokens: 0,
+          cache_read_tokens: 0,
+          cost_usd: 1,
+        },
+        {
+          day: "2026-12-08",
+          model_id: "deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          limit_usd: 100,
+          requests: 20,
+          input_tokens: 0,
+          output_tokens: 0,
+          cache_read_tokens: 0,
+          cost_usd: 2,
+        },
+        {
+          day: "2026-12-09",
+          model_id: "deepseek-v4.1-flash",
+          name: "DeepSeek V4.1 Flash",
+          limit_usd: 100,
+          requests: 40,
+          input_tokens: 0,
+          output_tokens: 0,
+          cache_read_tokens: 0,
+          cost_usd: 4,
+        },
+      ],
+    },
+  };
+}
+
 function commandcodeSnapshot(): SubscriptionSnapshot {
   return {
     captured_at: "2026-12-08T15:00:00Z",
@@ -228,6 +350,89 @@ describe("subscription usage page", () => {
     fireEvent.click(screen.getByRole("button", { name: "添加账号" }));
     expect(await screen.findByLabelText("账号名称")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  });
+
+  it("shows plan, extra usage and model quota usage for OpenCode", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/subscriptions") {
+        return Response.json(overview([account({ snapshot: enrichedSnapshot() })]));
+      }
+      if (url.startsWith("/api/subscriptions/accounts/acc-1/history")) {
+        return Response.json({ account_id: "acc-1", hours: 24, samples: [] });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderPage(
+      "/models/subscriptions",
+      "/models/subscriptions",
+      <SubscriptionUsagePage />,
+    );
+
+    expect(await screen.findByText("主账号")).toBeVisible();
+    expect(screen.getByText(/12 月 15 日续费 · 支付宝 · 工作区 Default/)).toBeVisible();
+    expect(screen.getByText("模型用量（按标价）")).toBeVisible();
+    expect(screen.getByText("11/16–12/9")).toBeVisible();
+    expect(screen.getByText("DeepSeek V4.1 Flash 1017")).toBeVisible();
+    expect(screen.getAllByText(/\$90\.16/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/\/ \$100\.00/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Extra usage 余额/)).toBeVisible();
+    expect(screen.getAllByText("$1.40").length).toBeGreaterThan(0);
+    expect(screen.queryByText("$56.62 / $60.00")).toBeNull();
+    expect(screen.queryByText("$2.23 / $30.00")).toBeNull();
+  });
+
+  it("aggregates model usage for the selected date range", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/subscriptions") {
+        return Response.json(overview([account({ snapshot: rangeSnapshot() })]));
+      }
+      if (url.startsWith("/api/subscriptions/accounts/acc-1/history")) {
+        return Response.json({ account_id: "acc-1", hours: 24, samples: [] });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderPage(
+      "/models/subscriptions",
+      "/models/subscriptions",
+      <SubscriptionUsagePage />,
+    );
+
+    expect(await screen.findByText("模型用量（按标价）")).toBeVisible();
+    const range = screen.getByLabelText("模型用量时间范围");
+    fireEvent.change(range, { target: { value: "7d" } });
+
+    expect(screen.getByText("12/3–12/9")).toBeVisible();
+    const weeklyTotal = screen.getByLabelText("模型用量合计");
+    expect(weeklyTotal).toHaveTextContent("$7.00");
+    expect(weeklyTotal).toHaveTextContent("70 次请求");
+
+    fireEvent.change(range, { target: { value: "custom" } });
+    fireEvent.change(screen.getByLabelText("开始日期"), {
+      target: { value: "2026-11-16" },
+    });
+    fireEvent.change(screen.getByLabelText("结束日期"), {
+      target: { value: "2026-11-16" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+
+    expect(screen.getByText("11/16")).toBeVisible();
+    const customTotal = screen.getByLabelText("模型用量合计");
+    expect(customTotal).toHaveTextContent("$8.00");
+    expect(customTotal).toHaveTextContent("80 次请求");
+    expect(screen.queryByText(/\/ \$100\.00/)).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("开始日期"), {
+      target: { value: "2026-12-08" },
+    });
+    fireEvent.change(screen.getByLabelText("结束日期"), {
+      target: { value: "2026-11-16" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("开始日期不能晚于结束日期。");
   });
 
   it("renders several accounts as a two-column spread", async () => {
@@ -536,6 +741,84 @@ describe("subscription usage page", () => {
       target: { value: "missing" },
     });
     expect(screen.getByText("没有匹配的模型")).toBeVisible();
+  });
+
+  it("hides disabled subscription models and disables their tests", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/subscriptions") {
+        return Response.json(overview([account()]));
+      }
+      if (url.startsWith("/api/subscriptions/accounts/acc-1/history")) {
+        return Response.json({ account_id: "acc-1", hours: 24, samples: [] });
+      }
+      if (url === "/api/subscriptions/accounts/acc-1/models") {
+        return Response.json({
+          account_id: "acc-1",
+          provider: "opencode-go",
+          fetched_at: "2026-12-08T15:00:00Z",
+          models: [
+            {
+              id: "enabled-model",
+              name: "Enabled Model",
+              context: 100_000,
+              output: 8_000,
+              variants: [],
+              description: "Enabled",
+              monthly_usage: { go: 100 },
+              supported_endpoints: ["chat-completions"],
+              kind: "chat",
+              testable: true,
+              test_protocol: "chat-completions",
+              test_reason: null,
+              subscription_enabled: true,
+              health: {},
+            },
+            {
+              id: "disabled-model",
+              name: "Disabled Model",
+              context: 100_000,
+              output: 8_000,
+              variants: [],
+              description: "Disabled",
+              monthly_usage: { go: 15 },
+              supported_endpoints: ["chat-completions"],
+              kind: "chat",
+              testable: true,
+              test_protocol: "chat-completions",
+              test_reason: null,
+              subscription_enabled: false,
+              health: {},
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderPage(
+      "/models/subscriptions",
+      "/models/subscriptions",
+      <SubscriptionUsagePage />,
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "OpenCode Go 主账号 模型目录" }),
+    );
+    expect(await screen.findByText("Enabled Model")).toBeVisible();
+    expect(screen.queryByText("Disabled Model")).toBeNull();
+    expect(screen.getByText(/已启用 1/)).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "显示未启用 (1)" }));
+    expect(await screen.findByText("Disabled Model")).toBeVisible();
+    expect(screen.getByText("订阅未启用")).toBeVisible();
+    const disabledRow = screen.getByText("Disabled Model").closest("li");
+    expect(disabledRow).not.toBeNull();
+    expect(
+      within(disabledRow as HTMLElement).queryByRole("button", {
+        name: "测试可用性",
+      }),
+    ).toBeNull();
   });
 
   it("does not test a model just by opening the catalog", async () => {

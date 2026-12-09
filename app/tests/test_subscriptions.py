@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from typing import ClassVar
 from unittest import mock
@@ -19,6 +21,11 @@ from ecom_crawler.subscriptions.models import (
     parse_opencode_usage,
 )
 from ecom_crawler.subscriptions.opencode import OpenCodeBridge
+from ecom_crawler.subscriptions.opencode_console import (
+    apply_console_details,
+    parse_console_details,
+    summarize_usage_export,
+)
 from ecom_crawler.subscriptions.probe import probe_model
 from ecom_crawler.subscriptions.service import SubscriptionMonitor
 from ecom_crawler.subscriptions.settings import SubscriptionStore
@@ -52,6 +59,70 @@ def opencode_payload() -> dict:
             },
         }
     }
+
+
+def opencode_console_payloads() -> tuple[dict, dict, dict, dict]:
+    go_status = {
+        "subscriberUserId": "acc_secret",
+        "product": "go",
+        "termEndsAt": "2026-12-15T09:19:27Z",
+        "paymentMethodId": "pm_secret",
+        "paymentMethodKind": "alipay",
+        "cancelAtPeriodEnd": False,
+        "access": {
+            "startsAt": "2026-11-15T09:19:27Z",
+            "endsAt": "2026-12-15T09:19:27Z",
+            "meters": {
+                "fiveHour": {
+                    "limitMicroCents": "1200000000",
+                    "usedMicroCents": "0",
+                    "resetsAt": None,
+                },
+                "week": {
+                    "limitMicroCents": "3000000000",
+                    "usedMicroCents": "223109196",
+                    "resetsAt": "2026-12-14T00:00:00Z",
+                },
+                "month": {
+                    "limitMicroCents": "6000000000",
+                    "usedMicroCents": "5661622942",
+                    "resetsAt": "2026-12-15T09:19:27Z",
+                },
+            },
+        },
+    }
+    billing_status = {
+        "balanceMicroCents": "140243773",
+        "availableMicroCents": "140243773",
+    }
+    workspace = {
+        "plan": "go",
+        "hasGoSubscription": True,
+        "org": {"id": "wrk_secret", "name": "Default"},
+    }
+    subscription_models = {
+        "models": [
+            {"id": "deepseek-v4.1-flash", "name": "DeepSeek", "enabled": True},
+            {"id": "claude-haiku-5-5", "name": "Haiku", "enabled": False},
+        ]
+    }
+    return go_status, billing_status, workspace, subscription_models
+
+
+def opencode_usage_csv() -> str:
+    return (
+        "day,user_type,user_id,user_name,provider,model,requests,input_tokens,"
+        "output_tokens,cache_read_tokens,cache_write_5m_tokens,"
+        "cache_write_1h_tokens,cost_micro_cents,cost_usd\r\n"
+        "2026-11-15,service_account,svc_1,dev,opencode-go,deepseek-v4.1-flash,"
+        "999,9999,999,0,0,0,9900000000,99.00\r\n"
+        "2026-11-16,service_account,svc_1,dev,opencode-go,deepseek-v4.1-flash,"
+        "100,1000,200,0,0,0,100000000,1.00\r\n"
+        "2026-11-17,service_account,svc_1,dev,opencode-go,deepseek-v4.1-flash,"
+        "200,2000,400,0,0,0,200000000,2.00\r\n"
+        "2026-11-16,service_account,svc_1,dev,opencode,deepseek-v4.1-flash,"
+        "50,500,100,0,0,0,50000000,0.50\r\n"
+    )
 
 
 def commandcode_payloads() -> tuple[dict, dict]:
@@ -185,6 +256,97 @@ class ParseTests(unittest.TestCase):
         with self.assertRaises(SubscriptionError) as raised:
             parse_opencode_usage(payload, CAPTURED_AT)
         self.assertEqual(raised.exception.kind, "invalid_response")
+
+    def test_parse_opencode_console_details(self) -> None:
+        go_status, billing, workspace, _ = opencode_console_payloads()
+        details = parse_console_details(go_status, billing, workspace)
+        self.assertEqual(details["plan"]["label"], "Go")
+        self.assertEqual(details["plan"]["renews_at"], "2026-12-15T09:19:27Z")
+        self.assertEqual(details["plan"]["payment_method"], "alipay")
+        self.assertEqual(details["plan"]["workspace"], "Default")
+        self.assertIsNone(details["plan"]["monthly_grant"])
+        self.assertEqual(details["period_start"], "2026-11-15T09:19:27Z")
+        self.assertEqual(details["period_end"], "2026-12-15T09:19:27Z")
+        self.assertEqual(details["wallet"]["available"], 1.4)
+        self.assertNotIn("meters", details)
+        dumped = json.dumps(details)
+        for secret in ("pm_secret", "acc_secret", "wrk_secret"):
+            self.assertNotIn(secret, dumped)
+
+    def test_apply_opencode_console_details(self) -> None:
+        go_status, billing, workspace, _ = opencode_console_payloads()
+        snapshot = parse_opencode_usage(opencode_payload(), CAPTURED_AT)
+        details = parse_console_details(go_status, billing, workspace)
+        apply_console_details(snapshot, details)
+        windows = {item["key"]: item for item in snapshot["windows"]}
+        self.assertIsNone(windows["weekly"].get("used"))
+        self.assertIsNone(windows["weekly"].get("limit"))
+        self.assertEqual(windows["weekly"]["used_percent"], 41.0)
+        self.assertEqual(snapshot["plan"]["label"], "Go")
+        self.assertEqual(snapshot["billing_period_end"], "2026-12-15T09:19:27Z")
+        self.assertEqual(snapshot["wallet"]["balance"], 1.4)
+
+    def test_summarize_opencode_usage_export(self) -> None:
+        summary = summarize_usage_export(
+            opencode_usage_csv(),
+            period_start="2026-11-15T09:19:27Z",
+            period_end="2026-12-15T09:19:27Z",
+            plan_id="go",
+            models={
+                "deepseek-v4.1-flash": {
+                    "name": "DeepSeek V4.1 Flash",
+                    "monthly_usage": {"go": 100.0, "go-plus": 200.0},
+                }
+            },
+            today=date(2026, 12, 9),
+        )
+        assert summary is not None
+        self.assertEqual(summary["range_start"], "2026-11-16")
+        self.assertEqual(summary["range_end"], "2026-12-09")
+        self.assertEqual(summary["available_start"], "2026-11-15")
+        self.assertEqual(summary["available_end"], "2026-11-17")
+        self.assertEqual(summary["total_cost_usd"], 3.0)
+        self.assertEqual(len(summary["models"]), 1)
+        model = summary["models"][0]
+        self.assertEqual(model["name"], "DeepSeek V4.1 Flash")
+        self.assertEqual(model["requests"], 300)
+        self.assertEqual(model["cost_usd"], 3.0)
+        self.assertEqual(model["limit_usd"], 100.0)
+        self.assertEqual(len(summary["daily"]), 3)
+        first_day = summary["daily"][0]
+        self.assertEqual(first_day["day"], "2026-11-15")
+        self.assertEqual(first_day["requests"], 999)
+        self.assertEqual(first_day["cost_usd"], 99.0)
+        second_day = summary["daily"][1]
+        self.assertEqual(second_day["day"], "2026-11-16")
+        self.assertEqual(second_day["model_id"], "deepseek-v4.1-flash")
+        self.assertEqual(second_day["name"], "DeepSeek V4.1 Flash")
+        self.assertEqual(second_day["limit_usd"], 100.0)
+        self.assertEqual(second_day["requests"], 100)
+
+    def test_summarize_opencode_usage_export_merges_daily_rows(self) -> None:
+        csv_text = (
+            "day,provider,model,requests,input_tokens,output_tokens,"
+            "cache_read_tokens,cost_usd\r\n"
+            "2026-11-16,opencode-go,deepseek-v4.1-flash,10,100,20,0,1.5\r\n"
+            "2026-11-16,opencode-go,deepseek-v4.1-flash,5,50,10,0,0.5\r\n"
+            "2026-11-16,opencode,deepseek-v4.1-flash,99,990,99,0,9.9\r\n"
+        )
+        summary = summarize_usage_export(
+            csv_text,
+            period_start="2026-11-16T00:00:00Z",
+            period_end="2026-11-30T00:00:00Z",
+            plan_id="go",
+            models={},
+            today=date(2026, 12, 9),
+        )
+        assert summary is not None
+        self.assertEqual(len(summary["daily"]), 1)
+        daily = summary["daily"][0]
+        self.assertEqual(daily["requests"], 15)
+        self.assertEqual(daily["cost_usd"], 2.0)
+        self.assertEqual(summary["models"][0]["requests"], 15)
+        self.assertEqual(summary["total_cost_usd"], 2.0)
 
     def test_parse_commandcode_usage(self) -> None:
         credits, subscription = commandcode_payloads()
@@ -467,6 +629,35 @@ class MonitorTests(unittest.TestCase):
         models = monitor.models(account["id"])["models"]
         self.assertEqual(models[0]["health"]["high"]["status"], "ok")
         self.assertNotIn("_probe", models[0])
+
+    def test_check_model_rejects_model_disabled_by_subscription(self) -> None:
+        def fake_models(provider: str, key: str) -> list[dict]:
+            return [
+                {
+                    "id": "disabled-model",
+                    "name": "Disabled Model",
+                    "testable": True,
+                    "subscription_enabled": False,
+                    "_probe": {
+                        "protocol": "chat-completions",
+                        "base_url": "https://opencode.ai/inference/go/openai/v1",
+                    },
+                }
+            ]
+
+        monitor = SubscriptionMonitor(
+            self.temporary.name,
+            fetcher=self.fake_fetch,
+            model_fetcher=fake_models,
+        )
+        account = monitor.create_account(PROVIDER_OPENCODE_GO, "主账号", "oc_sk_test_1234")
+        with (
+            mock.patch("ecom_crawler.subscriptions.service.probe_model") as probe,
+            self.assertRaises(SubscriptionError) as raised,
+        ):
+            monitor.check_model(account["id"], "disabled-model")
+        self.assertEqual(raised.exception.kind, "model_disabled")
+        probe.assert_not_called()
 
     def test_check_model_rejects_unsupported_model(self) -> None:
         def fake_models(provider: str, key: str) -> list[dict]:
@@ -1069,6 +1260,130 @@ class FetcherTests(unittest.TestCase):
         self.assertEqual(client.calls[0][1]["Authorization"], "Bearer oc_sk_test_1234")
         self.assertIn("/inference/go/v1/usage", client.calls[0][0])
 
+    def test_opencode_fetcher_enriches_console_details(self) -> None:
+        from ecom_crawler.subscriptions.service import fetch_subscription_snapshot
+
+        go_status, billing, workspace, _ = opencode_console_payloads()
+
+        class TextResponse(FetcherTests._Response):
+            def __init__(self, text: str) -> None:
+                super().__init__({})
+                self.content = text.encode("utf-8")
+
+        class Client(FetcherTests._Client):
+            def get(self, url: str, headers: dict[str, str]) -> FetcherTests._Response:
+                self.calls.append((url, headers))
+                if url.endswith("/inference/go/v1/usage"):
+                    return FetcherTests._Response(opencode_payload())
+                if url.endswith("/console/api/go/status"):
+                    return FetcherTests._Response(go_status)
+                if url.endswith("/console/api/billing/status"):
+                    return FetcherTests._Response(billing)
+                if url.endswith("/console/api/orgs/current"):
+                    return FetcherTests._Response(workspace)
+                if "/console/api/v2/usage/export" in url:
+                    return TextResponse(opencode_usage_csv())
+                if url.endswith("/inference/go/v1/models"):
+                    return FetcherTests._Response(opencode_models_payload())
+                raise AssertionError(f"unexpected URL: {url}")
+
+        client = Client({})
+        with mock.patch(
+            "ecom_crawler.subscriptions.service.httpx2.Client",
+            return_value=client,
+        ):
+            snapshot = fetch_subscription_snapshot(PROVIDER_OPENCODE_GO, "oc_sk_test_1234")
+        windows = {item["key"]: item for item in snapshot["windows"]}
+        self.assertIsNone(windows["weekly"].get("used"))
+        self.assertIsNone(windows["weekly"].get("limit"))
+        self.assertEqual(windows["weekly"]["used_percent"], 41.0)
+        self.assertEqual(snapshot["plan"]["label"], "Go")
+        self.assertEqual(snapshot["plan"]["workspace"], "Default")
+        self.assertEqual(snapshot["wallet"]["available"], 1.4)
+        usage = snapshot["usage"]
+        self.assertEqual(usage["range_start"], "2026-11-16")
+        self.assertEqual(usage["total_cost_usd"], 3.0)
+        self.assertEqual(usage["models"][0]["limit_usd"], 100.0)
+        self.assertTrue(
+            all(
+                headers.get("Authorization") == "Bearer oc_sk_test_1234"
+                for _, headers in client.calls
+            )
+        )
+
+    def test_opencode_fetcher_survives_console_failure(self) -> None:
+        from ecom_crawler.subscriptions.service import fetch_subscription_snapshot
+
+        class ConsoleErrorResponse(FetcherTests._Response):
+            status_code = 403
+
+        class Client(FetcherTests._Client):
+            def get(self, url: str, headers: dict[str, str]) -> FetcherTests._Response:
+                self.calls.append((url, headers))
+                if url.endswith("/inference/go/v1/usage"):
+                    return FetcherTests._Response(opencode_payload())
+                return ConsoleErrorResponse({})
+
+        client = Client({})
+        with mock.patch(
+            "ecom_crawler.subscriptions.service.httpx2.Client",
+            return_value=client,
+        ):
+            snapshot = fetch_subscription_snapshot(PROVIDER_OPENCODE_GO, "oc_sk_test_1234")
+        self.assertEqual(snapshot["windows"][0]["used_percent"], 32.0)
+        self.assertIsNone(snapshot["plan"])
+        self.assertIsNone(snapshot.get("wallet"))
+        self.assertIsNone(snapshot["windows"][0].get("used"))
+
+    def test_opencode_models_merge_subscription_enabled_state(self) -> None:
+        from ecom_crawler.subscriptions.service import fetch_subscription_models
+
+        enabled_payload = opencode_models_payload()
+        public_payload = {
+            "object": "list",
+            "data": [
+                enabled_payload["data"][0],
+                {
+                    "id": "claude-haiku-5-5",
+                    "name": "Claude Haiku 5.5",
+                    "description": "Light model",
+                    "limit": {"context": 200_000, "output": 8_000},
+                    "go": {"monthly_usage": {"go": 15}},
+                },
+            ],
+        }
+        _, _, _, subscription = opencode_console_payloads()
+
+        class Client(FetcherTests._Client):
+            def get(self, url: str, headers: dict[str, str]) -> FetcherTests._Response:
+                self.calls.append((url, headers))
+                if url.endswith("/console/api/go/subscription/models"):
+                    return FetcherTests._Response(subscription)
+                if url.endswith("/inference/go/v1/models"):
+                    if headers.get("Authorization"):
+                        return FetcherTests._Response(enabled_payload)
+                    return FetcherTests._Response(public_payload)
+                raise AssertionError(f"unexpected URL: {url}")
+
+        client = Client({})
+        with mock.patch(
+            "ecom_crawler.subscriptions.service.httpx2.Client",
+            return_value=client,
+        ):
+            models = fetch_subscription_models(PROVIDER_OPENCODE_GO, "oc_sk_test_1234")
+        by_id = {model["id"]: model for model in models}
+        self.assertEqual(len(models), 2)
+        self.assertTrue(by_id["deepseek-v4.1-flash"]["subscription_enabled"])
+        self.assertFalse(by_id["claude-haiku-5-5"]["subscription_enabled"])
+        self.assertEqual(by_id["claude-haiku-5-5"]["monthly_usage"]["go"], 15.0)
+        public_call = next(
+            call
+            for call in client.calls
+            if call[0].endswith("/inference/go/v1/models")
+            and not call[1].get("Authorization")
+        )
+        self.assertTrue(public_call)
+
     def test_opencode_fetcher_maps_401(self) -> None:
         from ecom_crawler.subscriptions.service import fetch_subscription_snapshot
 
@@ -1199,6 +1514,35 @@ class WebTests(unittest.TestCase):
         ).json()["models"]
         self.assertEqual(models[0]["health"]["high"]["status"], "ok")
         self.assertNotIn("_probe", models[0])
+
+    def test_check_model_endpoint_rejects_disabled_subscription_model(self) -> None:
+        self.app.state.subscription_monitor._fetcher = self.fake_fetch
+        self.app.state.subscription_monitor._model_fetcher = lambda provider, key: [
+            {
+                "id": "disabled-model",
+                "name": "Disabled Model",
+                "testable": True,
+                "subscription_enabled": False,
+                "_probe": {
+                    "protocol": "chat-completions",
+                    "base_url": "https://opencode.ai/inference/go/openai/v1",
+                },
+            }
+        ]
+        account = self.client.post(
+            "/api/subscriptions/accounts",
+            json={
+                "provider": PROVIDER_OPENCODE_GO,
+                "label": "主账号",
+                "api_key": "oc_sk_test_1234",
+            },
+        ).json()["account"]
+        response = self.client.post(
+            f"/api/subscriptions/accounts/{account['id']}/models/check",
+            json={"model_id": "disabled-model"},
+        )
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["error"]["code"], "MODEL_DISABLED")
 
     def test_invalid_key_is_422_and_is_not_stored(self) -> None:
         def failing(provider: str, key: str) -> dict:

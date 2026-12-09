@@ -512,6 +512,7 @@ def _model_base(
     kind: str = "chat",
     probe: dict[str, Any] | None = None,
     test_reason: str | None = None,
+    subscription_enabled: bool | None = None,
 ) -> dict[str, Any]:
     return {
         "id": model_id,
@@ -526,6 +527,7 @@ def _model_base(
         "testable": probe is not None,
         "test_protocol": (probe or {}).get("protocol"),
         "test_reason": test_reason,
+        "subscription_enabled": subscription_enabled,
         # Internal request target. The API layer strips keys prefixed with "_"
         # before returning the catalog to the browser.
         "_probe": probe,
@@ -534,6 +536,17 @@ def _model_base(
 
 def public_model(model: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in model.items() if not key.startswith("_")}
+
+
+def placeholder_model(
+    model_id: str,
+    *,
+    name: str | None = None,
+    reason: str = "缺少模型元数据",
+) -> dict[str, Any]:
+    """Build a catalog row for a subscription model without public metadata."""
+
+    return _model_base(model_id, name or model_id, test_reason=reason)
 
 
 def parse_opencode_models(payload: object) -> list[dict[str, Any]]:

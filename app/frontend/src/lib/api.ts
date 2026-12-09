@@ -2474,6 +2474,52 @@ export interface SubscriptionPlan {
   label: string;
   status: string | null;
   monthly_grant: number | null;
+  renews_at?: string | null;
+  payment_method?: string | null;
+  workspace?: string | null;
+  cancel_at_period_end?: boolean | null;
+}
+
+export interface SubscriptionWallet {
+  balance: number | null;
+  available: number | null;
+  currency: string;
+}
+
+export interface SubscriptionUsageModel {
+  id: string;
+  name: string;
+  limit_usd: number | null;
+  requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cost_usd: number;
+}
+
+export interface SubscriptionUsageDay {
+  day: string;
+  model_id: string;
+  name: string;
+  limit_usd: number | null;
+  requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cost_usd: number;
+}
+
+export interface SubscriptionUsageSummary {
+  plan_id: string;
+  period_start: string | null;
+  period_end: string | null;
+  range_start: string;
+  range_end: string;
+  available_start?: string | null;
+  available_end?: string | null;
+  models: SubscriptionUsageModel[];
+  daily?: SubscriptionUsageDay[];
+  total_cost_usd: number;
 }
 
 export interface SubscriptionSnapshot {
@@ -2483,6 +2529,8 @@ export interface SubscriptionSnapshot {
   credits: SubscriptionCredits | null;
   plan: SubscriptionPlan | null;
   billing_period_end: string | null;
+  wallet?: SubscriptionWallet | null;
+  usage?: SubscriptionUsageSummary | null;
 }
 
 export interface SubscriptionAccountError {
@@ -2570,6 +2618,7 @@ export interface SubscriptionModel {
   testable?: boolean;
   test_protocol?: string | null;
   test_reason?: string | null;
+  subscription_enabled?: boolean | null;
   health?: Record<string, BuildModelHealth>;
 }
 

@@ -16002,6 +16002,7 @@ def create_app(
             "invalid_key": 422,
             "invalid_variant": 422,
             "model_unsupported": 422,
+            "model_disabled": 409,
             "forbidden": 422,
             "rate_limited": 429,
             "probe_busy": 409,

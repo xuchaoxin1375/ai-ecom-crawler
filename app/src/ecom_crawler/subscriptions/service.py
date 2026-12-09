@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -21,12 +22,20 @@ from .models import (
     parse_commandcode_usage,
     parse_opencode_models,
     parse_opencode_usage,
+    placeholder_model,
     public_model,
     utc_now,
 )
 from .opencode import (
     PROVIDER_TO_INTEGRATION,
     OpenCodeBridge,
+)
+from .opencode_console import (
+    apply_console_details,
+    fetch_console_details,
+    fetch_console_subscription_models,
+    fetch_usage_export,
+    summarize_usage_export,
 )
 from .probe import probe_model
 from .settings import SubscriptionStore
@@ -58,12 +67,18 @@ def _retry_after(value: str | None) -> float | None:
     return max(0.0, min(seconds, 600.0))
 
 
-def _request_json(client: httpx2.Client, url: str, key: str, purpose: str) -> object:
+def _request_json(
+    client: httpx2.Client,
+    url: str,
+    key: str | None,
+    purpose: str,
+) -> object:
     headers = {
         "Accept": "application/json",
-        "Authorization": f"Bearer {key}",
         "User-Agent": USER_AGENT,
     }
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
     try:
         response = client.get(url, headers=headers)
     except httpx2.TimeoutException as exc:
@@ -106,7 +121,41 @@ def fetch_subscription_snapshot(provider: str, key: str) -> dict[str, Any]:
     ) as client:
         if provider == PROVIDER_OPENCODE_GO:
             payload = _request_json(client, OPENCODE_USAGE_URL, key, "OpenCode 用量")
-            return parse_opencode_usage(payload, captured_at)
+            snapshot = parse_opencode_usage(payload, captured_at)
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                details_future = pool.submit(fetch_console_details, client, key)
+                export_future = pool.submit(fetch_usage_export, client, key, "90d")
+                models_future = pool.submit(
+                    _request_json,
+                    client,
+                    OPENCODE_MODELS_URL,
+                    key,
+                    "OpenCode 模型目录",
+                )
+                details = details_future.result()
+                csv_text = export_future.result()
+                try:
+                    model_payload = models_future.result()
+                except SubscriptionError:
+                    model_payload = None
+            snapshot = apply_console_details(snapshot, details)
+            if csv_text:
+                model_map: dict[str, dict[str, Any]] = {}
+                if model_payload is not None:
+                    model_map = {
+                        str(model["id"]): model
+                        for model in parse_opencode_models(model_payload)
+                    }
+                usage = summarize_usage_export(
+                    csv_text,
+                    period_start=details.get("period_start"),
+                    period_end=details.get("period_end"),
+                    plan_id=(details.get("plan") or {}).get("id"),
+                    models=model_map,
+                )
+                if usage:
+                    snapshot["usage"] = usage
+            return snapshot
         if provider == PROVIDER_COMMANDCODE_GOAT:
             credits = _request_json(client, COMMANDCODE_CREDITS_URL, key, "CommandCode 用量")
             subscription: object | None = None
@@ -132,8 +181,78 @@ def fetch_subscription_models(provider: str, key: str) -> list[dict[str, Any]]:
         follow_redirects=False,
     ) as client:
         if provider == PROVIDER_OPENCODE_GO:
-            payload = _request_json(client, OPENCODE_MODELS_URL, key, "OpenCode 模型目录")
-            return parse_opencode_models(payload)
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                keyed_future = pool.submit(
+                    _request_json,
+                    client,
+                    OPENCODE_MODELS_URL,
+                    key,
+                    "OpenCode 模型目录",
+                )
+                subscription_future = pool.submit(
+                    fetch_console_subscription_models,
+                    client,
+                    key,
+                )
+                public_future = pool.submit(
+                    _request_json,
+                    client,
+                    OPENCODE_MODELS_URL,
+                    None,
+                    "OpenCode 公开模型目录",
+                )
+                keyed_payload = keyed_future.result()
+                subscription = subscription_future.result()
+                try:
+                    public_payload = public_future.result()
+                except SubscriptionError:
+                    # The keyed catalog still lists every model this account
+                    # can use. Without the public catalog, disabled models
+                    # simply stay hidden instead of appearing as bare
+                    # placeholders.
+                    public_payload = None
+
+            enabled_models = parse_opencode_models(keyed_payload)
+            if subscription is None:
+                for model in enabled_models:
+                    model["subscription_enabled"] = None
+                return enabled_models
+
+            enabled_ids = {str(model.get("id")) for model in enabled_models}
+            public_models = (
+                parse_opencode_models(public_payload)
+                if public_payload is not None
+                else []
+            )
+
+            by_id: dict[str, dict[str, Any]] = {
+                str(model.get("id")): model for model in public_models
+            }
+            for model in enabled_models:
+                model["subscription_enabled"] = True
+                by_id[str(model.get("id"))] = model
+            for model_id, enabled in subscription.items():
+                model = by_id.get(model_id)
+                if model is None:
+                    model = placeholder_model(
+                        model_id,
+                        reason="订阅未启用" if not enabled else "缺少模型元数据",
+                    )
+                    by_id[model_id] = model
+                if model_id in enabled_ids:
+                    model["subscription_enabled"] = True
+                else:
+                    model["subscription_enabled"] = bool(enabled)
+            for model in by_id.values():
+                if model.get("subscription_enabled") is None:
+                    model["subscription_enabled"] = False
+            return sorted(
+                by_id.values(),
+                key=lambda item: (
+                    str(item.get("name", "")).lower(),
+                    str(item.get("id", "")),
+                ),
+            )
         if provider == PROVIDER_COMMANDCODE_GOAT:
             payload = _request_json(client, COMMANDCODE_MODELS_URL, key, "CommandCode 模型目录")
             return parse_commandcode_models(payload)
@@ -273,6 +392,8 @@ class SubscriptionMonitor:
             )
             if model is None:
                 raise SubscriptionError("not_found", "模型不在当前供应商目录中", status_code=404)
+            if model.get("subscription_enabled") is False:
+                raise SubscriptionError("model_disabled", "该模型未在当前订阅中启用", status_code=409)
             if not model.get("testable"):
                 reason = str(model.get("test_reason") or "该模型暂不支持测试")
                 raise SubscriptionError("model_unsupported", reason)

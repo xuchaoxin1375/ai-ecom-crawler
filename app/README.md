@@ -561,6 +561,8 @@ runtime:
 
 支持 OpenCode Go 与 CommandCode GOAT 的 5 小时、每周、每月窗口和重置时间。页面入口是 `/models/subscriptions`，侧栏“规则与设置 → 模型配置 → 订阅用量”。多个账号支持双栏卡片和列表两种视图（选择会记住），窄屏单列；列表视图可勾选多个账号批量刷新或删除。每张卡片/每行可单独刷新、编辑、删除、打开模型目录或展开 24 小时趋势，自动刷新只刷新用量。key 保存在 `<db 目录>/subscriptions/accounts.json`，历史保存在同目录 `history/<account>.json`，最多保留 7 天；接口只返回掩码后的末四位，保存前会调用上游验证，替换 key 会清空该账号历史。`/models` 端点读取供应商公开模型目录，目录本身只作参考，不会加入构建模型池；只有 `/models/check` 会用当前账号发一次最小请求验证模型权限。模型目录里的 `testable`／`test_protocol` 表示能否测试；测试只在用户点击“测试可用性”或“重测”时触发，不会自动测试或巡检。结果保存在同目录 `health/<account>.json`，每个账号、模型和思考档位保留最近一次，最多 7 天，替换 key 或删除账号时清空。CommandCode 的 5 小时、每周和月度额度单位是 credits，不是美元；解析时优先用供应商返回的授予额度，缺少时按套餐 credits 回退（GOAT 70），不会把剩余 credits 直接当美元。DeepSeek V4.1 Flash 的 70 credits 约等于 $100 用量。测试会按模型目录的协议请求供应商，可能消耗少量额度或 credits；详情包含 HTTP 状态、供应商错误、请求 ID、token 用量和尝试记录，完整 key 不会返回。订阅账号还可显式关联本机 OpenCode：从 OpenCode 导入、把面板 key 写入 OpenCode、设为当前或取消关联；写入和激活都要二次确认，不自动执行。构建 harness 启动的 `opencode serve` 与用户 OpenCode 共用凭据库，因此激活后的账号对下一次构建生效；OpenCode 服务地址和密码只在服务端使用，完整 key 不返回浏览器。明文存储与文件权限边界见源码注释。上游请求跟随 `HTTP_PROXY`／`HTTPS_PROXY`／`NO_PROXY` 环境变量；需要代理时在启动服务前设置。
 
+OpenCode Go 账号刷新时还会 best-effort 读取 Console 只读详情：套餐、续费日期、支付方式、工作区、Extra usage 余额和当前 Go 周期的模型标价用量；共享窗口保留官方百分比，模型框显示 `$90.16 / $100` 这类标价用量和模型月限额，不再把 `/go/status` 的归一化共享额度当成模型额度美元。模型用量卡片支持“本周期／近 7 天／近 30 天／近 90 天／自定义”日期范围：90 天导出的每日行保存在快照的 `usage.daily`，本周期保留月限额与百分比，其他范围按 UTC 整日聚合，只显示金额和请求数；自定义范围限制在最近一次导出的可用区间内。模型目录合并订阅开关，未启用模型默认隐藏，测试返回 409 `MODEL_DISABLED`。详情接口失败时只退回百分比，不影响主用量刷新；建议使用受限只读 key（Usage／Models／Billing Read），不要把 All 权限 key 长期保存。
+
 **数据清理**
 
 - `GET /api/workbench/nodes/{id}/cleanup-preview`

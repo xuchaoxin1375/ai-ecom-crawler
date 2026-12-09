@@ -35,9 +35,13 @@ import {
   type SubscriptionOpenCodeConnection,
   type SubscriptionOpenCodeStatus,
   type SubscriptionOverview,
+  type SubscriptionPlan,
   type SubscriptionProvider,
   type SubscriptionProviderID,
   type SubscriptionSnapshot,
+  type SubscriptionUsageDay,
+  type SubscriptionUsageModel,
+  type SubscriptionUsageSummary,
   type SubscriptionWindow,
 } from "../../lib/api";
 import { cn } from "../../lib/cn";
@@ -88,6 +92,21 @@ const WINDOW_TITLES = {
   monthly: "本月",
 } as const;
 
+const USAGE_RANGE_OPTIONS = [
+  { value: "period", label: "本周期" },
+  { value: "7d", label: "近 7 天" },
+  { value: "30d", label: "近 30 天" },
+  { value: "90d", label: "近 90 天" },
+  { value: "custom", label: "自定义" },
+] as const;
+
+type UsageRangeChoice = (typeof USAGE_RANGE_OPTIONS)[number]["value"];
+
+interface UsageDateRange {
+  start: string;
+  end: string;
+}
+
 const BAR_CLASSES: Record<Tone, string> = {
   success: "bg-success",
   warning: "bg-warning",
@@ -136,6 +155,107 @@ function formatPercent(value: number | null | undefined): string {
 function formatUsd(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return "—";
   return `$${value.toFixed(2)}`;
+}
+
+function formatUsdLimit(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`;
+}
+
+function formatShortDate(value: string | null | undefined): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
+}
+
+const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  alipay: "支付宝",
+  card: "银行卡",
+  stripe: "Stripe",
+  balance: "余额",
+};
+
+function paymentMethodLabel(value: string | null | undefined): string {
+  if (!value) return "";
+  return PAYMENT_METHOD_LABELS[value] ?? value;
+}
+
+function planDetailText(plan: SubscriptionPlan | null | undefined): string {
+  if (!plan) return "";
+  const parts: string[] = [];
+  if (plan.renews_at) {
+    parts.push(
+      plan.cancel_at_period_end
+        ? `${formatShortDate(plan.renews_at)}到期，不续费`
+        : `${formatShortDate(plan.renews_at)}续费`,
+    );
+  }
+  if (plan.payment_method) parts.push(paymentMethodLabel(plan.payment_method));
+  if (plan.workspace) parts.push(`工作区 ${plan.workspace}`);
+  return parts.join(" · ");
+}
+
+function formatDateRange(start: string, end: string): string {
+  const format = (value: string) => {
+    const date = new Date(`${value}T00:00:00Z`);
+    if (Number.isNaN(date.getTime())) return value;
+    return `${date.getUTCMonth() + 1}/${date.getUTCDate()}`;
+  };
+  if (start === end) return format(start);
+  return `${format(start)}–${format(end)}`;
+}
+
+function shiftDay(day: string, days: number): string {
+  const date = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return day;
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function aggregateUsageDays(
+  daily: SubscriptionUsageDay[],
+  range: UsageDateRange,
+): SubscriptionUsageModel[] {
+  const byModel = new Map<string, SubscriptionUsageModel>();
+  for (const row of daily) {
+    if (row.day < range.start || row.day > range.end) continue;
+    const current = byModel.get(row.model_id);
+    if (current) {
+      current.requests += row.requests;
+      current.input_tokens += row.input_tokens;
+      current.output_tokens += row.output_tokens;
+      current.cache_read_tokens += row.cache_read_tokens;
+      current.cost_usd += row.cost_usd;
+      continue;
+    }
+    byModel.set(row.model_id, {
+      id: row.model_id,
+      name: row.name,
+      limit_usd: row.limit_usd,
+      requests: row.requests,
+      input_tokens: row.input_tokens,
+      output_tokens: row.output_tokens,
+      cache_read_tokens: row.cache_read_tokens,
+      cost_usd: row.cost_usd,
+    });
+  }
+  return [...byModel.values()].sort((left, right) =>
+    right.cost_usd === left.cost_usd
+      ? left.id.localeCompare(right.id)
+      : right.cost_usd - left.cost_usd,
+  );
+}
+
+function clampUsageRange(
+  range: UsageDateRange,
+  availableStart: string,
+  availableEnd: string,
+): UsageDateRange {
+  const start = range.start < availableStart ? availableStart : range.start;
+  const end = range.end > availableEnd ? availableEnd : range.end;
+  if (start > end) return { start: availableStart, end: availableEnd };
+  return { start, end };
 }
 
 function formatCountdown(value: string | null | undefined, now: number): string {
@@ -438,6 +558,249 @@ function CreditsSummary({ snapshot }: { snapshot: SubscriptionSnapshot }) {
   );
 }
 
+function WalletSummary({ snapshot }: { snapshot: SubscriptionSnapshot }) {
+  const wallet = snapshot.wallet;
+  if (!wallet) return null;
+  const balance = wallet.available ?? wallet.balance;
+  if (balance == null) return null;
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-1 rounded-control border border-line bg-surface-muted px-3 py-2 text-xs text-ink-2">
+      <span>
+        Extra usage 余额{" "}
+        <span className="font-semibold text-ink">{formatUsd(balance)}</span>
+      </span>
+      <span className="text-ink-3">按美元计 · 达到 Go 限额后使用</span>
+    </div>
+  );
+}
+
+function modelUsagePercent(model: SubscriptionUsageModel): number | null {
+  if (model.limit_usd == null || model.limit_usd <= 0) return null;
+  return Math.round((model.cost_usd / model.limit_usd) * 100);
+}
+
+function ModelUsageSummary({ snapshot }: { snapshot: SubscriptionSnapshot }) {
+  const usage = snapshot.usage;
+  if (!usage) return null;
+  const hasUsage = usage.models.length > 0 || (usage.daily?.length ?? 0) > 0;
+  if (!hasUsage) return null;
+  return <ModelUsageSummaryBody usage={usage} />;
+}
+
+function ModelUsageSummaryBody({ usage }: { usage: SubscriptionUsageSummary }) {
+  const daily = usage.daily ?? [];
+  const dayValues = daily.map((row) => row.day).sort();
+  const availableStart = usage.available_start ?? dayValues[0] ?? usage.range_start;
+  const availableEnd =
+    usage.available_end ?? dayValues[dayValues.length - 1] ?? usage.range_end;
+  const [rangeChoice, setRangeChoice] = useState<UsageRangeChoice>("period");
+  const [customStart, setCustomStart] = useState(
+    () =>
+      clampUsageRange(
+        { start: usage.range_start, end: usage.range_end },
+        availableStart,
+        availableEnd,
+      ).start,
+  );
+  const [customEnd, setCustomEnd] = useState(
+    () =>
+      clampUsageRange(
+        { start: usage.range_start, end: usage.range_end },
+        availableStart,
+        availableEnd,
+      ).end,
+  );
+  const [appliedCustom, setAppliedCustom] = useState<UsageDateRange | null>(null);
+  const [customError, setCustomError] = useState("");
+
+  const presetRanges = useMemo(() => {
+    const startOf = (daysBack: number) => {
+      const candidate = shiftDay(availableEnd, -daysBack);
+      return candidate < availableStart ? availableStart : candidate;
+    };
+    return {
+      period: { start: usage.range_start, end: usage.range_end },
+      "7d": { start: startOf(6), end: availableEnd },
+      "30d": { start: startOf(29), end: availableEnd },
+      "90d": { start: availableStart, end: availableEnd },
+    };
+  }, [availableEnd, availableStart, usage.range_end, usage.range_start]);
+
+  const appliedRange =
+    rangeChoice === "custom"
+      ? (appliedCustom ?? presetRanges.period)
+      : presetRanges[rangeChoice];
+  const isPeriod =
+    appliedRange.start === usage.range_start && appliedRange.end === usage.range_end;
+  const models = isPeriod ? usage.models : aggregateUsageDays(daily, appliedRange);
+  const totalCost = isPeriod
+    ? usage.total_cost_usd
+    : models.reduce((sum, model) => sum + model.cost_usd, 0);
+  const totalRequests = models.reduce((sum, model) => sum + model.requests, 0);
+  const visibleModels = models.slice(0, 3);
+  const hidden = models.length - visibleModels.length;
+
+  function chooseRange(next: UsageRangeChoice) {
+    setRangeChoice(next);
+    setCustomError("");
+    if (next === "custom") {
+      const seed = clampUsageRange(
+        appliedCustom ?? appliedRange,
+        availableStart,
+        availableEnd,
+      );
+      setCustomStart(seed.start);
+      setCustomEnd(seed.end);
+    }
+  }
+
+  function applyCustom() {
+    if (!customStart || !customEnd) {
+      setCustomError("请选择开始和结束日期。");
+      return;
+    }
+    if (customStart > customEnd) {
+      setCustomError("开始日期不能晚于结束日期。");
+      return;
+    }
+    const clamped = clampUsageRange(
+      { start: customStart, end: customEnd },
+      availableStart,
+      availableEnd,
+    );
+    if (clamped.start !== customStart || clamped.end !== customEnd) {
+      setCustomError(`可查询范围是 ${formatDateRange(availableStart, availableEnd)}。`);
+      return;
+    }
+    setCustomError("");
+    setAppliedCustom({ start: customStart, end: customEnd });
+  }
+
+  return (
+    <div className="rounded-control border border-line bg-surface-muted px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <p className="text-xs font-medium text-ink">模型用量（按标价）</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className="text-[11px] leading-4 text-ink-3"
+            title="与 Console 活动页的整日范围一致；计费周期首日的部分用量无法按日拆分，不计入模型标价汇总。"
+          >
+            {formatDateRange(appliedRange.start, appliedRange.end)}
+          </span>
+          {daily.length > 0 ? (
+            <Select
+              aria-label="模型用量时间范围"
+              className="h-7 w-24 px-2 text-[11px]"
+              value={rangeChoice}
+              onChange={(event) => chooseRange(event.target.value as UsageRangeChoice)}
+            >
+              {USAGE_RANGE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+          ) : null}
+        </div>
+      </div>
+
+      {rangeChoice === "custom" && daily.length > 0 ? (
+        <div className="mt-2 flex flex-wrap items-end gap-2">
+          <label className="flex flex-col gap-0.5 text-[10px] leading-3 text-ink-3">
+            开始日期
+            <input
+              type="date"
+              className="h-8 rounded-control border border-line-strong bg-surface px-2 text-xs text-ink"
+              value={customStart}
+              min={availableStart}
+              max={customEnd || availableEnd}
+              onChange={(event) => {
+                setCustomStart(event.target.value);
+                setCustomError("");
+              }}
+            />
+          </label>
+          <label className="flex flex-col gap-0.5 text-[10px] leading-3 text-ink-3">
+            结束日期
+            <input
+              type="date"
+              className="h-8 rounded-control border border-line-strong bg-surface px-2 text-xs text-ink"
+              value={customEnd}
+              min={customStart || availableStart}
+              max={availableEnd}
+              onChange={(event) => {
+                setCustomEnd(event.target.value);
+                setCustomError("");
+              }}
+            />
+          </label>
+          <Button size="sm" variant="secondary" onClick={applyCustom}>
+            应用
+          </Button>
+          {customError ? (
+            <p className="pb-1 text-[11px] leading-4 text-danger" role="alert">
+              {customError}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div
+        className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[11px] leading-4 text-ink-3"
+        aria-label="模型用量合计"
+      >
+        <span>
+          合计 <span className="font-semibold text-ink">{formatUsd(totalCost)}</span>
+        </span>
+        <span>{formatNumber(totalRequests)} 次请求</span>
+        {!isPeriod ? <span>月限额仅用于本周期</span> : null}
+      </div>
+
+      <ul className="mt-1 space-y-1">
+        {visibleModels.map((model) => {
+          const percent = modelUsagePercent(model);
+          return (
+            <li
+              key={model.id}
+              className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs"
+            >
+              <span
+                className="min-w-0 truncate text-ink-2"
+                title={`${model.name} · ${model.id}`}
+              >
+                {model.name}
+              </span>
+              <span className="shrink-0 text-ink-3">
+                <span className="font-semibold text-ink">
+                  {formatUsd(model.cost_usd)}
+                </span>
+                {isPeriod && model.limit_usd != null
+                  ? ` / ${formatUsd(model.limit_usd)}`
+                  : ""}
+                {isPeriod && percent != null ? ` · ${percent}%` : ""}
+                {!isPeriod ? ` · ${formatNumber(model.requests)} 次请求` : ""}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {!models.length ? (
+        <p className="mt-1 text-xs text-ink-3">所选范围没有模型用量。</p>
+      ) : null}
+      {hidden > 0 ? (
+        <p className="mt-1 text-[11px] leading-4 text-ink-3">
+          另有 {hidden} 个模型，见模型目录。
+        </p>
+      ) : null}
+      <p className="mt-1 text-[11px] leading-4 text-ink-3">
+        {isPeriod
+          ? "共享额度百分比以 OpenCode 官方窗口为准；模型金额按标价和整日范围汇总，首日部分用量可能不计入，二者口径不同。"
+          : "所选范围按 UTC 整日汇总模型标价用量；月限额和官方百分比仍按当前 Go 周期。"}
+      </p>
+    </div>
+  );
+}
+
 /** Compact window meter shared by the list view and the card view. */
 function WindowMeter({ window, now }: { window: SubscriptionWindow; now: number }) {
   const tone = windowTone(window);
@@ -465,9 +828,11 @@ function WindowMeter({ window, now }: { window: SubscriptionWindow; now: number 
       <p className="mt-0.5 truncate text-[11px] leading-4 text-ink-3">
         {formatCountdown(window.resets_at, now)}
       </p>
-      {window.unit === "credits" && window.used != null && window.limit != null ? (
+      {window.used != null && window.limit != null ? (
         <p className="mt-0.5 text-[10px] leading-3 text-ink-3">
-          {formatNumber(window.used)} / {formatNumber(window.limit)} credits
+          {window.unit === "credits"
+            ? `${formatNumber(window.used)} / ${formatNumber(window.limit)} credits`
+            : `${formatUsd(window.used)} / ${formatUsd(window.limit)}`}
         </p>
       ) : null}
     </div>
@@ -568,6 +933,7 @@ function AccountCard({
   const titleId = `subscription-account-${account.id}-title`;
   const connection = opencodeConnectionFor(account, opencode);
   const linkBadge = opencodeBadge(account, opencode, connection);
+  const planDetail = planDetailText(account.snapshot?.plan);
 
   return (
     <section
@@ -602,6 +968,9 @@ function AccountCard({
             key {account.key_hint || "已保存"} · 上次同步{" "}
             {account.snapshot ? formatTime(account.snapshot.captured_at) : "尚未同步"}
           </p>
+          {planDetail ? (
+            <p className="mt-0.5 text-[11px] leading-4 text-ink-3">{planDetail}</p>
+          ) : null}
         </div>
         <div className="ml-auto">
           <AccountIconActions
@@ -637,6 +1006,8 @@ function AccountCard({
               ))}
             </div>
             <CreditsSummary snapshot={account.snapshot} />
+            <ModelUsageSummary snapshot={account.snapshot} />
+            <WalletSummary snapshot={account.snapshot} />
             {account.provider === "commandcode-goat" ? (
               <p className="text-[11px] leading-4 text-ink-3">
                 credits 按模型折算；例如 DeepSeek V4.1 Flash 的 70 credits 约等于 $100
@@ -803,20 +1174,53 @@ function AccountList({
       minWidth: 140,
       cell: (account) => {
         const credits = account.snapshot?.credits;
-        if (!credits) return <span className="text-xs text-ink-3">—</span>;
+        const wallet = account.snapshot?.wallet;
+        const topUsage = account.snapshot?.usage?.models?.[0];
+        const walletBalance = wallet ? (wallet.available ?? wallet.balance) : null;
+        if (!credits && !topUsage && walletBalance == null) {
+          return <span className="text-xs text-ink-3">—</span>;
+        }
         return (
           <div className="text-xs leading-5 text-ink-2">
-            <p>
-              <span className="font-semibold text-ink">
-                {formatNumber(credits.monthly_remaining)}
-              </span>
-              {credits.monthly_granted != null
-                ? ` / ${formatNumber(credits.monthly_granted)} credits`
-                : " credits"}
-            </p>
-            {credits.purchased ? (
+            {credits ? (
+              <p>
+                <span className="font-semibold text-ink">
+                  {formatNumber(credits.monthly_remaining)}
+                </span>
+                {credits.monthly_granted != null
+                  ? ` / ${formatNumber(credits.monthly_granted)} credits`
+                  : " credits"}
+              </p>
+            ) : null}
+            {credits?.purchased ? (
               <p className="text-ink-3">
                 额外 {formatNumber(credits.purchased)} credits
+              </p>
+            ) : null}
+            {topUsage ? (
+              <p
+                className="truncate text-[11px] leading-4 text-ink-3"
+                title={`${topUsage.name} 本周期标价用量 ${formatUsd(topUsage.cost_usd)}${
+                  topUsage.limit_usd != null
+                    ? ` / ${formatUsd(topUsage.limit_usd)}`
+                    : ""
+                }`}
+              >
+                模型{" "}
+                <span className="font-semibold text-ink">
+                  {formatUsd(topUsage.cost_usd)}
+                </span>
+                {topUsage.limit_usd != null
+                  ? `/${formatUsdLimit(topUsage.limit_usd)}`
+                  : ""}
+              </p>
+            ) : null}
+            {walletBalance != null ? (
+              <p className={credits || topUsage ? "text-ink-3" : undefined}>
+                余额{" "}
+                <span className="font-semibold text-ink">
+                  {formatUsd(walletBalance)}
+                </span>
               </p>
             ) : null}
           </div>
