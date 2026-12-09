@@ -30,6 +30,8 @@ import {
   type SeriesVisibility,
 } from "./analysis";
 import { useRunAnalysis } from "./useRunAnalysis";
+import { RunAnalysisSkeleton } from "./RunAnalysisSkeleton";
+import { useDelayedFlag } from "../../../lib/liveRefresh";
 
 interface RunAnalysisPanelProps {
   task: TaskSummary;
@@ -232,6 +234,7 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
   });
 
   const analysis = analysisQuery.data;
+  const showUpdating = useDelayedFlag(analysisQuery.isFetching);
   const requestsAvailable = analysis?.requests.available ?? false;
   const empty = analysis && analysis.series.points.length === 0;
   const effectiveChartMode = requestVisible(visibility) ? chartMode : "combined";
@@ -288,27 +291,24 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
     );
   }
 
-  if (analysisQuery.isPending && !analysis) {
+  if (!rangeValid && !analysis) {
     return (
-      <div className="space-y-4" aria-busy="true">
-        <span className="sr-only" role="status">
-          正在读取运行分析…
-        </span>
-        <div className="h-20 animate-pulse rounded-panel border border-line bg-surface" />
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-          {[0, 1, 2, 3].map((item) => (
-            <div
-              key={item}
-              className="h-24 animate-pulse rounded-panel border border-line bg-surface"
-            />
-          ))}
-        </div>
-        <div className="h-[360px] animate-pulse rounded-panel border border-line bg-surface" />
-      </div>
+      <section className="rounded-panel border border-line bg-surface px-6 py-12 text-center">
+        <h2 className="text-[17px] font-semibold text-ink">时间区间无效</h2>
+        <p className="mx-auto mt-1 max-w-md text-sm leading-6 text-ink-2">
+          结束时间需晚于开始时间。请调整自定义区间，再重新读取运行分析。
+        </p>
+      </section>
     );
   }
 
-  if (analysisQuery.isError || !analysis) {
+  if (analysisQuery.isPending && !analysis) {
+    return <RunAnalysisSkeleton />;
+  }
+
+  // A failed background refresh keeps the previous analysis on screen (with an
+  // inline retry below); only a load with no data at all becomes a full error.
+  if (!analysis) {
     return (
       <ErrorNotice
         title="读取运行分析失败"
@@ -326,11 +326,23 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
   const scopeText = `本次运行 · ${taskStateLabel(task.state)} · ${formatClock(
     analysis.observed_at,
     true,
-  )} · ${bucketLabel}桶`;
+  )} · ${bucketLabel}桶${showUpdating ? " · 更新中…" : ""}`;
   const itemUnit = discovery ? "个" : "件";
 
   return (
     <div className="space-y-5">
+      {analysisQuery.isError ? (
+        <ErrorNotice
+          title="更新运行分析失败"
+          message={
+            analysisQuery.error instanceof Error
+              ? `${analysisQuery.error.message} 当前显示上次读取的数据。`
+              : "当前显示上次读取的数据。"
+          }
+          compact
+          onRetry={() => void analysisQuery.refetch()}
+        />
+      ) : null}
       <section className="rounded-panel border border-line bg-surface">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-5">
           <div className="min-w-0">

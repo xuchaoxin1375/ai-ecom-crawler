@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { getTaskAnalysis, type TaskSummary } from "../../../lib/api";
+import { isTerminalTaskState } from "../stopRewrite";
 
 export function useRunAnalysis(
   task: TaskSummary,
@@ -39,6 +40,9 @@ export function useRunAnalysis(
         ? 5_000
         : false,
     refetchIntervalInBackground: false,
-    staleTime: 0,
+    // Terminal runs never change (cleanup invalidates this key), so revisiting
+    // the panel or switching window params back reuses the cache instead of
+    // refetching identical analysis. Active runs still poll every 5s above.
+    staleTime: isTerminalTaskState(task.state) ? Infinity : 5_000,
   });
 }

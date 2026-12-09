@@ -216,7 +216,9 @@ function itemSeriesOption(
   const option: EChartsCoreOption = {
     animation: true,
     animationDuration: 220,
-    animationDurationUpdate: 120,
+    // Background polls land every 5s; animating each update replays the
+    // transition and flickers. Only the first render animates.
+    animationDurationUpdate: 0,
     grid: baseGrid(requestAxis, failureAxis, showZoom),
     tooltip: {
       trigger: "axis",
@@ -341,7 +343,7 @@ function requestSeriesOption(
   return {
     animation: true,
     animationDuration: 180,
-    animationDurationUpdate: 120,
+    animationDurationUpdate: 0,
     grid: { left: 8, right: 8, top: 24, bottom: 8, containLabel: true },
     tooltip: {
       trigger: "axis",

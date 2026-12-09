@@ -731,6 +731,39 @@ describe("task detail recovery", () => {
     }
   });
 
+  it("keeps previous analysis visible when a background refresh fails", async () => {
+    const { unmount, fetchMock } = openTaskPage(
+      finishedTask,
+      "/tasks/web-1?view=analysis",
+    );
+    try {
+      expect(await screen.findByRole("heading", { name: "产出与失败" })).toBeVisible();
+
+      const original = fetchMock.getMockImplementation();
+      if (!original) throw new Error("fetch mock implementation missing");
+      fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+        if (String(url).split("?")[0] === "/api/tasks/web-1/analysis") {
+          return Response.json(
+            { error: { message: "分析服务暂不可用" } },
+            { status: 503 },
+          );
+        }
+        return original(url, init);
+      });
+
+      const refreshButtons = screen.getAllByRole("button", { name: "刷新" });
+      fireEvent.click(refreshButtons.at(-1)!);
+
+      expect(await screen.findByText("更新运行分析失败")).toBeVisible();
+      expect(screen.getByRole("heading", { name: "产出与失败" })).toBeVisible();
+      expect(screen.getByText(/当前显示上次读取的数据/)).toBeVisible();
+
+      fetchMock.mockImplementation(original);
+    } finally {
+      unmount();
+    }
+  });
+
   it("offers chart display settings and a custom time range", async () => {
     const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?view=analysis");
     try {

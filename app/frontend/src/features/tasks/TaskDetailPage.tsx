@@ -80,6 +80,7 @@ import { FeedbackPanel } from "./FeedbackPanel";
 import { QualityExceptionsSection } from "./QualityExceptionsSection";
 import { TaskItemsSection } from "./TaskItemsSection";
 import { TaskRequestLogSection } from "./TaskRequestLogSection";
+import { RunAnalysisSkeleton } from "./analysis/RunAnalysisSkeleton";
 import { taskTypeLabel } from "./task";
 import { useTaskStream } from "./useTaskStream";
 import { TaskNextActions } from "./TaskNextActions";
@@ -95,6 +96,12 @@ const RunAnalysisPanel = lazy(() =>
     default: module.RunAnalysisPanel,
   })),
 );
+
+// Warm the chart chunk on tab hover/focus intent so clicking “运行分析” does
+// not wait for the lazy bundle before the panel can start loading data.
+function preloadRunAnalysis() {
+  void import("./analysis/RunAnalysisPanel");
+}
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -1121,18 +1128,7 @@ export function TaskDetailPage() {
   );
 
   const analysisContent = (
-    <Suspense
-      fallback={
-        <div
-          className="h-[420px] animate-pulse rounded-panel border border-line bg-surface"
-          aria-busy="true"
-        >
-          <span className="sr-only" role="status">
-            正在加载运行分析…
-          </span>
-        </div>
-      }
-    >
+    <Suspense fallback={<RunAnalysisSkeleton />}>
       <RunAnalysisPanel task={task} />
     </Suspense>
   );
@@ -1473,6 +1469,8 @@ export function TaskDetailPage() {
                   : "border-transparent text-ink-2 hover:text-ink",
               )}
               onClick={() => setGroup(group)}
+              onMouseEnter={group === "analysis" ? preloadRunAnalysis : undefined}
+              onFocus={group === "analysis" ? preloadRunAnalysis : undefined}
               onKeyDown={(event) => handleGroupKey(event, group)}
             >
               {TASK_GROUP_LABELS[group]}
