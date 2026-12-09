@@ -42,6 +42,7 @@ from .normalize import (
     normalize_source_url,
     normalize_tax_basis,
     parse_price,
+    preferred_category,
     serialize_options,
 )
 
@@ -484,7 +485,7 @@ def _normalize_candidate(
         partial_reason=description.partial_reason,
         missing_reasons=dict(description.missing_reasons),
         categories=categories,
-        category=categories[0] if categories else "",
+        category=preferred_category(categories),
         brand=brand,
         options=options,
         attributes=attributes,

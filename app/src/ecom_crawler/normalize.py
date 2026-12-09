@@ -100,6 +100,8 @@ QUANTITY_NAMES = {
     "数目",
 }
 
+# Navigation, audience and catalog buckets that are not product categories.
+# Product-type levels such as "Clothing" are meaningful and stay.
 GENERIC_CATEGORIES = {
     "home",
     "shop",
@@ -110,9 +112,11 @@ GENERIC_CATEGORIES = {
     "collections",
     "women",
     "men",
-    "clothing",
-    "apparel",
 }
+
+# Broad product-type labels that are usable only when no more specific
+# category is available; "T-shirt" should win over "Clothing".
+BROAD_CATEGORIES = {"clothing", "apparel"}
 
 DECIMAL_COMMA_LANGUAGES = {
     "bg",
@@ -815,6 +819,15 @@ def normalize_categories(value: Any) -> tuple[str, ...]:
         seen.add(key)
         result.append(category)
     return tuple(result)
+
+
+def preferred_category(categories: Iterable[str]) -> str:
+    """Return the most specific normalized category for CSV export."""
+    items = tuple(categories)
+    for category in items:
+        if category.casefold() not in BROAD_CATEGORIES:
+            return category
+    return items[0] if items else ""
 
 
 def format_price(amount: Decimal) -> str:

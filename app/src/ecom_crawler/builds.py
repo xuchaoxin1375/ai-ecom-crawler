@@ -5210,10 +5210,17 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   static source; do not invent a fallback type or a value for them. For
   `category`, use ordered fallbacks such as breadcrumb, JSON-LD `category` and a
   site-specific container; different product pages on the same site may hit
-  different sources or none. `category` is never required: never add it to
-  `validate.required_fields` or `validate.assertions`, never set
-  `extract.fields.category.required: true`, and never fail a product for missing
-  category.
+  different sources or none. In a breadcrumb, exclude root/channel labels such
+  as Home and Shop and the current product page, and prefer the most specific
+  product-category level (for example T-shirt over Clothing). If the breadcrumb
+  is missing, has only Home plus the product name, or has fewer levels on some
+  products, move on to the next fallback instead of reconstructing the path.
+  A site-specific field with category semantics (for example a book publisher
+  or series) may be used only when the site has no explicit category. Category
+  is optional and best-effort: never add it to `validate.required_fields` or
+  `validate.assertions`, never set `extract.fields.category.required: true`,
+  and never fail a product for missing category. Do not spend budget perfecting
+  category on sites with inconsistent or missing breadcrumbs.
   For `options`, keep only purchasable configuration values. `Select`,
   `Select First:`, `Please select`, `Choose...`, `value=NULL_`, and disabled or
   hidden options are UI prompts, not product specs.

@@ -15,6 +15,7 @@ from ecom_crawler.normalize import (
     normalize_options,
     normalize_source_url,
     parse_price,
+    preferred_category,
     serialize_options,
     text_to_html,
 )
@@ -269,8 +270,17 @@ class OptionAndCategoryTests(unittest.TestCase):
     def test_categories_drop_generic_levels_and_duplicates(self) -> None:
         self.assertEqual(
             normalize_categories(["Home", "Women", "Clothing", "Shirts", "shirts", " Tops "]),
-            ("Shirts", "Tops"),
+            ("Clothing", "Shirts", "Tops"),
         )
+
+    def test_categories_keep_clothing_as_product_category(self) -> None:
+        self.assertEqual(
+            normalize_categories(["Home", "Shop", "Clothing"]),
+            ("Clothing",),
+        )
+        self.assertEqual(preferred_category(("Clothing",)), "Clothing")
+        self.assertEqual(preferred_category(("Clothing", "T-shirts")), "T-shirts")
+        self.assertEqual(preferred_category(()), "")
 
     def test_availability_channel_values_are_not_stock(self) -> None:
         self.assertEqual(normalize_availability("OnlineOnly"), (None, "OnlineOnly"))

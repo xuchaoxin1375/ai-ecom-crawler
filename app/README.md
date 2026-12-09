@@ -645,7 +645,7 @@ OpenCode Go 账号刷新时还会 best-effort 读取 Console 只读详情：套�
 | `description_html`／`description_format` | 二选一或同时给出；`html` 走白名单清洗，`text` 转段落 HTML |
 | `description` | 可选嵌套形式：`html`、`text`、`format`、`status`、`partial_reason`、`missing_reasons`、`blocks` |
 | `description_status` | 必填；`COMPLETE`、`PARTIAL`、`SUMMARY_FALLBACK`、`NOT_PROVIDED`、`FAILED`；不从正文内容自动推断 |
-| `categories` | 字符串或字符串数组；过滤 Home／Shop／Women／Clothing 等泛层级 |
+| `categories` | 字符串或字符串数组；过滤 Home／Shop／Women 等根／频道／人群层级，保留 `Clothing` 等有意义的商品分类层级 |
 | `brand` | 可空；不把店名或域名当品牌 |
 | `options` | 维度和值数组；数量组、价格差值和空值会被移除 |
 | `availability` | 可确认的库存状态；`OnlineOnly`／`InStoreOnly` 只作观察值，不映射为库存 |
