@@ -11,23 +11,30 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from .models import (
+    DEFAULT_HEALTH_CHECK_URL,
+    HEALTH_EXPECTED_STATUSES,
+    HEALTH_FAILURE_DISABLED,
     ProxyError,
     WebshareSettings,
     mask_download_url,
     mask_secret,
+    validate_health_check_url,
+    validate_health_failure_threshold,
     validate_loopback_controller,
+    validate_outbound_proxies,
     validate_outbound_proxy,
 )
 
 DEFAULT_REFRESH_SECONDS = 900
 MIN_REFRESH_SECONDS = 60
 MAX_REFRESH_SECONDS = 86400
-DEFAULT_HEALTH_CHECK_SECONDS = 86400
+DEFAULT_HEALTH_CHECK_SECONDS = 0
 MAX_HEALTH_CHECK_SECONDS = 7 * 86400
 
 
@@ -126,6 +133,22 @@ class ProxySettingsStore:
     def _webshare_file(self) -> dict[str, Any]:
         return dict(self._load().get("webshare") or {})
 
+    @staticmethod
+    def _stored_outbound_chain(raw: Mapping[str, Any]) -> list[str]:
+        """Resolve the stored candidate chain, skipping invalid entries."""
+
+        try:
+            chain = validate_outbound_proxies(raw.get("outbound_proxies"))
+        except ProxyError:
+            chain = []
+        if chain:
+            return chain
+        try:
+            single = validate_outbound_proxy(raw.get("outbound_proxy"))
+        except ProxyError:
+            single = ""
+        return [single] if single else []
+
     def webshare(self) -> WebshareSettings:
         raw = self._webshare_file()
         env_key = self._env_api_key
@@ -133,7 +156,14 @@ class ProxySettingsStore:
         env_proxy = self._env_outbound_proxy
         api_key = env_key or str(raw.get("api_key") or "")
         download_url = env_url or str(raw.get("download_url") or "")
-        outbound_proxy = str(raw.get("outbound_proxy") or "") or env_proxy
+        outbound_chain = self._stored_outbound_chain(raw)
+        if not outbound_chain and env_proxy:
+            try:
+                env_validated = validate_outbound_proxy(env_proxy)
+            except ProxyError:
+                env_validated = ""
+            outbound_chain = [env_validated] if env_validated else []
+        outbound_proxy = outbound_chain[0] if outbound_chain else ""
         if env_key or env_url:
             source = "env"
         elif self.path.exists() and (raw.get("api_key") or raw.get("download_url")):
@@ -152,12 +182,36 @@ class ProxySettingsStore:
         except (TypeError, ValueError):
             health_check = DEFAULT_HEALTH_CHECK_SECONDS
         health_check = max(0, min(MAX_HEALTH_CHECK_SECONDS, health_check))
+        try:
+            health_url = (
+                validate_health_check_url(raw.get("health_check_url"))
+                or DEFAULT_HEALTH_CHECK_URL
+            )
+        except ProxyError:
+            health_url = DEFAULT_HEALTH_CHECK_URL
+        try:
+            health_status = int(raw.get("health_expected_status") or 204)
+        except (TypeError, ValueError):
+            health_status = 204
+        if health_status not in HEALTH_EXPECTED_STATUSES:
+            health_status = 204
+        try:
+            health_threshold = validate_health_failure_threshold(
+                raw.get("health_failure_threshold", HEALTH_FAILURE_DISABLED)
+            )
+        except ProxyError:
+            health_threshold = HEALTH_FAILURE_DISABLED
         return WebshareSettings(
             api_key=api_key,
             download_url=download_url,
             outbound_proxy=outbound_proxy,
+            outbound_proxies=outbound_chain,
             refresh_interval=refresh,
             health_check_interval=health_check,
+            health_check_url=health_url,
+            health_expected_status=health_status,
+            health_failure_threshold=health_threshold,
+            block_trackers=bool(raw.get("block_trackers", True)),
             enabled=bool(raw.get("enabled", True)),
             source=source,
         )
@@ -168,8 +222,13 @@ class ProxySettingsStore:
         api_key: str | None = None,
         download_url: str | None = None,
         outbound_proxy: str | None = None,
+        outbound_proxies: list[str] | None = None,
         refresh_interval: int | None = None,
         health_check_interval: int | None = None,
+        health_check_url: str | None = None,
+        health_expected_status: int | None = None,
+        health_failure_threshold: int | None = None,
+        block_trackers: bool | None = None,
         enabled: bool | None = None,
     ) -> WebshareSettings:
         data = self._load()
@@ -178,8 +237,14 @@ class ProxySettingsStore:
             webshare["api_key"] = str(api_key).strip()
         if download_url is not None:
             webshare["download_url"] = str(download_url).strip()
-        if outbound_proxy is not None:
-            webshare["outbound_proxy"] = validate_outbound_proxy(outbound_proxy)
+        if outbound_proxies is not None:
+            chain = validate_outbound_proxies(outbound_proxies)
+            webshare["outbound_proxies"] = chain
+            webshare["outbound_proxy"] = chain[0] if chain else ""
+        elif outbound_proxy is not None:
+            single = validate_outbound_proxy(outbound_proxy)
+            webshare["outbound_proxy"] = single
+            webshare["outbound_proxies"] = [single] if single else []
         if refresh_interval is not None:
             try:
                 value = int(refresh_interval)
@@ -198,6 +263,27 @@ class ProxySettingsStore:
             webshare["health_check_interval"] = max(
                 0, min(MAX_HEALTH_CHECK_SECONDS, value)
             )
+        if health_check_url is not None:
+            validated_url = validate_health_check_url(health_check_url)
+            webshare["health_check_url"] = validated_url or DEFAULT_HEALTH_CHECK_URL
+        if health_expected_status is not None:
+            try:
+                status = int(health_expected_status)
+            except (TypeError, ValueError) as exc:
+                raise ProxyError(
+                    "PROXY_CONFIG_INVALID", "期望状态必须是整数"
+                ) from exc
+            if status not in HEALTH_EXPECTED_STATUSES:
+                raise ProxyError(
+                    "PROXY_CONFIG_INVALID", "期望状态只支持 200 或 204"
+                )
+            webshare["health_expected_status"] = status
+        if health_failure_threshold is not None:
+            webshare["health_failure_threshold"] = validate_health_failure_threshold(
+                health_failure_threshold
+            )
+        if block_trackers is not None:
+            webshare["block_trackers"] = bool(block_trackers)
         if enabled is not None:
             webshare["enabled"] = bool(enabled)
         data["webshare"] = webshare

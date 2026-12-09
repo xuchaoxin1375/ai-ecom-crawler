@@ -176,8 +176,13 @@ const webshareView: ProxyWebshareView = {
     api_key_masked: "****test",
     download_url_masked: "",
     outbound_proxy_masked: "",
+    outbound_proxies: [],
     refresh_interval: 900,
-    health_check_interval: 86400,
+    health_check_interval: 0,
+    health_check_url: "https://cp.cloudflare.com/generate_204",
+    health_expected_status: 204,
+    health_failure_threshold: -1,
+    block_trackers: true,
     enabled: true,
     source: "private",
   },
@@ -736,7 +741,7 @@ describe("ProxiesPage", () => {
     expect(requests("/api/proxies/webshare/config")).toBe(0);
     finishSettings(response(settingsView));
     const input = await screen.findByLabelText("API key");
-    expect(screen.getByLabelText(/节点健康检查/)).toHaveValue("86400");
+    expect(screen.getByLabelText(/节点健康检查/)).toHaveValue("0");
     fireEvent.change(input, { target: { value: "draft" } });
     fireEvent.click(screen.getByText("账号与实例设置"));
     await waitFor(() => expect(input).not.toBeVisible());

@@ -31,8 +31,15 @@ class ProxyWebshareSettingsUpdate(BaseModel):
     api_key: str | None = Field(default=None, max_length=300)
     download_url: str | None = Field(default=None, max_length=2048)
     outbound_proxy: str | None = Field(default=None, max_length=500)
+    outbound_proxies: list[str] | None = Field(default=None, max_length=10)
     refresh_interval: int | None = Field(default=None, ge=60, le=86400)
     health_check_interval: int | None = Field(default=None, ge=0, le=604800)
+    health_check_url: str | None = Field(default=None, max_length=500)
+    health_expected_status: int | None = Field(default=None, ge=100, le=599)
+    health_failure_threshold: int | None = Field(
+        default=None, ge=-1, le=1_000_000
+    )
+    block_trackers: bool | None = None
     enabled: bool | None = None
 
 

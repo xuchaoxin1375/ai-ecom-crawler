@@ -12,6 +12,8 @@ from ecom_crawler.proxy.service import ProxyMonitor
 from ecom_crawler.proxy.webshare import build_pool, proxy_credentials
 from ecom_crawler.proxy.webshare_config import (
     DEFAULT_CONTROLLER,
+    HEALTH_URL,
+    MANUAL_MAX_FAILED_TIMES,
     PROVIDER_FILENAME,
     PROVIDER_NAME,
     RUNTIME_CONFIG_FILENAME,
@@ -85,7 +87,6 @@ class WebshareConfigBuilderTests(unittest.TestCase):
                     "port": 17400,
                     "listen": "127.0.0.1",
                     "udp": False,
-                    "proxy": "WEBSHARE-ALL",
                 },
                 {
                     "name": "webshare-us",
@@ -93,7 +94,6 @@ class WebshareConfigBuilderTests(unittest.TestCase):
                     "port": 17401,
                     "listen": "127.0.0.1",
                     "udp": False,
-                    "proxy": "WEBSHARE-US",
                 },
                 {
                     "name": "webshare-eu",
@@ -101,7 +101,6 @@ class WebshareConfigBuilderTests(unittest.TestCase):
                     "port": 17402,
                     "listen": "127.0.0.1",
                     "udp": False,
-                    "proxy": "WEBSHARE-EU",
                 },
                 {
                     "name": "webshare-de",
@@ -109,10 +108,17 @@ class WebshareConfigBuilderTests(unittest.TestCase):
                     "port": 17404,
                     "listen": "127.0.0.1",
                     "udp": False,
-                    "proxy": "WEBSHARE-DE",
                 },
             ],
         )
+        # Listener routing goes through IN-NAME rules, after tracker REJECTs.
+        rules = generated.config["rules"]
+        self.assertEqual(rules[0], "DOMAIN-SUFFIX,clarity.ms,REJECT")
+        self.assertIn("IN-NAME,webshare-de,WEBSHARE-DE", rules)
+        self.assertIn("IN-NAME,webshare-all,WEBSHARE-ALL", rules)
+        self.assertEqual(rules[-1], "MATCH,WEBSHARE-ALL")
+        self.assertEqual(summary["block_trackers"], True)
+        self.assertGreater(summary["tracker_rules"], 0)
         self.assertIn("没有节点", "；".join(summary["warnings"]))
 
     def test_config_has_no_credentials_but_provider_does(self) -> None:
@@ -141,11 +147,30 @@ class WebshareConfigBuilderTests(unittest.TestCase):
             "ws-(gb|de|fr|it|es)-",
         )
         health = generated.config["proxy-providers"][PROVIDER_NAME]["health-check"]
-        self.assertEqual(health["interval"], 86400)
-        self.assertTrue(health["enable"])
-        self.assertEqual(generated.config["proxy-groups"][0]["interval"], 86400)
-        self.assertEqual(generated.summary["health_check_interval"], 86400)
-        self.assertEqual(generated.config["rules"], ["MATCH,WEBSHARE-ALL"])
+        self.assertEqual(health["interval"], 0)
+        self.assertFalse(health["enable"])
+        self.assertTrue(health["lazy"])
+        self.assertEqual(generated.config["proxy-groups"][0]["interval"], 0)
+        self.assertEqual(
+            generated.config["proxy-groups"][0]["max-failed-times"],
+            MANUAL_MAX_FAILED_TIMES,
+        )
+        self.assertTrue(generated.config["proxy-groups"][0]["lazy"])
+        self.assertEqual(generated.summary["health_check_interval"], 0)
+
+    def test_block_trackers_can_be_disabled(self) -> None:
+        generated = build_generated_config(
+            self.pool,
+            self.credentials,
+            provider_path=Path("provider.yaml"),
+            block_trackers=False,
+        )
+        rules = generated.config["rules"]
+        self.assertFalse(any(rule.endswith(",REJECT") for rule in rules))
+        self.assertIn("IN-NAME,webshare-all,WEBSHARE-ALL", rules)
+        self.assertEqual(rules[-1], "MATCH,WEBSHARE-ALL")
+        self.assertEqual(generated.summary["block_trackers"], False)
+        self.assertEqual(generated.summary["tracker_rules"], 0)
 
     def test_health_check_interval_can_be_manual_or_shortened(self) -> None:
         manual = build_generated_config(
@@ -157,7 +182,13 @@ class WebshareConfigBuilderTests(unittest.TestCase):
         health = manual.config["proxy-providers"][PROVIDER_NAME]["health-check"]
         self.assertEqual(health["interval"], 0)
         self.assertFalse(health["enable"])
+        self.assertTrue(health["lazy"])
         self.assertEqual(manual.config["proxy-groups"][0]["interval"], 0)
+        self.assertEqual(
+            manual.config["proxy-groups"][0]["max-failed-times"],
+            MANUAL_MAX_FAILED_TIMES,
+        )
+        self.assertTrue(manual.config["proxy-groups"][0]["lazy"])
 
         frequent = build_generated_config(
             self.pool,
@@ -165,13 +196,61 @@ class WebshareConfigBuilderTests(unittest.TestCase):
             provider_path=Path("provider.yaml"),
             health_check_interval=21600,
         )
-        self.assertEqual(
-            frequent.config["proxy-providers"][PROVIDER_NAME]["health-check"][
-                "interval"
-            ],
-            21600,
-        )
+        frequent_health = frequent.config["proxy-providers"][PROVIDER_NAME][
+            "health-check"
+        ]
+        self.assertEqual(frequent_health["interval"], 21600)
+        self.assertTrue(frequent_health["enable"])
+        self.assertFalse(frequent_health["lazy"])
         self.assertEqual(frequent.config["proxy-groups"][0]["interval"], 21600)
+        self.assertNotIn(
+            "max-failed-times", frequent.config["proxy-groups"][0]
+        )
+
+    def test_health_target_and_threshold_are_configurable(self) -> None:
+        custom = build_generated_config(
+            self.pool,
+            self.credentials,
+            provider_path=Path("provider.yaml"),
+            health_check_interval=0,
+            health_url="https://www.msftconnecttest.com/connecttest.txt",
+            expected_status=200,
+            failure_threshold=42,
+        )
+        health = custom.config["proxy-providers"][PROVIDER_NAME]["health-check"]
+        self.assertEqual(
+            health["url"], "https://www.msftconnecttest.com/connecttest.txt"
+        )
+        self.assertEqual(health["expected-status"], 200)
+        group = custom.config["proxy-groups"][0]
+        self.assertEqual(
+            group["url"], "https://www.msftconnecttest.com/connecttest.txt"
+        )
+        self.assertEqual(group["expected-status"], 200)
+        self.assertEqual(group["max-failed-times"], 42)
+        self.assertEqual(custom.summary["health_failure_threshold"], 42)
+
+        default_threshold = build_generated_config(
+            self.pool,
+            self.credentials,
+            provider_path=Path("provider.yaml"),
+            health_check_interval=0,
+            failure_threshold=0,
+        )
+        self.assertNotIn(
+            "max-failed-times", default_threshold.config["proxy-groups"][0]
+        )
+
+        automatic = build_generated_config(
+            self.pool,
+            self.credentials,
+            provider_path=Path("provider.yaml"),
+            health_check_interval=21600,
+            failure_threshold=-1,
+        )
+        self.assertNotIn(
+            "max-failed-times", automatic.config["proxy-groups"][0]
+        )
 
     def test_duplicate_and_missing_credentials_are_skipped(self) -> None:
         raw = self.raw + [
@@ -239,7 +318,7 @@ class FakeMihomo:
         url: str = "",
         timeout_ms: int = 5000,
     ) -> dict[str, Any]:
-        FakeMihomo.calls.append(("group_delay", name))
+        FakeMihomo.calls.append(("group_delay", name, url))
         return {"ws-us-001": 120, "ws-de-001": 0}
 
 
@@ -308,7 +387,10 @@ class WebshareConfigServiceTests(unittest.TestCase):
         self.assertEqual(result["checked"], 2)
         self.assertEqual(result["alive"], 1)
         self.assertEqual(result["failed"], 1)
-        self.assertIn(("group_delay", "WEBSHARE-ALL"), FakeMihomo.calls)
+        self.assertIn(
+            ("group_delay", "WEBSHARE-ALL", HEALTH_URL), FakeMihomo.calls
+        )
+        self.assertNotIn("google", HEALTH_URL)
 
     def test_apply_writes_config_backup_and_reloads(self) -> None:
         with patch.object(
@@ -426,6 +508,47 @@ class WebshareConfigServiceTests(unittest.TestCase):
         backups = self.monitor._list_webshare_backups()
         self.assertEqual(backups[0]["reason"], "provider-refresh")
         self.assertFalse(backups[0]["rollback_eligible"])
+
+    def test_outbound_selection_backs_off_and_prefers_last_good(self) -> None:
+        from ecom_crawler.proxy.models import WebshareSettings
+
+        bad = "http://127.0.0.1:1"
+        good = "http://127.0.0.1:2"
+        probed: list[str] = []
+
+        def probe(candidate: str) -> bool:
+            probed.append(candidate)
+            return candidate == good
+
+        self.monitor._outbound_probe = probe
+        settings = WebshareSettings(outbound_proxies=[bad, good])
+        self.assertEqual(self.monitor._select_outbound(settings), good)
+        self.assertIn(bad, self.monitor._outbound_cooldown_until)
+        self.assertEqual(self.monitor._select_outbound(settings), good)
+        # Second selection probes last-good first and never re-probes bad.
+        self.assertEqual(probed, [bad, good, good])
+
+    def test_outbound_selection_raises_when_all_candidates_fail(self) -> None:
+        from ecom_crawler.proxy.models import WebshareSettings
+
+        self.monitor._outbound_probe = lambda candidate: False
+        settings = WebshareSettings(
+            outbound_proxies=["http://127.0.0.1:1", "http://127.0.0.1:2"]
+        )
+        with self.assertRaises(ProxyError) as raised:
+            self.monitor._select_outbound(settings)
+        self.assertEqual(raised.exception.code, "WEBSHARE_API_ERROR")
+
+    def test_outbound_selection_single_candidate_skips_probe(self) -> None:
+        from ecom_crawler.proxy.models import WebshareSettings
+
+        probed: list[str] = []
+        self.monitor._outbound_probe = lambda candidate: probed.append(candidate) or False
+        settings = WebshareSettings(outbound_proxies=["http://127.0.0.1:7897"])
+        self.assertEqual(
+            self.monitor._select_outbound(settings), "http://127.0.0.1:7897"
+        )
+        self.assertEqual(probed, [])
 
     def test_view_reports_target_and_backups(self) -> None:
         view = self.monitor.webshare_config_view()

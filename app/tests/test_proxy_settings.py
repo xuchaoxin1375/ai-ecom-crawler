@@ -43,11 +43,85 @@ class ProxySettingsTests(unittest.TestCase):
             self.assertEqual(mode, 0o600)
 
     def test_health_check_interval_defaults_and_clamps(self) -> None:
-        self.assertEqual(self.store.webshare().health_check_interval, 86400)
+        self.assertEqual(self.store.webshare().health_check_interval, 0)
         settings = self.store.update_webshare(health_check_interval=0)
         self.assertEqual(settings.health_check_interval, 0)
         settings = self.store.update_webshare(health_check_interval=9999999)
         self.assertEqual(settings.health_check_interval, 7 * 86400)
+
+    def test_health_check_target_defaults_and_updates(self) -> None:
+        settings = self.store.webshare()
+        self.assertEqual(
+            settings.health_check_url, "https://cp.cloudflare.com/generate_204"
+        )
+        self.assertEqual(settings.health_expected_status, 204)
+        self.assertEqual(settings.health_failure_threshold, -1)
+        settings = self.store.update_webshare(
+            health_check_url="https://www.msftconnecttest.com/connecttest.txt",
+            health_expected_status=200,
+            health_failure_threshold=42,
+        )
+        self.assertEqual(
+            settings.health_check_url,
+            "https://www.msftconnecttest.com/connecttest.txt",
+        )
+        self.assertEqual(settings.health_expected_status, 200)
+        self.assertEqual(settings.health_failure_threshold, 42)
+        masked = settings.masked()
+        self.assertEqual(masked["health_failure_threshold"], 42)
+        self.assertEqual(masked["health_expected_status"], 200)
+
+    def test_health_check_target_validation(self) -> None:
+        for bad_url in (
+            "http://example.com/generate_204",
+            "https://user:pass@example.com/generate_204",
+            "https://example.com/generate_204?x=1",
+        ):
+            with self.assertRaises(ProxyError):
+                self.store.update_webshare(health_check_url=bad_url)
+        with self.assertRaises(ProxyError):
+            self.store.update_webshare(health_expected_status=418)
+        with self.assertRaises(ProxyError):
+            self.store.update_webshare(health_failure_threshold=-2)
+        settings = self.store.update_webshare(health_failure_threshold=0)
+        self.assertEqual(settings.health_failure_threshold, 0)
+
+    def test_outbound_chain_dedupes_and_syncs_primary(self) -> None:
+        settings = self.store.update_webshare(
+            outbound_proxies=[
+                "http://127.0.0.1:7897",
+                "http://127.0.0.1:17400",
+                "http://127.0.0.1:7897",
+            ]
+        )
+        self.assertEqual(
+            settings.outbound_proxies,
+            ["http://127.0.0.1:7897", "http://127.0.0.1:17400"],
+        )
+        self.assertEqual(settings.outbound_proxy, "http://127.0.0.1:7897")
+        self.assertEqual(
+            settings.masked()["outbound_proxies"],
+            ["http://127.0.0.1:7897", "http://127.0.0.1:17400"],
+        )
+        with self.assertRaises(ProxyError):
+            self.store.update_webshare(
+                outbound_proxies=["http://user:pass@127.0.0.1:7897"]
+            )
+
+    def test_outbound_single_update_sets_chain_and_env_fills_empty(self) -> None:
+        settings = self.store.update_webshare(outbound_proxy="http://127.0.0.1:7897")
+        self.assertEqual(settings.outbound_proxies, ["http://127.0.0.1:7897"])
+        other = ProxySettingsStore(self.path)
+        with patch.dict(
+            os.environ,
+            {"ECOM_WEBSHARE_PROXY": "http://127.0.0.1:10808"},
+            clear=False,
+        ):
+            fresh = ProxySettingsStore(Path(self.temporary.name) / "empty.json")
+            self.assertEqual(
+                fresh.webshare().outbound_proxies, ["http://127.0.0.1:10808"]
+            )
+        self.assertEqual(other.webshare().outbound_proxy, "http://127.0.0.1:7897")
 
     def test_outbound_proxy_validation(self) -> None:
         with self.assertRaises(ProxyError):

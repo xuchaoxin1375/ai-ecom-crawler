@@ -5110,8 +5110,14 @@ export interface ProxyWebshareSettings {
   api_key_masked: string;
   download_url_masked: string;
   outbound_proxy_masked: string;
+  outbound_proxies: string[];
+  outbound_active_masked?: string;
   refresh_interval: number;
   health_check_interval: number;
+  health_check_url: string;
+  health_expected_status: number;
+  health_failure_threshold: number;
+  block_trackers: boolean;
   enabled: boolean;
   source: "env" | "private" | "none";
 }
@@ -5320,8 +5326,13 @@ export interface ProxyWebshareSettingsUpdate {
   api_key?: string;
   download_url?: string;
   outbound_proxy?: string;
+  outbound_proxies?: string[];
   refresh_interval?: number;
   health_check_interval?: number;
+  health_check_url?: string;
+  health_expected_status?: number;
+  health_failure_threshold?: number;
+  block_trackers?: boolean;
   enabled?: boolean;
 }
 

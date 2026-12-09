@@ -28,7 +28,9 @@ DEFAULT_TIMEOUT = 2.0
 CONNECTIONS_TIMEOUT = 3.0
 ACTION_TIMEOUT = 8.0
 PROVIDER_REFRESH_TIMEOUT = 30.0
-DELAY_URL = "https://www.gstatic.com/generate_204"
+# Non-Google 204 endpoint: Google domains are unreachable from some
+# pools in use here, which would corrupt manual delay results.
+DELAY_URL = "https://cp.cloudflare.com/generate_204"
 
 
 class MihomoClient:

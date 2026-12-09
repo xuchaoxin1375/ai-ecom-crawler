@@ -1883,6 +1883,17 @@
             ],
             "title": "Api Key"
           },
+          "block_trackers": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Block Trackers"
+          },
           "download_url": {
             "anyOf": [
               {
@@ -1918,6 +1929,59 @@
               }
             ],
             "title": "Health Check Interval"
+          },
+          "health_check_url": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Check Url"
+          },
+          "health_expected_status": {
+            "anyOf": [
+              {
+                "maximum": 599.0,
+                "minimum": 100.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Expected Status"
+          },
+          "health_failure_threshold": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": -1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Failure Threshold"
+          },
+          "outbound_proxies": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outbound Proxies"
           },
           "outbound_proxy": {
             "anyOf": [

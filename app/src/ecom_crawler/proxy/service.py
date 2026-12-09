@@ -28,6 +28,7 @@ from .metacubexd import (
     read_external_ui,
 )
 from .mihomo import (
+    DELAY_URL,
     MihomoClient,
     build_groups,
     connection_summaries,
@@ -63,6 +64,8 @@ from .webshare_config import (
     DEFAULT_CONTROLLER,
     DEFAULT_MIXED_PORT,
     GROUP_PLANS,
+    HEALTH_TIMEOUT_MS,
+    HEALTH_URL,
     MAX_BACKUPS,
     PROVIDER_FILENAME,
     PROVIDER_NAME,
@@ -85,6 +88,32 @@ WEBSHARE_NODE_TEST_URL = "https://api.ipify.org?format=json"
 WEBSHARE_NODE_TEST_USER_AGENT = "ecom-crawler-proxy-monitor"
 WEBSHARE_NODE_TEST_TIMEOUT_SECONDS = 10.0
 WEBSHARE_NODE_TEST_CONNECT_TIMEOUT_SECONDS = 6.0
+# Outbound candidate chain: failed candidates cool down exponentially
+# (30s doubling, capped at 300s); a successful candidate is preferred
+# while its last-good stamp is fresh.
+OUTBOUND_PROBE_URL = "https://proxy.webshare.io/api/v2/subscription/"
+OUTBOUND_LAST_GOOD_TTL_SECONDS = 300.0
+OUTBOUND_COOLDOWN_BASE_SECONDS = 30.0
+OUTBOUND_COOLDOWN_MAX_SECONDS = 300.0
+
+
+def _probe_outbound_proxy(candidate: str) -> bool:
+    """Return True when the proxy can reach the Webshare API host at all.
+
+    Any HTTP response (including 401 without a token) proves transport
+    reachability; only transport errors count as failure.
+    """
+
+    try:
+        with httpx2.Client(
+            proxy=candidate or None,
+            timeout=httpx2.Timeout(10.0, connect=5.0),
+            trust_env=False,
+        ) as client:
+            client.get(OUTBOUND_PROBE_URL)
+    except httpx2.HTTPError:
+        return False
+    return True
 
 
 def webshare_node_test_request(status_code: int | None = None) -> dict[str, Any]:
@@ -144,6 +173,12 @@ class ProxyMonitor:
         self._webshare_usage_lock = threading.Lock()
         self._webshare_test_lock = threading.Lock()
         self._webshare_config_lock = threading.Lock()
+        self._outbound_lock = threading.Lock()
+        self._outbound_cooldown_until: dict[str, float] = {}
+        self._outbound_failures: dict[str, int] = {}
+        self._outbound_last_good = ""
+        self._outbound_last_good_at = 0.0
+        self._outbound_probe = _probe_outbound_proxy
 
     # ------------------------------------------------------------------
     # Discovery and instance reads
@@ -510,7 +545,7 @@ class ProxyMonitor:
                 }:
                     result = client.group_delay(target)
                 else:
-                    delay = client.delay(target, url=str(payload.get("url") or "") or "https://www.gstatic.com/generate_204", timeout_ms=int(payload.get("timeout_ms") or 5000))
+                    delay = client.delay(target, url=str(payload.get("url") or "") or DELAY_URL, timeout_ms=int(payload.get("timeout_ms") or 5000))
                     result = {"delay": delay}
             elif action == "refresh_provider":
                 if not target:
@@ -558,7 +593,77 @@ class ProxyMonitor:
     # ------------------------------------------------------------------
     def settings_view(self) -> dict[str, Any]:
         with self._lock:
-            return self.settings.masked()
+            view = self.settings.masked()
+        with self._outbound_lock:
+            active = self._outbound_last_good
+        view["webshare"]["outbound_active_masked"] = active
+        return view
+
+    def _select_outbound(self, settings: WebshareSettings) -> str:
+        """Pick a reachable outbound candidate for Webshare API access.
+
+        A single candidate (or direct) keeps the historical behavior:
+        no probe, the real request surfaces any transport error. With
+        multiple candidates, probe in order (fresh last-good first,
+        cooling-down candidates skipped) and back off failures
+        exponentially.
+        """
+
+        chain = list(settings.outbound_proxies or [])
+        if not chain and settings.outbound_proxy:
+            chain = [settings.outbound_proxy]
+        if not chain:
+            return ""
+        if len(chain) == 1:
+            with self._outbound_lock:
+                self._outbound_last_good = chain[0]
+                self._outbound_last_good_at = time.monotonic()
+            return chain[0]
+        now = time.monotonic()
+        with self._outbound_lock:
+            ordered: list[str] = []
+            last_good = self._outbound_last_good
+            if (
+                last_good in chain
+                and now - self._outbound_last_good_at <= OUTBOUND_LAST_GOOD_TTL_SECONDS
+                and self._outbound_cooldown_until.get(last_good, 0.0) <= now
+            ):
+                ordered.append(last_good)
+            for candidate in chain:
+                if candidate in ordered:
+                    continue
+                if self._outbound_cooldown_until.get(candidate, 0.0) > now:
+                    continue
+                ordered.append(candidate)
+            if not ordered:
+                ordered = list(chain)
+        for candidate in ordered:
+            if self._outbound_probe(candidate):
+                with self._outbound_lock:
+                    self._outbound_last_good = candidate
+                    self._outbound_last_good_at = time.monotonic()
+                    self._outbound_failures.pop(candidate, None)
+                    self._outbound_cooldown_until.pop(candidate, None)
+                return candidate
+            with self._outbound_lock:
+                failures = self._outbound_failures.get(candidate, 0) + 1
+                self._outbound_failures[candidate] = failures
+                cooldown = min(
+                    OUTBOUND_COOLDOWN_BASE_SECONDS * (2 ** (failures - 1)),
+                    OUTBOUND_COOLDOWN_MAX_SECONDS,
+                )
+                self._outbound_cooldown_until[candidate] = time.monotonic() + cooldown
+        raise ProxyError(
+            "WEBSHARE_API_ERROR",
+            f"所有出站代理候选均不可达（共 {len(chain)} 个候选）",
+            503,
+        )
+
+    def _webshare_client(self, settings: WebshareSettings) -> Any:
+        return self._webshare_factory(
+            settings.api_key,
+            outbound_proxy=self._select_outbound(settings),
+        )
 
     def manual_instances_view(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -585,13 +690,26 @@ class ProxyMonitor:
                 api_key=payload.get("api_key") if "api_key" in payload else None,
                 download_url=payload.get("download_url") if "download_url" in payload else None,
                 outbound_proxy=payload.get("outbound_proxy") if "outbound_proxy" in payload else None,
+                outbound_proxies=payload.get("outbound_proxies") if "outbound_proxies" in payload else None,
                 refresh_interval=payload.get("refresh_interval") if "refresh_interval" in payload else None,
                 health_check_interval=payload.get("health_check_interval")
                 if "health_check_interval" in payload
                 else None,
+                health_check_url=payload.get("health_check_url")
+                if "health_check_url" in payload
+                else None,
+                health_expected_status=payload.get("health_expected_status")
+                if "health_expected_status" in payload
+                else None,
+                health_failure_threshold=payload.get("health_failure_threshold")
+                if "health_failure_threshold" in payload
+                else None,
+                block_trackers=payload.get("block_trackers")
+                if "block_trackers" in payload
+                else None,
                 enabled=payload.get("enabled") if "enabled" in payload else None,
             )
-            # Changing only the mihomo health-check cadence does not invalidate
+            # Changing only mihomo health-check settings does not invalidate
             # the account snapshot or credentials.
             if any(
                 key in payload
@@ -599,6 +717,7 @@ class ProxyMonitor:
                     "api_key",
                     "download_url",
                     "outbound_proxy",
+                    "outbound_proxies",
                     "enabled",
                 )
             ):
@@ -613,10 +732,7 @@ class ProxyMonitor:
         settings = self.settings.webshare()
         if not settings.api_key:
             raise ProxyError("WEBSHARE_NOT_CONFIGURED", "尚未配置 Webshare API key", 400)
-        client = self._webshare_factory(
-            settings.api_key,
-            outbound_proxy=settings.outbound_proxy,
-        )
+        client = self._webshare_client(settings)
         try:
             subscription = client.subscription()
             plan_id = str(subscription.get("plan") or "")
@@ -695,10 +811,7 @@ class ProxyMonitor:
         with self._lock:
             cached = self._webshare_pool
             plan_id = str((cached or {}).get("plan_id") or "").strip() or None
-        client = self._webshare_factory(
-            settings.api_key,
-            outbound_proxy=settings.outbound_proxy,
-        )
+        client = self._webshare_client(settings)
         try:
             data = client.activity(
                 plan_id,
@@ -723,7 +836,7 @@ class ProxyMonitor:
     def _read_webshare_usage(
         self, settings: WebshareSettings, previous: WebshareUsageSample | None, now: float
     ) -> WebshareUsageSample:
-        client = self._webshare_factory(settings.api_key, outbound_proxy=settings.outbound_proxy)
+        client = self._webshare_client(settings)
         try:
             if previous is not None and now - previous.plan_at < WEBSHARE_PLAN_TTL_SECONDS:
                 account = previous.account | {"stats": client.stats(previous.account["plan_id"])}
@@ -814,10 +927,7 @@ class ProxyMonitor:
         cached_pool: Mapping[str, Any],
     ) -> dict[str, Any]:
         if settings.api_key:
-            client = self._webshare_factory(
-                settings.api_key,
-                outbound_proxy=settings.outbound_proxy,
-            )
+            client = self._webshare_client(settings)
             try:
                 usage = client.usage(cached_pool.get("plan_id"))
             finally:
@@ -1058,7 +1168,12 @@ class ProxyMonitor:
                 if isinstance(group_data, Mapping)
                 else 0
             )
-            delays = client.group_delay(group)
+            settings = self.settings.webshare()
+            delays = client.group_delay(
+                group,
+                url=settings.health_check_url or HEALTH_URL,
+                timeout_ms=HEALTH_TIMEOUT_MS,
+            )
         finally:
             client.close()
         alive = sum(
@@ -1106,10 +1221,7 @@ class ProxyMonitor:
         self, settings: WebshareSettings, *, nodes_only: bool = False
     ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
         if settings.api_key:
-            client = self._webshare_factory(
-                settings.api_key,
-                outbound_proxy=settings.outbound_proxy,
-            )
+            client = self._webshare_client(settings)
             try:
                 if hasattr(client, "snapshot_with_credentials"):
                     with self._lock:
@@ -1121,7 +1233,9 @@ class ProxyMonitor:
                     return client.snapshot(), {}
             finally:
                 client.close()
-        text = self._fetch_download_list(settings.download_url, settings.outbound_proxy)
+        text = self._fetch_download_list(
+            settings.download_url, self._select_outbound(settings)
+        )
         raw = parse_download_list(text)
         credentials = proxy_credentials(raw)
         return build_pool(raw, source="download", fetched_at=utc_now()), credentials
@@ -1367,6 +1481,10 @@ class ProxyMonitor:
             controller=self._controller_address(target.controller),
             secret=target.secret,
             health_check_interval=settings.health_check_interval,
+            health_url=settings.health_check_url or HEALTH_URL,
+            expected_status=settings.health_expected_status,
+            failure_threshold=settings.health_failure_threshold,
+            block_trackers=settings.block_trackers,
             external_ui=self._metacubexd_external_ui(),
         )
         return generated, pool

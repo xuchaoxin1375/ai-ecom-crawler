@@ -1,9 +1,10 @@
 """Generate mihomo config and file provider from the Webshare node list.
 
-The generated setup follows the listener-per-country pattern used by
-learnProxy: every country has a ``load-balance`` group fed by one file
-provider, and a mixed listener binds directly to that group. The main config
-is stable; changing nodes only rewrites the provider file.
+The generated setup follows the listener-per-country pattern: every
+country has a ``load-balance`` group fed by one file provider, and each
+mixed listener is routed to its group by an ``IN-NAME`` rule so tracker
+REJECT rules apply on every inbound. The main config is stable; changing
+nodes only rewrites the provider file.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ from typing import Any
 
 import yaml
 
-from .models import ProxyError, normalize_country
+from .models import DEFAULT_HEALTH_CHECK_URL, ProxyError, normalize_country
 
 PROVIDER_NAME = "webshare"
 PROVIDER_FILENAME = "webshare-provider.yaml"
@@ -24,10 +25,42 @@ CONFIG_FILENAME = "config.yaml"
 RUNTIME_CONFIG_FILENAME = "webshare.generated.yaml"
 STATE_FILENAME = "state.json"
 BACKUP_DIRNAME = "backups"
-HEALTH_URL = "https://www.gstatic.com/generate_204"
-HEALTH_INTERVAL = 86400
+# Not a Google domain: this pool's egress is blocked by Google for
+# www.google.com / analytics endpoints (2026-12-09 probe via the live
+# listener: TLS handshake failures), so a Google test URL would mark
+# healthy nodes dead. cp.cloudflare.com/generate_204 returned 204
+# through the pool in the same probe.
+HEALTH_URL = DEFAULT_HEALTH_CHECK_URL
+# Manual-only by default: automatic checks run only when the operator picks
+# an interval in Webshare settings. Interval 0 disables the provider
+# health-check process and the group timers in the generated config.
+HEALTH_INTERVAL = 0
 HEALTH_TIMEOUT_MS = 5000
 HEALTH_EXPECTED_STATUS = 204
+# In manual mode, raise the group failure threshold so mihomo's
+# failure-triggered forced health check (default: 5 failures inside the
+# group timeout window) effectively never fires on traffic errors.
+# Residual: errors containing "connection refused" bypass the counter and
+# still trigger one forced check immediately (kernel behavior, upstream
+# issue #2564); interval/lazy settings cannot disable that path.
+MANUAL_MAX_FAILED_TIMES = 999999
+# Analytics/tracker endpoints seen in this pool's traffic. Rejecting them
+# locally avoids wasting pooled dials (and the resulting deadline-exceeded
+# warnings) on beacons the crawled pages do not need. Suffix rules cover
+# per-region hosts (e.g. region1.analytics.google.com); exact DOMAIN rules
+# avoid over-blocking shared parents such as facebook.com.
+TRACKER_RULES: tuple[str, ...] = (
+    "DOMAIN-SUFFIX,clarity.ms,REJECT",
+    "DOMAIN-SUFFIX,google-analytics.com,REJECT",
+    "DOMAIN-SUFFIX,googletagmanager.com,REJECT",
+    "DOMAIN-SUFFIX,analytics.google.com,REJECT",
+    "DOMAIN-SUFFIX,doubleclick.net,REJECT",
+    "DOMAIN,connect.facebook.net,REJECT",
+    "DOMAIN,analytics.tiktok.com,REJECT",
+    "DOMAIN,bat.bing.com,REJECT",
+    "DOMAIN-SUFFIX,scarabresearch.com,REJECT",
+    "DOMAIN-SUFFIX,emarsys.net,REJECT",
+)
 DEFAULT_MIXED_PORT = 17397
 DEFAULT_CONTROLLER = "127.0.0.1:19397"
 MAX_BACKUPS = 10
@@ -224,11 +257,21 @@ def build_group_entries(
     *,
     total: int,
     health_check_interval: int = HEALTH_INTERVAL,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    health_url: str = HEALTH_URL,
+    expected_status: int = HEALTH_EXPECTED_STATUS,
+    failure_threshold: int = -1,
+) -> tuple[
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[dict[str, Any]],
+    list[str],
+    list[str],
+]:
     groups: list[dict[str, Any]] = []
     listeners: list[dict[str, Any]] = []
     summaries: list[dict[str, Any]] = []
     warnings: list[str] = []
+    inbound_rules: list[str] = []
     interval = max(0, int(health_check_interval))
     for plan in GROUP_PLANS:
         if plan.key == "all":
@@ -243,22 +286,35 @@ def build_group_entries(
             "type": "load-balance",
             "strategy": "round-robin",
             "use": [PROVIDER_NAME],
-            "url": HEALTH_URL,
+            "url": health_url,
             "interval": interval,
-            "expected-status": HEALTH_EXPECTED_STATUS,
+            "expected-status": expected_status,
         }
+        if interval == 0:
+            # Manual-only: the failure threshold policy applies here.
+            # interval=0 alone does not disable mihomo's failure-triggered
+            # forced health check. -1 disables it (huge threshold), 0 omits
+            # the field (kernel default 5), >0 writes the explicit count.
+            if failure_threshold == -1:
+                group["max-failed-times"] = MANUAL_MAX_FAILED_TIMES
+            elif failure_threshold > 0:
+                group["max-failed-times"] = failure_threshold
+            group["lazy"] = True
         if plan.filter:
             group["filter"] = plan.filter
         groups.append(group)
+        # No direct proxy binding: listener traffic goes through rules so
+        # tracker REJECT rules apply on every port, with IN-NAME routing
+        # each inbound to its country group.
         listener = {
             "name": f"webshare-{plan.key}",
             "type": "mixed",
             "port": plan.port,
             "listen": "127.0.0.1",
             "udp": False,
-            "proxy": plan.name,
         }
         listeners.append(listener)
+        inbound_rules.append(f"IN-NAME,{listener['name']},{plan.name}")
         summaries.append(
             {
                 "key": plan.key,
@@ -270,7 +326,7 @@ def build_group_entries(
                 "nodes": count,
             }
         )
-    return groups, listeners, summaries, warnings
+    return groups, listeners, summaries, warnings, inbound_rules
 
 
 def build_config(
@@ -278,10 +334,14 @@ def build_config(
     provider_reference: str,
     groups: list[dict[str, Any]],
     listeners: list[dict[str, Any]],
+    inbound_rules: list[str] | None = None,
+    block_trackers: bool = True,
     mixed_port: int,
     controller: str,
     secret: str = "",
     health_check_interval: int = HEALTH_INTERVAL,
+    health_url: str = HEALTH_URL,
+    expected_status: int = HEALTH_EXPECTED_STATUS,
     external_ui: str = "",
 ) -> dict[str, Any]:
     interval = max(0, int(health_check_interval))
@@ -304,16 +364,21 @@ def build_config(
             "path": provider_reference,
             "health-check": {
                 "enable": interval > 0,
-                "url": HEALTH_URL,
+                "url": health_url,
                 "interval": interval,
                 "timeout": HEALTH_TIMEOUT_MS,
-                "expected-status": HEALTH_EXPECTED_STATUS,
-                "lazy": False,
+                "expected-status": expected_status,
+                "lazy": interval == 0,
             },
         }
     }
     config["proxy-groups"] = groups
-    config["rules"] = ["MATCH,WEBSHARE-ALL"]
+    rules: list[str] = []
+    if block_trackers:
+        rules.extend(TRACKER_RULES)
+    rules.extend(inbound_rules or [])
+    rules.append("MATCH,WEBSHARE-ALL")
+    config["rules"] = rules
     config["listeners"] = listeners
     return config
 
@@ -332,14 +397,29 @@ def build_generated_config(
     controller: str = DEFAULT_CONTROLLER,
     secret: str = "",
     health_check_interval: int = HEALTH_INTERVAL,
+    health_url: str = HEALTH_URL,
+    expected_status: int = HEALTH_EXPECTED_STATUS,
+    failure_threshold: int = -1,
+    block_trackers: bool = True,
     external_ui: str = "",
 ) -> GeneratedWebshareConfig:
     nodes, nodes_by_country, warnings, skipped = build_provider_nodes(
         pool, credentials
     )
     interval = max(0, int(health_check_interval))
-    groups, listeners, group_summaries, group_warnings = build_group_entries(
-        nodes_by_country, total=len(nodes), health_check_interval=interval
+    (
+        groups,
+        listeners,
+        group_summaries,
+        group_warnings,
+        inbound_rules,
+    ) = build_group_entries(
+        nodes_by_country,
+        total=len(nodes),
+        health_check_interval=interval,
+        health_url=health_url,
+        expected_status=expected_status,
+        failure_threshold=failure_threshold,
     )
     warnings.extend(group_warnings)
     provider = {"proxies": nodes}
@@ -349,10 +429,14 @@ def build_generated_config(
         ),
         groups=groups,
         listeners=listeners,
+        inbound_rules=inbound_rules,
+        block_trackers=block_trackers,
         mixed_port=mixed_port,
         controller=controller,
         secret=secret,
         health_check_interval=interval,
+        health_url=health_url,
+        expected_status=expected_status,
         external_ui=external_ui,
     )
     provider_text = yaml_dump(provider)
@@ -365,6 +449,11 @@ def build_generated_config(
         "mixed_port": int(mixed_port),
         "controller": controller,
         "health_check_interval": interval,
+        "health_check_url": health_url,
+        "health_expected_status": expected_status,
+        "health_failure_threshold": failure_threshold,
+        "block_trackers": bool(block_trackers),
+        "tracker_rules": len(TRACKER_RULES) if block_trackers else 0,
         "external_ui": str(external_ui or ""),
         "provider_path": provider_path.as_posix(),
         "config_hash": _hash_text(config_text),

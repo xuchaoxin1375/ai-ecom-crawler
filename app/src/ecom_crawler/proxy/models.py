@@ -252,6 +252,77 @@ def validate_outbound_proxy(value: Any) -> str:
     return text
 
 
+MAX_OUTBOUND_CANDIDATES = 10
+DEFAULT_HEALTH_CHECK_URL = "https://cp.cloudflare.com/generate_204"
+HEALTH_EXPECTED_STATUSES = {200, 204}
+# Failure-threshold policy stored in settings: -1 disables mihomo's
+# failure-triggered forced health check (generated as a huge threshold),
+# 0 keeps the kernel default (omit the field), >0 is an explicit count.
+HEALTH_FAILURE_DISABLED = -1
+HEALTH_FAILURE_DEFAULT = 0
+MAX_HEALTH_FAILURE_THRESHOLD = 1_000_000
+
+
+def validate_outbound_proxies(value: Any) -> list[str]:
+    """Validate an ordered outbound proxy candidate chain (deduped)."""
+
+    if value is None:
+        return []
+    if not isinstance(value, (list, tuple)):
+        raise ProxyError("PROXY_CONFIG_INVALID", "出站代理候选必须是列表")
+    if len(value) > MAX_OUTBOUND_CANDIDATES:
+        raise ProxyError(
+            "PROXY_CONFIG_INVALID",
+            f"出站代理候选最多 {MAX_OUTBOUND_CANDIDATES} 个",
+        )
+    chain: list[str] = []
+    for item in value:
+        validated = validate_outbound_proxy(item)
+        if validated and validated not in chain:
+            chain.append(validated)
+    return chain
+
+
+def validate_health_check_url(value: Any) -> str:
+    """Validate the node health-check test URL (https, no credentials)."""
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if len(text) > 500:
+        raise ProxyError("PROXY_CONFIG_INVALID", "健康检查地址不能超过 500 个字符")
+    try:
+        parsed = urlsplit(text)
+    except ValueError as exc:
+        raise ProxyError("PROXY_CONFIG_INVALID", "健康检查地址格式无效") from exc
+    if parsed.scheme != "https":
+        raise ProxyError("PROXY_CONFIG_INVALID", "健康检查地址必须使用 https")
+    if not parsed.hostname:
+        raise ProxyError("PROXY_CONFIG_INVALID", "健康检查地址缺少主机名")
+    if parsed.username or parsed.password:
+        raise ProxyError("PROXY_CONFIG_INVALID", "健康检查地址不能包含账号或密码")
+    if parsed.query or parsed.fragment:
+        raise ProxyError("PROXY_CONFIG_INVALID", "健康检查地址不能包含查询参数或片段")
+    return text
+
+
+def validate_health_failure_threshold(value: Any) -> int:
+    try:
+        threshold = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ProxyError(
+            "PROXY_CONFIG_INVALID", "失败阈值必须是整数"
+        ) from exc
+    if threshold == HEALTH_FAILURE_DISABLED or threshold == HEALTH_FAILURE_DEFAULT:
+        return threshold
+    if 1 <= threshold <= MAX_HEALTH_FAILURE_THRESHOLD:
+        return threshold
+    raise ProxyError(
+        "PROXY_CONFIG_INVALID",
+        f"失败阈值只能是 -1（关闭）、0（默认）或 1–{MAX_HEALTH_FAILURE_THRESHOLD}",
+    )
+
+
 def mask_secret(value: Any, keep_last: int = 4) -> str:
     text = str(value or "")
     if not text:
@@ -742,8 +813,15 @@ class WebshareSettings:
     api_key: str = field(default="", repr=False)
     download_url: str = field(default="", repr=False)
     outbound_proxy: str = field(default="", repr=False)
+    # Effective ordered candidate chain (list wins over the legacy single
+    # outbound_proxy; env fills in only when neither is configured).
+    outbound_proxies: list[str] = field(default_factory=list)
     refresh_interval: int = 900
-    health_check_interval: int = 86400
+    health_check_interval: int = 0
+    health_check_url: str = DEFAULT_HEALTH_CHECK_URL
+    health_expected_status: int = 204
+    health_failure_threshold: int = HEALTH_FAILURE_DISABLED
+    block_trackers: bool = True
     enabled: bool = True
     source: str = "none"
 
@@ -753,8 +831,15 @@ class WebshareSettings:
             "api_key_masked": mask_secret(self.api_key),
             "download_url_masked": mask_download_url(self.download_url),
             "outbound_proxy_masked": mask_url_credentials(self.outbound_proxy),
+            "outbound_proxies": [
+                mask_url_credentials(item) for item in self.outbound_proxies
+            ],
             "refresh_interval": self.refresh_interval,
             "health_check_interval": self.health_check_interval,
+            "health_check_url": self.health_check_url,
+            "health_expected_status": self.health_expected_status,
+            "health_failure_threshold": self.health_failure_threshold,
+            "block_trackers": self.block_trackers,
             "enabled": self.enabled,
             "source": self.source,
         }

@@ -33,7 +33,7 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InfoHint } from "../../components/ui/InfoHint";
 import { InlineNotice } from "../../components/ui/InlineNotice";
-import { Input, Select } from "../../components/ui/Input";
+import { Input, Select, Textarea } from "../../components/ui/Input";
 import { ListTable } from "../../components/ui/ListTable";
 import { LoadingState } from "../../components/ui/LoadingState";
 import { MetricStrip, type MetricItem } from "../../components/ui/MetricStrip";
@@ -55,6 +55,24 @@ import {
 export const WEBSHARE_PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
 
 const DEFAULT_PAGE_SIZE = 20;
+
+const HEALTH_CHECK_PRESETS = [
+  {
+    value: "https://cp.cloudflare.com/generate_204",
+    label: "Cloudflare 204",
+    status: "204",
+  },
+  {
+    value: "https://www.gstatic.com/generate_204",
+    label: "Gstatic 204",
+    status: "204",
+  },
+  {
+    value: "https://www.msftconnecttest.com/connecttest.txt",
+    label: "微软连通性检测 200",
+    status: "200",
+  },
+] as const;
 
 export function parseWebsharePageSize(value: string | null | undefined): number {
   const parsed = Number(value);
@@ -311,9 +329,14 @@ function SettingsForm({
   const [clearOpen, setClearOpen] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [downloadUrl, setDownloadUrl] = useState("");
-  const [outboundProxy, setOutboundProxy] = useState("");
+  const [outboundDraft, setOutboundDraft] = useState<string | null>(null);
   const [refreshDraft, setRefreshDraft] = useState<string | null>(null);
   const [healthCheckDraft, setHealthCheckDraft] = useState<string | null>(null);
+  const [healthUrlDraft, setHealthUrlDraft] = useState<string | null>(null);
+  const [healthStatusDraft, setHealthStatusDraft] = useState<string | null>(null);
+  const [failureDraft, setFailureDraft] = useState<string | null>(null);
+  const [failureTimesDraft, setFailureTimesDraft] = useState<string | null>(null);
+  const [blockTrackersDraft, setBlockTrackersDraft] = useState<boolean | null>(null);
   const [enabledDraft, setEnabledDraft] = useState<boolean | null>(null);
   const [draft, setDraft] = useState<ProxyManualInstanceInput>({
     label: "",
@@ -324,7 +347,27 @@ function SettingsForm({
 
   const refreshInterval = refreshDraft ?? String(webshare?.refresh_interval ?? 900);
   const healthCheckInterval =
-    healthCheckDraft ?? String(webshare?.health_check_interval ?? 86400);
+    healthCheckDraft ?? String(webshare?.health_check_interval ?? 0);
+  const outboundChainText =
+    outboundDraft ?? (webshare?.outbound_proxies ?? []).join("\n");
+  const healthUrl =
+    healthUrlDraft ??
+    webshare?.health_check_url ??
+    "https://cp.cloudflare.com/generate_204";
+  const healthStatus =
+    healthStatusDraft ?? String(webshare?.health_expected_status ?? 204);
+  const currentThreshold = webshare?.health_failure_threshold ?? -1;
+  const failureMode =
+    failureDraft ??
+    (currentThreshold === -1 ? "off" : currentThreshold === 0 ? "default" : "custom");
+  const failureTimes =
+    failureTimesDraft ?? (currentThreshold > 0 ? String(currentThreshold) : "5");
+  const healthPresetValue = HEALTH_CHECK_PRESETS.some(
+    (preset) => preset.value === healthUrl,
+  )
+    ? healthUrl
+    : "custom";
+  const blockTrackers = blockTrackersDraft ?? webshare?.block_trackers ?? true;
   const enabled = enabledDraft ?? webshare?.enabled ?? true;
   const manual = settings.instances;
 
@@ -336,7 +379,21 @@ function SettingsForm({
     };
     if (apiKey.trim()) payload.api_key = apiKey.trim();
     if (downloadUrl.trim()) payload.download_url = downloadUrl.trim();
-    if (outboundProxy.trim()) payload.outbound_proxy = outboundProxy.trim();
+    if (webshare) {
+      payload.outbound_proxies = outboundChainText
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
+      payload.health_check_url = healthUrl.trim();
+      payload.health_expected_status = Number(healthStatus) || 204;
+      payload.health_failure_threshold =
+        failureMode === "off"
+          ? -1
+          : failureMode === "default"
+            ? 0
+            : Number(failureTimes) || 5;
+      payload.block_trackers = blockTrackers;
+    }
     onSaveSettings(payload);
     setApiKey("");
   }
@@ -403,22 +460,25 @@ function SettingsForm({
             />
           </label>
           <label
-            className="space-y-1.5 text-sm"
-            htmlFor="proxy-webshare-outbound-proxy"
+            className="space-y-1.5 text-sm sm:col-span-2"
+            htmlFor="proxy-webshare-outbound-proxies"
           >
-            <span className="font-medium text-ink">出站代理（可选）</span>
-            <Input
-              id="proxy-webshare-outbound-proxy"
-              placeholder={
-                webshare?.outbound_proxy_masked
-                  ? `已配置 ${webshare.outbound_proxy_masked}`
-                  : "http://127.0.0.1:7897"
-              }
-              value={outboundProxy}
+            <span className="font-medium text-ink">出站代理候选（可选，每行一个）</span>
+            <Textarea
+              id="proxy-webshare-outbound-proxies"
+              rows={3}
+              placeholder={"http://127.0.0.1:7897\nhttp://127.0.0.1:17400"}
+              value={outboundChainText}
               disabled={readOnly || busy}
-              onChange={(event) => setOutboundProxy(event.target.value)}
+              onChange={(event) => setOutboundDraft(event.target.value)}
             />
-            <span className="text-xs text-ink-3">只用于访问 proxy.webshare.io</span>
+            <span className="text-xs text-ink-3">
+              只用于访问 proxy.webshare.io，按顺序优先；探测失败的候选会冷却退避（30–300
+              秒），可用的候选优先复用。
+              {webshare?.outbound_active_masked
+                ? `当前生效：${webshare.outbound_active_masked}`
+                : ""}
+            </span>
           </label>
           <label
             className="space-y-1.5 text-sm"
@@ -452,9 +512,93 @@ function SettingsForm({
               <option value={86400}>每 24 小时</option>
             </Select>
             <span className="text-xs text-ink-3">
-              保存后需在下方 mihomo 配置卡重新预览并应用；手动检查不受影响。
+              保存后需在下方 mihomo 配置卡重新预览并应用；手动检查不受间隔影响。
             </span>
           </label>
+          <label className="space-y-1.5 text-sm" htmlFor="proxy-webshare-health-preset">
+            <span className="font-medium text-ink">健康检查测试地址预设</span>
+            <Select
+              id="proxy-webshare-health-preset"
+              value={healthPresetValue}
+              disabled={readOnly || busy}
+              onChange={(event) => {
+                const preset = HEALTH_CHECK_PRESETS.find(
+                  (item) => item.value === event.target.value,
+                );
+                if (preset) {
+                  setHealthUrlDraft(preset.value);
+                  setHealthStatusDraft(preset.status);
+                }
+              }}
+            >
+              {HEALTH_CHECK_PRESETS.map((preset) => (
+                <option key={preset.value} value={preset.value}>
+                  {preset.label}
+                </option>
+              ))}
+              <option value="custom">自定义</option>
+            </Select>
+            <span className="text-xs text-ink-3">
+              Google 域名对本池可能不可达，节点健康以测试地址为准。
+            </span>
+          </label>
+          <label className="space-y-1.5 text-sm" htmlFor="proxy-webshare-health-url">
+            <span className="font-medium text-ink">健康检查地址（https）</span>
+            <Input
+              id="proxy-webshare-health-url"
+              value={healthUrl}
+              disabled={readOnly || busy}
+              onChange={(event) => setHealthUrlDraft(event.target.value)}
+            />
+          </label>
+          <label className="space-y-1.5 text-sm" htmlFor="proxy-webshare-health-status">
+            <span className="font-medium text-ink">期望状态</span>
+            <Select
+              id="proxy-webshare-health-status"
+              value={healthStatus}
+              disabled={readOnly || busy}
+              onChange={(event) => setHealthStatusDraft(event.target.value)}
+            >
+              <option value={204}>204</option>
+              <option value={200}>200</option>
+            </Select>
+          </label>
+          <label
+            className="space-y-1.5 text-sm"
+            htmlFor="proxy-webshare-failure-threshold"
+          >
+            <span className="font-medium text-ink">失败强制检查阈值</span>
+            <Select
+              id="proxy-webshare-failure-threshold"
+              value={failureMode}
+              disabled={readOnly || busy}
+              onChange={(event) => setFailureDraft(event.target.value)}
+            >
+              <option value="off">关闭（仅手动模式）</option>
+              <option value="default">内核默认（5 次）</option>
+              <option value="custom">自定义次数</option>
+            </Select>
+            <span className="text-xs text-ink-3">
+              仅手动模式生效；自动间隔模式保持内核默认。
+            </span>
+          </label>
+          {failureMode === "custom" ? (
+            <label
+              className="space-y-1.5 text-sm"
+              htmlFor="proxy-webshare-failure-times"
+            >
+              <span className="font-medium text-ink">连续失败次数</span>
+              <Input
+                id="proxy-webshare-failure-times"
+                type="number"
+                min={1}
+                max={1000000}
+                value={failureTimes}
+                disabled={readOnly || busy}
+                onChange={(event) => setFailureTimesDraft(event.target.value)}
+              />
+            </label>
+          ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-4">
           <Switch
@@ -463,6 +607,15 @@ function SettingsForm({
             label="启用 Webshare 监控"
             onChange={setEnabledDraft}
           />
+          <Switch
+            checked={blockTrackers}
+            disabled={readOnly || busy}
+            label="拦截统计域名"
+            onChange={setBlockTrackersDraft}
+          />
+          <span className="text-xs text-ink-3">
+            统计域名在所有入口本地拒绝；保存后需重新预览并应用。
+          </span>
           <span className="text-xs text-ink-3">
             来源：
             {webshare?.source === "env"
