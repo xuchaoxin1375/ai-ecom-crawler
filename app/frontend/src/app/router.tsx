@@ -149,6 +149,14 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        path: "tools/codec",
+        element: lazyPage(() =>
+          import("../features/codec/CodecBenchPage").then(({ CodecBenchPage }) => ({
+            default: CodecBenchPage,
+          })),
+        ),
+      },
+      {
         path: "settings",
         element: lazyPage(() =>
           import("../features/settings/SettingsLayout").then(({ SettingsLayout }) => ({

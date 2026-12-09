@@ -3,10 +3,38 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="light" />
+    <meta name="color-scheme" content="light dark" />
     <!-- 更换图标时同步递增 ?v=，避免浏览器继续使用缓存的旧 favicon。 -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=4" />
     <title>工作台 · 电商采集</title>
+    <script>
+      // 主题预置：默认跟随系统，避免首屏闪烁（与 src/lib/theme.ts 保持同一存储键）。
+      try {
+        var themeMode = localStorage.getItem("ecom.theme.v1");
+        var themeDark =
+          themeMode === "dark" ||
+          (themeMode !== "light" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = themeDark ? "dark" : "light";
+      } catch {
+        document.documentElement.dataset.theme = "light";
+      }
+      // 动效预置：默认跟随系统减弱偏好（与 src/lib/motion.ts 同一存储键）。
+      try {
+        var motionModeSaved = localStorage.getItem("ecom.motion.v1");
+        var motionReduced = window.matchMedia(
+          "(prefers-reduced-motion: reduce)",
+        ).matches;
+        document.documentElement.dataset.motion =
+          motionModeSaved === "off"
+            ? "off"
+            : motionModeSaved === "reduced" || motionReduced
+              ? "reduced"
+              : "full";
+      } catch {
+        document.documentElement.dataset.motion = "full";
+      }
+    </script>
     <script>
       // 兼容旧 hash 链接：#/tasks -> /tasks；#main 等页面内锚点保持不变。
       (() => {

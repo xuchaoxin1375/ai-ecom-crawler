@@ -86,6 +86,13 @@ export function createAppCommands({
       navigate,
     ),
     pageCommand(
+      "page-codec",
+      "编解码工作台",
+      "/tools/codec",
+      "编解码 工具 codec bench unicode base64 url hex 解码 编码 哈希 hash",
+      navigate,
+    ),
+    pageCommand(
       "settings-overview",
       "设置总览",
       "/settings",

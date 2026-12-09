@@ -517,6 +517,90 @@
   line-height: 1.6;
 }
 
+/* 应用深色主题：语义令牌成对定义，默认跟随系统（见 lib/theme.ts）。 */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-canvas: #101216;
+  --color-surface: #171a20;
+  --color-surface-muted: #1e222a;
+  --color-surface-sunken: #12151a;
+  --color-ink: #e9ebef;
+  --color-ink-2: #b9bfc9;
+  --color-ink-3: #8f97a5;
+  --color-line: #2b303c;
+  --color-line-strong: #3d4454;
+  --color-accent: #4cc295;
+  --color-accent-hover: #63d3a6;
+  --color-accent-soft: #173b2f;
+  --color-success: #5cc48c;
+  --color-success-soft: #17301f;
+  --color-warning: #e0b25e;
+  --color-warning-soft: #3a2d12;
+  --color-danger: #e88a7d;
+  --color-danger-soft: #3d201b;
+  --color-info: #7db8dd;
+  --color-info-soft: #17303f;
+  --color-focus: #4cc295;
+  --shadow-raised: 0 1px 2px rgb(0 0 0 / 30%);
+  --shadow-overlay: 0 12px 32px rgb(0 0 0 / 45%);
+}
+
+:root[data-theme="dark"] * {
+  color-scheme: dark;
+}
+
+/* 深色下 accent 提亮后，带 bg-accent 的主按钮改用深色文字保证对比度。 */
+:root[data-theme="dark"] .bg-accent {
+  color: #0b1410;
+}
+
+/* 主题切换涟漪：新快照在上以圆形 clip-path 扩散揭示（动画由 JS WAAPI 驱动）。 */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 2;
+}
+
+/* 动效生效值：减弱时全部动画／过渡压到瞬时（终态不变、文字状态保留）；关闭时直接无动画。 */
+:root[data-motion="reduced"] *,
+:root[data-motion="reduced"] *::before,
+:root[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+:root[data-motion="off"] *,
+:root[data-motion="off"] *::before,
+:root[data-motion="off"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+/* 编解码工作台说明区的内联代码片段：加强双主题对比度（不改全局 agent-markdown）。 */
+.codec-help .agent-markdown :not(pre) > code {
+  border: 1px solid var(--color-line-strong);
+  background: var(--color-surface-sunken);
+  color: #b9243f; /* 水红色字（浅）：对 surface-sunken 对比度 5.30:1 */
+  padding: 1px 5px;
+}
+
+:root[data-theme="dark"] .codec-help .agent-markdown :not(pre) > code {
+  border-color: #46536b;
+  background: #2a3342;
+  color: #ff8a94; /* 水红色字（深）：对 chip 底色对比度 5.64:1 */
+}
+
 .code-viewer[data-code-theme="contrast"] {
   --code-key: #7ee787;
   --code-string: #a5d6ff;

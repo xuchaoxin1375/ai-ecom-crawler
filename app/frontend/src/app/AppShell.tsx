@@ -45,6 +45,11 @@ import type { HeaderMoreItem } from "./HeaderMoreMenu";
 const HeaderMoreMenu = lazy(() =>
   import("./HeaderMoreMenu").then((mod) => ({ default: mod.HeaderMoreMenu })),
 );
+
+// 主题菜单同样使用 Radix 下拉，懒加载并以同尺寸占位保持页眉布局稳定。
+const ThemeMenu = lazy(() =>
+  import("./ThemeMenu").then((mod) => ({ default: mod.ThemeMenu })),
+);
 import {
   describeAgentStatus,
   describeBuildStatus,
@@ -623,6 +628,16 @@ export function AppShell() {
           {shownItems.includes("build") ? <HeaderBuildStatus /> : null}
           {shownItems.includes("resources") ? <HeaderResourceStatus /> : null}
           <ServicePill />
+          <Suspense
+            fallback={
+              <span
+                aria-hidden="true"
+                className="flex h-9 w-9 shrink-0 items-center justify-center"
+              />
+            }
+          >
+            <ThemeMenu />
+          </Suspense>
           {collapsedItems.length ? (
             <Suspense fallback={<HeaderMorePlaceholder />}>
               <HeaderMoreMenu groups={moreGroups} triggerRef={moreButtonRef} />

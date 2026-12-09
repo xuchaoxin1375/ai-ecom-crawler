@@ -8,6 +8,7 @@ import {
 } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
+  ArrowLeftRight,
   ChevronRight,
   Cpu,
   ListTodo,
@@ -413,6 +414,15 @@ export function SidebarNav({
             to="/proxies"
             icon={<Network size={17} />}
             label="代理监控"
+            expanded={expanded}
+            onNavigate={onNavigate}
+          />
+        </SidebarGroup>
+        <SidebarGroup label="工具" expanded={expanded}>
+          <SidebarLink
+            to="/tools/codec"
+            icon={<ArrowLeftRight size={17} />}
+            label="编解码工作台"
             expanded={expanded}
             onNavigate={onNavigate}
           />

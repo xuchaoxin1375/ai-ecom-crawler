@@ -132,7 +132,7 @@ New-Item -ItemType Directory -Force -Path $data, "$data\out", "$data\rules" | Ou
 python -m uv run --project app ecom-crawler serve --db "$data\tasks.db" --out-root "$data\out" --rules-dir "$data\rules" --port 8765
 ```
 
-打开 `http://127.0.0.1:8765/workbench`；任务入口是 `http://127.0.0.1:8765/tasks`，构建记录入口是 `http://127.0.0.1:8765/builds`，代理监控入口是 `http://127.0.0.1:8765/proxies`。停止用 `Ctrl+C`；重启前先停旧实例并继续使用 8765。服务启动后才构建 `frontend/dist` 时，要重启服务才可用。
+打开 `http://127.0.0.1:8765/workbench`；任务入口是 `http://127.0.0.1:8765/tasks`，构建记录入口是 `http://127.0.0.1:8765/builds`，代理监控入口是 `http://127.0.0.1:8765/proxies`，编解码工作台入口是 `http://127.0.0.1:8765/tools/codec`（侧栏“工具 → 编解码工作台”，纯浏览器本地转换）。停止用 `Ctrl+C`；重启前先停旧实例并继续使用 8765。服务启动后才构建 `frontend/dist` 时，要重启服务才可用。
 
 前端外壳几何门禁（需 8765 已运行）：
 
