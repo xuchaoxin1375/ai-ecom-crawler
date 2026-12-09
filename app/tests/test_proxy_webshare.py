@@ -255,10 +255,27 @@ class WebshareClientTests(unittest.TestCase):
         end = datetime.fromisoformat(query["timestamp__lte"][0])
         self.assertAlmostEqual((end - start).total_seconds(), 600, delta=2)
 
+    def test_activity_until_freezes_window(self) -> None:
+        page = self.client.activity(
+            "15087365",
+            limit=2,
+            starting_after="2026-12-08T02:01:40.823470Z",
+            minutes=10,
+            until="2026-12-08T02:10:00Z",
+        )
+        request = urlsplit(self.server.requests[-1]["path"])
+        query = parse_qs(request.query)
+        self.assertEqual(query["timestamp__lte"], ["2026-12-08T02:10:00Z"])
+        self.assertEqual(query["timestamp__gte"], ["2026-12-08T02:00:00Z"])
+        self.assertEqual(page["window_end"], "2026-12-08T02:10:00Z")
+        self.assertEqual(page["window_start"], "2026-12-08T02:00:00Z")
+
     def test_activity_summary_masks_private_fields(self) -> None:
         summary = activity_summary(
             {
                 "count": 2,
+                "window_start": "2026-12-08T01:31:40Z",
+                "window_end": "2026-12-08T02:01:40Z",
                 "next": "https://proxy.webshare.io/api/v2/proxy/activity/",
                 "results": [
                     {
@@ -297,6 +314,8 @@ class WebshareClientTests(unittest.TestCase):
         self.assertEqual(
             summary["next_starting_after"], "2026-12-08T02:01:30Z"
         )
+        self.assertEqual(summary["window_start"], "2026-12-08T01:31:40Z")
+        self.assertEqual(summary["window_end"], "2026-12-08T02:01:40Z")
         dumped = json.dumps(summary, ensure_ascii=False)
         self.assertNotIn("client_address", dumped)
         self.assertNotIn("auth_username", dumped)

@@ -1128,10 +1128,22 @@ describe("ProxiesPage", () => {
     expect(await within(dialog).findByText("15 条 · 第 1 / 2 页")).toBeVisible();
     expect(within(dialog).getByRole("button", { name: "上一页" })).toBeDisabled();
 
+    // With previous data kept on screen, the summary can match while the
+    // page-size refetch is still in flight; wait until paging is enabled.
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "下一页" })).toBeEnabled(),
+    );
     fireEvent.click(within(dialog).getByRole("button", { name: "下一页" }));
     expect(await within(dialog).findByText("page-2-0.example:443")).toBeVisible();
     expect(await within(dialog).findByText("15 条 · 第 2 / 2 页")).toBeVisible();
     expect(activityCalls.at(-1)).toContain("starting_after=");
+    // Every page (including the prefetched next page) shares one frozen
+    // window anchor until the range changes or refresh re-anchors it.
+    const untils = activityCalls.map((raw) =>
+      new URL(raw, "http://localhost").searchParams.get("until"),
+    );
+    expect(untils.every(Boolean)).toBe(true);
+    expect(new Set(untils).size).toBe(1);
 
     fireEvent.click(within(dialog).getByRole("button", { name: "上一页" }));
     expect(await within(dialog).findByText("page-1-0.example:443")).toBeVisible();
@@ -1141,9 +1153,17 @@ describe("ProxiesPage", () => {
       target: { value: "10" },
     });
     expect(await within(dialog).findByText("page-1-0.example:443")).toBeVisible();
-    const latest = new URL(activityCalls.at(-1) ?? "", "http://localhost");
-    expect(latest.searchParams.get("minutes")).toBe("10");
-    expect(latest.searchParams.get("starting_after")).toBeNull();
+    // The range change re-anchors the window and restarts at page one; a
+    // background prefetch of page two may follow, so match by parameters.
+    await waitFor(() =>
+      expect(activityCalls.some((raw) => raw.includes("minutes=10"))).toBe(true),
+    );
+    const rangeCalls = activityCalls
+      .map((raw) => new URL(raw, "http://localhost").searchParams)
+      .filter((params) => params.get("minutes") === "10");
+    expect(rangeCalls.length).toBeGreaterThan(0);
+    expect(rangeCalls[0].get("starting_after")).toBeNull();
+    expect(rangeCalls[0].get("until")).toBeTruthy();
     expect(within(dialog).getByText("15 条 · 第 1 / 2 页")).toBeVisible();
   });
 

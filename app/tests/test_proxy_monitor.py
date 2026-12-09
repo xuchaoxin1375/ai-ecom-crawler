@@ -90,8 +90,11 @@ class FakeMonitor:
         failed_only: bool = False,
         limit: int = 50,
         starting_after: str = "",
+        until: str = "",
     ) -> dict[str, Any]:
-        self.calls.append(("webshare_activity", minutes, failed_only, limit, starting_after))
+        self.calls.append(
+            ("webshare_activity", minutes, failed_only, limit, starting_after, until)
+        )
         return {
             "mode": "api",
             "items": [],
@@ -334,12 +337,18 @@ class ProxyRouteTests(unittest.TestCase):
     def test_webshare_activity_route(self) -> None:
         response = self.client.get(
             "/api/proxies/webshare/activity",
-            params={"minutes": 10, "failed_only": True, "limit": 5, "starting_after": "x"},
+            params={
+                "minutes": 10,
+                "failed_only": True,
+                "limit": 5,
+                "starting_after": "x",
+                "until": "2026-12-08T02:10:00Z",
+            },
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             self.monitor.calls[-1],
-            ("webshare_activity", 10, True, 5, "x"),
+            ("webshare_activity", 10, True, 5, "x", "2026-12-08T02:10:00Z"),
         )
 
     def test_webshare_batch_node_test_route(self) -> None:

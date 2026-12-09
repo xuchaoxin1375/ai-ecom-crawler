@@ -1,7 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, RefreshCw, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   getProxyWebshareActivity,
@@ -33,6 +33,9 @@ const RANGE_OPTIONS = [
 ] as const;
 const PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const;
 const ACTIVITY_COUNT_CAP = 10_000;
+// Pages of one frozen window stay valid briefly: going back is instant and
+// the prefetched next page is reused within this window.
+const ACTIVITY_STALE_MS = 60_000;
 
 const ERROR_LABELS: Record<string, string> = {
   client_connect_forbidden_host: "目标站点拒绝代理",
@@ -143,19 +146,44 @@ interface WebshareActivityDialogProps {
  * Read-only Webshare request activity. The dialog is mounted with the page but
  * only fetches while open. Pages are fetched with the activity cursor; the
  * cursor stack keeps previous/next navigation stable for the current window.
+ * The window end is anchored when the dialog opens, the range/filter
+ * changes, or the user refreshes, so every page of one snapshot shares the
+ * same time bounds and totals; the next page is prefetched in the
+ * background while the current one is shown.
  */
 export function WebshareActivityDialog({
   open,
   onOpenChange,
 }: WebshareActivityDialogProps) {
+  const queryClient = useQueryClient();
   const [minutes, setMinutes] = useState(DEFAULT_MINUTES);
   const [failedOnly, setFailedOnly] = useState(false);
   const [pageSize, setPageSize] = useState(50);
   const [cursorStack, setCursorStack] = useState<string[]>([]);
+  const [windowEnd, setWindowEnd] = useState(() => new Date().toISOString());
+  const [wasOpen, setWasOpen] = useState(open);
+  // Adjust during render so the first enabled query already uses the fresh
+  // anchor instead of fetching once with the stale mount-time window.
+  if (open && !wasOpen) {
+    setWasOpen(true);
+    setWindowEnd(new Date().toISOString());
+    setCursorStack([]);
+  }
+  if (!open && wasOpen) {
+    setWasOpen(false);
+  }
   const cursor = cursorStack.at(-1) ?? "";
   const page = cursorStack.length + 1;
   const activity = useQuery({
-    queryKey: ["proxies", "webshare-activity", minutes, failedOnly, pageSize, cursor],
+    queryKey: [
+      "proxies",
+      "webshare-activity",
+      minutes,
+      failedOnly,
+      pageSize,
+      cursor,
+      windowEnd,
+    ],
     queryFn: ({ signal }) =>
       getProxyWebshareActivity(
         {
@@ -163,13 +191,16 @@ export function WebshareActivityDialog({
           failedOnly,
           limit: pageSize,
           startingAfter: cursor,
+          until: windowEnd,
         },
         signal,
       ),
     enabled: open,
-    staleTime: 0,
+    staleTime: ACTIVITY_STALE_MS,
     retry: false,
+    placeholderData: keepPreviousData,
   });
+
   const rows = activity.data?.items ?? [];
   const count = activity.data?.count ?? 0;
   const capped = count >= ACTIVITY_COUNT_CAP;
@@ -188,14 +219,58 @@ export function WebshareActivityDialog({
           pageCount ? ` / ${pageCount}` : ""
         } 页`;
 
+  // Prefetch the next page while the current one is on screen so the
+  // next click renders from cache instead of waiting on a round trip.
+  useEffect(() => {
+    if (!open || !canGoNext || !nextCursor || activity.isPlaceholderData) return;
+    void queryClient.prefetchQuery({
+      queryKey: [
+        "proxies",
+        "webshare-activity",
+        minutes,
+        failedOnly,
+        pageSize,
+        nextCursor,
+        windowEnd,
+      ],
+      queryFn: ({ signal }) =>
+        getProxyWebshareActivity(
+          {
+            minutes,
+            failedOnly,
+            limit: pageSize,
+            startingAfter: nextCursor,
+            until: windowEnd,
+          },
+          signal,
+        ),
+      staleTime: ACTIVITY_STALE_MS,
+    });
+  }, [
+    open,
+    canGoNext,
+    nextCursor,
+    minutes,
+    failedOnly,
+    pageSize,
+    windowEnd,
+    queryClient,
+    activity.isPlaceholderData,
+  ]);
+
+  function resetWindow() {
+    setWindowEnd(new Date().toISOString());
+    setCursorStack([]);
+  }
+
   function changeRange(value: number) {
     setMinutes(value);
-    setCursorStack([]);
+    resetWindow();
   }
 
   function changeFailedOnly(value: boolean) {
     setFailedOnly(value);
-    setCursorStack([]);
+    resetWindow();
   }
 
   function changePageSize(value: number) {
@@ -210,6 +285,12 @@ export function WebshareActivityDialog({
 
   function showPreviousPage() {
     setCursorStack((stack) => stack.slice(0, -1));
+  }
+
+  // Refresh starts a new snapshot window at the first page instead of
+  // refetching the current cursor against a shifted window.
+  function refreshActivity() {
+    resetWindow();
   }
 
   function handleOpenChange(value: boolean) {
@@ -229,7 +310,8 @@ export function WebshareActivityDialog({
               </Dialog.Title>
               <Dialog.Description className="mt-0.5 max-w-3xl text-xs leading-5 text-ink-3">
                 Webshare 逐请求活动，默认显示最近 30
-                分钟。保留目标域名、字节和错误原因； 客户端 IP 和完整代理地址不会返回。
+                分钟；翻页共用同一时间窗口，点刷新重新锚定到最新数据。保留目标域名、字节和错误原因；
+                客户端 IP 和完整代理地址不会返回。
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -271,7 +353,7 @@ export function WebshareActivityDialog({
               variant="secondary"
               size="sm"
               disabled={activity.isFetching}
-              onClick={() => activity.refetch()}
+              onClick={refreshActivity}
             >
               <RefreshCw
                 size={14}
@@ -309,7 +391,7 @@ export function WebshareActivityDialog({
               </div>
             ) : activity.isError ? null : (
               <ListTable
-                key={`${minutes}:${failedOnly}:${pageSize}`}
+                key={`${minutes}:${failedOnly}:${pageSize}:${windowEnd}:${cursor}`}
                 className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-panel border border-line"
                 tableKey="proxy-webshare-activity"
                 caption="Webshare 最近请求"

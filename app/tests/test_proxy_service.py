@@ -145,6 +145,7 @@ class FakeWebshare:
         starting_after: str = "",
         minutes: int = 30,
         failed_only: bool = False,
+        until: str = "",
     ) -> dict[str, Any]:
         return {
             "count": 1,

@@ -93,6 +93,9 @@ WEBSHARE_NODE_TEST_CONNECT_TIMEOUT_SECONDS = 6.0
 # while its last-good stamp is fresh.
 OUTBOUND_PROBE_URL = "https://proxy.webshare.io/api/v2/subscription/"
 OUTBOUND_LAST_GOOD_TTL_SECONDS = 300.0
+# A candidate verified this recently is reused without another probe;
+# paging through activity would otherwise pay one probe request per page.
+OUTBOUND_PROBE_SKIP_SECONDS = 30.0
 OUTBOUND_COOLDOWN_BASE_SECONDS = 30.0
 OUTBOUND_COOLDOWN_MAX_SECONDS = 300.0
 
@@ -625,6 +628,12 @@ class ProxyMonitor:
             last_good = self._outbound_last_good
             if (
                 last_good in chain
+                and now - self._outbound_last_good_at <= OUTBOUND_PROBE_SKIP_SECONDS
+                and self._outbound_cooldown_until.get(last_good, 0.0) <= now
+            ):
+                return last_good
+            if (
+                last_good in chain
                 and now - self._outbound_last_good_at <= OUTBOUND_LAST_GOOD_TTL_SECONDS
                 and self._outbound_cooldown_until.get(last_good, 0.0) <= now
             ):
@@ -798,6 +807,7 @@ class ProxyMonitor:
         failed_only: bool = False,
         limit: int = 50,
         starting_after: str = "",
+        until: str = "",
     ) -> dict[str, Any]:
         """Return a masked page of recent Webshare proxy activity."""
 
@@ -819,6 +829,7 @@ class ProxyMonitor:
                 starting_after=starting_after,
                 minutes=minutes,
                 failed_only=failed_only,
+                until=until,
             )
         finally:
             client.close()

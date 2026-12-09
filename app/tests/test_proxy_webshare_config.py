@@ -525,7 +525,13 @@ class WebshareConfigServiceTests(unittest.TestCase):
         self.assertEqual(self.monitor._select_outbound(settings), good)
         self.assertIn(bad, self.monitor._outbound_cooldown_until)
         self.assertEqual(self.monitor._select_outbound(settings), good)
-        # Second selection probes last-good first and never re-probes bad.
+        # A just-verified last-good is reused without another probe, and
+        # the cooling-down bad candidate is never re-probed.
+        self.assertEqual(probed, [bad, good])
+        # Once the verification ages past the skip window, last-good is
+        # probed again (still ahead of the configured order).
+        self.monitor._outbound_last_good_at = time.monotonic() - 31
+        self.assertEqual(self.monitor._select_outbound(settings), good)
         self.assertEqual(probed, [bad, good, good])
 
     def test_outbound_selection_raises_when_all_candidates_fail(self) -> None:

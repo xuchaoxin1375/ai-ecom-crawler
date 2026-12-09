@@ -7838,6 +7838,16 @@
               "title": "Starting After",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "until",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Until",
+              "type": "string"
+            }
           }
         ],
         "responses": {

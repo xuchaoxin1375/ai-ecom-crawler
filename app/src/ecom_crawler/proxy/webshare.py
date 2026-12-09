@@ -132,21 +132,27 @@ class WebshareClient:
         starting_after: str = "",
         minutes: int = 30,
         failed_only: bool = False,
+        until: str = "",
     ) -> dict[str, Any]:
         """Read per-request activity, newest first.
 
         Webshare caps the default window at six days and activity history at
         90 days; callers pass an explicit lookback so the UI and the API agree
         on the range. ``starting_after`` is the last activity timestamp from
-        the previous page, as documented by Webshare.
+        the previous page, as documented by Webshare. ``until`` freezes the
+        window end so every page of one snapshot shares the same
+        ``timestamp__gte``/``timestamp__lte`` bounds; without it the window
+        slides with each request and counts/pages drift while paging.
         """
 
         now = utc_now()
+        window_end = min(parse_datetime(until) or now, now)
         lookback = max(1, min(int(minutes), 24 * 90 * 60))
+        window_start = window_end - timedelta(minutes=lookback)
         params: dict[str, Any] = {
             "page_size": max(1, min(int(limit), 100)),
-            "timestamp__gte": isoformat(now - timedelta(minutes=lookback)),
-            "timestamp__lte": isoformat(now),
+            "timestamp__gte": isoformat(window_start),
+            "timestamp__lte": isoformat(window_end),
         }
         if plan_id:
             params["plan_id"] = plan_id
@@ -155,7 +161,13 @@ class WebshareClient:
         if failed_only:
             params["error_reason"] = "*"
         data = self._request("/api/v2/proxy/activity/", params=params)
-        return data if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            return {}
+        return {
+            **data,
+            "window_start": isoformat(window_start) or "",
+            "window_end": isoformat(window_end) or "",
+        }
 
     def proxy_list(self, plan_id: str | int) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []
@@ -424,6 +436,8 @@ def activity_summary(
         "next_starting_after": items[-1]["timestamp"] if has_more and items else "",
         "minutes": max(1, min(int(minutes), 24 * 90 * 60)),
         "failed_only": bool(failed_only),
+        "window_start": str(data.get("window_start") or "") if isinstance(data, Mapping) else "",
+        "window_end": str(data.get("window_end") or "") if isinstance(data, Mapping) else "",
     }
 
 
