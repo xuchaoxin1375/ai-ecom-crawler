@@ -122,7 +122,7 @@ npm run build
 cd ..\..
 ```
 
-Node 版本以仓库根 `.nvmrc` 为准（当前 24），CI 也从该文件读取。前端改动提交前用 `npm --prefix app/frontend run verify` 跑与 CI 相同的 lint、typecheck、test、format 检查和 build。
+Node 版本以仓库根 `.nvmrc` 为准（当前 24），CI 也从该文件读取。提交前按[前端测试策略](../docs/23-测试策略.md#前端测试怎么跑)选择相关测试或全量，并完成静态检查和构建。`npm --prefix app/frontend run verify` 一次运行与 CI 相同的检查和全量测试。
 
 列表、表格或响应式改动还要在用户实际入口 `8765` 上跑几何检查，并实际打开截图逐张审阅：
 
