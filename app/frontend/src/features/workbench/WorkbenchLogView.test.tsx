@@ -20,6 +20,7 @@ vi.mock("./useTaskEventLog", () => {
       state: "DONE",
       http_status: 200,
       engine: "stealth",
+      proxy: "http://127.0.0.1:17404",
       duration_ms: 123.44,
     },
   ];
@@ -52,9 +53,11 @@ it("shows request fields and reverses the log order", () => {
   const table = within(panel).getByRole("table", { name: "运行日志" });
   expect(within(table).getAllByRole("row")).toHaveLength(3);
   expect(within(table).getByRole("columnheader", { name: /时间/ })).toBeVisible();
+  expect(within(table).getByRole("columnheader", { name: /代理出口/ })).toBeVisible();
   const rows = within(table).getAllByRole("row").slice(1);
   expect(rows[0]?.textContent).toContain("item_finished");
   expect(rows[0]?.textContent).toContain("200");
+  expect(rows[0]?.textContent).toContain("http://127.0.0.1:17404");
   expect(rows[0]?.textContent).toContain("DONE · stealth · 123.4 ms");
   expect(rows[1]?.textContent).toContain("task_started");
 

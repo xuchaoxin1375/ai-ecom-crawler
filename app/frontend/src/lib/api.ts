@@ -1584,6 +1584,7 @@ export type TaskRequestLevel = "all" | "errors" | "retry" | "429";
 
 export type TaskRequestFilterField =
   | "url"
+  | "proxy"
   | "status"
   | "engine"
   | "item_type"
@@ -1618,6 +1619,8 @@ export interface TaskRequestRecord {
   ts: string;
   attempt: number;
   engine: string;
+  /** Sanitized proxy entry label; "direct"/"invalid" tokens, null for legacy records. */
+  proxy: string | null;
   item_type: string | null;
   url: string;
   status: number;

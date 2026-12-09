@@ -10,7 +10,7 @@ from typing import Any, Self
 from urllib.parse import urlparse
 
 from .models import FetchResult
-from .telemetry import RequestRecorder, utc_now_ms
+from .telemetry import RequestRecorder, request_proxy_label, utc_now_ms
 
 logger = logging.getLogger(__name__)
 
@@ -196,8 +196,10 @@ class ScraplingFetcher:
         delay_ms: int = 0,
         session_manager: Any | None = None,
         recorder: RequestRecorder | None = None,
+        proxy: str | None = None,
     ) -> None:
         self.session = session
+        self.proxy_label = request_proxy_label(proxy)
         self.limiter = limiter
         self.timeout = max(timeout_ms, 1) / 1000
         self.max_attempts = max(max_attempts, 1)
@@ -249,7 +251,11 @@ class ScraplingFetcher:
                     status=0,
                     url=url,
                     error=last_error,
-                    meta={"engine": "static", "duration_ms": last_duration_ms},
+                    meta={
+                        "engine": "static",
+                        "duration_ms": last_duration_ms,
+                        "proxy": self.proxy_label,
+                    },
                 )
 
             status = int(getattr(response, "status", 0) or 0)
@@ -313,13 +319,18 @@ class ScraplingFetcher:
                     "content_type": content_type,
                     "engine": "static",
                     "duration_ms": last_duration_ms,
+                    "proxy": self.proxy_label,
                 },
             )
         return FetchResult(
             status=0,
             url=url,
             error=last_error,
-            meta={"engine": "static", "duration_ms": last_duration_ms},
+            meta={
+                "engine": "static",
+                "duration_ms": last_duration_ms,
+                "proxy": self.proxy_label,
+            },
         )
 
     def _record_request(
@@ -341,6 +352,7 @@ class ScraplingFetcher:
             "ts": started_at,
             "attempt": attempt,
             "engine": "static",
+            "proxy": self.proxy_label,
             "url": url,
             "status": status,
             "duration_ms": round((time.monotonic() - started) * 1000, 1),

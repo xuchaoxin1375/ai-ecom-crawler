@@ -165,6 +165,26 @@ export function eventRequestStatusTitle(event: Record<string, unknown>): string 
   return status === 0 ? "传输失败" : `HTTP ${status}`;
 }
 
+export function eventProxyLabel(event: Record<string, unknown>): string {
+  if (event.event !== "item_finished") return "—";
+  const proxy = event.proxy;
+  if (typeof proxy !== "string" || proxy === "") return "未知";
+  if (proxy === "direct") return "直连";
+  if (proxy === "invalid") return "无效代理";
+  return proxy;
+}
+
+export function eventProxyTitle(event: Record<string, unknown>): string {
+  if (event.event !== "item_finished") return "非请求事件";
+  const proxy = event.proxy;
+  if (typeof proxy !== "string" || proxy === "") {
+    return "没有匹配的请求记录或旧记录缺少代理出口";
+  }
+  if (proxy === "direct") return "直连（未使用代理）";
+  if (proxy === "invalid") return "代理配置无效";
+  return proxy;
+}
+
 export function eventHttpStatusLabel(value: unknown): string {
   if (value == null || value === "") return "";
   const status = Number(value);

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   eventLevel,
   eventLevelMatches,
+  eventProxyLabel,
+  eventProxyTitle,
   eventRequestStatusLabel,
   eventRequestStatusTitle,
   eventRequestStatusTone,
@@ -120,6 +122,18 @@ describe("task log model", () => {
     );
     expect(eventRequestStatusTitle({ event: "item_finished", http_status: 0 })).toBe(
       "传输失败",
+    );
+    expect(
+      eventProxyLabel({
+        event: "item_finished",
+        proxy: "http://127.0.0.1:17404",
+      }),
+    ).toBe("http://127.0.0.1:17404");
+    expect(eventProxyLabel({ event: "item_finished", proxy: "direct" })).toBe("直连");
+    expect(eventProxyLabel({ event: "item_finished" })).toBe("未知");
+    expect(eventProxyLabel({ event: "task_started" })).toBe("—");
+    expect(eventProxyTitle({ event: "item_finished", proxy: "direct" })).toBe(
+      "直连（未使用代理）",
     );
     expect(eventHttpStatusLabel(0)).toBe("传输失败");
     expect(eventHttpStatusLabel(429)).toBe("HTTP 429");

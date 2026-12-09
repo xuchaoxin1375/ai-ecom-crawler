@@ -499,6 +499,9 @@ class TaskRunner:
             duration = meta.get("duration_ms")
             if isinstance(duration, (int, float)):
                 info["duration_ms"] = round(float(duration), 1)
+            proxy = meta.get("proxy")
+            if isinstance(proxy, str) and proxy:
+                info["proxy"] = proxy
         if info:
             self._fetch_info[item.item_id] = info
 

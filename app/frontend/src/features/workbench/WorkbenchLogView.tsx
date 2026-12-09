@@ -42,6 +42,8 @@ import {
   eventLevel,
   eventLevelMatches,
   eventMatchesQuery,
+  eventProxyLabel,
+  eventProxyTitle,
   eventRequestStatusLabel,
   eventRequestStatusTone,
   eventRequestStatusTitle,
@@ -124,6 +126,15 @@ const LOG_COLUMNS: LogColumnSpec[] = [
     defaultWidth: 64,
     minWidth: 48,
     maxWidth: 120,
+    resizable: true,
+  },
+  {
+    key: "proxy",
+    label: "代理出口",
+    header: "代理出口",
+    defaultWidth: 168,
+    minWidth: 96,
+    maxWidth: 340,
     resizable: true,
   },
   {
@@ -609,6 +620,19 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
             )}
           </div>
         ) : null}
+        {!compact ? (
+          <div
+            role="cell"
+            aria-colindex={columnIndex.proxy}
+            className={cn(
+              "min-w-0",
+              wrap ? "whitespace-pre-wrap break-all" : "truncate",
+            )}
+            title={eventProxyTitle(event)}
+          >
+            <Highlight text={eventProxyLabel(event)} query={deferredQuery} />
+          </div>
+        ) : null}
         {!narrow ? (
           <div
             role="cell"
@@ -775,9 +799,11 @@ export function WorkbenchLogView({ taskId, active, showToast }: WorkbenchLogView
                 title={
                   column.key === "status"
                     ? "请求状态码"
-                    : column.key === "result"
-                      ? "状态、引擎与耗时"
-                      : column.label
+                    : column.key === "proxy"
+                      ? "最终尝试的代理入口（脱敏）；不区分同一入口后的上游节点"
+                      : column.key === "result"
+                        ? "状态、引擎与耗时"
+                        : column.label
                 }
               >
                 <span className="truncate">{column.header}</span>

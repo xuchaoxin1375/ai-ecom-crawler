@@ -36,7 +36,7 @@ from .fetcher import DomainLimiter, UnsupportedAdvanceError, is_document_url, re
 from .models import FetchResult
 from .resources import register_path
 from .store import TaskStore
-from .telemetry import RequestRecorder, utc_now_ms
+from .telemetry import RequestRecorder, request_proxy_label, utc_now_ms
 
 DEFAULT_PROFILE_NAME = "stealth-profile"
 DEFAULT_TIMEOUT_MS = 240_000
@@ -202,7 +202,11 @@ class StealthFetcher:
                     status=0,
                     url=url,
                     error=last_error,
-                    meta={"engine": "stealth", "duration_ms": last_duration_ms},
+                    meta={
+                        "engine": "stealth",
+                        "duration_ms": last_duration_ms,
+                        "proxy": request_proxy_label(self.config.proxy),
+                    },
                 )
 
             content_type = ""
@@ -234,6 +238,7 @@ class StealthFetcher:
                 "challenge_suspected": challenge,
                 "engine": "stealth",
                 "duration_ms": last_duration_ms,
+                "proxy": request_proxy_label(self.config.proxy),
             }
             if challenge:
                 meta["challenge_title"] = title[:200]
@@ -250,7 +255,11 @@ class StealthFetcher:
             status=0,
             url=url,
             error=last_error,
-            meta={"engine": "stealth", "duration_ms": last_duration_ms},
+            meta={
+                "engine": "stealth",
+                "duration_ms": last_duration_ms,
+                "proxy": request_proxy_label(self.config.proxy),
+            },
         )
 
     def _record_request(
@@ -272,6 +281,7 @@ class StealthFetcher:
             "ts": started_at,
             "attempt": attempt,
             "engine": "stealth",
+            "proxy": request_proxy_label(self.config.proxy),
             "url": url,
             "status": status,
             "duration_ms": round((time.monotonic() - started) * 1000, 1),

@@ -26,6 +26,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from .telemetry import request_proxy_label
+
 MAX_LIMIT = 200
 MAX_FILTERS = 12
 MAX_FILTER_BYTES = 4000
@@ -55,6 +57,7 @@ NUMBER_OPERATORS = frozenset({"eq", "neq", "gt", "gte", "lt", "lte"})
 STATUS_OPERATORS = NUMBER_OPERATORS | {"is_error"}
 FILTER_OPERATORS: dict[str, frozenset[str]] = {
     "url": STRING_OPERATORS,
+    "proxy": STRING_OPERATORS,
     "status": frozenset(STATUS_OPERATORS),
     "engine": frozenset({"eq", "neq"}),
     "item_type": frozenset({"eq", "neq", "exists", "not_exists"}),
@@ -175,6 +178,22 @@ def parse_request_filters(raw: str | None) -> list[RequestFilter]:
 
 
 
+def _normalize_proxy(payload: dict[str, Any]) -> str | None:
+    """Return the sanitized proxy label, or ``None`` when the record predates it.
+
+    Records written before the field existed must stay unknown rather than
+    being read as direct traffic.  Present values are re-sanitized on read so
+    a hand-edited log cannot smuggle credentials into an API response.
+    """
+
+    if "proxy" not in payload:
+        return None
+    value = payload.get("proxy")
+    if not isinstance(value, str):
+        return None
+    return request_proxy_label(value)
+
+
 def _normalize(payload: dict[str, Any], seq: int) -> dict[str, Any] | None:
     ts = _parse_ts(payload.get("ts"))
     url = str(payload.get("url") or "").strip()
@@ -188,6 +207,7 @@ def _normalize(payload: dict[str, Any], seq: int) -> dict[str, Any] | None:
         "ts": _iso_ms(ts),
         "attempt": max(1, _as_int(payload.get("attempt"), 1)),
         "engine": str(payload.get("engine") or "unknown").strip() or "unknown",
+        "proxy": _normalize_proxy(payload),
         "item_type": str(item_type).strip() if item_type else None,
         "url": url,
         "status": max(0, _as_int(payload.get("status"), 0)),
@@ -242,21 +262,25 @@ def enrich_event_items(
 ) -> list[dict[str, Any]]:
     """Attach final request fields to old ``item_finished`` events.
 
-    New events already carry ``http_status``; old events are matched by URL and
-    event time against ``requests.ndjson``.  Files are never rewritten.
+    Events missing ``http_status`` (or only missing ``proxy``) are matched by
+    URL and event time against ``requests.ndjson``.  Files are never rewritten,
+    and records that predate the proxy field contribute no proxy value, so
+    legacy events stay unknown instead of looking direct.
     """
 
-    if not any(
-        item.get("event") == "item_finished" and "http_status" not in item
-        for item in items
-    ):
+    def _needs_enrichment(item: dict[str, Any]) -> bool:
+        return item.get("event") == "item_finished" and (
+            "http_status" not in item or "proxy" not in item
+        )
+
+    if not any(_needs_enrichment(item) for item in items):
         return list(items)
     records_by_url = request_records_by_url(path)
     if not records_by_url:
         return list(items)
     enriched: list[dict[str, Any]] = []
     for item in items:
-        if item.get("event") != "item_finished" or "http_status" in item:
+        if not _needs_enrichment(item):
             enriched.append(item)
             continue
         url = str(item.get("url") or "")
@@ -271,14 +295,18 @@ def enrich_event_items(
             enriched.append(item)
             continue
         record = records[index]
-        enriched.append(
-            {
-                **item,
-                "http_status": record["status"],
-                "engine": record["engine"],
-                "duration_ms": record["duration_ms"],
-            }
-        )
+        enriched_item = dict(item)
+        if "http_status" not in item:
+            enriched_item.update(
+                {
+                    "http_status": record["status"],
+                    "engine": record["engine"],
+                    "duration_ms": record["duration_ms"],
+                }
+            )
+        if "proxy" not in item and record["proxy"] is not None:
+            enriched_item["proxy"] = record["proxy"]
+        enriched.append(enriched_item)
     return enriched
 
 
@@ -380,7 +408,11 @@ def _matches(
     if level == "429" and status != 429:
         return False
     if needle:
-        haystacks = (record["url"].lower(), (record["error"] or "").lower())
+        haystacks = (
+            record["url"].lower(),
+            (record["error"] or "").lower(),
+            (record["proxy"] or "").lower(),
+        )
         if not any(needle in value for value in haystacks):
             return False
     if filters:

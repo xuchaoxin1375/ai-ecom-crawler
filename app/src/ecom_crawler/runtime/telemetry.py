@@ -14,12 +14,47 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Self, TextIO
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_MAX_RECORDS = 200_000
 DEFAULT_MAX_BYTES = 64 * 1024 * 1024
 _TRUNCATION_MARKER_RESERVE = 512
+
+DIRECT_PROXY_LABEL = "direct"
+INVALID_PROXY_LABEL = "invalid"
+
+
+def request_proxy_label(value: Any) -> str:
+    """Return the display-safe egress label stored with one request attempt.
+
+    The label records which proxy entry a fetch was configured to use, never
+    credentials: userinfo collapses to ``***`` and path/query are dropped.
+    An empty value means the fetch ran direct; a malformed value keeps a
+    constant ``invalid`` token so distinct bad configs do not leak secrets
+    while still not being mistaken for direct traffic.
+    """
+
+    if not isinstance(value, str):
+        return DIRECT_PROXY_LABEL if value is None else INVALID_PROXY_LABEL
+    text = value.strip()
+    if not text:
+        return DIRECT_PROXY_LABEL
+    if text in {DIRECT_PROXY_LABEL, INVALID_PROXY_LABEL}:
+        return text
+    try:
+        parsed = urlsplit(text)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return INVALID_PROXY_LABEL
+    if not parsed.scheme or not host:
+        return INVALID_PROXY_LABEL
+    shown_host = f"[{host}]" if ":" in host else host
+    port_text = f":{port}" if port else ""
+    userinfo = "***@" if parsed.username or parsed.password else ""
+    return f"{parsed.scheme}://{userinfo}{shown_host}{port_text}"
 
 
 def utc_now_ms() -> str:

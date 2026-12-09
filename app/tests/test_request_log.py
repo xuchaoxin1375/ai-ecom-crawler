@@ -204,6 +204,93 @@ class RequestLogTests(unittest.TestCase):
         old_event.pop("duration_ms")
         self.assertEqual(enrich_event_items(self.path, [old_event]), [old_event])
 
+    def test_proxy_field_normalization_and_filters(self) -> None:
+        write_jsonl(
+            self.path,
+            [
+                request_row(0, proxy="http://user:secret@127.0.0.1:17404"),
+                request_row(1, proxy="direct"),
+                request_row(2),
+                request_row(3, proxy=""),
+            ],
+        )
+
+        page = read_request_page(self.path, limit=10, order="asc")
+        proxies = [item["proxy"] for item in page["items"]]
+        self.assertEqual(
+            proxies,
+            ["http://***@127.0.0.1:17404", "direct", None, "direct"],
+        )
+
+        contains = read_request_page(
+            self.path,
+            filters=[RequestFilter("proxy", "contains", "17404")],
+        )
+        self.assertEqual(contains["total"], 1)
+
+        direct = read_request_page(
+            self.path,
+            filters=parse_request_filters(
+                '[{"field":"proxy","operator":"eq","value":"direct"}]'
+            ),
+        )
+        self.assertEqual(direct["total"], 2)
+
+        exists = read_request_page(
+            self.path,
+            filters=[RequestFilter("proxy", "exists")],
+        )
+        self.assertEqual(exists["total"], 3)
+
+        searched = read_request_page(self.path, query="17404")
+        self.assertEqual(searched["total"], 1)
+
+    def test_event_enrichment_attaches_proxy_without_faking_legacy(self) -> None:
+        write_jsonl(
+            self.path,
+            [
+                request_row(
+                    1,
+                    url="https://shop.test/p/1",
+                    status=500,
+                    proxy="http://127.0.0.1:17404",
+                ),
+                request_row(2, url="https://shop.test/p/2", status=200),
+            ],
+        )
+        events = [
+            {
+                "seq": 1,
+                "ts": "2026-11-29T08:00:01Z",
+                "event": "item_finished",
+                "url": "https://shop.test/p/1",
+                "state": "FAILED",
+            },
+            {
+                "seq": 2,
+                "ts": "2026-11-29T08:00:02Z",
+                "event": "item_finished",
+                "url": "https://shop.test/p/1",
+                "state": "DONE",
+                "http_status": 200,
+            },
+            {
+                "seq": 3,
+                "ts": "2026-11-29T08:00:02Z",
+                "event": "item_finished",
+                "url": "https://shop.test/p/2",
+                "state": "DONE",
+            },
+        ]
+
+        enriched = enrich_event_items(self.path, events)
+
+        self.assertEqual(enriched[0]["proxy"], "http://127.0.0.1:17404")
+        self.assertEqual(enriched[1]["http_status"], 200)
+        self.assertEqual(enriched[1]["proxy"], "http://127.0.0.1:17404")
+        self.assertEqual(enriched[2]["http_status"], 200)
+        self.assertNotIn("proxy", enriched[2])
+
     def test_filters_and_search(self) -> None:
         write_jsonl(
             self.path,

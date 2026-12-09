@@ -201,7 +201,13 @@ class MetaStaticFetcher(StaticFetcher):
 
     def get(self, url: str, *, item_type: str | None = None) -> FetchResult:
         result = super().get(url, item_type=item_type)
-        result.meta.update({"engine": "static", "duration_ms": 12.5})
+        result.meta.update(
+            {
+                "engine": "static",
+                "duration_ms": 12.5,
+                "proxy": "http://127.0.0.1:17404",
+            }
+        )
         return result
 
 
@@ -534,6 +540,7 @@ class ControlFlowTests(unittest.TestCase):
         self.assertEqual(event["http_status"], 200)
         self.assertEqual(event["engine"], "static")
         self.assertEqual(event["duration_ms"], 12.5)
+        self.assertEqual(event["proxy"], "http://127.0.0.1:17404")
         self.assertEqual(event["source"], "entry_links")
 
     def test_sitemap_evidence_records_compression_and_origin(self) -> None:

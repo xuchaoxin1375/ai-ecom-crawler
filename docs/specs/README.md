@@ -34,6 +34,7 @@ updated: 2026-12-06
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [SPEC-129](SPEC-129.md) | 运行日志代理出口字段 | verified | OpenCode | [88](../88-运行日志请求结果与阅读交互设计.md)、[64](../64-请求日志与任务明细收敛设计.md)、[59](../59-任务运行分析Tab设计.md) | 按本 spec 任务表；待项目方验收 | 逐请求与事件同源 `proxy` 标签、两处日志列与筛选已完成 | 后端定向 39 项、`ruff`、前端 verify 113 文件 755 项通过；8765 走查两处日志列（旧记录未知） |
 | [SPEC-127](SPEC-127.md) | 通用人工采集 P0：字段蓝图、草稿试跑与候选版本 | in-progress | OpenCode | [127](../127-人工采集规则编辑器设计.md) | 按本 spec 任务表；v2 原型已验收（2026-12-09） | T-01、T-02 已实现（schema 校验 + 草稿存储/API/发布）；下一步 T-03 试跑生产实现，T-04/T-05 后续 | `test_manual_schema` 18 项、`test_manual_drafts` 10 项、后端 `api` 451 项、ruff 通过，OpenAPI 快照已更新；探针结论见 `experiments/manual-engine-probes/` |
 | [SPEC-128](SPEC-128.md) | 编解码工作台（面板内原生页面） | verified | OpenCode | [128](../128-编解码工作台设计.md) | 已验收（2026-12-09，含验收后微调重新验收） | `/tools/codec` 原生页面、侧栏工具组与命令面板入口已完成 | 前端 113 文件 751 项（2 workers）、codec 32 项、页眉主题与动效 4 项、lint／typecheck／design:check／format／build 通过；8765 走查自动识别／Base64／哈希／错误态／全局主题／说明弹窗／HTML 预览页签与大尺寸放大弹窗，几何 PASS、控制台 0 错误 |
 | [SPEC-126](SPEC-126.md) | 构建 Agent 集中控制 | implemented | OpenCode | [126](../126-构建Agent集中控制设计.md) | 按本 spec 任务表；待项目方验收 | 行内暂停／继续／取消、批量控制、`/api/builds/bulk/control` 与页眉构建胶囊已完成 | 后端 `build` 200 项（含 3 项新增）、ruff；前端 110 文件 711 项、verify；8765 走查待补 |

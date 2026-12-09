@@ -17,6 +17,7 @@ function record(
     ts: `2026-11-29T08:00:${String(seq % 60).padStart(2, "0")}.123Z`,
     attempt: 1,
     engine: "static",
+    proxy: "http://127.0.0.1:17404",
     item_type: "product",
     url: `https://shop.test/item/${seq}`,
     status: 200,
@@ -43,7 +44,13 @@ function page(overrides: Partial<TaskRequestPage> = {}): TaskRequestPage {
     offset: 0,
     limit: 50,
     items: [
-      record(119, { status: 429, attempt: 2, error: "rate limited", retry_after: 3 }),
+      record(119, {
+        status: 429,
+        attempt: 2,
+        error: "rate limited",
+        retry_after: 3,
+        proxy: "direct",
+      }),
       record(118),
     ],
     ...overrides,
@@ -100,6 +107,9 @@ describe("TaskRequestLogSection", () => {
       within(table).getByRole("link", { name: "https://shop.test/item/119" }),
     ).toHaveAttribute("href", "https://shop.test/item/119");
     expect(within(table).getByText("429")).toBeVisible();
+    expect(within(table).getByRole("columnheader", { name: /代理出口/ })).toBeVisible();
+    expect(within(table).getByText("直连")).toBeVisible();
+    expect(within(table).getByText("http://127.0.0.1:17404")).toBeVisible();
     expect(within(table).getByText("rate limited · Retry-After 3s")).toBeVisible();
     expect(screen.getByText("第 1 / 3 页")).toBeVisible();
 

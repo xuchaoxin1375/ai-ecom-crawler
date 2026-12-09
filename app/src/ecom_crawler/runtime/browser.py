@@ -43,7 +43,7 @@ from .fetcher import DomainLimiter, is_document_url
 from .models import FetchResult
 from .resources import register_path, register_process, terminate_process
 from .store import TaskStore
-from .telemetry import RequestRecorder, utc_now_ms
+from .telemetry import RequestRecorder, request_proxy_label, utc_now_ms
 
 DEFAULT_PROFILE_NAME = "browser-profile"
 CHALLENGE_TITLE_MARKERS = (
@@ -278,6 +278,9 @@ class BrowserFetcher:
                 last_duration_ms = round((time.monotonic() - started) * 1000, 1)
                 result.meta.setdefault("engine", "browser")
                 result.meta["duration_ms"] = last_duration_ms
+                result.meta.setdefault(
+                    "proxy", request_proxy_label(self.config.launch.proxy)
+                )
             except Exception as exc:  # noqa: BLE001 - transport / browser boundary
                 last_error = f"{type(exc).__name__}: {exc}"
                 last_duration_ms = round((time.monotonic() - started) * 1000, 1)
@@ -309,7 +312,11 @@ class BrowserFetcher:
             status=0,
             url=url,
             error=last_error,
-            meta={"engine": "browser", "duration_ms": last_duration_ms},
+            meta={
+                "engine": "browser",
+                "duration_ms": last_duration_ms,
+                "proxy": request_proxy_label(self.config.launch.proxy),
+            },
         )
 
     def _record_request(
@@ -330,6 +337,7 @@ class BrowserFetcher:
             "ts": started_at,
             "attempt": attempt,
             "engine": self.engine,
+            "proxy": request_proxy_label(self.config.launch.proxy),
             "url": url,
             "status": status,
             "duration_ms": round((time.monotonic() - started) * 1000, 1),

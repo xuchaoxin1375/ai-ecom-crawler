@@ -443,7 +443,7 @@ Tab 顺序固定为「数据明细 / 质量与验收 / 运行分析 / 请求日�
 `requests.ndjson` 与 `events.ndjson` 同目录，每次抓取尝试一行：
 
 ```json
-{"ts":"2026-11-28T10:30:00.123Z","attempt":1,"engine":"static","item_type":"product","url":"https://www.example-shop.test/produit/ref-1042","status":200,"duration_ms":123.4,"bytes":45678}
+{"ts":"2026-11-28T10:30:00.123Z","attempt":1,"engine":"static","proxy":"http://127.0.0.1:17404","item_type":"product","url":"https://www.example-shop.test/produit/ref-1042","status":200,"duration_ms":123.4,"bytes":45678}
 ```
 
 | 字段 | 类型 | 说明 |
@@ -451,6 +451,7 @@ Tab 顺序固定为「数据明细 / 质量与验收 / 运行分析 / 请求日�
 | `ts` | string | 尝试开始时间，UTC ISO；按它入桶 |
 | `attempt` | integer | 第几次尝试，从 1 开始 |
 | `engine` | string | `static`、`browser` 或 `stealth` |
+| `proxy` | string | 本次尝试实际使用的代理入口标签：脱敏 URL（userinfo 为 `***`、无 path/query）、`direct`（直连）或 `invalid`（配置无效）；旧记录无此字段，不得读作直连 |
 | `item_type` | string，可选 | 抓取时已知的工作项类型 |
 | `url` | string | 请求 URL |
 | `status` | integer | HTTP 状态；传输失败为 0 |

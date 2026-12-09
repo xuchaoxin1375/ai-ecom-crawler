@@ -142,6 +142,7 @@ def _make_static(
         delay_ms=delay_ms,
         session_manager=manager,
         recorder=recorder,
+        proxy=context.proxy,
     )
 
 

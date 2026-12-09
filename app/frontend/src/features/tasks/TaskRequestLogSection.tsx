@@ -69,6 +69,21 @@ const FIELD_CONFIG: Record<TaskRequestFilterField, FieldConfig> = {
     operators: ["contains", "not_contains", "eq", "neq", "starts_with", "ends_with"],
     placeholder: "例如 /produit",
   },
+  proxy: {
+    label: "代理出口",
+    kind: "text",
+    operators: [
+      "eq",
+      "neq",
+      "contains",
+      "not_contains",
+      "starts_with",
+      "ends_with",
+      "exists",
+      "not_exists",
+    ],
+    placeholder: "例如 17404 或 direct",
+  },
   engine: {
     label: "引擎",
     kind: "enum",
@@ -197,6 +212,24 @@ function statusTone(status: number): Tone {
 
 function statusLabel(status: number): string {
   return status === 0 ? "失败" : String(status);
+}
+
+function proxyText(item: TaskRequestRecord): {
+  text: string;
+  title: string;
+  muted?: boolean;
+  invalid?: boolean;
+} {
+  if (item.proxy == null || item.proxy === "") {
+    return { text: "未知", title: "旧记录缺少代理出口", muted: true };
+  }
+  if (item.proxy === "direct") {
+    return { text: "直连", title: "直连（未使用代理）" };
+  }
+  if (item.proxy === "invalid") {
+    return { text: "无效代理", title: "代理配置无效", invalid: true };
+  }
+  return { text: item.proxy, title: item.proxy };
 }
 
 function errorText(item: TaskRequestRecord): string {
@@ -468,6 +501,29 @@ export function TaskRequestLogSection({
       ),
     },
     {
+      key: "proxy",
+      header: "代理出口",
+      width: 190,
+      cell: (item) => {
+        const proxy = proxyText(item);
+        return (
+          <span
+            className={cn(
+              "block truncate font-mono text-[11px]",
+              proxy.invalid
+                ? "text-warning"
+                : proxy.muted
+                  ? "text-ink-3"
+                  : "text-ink-2",
+            )}
+            title={proxy.title}
+          >
+            {proxy.text}
+          </span>
+        );
+      },
+    },
+    {
       key: "url",
       header: "URL",
       width: 360,
@@ -617,7 +673,7 @@ export function TaskRequestLogSection({
                     applySearch();
                   }
                 }}
-                placeholder="搜索 URL 或错误摘要"
+                placeholder="搜索 URL、代理出口或错误摘要"
                 aria-label="搜索请求日志"
                 clearLabel="清空请求搜索"
               />
@@ -723,7 +779,7 @@ export function TaskRequestLogSection({
               </ul>
             ) : (
               <p className="text-[11px] leading-5 text-ink-3">
-                尚未添加筛选条件；可按状态、引擎、URL、耗时等组合筛选。
+                尚未添加筛选条件；可按状态、引擎、代理出口、URL、耗时等组合筛选。
               </p>
             )}
 

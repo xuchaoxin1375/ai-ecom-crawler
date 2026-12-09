@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from ecom_crawler.runtime.browser import BrowserFetcher
+from ecom_crawler.runtime.browser import BrowserConfig, BrowserFetcher, LaunchOptions
 from ecom_crawler.runtime.fetcher import ScraplingFetcher
 from ecom_crawler.runtime.models import FetchResult
 from ecom_crawler.runtime.telemetry import RequestRecorder
@@ -117,17 +117,47 @@ class RequestRecorderTests(unittest.TestCase):
             result = fetcher.get("https://example.test/product", item_type="product")
             self.assertEqual(result.status, 200)
             self.assertEqual(result.meta["engine"], "static")
+            self.assertEqual(result.meta["proxy"], "direct")
             self.assertIsInstance(result.meta["duration_ms"], float)
         finally:
             recorder.close()
         rows = read_lines(self.path)
         self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["proxy"], "direct")
         self.assertEqual(rows[0]["status"], 429)
         self.assertEqual(rows[0]["attempt"], 1)
         self.assertEqual(rows[0]["engine"], "static")
         self.assertEqual(rows[0]["item_type"], "product")
         self.assertEqual(rows[1]["status"], 200)
         self.assertEqual(rows[1]["attempt"], 2)
+
+    def test_static_fetcher_records_masked_proxy_entry(self) -> None:
+        class Response:
+            def __init__(self) -> None:
+                self.status = 200
+                self.body = b"ok"
+                self.url = "https://example.test/product"
+                self.headers = {"Content-Type": "text/html"}
+
+        class Session:
+            def get(self, *args, **kwargs):
+                return Response()
+
+        recorder = RequestRecorder(self.path)
+        fetcher = ScraplingFetcher(
+            Session(),
+            max_attempts=1,
+            recorder=recorder,
+            proxy="http://user:secret@127.0.0.1:17404/deep?token=x",
+        )
+        try:
+            result = fetcher.get("https://example.test/product")
+        finally:
+            recorder.close()
+        self.assertEqual(result.meta["proxy"], "http://***@127.0.0.1:17404")
+        rows = read_lines(self.path)
+        self.assertEqual(rows[0]["proxy"], "http://***@127.0.0.1:17404")
+        self.assertNotIn("secret", self.path.read_text(encoding="utf-8"))
 
     def test_browser_fetcher_records_engine_and_result(self) -> None:
         recorder = RequestRecorder(self.path)
@@ -154,15 +184,47 @@ class RequestRecorderTests(unittest.TestCase):
                 )
             self.assertEqual(result.status, 200)
             self.assertEqual(result.meta["engine"], "browser")
+            self.assertEqual(result.meta["proxy"], "direct")
             self.assertIsInstance(result.meta["duration_ms"], float)
         finally:
             recorder.close()
         rows = read_lines(self.path)
         self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["proxy"], "direct")
         self.assertEqual(rows[0]["engine"], "browser")
         self.assertEqual(rows[0]["status"], 200)
         self.assertEqual(rows[0]["bytes"], 13)
         self.assertEqual(rows[0]["item_type"], "product")
+
+    def test_browser_fetcher_records_configured_launch_proxy(self) -> None:
+        recorder = RequestRecorder(self.path)
+        fetcher = BrowserFetcher(
+            mock.Mock(),
+            task_id="task-1",
+            out_root=self.root,
+            config=BrowserConfig(
+                launch=LaunchOptions(proxy="http://127.0.0.1:17405")
+            ),
+            max_attempts=1,
+            backoff_ms=0,
+            recorder=recorder,
+        )
+        try:
+            with mock.patch.object(
+                fetcher,
+                "_navigate",
+                return_value=FetchResult(
+                    status=200,
+                    url="https://example.test/product",
+                    body=b"<html></html>",
+                ),
+            ):
+                result = fetcher.get("https://example.test/product")
+        finally:
+            recorder.close()
+        self.assertEqual(result.meta["proxy"], "http://127.0.0.1:17405")
+        rows = read_lines(self.path)
+        self.assertEqual(rows[0]["proxy"], "http://127.0.0.1:17405")
 
 
 if __name__ == "__main__":
