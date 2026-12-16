@@ -15,7 +15,7 @@ export function FailureBreakdown({ analysis, taskId }: FailureBreakdownProps) {
     <section className="rounded-panel border border-line bg-surface">
       <div className="border-b border-line px-4 py-4 sm:px-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-[17px] leading-6 font-semibold text-ink">失败构成</h2>
+          <h2 className="text-base leading-6 font-semibold text-ink">失败构成</h2>
           <span className="text-xs text-ink-3">
             {formatNumber(failures.total)} 个失败
           </span>
@@ -40,9 +40,7 @@ export function FailureBreakdown({ analysis, taskId }: FailureBreakdownProps) {
                     <span className="text-sm font-semibold text-ink">
                       {reason.label}
                     </span>
-                    <code className="font-mono text-[10px] text-ink-3">
-                      {reason.code}
-                    </code>
+                    <code className="font-mono text-xs text-ink-3">{reason.code}</code>
                   </div>
                   <span className="text-xs tabular text-ink-2">
                     {formatNumber(reason.count)} · {formatPercent(reason.share)}
@@ -61,7 +59,7 @@ export function FailureBreakdown({ analysis, taskId }: FailureBreakdownProps) {
                 </div>
                 {reason.sample_url ? (
                   <PagePreviewLink
-                    className="mt-1 block truncate text-[11px] text-accent hover:underline"
+                    className="mt-1 block truncate text-xs text-accent hover:underline"
                     href={reason.sample_url}
                     taskId={taskId}
                     title={reason.sample_url}
@@ -83,7 +81,7 @@ export function FailureBreakdown({ analysis, taskId }: FailureBreakdownProps) {
                   key={peak.start}
                   className="rounded-control border border-line bg-surface-muted px-2.5 py-2"
                 >
-                  <span className="block text-[11px] text-ink-3">
+                  <span className="block text-xs text-ink-3">
                     {formatClock(peak.start)}
                   </span>
                   <span className="text-sm font-semibold tabular text-ink">
@@ -96,7 +94,7 @@ export function FailureBreakdown({ analysis, taskId }: FailureBreakdownProps) {
         ) : null}
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-          <p className="text-[11px] leading-5 text-ink-3">
+          <p className="text-xs leading-5 text-ink-3">
             {analysis.data_quality.legacy_reasons
               ? "旧运行的原因可能只到失败类别，无法细分到字段。"
               : "原因来自每个商品的 item 级终态。"}

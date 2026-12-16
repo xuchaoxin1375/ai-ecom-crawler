@@ -15,12 +15,12 @@ function concurrencyText(value: TaskAnalysis["runtime"]): string {
 function fact(label: string, value: string, detail?: string) {
   return (
     <div className="min-w-0">
-      <dt className="text-[11px] text-ink-3">{label}</dt>
+      <dt className="text-xs text-ink-3">{label}</dt>
       <dd className="mt-0.5 break-words text-sm font-medium text-ink tabular">
         {value}
       </dd>
       {detail ? (
-        <p className="mt-0.5 break-words text-[10px] leading-4 text-ink-3">{detail}</p>
+        <p className="mt-0.5 break-words text-xs leading-5 text-ink-3">{detail}</p>
       ) : null}
     </div>
   );
@@ -79,8 +79,8 @@ export function TaskRuntimeFacts({
   return (
     <section className="rounded-panel border border-line bg-surface px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-[13px] font-semibold text-ink">请求与出口</h3>
-        <span className="text-[10px] text-ink-3">
+        <h3 className="text-sm font-semibold text-ink">请求与出口</h3>
+        <span className="text-xs text-ink-3">
           {available ? "来自请求日志" : "请求日志尚不可用"}
         </span>
       </div>

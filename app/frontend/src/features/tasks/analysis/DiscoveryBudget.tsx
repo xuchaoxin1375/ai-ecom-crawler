@@ -98,7 +98,7 @@ export function DiscoveryBudget({ analysis }: DiscoveryBudgetProps) {
     <section className="rounded-panel border border-line bg-surface">
       <div className="border-b border-line px-4 py-4 sm:px-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-[17px] leading-6 font-semibold text-ink">发现与预算</h2>
+          <h2 className="text-base leading-6 font-semibold text-ink">发现与预算</h2>
           <span className="text-xs text-ink-3">{summary.coverage.label}</span>
         </div>
         <p className="mt-0.5 text-xs leading-5 text-ink-3">
@@ -131,7 +131,7 @@ export function DiscoveryBudget({ analysis }: DiscoveryBudgetProps) {
         <div className="border-t border-line pt-4">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="text-xs font-semibold text-ink-2">预算</h3>
-            <span className="text-[11px] text-ink-3">
+            <span className="text-xs text-ink-3">
               待处理 {formatNumber(summary.pending_products)}
             </span>
           </div>

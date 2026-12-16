@@ -714,10 +714,13 @@ describe("task detail recovery", () => {
       expect(screen.getByRole("button", { name: /请求/ })).toBeVisible();
 
       fireEvent.click(screen.getByRole("button", { name: /^请求/ }));
-      const splitToggle = screen.getByLabelText("分图");
+      const splitToggle = screen.getByRole("button", { name: "分图" });
       expect(splitToggle).not.toBeDisabled();
       fireEvent.click(splitToggle);
-      expect(screen.getByLabelText("分图")).toBeChecked();
+      expect(screen.getByRole("button", { name: "分图" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
 
       fireEvent.click(screen.getByRole("button", { name: /展开数据表/ }));
       expect(
@@ -762,7 +765,7 @@ describe("task detail recovery", () => {
     }
   });
 
-  it("offers chart display settings and a custom time range", async () => {
+  it("offers chart display settings, grouped time ranges and a custom range", async () => {
     const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?view=analysis");
     try {
       await screen.findByRole("heading", { name: "产出与失败" });
@@ -770,8 +773,9 @@ describe("task detail recovery", () => {
       const panel = document.querySelector("#analysis-chart-settings");
       expect(panel).not.toBeNull();
       expect(panel).not.toHaveAttribute("hidden");
+      expect(panel).toHaveAttribute("aria-hidden", "false");
       const settings = within(panel as HTMLElement);
-      // 线型快捷分段在图例控制行：默认曲线，可切回折线。
+      // 线型快捷分段在工具栏：默认曲线，可切回折线。
       fireEvent.click(screen.getByRole("button", { name: "折线" }));
       expect(screen.getByRole("button", { name: "折线" })).toHaveAttribute(
         "aria-pressed",
@@ -787,15 +791,36 @@ describe("task detail recovery", () => {
       fireEvent.click(settings.getByLabelText("节点"));
       expect(settings.getByLabelText("节点")).not.toBeChecked();
 
-      fireEvent.change(screen.getByLabelText("时间窗口"), {
-        target: { value: "custom" },
-      });
-      expect(await screen.findByLabelText("开始时间（本地）")).not.toHaveValue("");
-      expect(screen.getByLabelText("结束时间（本地）")).not.toHaveValue("");
-      expect(screen.getByText(/数据范围/)).toBeVisible();
-      fireEvent.click(screen.getByRole("button", { name: "最近 1 小时" }));
-      expect(screen.getByLabelText("开始时间（本地）")).not.toHaveValue("");
-      expect(screen.getByLabelText("结束时间（本地）")).not.toHaveValue("");
+      fireEvent.click(screen.getByRole("button", { name: /^时间范围：整次运行/ }));
+      const dialog = await screen.findByRole("dialog", { name: "时间范围" });
+      const range = within(dialog);
+      expect(range.getByRole("tab", { name: "最近" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(range.getByRole("tab", { name: "精确区间" })).toBeVisible();
+      for (const group of ["秒", "分钟", "小时", "天"]) {
+        expect(range.getByText(group, { selector: "div" })).toBeVisible();
+      }
+      expect(range.getByText(/自定义时长/)).toBeVisible();
+      expect(range.getByText(/当前桶宽约/)).toBeVisible();
+
+      fireEvent.click(range.getByRole("tab", { name: "精确区间" }));
+      expect(range.getByRole("tab", { name: "精确区间" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(range.getByText(/数据范围/)).toBeVisible();
+      fireEvent.click(range.getByRole("button", { name: "最近 1 小时" }));
+      expect(range.getByLabelText("开始时间（本地）")).not.toHaveValue("");
+      expect(range.getByLabelText("结束时间（本地）")).not.toHaveValue("");
+      fireEvent.click(range.getByRole("button", { name: "应用区间" }));
+      expect(
+        await screen.findByRole("button", { name: /^时间范围：固定区间/ }),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("dialog", { name: "时间范围" }),
+      ).not.toBeInTheDocument();
     } finally {
       unmount();
     }
@@ -807,16 +832,17 @@ describe("task detail recovery", () => {
       await screen.findByRole("heading", { name: "产出与失败" });
       fireEvent.click(screen.getByRole("button", { name: /^有效/ }));
       fireEvent.click(screen.getByRole("button", { name: /^失败/ }));
-      expect(screen.getByLabelText("分图")).toBeDisabled();
+      expect(screen.getByRole("button", { name: "分图" })).toBeDisabled();
       expect(screen.getByText(/仅 1 条曲线，分图\/合图不生效/)).toBeVisible();
       expect(screen.getByText("1/7")).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: /^处理/ }));
       expect(screen.getByText(/全部系列已隐藏/)).toBeVisible();
+      expect(screen.getByText(/没有可见系列，开启第二条后可使用分图/)).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: /^处理/ }));
       expect(screen.queryByText(/全部系列已隐藏/)).not.toBeInTheDocument();
-      expect(screen.getByLabelText("分图")).toBeDisabled();
+      expect(screen.getByRole("button", { name: "分图" })).toBeDisabled();
       fireEvent.click(screen.getByRole("button", { name: /^有效/ }));
-      expect(screen.getByLabelText("分图")).not.toBeDisabled();
+      expect(screen.getByRole("button", { name: "分图" })).not.toBeDisabled();
     } finally {
       unmount();
     }
@@ -826,16 +852,186 @@ describe("task detail recovery", () => {
     const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?view=analysis");
     try {
       await screen.findByRole("heading", { name: "产出与失败" });
-      fireEvent.change(screen.getByLabelText("时间窗口"), {
-        target: { value: "duration" },
-      });
-      const amount = await screen.findByLabelText("窗口时长数值");
-      expect(amount).toHaveValue(45);
+      fireEvent.click(screen.getByRole("button", { name: /^时间范围：整次运行/ }));
+      const dialog = await screen.findByRole("dialog", { name: "时间范围" });
+      const range = within(dialog);
+      const amount = range.getByLabelText("自定义时长数值");
+      expect(amount).not.toHaveValue("");
       fireEvent.change(amount, { target: { value: "30" } });
-      expect(amount).toHaveValue(30);
-      expect(document.body.textContent).toContain("最近 30 分钟");
-      fireEvent.click(screen.getByRole("button", { name: "小时" }));
-      expect(screen.getByLabelText("窗口时长数值")).toHaveValue(0.5);
+      expect(amount).toHaveValue("30");
+      expect(range.getByText(/≈ 30 分钟/)).toBeVisible();
+      fireEvent.change(range.getByLabelText("自定义时长单位"), {
+        target: { value: "hour" },
+      });
+      expect(range.getByLabelText("自定义时长数值")).toHaveValue("0.5");
+      fireEvent.click(range.getByRole("button", { name: "应用" }));
+      expect(
+        await screen.findByRole("button", { name: /^时间范围：最近 30 分钟/ }),
+      ).toBeVisible();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("lets bucket width switch to manual presets, custom values and restore auto", async () => {
+    const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?view=analysis");
+    try {
+      await screen.findByRole("heading", { name: "产出与失败" });
+      const trigger = screen.getByRole("button", {
+        name: /^聚合桶宽：1 分钟/,
+      });
+      fireEvent.click(trigger);
+      const dialog = await screen.findByRole("dialog", { name: "聚合桶宽" });
+      const bucket = within(dialog);
+      expect(bucket.getByRole("button", { name: "1 分钟" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      fireEvent.click(bucket.getByRole("button", { name: "5 分钟" }));
+      expect(
+        await screen.findByRole("button", { name: /^聚合桶宽：5 分钟/ }),
+      ).toBeVisible();
+      expect(screen.getByText("手动锁定", { exact: false })).toBeVisible();
+
+      fireEvent.click(screen.getByRole("button", { name: /^聚合桶宽：5 分钟/ }));
+      const reopen = await screen.findByRole("dialog", { name: "聚合桶宽" });
+      fireEvent.click(within(reopen).getByRole("button", { name: "恢复自动" }));
+      expect(
+        await screen.findByRole("button", { name: /^聚合桶宽：1 分钟/ }),
+      ).toBeVisible();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("exposes animation styles, split-axis only in split mode and wheel step", async () => {
+    const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?view=analysis");
+    try {
+      await screen.findByRole("heading", { name: "产出与失败" });
+      const panel = document.querySelector("#analysis-chart-settings");
+      const settings = within(panel as HTMLElement);
+      expect(settings.queryByLabelText("分图X轴")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /^请求/ }));
+      fireEvent.click(screen.getByRole("button", { name: "分图" }));
+      expect(settings.getByLabelText("分图X轴")).toBeVisible();
+      expect(settings.getByRole("button", { name: "落线" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      fireEvent.click(settings.getByRole("button", { name: "绘制" }));
+      expect(settings.getByRole("button", { name: "绘制" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(settings.getByText(/绘制：从左向右展开/)).toBeVisible();
+
+      const wheel = settings.getByRole("switch", { name: "滚轮调节窗口" });
+      expect(wheel).toHaveAttribute("aria-checked", "false");
+      expect(settings.getByLabelText("滚轮每格变化")).toBeDisabled();
+      fireEvent.click(wheel);
+      expect(settings.getByRole("switch", { name: "滚轮调节窗口" })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+      fireEvent.change(settings.getByLabelText("滚轮每格变化"), {
+        target: { value: "0.65" },
+      });
+      expect(settings.getByText("65%")).toBeVisible();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("supports select-all indeterminate state and invert for the series legend", async () => {
+    const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?view=analysis");
+    try {
+      await screen.findByRole("heading", { name: "产出与失败" });
+      const all = screen.getByLabelText("全选") as HTMLInputElement;
+      expect(all.checked).toBe(false);
+      expect(all.indeterminate).toBe(true);
+
+      fireEvent.click(all);
+      expect(screen.getByLabelText("全选")).toBeChecked();
+      expect(screen.getByText("7/7")).toBeVisible();
+
+      fireEvent.click(screen.getByLabelText("全选"));
+      expect(screen.getByText(/全部系列已隐藏/)).toBeVisible();
+      expect(screen.getByText("0/7")).toBeVisible();
+
+      fireEvent.click(screen.getByRole("button", { name: "反选" }));
+      expect(screen.getByText("7/7")).toBeVisible();
+      expect(screen.getByLabelText("全选")).toBeChecked();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("collapses the inline settings panel on desktop and reports range errors", async () => {
+    const { unmount } = openTaskPage(finishedTask, "/tasks/web-1?view=analysis");
+    try {
+      await screen.findByRole("heading", { name: "产出与失败" });
+      const panel = document.querySelector("#analysis-chart-settings");
+      expect(panel).toHaveAttribute("aria-hidden", "false");
+      fireEvent.click(screen.getByRole("button", { name: "收起设置面板" }));
+      expect(panel).toHaveAttribute("aria-hidden", "true");
+      fireEvent.click(screen.getByRole("button", { name: "高级参数设置" }));
+      expect(panel).toHaveAttribute("aria-hidden", "false");
+
+      fireEvent.click(screen.getByRole("button", { name: /^时间范围：整次运行/ }));
+      const dialog = await screen.findByRole("dialog", { name: "时间范围" });
+      const range = within(dialog);
+      fireEvent.change(range.getByLabelText("自定义时长数值"), {
+        target: { value: "0" },
+      });
+      fireEvent.click(range.getByRole("button", { name: "应用" }));
+      expect(range.getByRole("alert")).toHaveTextContent("请输入大于 0 的时长。");
+      expect(screen.getByRole("button", { name: /^时间范围：整次运行/ })).toBeVisible();
+    } finally {
+      unmount();
+    }
+  });
+
+  it("shows live tail-bucket progress for an active run and can pause follow", async () => {
+    const activeAnalysis: TaskAnalysis = {
+      ...analysisFixture,
+      observed_at: "2026-11-24T10:02:30Z",
+      scope: {
+        ...analysisFixture.scope,
+        state: "RUNNING",
+        finished_at: null,
+        last_bucket_at: "2026-11-24T10:02:00Z",
+      },
+      series: {
+        bucket_seconds: 60,
+        points: [
+          ...analysisFixture.series.points,
+          {
+            ...analysisFixture.series.points[1],
+            start: "2026-11-24T10:02:00Z",
+            end: "2026-11-24T10:03:00Z",
+            partial: true,
+          },
+        ],
+      },
+    };
+    const { unmount } = openTaskPage(
+      task,
+      "/tasks/web-1?view=analysis",
+      activeAnalysis,
+    );
+    try {
+      await screen.findByRole("heading", { name: "产出与失败" });
+      const progress = screen.getByRole("progressbar", { name: "末桶收集进度" });
+      expect(progress).toHaveAttribute("aria-valuenow", "30");
+      expect(progress).toHaveAttribute("aria-valuemax", "60");
+      expect(progress).toHaveTextContent("30/60");
+
+      fireEvent.click(screen.getByRole("button", { name: "暂停跟随" }));
+      expect(
+        screen.getAllByRole("button", { name: "继续跟随" }).length,
+      ).toBeGreaterThan(0);
+      expect(screen.getByText(/已暂停跟随/)).toBeVisible();
     } finally {
       unmount();
     }

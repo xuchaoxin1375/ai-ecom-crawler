@@ -96,7 +96,7 @@ function DeclaredBlock({ declared }: { declared: TaskDiscoveryDeclared | null })
     <div className="rounded-control border border-line bg-surface-muted px-3 py-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-xs font-semibold text-ink-2">规则声明</h3>
-        <span className="font-mono text-[11px] text-ink-3">
+        <span className="font-mono text-xs text-ink-3">
           {declared.rule_id}@{declared.rule_version}
         </span>
       </div>
@@ -136,15 +136,12 @@ function SitemapRow({ sitemap }: { sitemap: TaskDiscoverySitemap }) {
         <Badge tone="neutral" dot={false}>
           来源：{sitemapOriginLabel(sitemap.origin)}
         </Badge>
-        <span className="text-[11px] text-ink-3">{itemStateLabel(sitemap.state)}</span>
+        <span className="text-xs text-ink-3">{itemStateLabel(sitemap.state)}</span>
       </div>
-      <p
-        className="mt-1.5 truncate font-mono text-[11px] text-ink-2"
-        title={sitemap.url}
-      >
+      <p className="mt-1.5 truncate font-mono text-xs text-ink-2" title={sitemap.url}>
         {sitemap.url}
       </p>
-      <p className="mt-0.5 text-[11px] leading-5 text-ink-3">
+      <p className="mt-0.5 text-xs leading-5 text-ink-3">
         {counts.join(" · ") || "尚无解析结果"}
         {sitemap.content_encoding
           ? ` · Content-Encoding: ${sitemap.content_encoding}`
@@ -159,7 +156,7 @@ function SourceTable({ sources }: { sources: TaskDiscoverySource[] }) {
     <div className="overflow-x-auto">
       <table className="w-full min-w-[620px] table-fixed border-separate border-spacing-0 text-xs">
         <thead>
-          <tr className="text-left text-[11px] tracking-[0.04em] text-ink-3">
+          <tr className="text-left text-xs tracking-[0.04em] text-ink-3">
             <th className="border-b border-line px-2 py-2 font-semibold">来源</th>
             <th className="border-b border-line px-2 py-2 font-semibold">方式</th>
             <th className="border-b border-line px-2 py-2 text-right font-semibold">
@@ -226,9 +223,9 @@ function SourceCards({ sources }: { sources: TaskDiscoverySource[] }) {
               <p className="text-xs font-semibold text-ink">
                 {discoverySourceLabel(source.source)}
               </p>
-              <p className="text-[11px] text-ink-3">{methodText(source)}</p>
+              <p className="text-xs text-ink-3">{methodText(source)}</p>
             </div>
-            <dl className="mt-2 grid grid-cols-3 gap-2 text-[11px]">
+            <dl className="mt-2 grid grid-cols-3 gap-2 text-xs">
               <div>
                 <dt className="text-ink-3">页面/分片</dt>
                 <dd className="tabular text-ink-2">
@@ -252,7 +249,7 @@ function SourceCards({ sources }: { sources: TaskDiscoverySource[] }) {
                 </dd>
               </div>
             </dl>
-            <p className="mt-1.5 text-[11px] text-ink-3">{sourceDetails(source)}</p>
+            <p className="mt-1.5 text-xs text-ink-3">{sourceDetails(source)}</p>
           </li>
         );
       })}
@@ -274,7 +271,7 @@ export function DiscoveryPath({ taskId, taskActive, taskType }: DiscoveryPathPro
     <section className="rounded-panel border border-line bg-surface">
       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line px-4 py-4 sm:px-5">
         <div className="min-w-0">
-          <h2 className="text-[17px] leading-6 font-semibold text-ink">采集路径</h2>
+          <h2 className="text-base leading-6 font-semibold text-ink">采集路径</h2>
           <p className="mt-0.5 text-xs leading-5 text-ink-3">
             规则声明加运行时证据；不推断来源回退，也不按 URL 后缀猜测压缩形式。
           </p>
@@ -334,22 +331,22 @@ export function DiscoveryPath({ taskId, taskActive, taskType }: DiscoveryPathPro
         <div className="space-y-4 px-4 py-4 sm:px-5">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
             <div className="rounded-control bg-surface-muted px-3 py-2">
-              <p className="text-[11px] text-ink-3">
+              <p className="text-xs text-ink-3">
                 {discovery ? "网址候选" : "商品网址"}
               </p>
-              <p className="mt-0.5 text-lg font-semibold tabular text-ink">
+              <p className="mt-0.5 text-xl font-semibold tabular text-ink">
                 {formatNumber(data.observed?.totals.product_urls ?? 0)}
               </p>
             </div>
             <div className="rounded-control bg-surface-muted px-3 py-2">
-              <p className="text-[11px] text-ink-3">导航页面/分片</p>
-              <p className="mt-0.5 text-lg font-semibold tabular text-ink">
+              <p className="text-xs text-ink-3">导航页面/分片</p>
+              <p className="mt-0.5 text-xl font-semibold tabular text-ink">
                 {formatNumber(data.observed?.totals.navigation_items ?? 0)}
               </p>
             </div>
             <div className="rounded-control bg-surface-muted px-3 py-2">
-              <p className="text-[11px] text-ink-3">来源 / 站点地图</p>
-              <p className="mt-0.5 text-lg font-semibold tabular text-ink">
+              <p className="text-xs text-ink-3">来源 / 站点地图</p>
+              <p className="mt-0.5 text-xl font-semibold tabular text-ink">
                 {formatNumber(data.observed?.sources.length ?? 0)}
                 <span className="text-sm font-normal text-ink-3">
                   {" "}
@@ -395,22 +392,19 @@ export function DiscoveryPath({ taskId, taskActive, taskType }: DiscoveryPathPro
                       <Badge tone="neutral" dot={false}>
                         {discoverySourceLabel(sample.source)}
                       </Badge>
-                      <span className="text-[11px] text-ink-3">
+                      <span className="text-xs text-ink-3">
                         {itemStateLabel(sample.state)}
                       </span>
                     </div>
                     <p
-                      className="mt-1 truncate font-mono text-[11px] text-ink-2"
+                      className="mt-1 truncate font-mono text-xs text-ink-2"
                       title={sample.url}
                     >
                       {sample.url}
                     </p>
                     {sample.parent_url ? (
                       <p
-                        className={cn(
-                          "mt-0.5 truncate text-[11px] text-ink-3",
-                          "min-w-0",
-                        )}
+                        className={cn("mt-0.5 truncate text-xs text-ink-3", "min-w-0")}
                         title={sample.parent_url}
                       >
                         父页面：{sample.parent_url}
@@ -420,7 +414,7 @@ export function DiscoveryPath({ taskId, taskActive, taskType }: DiscoveryPathPro
                 ))}
               </ul>
               {data.observed.samples.length > 9 ? (
-                <p className="mt-1 text-[11px] text-ink-3">
+                <p className="mt-1 text-xs text-ink-3">
                   仅展示前 9 条样例，接口每个来源最多返回 3 条。
                 </p>
               ) : null}

@@ -181,20 +181,194 @@ export function axisSeriesOrder(visibility: SeriesVisibility): AnySeriesKey[] {
     .map((s) => s.key);
 }
 
-export type WindowUnit = "minute" | "hour";
+export const MIN_WINDOW_SECONDS = 60;
+export const MAX_WINDOW_SECONDS = 30 * 24 * 3600;
+export const MIN_BUCKET_SECONDS = 60;
+export const MAX_BUCKET_SECONDS = 3600;
+export const MAX_ANALYSIS_POINTS = 720;
+
+export type WindowUnit = "second" | "minute" | "hour" | "day";
+
+export const DURATION_UNIT_SECONDS: Record<WindowUnit, number> = {
+  second: 1,
+  minute: 60,
+  hour: 3600,
+  day: 86400,
+};
+
+export const DURATION_UNIT_LABELS: Record<WindowUnit, string> = {
+  second: "秒",
+  minute: "分钟",
+  hour: "小时",
+  day: "天",
+};
+
+export const DURATION_UNITS: WindowUnit[] = ["second", "minute", "hour", "day"];
+
+function trimDecimal(value: number): string {
+  return Number(value.toFixed(2)).toString();
+}
 
 export function durationSeconds(amount: number, unit: WindowUnit): number {
   const safe = Number.isFinite(amount) ? amount : 1;
-  const sec = Math.round(safe * (unit === "hour" ? 3600 : 60));
+  const sec = Math.round(safe * DURATION_UNIT_SECONDS[unit]);
   // 上限与后端 window_seconds 的 30 天上限对齐，长运行可一次看完整个跨度。
-  return Math.min(2592000, Math.max(60, sec));
+  return Math.min(MAX_WINDOW_SECONDS, Math.max(MIN_WINDOW_SECONDS, sec));
+}
+
+export function durationValueLabel(seconds: number, unit: WindowUnit): string {
+  const value = seconds / DURATION_UNIT_SECONDS[unit];
+  if (!Number.isFinite(value) || value <= 0) return "";
+  return Number.isInteger(value) ? String(value) : trimDecimal(value);
+}
+
+export function parseDurationInput(raw: string, unit: WindowUnit): number | null {
+  const parsed = Number(String(raw).replace(",", ".").trim());
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return Math.round(parsed * DURATION_UNIT_SECONDS[unit]);
+}
+
+export function naturalDurationUnit(
+  seconds: number,
+  units: readonly WindowUnit[] = DURATION_UNITS,
+): WindowUnit {
+  if (units.includes("day") && seconds >= 86400 && seconds % 86400 === 0) {
+    return "day";
+  }
+  if (units.includes("hour") && seconds >= 3600 && seconds % 3600 === 0) {
+    return "hour";
+  }
+  if (units.includes("minute") && seconds >= 60 && seconds % 60 === 0) {
+    return "minute";
+  }
+  return units.includes("second") ? "second" : units[0];
 }
 
 export function formatWindowDuration(seconds: number): string {
-  if (seconds >= 3600) {
-    return `${Number((seconds / 3600).toFixed(2))} 小时`;
+  if (!Number.isFinite(seconds) || seconds <= 0) return "—";
+  if (seconds >= 86400) {
+    return `${trimDecimal(seconds / 86400)} 天`;
   }
-  return `${Math.round(seconds / 60)} 分钟`;
+  if (seconds >= 3600) {
+    return `${trimDecimal(seconds / 3600)} 小时`;
+  }
+  if (seconds >= 60) {
+    return `${trimDecimal(seconds / 60)} 分钟`;
+  }
+  return `${trimDecimal(seconds)} 秒`;
+}
+
+export function bucketLabel(seconds: number): string {
+  return formatWindowDuration(seconds);
+}
+
+export function countBuckets(
+  durationSecondsValue: number,
+  bucketSeconds: number,
+): number {
+  if (!Number.isFinite(durationSecondsValue) || durationSecondsValue <= 0) return 0;
+  if (!Number.isFinite(bucketSeconds) || bucketSeconds <= 0) return 0;
+  return Math.max(1, Math.ceil(durationSecondsValue / bucketSeconds));
+}
+
+export type PresetGroup = "秒" | "分钟" | "小时" | "天";
+
+export interface DurationPreset {
+  sec: number;
+  label: string;
+  group: PresetGroup;
+}
+
+export const PRESET_GROUPS: readonly PresetGroup[] = ["秒", "分钟", "小时", "天"];
+
+function presetGroupOf(sec: number): PresetGroup {
+  if (sec < 60 || sec % 60 !== 0) return "秒";
+  if (sec < 3600) return "分钟";
+  if (sec < 86400) return "小时";
+  return "天";
+}
+
+const RANGE_PRESET_SECONDS = [
+  60, 90, 300, 900, 1800, 3600, 10800, 21600, 43200, 86400, 259200, 604800, 1209600,
+  2592000,
+] as const;
+
+export const RANGE_PRESETS: readonly DurationPreset[] = RANGE_PRESET_SECONDS.map(
+  (sec) => ({
+    sec,
+    label: sec === 90 ? "90 秒" : formatWindowDuration(sec),
+    group: presetGroupOf(sec),
+  }),
+);
+
+const BUCKET_PRESET_SECONDS = [60, 300, 900, 1800, 3600] as const;
+
+export const BUCKET_PRESETS: readonly DurationPreset[] = BUCKET_PRESET_SECONDS.map(
+  (sec) => ({
+    sec,
+    label: formatWindowDuration(sec),
+    group: sec >= 3600 ? "小时" : "分钟",
+  }),
+);
+
+export function formatShortDateTime(
+  value: string | null | undefined,
+  withSeconds = false,
+): string {
+  if (!value) return "—";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  const pad = (part: number) => String(part).padStart(2, "0");
+  const base = `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(
+    date.getHours(),
+  )}:${pad(date.getMinutes())}`;
+  return withSeconds ? `${base}:${pad(date.getSeconds())}` : base;
+}
+
+export type ChartAnimationStyle = "drop" | "draw" | "fade";
+
+export const CHART_ANIMATION_STYLES: readonly ChartAnimationStyle[] = [
+  "drop",
+  "draw",
+  "fade",
+];
+
+export const ANIMATION_STYLE_LABELS: Record<ChartAnimationStyle, string> = {
+  drop: "落线",
+  draw: "绘制",
+  fade: "淡入",
+};
+
+export const ANIMATION_STYLE_HINTS: Record<ChartAnimationStyle, string> = {
+  drop: "落线：曲线从顶部落入；实时更新仍保留平滑过渡",
+  draw: "绘制：从左向右展开；实时更新仍保留平滑过渡",
+  fade: "淡入：整图渐显；实时更新仍保留平滑过渡",
+};
+
+export const LINE_WIDTH_MIN = 1;
+export const LINE_WIDTH_MAX = 5;
+export const LINE_WIDTH_STEP = 0.5;
+export const WHEEL_STEP_MIN = 0.5;
+export const WHEEL_STEP_MAX = 0.95;
+export const WHEEL_STEP_STEP = 0.05;
+export const WHEEL_STEP_DEFAULT = 0.8;
+
+export function normalizeAnimationStyle(value: unknown): ChartAnimationStyle {
+  return value === "draw" || value === "fade" || value === "drop" ? value : "drop";
+}
+
+export function normalizeLineWidth(value: unknown): number {
+  const raw = typeof value === "number" && Number.isFinite(value) ? value : 2.5;
+  const stepped = Math.round(raw / LINE_WIDTH_STEP) * LINE_WIDTH_STEP;
+  return Math.min(LINE_WIDTH_MAX, Math.max(LINE_WIDTH_MIN, stepped));
+}
+
+export function normalizeWheelStep(value: unknown): number {
+  const raw =
+    typeof value === "number" && Number.isFinite(value) ? value : WHEEL_STEP_DEFAULT;
+  const stepped = Math.round(raw / WHEEL_STEP_STEP) * WHEEL_STEP_STEP;
+  const normalized = Math.round(stepped * 100) / 100;
+  return Math.min(WHEEL_STEP_MAX, Math.max(WHEEL_STEP_MIN, normalized));
 }
 
 export function movingAverage(values: number[], window: number): number[] {

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { EChartsCoreOption } from "echarts/core";
 import type { TaskAnalysis } from "../../../lib/api";
+import { Button } from "../../../components/ui/Button";
 import { formatClock, formatNumber } from "../../../lib/format";
 import {
   ITEM_SERIES,
@@ -11,12 +12,14 @@ import {
   requestCounts,
   type AnalysisMode,
   type AxisMode,
+  type ChartAnimationStyle,
   type ChartMode,
   type LineMode,
   type SeriesVisibility,
 } from "./analysis";
 import { colorForToken, readChartTheme, type ChartTheme } from "./chartTheme";
 import { loadChartRuntime, type ChartInstance } from "./chartRuntime";
+import { usePrefersReducedMotion } from "./useMediaQuery";
 
 interface ThroughputChartProps {
   analysis: TaskAnalysis;
@@ -31,13 +34,24 @@ interface ThroughputChartProps {
   smoothingBuckets: number;
   splitX: boolean;
   animationEnabled: boolean;
+  animationStyle: ChartAnimationStyle;
   zoomResetKey: number;
   onZoomChange: (start: number, end: number) => void;
   wheelWindowEnabled: boolean;
+  wheelStep: number;
   onWindowAdjustFactor: (factor: number) => void;
 }
 
 const TEST_MODE = import.meta.env.MODE === "test";
+const CHART_FONT_SIZE = 12;
+const TOOLTIP_HEADING_SIZE = 14;
+const CHART_FONT_FAMILY =
+  'ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+const CHART_REVEAL_CLASS = "chart-reveal";
+const CHART_ENTER_CLASS = "chart-enter";
+const DROP_ENTRY_DURATION_MS = 900;
+const DROP_ENTRY_DELAY_MS = 50;
+const UPDATE_DURATION_MS = 300;
 
 type SeriesDef = (typeof ITEM_SERIES)[number] | (typeof REQUEST_SERIES)[number];
 
@@ -91,7 +105,11 @@ function areaGradient(color: string): Record<string, unknown> {
   };
 }
 
-function tooltipFormatter(mode: AnalysisMode, analysis: TaskAnalysis, muted: string) {
+function tooltipFormatter(
+  mode: AnalysisMode,
+  analysis: TaskAnalysis,
+  theme: ChartTheme,
+) {
   const itemSuffix =
     analysis.scope.task_type === "discovery"
       ? mode === "rate"
@@ -115,10 +133,10 @@ function tooltipFormatter(mode: AnalysisMode, analysis: TaskAnalysis, muted: str
           item.value === null || item.value === undefined
             ? "—"
             : formatNumber(Number(item.value));
-        return `<div style="display:flex;align-items:center;gap:8px;justify-content:space-between;min-width:168px;line-height:20px"><span>${item.marker ?? ""}${item.seriesName ?? ""}</span><strong>${value}${suffix}</strong></div>`;
+        return `<div style="display:flex;align-items:center;gap:8px;justify-content:space-between;min-width:168px;line-height:20px"><span>${item.marker ?? ""}${item.seriesName ?? ""}</span><strong style="font-variant-numeric:tabular-nums">${value}${suffix}</strong></div>`;
       })
       .join("");
-    return `<div style="font-size:12px"><div style="margin-bottom:4px;color:${muted}">${title}</div>${lines}</div>`;
+    return `<div style="font-family:${CHART_FONT_FAMILY};font-size:${CHART_FONT_SIZE}px"><div style="margin-bottom:4px;color:${theme.ink};font-size:${TOOLTIP_HEADING_SIZE}px;font-weight:600">${title}</div><div style="color:${theme.ink3};margin-bottom:4px;font-size:${CHART_FONT_SIZE}px">${mode === "rate" ? "每桶实际值" : "累计值"} · 按本地时间</div>${lines}</div>`;
   };
 }
 
@@ -152,7 +170,8 @@ function xAxisOption(
     axisLabel: {
       show,
       color: theme.ink3,
-      fontSize: 10,
+      fontSize: CHART_FONT_SIZE,
+      fontFamily: CHART_FONT_FAMILY,
       hideOverlap: true,
       interval: points.length <= 16 ? 0 : "auto",
       rotate: narrow ? 90 : 0,
@@ -178,18 +197,32 @@ function valueAxis(spec: AxisSpec): Record<string, unknown> {
   return {
     type: "value" as const,
     name: ticksShow ? name : "",
+    nameGap: 12,
     position: side,
     offset,
     show: axisShow,
-    nameTextStyle: { color, fontSize: 10, fontWeight: 600 },
+    nameTextStyle: {
+      color,
+      fontSize: CHART_FONT_SIZE,
+      fontFamily: CHART_FONT_FAMILY,
+      fontWeight: 600,
+    },
     ...(axisMode === "adaptive" ? { scale: true } : { min: 0 }),
     minInterval: 1,
     splitLine:
       side === "left"
         ? { lineStyle: { color: theme.line, type: "dashed", opacity: 0.72 } }
         : { show: false },
-    axisLabel: { show: ticksShow, color, fontSize: 11, fontWeight: 600, margin: 6 },
     axisLine: { show: ticksShow, lineStyle: { color } },
+    axisTick: { show: false },
+    axisLabel: {
+      show: ticksShow,
+      color,
+      fontSize: CHART_FONT_SIZE,
+      fontFamily: CHART_FONT_FAMILY,
+      fontWeight: 600,
+      margin: 6,
+    },
   };
 }
 
@@ -203,6 +236,7 @@ function seriesOptionFor(
   >,
   yAxisIndex: number,
   withArea: boolean,
+  symbolSize: number,
 ): Record<string, unknown> {
   const color = colorForToken(theme, s.color);
   const dotted = "dotted" in s && s.dotted;
@@ -213,7 +247,7 @@ function seriesOptionFor(
     data: valuesOf(analysis, s, props.mode, props.smooth, props.smoothingBuckets),
     showSymbol: props.showSymbols,
     symbol: "circle",
-    symbolSize: props.showSymbols ? 5 : 0,
+    symbolSize: props.showSymbols ? symbolSize : 0,
     smooth: props.lineMode === "smooth" ? 0.42 : false,
     connectNulls: false,
     lineStyle: {
@@ -240,22 +274,101 @@ function tooltipOption(
     borderColor: theme.lineStrong,
     borderWidth: 1,
     padding: [8, 10],
-    textStyle: { color: theme.ink, fontSize: 12 },
+    textStyle: {
+      color: theme.ink,
+      fontSize: CHART_FONT_SIZE,
+      fontFamily: CHART_FONT_FAMILY,
+    },
+    formatter: tooltipFormatter(mode, analysis, theme),
     axisPointer: {
       type: "line",
       lineStyle: { color: theme.lineStrong, type: "dashed" },
     },
-    formatter: tooltipFormatter(mode, analysis, theme.ink3),
   };
 }
 
-const insideZoom = (wheelZoomEnabled: boolean) => ({
+const insideZoom = () => ({
   type: "inside" as const,
-  zoomOnMouseWheel: wheelZoomEnabled,
+  zoomOnMouseWheel: false,
   moveOnMouseMove: false,
   brushSelect: false,
   preventDefaultMouseWheel: true,
 });
+
+function stopChartAnimation(chart: ChartInstance): void {
+  try {
+    const zr = chart.getZr() as unknown as {
+      animation?: { stop?: () => void };
+      storage?: {
+        getDisplayList?: (
+          update?: boolean,
+          includeIgnore?: boolean,
+        ) => Array<{
+          stopAnimation?: (scope?: string, forwardToLast?: boolean) => void;
+        }>;
+      };
+      refreshImmediately?: (noAnimationUpdate?: boolean) => void;
+    };
+    const list = zr.storage?.getDisplayList?.(false, true) ?? [];
+    for (const element of list) {
+      try {
+        element.stopAnimation?.(undefined, true);
+      } catch {
+        // 单个元素没有动画时忽略。
+      }
+    }
+    zr.animation?.stop?.();
+    zr.refreshImmediately?.(true);
+  } catch {
+    // 尚无进行中的动画时忽略。
+  }
+}
+
+function raiseOption(option: EChartsCoreOption): EChartsCoreOption {
+  const series = (option as { series?: Array<Record<string, unknown>> }).series;
+  if (!Array.isArray(series)) return option;
+  const raised = series.map((entry) => {
+    if (!entry || entry.type !== "line" || !Array.isArray(entry.data)) {
+      return entry;
+    }
+    let top: number | null = null;
+    for (const value of entry.data as unknown[]) {
+      if (typeof value === "number" && Number.isFinite(value)) {
+        top = top === null ? value : Math.max(top, value);
+      }
+    }
+    if (top === null) return entry;
+    return {
+      ...entry,
+      data: (entry.data as unknown[]).map((value) =>
+        typeof value === "number" && Number.isFinite(value) ? top : value,
+      ),
+    };
+  });
+  return { ...option, series: raised } as EChartsCoreOption;
+}
+
+function staticOption(option: EChartsCoreOption, animation = false): EChartsCoreOption {
+  return {
+    ...option,
+    animation,
+    animationDuration: 0,
+    animationDurationUpdate: 0,
+  } as EChartsCoreOption;
+}
+
+function animatedUpdateOption(
+  option: EChartsCoreOption,
+  updateDuration: number,
+): EChartsCoreOption {
+  return {
+    ...option,
+    animation: true,
+    animationDuration: 0,
+    animationDurationUpdate: updateDuration,
+    animationEasingUpdate: "cubicOut",
+  } as EChartsCoreOption;
+}
 
 export function ThroughputChart(props: ThroughputChartProps) {
   const { analysis, mode, chartMode, visibility } = props;
@@ -268,43 +381,92 @@ export function ThroughputChart(props: ThroughputChartProps) {
   const observerRef = useRef<ResizeObserver | null>(null);
   const programmaticRef = useRef(false);
   const internalZoomRef = useRef({ start: 0, end: 100 });
-  const fallTokenRef = useRef(0);
   const onZoomRef = useRef(props.onZoomChange);
   const pointsLenRef = useRef(0);
   const wheelAdjustRef = useRef(props.onWindowAdjustFactor);
+  const wheelEnabledRef = useRef(props.wheelWindowEnabled);
+  const wheelStepRef = useRef(props.wheelStep);
+  const dropTimersRef = useRef<number[]>([]);
+  const cssCleanupsRef = useRef(new Map<HTMLElement, () => void>());
+  const appliedMetaRef = useRef<{
+    generation: number;
+    structureKey: string;
+    animationEnabled: boolean;
+    animationStyle: ChartAnimationStyle;
+  } | null>(null);
+
   useEffect(() => {
     onZoomRef.current = props.onZoomChange;
     pointsLenRef.current = analysis.series.points.length;
     wheelAdjustRef.current = props.onWindowAdjustFactor;
+    wheelEnabledRef.current = props.wheelWindowEnabled;
+    wheelStepRef.current = props.wheelStep;
   });
 
-  // 滚轮调窗（可选，默认关）：捕获阶段接管图上滚轮并阻止页面滚动与 ECharts 缩放，上滚收窄、下滚放大。
+  const reducedMotion = usePrefersReducedMotion();
+  const effectiveAnimation = props.animationEnabled && !reducedMotion;
+
+  const clearPendingDrop = () => {
+    for (const timer of dropTimersRef.current) window.clearTimeout(timer);
+    dropTimersRef.current = [];
+  };
+
+  const clearCssAnimation = (element: HTMLElement | null) => {
+    if (!element) return;
+    const cleanup = cssCleanupsRef.current.get(element);
+    if (cleanup) {
+      cleanup();
+      cssCleanupsRef.current.delete(element);
+    }
+    element.classList.remove(CHART_REVEAL_CLASS, CHART_ENTER_CLASS);
+  };
+
+  const clearAllCssAnimations = () => {
+    for (const element of [...cssCleanupsRef.current.keys()]) {
+      clearCssAnimation(element);
+    }
+  };
+
+  const playCssAnimation = (element: HTMLElement, className: string) => {
+    clearCssAnimation(element);
+    void element.offsetWidth;
+    element.classList.add(className);
+    const onEnd = (event: AnimationEvent) => {
+      if (event.target !== element) return;
+      element.removeEventListener("animationend", onEnd);
+      cssCleanupsRef.current.delete(element);
+      element.classList.remove(className);
+    };
+    element.addEventListener("animationend", onEnd);
+    cssCleanupsRef.current.set(element, () => {
+      element.removeEventListener("animationend", onEnd);
+      element.classList.remove(className);
+    });
+  };
+
+  // 滚轮调节窗口（可选，默认关）：关闭时只阻止 ECharts 收到滚轮，页面正常滚动；
+  // 开启后拦截默认滚动，上滚收窄、下滚放大，步进来自显示设置。
   useEffect(() => {
-    if (!props.wheelWindowEnabled || TEST_MODE) return;
+    if (TEST_MODE) return;
     const el = wrapRef.current;
     if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      wheelAdjustRef.current(e.deltaY < 0 ? 0.8 : 1.25);
+    const onWheel = (event: WheelEvent) => {
+      event.stopPropagation();
+      if (!wheelEnabledRef.current) {
+        return;
+      }
+      event.preventDefault();
+      const step = Math.min(0.95, Math.max(0.5, wheelStepRef.current || 0.8));
+      wheelAdjustRef.current(event.deltaY > 0 ? 1 / step : step);
     };
     el.addEventListener("wheel", onWheel, { capture: true, passive: false });
     return () => el.removeEventListener("wheel", onWheel, { capture: true });
-  }, [props.wheelWindowEnabled]);
+  }, []);
 
   const [generation, setGeneration] = useState(0);
   const [error, setError] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
   const [narrow, setNarrow] = useState(false);
-
-  const reducedMotion = useMemo(
-    () =>
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-    [],
-  );
-  const effectiveAnimation = props.animationEnabled && !reducedMotion;
 
   const hasPoints = analysis.series.points.length > 0;
   const points = analysis.series.points;
@@ -351,8 +513,7 @@ export function ThroughputChart(props: ThroughputChartProps) {
     if (!el || el.dataset.brushBound) return;
     el.dataset.brushBound = "1";
     const overlay = document.createElement("div");
-    overlay.style.cssText =
-      "position:absolute;border:1.5px dashed #4f46e5;background:rgba(79,70,229,.08);border-radius:4px;pointer-events:none;display:none;z-index:5";
+    overlay.className = "chart-box-zoom-overlay";
     el.appendChild(overlay);
     let start: { x: number; y: number } | null = null;
     el.addEventListener("pointerdown", (e) => {
@@ -365,7 +526,7 @@ export function ThroughputChart(props: ThroughputChartProps) {
       overlay.style.width = "0px";
       overlay.style.height = "0px";
     });
-    window.addEventListener("pointermove", (e) => {
+    const onMove = (e: PointerEvent) => {
       if (!start) return;
       const r = el.getBoundingClientRect();
       const x = e.clientX - r.left;
@@ -374,8 +535,8 @@ export function ThroughputChart(props: ThroughputChartProps) {
       overlay.style.top = `${Math.min(start.y, y)}px`;
       overlay.style.width = `${Math.abs(x - start.x)}px`;
       overlay.style.height = `${Math.abs(y - start.y)}px`;
-    });
-    window.addEventListener("pointerup", (e) => {
+    };
+    const onUp = (e: PointerEvent) => {
       if (!start) return;
       const r = el.getBoundingClientRect();
       const x1 = Math.min(start.x, e.clientX - r.left);
@@ -406,7 +567,23 @@ export function ThroughputChart(props: ThroughputChartProps) {
       }
       programmaticRef.current = false;
       handleUserZoom(sPct, ePct, key);
-    });
+    };
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointercancel", onUp);
+  }
+
+  function disposeInstance(key: string) {
+    const inst = chartsRef.current.get(key);
+    if (!inst) return;
+    const el = inst.getDom();
+    clearCssAnimation(el);
+    try {
+      inst.dispose();
+    } catch {
+      // 卸载瞬间实例可能已释放。
+    }
+    chartsRef.current.delete(key);
   }
 
   function ensureInstance(
@@ -414,71 +591,76 @@ export function ThroughputChart(props: ThroughputChartProps) {
     el: HTMLDivElement | null | undefined,
   ): ChartInstance | null {
     if (!el || !runtimeRef.current) return null;
-    let inst = chartsRef.current.get(key);
-    if (!inst) {
-      inst = runtimeRef.current.init(el, undefined, { renderer: "canvas" });
-      chartsRef.current.set(key, inst);
-      bindEvents(key, inst);
-      attachBrush(el, key);
-      observerRef.current?.observe(el);
+    const existing = chartsRef.current.get(key);
+    if (existing) {
+      if (existing.getDom() === el) return existing;
+      disposeInstance(key);
     }
+    const inst = runtimeRef.current.init(el, undefined, { renderer: "canvas" });
+    chartsRef.current.set(key, inst);
+    bindEvents(key, inst);
+    attachBrush(el, key);
+    observerRef.current?.observe(el);
     return inst;
   }
 
-  function applyOption(inst: ChartInstance, option: EChartsCoreOption, fall: boolean) {
-    const token = ++fallTokenRef.current;
-    if (fall && effectiveAnimation) {
-      const series =
-        (option as { series?: Array<Record<string, unknown>> }).series ?? [];
-      const flatSeries = series.map((s) => {
-        const data = (s.data as Array<number | null>) ?? [];
-        const nums = data.filter((v): v is number => v !== null && v !== undefined);
-        const top = nums.length ? Math.max(...nums) : 0;
-        return {
-          ...s,
-          data: data.map((v) => (v === null || v === undefined ? null : top)),
-        };
-      });
-      inst.setOption(
-        {
-          ...option,
-          series: flatSeries,
-          animation: true,
-          animationDuration: 0,
-        } as EChartsCoreOption,
-        { notMerge: true },
-      );
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          if (fallTokenRef.current !== token) return;
-          inst.setOption(
-            {
-              ...option,
-              animation: true,
-              animationDurationUpdate: 900,
-              animationEasingUpdate: "cubicOut",
-            } as EChartsCoreOption,
-            { notMerge: true },
-          );
-        }),
-      );
-    } else {
-      inst.setOption(
-        {
-          ...option,
-          animation: effectiveAnimation,
-          animationDurationUpdate: 0,
-        } as EChartsCoreOption,
-        { notMerge: true },
-      );
+  function applyOption(
+    inst: ChartInstance,
+    option: EChartsCoreOption,
+    replay: boolean,
+    style: ChartAnimationStyle,
+  ) {
+    const el = inst.getDom();
+    if (!el) return;
+    if (!effectiveAnimation) {
+      clearCssAnimation(el);
+      stopChartAnimation(inst);
+      inst.setOption(staticOption(option), { notMerge: true });
+      return;
     }
+
+    if (replay) {
+      clearCssAnimation(el);
+      stopChartAnimation(inst);
+      if (style === "draw") {
+        inst.setOption(staticOption(option), { notMerge: true });
+        playCssAnimation(el, CHART_REVEAL_CLASS);
+        return;
+      }
+      if (style === "fade") {
+        inst.setOption(staticOption(option), { notMerge: true });
+        playCssAnimation(el, CHART_ENTER_CLASS);
+        return;
+      }
+      inst.setOption(staticOption(raiseOption(option)), { notMerge: true });
+      const timer = window.setTimeout(() => {
+        dropTimersRef.current = dropTimersRef.current.filter(
+          (candidate) => candidate !== timer,
+        );
+        if (![...chartsRef.current.values()].includes(inst)) return;
+        try {
+          inst.setOption(animatedUpdateOption(option, DROP_ENTRY_DURATION_MS), {
+            notMerge: false,
+          });
+        } catch {
+          // 容器在延迟期间卸载时忽略。
+        }
+      }, DROP_ENTRY_DELAY_MS);
+      dropTimersRef.current.push(timer);
+      return;
+    }
+
+    inst.setOption(animatedUpdateOption(option, UPDATE_DURATION_MS), {
+      notMerge: false,
+    });
   }
 
   // 初始化（合图/分图切换或重试时重建实例；系列增减由 ensureInstance 补建）
   useEffect(() => {
     if (TEST_MODE || !hasPoints) return;
     let cancelled = false;
-    fallTokenRef.current++;
+    const charts = chartsRef.current;
+    clearPendingDrop();
     void (async () => {
       try {
         const runtime = await loadChartRuntime();
@@ -497,19 +679,28 @@ export function ThroughputChart(props: ThroughputChartProps) {
         if (wrapRef.current) observerRef.current.observe(wrapRef.current);
         if (!split) ensureInstance("main", mainRef.current);
         if (points.length >= 2) ensureInstance("slider", sliderRef.current);
+        appliedMetaRef.current = null;
         setGeneration((v) => v + 1);
       } catch {
         if (!cancelled) setError(true);
       }
     })();
-    const chartsAtCleanup = chartsRef.current;
     return () => {
       cancelled = true;
+      clearPendingDrop();
+      clearAllCssAnimations();
       observerRef.current?.disconnect();
       observerRef.current = null;
-      chartsAtCleanup.forEach((inst) => inst.dispose());
-      chartsAtCleanup.clear();
+      charts.forEach((inst) => {
+        try {
+          inst.dispose();
+        } catch {
+          // 忽略卸载阶段异常。
+        }
+      });
+      charts.clear();
       runtimeRef.current = null;
+      appliedMetaRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chartMode, hasPoints, retryKey]);
@@ -525,15 +716,10 @@ export function ThroughputChart(props: ThroughputChartProps) {
     dispatchZoomAll(0, 100);
   }, [props.zoomResetKey]);
 
-  const applyFall = useRef(true);
-  useEffect(() => {
-    applyFall.current = true;
-  }, [chartMode]);
-
   useEffect(() => {
     if (TEST_MODE || !generation || !hasPoints) return;
+    clearPendingDrop();
     const theme = readChartTheme(wrapRef.current ?? document.documentElement);
-    const fall = applyFall.current;
     const { start: zStart, end: zEnd } = internalZoomRef.current;
     const styleProps = {
       mode: props.mode,
@@ -549,8 +735,28 @@ export function ThroughputChart(props: ThroughputChartProps) {
       start: zStart,
       end: zEnd,
     };
+    const visibleKey = visibleSeries.map((s) => s.key).join(",");
+    const structureKey = `${chartMode}|${visibleKey}|${props.splitX ? "x" : "n"}|${
+      narrow ? "n" : "w"
+    }`;
+    const previousMeta = appliedMetaRef.current;
+    const replay =
+      previousMeta === null ||
+      previousMeta.generation !== generation ||
+      previousMeta.structureKey !== structureKey ||
+      previousMeta.animationEnabled !== effectiveAnimation ||
+      previousMeta.animationStyle !== props.animationStyle;
+    appliedMetaRef.current = {
+      generation,
+      structureKey,
+      animationEnabled: effectiveAnimation,
+      animationStyle: props.animationStyle,
+    };
 
     if (!split) {
+      for (const key of [...chartsRef.current.keys()]) {
+        if (key.startsWith("mini:")) disposeInstance(key);
+      }
       const inst = ensureInstance("main", mainRef.current);
       if (inst) {
         // 严格对应：一条可见曲线对应一条纵轴（轴数=可见系列数），首条在左、其余右侧错开，轴名即系列名、刻度色即系列色，关一条收一条。
@@ -560,7 +766,15 @@ export function ThroughputChart(props: ThroughputChartProps) {
           .map((key) => allSeries.find((s) => s.key === key))
           .filter((s): s is SeriesDef => Boolean(s));
         const series = ordered.map((s, idx) =>
-          seriesOptionFor(analysis, s, theme, styleProps, idx, s.key === "processed"),
+          seriesOptionFor(
+            analysis,
+            s,
+            theme,
+            styleProps,
+            idx,
+            s.key === "processed",
+            narrow ? 4 : 5,
+          ),
         );
         const yAxis: Array<Record<string, unknown>> = ordered.map((s, idx) =>
           valueAxis({
@@ -576,8 +790,7 @@ export function ThroughputChart(props: ThroughputChartProps) {
         );
         const rightAxes = Math.max(0, ordered.length - 1);
         const option: EChartsCoreOption = {
-          animationDuration: 220,
-          animationDurationUpdate: 0,
+          textStyle: { fontFamily: CHART_FONT_FAMILY },
           tooltip: tooltipOption(analysis, mode, theme),
           grid: {
             left: 10,
@@ -589,20 +802,26 @@ export function ThroughputChart(props: ThroughputChartProps) {
           xAxis: xAxisOption(points, theme, true, narrow),
           yAxis: yAxis as never,
           series: series as never,
-          dataZoom: [insideZoom(!props.wheelWindowEnabled), hiddenSlider],
+          dataZoom: [insideZoom(), hiddenSlider],
         };
-        applyOption(inst, option, fall);
+        applyOption(inst, option, replay, props.animationStyle);
         requestAnimationFrame(() => inst.resize());
       }
     } else {
+      if (chartsRef.current.has("main")) disposeInstance("main");
+      const visibleKeys = new Set(visibleSeries.map((s) => `mini:${s.key}`));
+      for (const key of [...chartsRef.current.keys()]) {
+        if (key.startsWith("mini:") && !visibleKeys.has(key)) {
+          disposeInstance(key);
+        }
+      }
       visibleSeries.forEach((s) => {
         const el = miniRefs.current.get(s.key);
         const inst = ensureInstance(`mini:${s.key}`, el);
         if (!inst) return;
         const color = colorForToken(theme, s.color);
         const option: EChartsCoreOption = {
-          animationDuration: 200,
-          animationDurationUpdate: 0,
+          textStyle: { fontFamily: CHART_FONT_FAMILY },
           tooltip: tooltipOption(analysis, mode, theme),
           grid: {
             left: 8,
@@ -624,13 +843,14 @@ export function ThroughputChart(props: ThroughputChartProps) {
               theme,
             }),
           ] as never,
-          series: [seriesOptionFor(analysis, s, theme, styleProps, 0, true)] as never,
-          dataZoom: [insideZoom(!props.wheelWindowEnabled), hiddenSlider],
+          series: [
+            seriesOptionFor(analysis, s, theme, styleProps, 0, true, narrow ? 4 : 5),
+          ] as never,
+          dataZoom: [insideZoom(), hiddenSlider],
         };
-        applyOption(inst, option, fall);
+        applyOption(inst, option, replay, props.animationStyle);
         requestAnimationFrame(() => inst.resize());
       });
-      // 已隐藏系列的小图实例在下次初始化时由 chartsRef 清理；此处不 setOption 隐藏图。
     }
 
     if (points.length >= 2 && visibleSeries.length > 0) {
@@ -642,6 +862,7 @@ export function ThroughputChart(props: ThroughputChartProps) {
         );
         const option: EChartsCoreOption = {
           animation: false,
+          textStyle: { fontFamily: CHART_FONT_FAMILY },
           grid: { left: 10, right: 16, top: 4, bottom: 2, containLabel: true },
           xAxis: {
             type: "category",
@@ -681,7 +902,12 @@ export function ThroughputChart(props: ThroughputChartProps) {
                 color: sliderColor,
                 borderColor: theme.surface,
               },
-              textStyle: { color: theme.ink3, fontSize: 9 },
+              moveHandleStyle: { color: sliderColor },
+              textStyle: {
+                color: theme.ink3,
+                fontSize: CHART_FONT_SIZE,
+                fontFamily: CHART_FONT_FAMILY,
+              },
               start: zStart,
               end: zEnd,
             },
@@ -690,8 +916,9 @@ export function ThroughputChart(props: ThroughputChartProps) {
         sinst.setOption(option, { notMerge: true });
         requestAnimationFrame(() => sinst.resize());
       }
+    } else if (chartsRef.current.has("slider")) {
+      disposeInstance("slider");
     }
-    applyFall.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     analysis,
@@ -706,7 +933,8 @@ export function ThroughputChart(props: ThroughputChartProps) {
     props.smooth,
     props.smoothingBuckets,
     props.splitX,
-    props.wheelWindowEnabled,
+    props.animationStyle,
+    effectiveAnimation,
     visibility,
     retryKey,
   ]);
@@ -733,18 +961,20 @@ export function ThroughputChart(props: ThroughputChartProps) {
   return (
     <div ref={wrapRef} className="space-y-3">
       {error ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-warning/25 bg-warning-soft px-4 py-3 text-sm leading-6 text-warning">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-panel border border-warning/25 bg-warning-soft px-4 py-3 text-sm leading-6 text-warning">
           <span>图表加载失败；下方数据表仍可查看。</span>
-          <button
+          <Button
             type="button"
-            className="rounded-control border border-warning/30 px-2.5 py-1 text-xs font-medium hover:bg-warning/10"
+            variant="secondary"
+            size="sm"
+            className="h-10 border-warning/30 bg-surface px-2.5 text-sm text-warning hover:bg-warning-soft/70 lg:h-8"
             onClick={() => {
               setError(false);
               setRetryKey((v) => v + 1);
             }}
           >
             重试图表
-          </button>
+          </Button>
         </div>
       ) : null}
       {/* 两分支容器必须用不同 key：同位置 div 会被 React 复用同一 DOM 节点，ECharts 的命令式子节点会与 React 删除冲突（removeChild 崩溃）。 */}
@@ -757,7 +987,7 @@ export function ThroughputChart(props: ThroughputChartProps) {
                 if (el) miniRefs.current.set(s.key, el);
                 else miniRefs.current.delete(s.key);
               }}
-              className="h-[110px] w-full lg:h-[150px]"
+              className={`relative w-full ${props.splitX ? "h-[190px]" : "h-[150px]"}`}
               role="img"
               aria-label={`${s.label}曲线（分图）。完整数值见下方数据表。`}
             />
@@ -767,7 +997,7 @@ export function ThroughputChart(props: ThroughputChartProps) {
         <div
           key="throughput-main"
           ref={mainRef}
-          className="h-[300px] w-full sm:h-[460px]"
+          className="relative h-[300px] w-full sm:h-[460px]"
           role="img"
           aria-label="产出与失败曲线。完整数值见下方数据表。"
         />

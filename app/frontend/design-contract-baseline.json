@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-09",
+  "updated": "2026-12-16",
   "policy": "docs/120-前端开发契约.md",
   "exceptions": [
     {
@@ -24,13 +24,6 @@
       "review": "预览工具栏下一次改版时评估 Select 紧凑变体；不得新增原生选择器。"
     },
     {
-      "file": "src/features/tasks/TaskDetailPage.tsx",
-      "pattern": "select",
-      "count": 1,
-      "reason": "任务详情筛选区的既有紧凑选择器。",
-      "review": "任务详情筛选下一次改版时迁移 Select；不得新增原生选择器。"
-    },
-    {
       "file": "src/features/tasks/analysis/AnalysisDataTable.tsx",
       "pattern": "table",
       "count": 1,
@@ -45,11 +38,11 @@
       "review": "发现路径改版时迁移 DataTable。"
     },
     {
-      "file": "src/features/tasks/analysis/RunAnalysisPanel.tsx",
+      "file": "src/features/tasks/TaskDetailPage.tsx",
       "pattern": "select",
-      "count": 2,
-      "reason": "运行分析的范围／分组选择器，需要与图表控件同高。",
-      "review": "运行分析工具栏下一次改版时迁移 Select 紧凑变体；不得新增原生选择器。"
+      "count": 1,
+      "reason": "任务详情筛选区的既有紧凑选择器。",
+      "review": "任务详情筛选下一次改版时迁移 Select；不得新增原生选择器。"
     },
     {
       "file": "src/features/workbench/WorkbenchLogView.tsx",
