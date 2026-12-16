@@ -2811,6 +2811,27 @@ class BuildWorkflowTests(unittest.TestCase):
         )
         manager = self._manager(adapter, max_repair_rounds=1)
         with self._client(manager) as client:
+            class HealthyProxyMonitor:
+                def proxy_health(self, url: str, **kwargs: object) -> dict[str, object]:
+                    return {
+                        "ok": True,
+                        "url": url,
+                        "host": "127.0.0.1",
+                        "port": 17397,
+                        "error": "",
+                        "latency_ms": 0,
+                        "instance": None,
+                    }
+
+                def require_proxy_health(
+                    self, url: str, **kwargs: object
+                ) -> dict[str, object]:
+                    return self.proxy_health(url)
+
+                def unhealthy_message(self, health: dict[str, object]) -> str:
+                    return "代理入口不可达"
+
+            client.app.state.proxy_monitor = HealthyProxyMonitor()  # type: ignore[union-attr]
             record = manager.start(self.target)
             first = self._wait_ready(client, record.build_id)
             self.assertEqual(first["outcome"], "succeeded", first.get("error"))

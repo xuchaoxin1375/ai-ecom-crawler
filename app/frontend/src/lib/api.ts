@@ -2994,13 +2994,41 @@ export interface SiteRatePolicy {
   backoff_ms: number | null;
 }
 
+export const PROXY_UNHEALTHY_EVENT = "ecom:proxy-unhealthy";
+
+export interface ProxyHealthInstance {
+  id: string;
+  label: string;
+  status: string;
+  startable: boolean;
+  start_blocked_reason: string;
+}
+
+export interface ProxyHealthInfo {
+  ok: boolean;
+  url: string;
+  host: string;
+  port: number | null;
+  error: string;
+  latency_ms: number | null;
+  instance: ProxyHealthInstance | null;
+}
+
 export class ApiError extends Error {
   status: number;
+  code: string;
+  details: Record<string, unknown>;
 
-  constructor(message: string, status: number) {
+  constructor(
+    message: string,
+    status: number,
+    options: { code?: string; details?: Record<string, unknown> } = {},
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = options.code ?? "";
+    this.details = options.details ?? {};
   }
 }
 
@@ -3014,35 +3042,59 @@ function query(params: Record<string, string | number | boolean | undefined>): s
   return text ? `?${text}` : "";
 }
 
-async function errorMessage(response: Response): Promise<string> {
+function notifyProxyUnhealthy(details: Record<string, unknown>): void {
+  if (typeof window === "undefined") return;
+  const proxy = details.proxy;
+  if (typeof proxy !== "object" || proxy === null) return;
+  window.dispatchEvent(
+    new CustomEvent<ProxyHealthInfo>(PROXY_UNHEALTHY_EVENT, {
+      detail: proxy as ProxyHealthInfo,
+    }),
+  );
+}
+
+async function apiError(response: Response): Promise<ApiError> {
+  let message = `请求失败 (${response.status})`;
+  let code = "";
+  let details: Record<string, unknown> = {};
   try {
     const body = (await response.json()) as {
       detail?: unknown;
-      error?: { message?: unknown };
+      error?: { code?: unknown; message?: unknown; details?: unknown };
     };
-    if (typeof body.error?.message === "string") return body.error.message;
-    if (
-      typeof body.detail === "object" &&
-      body.detail !== null &&
-      "message" in body.detail &&
-      typeof (body.detail as { message?: unknown }).message === "string"
-    ) {
-      return (body.detail as { message: string }).message;
-    }
-    if (typeof body.detail === "string") return body.detail;
-    if (Array.isArray(body.detail)) {
-      return body.detail
+    if (typeof body.error?.message === "string") {
+      message = body.error.message;
+    } else if (typeof body.detail === "string") {
+      message = body.detail;
+    } else if (Array.isArray(body.detail)) {
+      message = body.detail
         .map((item) =>
           typeof item === "object" && item && "msg" in item
             ? String((item as { msg: unknown }).msg)
             : JSON.stringify(item),
         )
         .join("；");
+    } else if (typeof body.detail === "object" && body.detail !== null) {
+      const detail = body.detail as {
+        code?: unknown;
+        message?: unknown;
+        details?: unknown;
+      };
+      if (typeof detail.message === "string") message = detail.message;
+      if (typeof detail.code === "string") code = detail.code;
+      if (typeof detail.details === "object" && detail.details !== null) {
+        details = detail.details as Record<string, unknown>;
+      }
+    }
+    if (typeof body.error?.code === "string") code = body.error.code;
+    if (typeof body.error?.details === "object" && body.error.details !== null) {
+      details = body.error.details as Record<string, unknown>;
     }
   } catch {
     // Fall through to the status text.
   }
-  return `请求失败 (${response.status})`;
+  if (code === "PROXY_UNHEALTHY") notifyProxyUnhealthy(details);
+  return new ApiError(message, response.status, { code, details });
 }
 
 function redirectToLogin(): void {
@@ -3067,7 +3119,7 @@ async function getJson<T>(
     if (response.status === 401 && !url.startsWith("/api/auth/")) {
       redirectToLogin();
     }
-    throw new ApiError(await errorMessage(response), response.status);
+    throw await apiError(response);
   }
   return (await response.json()) as T;
 }
@@ -3198,7 +3250,7 @@ export async function exportPreferences(
   );
   if (!response.ok) {
     if (response.status === 401) redirectToLogin();
-    throw new ApiError(await errorMessage(response), response.status);
+    throw await apiError(response);
   }
   const disposition = response.headers.get("content-disposition") ?? "";
   const match = /filename="([^"]+)"/.exec(disposition);
@@ -3293,7 +3345,7 @@ async function sendJson<T>(
     if (response.status === 401 && !url.startsWith("/api/auth/")) {
       redirectToLogin();
     }
-    throw new ApiError(await errorMessage(response), response.status);
+    throw await apiError(response);
   }
   return (await response.json()) as T;
 }
@@ -3843,6 +3895,7 @@ export interface WorkbenchStartPreview {
   };
   warnings: WorkbenchStartWarning[];
   blockers: WorkbenchStartBlocker[];
+  proxy?: ProxyHealthInfo | null;
   can_start: boolean;
   requires_confirmation: boolean;
   requires_historical_ack?: boolean;
@@ -4953,7 +5006,7 @@ export async function downloadDiagnostics(
   });
   if (!response.ok) {
     if (response.status === 401) redirectToLogin();
-    throw new ApiError(await errorMessage(response), response.status);
+    throw await apiError(response);
   }
   const disposition = response.headers.get("content-disposition") ?? "";
   const match = /filename="([^"]+)"/.exec(disposition);
@@ -4983,6 +5036,10 @@ export interface ProxyInstanceSummary {
   meta: boolean;
   listener_count: number;
   source: string;
+  config_path?: string;
+  home?: string;
+  startable?: boolean;
+  start_blocked_reason?: string;
   last_seen: string | null;
   last_error: string;
   secret_set: boolean;
@@ -5311,6 +5368,8 @@ export interface ProxyManualInstanceSummary {
   label: string;
   controller: string;
   config_path: string;
+  home?: string;
+  binary_path?: string;
   secret_set: boolean;
 }
 
@@ -5510,6 +5569,22 @@ export interface ProxyActionResponse {
   result: Record<string, unknown>;
 }
 
+export interface ProxyInstanceStartResponse {
+  started: boolean;
+  instance: ProxyInstanceSummary;
+  pid: number | null;
+  log_path: string;
+}
+
+export function startProxyInstance(
+  instanceId: string,
+): Promise<ProxyInstanceStartResponse> {
+  return sendJson<ProxyInstanceStartResponse>(
+    `/api/proxies/instances/${encodeURIComponent(instanceId)}/start`,
+    "POST",
+  );
+}
+
 export interface ProxyWebshareSettingsUpdate {
   api_key?: string;
   download_url?: string;
@@ -5528,6 +5603,8 @@ export interface ProxyManualInstanceInput {
   label: string;
   controller: string;
   config_path: string;
+  home?: string;
+  binary_path?: string;
   secret: string;
 }
 

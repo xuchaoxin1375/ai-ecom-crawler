@@ -273,8 +273,10 @@ python -m uv run --project app ecom-crawler serve --db "$data\tasks.db" --out-ro
 - metacubexd：应用按固定版本 `1.278.1` 与 SHA-256 安装到 `<db 所在目录>/proxy/metacubexd/<version>/`（镜像优先，原站回退，保留 LICENSE 和 `config.js`），由应用同源托管 `/api/proxies/instances/{id}/panel/ui/`；面板的 controller HTTP 和 WebSocket 请求经应用回环代理转发，secret 只在服务端注入，不进入 iframe URL、localStorage 或日志。生成配置仍可选写 `external-ui: ./metacubexd-ui`，作为 mihomo 原生 `/ui/` 回退；实测 mihomo 只在启动时挂载该路由，热重载后仍 404，原生回退需要重启实例，应用面板不依赖重启。
 - 请求日志：实例详情「请求日志」页签通过应用 WS 代理连接 mihomo `/logs`，只消费打开页签之后的实时流，最多保留最近 500 条在浏览器内存；结构化显示时间、级别、来源、目标、规则和出口，支持级别阈值、搜索、暂停/继续、清空和自动跟随，不写服务端、不进入审计正文。窄屏只保留状态与搜索，级别和暂停/清空收进「筛选与操作」菜单。
 - 边界：不支持非回环 controller、TUN／系统代理管理、任务自动选出口或 v2rayN；应用面板只代理已发现回环实例的 controller，不提供远程 mihomo 或云面板；面板宽度小于 768px 时弹窗内改为新标签打开，不嵌入窄屏。
+- 离线实例与启动：实例页在在线实例列表下方展示离线实例（不进入切换器），显示 controller、mixed 端口、配置路径与不可启动原因；可启动项提供「启动」，`POST /api/proxies/instances/{id}/start` 按 `MIHOMO_BIN` → 手动实例 `binary_path` → PATH → 已装 Clash Verge 位置／在线进程解析二进制，按 `-d home`（手动 `home` → 本机 `mihomo.pid` 清单映射 → 配置所在目录）后台脱离启动并写 `proxy/logs/mihomo-<id>.log`，轮询控制口最多 8 秒后就绪标记在线；不提供停止或重启。只读实例拒绝启动写接口并隐藏启动按钮；手动实例可选登记 `home` 与 `binary_path`。
+- 代理健康门禁：所有带有效代理的启动／恢复／续采／复跑／构建入口在放行前对代理 URL 的 host:port 做 1.5 秒 TCP 检查（任务／构建代理 → 服务默认 `--proxy` → `ECOM_FETCH_PROXY`）；不可达返回 409 `PROXY_UNHEALTHY` 与 `details.proxy`（含回环端口匹配到的实例及可启动状态），不改变任务或构建状态；工作台启动预览返回 `proxy` 健康对象并把不可达加入阻断项；全局「代理入口不可达」弹窗与预览内均提供「启动 mihomo」（匹配且可启动时）和「打开代理监控」。
 - 分组、监听、连接、订阅、Webshare 池和 mihomo 配置组统一走 `components/ui/ListTable`（组合 `DataTable` 和标准工具条），提供列宽、列显隐、密度、排序和默认 `top-0`；宽表操作列固定在右侧，页面本身不横向溢出。
-- 设计见 [124](../docs/124-代理监控与出口控制设计.md)，spec 与验证记录见 [SPEC-124](../docs/specs/SPEC-124.md)。后端 `api` 组包含代理监控模块；前端使用共享 `ListTable`、`DataTable`、`Badge`、`MetricStrip` 和 `ConfirmActionDialog`。
+- 设计见 [124](../docs/124-代理监控与出口控制设计.md) 与 [132](../docs/132-代理健康检查与mihomo启动设计.md)，spec 与验证记录见 [SPEC-124](../docs/specs/SPEC-124.md) 与 [SPEC-132](../docs/specs/SPEC-132.md)。后端 `api` 组包含代理监控模块；前端使用共享 `ListTable`、`DataTable`、`Badge`、`MetricStrip` 和 `ConfirmActionDialog`。
 
 ## CLI
 

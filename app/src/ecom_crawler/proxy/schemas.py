@@ -59,6 +59,8 @@ class ProxyManualInstance(BaseModel):
     label: str = Field(default="", max_length=80)
     controller: str = Field(min_length=1, max_length=300)
     config_path: str = Field(default="", max_length=1000)
+    home: str = Field(default="", max_length=1000)
+    binary_path: str = Field(default="", max_length=1000)
     secret: str = Field(default="", max_length=500)
 
 

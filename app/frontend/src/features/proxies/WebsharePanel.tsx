@@ -342,6 +342,8 @@ function SettingsForm({
     label: "",
     controller: "",
     config_path: "",
+    home: "",
+    binary_path: "",
     secret: "",
   });
 
@@ -404,10 +406,19 @@ function SettingsForm({
       label: item.label,
       controller: item.controller,
       config_path: item.config_path,
+      home: item.home ?? "",
+      binary_path: item.binary_path ?? "",
       secret: "",
     }));
     onUpdateManual([...existing, draft]);
-    setDraft({ label: "", controller: "", config_path: "", secret: "" });
+    setDraft({
+      label: "",
+      controller: "",
+      config_path: "",
+      home: "",
+      binary_path: "",
+      secret: "",
+    });
   }
 
   function removeManual(controller: string) {
@@ -418,6 +429,8 @@ function SettingsForm({
           label: item.label,
           controller: item.controller,
           config_path: item.config_path,
+          home: item.home ?? "",
+          binary_path: item.binary_path ?? "",
           secret: "",
         })),
     );
@@ -729,6 +742,24 @@ function SettingsForm({
                 添加
               </Button>
             </div>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Input
+              aria-label="手动实例工作目录"
+              placeholder="工作目录（可选，默认配置所在目录）"
+              value={draft.home ?? ""}
+              disabled={readOnly || busy}
+              onChange={(event) => setDraft({ ...draft, home: event.target.value })}
+            />
+            <Input
+              aria-label="手动实例 mihomo 路径"
+              placeholder="mihomo 可执行文件（可选）"
+              value={draft.binary_path ?? ""}
+              disabled={readOnly || busy}
+              onChange={(event) =>
+                setDraft({ ...draft, binary_path: event.target.value })
+              }
+            />
           </div>
         </div>
       </div>

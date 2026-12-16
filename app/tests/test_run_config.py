@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
+from ecom_crawler.proxy.models import ProxyError
 from ecom_crawler.runtime.models import RuleVersion, Task, WorkItem, utc_now
 from ecom_crawler.runtime.runner import TaskRunner
 from ecom_crawler.runtime.store import TaskStore
@@ -21,6 +22,63 @@ CLIENT_HEADERS = {
     "Origin": "http://127.0.0.1:8765",
     "X-Requested-With": "XMLHttpRequest",
 }
+
+
+class StubProxyMonitor:
+    def __init__(self, healthy: bool = True) -> None:
+        self.healthy = healthy
+        self.started: list[str] = []
+
+    def proxy_health(self, url: str, **kwargs: object) -> dict[str, object]:
+        ok = self.healthy
+        return {
+            "ok": ok,
+            "url": str(url),
+            "host": "127.0.0.1",
+            "port": 17211,
+            "error": "" if ok else "连接被拒绝",
+            "latency_ms": 1 if ok else None,
+            "instance": (
+                None
+                if ok
+                else {
+                    "id": "mh-offline",
+                    "label": "mihomo/spider_lb_ch",
+                    "status": "offline",
+                    "startable": True,
+                    "start_blocked_reason": "",
+                }
+            ),
+        }
+
+    def unhealthy_message(self, health: dict[str, object]) -> str:
+        return (
+            f"代理入口不可达：{health.get('url')}（{health.get('error')}）。"
+            " 对应 mihomo 实例「mihomo/spider_lb_ch」未运行；"
+            "请在「代理监控」页启动后重试。"
+        )
+
+    def require_proxy_health(
+        self, url: str, **kwargs: object
+    ) -> dict[str, object]:
+        health = self.proxy_health(url)
+        if health["ok"]:
+            return health
+        raise ProxyError(
+            "PROXY_UNHEALTHY",
+            self.unhealthy_message(health),
+            409,
+            details={"proxy": health},
+        )
+
+    def start_instance(self, instance_id: str) -> dict[str, object]:
+        self.started.append(instance_id)
+        return {
+            "started": True,
+            "instance": {"id": instance_id, "status": "online"},
+            "pid": 4321,
+            "log_path": "log",
+        }
 
 
 class RunConfigApiTests(unittest.TestCase):
@@ -36,8 +94,11 @@ class RunConfigApiTests(unittest.TestCase):
             RULE_TEMPLATE.replace("__BASE__", "https://fixture.example"),
             encoding="utf-8",
         )
+        self.app = create_app(self.db_path, self.out_root, self.rules_dir)
+        self.proxy_stub = StubProxyMonitor(healthy=True)
+        self.app.state.proxy_monitor = self.proxy_stub
         self.client = TestClient(
-            create_app(self.db_path, self.out_root, self.rules_dir),
+            self.app,
             headers=CLIENT_HEADERS,
         )
         self.store = TaskStore(self.db_path)
@@ -471,6 +532,140 @@ class RunConfigApiTests(unittest.TestCase):
         assert task is not None
         self.assertIsNone(task.limits["max_products"])
         self.assertIsNone(task.limits["max_seconds"])
+
+    def test_start_preview_and_start_block_unhealthy_proxy(self) -> None:
+        _, node_id = self.create_task_node(proxy="http://127.0.0.1:17211")
+        self.proxy_stub.healthy = False
+
+        preview = self.client.get(f"/api/workbench/tasks/{node_id}/start-preview")
+        self.assertEqual(preview.status_code, 200, preview.text)
+        payload = preview.json()
+        self.assertFalse(payload["proxy"]["ok"])
+        self.assertEqual(payload["proxy"]["url"], "http://127.0.0.1:17211")
+        self.assertEqual(payload["proxy"]["instance"]["label"], "mihomo/spider_lb_ch")
+        self.assertFalse(payload["can_start"])
+        self.assertIn(
+            "PROXY_UNHEALTHY", [item["code"] for item in payload["blockers"]]
+        )
+        self.assertEqual(payload["blockers"][0]["code"], "PROXY_UNHEALTHY")
+
+        started = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={
+                "acknowledge_stale": True,
+                "acknowledge_unlimited": True,
+            },
+        )
+        self.assertEqual(started.status_code, 409, started.text)
+        error = started.json()["error"]
+        self.assertEqual(error["code"], "PROXY_UNHEALTHY")
+        self.assertFalse(error["details"]["proxy"]["ok"])
+        self.assertTrue(error["details"]["proxy"]["instance"]["startable"])
+        self.assertEqual(
+            self.store.list_workbench_task_runs(), []
+        )
+        definition = self.store.get_workbench_task_def(node_id)
+        self.assertIsNotNone(definition)
+        assert definition is not None
+        self.assertEqual(definition.proxy, "http://127.0.0.1:17211")
+
+        self.proxy_stub.healthy = True
+        preview_ok = self.client.get(
+            f"/api/workbench/tasks/{node_id}/start-preview"
+        ).json()
+        self.assertTrue(preview_ok["proxy"]["ok"])
+        self.assertTrue(preview_ok["can_start"])
+        started_ok = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={
+                "acknowledge_stale": True,
+                "acknowledge_unlimited": True,
+            },
+        )
+        self.assertEqual(started_ok.status_code, 202, started_ok.text)
+
+    def test_proxy_instance_start_route_wraps_errors(self) -> None:
+        response = self.client.post("/api/proxies/instances/mh-offline/start")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["started"])
+        self.assertEqual(self.proxy_stub.started, ["mh-offline"])
+
+        def fail(instance_id: str) -> dict[str, object]:
+            raise ProxyError(
+                "PROXY_CONFIG_MISSING",
+                "缺少配置",
+                409,
+                details={"instance_id": instance_id},
+            )
+
+        self.proxy_stub.start_instance = fail  # type: ignore[method-assign]
+        failed = self.client.post("/api/proxies/instances/mh-x/start")
+        self.assertEqual(failed.status_code, 409, failed.text)
+        self.assertEqual(failed.json()["error"]["code"], "PROXY_CONFIG_MISSING")
+        self.assertEqual(
+            failed.json()["error"]["details"], {"instance_id": "mh-x"}
+        )
+
+    def test_read_only_instance_blocks_proxy_start(self) -> None:
+        read_only_app = create_app(
+            self.db_path, self.out_root, self.rules_dir, read_only=True
+        )
+        with TestClient(read_only_app, headers=CLIENT_HEADERS) as client:
+            response = client.post("/api/proxies/instances/mh-x/start")
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.json()["error"]["code"], "READ_ONLY")
+
+    def test_resume_and_bulk_resume_check_proxy_health(self) -> None:
+        _, node_id = self.create_task_node(proxy="http://127.0.0.1:17211")
+        task_id = self.start_task(node_id)
+        self.store.request_pause(task_id)
+        self.assertEqual(self.store.get_task(task_id).state, "PAUSED")  # type: ignore[union-attr]
+
+        self.proxy_stub.healthy = False
+        blocked = self.client.post(f"/api/tasks/{task_id}/resume")
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        self.assertEqual(blocked.json()["error"]["code"], "PROXY_UNHEALTHY")
+        self.assertTrue(
+            blocked.json()["error"]["details"]["proxy"]["instance"]["startable"]
+        )
+        self.assertEqual(self.store.get_task(task_id).state, "PAUSED")  # type: ignore[union-attr]
+
+        bulk = self.client.post(
+            "/api/tasks/bulk/control",
+            json={"action": "resume", "task_ids": [task_id]},
+        )
+        self.assertEqual(bulk.status_code, 202, bulk.text)
+        result = bulk.json()
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(result["items"][0]["code"], "PROXY_UNHEALTHY")
+        self.assertFalse(result["items"][0]["ok"])
+        self.assertEqual(self.store.get_task(task_id).state, "PAUSED")  # type: ignore[union-attr]
+
+        self.proxy_stub.healthy = True
+        resumed = self.client.post(f"/api/tasks/{task_id}/resume")
+        self.assertEqual(resumed.status_code, 202, resumed.text)
+        self.assertEqual(self.store.get_task(task_id).state, "QUEUED")  # type: ignore[union-attr]
+
+    def test_continue_blocks_unhealthy_run_proxy(self) -> None:
+        _, node_id = self.create_task_node(proxy="http://127.0.0.1:17211")
+        task_id = self.start_task(node_id)
+        self.mark_budget_exhausted(
+            task_id, stop_detail="task budget exhausted", pending_products=1
+        )
+        self.proxy_stub.healthy = False
+        endpoint = f"/api/workbench/runs/{task_id}/config"
+        blocked = self.client.patch(endpoint, json={"action": "continue"})
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        self.assertEqual(blocked.json()["error"]["code"], "PROXY_UNHEALTHY")
+        self.assertEqual(
+            self.store.get_task(task_id).state, "FINISHED"  # type: ignore[union-attr]
+        )
+        self.proxy_stub.healthy = True
+        continued = self.client.patch(endpoint, json={"action": "continue"})
+        self.assertEqual(continued.status_code, 200, continued.text)
+        self.assertEqual(
+            self.store.get_task(task_id).state, "QUEUED"  # type: ignore[union-attr]
+        )
 
     def test_start_uses_formal_policy_and_site_rate(self) -> None:
         self.store.set_setting(

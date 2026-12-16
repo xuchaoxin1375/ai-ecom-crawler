@@ -208,6 +208,90 @@ it("shows the task headful setting for onboarding builds", async () => {
   expect(body).not.toHaveProperty("build_assist");
 });
 
+it("starts the matched offline instance from the proxy blocker and refetches", async () => {
+  const blocked: WorkbenchStartPreview = {
+    ...preview,
+    warnings: [],
+    requires_confirmation: false,
+    acknowledge: { stale_rule: false, unlimited_limits: false },
+    can_start: false,
+    blockers: [
+      {
+        code: "PROXY_UNHEALTHY",
+        message:
+          "代理入口不可达：http://127.0.0.1:17211（连接被拒绝）。 对应 mihomo 实例「mihomo/spider_lb_ch」未运行；请在「代理监控」页启动后重试。",
+      },
+    ],
+    proxy: {
+      ok: false,
+      url: "http://127.0.0.1:17211",
+      host: "127.0.0.1",
+      port: 17211,
+      error: "连接被拒绝",
+      latency_ms: null,
+      instance: {
+        id: "mh-offline",
+        label: "mihomo/spider_lb_ch",
+        status: "offline",
+        startable: true,
+        start_blocked_reason: "",
+      },
+    },
+  };
+  const healthy: WorkbenchStartPreview = {
+    ...blocked,
+    blockers: [],
+    can_start: true,
+    proxy: {
+      ok: true,
+      url: "http://127.0.0.1:17211",
+      host: "127.0.0.1",
+      port: 17211,
+      error: "",
+      latency_ms: 1,
+      instance: null,
+    },
+  };
+  let started = false;
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("/start-preview")) return json(started ? healthy : blocked);
+    if (
+      url.includes("/api/proxies/instances/mh-offline/start") &&
+      init?.method === "POST"
+    ) {
+      started = true;
+      return json({
+        started: true,
+        instance: { id: "mh-offline", label: "mihomo/spider_lb_ch", status: "online" },
+        pid: 4321,
+        log_path: "C:/data/proxy/logs/mihomo-mh-offline.log",
+      });
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  renderPage("/", "/", <Harness onStarted={vi.fn()} />);
+
+  expect(await screen.findByText("代理")).toBeVisible();
+  expect(screen.getByText("不可达")).toBeVisible();
+  expect(screen.getByText(/代理入口不可达：http:\/\/127\.0\.0\.1:17211/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "开始采集" })).toBeDisabled();
+
+  fireEvent.click(screen.getByRole("button", { name: "启动 mihomo" }));
+  expect(await screen.findByText("可连接")).toBeVisible();
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "开始采集" })).toBeEnabled(),
+  );
+  expect(
+    fetchMock.mock.calls.some(
+      ([input, init]) =>
+        String(input).includes("/api/proxies/instances/mh-offline/start") &&
+        init?.method === "POST",
+    ),
+  ).toBe(true);
+});
+
 it("shows the rule browser mode and headful warning", async () => {
   const headful: WorkbenchStartPreview = {
     ...preview,

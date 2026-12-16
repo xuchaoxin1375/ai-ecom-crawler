@@ -4799,6 +4799,8 @@ def _workbench_start_preview_payload(
     rules_dir: Path | None = None,
     sample_url: str | None = None,
     rule_version: str | None = None,
+    proxy_monitor: ProxyMonitor | None = None,
+    fallback_proxy: str | None = None,
 ) -> dict[str, Any]:
     """Describe what ``POST /start`` will do without changing the ledger.
 
@@ -5057,6 +5059,18 @@ def _workbench_start_preview_payload(
             }
         )
 
+    proxy_payload: dict[str, Any] | None = None
+    effective_proxy = str(definition.proxy or fallback_proxy or "").strip()
+    if effective_proxy and proxy_monitor is not None:
+        proxy_payload = proxy_monitor.proxy_health(effective_proxy)
+        if not proxy_payload.get("ok"):
+            blockers.append(
+                {
+                    "code": "PROXY_UNHEALTHY",
+                    "message": proxy_monitor.unhealthy_message(proxy_payload),
+                }
+            )
+
     market = definition.market
     language = definition.language
     kind = "onboarding" if not has_rule else "sample" if sample_url else "production"
@@ -5093,6 +5107,7 @@ def _workbench_start_preview_payload(
         },
         "warnings": warnings,
         "blockers": blockers,
+        "proxy": proxy_payload,
         "can_start": not blockers,
         "requires_confirmation": any(
             warning.get("requires_ack") for warning in warnings
@@ -7256,6 +7271,13 @@ def create_app(
         return task
 
     def control(task_id: str, action: str) -> dict[str, Any]:
+        if action in {"start", "resume"}:
+            current = store.get_task(task_id)
+            if current is not None and (
+                (action == "start" and current.state == "DRAFT")
+                or (action == "resume" and current.state == "PAUSED")
+            ):
+                _proxy_gate(current.input.get("proxy"))
         try:
             task = getattr(store, f"request_{action}")(task_id)
         except TaskNotFoundError as exc:
@@ -8124,7 +8146,39 @@ def create_app(
         }
 
     def proxy_error(exc: ProxyError) -> HTTPException:
-        return _error(exc.code, exc.message, exc.status)
+        return _error(
+            exc.code,
+            exc.message,
+            exc.status,
+            getattr(exc, "details", None) or None,
+        )
+
+    def _fallback_proxy() -> str:
+        for candidate in (proxy, os.environ.get("ECOM_FETCH_PROXY")):
+            text = str(candidate or "").strip()
+            if text:
+                return text
+        return ""
+
+    def _effective_proxy(explicit: str | None) -> str:
+        text = str(explicit or "").strip()
+        return text or _fallback_proxy()
+
+    def _proxy_gate_error(explicit: str | None) -> ProxyError | None:
+        effective = _effective_proxy(explicit)
+        if not effective:
+            return None
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            monitor.require_proxy_health(effective)
+        except ProxyError as exc:
+            return exc
+        return None
+
+    def _proxy_gate(explicit: str | None) -> None:
+        exc = _proxy_gate_error(explicit)
+        if exc is not None:
+            raise proxy_error(exc)
 
     @app.get("/api/proxies/instances")
     def proxy_instances(refresh: bool = False) -> dict[str, Any]:
@@ -8246,6 +8300,14 @@ def create_app(
             "errors": errors,
             "collected_at": utc_now(),
         }
+
+    @app.post("/api/proxies/instances/{instance_id}/start")
+    def proxy_instance_start(instance_id: str) -> dict[str, Any]:
+        monitor: ProxyMonitor = app.state.proxy_monitor
+        try:
+            return monitor.start_instance(instance_id)
+        except ProxyError as exc:
+            raise proxy_error(exc) from exc
 
     @app.get("/api/proxies/instances/{instance_id}")
     def proxy_instance(instance_id: str) -> dict[str, Any]:
@@ -9390,6 +9452,22 @@ def create_app(
         skipped = 0
         failed = 0
         for task_id in task_ids:
+            if payload.action == "resume":
+                current = store.get_task(task_id)
+                if current is not None and current.state == "PAUSED":
+                    gate_error = _proxy_gate_error(current.input.get("proxy"))
+                    if gate_error is not None:
+                        failed += 1
+                        items.append(
+                            {
+                                "task_id": task_id,
+                                "ok": False,
+                                "code": gate_error.code,
+                                "message": gate_error.message,
+                                "details": gate_error.details,
+                            }
+                        )
+                        continue
             try:
                 task = getattr(store, f"request_{payload.action}")(task_id)
             except TaskNotFoundError as exc:
@@ -9862,6 +9940,7 @@ def create_app(
             target = _feedback_target(store, reference)
         except ValueError as exc:
             raise _error("INVALID_STATE", str(exc), 409) from exc
+        _proxy_gate(target.proxy)
         reason = (payload.reason or "").strip()
         if not reason:
             reason = "；".join(
@@ -10072,6 +10151,7 @@ def create_app(
                     "active rule does not cover the requested entry",
                     409,
                 )
+        _proxy_gate(source.input.get("proxy") if source is not None else None)
         task = build_task(
             rule_path=rule_path,
             task_id=task_id,
@@ -11707,6 +11787,8 @@ def create_app(
                 rules_dir=rules,
                 sample_url=sample_url,
                 rule_version=rule_version,
+                proxy_monitor=app.state.proxy_monitor,
+                fallback_proxy=_fallback_proxy(),
             )
         except KeyError as exc:
             raise _error("NOT_FOUND", str(exc), 404) from exc
@@ -12495,6 +12577,7 @@ def create_app(
                     "该运行没有可续采的剩余工作，或当前状态不允许续采",
                     409,
                 )
+            _proxy_gate(merged_input.get("proxy"))
             try:
                 updated = store.continue_task(
                     task_id,
@@ -12723,6 +12806,7 @@ def create_app(
                     "build": build_summary(build.build_id),
                 }
             budget, _ = build_manager.onboarding_budget()
+            _proxy_gate(definition.proxy)
             try:
                 build = build_manager.start(
                     target,
@@ -12942,6 +13026,8 @@ def create_app(
             rules_dir=rules,
             sample_url=sample_url or None,
             rule_version=requested_version,
+            proxy_monitor=app.state.proxy_monitor,
+            fallback_proxy=_fallback_proxy(),
         )
         missing_acks: list[tuple[str, str]] = []
         if preview["acknowledge"]["historical_rule"] and not (
@@ -13038,6 +13124,7 @@ def create_app(
         max_attempts = definition_limits.get("max_attempts")
         if max_attempts is None:
             max_attempts = rate_policy.get("max_attempts", 2)
+        _proxy_gate(definition.proxy)
         try:
             task = build_task(
                 rule_path=rule_path,
@@ -15869,6 +15956,7 @@ def create_app(
             "archive_max_bytes": archive.get("max_bytes"),
             "request_id": request.request_id,
         }
+        _proxy_gate(target.proxy or record.proxy)
         active_rule = build_manager.ensure_site_rule(target.site_key)
         installed_rule = bool(
             target.rule_path
@@ -15940,6 +16028,7 @@ def create_app(
             target = build_manager.target_for_record(record)
         except BuildError as exc:
             raise _error("BUILD_TARGET_MISSING", str(exc), 409) from exc
+        _proxy_gate(target.proxy or record.proxy)
         requested_market = (request.market or "").strip().upper()
         current_market = (target.market or "").strip().upper()
         if requested_market and requested_market != current_market:
@@ -16053,6 +16142,7 @@ def create_app(
                     "accepted": True,
                     "build": build_manager.describe(existing.build_id),
                 }
+        _proxy_gate(target.proxy or record.proxy)
         candidate_version = record.target_rule_version or record.rule_version
         candidate_rule_id = record.rule_id
         if not candidate_rule_id or not candidate_version:
@@ -16655,6 +16745,20 @@ def create_app(
                     }
                 )
                 continue
+            if payload.action == "resume":
+                gate_error = _proxy_gate_error(record.proxy)
+                if gate_error is not None:
+                    failed += 1
+                    items.append(
+                        {
+                            "build_id": build_id,
+                            "ok": False,
+                            "code": gate_error.code,
+                            "message": gate_error.message,
+                            "details": gate_error.details,
+                        }
+                    )
+                    continue
             try:
                 described = getattr(build_manager, payload.action)(build_id)
             except (BuildError, HarnessStateError, KeyError, ValueError) as exc:
@@ -16698,6 +16802,8 @@ def create_app(
     @app.post("/api/builds/{build_id}/resume", status_code=202)
     def resume_build(build_id: str) -> dict[str, Any]:
         require_build(build_id)
+        record = store.get_build(build_id)
+        _proxy_gate(record.proxy if record is not None else None)
         try:
             payload = build_manager.resume(build_id)
         except (BuildError, HarnessStateError, KeyError, ValueError) as exc:
@@ -16717,6 +16823,8 @@ def create_app(
                 409,
             )
         require_build(build_id)
+        record = store.get_build(build_id)
+        _proxy_gate(record.proxy if record is not None else None)
         try:
             described = build_manager.interject(build_id, payload.message)
         except (BuildError, HarnessStateError, KeyError) as exc:
@@ -16764,6 +16872,7 @@ def create_app(
                 f"build {build_id} is {record.state}; only finished builds can continue",
                 409,
             )
+        _proxy_gate(record.proxy)
         try:
             store.create_build_continuation(
                 BuildContinuation(

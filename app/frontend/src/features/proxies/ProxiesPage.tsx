@@ -18,6 +18,7 @@ import {
   previewProxyWebshareConfig,
   rollbackProxyWebshareConfig,
   runProxyAction,
+  startProxyInstance,
   testProxyWebshare,
   updateProxyManualInstances,
   updateProxyWebshareSettings,
@@ -25,6 +26,7 @@ import {
   testProxyWebshareNodes,
   type ProxyActionRequest,
   type ProxyManualInstanceInput,
+  type ProxyOverview,
   type ProxyProvider,
   type ProxyWebshareConfigPreview,
   type ProxyWebshareNodeTest,
@@ -87,6 +89,21 @@ function actionLabel(action: ProxyActionRequest["action"]): string {
   }[action];
 }
 
+function startBlockedLabel(code: string | undefined): string {
+  switch (code) {
+    case "CONFIG_MISSING":
+      return "缺少可读的配置文件；请在「代理池 → 手动补充实例」登记配置路径";
+    case "HOME_MISSING":
+      return "工作目录不存在；请在手动实例登记工作目录";
+    case "BINARY_NOT_FOUND":
+      return "未找到 mihomo 可执行文件；可设置 MIHOMO_BIN 或为手动实例登记二进制路径";
+    case "ALREADY_ONLINE":
+      return "实例已在线";
+    default:
+      return code ? `无法自动启动（${code}）` : "无法自动启动";
+  }
+}
+
 export function ProxiesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const queryClient = useQueryClient();
@@ -136,6 +153,10 @@ export function ProxiesPage() {
   );
   const onlineInstances = useMemo(
     () => instances.filter((item) => item.status === "online"),
+    [instances],
+  );
+  const offlineInstances = useMemo(
+    () => instances.filter((item) => item.status !== "online"),
     [instances],
   );
   const activeId = useMemo(() => {
@@ -234,6 +255,48 @@ export function ProxiesPage() {
       const message = errorText(error);
       setActionError(message);
       showToast("error", message);
+    },
+  });
+
+  const startInstanceMutation = useMutation({
+    mutationFn: (instanceId: string) => startProxyInstance(instanceId),
+    onSuccess: (data) => {
+      setActionError("");
+      showToast("success", `已启动 ${data.instance.label}，控制口已就绪`);
+      queryClient.setQueryData<ProxyOverview>(["proxies", "overview"], (current) => {
+        if (!current) return current;
+        const wasOnline = current.instances.some(
+          (item) => item.id === data.instance.id && item.status === "online",
+        );
+        return {
+          ...current,
+          instances: current.instances.map((item) =>
+            item.id === data.instance.id
+              ? {
+                  ...item,
+                  ...data.instance,
+                  download_rate: item.download_rate,
+                  upload_rate: item.upload_rate,
+                  active_connections: item.active_connections,
+                }
+              : item,
+          ),
+          totals: {
+            ...current.totals,
+            online: current.totals.online + (wasOnline ? 0 : 1),
+          },
+        };
+      });
+      const next = new URLSearchParams(searchParams);
+      next.set("instance", data.instance.id);
+      next.delete("view");
+      setSearchParams(next, { replace: true });
+      queryClient.invalidateQueries({ queryKey: ["proxies"] });
+    },
+    onError: (error) => {
+      const message = errorText(error);
+      setActionError(message);
+      showToast("error", `启动失败：${message}`);
     },
   });
 
@@ -656,7 +719,7 @@ export function ProxiesPage() {
                 ) : onlineInstances.length === 0 ? (
                   <EmptyState
                     title="没有在线实例"
-                    description="离线实例已从列表隐藏；启动 mihomo 后点「重新发现」。"
+                    description="可在下方启动离线实例，或到「代理池 → Webshare」补充手动实例。"
                   />
                 ) : (
                   <>
@@ -708,6 +771,74 @@ export function ProxiesPage() {
                     </div>
                   </>
                 )}
+                {!overviewPending && offlineInstances.length > 0 ? (
+                  <div className="space-y-2 border-t border-line pt-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-sm font-semibold text-ink">离线实例</h2>
+                      <span className="text-xs text-ink-3">
+                        {offlineInstances.length} 个
+                      </span>
+                    </div>
+                    <p className="text-[11px] leading-5 text-ink-3">
+                      启动后等待控制口就绪，即可在在线实例中切换。
+                    </p>
+                    <div className="space-y-2">
+                      {offlineInstances.map((item) => {
+                        const startable = item.startable === true;
+                        const starting =
+                          startInstanceMutation.isPending &&
+                          startInstanceMutation.variables === item.id;
+                        const reason = startBlockedLabel(item.start_blocked_reason);
+                        return (
+                          <div
+                            key={item.id}
+                            className="rounded-panel border border-line bg-surface px-3 py-3"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 space-y-1">
+                                <p className="break-words text-sm font-semibold text-ink">
+                                  {item.label}
+                                </p>
+                                <p className="break-all font-mono text-[11px] text-ink-3">
+                                  {item.controller}
+                                  {item.mixed_port != null
+                                    ? ` · mixed ${item.mixed_port}`
+                                    : ""}
+                                </p>
+                                {item.config_path ? (
+                                  <p
+                                    className="break-all font-mono text-[11px] text-ink-3"
+                                    title={item.config_path}
+                                  >
+                                    {item.config_path}
+                                  </p>
+                                ) : null}
+                                {!startable ? (
+                                  <p className="text-[11px] leading-5 text-ink-3">
+                                    {reason}
+                                  </p>
+                                ) : null}
+                              </div>
+                              {!readOnly ? (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  aria-label={`启动 ${item.label}`}
+                                  onClick={() => startInstanceMutation.mutate(item.id)}
+                                  disabled={
+                                    !startable || startInstanceMutation.isPending
+                                  }
+                                >
+                                  {starting ? "启动中…" : "启动"}
+                                </Button>
+                              ) : null}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
               </aside>
             }
           >

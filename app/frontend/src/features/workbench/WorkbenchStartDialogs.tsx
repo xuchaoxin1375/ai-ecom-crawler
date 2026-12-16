@@ -2,8 +2,10 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, Play, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   getWorkbenchStartPreview,
+  startProxyInstance,
   startWorkbenchTask,
   type WorkbenchStartBrowser,
   type WorkbenchStartPreview,
@@ -11,6 +13,7 @@ import {
 } from "../../lib/api";
 import { formatDuration, formatNumber } from "../../lib/format";
 import { cn } from "../../lib/cn";
+import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Checkbox } from "../../components/ui/Input";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
@@ -98,6 +101,8 @@ export function WorkbenchStartDialog({
   const [acks, setAcks] = useState<AckMap>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [proxyBusy, setProxyBusy] = useState(false);
+  const [proxyError, setProxyError] = useState("");
   const initializedFor = useRef<string | null>(null);
 
   const previewQuery = useQuery<WorkbenchStartPreview>({
@@ -134,6 +139,7 @@ export function WorkbenchStartDialog({
     initializedFor.current = key;
     setAcks({});
     setError("");
+    setProxyError("");
   }, [nodeId, sampleUrl, ruleVersion, open]);
 
   const allAcknowledged = requiredWarnings.every((warning) => acks[warning.code]);
@@ -142,6 +148,21 @@ export function WorkbenchStartDialog({
     !busy &&
     Boolean(preview?.can_start) &&
     (!preview?.requires_confirmation || allAcknowledged);
+
+  async function startMatchedProxy() {
+    const instance = preview?.proxy?.instance;
+    if (!instance?.startable || readOnly || proxyBusy) return;
+    setProxyBusy(true);
+    setProxyError("");
+    try {
+      await startProxyInstance(instance.id);
+      await previewQuery.refetch();
+    } catch (exc) {
+      setProxyError(exc instanceof Error ? exc.message : String(exc));
+    } finally {
+      setProxyBusy(false);
+    }
+  }
 
   async function submit() {
     if (!nodeId || !preview || !canConfirm) return;
@@ -325,6 +346,63 @@ export function WorkbenchStartDialog({
                   </div>
                 ) : null}
 
+                {preview.proxy ? (
+                  <div className="rounded-panel border border-line px-3 py-3 text-xs leading-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="font-medium text-ink">代理</p>
+                      <Badge tone={preview.proxy.ok ? "success" : "danger"} dot>
+                        {preview.proxy.ok ? "可连接" : "不可达"}
+                      </Badge>
+                    </div>
+                    <p className="mt-1 break-all font-mono text-ink-2">
+                      {preview.proxy.url || "未配置"}
+                    </p>
+                    {!preview.proxy.ok ? (
+                      <p className="mt-1 text-danger">
+                        {preview.proxy.error || "无法连接"}
+                        {preview.proxy.instance
+                          ? ` · 匹配实例 ${preview.proxy.instance.label}`
+                          : ""}
+                      </p>
+                    ) : null}
+                    {!preview.proxy.ok && preview.proxy.instance?.startable ? (
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        {!readOnly ? (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => void startMatchedProxy()}
+                            disabled={proxyBusy || busy}
+                          >
+                            <Play size={14} aria-hidden="true" />
+                            {proxyBusy ? "启动中…" : "启动 mihomo"}
+                          </Button>
+                        ) : null}
+                        <Link
+                          to={`/proxies?instance=${encodeURIComponent(preview.proxy.instance.id)}`}
+                          className="text-xs font-medium text-accent underline-offset-2 hover:underline"
+                        >
+                          打开代理监控
+                        </Link>
+                      </div>
+                    ) : !preview.proxy.ok ? (
+                      <p className="mt-2 text-ink-3">
+                        请到{" "}
+                        <Link
+                          to="/proxies"
+                          className="font-medium text-accent underline-offset-2 hover:underline"
+                        >
+                          代理监控
+                        </Link>{" "}
+                        检查或启动代理后重试。
+                      </p>
+                    ) : null}
+                    {proxyError ? (
+                      <p className="mt-2 text-danger">{proxyError}</p>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 {preview.blockers.length > 0 ? (
                   <div className="rounded-panel border border-danger/30 bg-danger-soft px-3 py-3 text-xs leading-5 text-danger">
                     <p className="font-medium">当前不能启动：</p>
@@ -437,6 +515,11 @@ export function WorkbenchBulkStartDialog({
   const [ackStale, setAckStale] = useState(false);
   const [ackUnlimited, setAckUnlimited] = useState(false);
   const startable = previews.filter((preview) => preview.can_start);
+  const proxyBlocked = previews.filter(
+    (preview) =>
+      !preview.can_start &&
+      preview.blockers.some((blocker) => blocker.code === "PROXY_UNHEALTHY"),
+  ).length;
   const needsStale = startable.some((preview) => preview.acknowledge.stale_rule);
   const needsUnlimited = startable.some(
     (preview) => preview.acknowledge.unlimited_limits,
@@ -539,6 +622,9 @@ export function WorkbenchBulkStartDialog({
             {previews.length > startable.length ? (
               <p className="rounded-control bg-surface-muted px-3 py-2 text-xs leading-5 text-ink-2">
                 {previews.length - startable.length} 个任务暂不可启动，已跳过。
+                {proxyBlocked > 0
+                  ? `其中 ${proxyBlocked} 个因代理入口不可达被阻断；请到代理监控页启动后重试。`
+                  : ""}
               </p>
             ) : null}
 

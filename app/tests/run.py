@@ -47,6 +47,7 @@ GROUPS = {
         "test_proxy_metacubexd",
         "test_proxy_service",
         "test_proxy_monitor",
+        "test_proxy_health",
         "test_subscriptions",
     ),
     "build": (

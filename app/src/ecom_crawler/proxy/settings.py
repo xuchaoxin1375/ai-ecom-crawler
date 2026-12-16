@@ -43,6 +43,8 @@ class ManualInstance:
     label: str
     controller: str
     config_path: str = ""
+    home: str = ""
+    binary_path: str = ""
     secret: str = field(default="", repr=False)
 
     def masked(self) -> dict[str, Any]:
@@ -50,6 +52,8 @@ class ManualInstance:
             "label": self.label,
             "controller": self.controller,
             "config_path": self.config_path,
+            "home": self.home,
+            "binary_path": self.binary_path,
             "secret_set": bool(self.secret),
         }
 
@@ -307,6 +311,8 @@ class ProxySettingsStore:
                     label=str(raw.get("label") or normalized),
                     controller=normalized,
                     config_path=str(raw.get("config_path") or ""),
+                    home=str(raw.get("home") or ""),
+                    binary_path=str(raw.get("binary_path") or ""),
                     secret=str(raw.get("secret") or ""),
                 )
             )
@@ -326,6 +332,8 @@ class ProxySettingsStore:
                     "label": item.label.strip() or controller,
                     "controller": controller,
                     "config_path": item.config_path.strip(),
+                    "home": item.home.strip(),
+                    "binary_path": item.binary_path.strip(),
                     "secret": item.secret or existing.get(controller, ""),
                 }
             )

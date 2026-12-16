@@ -22,6 +22,11 @@ import psutil
 import yaml
 
 from .discovery import discover_instances
+from .health import (
+    DEFAULT_PROXY_TIMEOUT_SECONDS,
+    is_loopback_host,
+    probe_proxy_tcp,
+)
 from .metacubexd import (
     EXTERNAL_UI_REFERENCE,
     MetacubexdManager,
@@ -99,6 +104,80 @@ OUTBOUND_LAST_GOOD_TTL_SECONDS = 300.0
 OUTBOUND_PROBE_SKIP_SECONDS = 30.0
 OUTBOUND_COOLDOWN_BASE_SECONDS = 30.0
 OUTBOUND_COOLDOWN_MAX_SECONDS = 300.0
+START_READY_TIMEOUT_SECONDS = 8.0
+START_POLL_INTERVAL_SECONDS = 0.2
+START_REASON_LABELS = {
+    "ALREADY_ONLINE": "已在运行",
+    "CONFIG_MISSING": "缺少可读的配置文件",
+    "HOME_MISSING": "工作目录不存在",
+    "BINARY_NOT_FOUND": "未找到 mihomo 可执行文件",
+}
+
+
+def _known_client_binary_candidates() -> list[Path]:
+    home = Path.home()
+    candidates: list[Path] = []
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            candidates.extend(
+                [
+                    Path(local) / "Programs" / "Clash Verge" / "verge-mihomo.exe",
+                    Path(local) / "Programs" / "Clash Verge" / "verge-mihomo-alpha.exe",
+                    Path(local) / "Programs" / "mihomo" / "mihomo.exe",
+                ]
+            )
+        candidates.extend(
+            [
+                Path("C:/Program Files/Clash Verge/verge-mihomo.exe"),
+                Path("C:/Program Files/Clash Verge/verge-mihomo-alpha.exe"),
+                Path("C:/scoop/apps/clash-verge-rev/current/verge-mihomo.exe"),
+                Path("C:/scoop/apps/mihomo/current/mihomo.exe"),
+            ]
+        )
+    candidates.extend(
+        [
+            home / "scoop" / "apps" / "clash-verge-rev" / "current" / "verge-mihomo.exe",
+            home / "scoop" / "apps" / "mihomo" / "current" / "mihomo.exe",
+            home / ".local" / "bin" / "mihomo",
+            Path("/usr/local/bin/mihomo"),
+            Path("/opt/homebrew/bin/mihomo"),
+        ]
+    )
+    return candidates
+
+
+def _spawn_detached_mihomo(
+    binary: str,
+    home: Path,
+    config_path: Path,
+    log_path: Path,
+) -> subprocess.Popen[Any]:
+    """Start mihomo detached from the service process and log to ``log_path``."""
+
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    kwargs: dict[str, Any] = {
+        "cwd": str(home),
+        "stdin": subprocess.DEVNULL,
+        "close_fds": True,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = (
+            subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        )
+    else:
+        kwargs["start_new_session"] = True
+    with log_path.open("ab") as handle:
+        handle.write(
+            f"\n===== ecom-crawler start {isoformat(utc_now())} =====\n".encode()
+        )
+        handle.flush()
+        return subprocess.Popen(
+            [binary, "-d", str(home), "-f", str(config_path)],
+            stdout=handle,
+            stderr=subprocess.STDOUT,
+            **kwargs,
+        )
 
 
 def _probe_outbound_proxy(candidate: str) -> bool:
@@ -249,6 +328,271 @@ class ProxyMonitor:
         if instance is None:
             raise ProxyError("PROXY_INSTANCE_NOT_FOUND", "代理实例不存在", 404)
         return instance
+
+    # ------------------------------------------------------------------
+    # Proxy endpoint health gate and offline instance start
+    # ------------------------------------------------------------------
+    def _instance_home(self, instance: InstanceInfo) -> Path | None:
+        raw_home = str(instance.home or "").strip()
+        if raw_home:
+            return Path(raw_home).expanduser()
+        raw_config = str(instance.config_path or "").strip()
+        if raw_config:
+            return Path(raw_config).expanduser().parent
+        return None
+
+    def _start_blocked_reason(self, instance: InstanceInfo) -> str:
+        if instance.status == "online":
+            return "ALREADY_ONLINE"
+        raw_config = str(instance.config_path or "").strip()
+        if not raw_config or not Path(raw_config).expanduser().is_file():
+            return "CONFIG_MISSING"
+        home = self._instance_home(instance)
+        if home is None or not home.is_dir():
+            return "HOME_MISSING"
+        if not self._mihomo_binary(instance):
+            return "BINARY_NOT_FOUND"
+        return ""
+
+    def _find_instance_for_port(self, host: str, port: int) -> InstanceInfo | None:
+        if not is_loopback_host(host) or not 1 <= int(port) <= 65535:
+            return None
+        try:
+            instances = self.discover()
+        except Exception:  # noqa: BLE001 - matching is best effort for the gate
+            return None
+        matches: list[InstanceInfo] = []
+        for instance in instances:
+            ports: set[int] = set()
+            if instance.mixed_port is not None:
+                try:
+                    ports.add(int(instance.mixed_port))
+                except (TypeError, ValueError):
+                    pass
+            for listener in instance.listeners:
+                try:
+                    ports.add(int(listener.port))
+                except (TypeError, ValueError):
+                    continue
+            if int(port) in ports:
+                matches.append(instance)
+        if not matches:
+            return None
+        offline = [item for item in matches if item.status != "online"]
+        return (offline or matches)[0]
+
+    def proxy_health(
+        self,
+        proxy_url: str,
+        *,
+        timeout: float = DEFAULT_PROXY_TIMEOUT_SECONDS,
+    ) -> dict[str, Any]:
+        """Probe TCP reachability and, on failure, match a local instance."""
+
+        try:
+            health = probe_proxy_tcp(proxy_url, timeout=timeout)
+        except Exception as exc:  # noqa: BLE001 - the gate must fail closed
+            health = {
+                "ok": False,
+                "url": str(proxy_url or "").strip(),
+                "host": "",
+                "port": None,
+                "error": f"健康检查失败：{type(exc).__name__}",
+                "latency_ms": None,
+                "instance": None,
+            }
+        if health.get("ok") or not health.get("port"):
+            return health
+        instance = self._find_instance_for_port(
+            str(health.get("host") or ""), int(health["port"])
+        )
+        if instance is not None:
+            blocked = self._start_blocked_reason(instance)
+            health["instance"] = {
+                "id": instance.id,
+                "label": instance.label,
+                "status": instance.status,
+                "startable": blocked == "",
+                "start_blocked_reason": blocked,
+            }
+        return health
+
+    def unhealthy_message(self, health: Mapping[str, Any]) -> str:
+        url = str(health.get("url") or "").strip()
+        error = str(health.get("error") or "无法连接")
+        base = (
+            f"代理入口不可达：{url}（{error}）。"
+            if url
+            else f"代理入口不可达：{error}。"
+        )
+        raw_instance = health.get("instance")
+        if isinstance(raw_instance, Mapping):
+            label = str(raw_instance.get("label") or raw_instance.get("id") or "未命名")
+            if str(raw_instance.get("status") or "") == "online":
+                return (
+                    base
+                    + f" 匹配的 mihomo 实例「{label}」控制口在线，但该端口不可达；"
+                    "请检查监听配置。"
+                )
+            if raw_instance.get("startable"):
+                return (
+                    base
+                    + f" 对应 mihomo 实例「{label}」未运行；"
+                    "请在「代理监控」页启动后重试。"
+                )
+            reason_code = str(raw_instance.get("start_blocked_reason") or "")
+            reason = START_REASON_LABELS.get(reason_code, "无法自动启动")
+            return (
+                base
+                + f" 对应 mihomo 实例「{label}」未运行，且{reason}。"
+            )
+        return base + " 请确认代理已启动，或到「代理监控」页检查。"
+
+    def require_proxy_health(
+        self,
+        proxy_url: str,
+        *,
+        timeout: float = DEFAULT_PROXY_TIMEOUT_SECONDS,
+    ) -> dict[str, Any]:
+        health = self.proxy_health(proxy_url, timeout=timeout)
+        if health.get("ok"):
+            return health
+        raise ProxyError(
+            "PROXY_UNHEALTHY",
+            self.unhealthy_message(health),
+            409,
+            details={"proxy": health},
+        )
+
+    def _terminate_started_process(self, process: Any) -> None:
+        try:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    def start_instance(self, instance_id: str) -> dict[str, Any]:
+        instance = self._get_instance(instance_id)
+        lock = self._instance_lock(instance_id)
+        with lock:
+            self._probe_instance(instance)
+            if instance.status == "online":
+                raise ProxyError(
+                    "PROXY_ALREADY_RUNNING",
+                    f"实例「{instance.label}」已在线，无需重复启动",
+                    409,
+                )
+            raw_config = str(instance.config_path or "").strip()
+            config_path = Path(raw_config).expanduser() if raw_config else None
+            if config_path is None or not config_path.is_file():
+                raise ProxyError(
+                    "PROXY_CONFIG_MISSING",
+                    f"实例「{instance.label}」缺少可用的配置文件；"
+                    "请在「代理池 → 手动补充实例」中登记配置路径",
+                    409,
+                )
+            home = self._instance_home(instance)
+            if home is None or not home.is_dir():
+                raise ProxyError(
+                    "PROXY_HOME_MISSING",
+                    f"实例「{instance.label}」的工作目录不存在："
+                    f"{instance.home or '未登记'}",
+                    409,
+                )
+            binary = self._mihomo_binary(instance)
+            if not binary:
+                raise ProxyError(
+                    "PROXY_BINARY_NOT_FOUND",
+                    "未找到 mihomo 可执行文件；请设置环境变量 MIHOMO_BIN，"
+                    "或为手动实例登记二进制路径",
+                    409,
+                )
+            log_path = self.proxy_dir / "logs" / f"mihomo-{instance.id}.log"
+            try:
+                process = self._spawn_mihomo(
+                    binary, home.resolve(), config_path.resolve(), log_path
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise ProxyError(
+                    "PROXY_START_FAILED",
+                    f"无法启动 mihomo：{type(exc).__name__}: {exc}",
+                    502,
+                    details={"log_path": str(log_path)},
+                ) from exc
+            deadline = time.monotonic() + START_READY_TIMEOUT_SECONDS
+            client: MihomoClient | None = None
+            last_error = ""
+            version = ""
+            while True:
+                if process.poll() is not None:
+                    raise ProxyError(
+                        "PROXY_START_FAILED",
+                        f"mihomo 启动后立即退出（退出码 {process.returncode}）；"
+                        f"日志见 {log_path}",
+                        502,
+                        details={
+                            "instance_id": instance_id,
+                            "log_path": str(log_path),
+                            "exit_code": process.returncode,
+                        },
+                    )
+                client = self._mihomo_factory(
+                    instance.controller,
+                    instance.secret,
+                    timeout=1.5,
+                    connect_timeout=DISCOVERY_CONNECT_TIMEOUT,
+                )
+                try:
+                    data = client.version()
+                    version = str((data or {}).get("version") or "")
+                    break
+                except ProxyError as exc:
+                    last_error = exc.message
+                    client.close()
+                    client = None
+                    if time.monotonic() >= deadline:
+                        self._terminate_started_process(process)
+                        raise ProxyError(
+                            "PROXY_START_FAILED",
+                            f"mihomo 启动后 {int(START_READY_TIMEOUT_SECONDS)} 秒内"
+                            f"控制口未就绪：{last_error}；日志见 {log_path}",
+                            502,
+                            details={
+                                "instance_id": instance_id,
+                                "log_path": str(log_path),
+                            },
+                        ) from exc
+                    time.sleep(START_POLL_INTERVAL_SECONDS)
+            if client is not None:
+                client.close()
+            with self._lock:
+                instance.status = "online"
+                instance.pid = int(getattr(process, "pid", 0) or 0) or None
+                instance.version = version
+                instance.last_seen = utc_now()
+                instance.last_error = ""
+                self._structures.pop(instance.id, None)
+                self._snapshots.pop(instance.id, None)
+            self._audit(instance, "start", instance.controller, "ok", "", "")
+            return {
+                "started": True,
+                "instance": self._public_instance(instance),
+                "pid": process.pid,
+                "log_path": str(log_path),
+            }
+
+    def _spawn_mihomo(
+        self,
+        binary: str,
+        home: Path,
+        config_path: Path,
+        log_path: Path,
+    ) -> subprocess.Popen[Any]:
+        return _spawn_detached_mihomo(binary, home, config_path, log_path)
 
     def list_instances(self, *, refresh: bool = False) -> list[dict[str, Any]]:
         instances = self.discover(force=refresh)
@@ -723,6 +1067,8 @@ class ProxyMonitor:
                 label=str(item.get("label") or ""),
                 controller=str(item.get("controller") or ""),
                 config_path=str(item.get("config_path") or ""),
+                home=str(item.get("home") or ""),
+                binary_path=str(item.get("binary_path") or ""),
                 secret=str(item.get("secret") or ""),
             )
             for item in items
@@ -1601,9 +1947,29 @@ class ProxyMonitor:
 
     def _mihomo_binary(self, target: InstanceInfo) -> str:
         configured = str(os.environ.get("MIHOMO_BIN") or "").strip()
-        if configured and Path(configured).is_file():
-            return configured
-        for name in ("mihomo", "verge-mihomo", "mihomo.exe", "verge-mihomo.exe"):
+        if configured:
+            candidate = Path(configured).expanduser()
+            if candidate.is_file():
+                return str(candidate)
+            found = shutil.which(configured)
+            if found:
+                return found
+        manual = str(getattr(target, "binary_path", "") or "").strip()
+        if manual:
+            candidate = Path(manual).expanduser()
+            if candidate.is_file():
+                return str(candidate)
+            found = shutil.which(manual)
+            if found:
+                return found
+        for name in (
+            "mihomo",
+            "verge-mihomo",
+            "clash-meta",
+            "mihomo.exe",
+            "verge-mihomo.exe",
+            "clash-meta.exe",
+        ):
             found = shutil.which(name)
             if found:
                 return found
@@ -1614,6 +1980,12 @@ class ProxyMonitor:
                 executable = ""
             if executable and Path(executable).is_file():
                 return executable
+        for candidate in _known_client_binary_candidates():
+            try:
+                if candidate.is_file():
+                    return str(candidate)
+            except OSError:
+                continue
         return ""
 
     def _run_mihomo_test(
@@ -2496,6 +2868,7 @@ class ProxyMonitor:
     # Serialization and audit
     # ------------------------------------------------------------------
     def _public_instance(self, instance: InstanceInfo) -> dict[str, Any]:
+        blocked = self._start_blocked_reason(instance)
         return {
             "id": instance.id,
             "label": instance.label,
@@ -2509,6 +2882,10 @@ class ProxyMonitor:
             "meta": instance.meta,
             "listener_count": len(instance.listeners),
             "source": instance.source,
+            "config_path": instance.config_path,
+            "home": instance.home,
+            "startable": blocked == "",
+            "start_blocked_reason": blocked,
             "last_seen": isoformat(instance.last_seen),
             "last_error": instance.last_error,
             "secret_set": bool(instance.secret),

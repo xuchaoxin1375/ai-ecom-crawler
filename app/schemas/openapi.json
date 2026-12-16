@@ -1827,6 +1827,12 @@
       },
       "ProxyManualInstance": {
         "properties": {
+          "binary_path": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Binary Path",
+            "type": "string"
+          },
           "config_path": {
             "default": "",
             "maxLength": 1000,
@@ -1837,6 +1843,12 @@
             "maxLength": 300,
             "minLength": 1,
             "title": "Controller",
+            "type": "string"
+          },
+          "home": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Home",
             "type": "string"
           },
           "label": {
@@ -7642,6 +7654,47 @@
           }
         },
         "summary": "Proxy Instance Panel"
+      }
+    },
+    "/api/proxies/instances/{instance_id}/start": {
+      "post": {
+        "operationId": "proxy_instance_start_api_proxies_instances__instance_id__start_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instance_id",
+            "required": true,
+            "schema": {
+              "title": "Instance Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Proxy Instance Start Api Proxies Instances  Instance Id  Start Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Proxy Instance Start"
       }
     },
     "/api/proxies/manual-instances": {

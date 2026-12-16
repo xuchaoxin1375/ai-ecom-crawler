@@ -8,6 +8,7 @@ the service so this module can be unit-tested without sockets.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from collections.abc import Callable, Iterable, Mapping
 from functools import cache
@@ -264,8 +265,63 @@ def _known_config_paths() -> list[Path]:
     return unique
 
 
-def _config_candidates(read_config: ConfigReader) -> list[InstanceInfo]:
+def _path_key(path: Path) -> str:
+    try:
+        resolved = path.expanduser().resolve()
+    except OSError:
+        resolved = path.expanduser().absolute()
+    return os.path.normcase(str(resolved))
+
+
+def _manifest_homes() -> dict[str, Path]:
+    """Map config paths to their mihomo home from local pid manifests.
+
+    learnProxy style launchers keep ``<state>/<name>/mihomo.pid`` JSON with
+    ``home`` and ``config``.  Offline config candidates need that home so
+    relative provider paths resolve the same way on a later start.  Missing or
+    malformed manifests are ignored rather than failing discovery.
+    """
+
+    home = Path.home()
+    roots = (
+        home / "mihomo-sticky",
+        home / "mihomo-profiles",
+        home / "Desktop" / "mihomo-profiles",
+    )
+    mapping: dict[str, Path] = {}
+    for root in roots:
+        try:
+            if not root.is_dir():
+                continue
+            entries = sorted(root.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            manifest = entry / "mihomo.pid"
+            try:
+                if not manifest.is_file() or manifest.stat().st_size > 64 * 1024:
+                    continue
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(data, Mapping):
+                continue
+            raw_config = str(data.get("config") or "").strip()
+            raw_home = str(data.get("home") or "").strip()
+            if not raw_config or not raw_home:
+                continue
+            mapping.setdefault(
+                _path_key(Path(raw_config)), Path(raw_home).expanduser()
+            )
+    return mapping
+
+
+def _config_candidates(
+    read_config: ConfigReader,
+    manifest_homes: Mapping[str, Path] | None = None,
+) -> list[InstanceInfo]:
     candidates: list[InstanceInfo] = []
+    manifests = manifest_homes or {}
     for path in _known_config_paths():
         config = read_config(path)
         if not config:
@@ -276,7 +332,7 @@ def _config_candidates(read_config: ConfigReader) -> list[InstanceInfo]:
         instance = _instance_from_config(
             controller,
             name="mihomo",
-            home=path.parent,
+            home=manifests.get(_path_key(path), path.parent),
             config_path=path,
             pid=None,
             source="config",
@@ -291,9 +347,12 @@ def _config_candidates(read_config: ConfigReader) -> list[InstanceInfo]:
 
 
 def _manual_candidates(
-    manual: Iterable[ManualInstance], read_config: ConfigReader
+    manual: Iterable[ManualInstance],
+    read_config: ConfigReader,
+    manifest_homes: Mapping[str, Path] | None = None,
 ) -> list[InstanceInfo]:
     candidates: list[InstanceInfo] = []
+    manifests = manifest_homes or {}
     for item in manual:
         try:
             controller = validate_loopback_controller(item.controller)
@@ -301,10 +360,15 @@ def _manual_candidates(
             continue
         config_path = Path(item.config_path).expanduser() if item.config_path else None
         existing_path = config_path if config_path and config_path.is_file() else None
+        home: Path | None = None
+        if item.home.strip():
+            home = Path(item.home).expanduser()
+        elif existing_path is not None:
+            home = manifests.get(_path_key(existing_path)) or existing_path.parent
         instance = _instance_from_config(
             controller,
             name="mihomo",
-            home=config_path.parent if config_path is not None else None,
+            home=home,
             config_path=existing_path,
             pid=None,
             source="manual",
@@ -314,6 +378,7 @@ def _manual_candidates(
         if instance is None:
             continue
         instance.label = item.label.strip() or instance.label
+        instance.binary_path = item.binary_path.strip()
         candidates.append(instance)
     return candidates
 
@@ -327,8 +392,9 @@ def discover_instances(
     def read_config(path: Path) -> dict[str, Any] | None:
         return _read_yaml(path)
 
+    manifests = _manifest_homes()
     merged: dict[str, InstanceInfo] = {}
-    for instance in _manual_candidates(manual or [], read_config):
+    for instance in _manual_candidates(manual or [], read_config, manifests):
         merged[instance.controller] = instance
     for instance in _process_candidates(read_config):
         current = merged.get(instance.controller)
@@ -344,7 +410,7 @@ def discover_instances(
         current.listeners = current.listeners or instance.listeners
         current.provider_intervals = current.provider_intervals or instance.provider_intervals
         current.secret = current.secret or instance.secret
-    for instance in _config_candidates(read_config):
+    for instance in _config_candidates(read_config, manifests):
         current = merged.get(instance.controller)
         if current is None:
             merged[instance.controller] = instance

@@ -39,6 +39,10 @@ const offlineInstance = {
   status: "offline" as const,
   pid: null,
   last_error: "控制口不可达",
+  config_path: "C:/Users/opcxxu/Desktop/mihomo-profiles/spider_lb_ch.generated.yaml",
+  home: "C:/Users/opcxxu/mihomo-sticky/ch",
+  startable: true,
+  start_blocked_reason: "",
 };
 
 const overview: ProxyOverview = {
@@ -662,7 +666,7 @@ describe("ProxiesPage", () => {
     );
   });
 
-  it("hides offline instances and falls back from a stale offline URL", async () => {
+  it("lists offline instances and falls back from a stale offline URL", async () => {
     installFetch();
     renderPage(
       "/proxies",
@@ -671,12 +675,120 @@ describe("ProxiesPage", () => {
     );
 
     expect(await screen.findByText("mihomo/ch")).toBeInTheDocument();
-    expect(screen.queryByText("mihomo/offline")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "离线实例" })).toBeInTheDocument();
+    expect(screen.getByText("mihomo/offline")).toBeInTheDocument();
+    expect(screen.getByText(offlineInstance.config_path)).toBeInTheDocument();
     expect(screen.getByText("在线实例")).toBeInTheDocument();
-    expect(screen.getByText("1 个")).toBeInTheDocument();
+    expect(screen.getAllByText("1 个")).toHaveLength(2);
     expect(
       screen.queryByRole("option", { name: /mihomo\/offline/ }),
     ).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "启动 mihomo/offline" })).toBeEnabled();
+  });
+
+  it("starts an offline instance and selects it when ready", async () => {
+    const started = {
+      ...offlineInstance,
+      status: "online" as const,
+      pid: 2222,
+      startable: false,
+      start_blocked_reason: "ALREADY_ONLINE",
+    };
+    let startCalled = false;
+    const fetchMock = installFetch({
+      "/api/proxies/overview": () =>
+        Promise.resolve(
+          response(
+            startCalled
+              ? {
+                  ...overview,
+                  instances: overview.instances.map((item) =>
+                    item.id === "mh-offline"
+                      ? {
+                          ...item,
+                          ...started,
+                          download_rate: null,
+                          upload_rate: null,
+                          active_connections: 0,
+                        }
+                      : item,
+                  ),
+                  totals: { ...overview.totals, online: 2 },
+                }
+              : overview,
+          ),
+        ),
+      "/api/proxies/instances/mh-offline/start": () => {
+        startCalled = true;
+        return Promise.resolve(
+          response({
+            started: true,
+            instance: started,
+            pid: 2222,
+            log_path: "C:/data/proxy/logs/mihomo-mh-offline.log",
+          }),
+        );
+      },
+      "/api/proxies/instances/mh-offline": () =>
+        Promise.resolve(response({ ...snapshot, instance: started })),
+    });
+    renderPage("/proxies", "/proxies?instance=mh-offline", <ProxiesPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "启动 mihomo/offline" }));
+    expect(
+      await screen.findByText(/已启动 mihomo\/offline，控制口已就绪/),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(startCalled).toBe(true));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("heading", { name: "离线实例" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(await screen.findByText("2 个")).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(
+        ([input, init]) =>
+          String(input).includes("/api/proxies/instances/mh-offline/start") &&
+          (init as RequestInit | undefined)?.method === "POST",
+      ),
+    ).toBe(true);
+  });
+
+  it("disables start for an offline instance with a blocked reason", async () => {
+    const blocked = {
+      ...offlineInstance,
+      id: "mh-blocked",
+      label: "mihomo/blocked",
+      startable: false,
+      start_blocked_reason: "BINARY_NOT_FOUND",
+      config_path: "",
+    };
+    installFetch({
+      "/api/proxies/overview": () =>
+        Promise.resolve(
+          response({
+            ...overview,
+            instances: [
+              overview.instances[0],
+              {
+                ...offlineInstance,
+                ...blocked,
+                download_rate: null,
+                upload_rate: null,
+                active_connections: 0,
+              },
+            ],
+            totals: { ...overview.totals, instances: 2, online: 1 },
+          }),
+        ),
+    });
+    renderPage("/proxies", "/proxies", <ProxiesPage />);
+
+    const button = await screen.findByRole("button", {
+      name: "启动 mihomo/blocked",
+    });
+    expect(button).toBeDisabled();
+    expect(screen.getByText(/未找到 mihomo 可执行文件/)).toBeInTheDocument();
   });
 
   it("previews and applies the Webshare mihomo config", async () => {
@@ -1260,5 +1372,9 @@ describe("ProxiesPage", () => {
     expect(await screen.findByText(/当前服务以只读模式运行/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "重新发现" })).toBeEnabled();
     expect(await screen.findByRole("button", { name: "关闭全部连接" })).toBeDisabled();
+    expect(screen.getByText("mihomo/offline")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "启动 mihomo/offline" }),
+    ).not.toBeInTheDocument();
   });
 });

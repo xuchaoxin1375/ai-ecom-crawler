@@ -122,6 +122,12 @@ PROXY_ERROR_CODES = (
     "WEBSHARE_RATE_LIMITED",
     "WEBSHARE_TIMEOUT",
     "WEBSHARE_API_ERROR",
+    "PROXY_START_FAILED",
+    "PROXY_ALREADY_RUNNING",
+    "PROXY_CONFIG_MISSING",
+    "PROXY_HOME_MISSING",
+    "PROXY_BINARY_NOT_FOUND",
+    "PROXY_UNHEALTHY",
     "METACUBEXD_NOT_INSTALLED",
     "METACUBEXD_DOWNLOAD_FAILED",
     "METACUBEXD_INSTALL_FAILED",
@@ -136,11 +142,18 @@ PROXY_ERROR_CODES = (
 class ProxyError(Exception):
     """A stable error code plus a human-readable message."""
 
-    def __init__(self, code: str, message: str, status: int = 400) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        status: int = 400,
+        details: Mapping[str, Any] | None = None,
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
         self.status = status
+        self.details: dict[str, Any] = dict(details or {})
 
 
 def utc_now() -> datetime:
@@ -781,6 +794,7 @@ class InstanceInfo:
     pid: int | None = None
     config_path: str = ""
     home: str = ""
+    binary_path: str = ""
     mixed_port: int | None = None
     version: str = ""
     meta: bool = False

@@ -37,6 +37,7 @@ import { ConfirmActionDialog } from "../components/ui/ConfirmActionDialog";
 import { Toast, useToast } from "../components/ui/Toast";
 import { AppMark } from "../components/brand/AppMark";
 import { CommandPalette } from "./CommandPalette";
+import { ProxyUnhealthyDialog } from "./ProxyUnhealthyDialog";
 import { createAppCommands } from "./commands";
 import type { HeaderMoreItem } from "./HeaderMoreMenu";
 
@@ -789,6 +790,7 @@ export function AppShell() {
       />
 
       <Toast toast={toast} onDismiss={dismissToast} />
+      <ProxyUnhealthyDialog />
     </div>
   );
 }
