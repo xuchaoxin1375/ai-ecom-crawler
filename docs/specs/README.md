@@ -2,7 +2,7 @@
 title: 规格索引与并行边界
 document_type: spec-index
 status: active
-updated: 2026-12-06
+updated: 2026-12-17
 ---
 
 # 规格索引与并行边界
@@ -34,6 +34,7 @@ updated: 2026-12-06
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [SPEC-133](SPEC-133.md) | 运行分析控制面板按 web-chart-design 参考稿还原 | verified | OpenCode | [59](../59-任务运行分析Tab设计.md) | 已验收（2026-12-16）；2026-12-17 文档收口（纵观全局沿用整次运行与自动桶宽） | 单面板、时间范围/桶宽弹层、显示与动画、图例全选反选、字号与控件基线收缩已完成 | 前端 `npm run verify` 全门通过（118 文件 792 项、lint／typecheck／design:check／format:check／build）；8765 实际入口整次运行/分图/弹层/桶宽/滚轮/框选/暗色/抽屉走查与几何 1280×900、390×844、320×800 PASS（overflow=-15px），控制台 0 错误；证据在仓库外 `workbench/run-analysis-webchart-20261216/` |
 | [SPEC-132](SPEC-132.md) | 代理健康检查与 mihomo 启动 | verified | OpenCode | [132](../132-代理健康检查与mihomo启动设计.md) | 已验收（2026-12-16）；本切片收口 | 门禁覆盖全部带代理启动入口、预览 `proxy` 字段与全局阻断弹窗、`/proxies` 离线实例启动已完成 | 后端 `test_proxy_health` 13 项、`test_run_config` 23 项、`runtime` 134 项、`ruff`、OpenAPI 快照；前端定向 40 项、全量 780 项通过（4 项并行 TaskDetailPage 失败）；8765 真实启动 `spider_lb_ch`（17211 出口 204）与暂停任务 409 弹窗；临时 8899 预览启动复验；几何 PASS；证据在仓库外 `workbench/proxy-health-20261216/` |
 | [SPEC-129](SPEC-129.md) | 运行日志代理出口字段 | verified | OpenCode | [88](../88-运行日志请求结果与阅读交互设计.md)、[64](../64-请求日志与任务明细收敛设计.md)、[59](../59-任务运行分析Tab设计.md) | 按本 spec 任务表；待项目方验收 | 逐请求与事件同源 `proxy` 标签、两处日志列与筛选已完成 | 后端定向 39 项、`ruff`、前端 verify 113 文件 755 项通过；8765 走查两处日志列（旧记录未知） |
 | [SPEC-130](SPEC-130.md) | 监视模块（占用与运行开销） | implemented | OpenCode | [130](../130-监视模块设计.md) | 按本 spec 任务表；待项目方验收 | 监视后端抽离至 `web/monitor.py`、前端三页签组件拆分与口径／失败态收口完成（2026-12-16）；待项目方验收 | 后端 `test_monitor` 17 项、`test_web` 68 项、`test_feedback` 7 项、`runtime` 孤儿 4 项与 ruff 通过（`api` 全组仅既有订阅夹具时间失败）；前端 verify 117 文件 778 项；8765 三页签几何 PASS 与清理预览走查，证据在仓库外 `workbench/monitor-20261216/` |

@@ -6,12 +6,12 @@ status: verified
 owner: OpenCode
 design: ../59-任务运行分析Tab设计.md
 visual_review: 2026-12-16 实际入口走查 http://127.0.0.1:8765/tasks/web-78d8e8aa7d71?view=analysis（任务 web-78d8e8aa7d71，跨多天 PAUSED）。1280x900：查看单面板头/KPI 条/工具栏/设置内联三块/图例/整次运行图表/日期行/页脚/使用说明，打开时间范围弹层（最近/精确区间）、聚合桶宽弹层、切分图（4 张小表 + 共用滑条）、请求开启、绘制样式、框选缩放暂停提示、暗色主题；打开后弹层不遮触发器、不溢出，控制台 0 error。390x844 与 320x800：页面无横向溢出（overflow=-15px），设置默认收起；打开底部抽屉滚动到底，390 超时控件换行、320 聚合格栅逐项堆叠；抽屉内时间范围弹层为非模态浮层（aria-modal=false），Esc 先关内层再关抽屉；查看截图未见重叠/裁切。证据在仓库外 workbench/run-analysis-webchart-20261216/（geometry 截图、playwright-report*.json、desktop-full.png、desktop-range-open-v2.png、desktop-bucket-open.png、desktop-split-chart.png、chart-full-run-view.png、chart-full-run-tooltip.png、chart-split-view.png、chart-brushed-paused.png、desktop-dark-chart.png、mobile390-full.png、mobile390-settings-sheet.png、mobile390-range-in-sheet.png、mobile320-full.png、mobile320-settings-bucket.png）。
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # SPEC-133：运行分析控制面板按 web-chart-design 参考稿还原
 
-> **状态（2026-12-16，verified）**：功能与验证门已完成，项目方 2026-12-16 验收通过。并行进行的代理健康检查（SPEC-132）等其他工作区改动未触碰、未纳入本切片。
+> **状态（2026-12-16，verified）**：功能与验证门已完成，项目方 2026-12-16 验收通过。并行进行的代理健康检查（SPEC-132）等其他工作区改动未触碰、未纳入本切片。2026-12-17 文档收口：「纵观全局」沿用现有「整次运行」与服务端自动桶宽，不新增界面入口、接口或算法（口径见 [59](../59-任务运行分析Tab设计.md) 2026-12-17 增补段）。
 
 ## 用户结果
 
@@ -24,9 +24,9 @@ updated: 2026-12-16
 - 新增分析领域组件：`TimeRangeControl`、`BucketControl`、`ChartDisplayControls`、`SettingsPanel`、`ChartPopover`、`SeriesLegend`、`SegmentedControl`、`useMediaQuery`；重组 `RunAnalysisPanel`；更新 `ThroughputChart` 动效与滚轮步进、字体令牌、框选遮罩语义类；扩展 `analysis.ts` 时间/预设/动画纯函数；`styles/index.css` 增加语义令牌化的弹层/图表/桶宽容器查询样式。
 - 排版与契约：分析目录 DOM 与 ECharts 画布只用 12/14/16/20/24 字号；只使用语义颜色令牌；复用共享 `Tabs`/`Button`/`Checkbox`/`Switch`/`Input`/`Select`/`Badge`；移除 `RunAnalysisPanel` 原生 `<select>` 并收缩基线。
 - 衍伸面：依赖（复用项目 ECharts 6.1 懒加载运行时与既有共享组件，无新依赖）；持久化（既有 `ecom.runAnalysisChart.v1` 新增 `bucketMode`/`manualBucketSeconds`/`animationStyle`/`wheelStep`，兼容旧 `bucketChoice`；暂停、缩放、草稿区间不保存）；禁用与回退（分图不足 2 条禁用并说明，请求日志不可用置灰并给原因，动画关闭或 reduce-motion 直接终态，无效时间/桶宽/手动桶宽大于窗口原位报错并保留原状态）；平台（桌面 32px 控件档、触屏 40px 档，<768px 设置抽屉，容器查询 560/300px 断点）。
-- 文档：本 spec、[59](../59-任务运行分析Tab设计.md) 2026-12-16 增补段。
+- 文档：本 spec、[59](../59-任务运行分析Tab设计.md) 2026-12-16 与 2026-12-17 增补段。
 
-非目标：后端接口与自动桶宽算法变更、指标口径变更、原生数据表迁 `DataTable`、跨运行对比、延迟图、共享文件 `docs/15-交接.md`/`docs/specs/README.md`/`docs/README.md`/`AGENTS.md` 的索引更新（并行改动存在，由协调者统一收口）。
+非目标：后端接口与自动桶宽算法变更、指标口径变更、原生数据表迁 `DataTable`、跨运行对比、延迟图；共享索引 `docs/README.md`/`AGENTS.md` 不在本次范围（`docs/specs/README.md` 登记与 `docs/15-交接.md` 已验收记录于 2026-12-17 经项目方确认后补齐）。
 
 ## 验收条件
 
@@ -53,5 +53,5 @@ updated: 2026-12-16
 - 定向行为测试：`TaskDetailPage.test.tsx` 37 项与 `analysis/*` 用例通过（含新用例：时间范围分组/精确区间应用/非法时长错误、自定义时长单位换算、桶宽预设/恢复自动、动画样式/滚轮每格变化/分图X轴条件显示、全选半选/反选、设置折叠、活动运行末桶进度与暂停跟随）；`analysis.test.ts` 覆盖秒/分/时/天换算、预设分组、桶数与线宽/步进/动画样式规范化。
 - 几何与视口：`check_ui_geometry.py --base-url http://127.0.0.1:8765 --path "/tasks/web-78d8e8aa7d71?view=analysis" --viewports 1280x900,390x844,320x800` PASS（overflow=-15px，tables=0，3 个视口），截图在 `workbench/run-analysis-webchart-20261216/` 并逐张查看。
 - 真实浏览器走查（Playwright Chromium，`reduced_motion=no-preference`）：1280 时间范围弹层高 753 位于触发器上方 8px、不遮挡触发器；整次运行返回 39 个 5 分钟桶并渲染主图 + 滑条；开启请求并切分图生成 4 张 458×150 小图 + 共用滑条，分图X轴出现；切回合图、精确区间“最近 6 小时”快捷填充并应用后触发器回到“固定区间”并回显 12-16 16:20:53 → 22:20:53；桶宽选 15 分钟后触发手动并回显、恢复自动回到 5 分钟；开启滚轮后滚轮使窗口由整次运行缩为约 9.16 天并出现暂停提示；框选拖拽改变日期行为范围内并出现“已暂停跟随”、重置视角可用；320 设置抽屉滚动到底桶宽/桶数逐项堆叠（容器 251px），抽屉内时间范围 `aria-modal=false`，两次 Esc 分层关闭（after_first=1，after_second=0）；桌面/移动/暗色交互全程控制台 0 错误。
-- 未测/边界：真实触屏与读屏软件未走查；Firefox/WebKit 未复测；落线/绘制/淡入的逐帧观感与 `prefers-reduced-motion` 切换只在真实浏览器验证无报错与控制态，未做逐帧录屏；当前账本可用任务为 PAUSED，活动运行轮询与真实末桶推进由 JSDOM 合成的 RUNNING/partial 数据覆盖；暗色通过 `data-theme="dark"` 属性验证，未从全局主题菜单切换；共享索引/交接未更新（并行任务修改中）。
-- 用户验收：2026-12-16 项目方在 8765 实际入口确认验收通过。共享索引 `docs/specs/README.md` 与交接文件按协调者约定未改，待协调者登记 SPEC-133。
+- 未测/边界：真实触屏与读屏软件未走查；Firefox/WebKit 未复测；落线/绘制/淡入的逐帧观感与 `prefers-reduced-motion` 切换只在真实浏览器验证无报错与控制态，未做逐帧录屏；当前账本可用任务为 PAUSED，活动运行轮询与真实末桶推进由 JSDOM 合成的 RUNNING/partial 数据覆盖；暗色通过 `data-theme="dark"` 属性验证，未从全局主题菜单切换。
+- 用户验收：2026-12-16 项目方在 8765 实际入口确认验收通过。2026-12-17 文档收口：项目方确认「纵观全局」类能力沿用现有「整次运行」与服务端自动桶宽，不新增界面/接口/算法；口径写入 [59](../59-任务运行分析Tab设计.md) 2026-12-17 增补段，本 spec 登记进 `docs/specs/README.md` 并在 `docs/15-交接.md` 记录已验收；文档链接、示例与导出复核通过。
