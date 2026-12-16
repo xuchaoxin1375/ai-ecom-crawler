@@ -13,6 +13,7 @@ import {
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { isWorkbenchFullBleedPath } from "./pageShell";
+import { resolvePageTitle } from "./pageTitle";
 import {
   Bot,
   Clock3,
@@ -31,7 +32,6 @@ import { cn } from "../lib/cn";
 import { useSystemInfo } from "../lib/systemInfo";
 import { PreviewSettingsProvider } from "../lib/previewSettings";
 import { PagePreviewProvider } from "../features/preview/PagePreviewProvider";
-import { SETTINGS_WORKSPACES } from "../features/settings/settingsWorkspaces";
 import { errorText, isLoopbackClient } from "../features/settings/settingsShared";
 import { ConfirmActionDialog } from "../components/ui/ConfirmActionDialog";
 import { Toast, useToast } from "../components/ui/Toast";
@@ -179,13 +179,6 @@ export function AppShell() {
   const canLogout =
     Boolean(server?.token_configured) &&
     !(server?.dev_no_auth_active && isLoopbackClient());
-  const isTaskDetail = /^\/tasks\/[^/]+/.test(location.pathname);
-  const isWorkbenchTaskDetail = /^\/workbench\/tasks\/[^/]+/.test(location.pathname);
-  const isBuildDetail = /^\/builds\/[^/]+/.test(location.pathname);
-  const isSubscriptionUsage = location.pathname.startsWith("/models/subscriptions");
-  const isModelSettings = location.pathname.startsWith("/models");
-  const isTrash = location.pathname.startsWith("/settings/trash");
-  const isSystemSettings = location.pathname.startsWith("/settings");
   const isWorkbench = isWorkbenchFullBleedPath(location.pathname);
 
   const uptime = metrics.data ? describeUptime(metrics.data) : null;
@@ -296,43 +289,8 @@ export function AppShell() {
   }, [isWorkbench]);
 
   useEffect(() => {
-    const settingsTitle = SETTINGS_WORKSPACES.find(
-      (workspace) => workspace.path === location.pathname,
-    )?.label;
-    const title = isTaskDetail
-      ? "运行详情"
-      : isWorkbenchTaskDetail
-        ? "任务详情"
-        : isBuildDetail
-          ? "构建详情"
-          : isSubscriptionUsage
-            ? "订阅用量"
-            : isModelSettings
-              ? "模型配置"
-              : location.pathname.startsWith("/proxies")
-                ? "代理监控"
-                : isTrash
-                  ? "回收站"
-                  : isSystemSettings
-                    ? (settingsTitle ?? "系统设置")
-                    : location.pathname.startsWith("/workbench")
-                      ? "任务工作台"
-                      : location.pathname.startsWith("/tasks")
-                        ? "Agent 运行记录"
-                        : location.pathname.startsWith("/builds")
-                          ? "构建记录"
-                          : "任务工作台";
-    document.title = `${title} · 电商采集`;
-  }, [
-    isBuildDetail,
-    isModelSettings,
-    isSubscriptionUsage,
-    isSystemSettings,
-    isTaskDetail,
-    isTrash,
-    isWorkbenchTaskDetail,
-    location.pathname,
-  ]);
+    document.title = `${resolvePageTitle(location.pathname)} · 电商采集`;
+  }, [location.pathname]);
 
   useEffect(() => {
     function onPointerDown() {

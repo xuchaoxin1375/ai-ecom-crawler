@@ -205,6 +205,7 @@ from ..runtime.models import (
     is_legacy_sample_limits,
     utc_now,
 )
+from ..runtime.process_metrics import ProcessTreeSampler
 from ..runtime.request_log import (
     MAX_FILTER_BYTES,
     RequestFilterError,
@@ -216,6 +217,7 @@ from ..runtime.request_log import (
     request_log_stats,
 )
 from ..runtime.rule import RuleError, RulePackage, load_rule
+from ..runtime.storage_scan import StorageScanService, sqlite_bytes
 from ..runtime.store import (
     BuildContinuationConflictError,
     BuildDeleteError,
@@ -271,6 +273,7 @@ from .access import (
     verify_session,
     verify_token,
 )
+from .monitor import MonitorService, load_work_summary, register_monitor_routes
 
 logger = logging.getLogger(__name__)
 
@@ -1481,23 +1484,6 @@ def _directory_stats(path: Path) -> dict[str, int]:
             except OSError:
                 continue
     return {"bytes": total_bytes, "files": file_count}
-
-
-def _sqlite_bytes(db_path: Path) -> int:
-    """Count the database and sidecars that exist at this instant.
-
-    SQLite removes WAL/SHM sidecars when the last connection closes.  A
-    request that enumerates them can therefore race with that removal, so a
-    missing sidecar is treated as already gone instead of failing the request.
-    """
-    total = 0
-    for path in (db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
-        try:
-            if path.is_file():
-                total += path.stat().st_size
-        except OSError:
-            continue
-    return total
 
 
 def _reconcile_trash(
@@ -6447,7 +6433,17 @@ def create_app(
         }
 
     started_monotonic = time.monotonic()
-    system_metrics = SystemMetricsSampler(disk_path=_disk_target(root))
+    process_sampler = ProcessTreeSampler()
+    system_metrics = SystemMetricsSampler(
+        disk_path=_disk_target(root),
+        process_sampler=process_sampler.snapshot,
+    )
+    storage_scan_service = StorageScanService(
+        db_path=Path(store.path),
+        out_root=root,
+        rules_dir=rules,
+        log_dir=log_paths.log_dir,
+    )
     if build_manager is None and rules is not None:
         build_manager = BuildManager(
             store,
@@ -6459,6 +6455,7 @@ def create_app(
             read_only=read_only,
             max_concurrent=max_builds,
         )
+    builds_available = build_manager is not None and not builds_disabled and not read_only
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> Any:
@@ -7309,7 +7306,7 @@ def create_app(
         disk_target = _disk_target(root)
         disk = system_metrics.disk_snapshot() or {}
         return {
-            "db_bytes": _sqlite_bytes(Path(store.path)),
+            "db_bytes": sqlite_bytes(Path(store.path)),
             "disk_total_bytes": int(disk.get("disk_total_bytes") or 0),
             "disk_used_bytes": int(disk.get("disk_used_bytes") or 0),
             "disk_free_bytes": int(disk.get("disk_free_bytes") or 0),
@@ -7317,21 +7314,11 @@ def create_app(
         }
 
     def _system_payload() -> dict[str, Any]:
-        tasks = store.list_tasks()
-        task_counts = Counter(task.state for task in tasks)
-        active_builds = store.list_builds(
-            states=ACTIVE_BUILD_STATES,
-            limit=1000,
-        )
-        build_counts = Counter(record.state for record in active_builds)
         db_path = Path(store.path)
         worker = (
             "read-only"
             if read_only
             else ("managed" if manage_worker else "external")
-        )
-        builds_available = (
-            build_manager is not None and not builds_disabled and not read_only
         )
         return {
             "status": "ok",
@@ -7355,20 +7342,7 @@ def create_app(
                 "platform": platform.platform(),
                 "threads": threading.active_count(),
             },
-            "work": {
-                "tasks_total": len(tasks),
-                "tasks_active": sum(
-                    task_counts.get(state, 0)
-                    for state in ("RUNNING", "PAUSING", "CANCELLING")
-                ),
-                "tasks_queued": task_counts.get("QUEUED", 0),
-                "tasks_paused": task_counts.get("PAUSED", 0),
-                "tasks_by_state": dict(sorted(task_counts.items())),
-                "builds_active": sum(
-                    count for state, count in build_counts.items() if state != "QUEUED"
-                ),
-                "builds_queued": build_counts.get("QUEUED", 0),
-            },
+            "work": load_work_summary(store),
             "resources": system_metrics.latest(),
             "storage": _storage_payload(),
             "paths": {
@@ -7623,6 +7597,30 @@ def create_app(
             "storage": _storage_payload(),
             "history": history,
         }
+
+    monitor_service = MonitorService(
+        store=store,
+        out_root=root,
+        system_metrics=system_metrics,
+        process_sampler=process_sampler,
+        storage_scan_service=storage_scan_service,
+        storage_payload=_storage_payload,
+        trash_settings=lambda: _trash_settings(store),
+        browser_slots_max=max_browser_tasks if manage_worker else None,
+        collection_slots=(
+            (lambda: _collection_slots_payload()) if manage_worker else None
+        ),
+        build_slots=(
+            (
+                lambda: _slots_payload(
+                    BUILD_SLOTS_SETTING, max_builds, build_slots_override
+                )
+            )
+            if builds_available
+            else None
+        ),
+    )
+    register_monitor_routes(app, monitor_service)
 
     @app.get("/api/system/diagnostics")
     def system_diagnostics(

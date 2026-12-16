@@ -1,6 +1,7 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { X } from "lucide-react";
+import { Activity, X } from "lucide-react";
+import { Link } from "react-router-dom";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   setSystemBuildSlots,
@@ -275,6 +276,17 @@ export function RuntimeSettingsPage() {
         id="resources"
         className="scroll-mt-20 rounded-panel border border-line bg-surface"
       >
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-4 py-3 sm:px-6">
+          <p className="min-w-0 flex-1 text-xs leading-5 text-ink-3">
+            进程组占用、工作负载与存储构成在监视页查看；槽位仍在此处修改（下次启动值）。
+          </p>
+          <Button asChild variant="secondary" size="sm">
+            <Link to="/monitor">
+              <Activity size={14} aria-hidden="true" />
+              打开监视页
+            </Link>
+          </Button>
+        </div>
         <ResourceGauges
           data={metricsQuery.data}
           isPending={metricsQuery.isPending}

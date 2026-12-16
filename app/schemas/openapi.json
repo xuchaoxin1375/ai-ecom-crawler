@@ -1635,6 +1635,49 @@
         "title": "OnboardingBudgetRequest",
         "type": "object"
       },
+      "OrphanProfileCleanupRequest": {
+        "properties": {
+          "confirm": {
+            "default": false,
+            "title": "Confirm",
+            "type": "boolean"
+          },
+          "targets": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/OrphanProfileTarget"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targets"
+          }
+        },
+        "title": "OrphanProfileCleanupRequest",
+        "type": "object"
+      },
+      "OrphanProfileTarget": {
+        "properties": {
+          "dirname": {
+            "title": "Dirname",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "dirname"
+        ],
+        "title": "OrphanProfileTarget",
+        "type": "object"
+      },
       "PreviewSettingsRequest": {
         "additionalProperties": false,
         "properties": {
@@ -10203,6 +10246,124 @@
           }
         },
         "summary": "System Resource Metrics"
+      }
+    },
+    "/api/system/monitor": {
+      "get": {
+        "operationId": "system_monitor_api_system_monitor_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response System Monitor Api System Monitor Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "System Monitor"
+      }
+    },
+    "/api/system/monitor/orphan-profiles": {
+      "get": {
+        "operationId": "system_monitor_orphan_profiles_api_system_monitor_orphan_profiles_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response System Monitor Orphan Profiles Api System Monitor Orphan Profiles Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "System Monitor Orphan Profiles"
+      }
+    },
+    "/api/system/monitor/orphan-profiles/cleanup": {
+      "post": {
+        "operationId": "system_monitor_orphan_profiles_cleanup_api_system_monitor_orphan_profiles_cleanup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrphanProfileCleanupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response System Monitor Orphan Profiles Cleanup Api System Monitor Orphan Profiles Cleanup Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "System Monitor Orphan Profiles Cleanup"
+      }
+    },
+    "/api/system/monitor/storage": {
+      "get": {
+        "operationId": "system_monitor_storage_api_system_monitor_storage_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response System Monitor Storage Api System Monitor Storage Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "System Monitor Storage"
+      }
+    },
+    "/api/system/monitor/storage-scan": {
+      "post": {
+        "operationId": "system_monitor_storage_scan_api_system_monitor_storage_scan_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response System Monitor Storage Scan Api System Monitor Storage Scan Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "System Monitor Storage Scan"
       }
     },
     "/api/system/preferences": {

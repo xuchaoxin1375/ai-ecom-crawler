@@ -36,7 +36,7 @@
 - 构建 harness 适配器：`harness/` 提供 `HarnessAdapter`、`OpenCodeHttpAdapter`、`OpenCodeServer`、构建工作区、HTTP/SSE 客户端和事件归一化；真实 `opencode serve` 的 session／事件／权限探针已跑通。
 - 构建期依赖请求桥：每个工作区写入 `request-dependency` 插件，Agent 调用 `request_dependency` 后写 `control/dependencies/requests/<id>.json`；`DependencyBridge` 在 host 侧按 `DependencyPolicy` 返回基线／allowlist 结果、安装 allowlist 包、挂起一次性审批或取消未决请求，再写 `responses/<id>.json`。安装支持 build 解释器的 `pip` 和 `uv pip --python`，安装后用 `importlib.metadata` 验证版本。
 - 任务树与批次退役（2026-12-02）：`batches`、`batch_sites`、`batch_id`、`batch_folders`、`/api/batches/*`、隐藏接入批次和批次导入弹窗均已删除；旧库首次以可写模式打开时直接删除旧表、旧列和旧索引。工作台仅用目录与任务节点组织规则、运行和接入状态；历史设计见 `docs/48`、`docs/58`。
-- 前端：`frontend/` 是唯一 React 前端，覆盖任务工作台（任务树、最近任务、运行信息）、任务列表／详情、构建记录／详情、模型配置、订阅用量、代理监控和系统设置；批次列表、批次详情、站点详情和批次导入弹窗已退役。
+- 前端：`frontend/` 是唯一 React 前端，覆盖任务工作台（任务树、最近任务、运行信息）、任务列表／详情、构建记录／详情、模型配置、订阅用量、代理监控、监视（占用与运行开销）和系统设置；批次列表、批次详情、站点详情和批次导入弹窗已退役。
 - 任务接入入口：没有规则的任务节点在启动时创建接入构建；构建成功后规则以 `candidate` 安装，任务节点随即拥有可用规则。已有规则的任务可启动运行、查看构建时间线和候选版本；修复默认只产生候选，需在任务详情人工激活。修复 brief 自动带当前任务的计数、覆盖、内容审计、前 10 条质量异常和最多 8 个样本 URL。任务详情提供 SSE 构建时间线（思考、工具调用、可见文本按时间合并；思考默认展开并实时追加）、“验证失败后自动修复 1 轮”、“全量目录”和“归档样例页面”；本地试点默认开启实时思考并写入 trace，`ECOM_BUILD_CAPTURE_REASONING=0`／`ECOM_BUILD_PERSIST_REASONING=0` 可关闭；构建启动前 host 机会式探测 robots.txt，只把 `Sitemap:` URL 注入 brief，失败不阻塞，不读整份、不按 disallow 拦截；构建 workspace 写入 `work/AGENTS.md` 固定阅读顺序和“不要读 robots 全文”的规则；全量目录只提高规则目标商品数，验证仍用少量商品，通过后从任务节点启动全量采集，不设商品数或时长上限。
 - 描述块合成与审计：规则可用 `compose` 按 DOM 顺序合并叙事正文、`ul.feature-list`、规格标签页等多个块，块级去重并支持 `exclude_selectors` 排除促销角标；`extract.fields.description_html.audit.blocks` 声明必须进入最终描述的页面块。主机验证会检查 `content_audit.description_gaps`，有缺口时触发自动修复；任务结果的 `content_audit` 记录审计商品数和缺口样例，任务详情显示“内容完整度”。
 - 已采数据预览：站点详情在任务运行中每 3 秒刷新最近有效商品，展示图片、名称、价格、品牌／分类和来源链接；任务结束后保留最近 10 条预览。下方“CSV 表格预览”按导出 9 列结构分页展示（运行中读 `products.jsonl`，结束后读 `products.csv`），支持关键词搜索、字段范围、缺图／缺价／缺描述筛选、表头排序和行复制；输入完整 URL 可核查本次运行的 CSV 命中与工作项状态；点击主图在弹窗内查看大图并支持缩放、复制 URL、下载和打开原图，点击“查看全文”在弹窗内查看完整描述并支持复制文本／HTML 和打开商品页链接。
@@ -57,7 +57,7 @@
 
 - `src/ecom_crawler/`：应用代码。
 - `src/ecom_crawler/runtime/`、`executor/`：从 R06 抽取的静态运行时和提取器；`runtime/browser.py` 是 Patchright CDP 浏览器 fetcher。
-- `src/ecom_crawler/web/`：本地 FastAPI 应用。
+- `src/ecom_crawler/web/`：本地 FastAPI 应用；`web/monitor.py` 承载监视服务与路由，由 `web/app.py` 装配依赖后注册。进程组采样在 `runtime/process_metrics.py`，存储扫描与 `sqlite_usage()` 在 `runtime/storage_scan.py`。
 - `frontend/`：React 19 + TypeScript + Vite + Tailwind v4 的唯一前端（任务工作台 + 任务列表／详情 + 构建记录 + 模型配置 + 订阅用量 + 代理监控 + 系统设置）；批次管理面已删除；构建产物挂在 `/`；设计依据见 `docs/35` 和 ADR 0012。
 - `src/ecom_crawler/execution.py`、`bridge.py`：执行入口与 R06→D02 转换。
 - `schemas/`：候选输入、内部商品记录和任务结果的 JSON Schema。
@@ -462,7 +462,12 @@ runtime:
 
 - `GET /api/health`
 - `GET /api/system`
-- `GET /api/system/metrics`：运行时长、CPU／内存、磁盘和最近 5 分钟历史。
+- `GET /api/system/metrics`：运行时长、CPU／内存、磁盘、进程组聚合和最近 5 分钟历史。
+- `GET /api/system/monitor`：进程组快照、`task_resources` 登记交叉核对（陈旧／树外登记、未登记浏览器计数）、工作负载计数与槽位、异常提示数组。设计见[监视模块设计](../docs/130-监视模块设计.md)。
+- `GET /api/system/monitor/storage`：存储扫描缓存结果（品类构成、最大目录与文件；状态 `never`／`scanning`／`done`／`failed`，失败保留上次成功结果并附 `error`）。
+- `POST /api/system/monitor/storage-scan`：后台启动一次存储扫描（进行中只返回当前状态），202。
+- `GET /api/system/monitor/orphan-profiles`：孤儿浏览器 profile 候选预览（超过 24 小时且无存活租约），只读列清单。
+- `POST /api/system/monitor/orphan-profiles/cleanup`：确认后复核判据并删除候选，写清理审计。
 
 **规则与任务**
 

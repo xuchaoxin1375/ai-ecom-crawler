@@ -14,9 +14,16 @@ import signal
 import subprocess
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 from .store import TaskStore
+
+
+class OrphanProfileCandidate(TypedDict):
+    task_id: str
+    dirname: str
+    path: Path
+    modified_at: float
 
 
 def register_process(
@@ -113,6 +120,109 @@ def cleanup_all_registered(
     return report
 
 
+def find_orphan_profiles(
+    store: TaskStore,
+    out_root: str | Path,
+    *,
+    dirnames: tuple[str, ...] = ("adapter-browser-profile",),
+    min_age_seconds: float = 24 * 60 * 60,
+    now: float | None = None,
+) -> tuple[list[OrphanProfileCandidate], dict[str, int]]:
+    """List stale profile directories without deleting anything.
+
+    A profile is a candidate only when it is older than ``min_age_seconds``
+    and no live lease protects its task.  Active tasks with a live lease are
+    kept, as are non-terminal tasks whose lease state cannot be proven stale.
+    This is the shared predicate behind the worker-start sweep and the
+    monitor page preview/cleanup, so both paths agree on what is stale.
+    """
+    report = {"scanned": 0, "kept": 0, "failed": 0}
+    candidates: list[OrphanProfileCandidate] = []
+    root = Path(out_root)
+    if not root.is_dir():
+        return candidates, report
+    current = time.time() if now is None else float(now)
+    cutoff = current - max(0.0, float(min_age_seconds))
+    try:
+        task_dirs = list(root.iterdir())
+    except OSError:
+        report["failed"] += 1
+        return candidates, report
+    for task_dir in task_dirs:
+        try:
+            if task_dir.is_symlink() or not task_dir.is_dir():
+                continue
+        except OSError:
+            report["failed"] += 1
+            continue
+        for dirname in dirnames:
+            profile = task_dir / dirname
+            try:
+                if profile.is_symlink() or not profile.is_dir():
+                    continue
+                mtime = profile.stat().st_mtime
+            except OSError:
+                report["failed"] += 1
+                continue
+            report["scanned"] += 1
+            if mtime > cutoff:
+                report["kept"] += 1
+                continue
+            task = store.get_task(task_dir.name)
+            if task is not None:
+                live_lease = (
+                    task.lease_expires_at is not None
+                    and task.lease_expires_at > current
+                )
+                if live_lease:
+                    report["kept"] += 1
+                    continue
+                if (
+                    task.state in {"RUNNING", "PAUSING", "CANCELLING"}
+                    and task.lease_expires_at is None
+                ):
+                    report["kept"] += 1
+                    continue
+            candidates.append(
+                {
+                    "task_id": task_dir.name,
+                    "dirname": dirname,
+                    "path": profile,
+                    "modified_at": float(mtime),
+                }
+            )
+    return candidates, report
+
+
+def orphan_profile_size(
+    path: Path, *, max_files: int = 50_000
+) -> tuple[int, int, bool]:
+    """Return (bytes, files, truncated) without following symlinks."""
+    total = 0
+    files = 0
+    truncated = False
+    for directory, dirnames, filenames in os.walk(path):
+        dirnames[:] = [
+            name
+            for name in dirnames
+            if not (Path(directory) / name).is_symlink()
+        ]
+        for filename in filenames:
+            if files >= max_files:
+                truncated = True
+                return total, files, truncated
+            candidate = Path(directory) / filename
+            if candidate.is_symlink():
+                files += 1
+                continue
+            try:
+                total += candidate.stat().st_size
+            except OSError:
+                continue
+            files += 1
+    return total, files, truncated
+
+
 def cleanup_orphan_profiles(
     store: TaskStore,
     out_root: str | Path,
@@ -122,58 +232,23 @@ def cleanup_orphan_profiles(
 ) -> dict[str, int]:
     """Remove stale adapter profile directories under a task output root.
 
-    The sweep only removes a directory older than ``min_age_seconds`` when no
-    live lease protects its task.  Active tasks with a live lease are kept, as
-    are non-terminal tasks whose lease state cannot be proven stale.  This is a
-    self-healing fallback for profiles left behind by a killed worker; normal
-    task cleanup still removes its own registered profile first.
+    Self-healing fallback for profiles left behind by a killed worker;
+    normal task cleanup still removes its own registered profile first.
     """
-    report = {"scanned": 0, "removed": 0, "kept": 0, "failed": 0}
-    root = Path(out_root)
-    if not root.is_dir():
-        return report
-    now = time.time()
-    cutoff = now - max(0.0, float(min_age_seconds))
-    try:
-        task_dirs = list(root.iterdir())
-    except OSError:
-        report["failed"] += 1
-        return report
-    for task_dir in task_dirs:
-        try:
-            if task_dir.is_symlink() or not task_dir.is_dir():
-                continue
-        except OSError:
-            report["failed"] += 1
-            continue
-        profile = task_dir / dirname
-        try:
-            if profile.is_symlink() or not profile.is_dir():
-                continue
-            mtime = profile.stat().st_mtime
-        except OSError:
-            report["failed"] += 1
-            continue
-        report["scanned"] += 1
-        if mtime > cutoff:
-            report["kept"] += 1
-            continue
-        task = store.get_task(task_dir.name)
-        if task is not None:
-            live_lease = (
-                task.lease_expires_at is not None
-                and task.lease_expires_at > now
-            )
-            if live_lease:
-                report["kept"] += 1
-                continue
-            if (
-                task.state in {"RUNNING", "PAUSING", "CANCELLING"}
-                and task.lease_expires_at is None
-            ):
-                report["kept"] += 1
-                continue
-        if remove_path(profile):
+    candidates, found = find_orphan_profiles(
+        store,
+        out_root,
+        dirnames=(dirname,),
+        min_age_seconds=min_age_seconds,
+    )
+    report = {
+        "scanned": found["scanned"],
+        "removed": 0,
+        "kept": found["kept"],
+        "failed": found["failed"],
+    }
+    for candidate in candidates:
+        if remove_path(candidate["path"]):
             report["removed"] += 1
         else:
             report["failed"] += 1

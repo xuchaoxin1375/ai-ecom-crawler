@@ -8,6 +8,7 @@ import {
 } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import {
+  Activity,
   ArrowLeftRight,
   ChevronRight,
   Cpu,
@@ -414,6 +415,13 @@ export function SidebarNav({
             to="/proxies"
             icon={<Network size={17} />}
             label="代理监控"
+            expanded={expanded}
+            onNavigate={onNavigate}
+          />
+          <SidebarLink
+            to="/monitor"
+            icon={<Activity size={17} />}
+            label="监视"
             expanded={expanded}
             onNavigate={onNavigate}
           />

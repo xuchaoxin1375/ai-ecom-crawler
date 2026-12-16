@@ -47,7 +47,9 @@ class SystemMetricsSampler:
         history_window_seconds: int = DEFAULT_HISTORY_WINDOW_SECONDS,
         sample_interval_seconds: float = DEFAULT_SAMPLE_INTERVAL_SECONDS,
         disk_sample_interval_seconds: float = DEFAULT_DISK_SAMPLE_INTERVAL_SECONDS,
+        process_sampler: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
+        self._process_sampler = process_sampler
         self._psutil = psutil if psutil_module is None else psutil_module
         self._clock = clock
         self._disk_path = Path(disk_path) if disk_path is not None else None
@@ -112,6 +114,7 @@ class SystemMetricsSampler:
             "memory_total_bytes": None,
             "memory_percent": None,
             "process_rss_bytes": None,
+            "processes": None,
             "sampled_at": None,
         }
 
@@ -186,6 +189,23 @@ class SystemMetricsSampler:
                 process_rss_bytes = int(self._psutil.Process().memory_info().rss)
             except Exception:  # noqa: BLE001 - process RSS is optional context
                 process_rss_bytes = None
+            processes: dict[str, Any] | None = None
+            group_rss: dict[str, int | None] = {
+                "browser": None,
+                "opencode": None,
+                "other": None,
+            }
+            if self._process_sampler is not None:
+                try:
+                    sampled = self._process_sampler()
+                except Exception:  # noqa: BLE001 - process view is optional context
+                    sampled = None
+                if isinstance(sampled, dict) and sampled.get("available"):
+                    processes = sampled
+                    for group in sampled.get("groups") or []:
+                        key = str(group.get("key") or "")
+                        if key in group_rss:
+                            group_rss[key] = int(group.get("rss_bytes") or 0)
             snapshot = {
                 "available": True,
                 "cpu_percent": cpu_percent,
@@ -195,6 +215,7 @@ class SystemMetricsSampler:
                 "memory_total_bytes": total_memory,
                 "memory_percent": memory_percent,
                 "process_rss_bytes": process_rss_bytes,
+                "processes": processes,
                 "sampled_at": sampled_at,
             }
             self._history.append(
@@ -204,6 +225,15 @@ class SystemMetricsSampler:
                     "cpu_percent": cpu_percent,
                     "memory_percent": memory_percent,
                     "disk_percent": disk["disk_percent"] if disk else None,
+                    "self_rss_bytes": process_rss_bytes,
+                    "child_rss_bytes": (
+                        int(processes["child_rss_bytes"])
+                        if processes and processes.get("child_rss_bytes") is not None
+                        else None
+                    ),
+                    "browser_rss_bytes": group_rss["browser"],
+                    "opencode_rss_bytes": group_rss["opencode"],
+                    "other_rss_bytes": group_rss["other"],
                 }
             )
             self._latest = snapshot

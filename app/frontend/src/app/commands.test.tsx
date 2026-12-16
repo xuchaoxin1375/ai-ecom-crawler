@@ -18,11 +18,11 @@ function buildCommands(
 }
 
 describe("createAppCommands", () => {
-  it("lists fourteen pages and six actions in stable groups", () => {
+  it("lists fifteen pages and six actions in stable groups", () => {
     const { commands } = buildCommands();
-    expect(commands.filter((command) => command.group === "页面")).toHaveLength(14);
+    expect(commands.filter((command) => command.group === "页面")).toHaveLength(15);
     expect(commands.filter((command) => command.group === "操作")).toHaveLength(6);
-    expect(commands).toHaveLength(20);
+    expect(commands).toHaveLength(21);
     expect(commands[commands.length - 1].id).toBe("action-logout");
     expect(commands[commands.length - 1].tone).toBe("danger");
   });
@@ -40,6 +40,7 @@ describe("createAppCommands", () => {
       "订阅用量",
       "代理监控",
       "编解码工作台",
+      "监视",
       "设置总览",
       "访问与认证",
       "资源与运行",
@@ -56,6 +57,7 @@ describe("createAppCommands", () => {
       "/models/subscriptions",
       "/proxies",
       "/tools/codec",
+      "/monitor",
       "/settings",
       "/settings/access",
       "/settings/runtime",
@@ -80,7 +82,7 @@ describe("createAppCommands", () => {
 
   it("hides create and logout commands when unavailable", () => {
     const { commands } = buildCommands({ readOnly: true, canLogout: false });
-    expect(commands).toHaveLength(16);
+    expect(commands).toHaveLength(17);
     for (const id of ["action-new-task", "action-new-group", "action-bulk-create"]) {
       expect(commands.some((command) => command.id === id)).toBe(false);
     }

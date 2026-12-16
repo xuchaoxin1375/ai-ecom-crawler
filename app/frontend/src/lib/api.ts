@@ -87,7 +87,156 @@ export interface SystemResources {
   memory_total_bytes: number | null;
   memory_percent: number | null;
   process_rss_bytes: number | null;
+  processes?: SystemProcesses | null;
   sampled_at: string | null;
+}
+
+export interface SystemProcessSelf {
+  pid: number;
+  rss_bytes: number | null;
+  cpu_percent: number | null;
+  threads: number | null;
+}
+
+export interface SystemProcessGroup {
+  key: "browser" | "opencode" | "other";
+  label: string;
+  count: number;
+  rss_bytes: number;
+  cpu_percent: number | null;
+  pids: number[];
+}
+
+export interface SystemProcesses {
+  available: boolean;
+  sampled_at: string | null;
+  pid: number;
+  self: SystemProcessSelf | null;
+  groups: SystemProcessGroup[];
+  child_count: number;
+  child_rss_bytes: number | null;
+}
+
+export interface SystemMonitorRegistryEntry {
+  task_id: string;
+  resource_id: string;
+  kind: string;
+  pid: number;
+}
+
+export interface SystemMonitorWork {
+  tasks_total: number;
+  tasks_active: number;
+  tasks_queued: number;
+  tasks_paused: number;
+  tasks_by_state: Record<string, number>;
+  builds_active: number;
+  builds_queued: number;
+  browser_slots_used: number;
+  browser_slots_max: number | null;
+  stale_leases: number;
+  collection_slots: { next_start: number; source: string } | null;
+  build_slots: { next_start: number; source: string } | null;
+}
+
+export interface SystemMonitorHint {
+  key: string;
+  level: "warning" | "danger" | "info";
+  message: string;
+  target: string;
+}
+
+export interface SystemProcessDetailRow {
+  pid: number;
+  group: "self" | "browser" | "opencode" | "other" | string;
+  rss_bytes: number | null;
+  cpu_percent: number | null;
+  task_id: string | null;
+  registered: boolean;
+  in_tree: boolean;
+}
+
+export interface SystemMonitor {
+  status: string;
+  generated_at: string;
+  processes: SystemProcesses | null;
+  process_detail: {
+    available: boolean;
+    sampled_at: string | null;
+    rows: SystemProcessDetailRow[];
+  };
+  registry: {
+    total: number;
+    by_kind: Record<string, number>;
+    stale_registrations: SystemMonitorRegistryEntry[];
+    outside_tree_registrations: SystemMonitorRegistryEntry[];
+    unregistered_browser_count: number;
+  };
+  work: SystemMonitorWork;
+  hints: SystemMonitorHint[];
+}
+
+export interface SystemStorageCategory {
+  key: string;
+  label: string;
+  bytes: number;
+  files: number;
+}
+
+export interface SystemStorageTopDir {
+  kind: "run" | "build" | string;
+  name: string;
+  path: string;
+  bytes: number;
+  files: number;
+  updated_at: string | null;
+}
+
+export interface SystemStorageTopFile {
+  path: string;
+  bytes: number;
+  updated_at: string | null;
+}
+
+export interface SystemStorageScan {
+  state: "never" | "scanning" | "done" | "failed";
+  scanned_at: string | null;
+  duration_ms: number | null;
+  truncated: boolean;
+  failed_files: number;
+  files_scanned: number;
+  total_bytes: number;
+  categories: SystemStorageCategory[];
+  top_dirs: SystemStorageTopDir[];
+  top_files: SystemStorageTopFile[];
+  error: string | null;
+}
+
+export interface OrphanProfileCandidate {
+  task_id: string;
+  dirname: string;
+  path: string;
+  bytes: number;
+  files: number;
+  truncated: boolean;
+  modified_at: string;
+}
+
+export interface OrphanProfilePreview {
+  candidates: OrphanProfileCandidate[];
+  total_bytes: number;
+  scanned: number;
+  kept: number;
+  min_age_seconds: number;
+}
+
+export interface OrphanProfileCleanupResult {
+  removed: OrphanProfileCandidate[];
+  failed: OrphanProfileCandidate[];
+  skipped: Array<{ task_id: string; dirname: string; path: string }>;
+  bytes_freed: number;
+  files_removed: number;
+  request_id: string;
 }
 
 export interface SystemInfo {
@@ -109,6 +258,11 @@ export interface SystemMetricPoint {
   cpu_percent: number | null;
   memory_percent: number | null;
   disk_percent: number | null;
+  self_rss_bytes?: number | null;
+  child_rss_bytes?: number | null;
+  browser_rss_bytes?: number | null;
+  opencode_rss_bytes?: number | null;
+  other_rss_bytes?: number | null;
 }
 
 export interface SystemResourceHistory {
@@ -2928,6 +3082,34 @@ export function getSystemInfo(signal?: AbortSignal): Promise<SystemInfo> {
 
 export function getSystemMetrics(signal?: AbortSignal): Promise<SystemMetrics> {
   return getJson<SystemMetrics>("/api/system/metrics", signal);
+}
+
+export function getSystemMonitor(signal?: AbortSignal): Promise<SystemMonitor> {
+  return getJson<SystemMonitor>("/api/system/monitor", signal);
+}
+
+export function getSystemStorageScan(signal?: AbortSignal): Promise<SystemStorageScan> {
+  return getJson<SystemStorageScan>("/api/system/monitor/storage", signal);
+}
+
+export function startSystemStorageScan(): Promise<SystemStorageScan> {
+  return sendJson<SystemStorageScan>("/api/system/monitor/storage-scan", "POST");
+}
+
+export function getOrphanProfilePreview(
+  signal?: AbortSignal,
+): Promise<OrphanProfilePreview> {
+  return getJson<OrphanProfilePreview>("/api/system/monitor/orphan-profiles", signal);
+}
+
+export function cleanupOrphanProfiles(
+  targets: Array<{ task_id: string; dirname: string }>,
+): Promise<OrphanProfileCleanupResult> {
+  return sendJson<OrphanProfileCleanupResult>(
+    "/api/system/monitor/orphan-profiles/cleanup",
+    "POST",
+    { confirm: true, targets },
+  );
 }
 
 export function getCollectionPolicy(

@@ -992,6 +992,24 @@ class TaskStore:
             rows = connection.execute(query, params).fetchall()
         return [_task_from_row(row) for row in rows]
 
+    def task_state_counts(self) -> dict[str, int]:
+        """Count tasks per state without loading task payloads."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT state, COUNT(*) AS count FROM tasks GROUP BY state"
+            ).fetchall()
+        return {str(row["state"]): int(row["count"]) for row in rows}
+
+    def count_stale_leases(self, now: float) -> int:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) AS count FROM tasks "
+                "WHERE state IN ('RUNNING', 'PAUSING', 'CANCELLING') "
+                "AND lease_expires_at IS NOT NULL AND lease_expires_at <= ?",
+                (float(now),),
+            ).fetchone()
+        return int(row["count"] or 0)
+
     def update_task(
         self,
         task_id: str,
@@ -4530,6 +4548,19 @@ class TaskStore:
         with self._connect() as connection:
             rows = connection.execute(query, values).fetchall()
         return [_build_from_row(row) for row in rows]
+
+    def build_state_counts(self, states: set[str] | None = None) -> dict[str, int]:
+        """Count builds per state (optionally limited to a state set)."""
+        query = "SELECT state, COUNT(*) AS count FROM builds"
+        values: list[Any] = []
+        if states:
+            placeholders = ", ".join("?" for _ in states)
+            query += f" WHERE state IN ({placeholders})"
+            values.extend(sorted(states))
+        query += " GROUP BY state"
+        with self._connect() as connection:
+            rows = connection.execute(query, values).fetchall()
+        return {str(row["state"]): int(row["count"]) for row in rows}
 
     def build_delete_references(
         self, build_ids: list[str]

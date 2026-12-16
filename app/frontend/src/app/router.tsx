@@ -157,6 +157,14 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        path: "monitor",
+        element: lazyPage(() =>
+          import("../features/monitor/MonitorPage").then(({ MonitorPage }) => ({
+            default: MonitorPage,
+          })),
+        ),
+      },
+      {
         path: "settings",
         element: lazyPage(() =>
           import("../features/settings/SettingsLayout").then(({ SettingsLayout }) => ({

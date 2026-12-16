@@ -36,6 +36,7 @@ GROUPS = {
         "test_build_delete",
         "test_run_config",
         "test_system_metrics",
+        "test_monitor",
         "test_diagnostics",
         "test_proxy_models",
         "test_proxy_settings",

@@ -93,6 +93,13 @@ export function createAppCommands({
       navigate,
     ),
     pageCommand(
+      "page-monitor",
+      "监视",
+      "/monitor",
+      "监视 占用 开销 资源 存储 进程 cpu 内存 磁盘 monitor usage storage process",
+      navigate,
+    ),
+    pageCommand(
       "settings-overview",
       "设置总览",
       "/settings",

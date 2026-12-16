@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from ecom_crawler.runtime.identity import frontend_info
 from ecom_crawler.runtime.models import SiteRule, Task, WorkItem
+from ecom_crawler.runtime.storage_scan import sqlite_bytes
 from ecom_crawler.runtime.store import TaskStore
 from ecom_crawler.web.access import (
     SETTING_DEV_NO_AUTH,
@@ -28,7 +29,6 @@ from ecom_crawler.web.app import (
     FRONTEND_DIST_DIR,
     Limits,
     _result_validity,
-    _sqlite_bytes,
     create_app,
 )
 
@@ -1991,7 +1991,7 @@ class WebApiTests(unittest.TestCase):
             mock.patch.object(Path, "is_file", is_file),
             mock.patch.object(Path, "stat", stat),
         ):
-            self.assertEqual(_sqlite_bytes(db_path), 4096)
+            self.assertEqual(sqlite_bytes(db_path), 4096)
 
     def test_collection_slots_apply_on_restart_and_cli_overrides_saved_value(self) -> None:
         path = "/api/system/collection-slots"
