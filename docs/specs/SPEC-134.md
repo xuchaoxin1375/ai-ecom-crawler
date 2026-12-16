@@ -2,7 +2,7 @@
 title: Webshare 离线实例恢复与配置目标保护
 spec_id: SPEC-134
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../132-代理健康检查与mihomo启动设计.md
 visual_review: 8765 实际入口（2026-12-17）：`/proxies` 在线实例列表出现 `mihomo/webshare`（mixed 17397、8 个入口）；工作台恢复后的运行日志逐条显示代理出口 `http://127.0.0.1:17406` 且结果为 `DONE`。
@@ -11,7 +11,7 @@ updated: 2026-12-17
 
 # SPEC-134：Webshare 离线实例恢复与配置目标保护
 
-> **状态（2026-12-17，implemented）**：项目方尚未验收。
+> **状态（2026-12-17，verified）**：项目方 2026-12-17 验收通过，随修复提交 `7f72a14` 落地；采集运行继续在后台执行。
 
 ## 用户结果
 
@@ -54,3 +54,4 @@ updated: 2026-12-17
 - 恢复 `web-78d8e8aa7d71` 返回 202 并进入 `RUNNING`；事件 `task_started` 后新增 `item_finished` 全部 `failure_class=None`，代理出口为 `http://127.0.0.1:17406`；截至验证时 `processed_products` 从 4,783 增至 4,833、`valid_products` 4,687→4,737、请求约 40 次/分，任务继续运行。
 - 浏览器实际入口：`/proxies` 显示 `mihomo/webshare` 在线（mixed 17397、8 个入口）；`/workbench` 显示 SkatePro España 运行中、进度与成功日志随刷新增长，控制台未见错误。
 - 未测：再次重启服务后从浏览器点击离线实例「启动」的完整视觉链路（启动前已用同一后端接口验证离线候选与 startable）；未运行几何脚本，本次没有前端布局或组件改动。
+- 项目方验收：2026-12-17 会话确认验收通过并提交（`7f72a14`）；采集运行继续在后台执行。
