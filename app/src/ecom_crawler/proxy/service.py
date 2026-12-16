@@ -21,7 +21,7 @@ import httpx2
 import psutil
 import yaml
 
-from .discovery import discover_instances
+from .discovery import discover_instances, instance_from_path
 from .health import (
     DEFAULT_PROXY_TIMEOUT_SECONDS,
     is_loopback_host,
@@ -51,6 +51,7 @@ from .models import (
     isoformat,
     mask_url_credentials,
     utc_now,
+    validate_loopback_controller,
 )
 from .panel import panel_path
 from .settings import ManualInstance, ProxySettingsStore
@@ -278,6 +279,24 @@ class ProxyMonitor:
                     return list(self._instances.values())
             manual = self.settings.manual_instances()
             discovered = list(self._discovery_fn(manual))
+            persisted = self._webshare_state_instance()
+            if persisted is not None:
+                existing = next(
+                    (
+                        item
+                        for item in discovered
+                        if item.controller == persisted.controller
+                    ),
+                    None,
+                )
+                if existing is None:
+                    discovered.append(persisted)
+                else:
+                    existing.config_path = (
+                        existing.config_path or persisted.config_path
+                    )
+                    existing.home = existing.home or persisted.home
+                    existing.secret = existing.secret or persisted.secret
             if discovered:
                 # Probe controllers concurrently to keep independent waits off
                 # the same critical path.
@@ -1799,20 +1818,83 @@ class ProxyMonitor:
     def _webshare_backups_dir(self) -> Path:
         return self._webshare_config_dir / BACKUP_DIRNAME
 
+    def _webshare_state_instance(self) -> InstanceInfo | None:
+        """Restore the app-managed Webshare target when its process is off.
+
+        Discovery only sees a mihomo process while it runs or configs in known
+        locations.  The generated Webshare config lives under the app data
+        directory, so after a reboot the offline instance disappeared from the
+        panel and the proxy health gate could not offer to start it.
+        """
+
+        state = self._read_webshare_state()
+        if not state:
+            return None
+        live = str(state.get("live_config_path") or "").strip()
+        runtime = str(state.get("runtime_config_path") or "").strip()
+        config_path = next(
+            (
+                value
+                for value in (live, runtime)
+                if value and Path(value).expanduser().is_file()
+            ),
+            "",
+        )
+        if not config_path:
+            return None
+        runtime_home = (
+            Path(runtime).expanduser().parent if runtime else None
+        )
+        return instance_from_path(
+            state.get("controller"),
+            config_path,
+            home=runtime_home,
+            label=str(state.get("label") or ""),
+            instance_id=str(state.get("instance_id") or ""),
+        )
+
     def _webshare_target(self) -> InstanceInfo | None:
         instances = self.discover()
         candidates = [item for item in instances if item.config_path]
         if not candidates:
             return None
+        state = self._read_webshare_state() or {}
+        applied_id = str(state.get("instance_id") or "").strip()
+        if applied_id:
+            match = next(
+                (item for item in candidates if item.id == applied_id), None
+            )
+            if match is not None:
+                return match
+        try:
+            applied_controller = validate_loopback_controller(
+                str(state.get("controller") or "")
+            )
+        except ProxyError:
+            applied_controller = ""
+        if applied_controller:
+            match = next(
+                (
+                    item
+                    for item in candidates
+                    if item.controller == applied_controller
+                ),
+                None,
+            )
+            if match is not None:
+                return match
         preferred = [
             item
             for item in candidates
             if "webshare" in item.label.lower()
             or "webshare" in item.config_path.lower()
         ]
-        pool = preferred or candidates
-        online = [item for item in pool if item.status == "online"]
-        return (online or pool)[0]
+        if not preferred:
+            # Never fall back to an arbitrary instance (for example Clash
+            # Verge): applying a generated Webshare config would overwrite it.
+            return None
+        online = [item for item in preferred if item.status == "online"]
+        return (online or preferred)[0]
 
     @staticmethod
     def _webshare_target_view(target: InstanceInfo | None) -> dict[str, Any] | None:

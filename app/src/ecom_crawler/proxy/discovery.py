@@ -146,6 +146,46 @@ def _instance_from_config(
     )
 
 
+def instance_from_path(
+    controller: Any,
+    config_path: str | Path | None,
+    *,
+    home: str | Path | None = None,
+    label: str = "",
+    instance_id: str = "",
+    source: str = "config",
+) -> InstanceInfo | None:
+    """Build a candidate from an instance recorded outside discovery.
+
+    The app-managed Webshare setup keeps its target (controller, live config
+    and ``-d`` home) in ``proxy/webshare/state.json``.  When the process is not
+    running, process discovery cannot see it; this helper restores the same
+    candidate so the panel can still list and start it.
+    """
+
+    normalized = _normalize_controller(controller)
+    path = Path(config_path).expanduser() if config_path else None
+    if normalized is None or path is None or not path.is_file():
+        return None
+    home_path = Path(home).expanduser() if home else path.parent
+    instance = _instance_from_config(
+        normalized,
+        name="mihomo",
+        home=home_path,
+        config_path=path,
+        pid=None,
+        source=source,
+        config=_read_yaml(path),
+    )
+    if instance is None:
+        return None
+    if label.strip():
+        instance.label = label.strip()
+    if instance_id.strip():
+        instance.id = instance_id.strip()
+    return instance
+
+
 def _parse_cmdline(cmdline: Iterable[str]) -> dict[str, str]:
     args = [str(item) for item in cmdline]
     flags = {

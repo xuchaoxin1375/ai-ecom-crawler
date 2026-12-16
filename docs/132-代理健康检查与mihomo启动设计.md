@@ -2,12 +2,14 @@
 title: 代理健康检查与 mihomo 启动设计
 document_type: design
 status: active
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # 代理健康检查与 mihomo 启动设计
 
 > **设计状态（2026-12-16）**：用户确认四项决策——检查覆盖所有带代理的启动入口（含带代理构建与继续构建）、异常时阻断并引导启动、面板可启动所有有配置路径的离线实例、健康判定用 TCP 端口可连接。已按本设计实现并完成自验；项目方 2026-12-16 验收通过。
+>
+> 2026-12-17 增补：应用托管的 Webshare 目标实例从 `proxy/webshare/state.json` 恢复为发现候选，进程离线时仍可展示、匹配健康门禁并从面板启动；Webshare 配置目标只认状态记录的实例或 Webshare 候选，不回退到无关实例，见 [SPEC-134](specs/SPEC-134.md)。
 
 ## 问题与目标
 
@@ -107,6 +109,17 @@ flowchart TD
 ```
 
 公开实例新增 `config_path`、`home`、`startable`、`start_blocked_reason`；`start_blocked_reason` 为稳定代码（`ALREADY_ONLINE`、`CONFIG_MISSING`、`HOME_MISSING`、`BINARY_NOT_FOUND`），前端映射为可读原因。启动成功不修改磁盘配置；日志只追加，不覆盖配置文件，失败不改实例在线状态且无需回滚数据。
+
+### 应用托管 Webshare 实例的离线恢复
+
+应用生成并接管的 Webshare 实例，其控制器、`-f` 启动配置和 `-d` 运行目录记录在 `<db 目录>/proxy/webshare/state.json`。进程未运行时进程扫描看不到它，配置又不在常见配置目录，因此重启后需要额外从该状态恢复一个配置候选：
+
+- 优先用 `live_config_path`，缺失时回退 `runtime_config_path`；两者都不可读则不产生候选。
+- 工作目录取 `runtime_config_path` 所在目录，保证相对 `webshare-provider.yaml` 仍能解析；label 与 instance id 沿用状态记录。
+- 合并时按 controller 去重：同一实例正在运行时保留进程候选，只补全缺失的配置路径、工作目录和 secret。
+- Webshare 配置目标先按状态 `instance_id`、再按 controller 匹配，其次才接受名称或路径含 `webshare` 的候选；仍找不到时返回无目标，禁止拿任意实例（如 Clash Verge）充当配置目标。
+
+恢复出的离线候选与普通配置候选走同一启动路径，因此健康门禁的 `details.proxy.instance` 能直接给出「启动 mihomo」；启动后无需修改任务代理。
 
 ### 健康检查与命中返回结构
 

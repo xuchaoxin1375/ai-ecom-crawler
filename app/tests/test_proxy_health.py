@@ -226,6 +226,56 @@ class ProxyMonitorHealthTests(unittest.TestCase):
             ok = monitor.proxy_health(f"http://127.0.0.1:{live}")
             self.assertTrue(ok["ok"])
 
+    def test_webshare_state_restores_offline_startable_instance(self) -> None:
+        port = closed_port()
+        config = self.root / "engine" / "webshare.generated.yaml"
+        config.parent.mkdir(parents=True)
+        config.write_text(
+            "mixed-port: 17397\n"
+            "listeners:\n"
+            "  - name: webshare-es\n"
+            f"    port: {port}\n"
+            "    proxy: WEBSHARE-ES\n",
+            encoding="utf-8",
+        )
+        runtime_home = self.root / "runtime"
+        runtime_home.mkdir()
+        state_dir = self.root / "proxy" / "webshare"
+        state_dir.mkdir(parents=True)
+        (state_dir / "state.json").write_text(
+            json.dumps(
+                {
+                    "instance_id": "mh-webshare",
+                    "label": "mihomo/webshare",
+                    "controller": "127.0.0.1:19397",
+                    "live_config_path": str(config),
+                    "runtime_config_path": str(
+                        runtime_home / "webshare.generated.yaml"
+                    ),
+                }
+            ),
+            encoding="utf-8",
+        )
+        binary = self.root / "mihomo-test.exe"
+        binary.write_bytes(b"fake")
+        monitor = self.monitor([])
+        with patch.dict(os.environ, {"MIHOMO_BIN": str(binary)}, clear=False):
+            instances = monitor.list_instances(refresh=True)
+            health = monitor.proxy_health(f"http://127.0.0.1:{port}")
+        self.assertEqual(len(instances), 1)
+        restored = instances[0]
+        self.assertEqual(restored["id"], "mh-webshare")
+        self.assertEqual(restored["label"], "mihomo/webshare")
+        self.assertEqual(restored["status"], "offline")
+        self.assertTrue(restored["startable"])
+        self.assertEqual(restored["config_path"], str(config))
+        self.assertEqual(restored["home"], str(runtime_home))
+        matched = health["instance"]
+        self.assertIsNotNone(matched)
+        assert matched is not None
+        self.assertEqual(matched["id"], "mh-webshare")
+        self.assertTrue(matched["startable"])
+
     def test_unhealthy_message_without_instance(self) -> None:
         monitor = self.monitor([])
         message = monitor.unhealthy_message(

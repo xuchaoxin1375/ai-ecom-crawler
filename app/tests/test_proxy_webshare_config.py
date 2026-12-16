@@ -361,6 +361,28 @@ class WebshareConfigServiceTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
+    def test_target_does_not_fall_back_to_unrelated_instance(self) -> None:
+        clash_config = self.root / "clash" / "clash-verge.yaml"
+        clash_config.parent.mkdir(parents=True)
+        clash_config.write_text("mixed-port: 7897\n", encoding="utf-8")
+        unrelated = InstanceInfo(
+            id="mh-clash",
+            label="Clash Verge",
+            controller="http://127.0.0.1:9097",
+            status="online",
+            config_path=str(clash_config),
+            home=str(clash_config.parent),
+            mixed_port=7897,
+        )
+        monitor = ProxyMonitor(
+            self.root,
+            discovery_fn=lambda _manual: [unrelated],
+            mihomo_factory=lambda controller, secret, timeout=2.0, **_client_options: FakeMihomo(
+                controller, secret, timeout
+            ),
+        )
+        self.assertIsNone(monitor._webshare_target())
+
     def test_preview_does_not_write_live_files(self) -> None:
         with patch.object(
             self.monitor,

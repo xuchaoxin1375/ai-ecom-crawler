@@ -34,6 +34,7 @@ updated: 2026-12-17
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [SPEC-134](SPEC-134.md) | Webshare 离线实例恢复与配置目标保护 | implemented | OpenCode | [132](../132-代理健康检查与mihomo启动设计.md) | 按本 spec 任务表；待项目方验收 | 状态恢复离线候选、健康门禁匹配、配置目标保护与真实恢复已完成 | 后端 `api -k proxy` 156 项与 `ruff` 通过；8765 实际启动 `mihomo/webshare` 后 `17406` 返回 204／200，暂停运行恢复为 `RUNNING` 并持续成功；证据见 spec 验证记录 |
 | [SPEC-133](SPEC-133.md) | 运行分析控制面板按 web-chart-design 参考稿还原 | verified | OpenCode | [59](../59-任务运行分析Tab设计.md) | 已验收（2026-12-16）；2026-12-17 文档收口（纵观全局沿用整次运行与自动桶宽） | 单面板、时间范围/桶宽弹层、显示与动画、图例全选反选、字号与控件基线收缩已完成 | 前端 `npm run verify` 全门通过（118 文件 792 项、lint／typecheck／design:check／format:check／build）；8765 实际入口整次运行/分图/弹层/桶宽/滚轮/框选/暗色/抽屉走查与几何 1280×900、390×844、320×800 PASS（overflow=-15px），控制台 0 错误；证据在仓库外 `workbench/run-analysis-webchart-20261216/` |
 | [SPEC-132](SPEC-132.md) | 代理健康检查与 mihomo 启动 | verified | OpenCode | [132](../132-代理健康检查与mihomo启动设计.md) | 已验收（2026-12-16）；本切片收口 | 门禁覆盖全部带代理启动入口、预览 `proxy` 字段与全局阻断弹窗、`/proxies` 离线实例启动已完成 | 后端 `test_proxy_health` 13 项、`test_run_config` 23 项、`runtime` 134 项、`ruff`、OpenAPI 快照；前端定向 40 项、全量 780 项通过（4 项并行 TaskDetailPage 失败）；8765 真实启动 `spider_lb_ch`（17211 出口 204）与暂停任务 409 弹窗；临时 8899 预览启动复验；几何 PASS；证据在仓库外 `workbench/proxy-health-20261216/` |
 | [SPEC-129](SPEC-129.md) | 运行日志代理出口字段 | verified | OpenCode | [88](../88-运行日志请求结果与阅读交互设计.md)、[64](../64-请求日志与任务明细收敛设计.md)、[59](../59-任务运行分析Tab设计.md) | 按本 spec 任务表；待项目方验收 | 逐请求与事件同源 `proxy` 标签、两处日志列与筛选已完成 | 后端定向 39 项、`ruff`、前端 verify 113 文件 755 项通过；8765 走查两处日志列（旧记录未知） |
