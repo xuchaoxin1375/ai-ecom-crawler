@@ -92,7 +92,7 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 前端 395 项测试、lint、typecheck、format:check、build 通过；`CodeViewer.test.tsx` 覆盖编辑器加载、查找按钮、CRLF 行数、超大降级、JSON 格式化切换、主题切换和窄屏更多菜单，`formatCode.test.ts` 覆盖 JSON/HTML 格式化和 YAML 不重排，`CodeViewerFallback.test.tsx` 覆盖运行时失败回退纯文本和复制，`ProductPreviewDialog.test.tsx` 覆盖描述阅读/源码切换和 HTML token 高亮，`WorkbenchPage.test.tsx` 覆盖事件原始 JSON，`AgentActivityTimeline.test.tsx` 覆盖工具入参源码弹窗。
 - Vite 8.3.8 生产构建：`codeMirrorRuntime` 20.51 KB gzip，另有共享 CodeMirror 核心约 100.6 KB gzip；`codeMirrorHtml` 59.53 KB gzip，只在描述源码打开时加载；`CodeViewer` 4.92 KB gzip，`RuleSourceViewer` 路由 57.33 KB gzip；Prism 依赖和旧 token CSS 已移除。
 - 8765 走查 `n-62dad7956e09`：规则源码的 CodeMirror 加载、语法颜色、行号、折叠、查找面板（只读时无替换项）、换行、复制；工作台商品描述“阅读/源码”切换、HTML 源码高亮、默认格式化视图和原始视图切换；运行日志事件详情的原始 JSON。工具栏可在阅读浅色／高对比之间切换，选择写入 localStorage。代码区可聚焦，`PageDown`／`Ctrl+End` 可滚动，输入不改变源码；390 下工具栏收为复制和更多菜单，菜单内可切换格式/主题、查找和换行；Agent 活动工具入参通过单个弹窗显示，1280 和 390 无页面级横向溢出，控制台无项目错误；未创建构建、运行或调用模型。
-- 证据截图在仓库外 `C:\repos\ai-ecom-crawler-evidence\workbench\spec-82-code-viewer-20261201\`，包含规则源码、查找面板、描述源码和事件 JSON 的 1280／390 截图。
+- 证据截图在仓库外 `/path/to/ai-ecom-crawler-evidence/workbench/spec-82-code-viewer-20261201/`，包含规则源码、查找面板、描述源码和事件 JSON 的 1280／390 截图。
 - 项目方在 2026-12-01 验收通过，包括 CodeMirror 查看器、HTML 高亮、默认格式化、浅色/高对比主题和窄屏更多菜单。
 
 ## 2026-12-02 修复：折叠留白与主题可辨识度

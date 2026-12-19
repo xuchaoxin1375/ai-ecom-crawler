@@ -35,7 +35,7 @@ npm start
 首次运行会打开环境检查页。检查页会先扫描本机已有 Python／技能／浏览器／OpenCode；通过后可以直接启动，不需要为了通过检查再安装一份。调试时可以用独立的托管目录，避免污染本机数据：
 
 ```powershell
-$env:ECOM_DESKTOP_HOME = "C:\path\to\desktop-home"
+$env:ECOM_DESKTOP_HOME = "/path/to/desktop-home"
 npm start
 ```
 
@@ -58,8 +58,8 @@ node dist/setup/cli.js install --profile runtime
 node dist/setup/cli.js install --profile browser
 node dist/setup/cli.js repair --component venv
 node dist/setup/cli.js skills sync
-node dist/setup/cli.js check --python "C:\path\to\venv\Scripts\python.exe" `
-  --skills-dir "C:\path\to\skills" `
+node dist/setup/cli.js check --python "/path/to/venv/Scripts/python.exe" `
+  --skills-dir "/path/to/skills" `
   --browser-executable "C:\Program Files\Google\Chrome\Application\chrome.exe" `
   --proxy "http://127.0.0.1:7890" `
   --browser-download-host "https://cdn.npmmirror.com/binaries/playwright" `
@@ -90,8 +90,8 @@ npm run build
 E2E 使用 Electron + Playwright。托管环境用例需要指向一个已安装运行环境的托管目录；自动复用用例在本机存在 `app/.venv` 时运行；其余用例覆盖打包版、技能同步和无 Python 阻断：
 
 ```powershell
-$env:ECOM_E2E_HOME = "C:\path\to\desktop-home"
-$env:ECOM_E2E_PACKAGED = "C:\path\to\release\win-unpacked\AI Ecom Crawler.exe"
+$env:ECOM_E2E_HOME = "/path/to/desktop-home"
+$env:ECOM_E2E_PACKAGED = "/path/to/release/win-unpacked/AI Ecom Crawler.exe"
 $env:ECOM_E2E_SKILLS = "1"
 npm run test:e2e
 ```

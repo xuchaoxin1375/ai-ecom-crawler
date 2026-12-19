@@ -60,7 +60,7 @@ python -X utf8 -m uv run --project app python experiments/build-agent/run_real_b
 
 - `crawler-us`：`http://127.0.0.1:17211`（consistent-hashing；本轮实测 `loc=US`）。
 - `crawler-fr`：`http://127.0.0.1:17216`（本轮实测 `loc=FR`）。
-- 其他市场在 `C:\Users\opcxxu\Desktop\mihomo-profiles\spider_lb_ch.generated.yaml` 的 `listeners` 中按名称取端口；入口只代表本地代理服务，出口地区要用目标站或回显服务的一次请求核验。
+- 其他市场在本机 mihomo 配置目录的 `spider_lb_ch.generated.yaml`（示例路径 `/path/to/mihomo-profiles/spider_lb_ch.generated.yaml`）的 `listeners` 中按名称取端口；入口只代表本地代理服务，出口地区要用目标站或回显服务的一次请求核验。
 - 代理不写入规则包；构建记录和批次站点保存本次出口，后续任务沿用同一出口，换出口时重新构建或在批次启动时覆盖。
 
 ### 共享 skills 与页面工具验证（2026-11-23）

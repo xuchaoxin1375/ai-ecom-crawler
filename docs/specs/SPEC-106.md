@@ -66,14 +66,14 @@ npm run build
 
 ```powershell
 $home = Join-Path $env:TEMP "ecom-desktop-external-check"
-node dist/setup/cli.js check --home $home --data-root "$home/data" --backend "C:\repos\ai-ecom-crawler\app" --json
+node dist/setup/cli.js check --home $home --data-root "$home/data" --backend "/path/to/ai-ecom-crawler/app" --json
 ```
 
 Electron E2E：
 
 ```powershell
-$env:ECOM_E2E_HOME = "C:\path\to\desktop-home"
-$env:ECOM_E2E_PACKAGED = "C:\path\to\desktop\release\win-unpacked\AI Ecom Crawler.exe"
+$env:ECOM_E2E_HOME = "/path/to/desktop-home"
+$env:ECOM_E2E_PACKAGED = "/path/to/release/win-unpacked/AI Ecom Crawler.exe"
 npx playwright test
 ```
 
@@ -88,7 +88,7 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 
 ## 证据
 
-- 自动复用 CLI（2026-12-04，空托管目录）：`check` 返回 `ok=true`、`degraded=false`；使用 `app/.venv/Scripts/python.exe`（Python 3.13.13，`source=auto`）、`C:\repos\skills-for-developer\skills`（48 个 `SKILL.md`）、`%LOCALAPPDATA%\ms-playwright` 和 npm 全局 `opencode.cmd`。
+- 自动复用 CLI（2026-12-04，空托管目录）：`check` 返回 `ok=true`、`degraded=false`；使用 `app/.venv/Scripts/python.exe`（Python 3.13.13，`source=auto`）、独立 Skill 仓库的 `skills/` 目录（示例 `/path/to/skills-for-developer/skills`，48 个 `SKILL.md`）、`%LOCALAPPDATA%\ms-playwright` 和 npm 全局 `opencode.cmd`。
 - 手动覆盖 CLI：`--python`／`--skills-dir`／`--browser-executable` 的选择在 `resolved` 中标记为 `override`；系统 Chrome 可执行文件被识别为 `browserExecutable`，不依赖 Patchright 下载。
 - 桌面测试：`npm run typecheck` 通过；`npm test` 4 个测试文件、15 项通过（新增外部 venv、全局技能／Playwright 缓存、显式覆盖、系统浏览器和网络设置）；`npm run build` 通过。
 - 浏览器配置：`app/tests/run.py browser -k BrowserConfigTests` 9 项通过，覆盖 `ECOM_BROWSER_EXECUTABLE` 和规则显式 `executable_path` 优先级；`ruff check` 通过。

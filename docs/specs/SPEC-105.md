@@ -58,8 +58,8 @@ npm run package:win
 ```
 
 ```powershell
-$env:ECOM_E2E_HOME = "C:\path\to\desktop-home"
-$env:ECOM_E2E_PACKAGED = "C:\path\to\desktop\release\win-unpacked\AI Ecom Crawler.exe"
+$env:ECOM_E2E_HOME = "/path/to/desktop-home"
+$env:ECOM_E2E_PACKAGED = "/path/to/release/win-unpacked/AI Ecom Crawler.exe"
 $env:ECOM_E2E_SKILLS = "1"
 npx playwright test
 ```

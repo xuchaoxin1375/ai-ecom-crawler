@@ -60,7 +60,7 @@ npm run build
 工作区脚本冒烟：
 
 ```powershell
-python "C:\repos\ai-ecom-crawler-evidence\workbench\model-pool-config-2026-11-24\out\builds\build-39669c12c7c8\work\probe.py" --help
+python "/path/to/ai-ecom-crawler-evidence/workbench/model-pool-config-2026-11-24/out/builds/build-39669c12c7c8/work/probe.py" --help
 ```
 
 时间线组件测试覆盖 live Markdown 和 live write；真实 8765 走查在合并后执行。

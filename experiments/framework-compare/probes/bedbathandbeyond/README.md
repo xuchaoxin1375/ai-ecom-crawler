@@ -45,7 +45,7 @@
 - `<evidence-root>/experiments/framework-compare/probes/bedbathandbeyond/product-summary.json`：商品、价格、变体聚合、规格、评论与访问结论。
 - `<evidence-root>/experiments/framework-compare/probes/bedbathandbeyond/product-page-viewport.png`：页面首屏截图。
 
-本机默认 `<evidence-root>` 为 `C:\repos\ai-ecom-crawler-evidence`。仓库只保留本说明，不保存整页原文、截图或含会话信息的响应。
+证据根 `<evidence-root>` 由环境变量 `ECOM_EVIDENCE_ROOT` 指定（示例 `/path/to/ai-ecom-crawler-evidence`）。仓库只保留本说明，不保存整页原文、截图或含会话信息的响应。
 
 ## 复跑
 

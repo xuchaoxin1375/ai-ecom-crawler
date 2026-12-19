@@ -169,7 +169,7 @@ OpenCode 的项目技能优先级高于全局技能。使用联接／符号链�
 启动本地服务：
 
 ```powershell
-$data = "C:\path\to\evidence\workbench"
+$data = "/path/to/evidence/workbench"
 python -m uv run --project app ecom-crawler serve `
   --db "$data\tasks.db" --out-root "$data\out" --rules-dir "$data\rules" --port 8765
 ```

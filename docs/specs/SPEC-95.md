@@ -220,7 +220,7 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 
 - 8765 已重启并加载新构建；`web-d8ac108a2eed` 运行分析的“采集路径”页签显示来源 1、导航页面/分片 31、商品网址 308，方式为“声明：页码参数 × 13”，其他为“链接 446 · 新增 308”。
 - 合成 sitemap：本地 gzip fixture 经正常运行时跑出 3 个 sitemap（规则 urlset、robots 索引、索引子图）、2 个有效网址和 3 个导航项；临时实例 8877 已停止，未进入交付入口。
-- 截图：`C:\repos\ai-ecom-crawler-evidence\workbench\spec-95-discovery-20261203\`。
+- 截图：`/path/to/ai-ecom-crawler-evidence/workbench/spec-95-discovery-20261203/`。
 - 未做：页头摘要（SHOULD）未实现；旧运行／已清理空态只有 API 和组件测试，未在 8765 对真实旧运行走查。
 
 ## 风险与回滚

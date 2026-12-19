@@ -54,7 +54,7 @@ updated: 2026-12-06
 - 8765 实测：输入“构建”过滤后 Enter 跳转 `/builds`；重开后查询清空；空查询显示 0 个命令空状态；遮罩点击关闭；关闭后焦点回到页眉入口。
 - 8765 实测：新建任务／目录／批量创建分别打开对应对话框并移除 `?new=`；新建任务对话框打开时 `Ctrl+K` 不叠加面板；新建对话框取得 `#workbench-task-url` 焦点。
 - 临时实例 8896（独立 SQLite、访问密钥、`--no-worker`）：命令面板显示 17 条命令和“退出登录”；确认框文案正确，确认后登出并跳转 `/login`；实例已停止。
-- 证据在仓库外 `C:\repos\ai-ecom-crawler-evidence\workbench\command-palette-20261205\`，含 notes、1280／390／320 截图、空状态和退出登录确认。
+- 证据在仓库外 `/path/to/ai-ecom-crawler-evidence/workbench/command-palette-20261205/`，含 notes、1280／390／320 截图、空状态和退出登录确认。
 - 文档：`python scripts/check_docs_links.py --require-tracked`、`python scripts/check_examples.py`、`python scripts/export_docs.py` 及 `--check` 复核。
 
 ## 风险与回滚

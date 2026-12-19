@@ -97,7 +97,7 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 后端 `api` 分组 256 项、`ruff check app` 通过；新增当前规则源码、空模板、缺失文件、规则版本源码和路径穿越测试。
 - 前端 383 项测试、lint、typecheck、format:check、build 通过；`RuleSourceViewer.test.tsx`、`WorkbenchTaskDetailPage.test.tsx`、`BuildDetailPage.test.tsx` 覆盖当前规则、空模板、缺失文件和候选源码。
 - 8765 真实账本走查：bennytex 当前规则源码、demo.com 空采集任务模板、build-a6d 构建规则源码；1280 和 390 无页面级横向溢出，控制台无错误；未创建构建、运行或调用模型。
-- 截图和详细记录在仓库外 `C:\repos\ai-ecom-crawler-evidence\workbench\spec-81-rule-source-20261201\`。
+- 截图和详细记录在仓库外 `/path/to/ai-ecom-crawler-evidence/workbench/spec-81-rule-source-20261201/`。
 - 并行清理组件改动已收口；上一轮临时阻断的 `WorkbenchCleanupDialog`／`TrashPage` 测试在全量复跑中通过，不再作为阻塞。
 
 ## 停止条件

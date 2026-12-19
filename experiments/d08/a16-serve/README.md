@@ -17,7 +17,7 @@ app/.venv/Scripts/python.exe -m ecom_crawler serve `
   --per-domain-rps 0.4
 ```
 
-运行产物写在仓库外私有证据库：默认 `C:\repos\ai-ecom-crawler-evidence\experiments\d08\a16-serve`，可用 `ECOM_EVIDENCE_ROOT` 覆盖。本目录只保留 README 和复跑脚本。
+运行产物写在仓库外私有证据库：`<evidence-root>/experiments/d08/a16-serve`；证据根由 `ECOM_EVIDENCE_ROOT` 指定（示例 `/path/to/ai-ecom-crawler-evidence`；脚本内置默认仅适用于原开发机，换机器请显式设置）。本目录只保留 README 和复跑脚本。
 
 `serve` 默认启动托管 worker，并持有 `<db>.worker.lock`。API 流程：
 

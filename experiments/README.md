@@ -15,11 +15,11 @@
 
 采集任务产生的 CSV、结果 JSON、NDJSON、事件流、trace、截图、导出 zip、日志和运行期数据库不放仓库。它们统一放在仓库外的私有证据库：
 
-- 本机默认：`C:\repos\ai-ecom-crawler-evidence`
+- 证据根由环境变量 `ECOM_EVIDENCE_ROOT` 指定（仓库外目录，示例 `/path/to/ai-ecom-crawler-evidence`）；未设置时各脚本按自身约定处理，跨机器复跑应显式设置。
 - 路径与 `experiments/` 一一对应，例如 `experiments/d07/browser-mercerine/tasks/` 对应 `<evidence-root>/experiments/d07/browser-mercerine/tasks/`
 - `meta.json` 记录来源仓库、分支和重写前提交；`MANIFEST.sha256` 记录逐文件校验值
 
-换机器时用环境变量 `ECOM_EVIDENCE_ROOT` 指向本机证据库，不要把这些文件复制回仓库。
+不要把这些文件复制回仓库。
 
 ## 复跑
 
