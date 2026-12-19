@@ -1022,7 +1022,7 @@ class BuildWorkflowTests(unittest.TestCase):
         ]
         with (
             mock.patch(
-                "ecom_crawler.web.app.discover_models", return_value=models
+                "ecom_crawler.web.builds_api.discover_models", return_value=models
             ) as discover,
             self._client(manager) as client,
         ):
@@ -1036,7 +1036,7 @@ class BuildWorkflowTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "ecom_crawler.web.app.discover_models",
+                "ecom_crawler.web.builds_api.discover_models",
                 side_effect=ModelPoolError("OpenCode 模型列表读取失败"),
             ),
             self._client(manager) as client,
