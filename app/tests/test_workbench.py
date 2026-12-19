@@ -534,7 +534,7 @@ class WorkbenchApiTests(unittest.TestCase):
         definition = self.store.get_workbench_task_def(node_id)
         assert definition is not None
         date = "2026-12-06T12:00:00Z"
-        with patch("ecom_crawler.runtime.store.utc_now", return_value=date):
+        with patch("ecom_crawler.runtime.store_workbench.utc_now", return_value=date):
             for task_id, state, sample_url in (
                 ("prod-z", "RUNNING", ""),
                 ("prod-a", "FINISHED", None),
