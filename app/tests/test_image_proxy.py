@@ -242,7 +242,7 @@ class ImageProxyApiTests(unittest.TestCase):
             return PNG, "image/png"
 
         with mock.patch(
-            "ecom_crawler.web.app.fetch_image_with_attempts",
+            "ecom_crawler.web.tasks_api.fetch_image_with_attempts",
             side_effect=fake_fetch,
         ):
             response = self.client.get(
@@ -275,7 +275,7 @@ class ImageProxyApiTests(unittest.TestCase):
             raise ImageProxyError("proxy unavailable", attempts=["system"])
 
         with mock.patch(
-            "ecom_crawler.web.app.fetch_image_with_attempts",
+            "ecom_crawler.web.tasks_api.fetch_image_with_attempts",
             side_effect=fake_fetch,
         ):
             response = self.client.get(

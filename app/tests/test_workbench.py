@@ -29,11 +29,13 @@ from ecom_crawler.runtime.store import TaskStore
 from ecom_crawler.runtime.target import site_identity
 from ecom_crawler.runtime.worker import Worker
 from ecom_crawler.web.app import (
+    _reconcile_trash,
+    create_app,
+)
+from ecom_crawler.web.task_views import (
     _cached_task_result,
     _load_result,
-    _reconcile_trash,
     _workbench_run_can_continue,
-    create_app,
 )
 from tests.test_execution import RULE_TEMPLATE, fixture_server
 

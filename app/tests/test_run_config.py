@@ -14,7 +14,8 @@ from ecom_crawler.proxy.models import ProxyError
 from ecom_crawler.runtime.models import RuleVersion, Task, WorkItem, utc_now
 from ecom_crawler.runtime.runner import TaskRunner
 from ecom_crawler.runtime.store import TaskStore
-from ecom_crawler.web.app import _workbench_stop_detail, create_app
+from ecom_crawler.web.app import create_app
+from ecom_crawler.web.task_views import _workbench_stop_detail
 from tests.test_execution import RULE_TEMPLATE
 
 CLIENT_HEADERS = {

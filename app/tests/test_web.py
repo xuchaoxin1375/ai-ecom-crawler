@@ -27,10 +27,10 @@ from ecom_crawler.web.access import (
 )
 from ecom_crawler.web.app import (
     FRONTEND_DIST_DIR,
-    _result_validity,
     create_app,
 )
 from ecom_crawler.web.schemas import Limits
+from ecom_crawler.web.task_views import _result_validity
 
 CLIENT_HEADERS = {
     "Host": "127.0.0.1:8765",
@@ -1274,9 +1274,9 @@ class WebApiTests(unittest.TestCase):
 
     def test_task_data_directory_opens_for_local_client(self) -> None:
         with mock.patch(
-            "ecom_crawler.web.app._is_loopback_client", return_value=True
+            "ecom_crawler.web.tasks_api._is_loopback_client", return_value=True
         ), mock.patch(
-            "ecom_crawler.web.app._open_directory_in_file_manager"
+            "ecom_crawler.web.tasks_api._open_directory_in_file_manager"
         ) as opener:
             response = self.client.post("/api/tasks/task-1/open-directory")
         self.assertEqual(response.status_code, 200)

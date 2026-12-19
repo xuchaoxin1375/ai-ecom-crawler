@@ -531,7 +531,7 @@ class PagePreviewApiTests(unittest.TestCase):
             return _page_fetch(), ProxyAttempt("direct", None)
 
         with mock.patch(
-            "ecom_crawler.web.app.fetch_page_with_attempts",
+            "ecom_crawler.web.tasks_api.fetch_page_with_attempts",
             side_effect=fake_fetch,
         ):
             response = self.client.get(
@@ -560,7 +560,7 @@ class PagePreviewApiTests(unittest.TestCase):
             return _page_fetch(), ProxyAttempt("task", "http://task-proxy:8080")
 
         with mock.patch(
-            "ecom_crawler.web.app.fetch_page_with_attempts",
+            "ecom_crawler.web.tasks_api.fetch_page_with_attempts",
             side_effect=fake_fetch,
         ):
             payload = self._preview()
@@ -571,7 +571,7 @@ class PagePreviewApiTests(unittest.TestCase):
         blocked = _page_fetch(headers=_headers(**{"x-frame-options": "DENY"}))
 
         with mock.patch(
-            "ecom_crawler.web.app.fetch_page_with_attempts",
+            "ecom_crawler.web.tasks_api.fetch_page_with_attempts",
             return_value=(blocked, ProxyAttempt("direct", None)),
         ):
             payload = self._preview()
@@ -586,7 +586,7 @@ class PagePreviewApiTests(unittest.TestCase):
             raise AssertionError("archive hit must not fetch the network")
 
         with mock.patch(
-            "ecom_crawler.web.app.fetch_page_with_attempts",
+            "ecom_crawler.web.tasks_api.fetch_page_with_attempts",
             side_effect=should_not_fetch,
         ):
             payload = self._preview()
@@ -597,7 +597,7 @@ class PagePreviewApiTests(unittest.TestCase):
         self.assertTrue(payload["archive_available"])
 
         with mock.patch(
-            "ecom_crawler.web.app.fetch_page_with_attempts",
+            "ecom_crawler.web.tasks_api.fetch_page_with_attempts",
             return_value=(_page_fetch(), ProxyAttempt("task", "http://task-proxy:8080")),
         ):
             live = self._preview(source="live")
@@ -614,7 +614,7 @@ class PagePreviewApiTests(unittest.TestCase):
         self.assertEqual(response.json()["error"]["code"], "ARCHIVE_MISS")
 
         with mock.patch(
-            "ecom_crawler.web.app.fetch_page_with_attempts",
+            "ecom_crawler.web.tasks_api.fetch_page_with_attempts",
             return_value=(_page_fetch(), ProxyAttempt("direct", None)),
         ):
             payload = self._preview()
@@ -641,7 +641,7 @@ class PagePreviewApiTests(unittest.TestCase):
         ]
         for error, status, code in cases:
             with self.subTest(code=code), mock.patch(
-                "ecom_crawler.web.app.fetch_page_with_attempts",
+                "ecom_crawler.web.tasks_api.fetch_page_with_attempts",
                 side_effect=error,
             ):
                 response = self.client.get(
@@ -663,7 +663,7 @@ class PagePreviewApiTests(unittest.TestCase):
             return _page_fetch(), ProxyAttempt("system", "http://system-proxy:8080")
 
         with mock.patch(
-            "ecom_crawler.web.app.fetch_page_with_attempts",
+            "ecom_crawler.web.tasks_api.fetch_page_with_attempts",
             side_effect=fake_fetch,
         ):
             response = self.client.get(
