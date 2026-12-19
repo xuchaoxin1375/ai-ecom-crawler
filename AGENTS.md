@@ -23,7 +23,7 @@
 
 ## Skill 路由
 
-- 架构、契约、存量体检：`swe-gov`；规格、任务、验收与证据：`ai-verified-delivery`；测试：`web-app-testing`；界面：`frontend-design`／`frontend-qa`；文档：`project-docs`。
+- 架构、契约、存量体检：`swe-gov`；规格、任务、验收与证据：`ai-verified-delivery`；测试：`web-app-testing`；仓库治理、提交检查与 CI 失败日志：`repo-gov`；界面：`frontend-design`／`frontend-qa`；文档：`project-docs`。
 - 采集领域：`product-crawl-workflow`、`resilient-browser-fetch`；只加载当前任务需要的入口，不复制 skill 正文。
 - 采集引擎与 Scrapling：`scrapling-official`（上游官方 skill，按需读取框架能力与限制）；它描述 Scrapling 本身，不替代本项目运行时文档，也不把上游示例直接当作生产规则。
 
@@ -77,6 +77,6 @@
 ## App 校验
 
 - 前端开发或改版前先读 [`docs/120-前端开发契约.md`](docs/120-前端开发契约.md)：新页面或新板块先从组件选择表复用 `components/ui`，不得在 `features` 手写表格、选择器或第二套按钮外观。`npm run design:check`（已包含在 `npm run verify`）会拒绝新增原生 `<table>`／`<select>`；例外只登记在 `app/frontend/design-contract-baseline.json`。契约是默认基线，不是禁止演进：性能、场景或效率确实需要新设计系统、新交互模式或第三方组件时，先给出推荐、替代方案、成本和退出条件，征得用户确认后再更新契约和适配层，不以“规范没写”拒绝合理演进。
-- 后端：日常从[后端测试分组](docs/23-测试策略.md#后端测试怎么跑)选 `quick` 或受影响分组；完整 `all` 由 CI 的 `all -q` 覆盖，本地提交前默认不重复执行。仅在改动跨 3 个以上分组、修改 runner／共享测试基础设施、CI 不可用、发布前或排查并行干扰时本地补跑 `all`。静态检查 `python -m uv run --project app --extra dev --frozen ruff check app`。
-- 前端：分层执行——迭代期定向跑改动文件的测试文件（`npm test -- <path>`，约 2 秒），提交前跑 `npm run test:changed` 或全量 `npm test`，并跑 `npm run lint`、`npm run typecheck`、`npm run design:check`、`npm run format:check`、`npm run build`；`npm run verify` 为一次跑完的提交门。不要为单页改动默认全量；全量测试默认上限 4 workers（`vite.config.ts` 的 `test.maxWorkers`，可用环境变量 `ECOM_TEST_MAX_WORKERS` 或命令行 `--maxWorkers` 覆盖），不要去掉上限跑满核数；首次或依赖变化后先 `npm install`。细则见[前端测试怎么跑](docs/23-测试策略.md#前端测试怎么跑)。
+- 后端：日常从[后端测试分组](docs/23-测试策略.md#后端测试怎么跑)选 `quick` 或受影响分组；完整 `all` 由 CI 的 `all -q` 覆盖，本地提交前默认不重复执行。仅在改动跨 3 个以上分组、修改 runner／共享测试基础设施、CI 不可用、发布前或排查并行干扰时本地补跑 `all`。夹具时间与宿主工具隔离按[测试策略的 CI 与失败政策](docs/23-测试策略.md#ci-与失败政策)。静态检查 `python -m uv run --project app --extra dev --frozen ruff check app`。
+- 前端：分层执行——迭代期定向跑改动文件的测试文件（`npm test -- <path>`，约 2 秒），提交前跑 `npm run test:changed` 或全量 `npm test`，并跑 `npm run lint`、`npm run typecheck`、`npm run design:check`、`npm run format:check`、`npm run build`；`npm run verify` 为一次跑完的提交门。不要为单页改动默认全量；全量测试默认上限 4 workers（`vite.config.ts` 的 `test.maxWorkers`，可用环境变量 `ECOM_TEST_MAX_WORKERS` 或命令行 `--maxWorkers` 覆盖），不要去掉上限跑满核数；首次或依赖变化后先 `npm install`。修改 `app/frontend` 内的 README 等 Markdown 同样触发 `app.yml`，并受 `npm run format:check`（Prettier）检查。细则见[前端测试怎么跑](docs/23-测试策略.md#前端测试怎么跑)。
 - 细节见[应用环境与测试](app/README.md#环境与测试)；缺 Chromium 时按该页安装，跳过不计通过。持续集成(Continuous Integration, CI)仍由[应用工作流](.github/workflows/app.yml)运行完整发现。
