@@ -1,102 +1,106 @@
 # ai-ecom-crawler
 
-**AI 建规则，平台管规则运行。**
+**AI 建规则，平台管规则运行。** 接入公开电商站点时，先由 AI 分析站点并生成、验证可保存的采集规则；日常采集由确定性执行器按固定规则版本运行，不逐页调用大模型，减少新站接入和站点改版后的重复排查。
 
-接入一个新站点，通常要先配一套采集规则；站点一改版，任务就可能空跑，结果还得重新核对。
+## 适用与边界
 
-这个工具把一次性的站点分析变成可保存的规则资产：规则可以复用，站点改版时也能定向修复；日常采集由确定性执行器按固定版本运行，不逐页调用大模型。目标是降低新站接入和站点改版后的维护成本，让采集结果可核对、可复跑、可导出。
+- **适合**：需要持续接入公开电商站点，并保留规则版本、运行记录和结果追溯的采集运营与数据分析人员；主要操作在本地 Web 工作台完成，复杂场景可由技术负责人复核构建结果。
+- **不适用**：多用户或公网访问、采集登录或付费内容、绕过访问控制，以及跨机分布式并发。
+- **当前阶段**：单机、单用户受控试点；Windows 已实测，Linux／WSL2 为目标环境，完整部署尚未实测。新站首次构建和规则修复仍可能需要技术复核；当前状态与下一步以[交接与继续](docs/15-交接.md)为准。
+- **合规边界**：仅处理公开商品数据，不登录、不付费、不绕过年龄门或访问控制；逐站评估见[合规检查清单](docs/17-合规检查清单.md)。
 
-## 项目速览
+## 工作方式
 
-- **是什么**：AI 驱动的公开电商站点分析与采集规则编写（通常说的爬虫规则），加上规则版本的可控运行管理。
-- **适合**：需要持续接入多个公开电商站点，并希望保留规则版本、运行记录和结果追溯的采集运营与数据分析人员。
-- **不适合**：需要多用户或公网访问、采集登录或付费内容、绕过访问控制，或跨机分布式并发的场景。
-- **当前阶段**：单机、单用户受控试点（[当前状态](docs/15-交接.md)）；Windows 已实测，Linux／WSL2 为目标环境；新站首次构建仍可能需要技术复核。
-- **许可与成本**：闭源，保留所有权利；模型、代理和服务器成本另计。
-- **下一步**：按 [app/README](app/README.md#启动项目) 启动本地应用（`http://127.0.0.1:8765/workbench`）；需要先了解业务口径时，从 [docs/README](docs/README.md) 开始。
-
-本仓库是 monorepo：`docs/` 维护业务口径与验收，`app/` 是生产应用，`experiments/` 保留框架对比、试点与原型证据。
-
-## 核心特点
-
-- **AI 建规则，采集时不调模型**：新站点由 AI 分析并验证规则；日常采集按固定规则执行，成本和结果更可控。
-- **规则和结果可追溯**：每次运行绑定规则版本，能查到结果来自哪次构建、哪次运行。
-- **本地单用户**：数据、规则和账本都在本机；只采公开商品数据，不登录、不付费、不绕过访问控制。
-
-## 目录
-
-| 路径 | 作用 |
-| --- | --- |
-| `AGENTS.md` | 代理执行约定：站点评估入口、已有结论复用与探测预算 |
-| `app/` | 生产应用承载目录（monorepo）；含 D02 数据合同与导出 CLI、静态／浏览器／hybrid 执行、SQLite 任务账本、任务工作台、构建与规则版本管理；不进入文档导出包 |
-| `desktop/` | 可选 Electron 桌面壳与环境检查（P1）；核心包不含 Python／Chromium／OpenCode，环境依赖由部署脚本安装 |
-| `docs/` | 业务核心：需求、数据标准、流程、交付、验收、界面、Agent 约定、方案契约、状态契约、实施路线、需求对照、验收基准站点、框架对比实验、技术选型 ADR、方法指导、合成示例 |
-| `scripts/export_docs.py` | 生成可分发的文档 ZIP 与 `manifest.json`，并可按清单复核 |
-| `scripts/setup_crawl_env.py` | 创建仓库外的共享 uv venv，安装采集基线并执行冒烟 |
-| `baseline/` | 共用采集基础环境的顶层依赖、跨平台锁文件和说明；venv 不提交 |
-| `experiments/framework-compare/` | 框架对比实验代码、探针与结果；不进入业务正文 |
-| `experiments/d01/` | D01 单站试点方案包与运行证据；当前含 S1、S2、S4、S5、S6 |
-| `experiments/r04/` | R04 旧任务对照试点；当前含 familidoo 新流程侧 |
-| `experiments/r06/` | R06 声明式执行器与任务运行时原型、familidoo 方案、单站与两任务并行证据；不是生产应用 |
-| `dist/` | 导出产物，默认不提交 |
+- **接入目标**：在工作台创建任务并提交目标站点。
+- **构建规则**：构建 Agent 分析公开页面，生成并验证规则；验证失败时按配置自动修复，候选规则经确认或按激活策略生效。
+- **确定性采集**：运行期由执行器按锁定规则版本采集，不逐页调用大模型；任务状态和结果保存在本地 SQLite 账本。
+- **核对与交付**：查看覆盖、质量异常、请求日志和 Agent 时间线，导出固定列结构的 CSV、JSONL 或运行包。
 
 ## 快速开始
 
-### 启动本地应用
+### 前置条件
 
-按 [`app/README.md`](app/README.md#启动项目) 的「启动项目」一节构建前端并运行 `serve`，默认入口 `http://127.0.0.1:8765/workbench`。首次使用的前置（Python 3.11+、`uv`、Node.js、Chromium）和完整命令见该节；端口固定使用 8765。部署到新机器、升级、迁移和 Electron 打包边界见[部署与迁移指南](docs/94-部署与迁移指南.md)。
+- Python 3.11+ 与 `uv`；前端构建需要 Node.js 24（以仓库根 [.nvmrc](.nvmrc) 为准）和 npm。
+- 浏览器采集需要 Chromium；只运行静态规则时可暂不安装。安装命令与完整环境检查见 [app/README.md](app/README.md) 和[部署与迁移指南](docs/94-部署与迁移指南.md)。
+- AI 构建还需要 OpenCode 和模型提供方配置，模型调用、代理和服务器成本另计；只运行已有规则、查看记录和导出时不需要 OpenCode。应用不保存模型提供方的 API Key。
 
-### 阅读与接手
+### 最小启动
 
-新 Agent 或接手方先读[项目定位、可行性与改进路线](docs/00-项目定位与可行性.md)了解主旨、类似物和改进路线，再读[交接文档](docs/15-交接.md)了解当前状态、已验证覆盖、下一批测试队列和操作命令；仓库根 `HANDOFF.md` 只是入口指针。从 [`docs/README.md`](docs/README.md) 开始阅读，按其中的任务入口和阅读顺序进入各主题。
+在仓库根目录执行 PowerShell 命令；把 `/path/to/evidence/workbench` 换成仓库外的本机数据目录。
 
-### 采集环境与文档导出
+1. 首次安装并构建前端：
 
-创建或刷新共用采集环境（可选，默认写到仓库外）：
+   ```powershell
+   cd app/frontend
+   npm install
+   npm run build
+   cd ../..
+   ```
+
+2. 首次运行或锁文件变化后同步应用依赖：
+
+   ```powershell
+   python -m uv sync --project app --extra dev --frozen
+   ```
+
+3. 创建数据目录并启动本地服务：
+
+   ```powershell
+   $data = "/path/to/evidence/workbench"
+   New-Item -ItemType Directory -Force -Path $data, "$data/out", "$data/rules" | Out-Null
+   python -m uv run --project app ecom-crawler serve --db "$data/tasks.db" --out-root "$data/out" --rules-dir "$data/rules" --port 8765
+   ```
+
+启动后打开 [http://127.0.0.1:8765/workbench](http://127.0.0.1:8765/workbench)，也可以运行 `python scripts/live_probe.py health` 检查健康接口是否返回 `ok: true`。端口固定使用 `8765`；停止服务用 `Ctrl+C`，运行数据保存在 `--db`、`--out-root` 和 `--rules-dir` 指定的仓库外目录。
+
+完整前置、开发期热更新（Vite `5175`）、局域网访问、日志诊断、备份恢复和数据重置见 [app/README.md](app/README.md) 的「启动项目」「开发实例与前端热更新」「日志与诊断」和「备份与恢复任务交付」。
+
+## 按角色找文档
+
+| 你想做什么 | 入口 |
+| --- | --- |
+| 了解产品定位、改进路线与阶段背景 | [项目定位、可行性与改进路线](docs/00-项目定位与可行性.md)（阶段快照，当前状态以交接页为准） |
+| 查当前状态、阻塞项和活跃规格 | [交接与继续](docs/15-交接.md)、[规格索引](docs/specs/README.md) |
+| 使用工作台、处理异常与规则修复 | [采集流程与问题处理](docs/03-采集流程与问题处理.md)、[用户工作流与前端信息架构](docs/33-用户工作流与前端信息架构.md)、[规则修复与异常工作流](docs/34-规则修复与异常工作流.md) |
+| 安装、部署、升级或跨机器迁移 | [部署与迁移指南](docs/94-部署与迁移指南.md) |
+| 开发应用或前端、运行测试 | [app/README.md](app/README.md)、[前端开发契约](docs/120-前端开发契约.md)、[测试策略](docs/23-测试策略.md) |
+| 查业务口径、数据标准与导出契约 | [业务需求与范围](docs/01-业务需求与范围.md)、[数据标准与导出](docs/02-数据标准与导出.md)、[任务状态与计数契约](docs/09-任务状态与计数契约.md) |
+| 查术语、编号和内部代号 | [术语表](docs/术语表.md)、[编号与代号索引](docs/36-编号与代号索引.md) |
+| 浏览全部文档或历史归档 | [文档入口](docs/README.md)、[交接归档](docs/15-交接-归档.md) |
+
+## 目录与职责
+
+| 路径 | 职责 |
+| --- | --- |
+| [app/](app/README.md) | 生产应用：本地 Web 工作台、任务账本、规则解析与执行、导出 CLI 和 FastAPI 服务 |
+| [desktop/](desktop/README.md) | 可选 Electron 桌面壳、环境检查与打包；状态和边界见该目录 README |
+| [docs/](docs/README.md) | 业务口径、数据标准、设计、ADR、规格和验收的唯一文档入口 |
+| [experiments/](experiments/README.md) | 实验定义、原型和对比记录，不作为生产代码；运行产物在仓库外证据库 |
+| [baseline/](baseline/README.md) | 共用采集环境的基础依赖声明、锁文件和说明 |
+| `scripts/` | 文档导出与链接检查、开发实例管理、结构化探测和校验脚本 |
+| `dist/` | 文档导出产物，默认不提交 |
+
+[AGENTS.md](AGENTS.md) 是仓库代理执行约定，[HANDOFF.md](HANDOFF.md) 是交接入口指针。
+
+## 文档校验
+
+文档修改后运行与 CI 相同的检查（见 [docs.yml](.github/workflows/docs.yml)）：
 
 ```powershell
-python scripts/setup_crawl_env.py
-```
-
-环境定义、依赖请求和边界见 `docs/20-构建环境与依赖基线.md` 与 `baseline/README.md`。
-
-导出文档包（需要 Python 3.11+）：
-
-```powershell
-python scripts/export_docs.py
-```
-
-默认生成 `dist/ai-ecom-crawler-docs.zip`，包根为 `docs/` 的内容，内含 `manifest.json`（每个文件的大小与 SHA-256；清单自身不计入）。
-
-## 校验
-
-```powershell
-python scripts/check_docs_links.py
+python scripts/check_docs_links.py --require-tracked
 python scripts/check_examples.py
 python scripts/export_docs.py
 python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 ```
 
-R06 原型测试见 [`experiments/r06/README.md`](experiments/r06/README.md)。完整测试必须带 `jsonschema`，Schema 测试不得 skip；缺依赖时先安装再跑，带 skip 的结果不算通过。
+应用后端和前端测试按改动范围分层运行，命令与分组见 [app/README.md](app/README.md) 的「环境与测试」与[测试策略](docs/23-测试策略.md)。提交前前端运行 `npm --prefix app/frontend run verify`（或按改动文件定向运行）；缺依赖时先安装，Schema 测试不得跳过，带 skip 的结果不算通过。
 
-D02 导出层测试见 [`app/README.md`](app/README.md)：
+## 许可证与合规
 
-```powershell
-python -m uv run --project app --extra dev python -m unittest discover -s app/tests -t app -v
-```
+本仓库最终闭源，原创代码与文档未授予开源复用许可；根目录 [LICENSE](LICENSE) 是“保留所有权利”声明。第三方网站内容、商标、商品数据和样本页面仍归各自权利人，第三方依赖和上游参考保留各自许可证（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）。
 
-## 当前状态与边界
-
-- 这是业务与验收基线；`app/` 是当前生产应用，已包含 D02 数据合同与导出 CLI、静态／浏览器／hybrid 执行、SQLite 任务账本、构建与规则版本管理、任务工作台和本地 Web UI；`experiments/d01/javaestate` 是有限的单站试点，`experiments/r06/` 是单站执行器与任务运行时原型，不能当作生产应用。当前处于单机、单用户受控试点；D01 已由用户授权代理签字为“有条件通过（试点）”；ADR 与逐层选型状态以[开工前检查清单](docs/21-开工前检查清单.md)和[G0 结项记录](docs/24-G0结项记录.md)为准。
-- 新站首次构建和规则修复仍可能需要技术操作者复核；完整多轮构建会话 UI 尚未作为 v1 承诺，当前入口与边界见 [`app/README.md`](app/README.md) 和[业务需求与范围](docs/01-业务需求与范围.md)。
-- 参考实现来自 `skills-for-developer` 真源中的 `resilient-browser-fetch`；本仓库不附源码副本，方法摘要见 `docs/方法指导/04-浏览器与会话复用.md`，需要代码时按当前上游版本验证。
-- 文档包不包含真实商品网页、生产数据库、密钥、登录会话或浏览器二进制。
-- 分发前请确认文档与上游参考的使用范围；本仓库最终闭源，原创代码与文档未授予开源复用许可（见 `LICENSE`），第三方网站内容、商标、商品数据和样本页面不在授权范围内；第三方依赖和上游 `resilient-browser-fetch` 保留各自许可证。
-
-## 许可证
-
-本仓库最终闭源，原创代码与文档未授予开源复用许可；根目录 [`LICENSE`](LICENSE) 是“保留所有权利”声明。第三方网站内容、商标、商品数据和样本页面仍归各自权利人；第三方依赖保留各自许可证。生产化、对外分发和版权内容再发布前，按 `docs/17-合规检查清单.md` 和 `docs/24-G0结项记录.md` 重新确认。
+生产化、对外分发和版权内容再发布前，按[合规检查清单](docs/17-合规检查清单.md)和[立项结项记录（G0）](docs/24-G0结项记录.md)重新确认。文档包不包含真实商品网页、生产数据库、密钥、登录会话或浏览器二进制。
 
 ## 维护
 
-修改从 `docs/` 开始，再重新导出；不直接编辑已发出的副本。业务口径的唯一维护入口见 [`docs/来源与维护.md`](docs/来源与维护.md)。
+文档正本在 [docs/](docs/README.md)，修改后运行上方校验命令重新导出；不直接编辑已发出的副本。业务口径的唯一维护约定见[文档来源与维护](docs/来源与维护.md)。
