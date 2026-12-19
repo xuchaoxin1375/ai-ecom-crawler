@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -11,13 +10,11 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
-  type RefObject,
   type UIEvent as ReactUIEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import {
   Activity,
   ChevronDown,
@@ -98,12 +95,8 @@ import {
   type WorkbenchTaskUpdateRequest,
 } from "../../lib/api";
 import {
-  formatClock,
   formatNumber,
   formatTime,
-  stopDetailCodeLabel,
-  stopReasonLabel,
-  taskRecoveryLabel,
   taskStatusLabel,
   taskStatusTone,
 } from "../../lib/format";
@@ -195,45 +188,40 @@ import {
   WorkbenchRenameDialog,
 } from "./WorkbenchNodeDialogs";
 
-const ACTIVE_TASK_STATES = new Set([
-  "QUEUED",
-  "RUNNING",
-  "PAUSING",
-  "PAUSED",
-  "CANCELLING",
-]);
-
-type RecentView = "standard" | "fields";
-
-const RECENT_VIEW_KEY = "ecom.table.workbench-recent.view.v1";
-const RECENT_VIEW_OPTIONS: readonly TableViewOption<RecentView>[] = [
-  { value: "standard", label: "标准", title: "标准视图：多行合并详情" },
-  {
-    value: "fields",
-    label: "字段",
-    title: "字段视图：单行、按字段拆列；左右滚动查看更多字段",
-  },
-];
-
-function readRecentView(): RecentView {
-  try {
-    const stored = localStorage.getItem(RECENT_VIEW_KEY);
-    if (stored === "standard" || stored === "fields") return stored;
-    // Preserve the old compact summary as the field view during migration.
-    return localStorage.getItem("ecom.table.workbench-recent.density.v1") === "compact"
-      ? "fields"
-      : "standard";
-  } catch {
-    return "standard";
-  }
-}
-
-const TREE_PANE = { min: 240, max: 460, default: 320, step: 16 };
-const TOP_PANE = { min: 35, max: 75, default: 58, step: 4 };
-const LAYOUT_KEYS = {
-  treeWidth: "ecom.workbench.tree-width.v1",
-  topPanePercent: "ecom.workbench.top-pane.v1",
-};
+import { SummaryFact, SummaryGroup, SummaryMetric } from "./WorkbenchSummaryParts";
+import { VirtualWorkbenchTree } from "./VirtualWorkbenchTree";
+import {
+  ACTIVE_TASK_STATES,
+  BusyKey,
+  clampNumber,
+  compactTime,
+  createPathGroups,
+  dataValidityCopy,
+  definitionTag,
+  elapsedLabel,
+  errorText,
+  isActiveState,
+  lastRequestLabel,
+  LAYOUT_KEYS,
+  LIVE_RUN_STATES,
+  nodePaths,
+  persistLayout,
+  progressFor,
+  proxyLabel,
+  readRecentView,
+  readStoredNumber,
+  RECENT_VIEW_KEY,
+  RECENT_VIEW_OPTIONS,
+  recentProxyLabel,
+  recentRequestCount,
+  recentRequestRate,
+  recentStatusHint,
+  recentStatusLabel,
+  RecentView,
+  removeCreatedPathGroups,
+  TOP_PANE,
+  TREE_PANE,
+} from "./workbenchPageModel";
 
 const TREE_DENSITY_OPTIONS: readonly TableViewOption<TreeDensity>[] = [
   {
@@ -249,401 +237,6 @@ const TREE_DENSITY_OPTIONS: readonly TableViewOption<TreeDensity>[] = [
     icon: <Rows2 size={13} aria-hidden="true" />,
   },
 ];
-
-type BusyKey = string;
-
-function clampNumber(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
-
-function readStoredNumber(
-  key: string,
-  fallback: number,
-  min: number,
-  max: number,
-): number {
-  if (typeof window === "undefined") return fallback;
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    const value = Number(raw);
-    return Number.isFinite(value) ? clampNumber(value, min, max) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function persistLayout(key: string, value: number): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(key, String(Math.round(value)));
-  } catch {
-    // Layout persistence is a convenience; private mode must not block resizing.
-  }
-}
-
-async function createPathGroups(
-  segments: string[],
-  baseParentId: string | null,
-  createdIds: string[],
-): Promise<string | null> {
-  let parentId = baseParentId;
-  for (const segment of segments) {
-    const response = await createWorkbenchGroup({ name: segment, parent_id: parentId });
-    parentId = response.node.node_id;
-    createdIds.push(parentId);
-  }
-  return parentId;
-}
-
-async function removeCreatedPathGroups(ids: string[]): Promise<void> {
-  for (const nodeId of [...ids].reverse()) {
-    try {
-      await dissolveWorkbenchGroup(nodeId);
-    } catch {
-      // Best effort: a leftover empty group is visible and can be dissolved manually.
-    }
-  }
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function nodePaths(nodes: WorkbenchNode[]): Map<string, string> {
-  const byId = new Map(nodes.map((node) => [node.node_id, node]));
-  const paths = new Map<string, string>();
-  function resolve(node: WorkbenchNode, seen: Set<string>): string {
-    const cached = paths.get(node.node_id);
-    if (cached) return cached;
-    if (seen.has(node.node_id)) return node.name;
-    seen.add(node.node_id);
-    const parent = node.parent_id ? byId.get(node.parent_id) : null;
-    const path = parent ? `${resolve(parent, seen)} / ${node.name}` : node.name;
-    paths.set(node.node_id, path);
-    return path;
-  }
-  for (const node of nodes) {
-    if (node.node_type === "group") resolve(node, new Set());
-  }
-  return paths;
-}
-
-function progressFor(item: WorkbenchRecentItem): {
-  processed: number;
-  total: number;
-  percent: number;
-} {
-  const counts = item.counts || {};
-  const processed = Number(counts.processed_products || 0);
-  const total = Number(counts.product_candidates || counts.discovered_urls || 0);
-  return {
-    processed,
-    total,
-    percent: total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0,
-  };
-}
-
-function elapsedLabel(start: string | null | undefined, end?: string | null): string {
-  if (!start) return "—";
-  const startMs = Date.parse(start);
-  const endMs = end ? Date.parse(end) : Date.now();
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return "—";
-  const seconds = Math.max(0, Math.floor((endMs - startMs) / 1000));
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const rest = seconds % 60;
-  if (hours) {
-    return `${hours}:${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
-  }
-  return `${minutes}:${String(rest).padStart(2, "0")}`;
-}
-
-function definitionTag(item: WorkbenchRecentItem): string {
-  if (!item.task_id) return "待启动";
-  return item.definition?.collection_mode === "sample" ? "试采" : "产品 · 正式";
-}
-
-function compactTime(value: string | null | undefined): string {
-  if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  const pad = (part: number) => String(part).padStart(2, "0");
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function isActiveState(state: string | null | undefined): boolean {
-  return Boolean(state && ACTIVE_TASK_STATES.has(state));
-}
-function recentStatusLabel(item: WorkbenchRecentItem): string {
-  return item.can_continue ? "可续采" : taskStatusLabel(item.state, item.outcome);
-}
-
-function recentStatusHint(item: WorkbenchRecentItem): string {
-  if (!item.can_continue && !item.recovery_state && !item.cross_mode) return "";
-  if (item.cross_mode && item.continue_hint) return item.continue_hint;
-  const details: string[] = [];
-  const recovery = taskRecoveryLabel(item.recovery_state);
-  const reason = item.stop_detail_code
-    ? stopDetailCodeLabel(item.stop_detail_code)
-    : item.stop_reason
-      ? stopReasonLabel(item.stop_reason)
-      : "";
-  if (recovery) details.push(recovery);
-  if (reason) details.push(reason);
-  if (item.stop_detail) details.push(item.stop_detail);
-  const explanation = details.join(" · ");
-  if (!item.can_continue) return explanation;
-  const continuation = "可打开运行配置，保留已采数据继续采集。";
-  if (!explanation) return continuation;
-  const separator = /[。！？!?]$/.test(explanation) ? "" : "。";
-  return `${explanation}${separator}${continuation}`;
-}
-
-function proxyLabel(value: string | null | undefined): string {
-  const text = String(value ?? "").trim();
-  if (!text) return "直连";
-  try {
-    const parsed = new URL(text);
-    const auth = parsed.username || parsed.password ? "***@" : "";
-    return `${parsed.protocol}//${auth}${parsed.host}`;
-  } catch {
-    return text;
-  }
-}
-
-const LIVE_RUN_STATES = new Set(["QUEUED", "RUNNING", "PAUSING", "CANCELLING"]);
-
-function lastRequestLabel(item: WorkbenchRecentItem | null | undefined): string {
-  const value = item?.requests?.last_request_at;
-  return value ? formatClock(value, true) : "—";
-}
-
-function recentRequestCount(
-  item: WorkbenchRecentItem | null | undefined,
-): number | null {
-  const stats = item?.requests;
-  return stats?.available ? Number(stats.total) : null;
-}
-
-function recentRequestRate(
-  item: WorkbenchRecentItem | null | undefined,
-): number | null {
-  if (!item || !LIVE_RUN_STATES.has(item.state)) return null;
-  const rate = item.requests?.recent_per_minute;
-  return rate == null ? null : Number(rate);
-}
-
-function recentProxyLabel(item: WorkbenchRecentItem): string {
-  if (!item.definition) return "—";
-  return proxyLabel(item.definition.proxy);
-}
-
-function dataValidityCopy(value: string | null | undefined): {
-  label: string;
-  tone: "success" | "warning" | "neutral";
-} {
-  if (value === "CURRENT") return { label: "当前数据", tone: "success" };
-  if (value === "STALE_RULE") return { label: "旧规则数据", tone: "warning" };
-  if (value === "PARTIAL") return { label: "部分数据", tone: "warning" };
-  if (value === "EMPTY") return { label: "暂无数据", tone: "neutral" };
-  return { label: "—", tone: "neutral" };
-}
-
-function SummaryGroup({
-  icon,
-  title,
-  children,
-  className,
-}: {
-  icon: ReactNode;
-  title: string;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <section
-      className={cn(
-        "min-w-0 overflow-hidden rounded-panel border border-line bg-surface",
-        className,
-      )}
-    >
-      <h3 className="flex items-center gap-1.5 border-b border-line bg-surface-muted px-3 py-1.5 text-[11px] font-semibold text-ink-2">
-        <span className="text-accent" aria-hidden="true">
-          {icon}
-        </span>
-        {title}
-      </h3>
-      {children}
-    </section>
-  );
-}
-
-function SummaryFact({
-  label,
-  value,
-  icon,
-  title,
-  className,
-}: {
-  label: string;
-  value: ReactNode;
-  icon?: ReactNode;
-  title?: string;
-  className?: string;
-}) {
-  return (
-    <div className={cn("min-w-0", className)}>
-      <dt className="flex items-center gap-1 text-[10.5px] text-ink-3">
-        {icon ? (
-          <span className="shrink-0" aria-hidden="true">
-            {icon}
-          </span>
-        ) : null}
-        <span className="truncate">{label}</span>
-      </dt>
-      <dd
-        className="mt-0.5 truncate text-[11.5px] text-ink-2"
-        title={title ?? (typeof value === "string" ? value : undefined)}
-      >
-        {value}
-      </dd>
-    </div>
-  );
-}
-
-function SummaryMetric({
-  label,
-  value,
-  unit,
-  tone = "neutral",
-  icon,
-}: {
-  label: string;
-  value: string;
-  unit?: string;
-  tone?: "success" | "warning" | "danger" | "info" | "neutral";
-  icon?: ReactNode;
-}) {
-  const toneClass = {
-    success: "border-success/20 bg-success-soft text-success",
-    warning: "border-warning/25 bg-warning-soft text-warning",
-    danger: "border-danger/20 bg-danger-soft text-danger",
-    info: "border-info/20 bg-info-soft text-info",
-    neutral: "border-line bg-surface-muted text-ink-2",
-  }[tone];
-  return (
-    <div className={cn("min-w-0 rounded-control border px-2.5 py-1.5", toneClass)}>
-      <div className="flex items-center gap-1 text-[10px] font-medium opacity-80">
-        {icon ? (
-          <span className="shrink-0" aria-hidden="true">
-            {icon}
-          </span>
-        ) : null}
-        <span className="truncate">{label}</span>
-      </div>
-      <div className="mt-0.5 flex items-baseline gap-1">
-        <span className="text-base leading-5 font-semibold tabular">{value}</span>
-        {unit ? (
-          <span className="truncate text-[10px] font-normal opacity-75">{unit}</span>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function VirtualWorkbenchTree({
-  rows,
-  scrollRef,
-  enabled,
-  compact,
-  draggedNodeId,
-  renderRow,
-}: {
-  rows: Array<{ node: WorkbenchNode; depth: number }>;
-  scrollRef: RefObject<HTMLDivElement | null>;
-  enabled: boolean;
-  compact: boolean;
-  draggedNodeId: string | null;
-  renderRow: (
-    node: WorkbenchNode,
-    depth: number,
-    onNavigate: (event: ReactKeyboardEvent<HTMLButtonElement>) => void,
-  ) => ReactNode;
-}) {
-  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
-  const [focusTarget, setFocusTarget] = useState<string | null>(null);
-  const rowIndices = useMemo(
-    () => new Map(rows.map(({ node }, index) => [node.node_id, index])),
-    [rows],
-  );
-  const rowKey = useCallback((index: number) => rows[index].node.node_id, [rows]);
-  // TanStack Virtual owns the scroll subscription for this subtree.
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const virtualizer = useVirtualizer({
-    count: rows.length,
-    enabled,
-    getScrollElement: () => scrollRef.current,
-    getItemKey: rowKey,
-    estimateSize: (index) =>
-      rows[index].node.node_type === "group" ? (compact ? 25 : 29) : compact ? 27 : 47,
-    overscan: 8,
-    rangeExtractor: (range) => {
-      const indices = new Set(defaultRangeExtractor(range));
-      for (const id of [draggedNodeId, focusedNodeId, focusTarget]) {
-        const index = id === null ? undefined : rowIndices.get(id);
-        if (index !== undefined) indices.add(index);
-      }
-      return [...indices].sort((left, right) => left - right);
-    },
-  });
-  useEffect(() => {
-    if (!focusTarget) return;
-    const row = scrollRef.current?.querySelector(
-      `[data-tree-node-id="${CSS.escape(focusTarget)}"] [data-tree-select]`,
-    );
-    if (row instanceof HTMLElement) row.focus();
-    setFocusTarget(null);
-  }, [focusTarget, scrollRef]);
-
-  function navigate(event: ReactKeyboardEvent, index: number) {
-    const destinations: Record<string, number | undefined> = {
-      ArrowUp: index - 1,
-      ArrowDown: index + 1,
-      Home: 0,
-      End: rows.length - 1,
-    };
-    const destination = destinations[event.key];
-    if (destination === undefined) return;
-    event.preventDefault();
-    const target = rows[destination];
-    if (target) setFocusTarget(target.node.node_id);
-  }
-
-  return (
-    <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
-      {virtualizer.getVirtualItems().map(({ index, key, start }) => {
-        const { node, depth } = rows[index];
-        return (
-          <div
-            key={key}
-            data-index={index}
-            ref={virtualizer.measureElement}
-            className="absolute left-0 top-0 w-full"
-            style={{ transform: `translateY(${start}px)` }}
-            onFocusCapture={() => setFocusedNodeId(node.node_id)}
-            onBlurCapture={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget))
-                setFocusedNodeId(null);
-            }}
-          >
-            {renderRow(node, depth, (event) => navigate(event, index))}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
 
 export function WorkbenchPage() {
   const queryClient = useQueryClient();
