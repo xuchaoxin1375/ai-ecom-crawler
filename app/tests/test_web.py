@@ -15,12 +15,13 @@ from functools import cached_property
 from pathlib import Path
 from unittest import mock
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from ecom_crawler.runtime.identity import frontend_info
 from ecom_crawler.runtime.models import SiteRule, Task, WorkItem
 from ecom_crawler.runtime.storage_scan import sqlite_bytes
-from ecom_crawler.runtime.store import TaskStore
+from ecom_crawler.runtime.store import TaskStore, backup_ledger
 from ecom_crawler.web.access import (
     SETTING_DEV_NO_AUTH,
     SETTING_LAN_ENABLED,
@@ -65,14 +66,59 @@ def make_task(
     )
 
 
+def _seed_ledger(store: TaskStore) -> None:
+    store.create_task(make_task("task-1"))
+    for index, state in enumerate(("DONE", "DONE", "FAILED")):
+        store.add_item(
+            WorkItem(
+                task_id="task-1",
+                item_id=f"p-{index}",
+                item_type="product",
+                url=f"https://fixture.test/p{index}.html",
+                normalized_url=f"https://fixture.test/p{index}.html",
+                state=state,
+                stage="product",
+                parent_url=(
+                    "https://fixture.test/c/1"
+                    if index < 2
+                    else "https://fixture.test/sitemap.xml"
+                ),
+                discovered_from="listing" if index < 2 else "sitemap",
+            )
+        )
+    store.add_item(
+        WorkItem(
+            task_id="task-1",
+            item_id="nav-1",
+            item_type="navigation",
+            url="https://fixture.test/",
+            normalized_url="https://fixture.test/",
+            state="DONE",
+            stage="discover",
+            discovered_from="listing",
+        )
+    )
+
+
 class WebApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        # Snapshot through SQLite so the fixture includes any outstanding WAL pages.
+        # Only immutable bytes survive the temporary directory.
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store = TaskStore(root / "seed.db")
+            _seed_ledger(store)
+            cls.ledger_bytes = backup_ledger(store.path, root / "snapshot.db").read_bytes()
+
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.db_path = self.root / "tasks.db"
         self.out_root = self.root / "tasks"
+        self.db_path.write_bytes(self.ledger_bytes)
         self.store = TaskStore(self.db_path)
-        self.store.create_task(make_task("task-1"))
         task_dir = self.out_root / "task-1"
         task_dir.mkdir(parents=True)
         (task_dir / "task-result.json").write_text(
@@ -96,36 +142,6 @@ class WebApiTests(unittest.TestCase):
         (task_dir / "diagnostics" / "excluded.jsonl").write_text("", encoding="utf-8")
         (task_dir / "secret.txt").write_text("not exported\n", encoding="utf-8")
 
-        for index, state in enumerate(("DONE", "DONE", "FAILED")):
-            self.store.add_item(
-                WorkItem(
-                    task_id="task-1",
-                    item_id=f"p-{index}",
-                    item_type="product",
-                    url=f"https://fixture.test/p{index}.html",
-                    normalized_url=f"https://fixture.test/p{index}.html",
-                    state=state,
-                    stage="product",
-                    parent_url=(
-                        "https://fixture.test/c/1"
-                        if index < 2
-                        else "https://fixture.test/sitemap.xml"
-                    ),
-                    discovered_from="listing" if index < 2 else "sitemap",
-                )
-            )
-        self.store.add_item(
-            WorkItem(
-                task_id="task-1",
-                item_id="nav-1",
-                item_type="navigation",
-                url="https://fixture.test/",
-                normalized_url="https://fixture.test/",
-                state="DONE",
-                stage="discover",
-                discovered_from="listing",
-            )
-        )
         self.rules_dir = self.root / "rules"
         self.rules_dir.mkdir()
         self.rule_source = (
@@ -138,23 +154,27 @@ class WebApiTests(unittest.TestCase):
         shutil.copy(self.rule_source, self.rules_dir / "familidoo.yaml")
 
     @cached_property
+    def app(self) -> FastAPI:
+        return create_app(self.db_path, self.out_root, self.rules_dir)
+
+    @cached_property
     def client(self) -> TestClient:
         return self._client_with(CLIENT_HEADERS)
 
-    def tearDown(self) -> None:
-        self.temporary.cleanup()
-
     def _client_with(self, headers: dict[str, str]) -> TestClient:
-        return TestClient(
-            create_app(self.db_path, self.out_root, self.rules_dir),
-            headers=headers,
-        )
+        client = TestClient(self.app, headers=headers)
+        self.addCleanup(client.close)
+        return client
 
     def test_default_client_is_created_only_on_first_use(self) -> None:
         with mock.patch.object(self, "_client_with", wraps=self._client_with) as factory:
             first = self.client
             self.assertIs(first, self.client)
             factory.assert_called_once_with(CLIENT_HEADERS)
+        other = self._client_with({"Host": "127.0.0.1:8765"})
+        self.assertIs(other.app, first.app)
+        self.assertNotIn("Origin", other.headers)
+        self.assertEqual(first.headers["Origin"], CLIENT_HEADERS["Origin"])
 
     def test_startup_reads_one_settings_snapshot_per_app(self) -> None:
         self.store.set_setting(SETTING_DEV_NO_AUTH, "1")
