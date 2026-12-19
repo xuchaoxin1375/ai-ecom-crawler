@@ -16,7 +16,7 @@ import yaml
 from ecom_crawler.execution import run_and_export
 from ecom_crawler.runtime.rule import RuleError, load_rule
 from ecom_crawler.runtime.store import TaskStore
-from tests.support import serve_http_fixture
+from tests.support import ChromiumTestCase, serve_http_fixture
 from tests.test_shopify import product_entry
 
 RULE_TEMPLATE = """\
@@ -52,8 +52,8 @@ discovery:
         type: load_more
         button_selector: "#more"
         max_clicks: 5
-        settle_ms: 50
-        no_new_stop: 1
+        settle_ms: 0
+        no_new_stop: 2
   product_url_patterns: ['^/p[0-9]+\\.html$']
   url_identity: "canonical"
 
@@ -67,7 +67,7 @@ fetch:
     headless: true
     disable_resources: true
   per_url_type:
-    navigation: {engine: "browser", wait_selector: "a.product"}
+    navigation: {engine: "browser", wait_selector: "body[data-list-ready] a.product"}
     product: {engine: "browser", wait_selector: "h1"}
   challenge_handling: "none; stop and record"
 
@@ -172,6 +172,7 @@ document.getElementById('more').addEventListener('click', function () {
   }
   history.pushState({}, '', '/listing-more.html?page=' + page);
 });
+document.body.dataset.listReady = "true";
 </script>
 </body></html>
 """
@@ -199,6 +200,7 @@ window.addEventListener('scroll', function () {
   document.getElementById('spacer').style.height = (3000 + loaded * 1000) + 'px';
   history.pushState({}, '', '/listing-scroll.html?page=' + loaded);
 });
+document.body.dataset.listReady = "true";
 </script>
 </body></html>
 """
@@ -228,6 +230,7 @@ feed.addEventListener('scroll', function () {
   }
   document.getElementById('spacer').style.height = (1200 + loaded * 600) + 'px';
 });
+document.body.dataset.listReady = "true";
 </script>
 </body></html>
 """
@@ -303,63 +306,46 @@ def fixture_server(*, shopify_products: list[dict] | None = None) -> Iterator[st
         yield f"http://127.0.0.1:{server.server_address[1]}"
 
 
-def _browser_available() -> bool:
-    try:
-        from patchright.sync_api import sync_playwright
-
-        playwright = sync_playwright().start()
-        try:
-            return Path(playwright.chromium.executable_path).is_file()
-        finally:
-            playwright.stop()
-    except Exception:  # noqa: BLE001 - optional browser probe
-        return False
-
-
-BROWSER_AVAILABLE = _browser_available()
-
-
-@unittest.skipUnless(BROWSER_AVAILABLE, "Patchright Chromium is not installed")
-class BrowserListingActionTests(unittest.TestCase):
+class BrowserListingActionTests(ChromiumTestCase):
     def _run(
         self,
         root: Path,
         base: str,
         html_name: str,
-        advance: str,
         *,
+        button_selector: str | dict[str, str] = "#more",
+        scroll: bool = False,
+        container: str | None = None,
         shopify: bool = False,
         schema_version: str = "1.2",
     ) -> Any:
-        # The fixture attaches its scroll/click handlers at the end of the
-        # document.  A 50-100 ms settle can observe a scroll before the
-        # listener is ready and then stop after one stalled step; use a
-        # longer settle and require two stalled steps to keep the test about
-        # list advancement instead of browser startup timing.
         rule = root / "rule.yaml"
         text = RULE_TEMPLATE.replace("__BASE__", base)
-        text = text.replace(
-            'schema_version: "1.2"', f'schema_version: "{schema_version}"', 1
-        )
-        text = text.replace("/listing-more.html", f"/{html_name}").replace(
-            """      advance:
-        type: load_more
-        button_selector: "#more"
-        max_clicks: 5
-        settle_ms: 50
-        no_new_stop: 1""",
-            "      advance:\n        " + advance,
-        )
+        manifest = yaml.safe_load(text.replace("/listing-more.html", f"/{html_name}"))
+        manifest["schema_version"] = "1.3" if shopify else schema_version
+        source = manifest["discovery"]["sources"][0]
+        if scroll:
+            # Scroll events arrive asynchronously, even after the listener is ready.
+            source["advance"] = {
+                "type": "infinite_scroll",
+                "mode": "scroll",
+                "max_scrolls": 5,
+                "settle_ms": 500,
+                "no_new_stop": 2,
+            }
+            if container:
+                source["advance"]["container"] = container
+        else:
+            # The click handler appends links synchronously before click() returns.
+            source["advance"]["button_selector"] = button_selector
         if shopify:
-            text = text.replace('schema_version: "1.2"', 'schema_version: "1.3"')
-            text += f'''
-product_source:
-  type: shopify_json
-  url: "{base}/products.json"
-  product_url_template: "{base}/{{handle}}.html"
-  max_pages: 1
-'''
-        rule.write_text(text, encoding="utf-8")
+            manifest["product_source"] = {
+                "type": "shopify_json",
+                "url": f"{base}/products.json",
+                "product_url_template": f"{base}/{{handle}}.html",
+                "max_pages": 1,
+            }
+        rule.write_text(yaml.safe_dump(manifest), encoding="utf-8")
         return run_and_export(
             rule_path=rule,
             db_path=root / "tasks.db",
@@ -415,7 +401,6 @@ product_source:
                 root,
                 base,
                 "listing-more.html",
-                "type: load_more\n        button_selector: \"#more\"\n        max_clicks: 5\n        settle_ms: 500\n        no_new_stop: 2",
             )
             self._assert_valid_products(result, root)
             listing = next(
@@ -440,12 +425,7 @@ product_source:
                 root,
                 base,
                 "listing-more.html",
-                "type: load_more\n"
-                "        button_selector:\n"
-                "          xpath: \"//button[@id='more']\"\n"
-                "        max_clicks: 5\n"
-                "        settle_ms: 500\n"
-                "        no_new_stop: 2",
+                button_selector={"xpath": "//button[@id='more']"},
                 schema_version="1.6",
             )
             self._assert_valid_products(result, root)
@@ -471,7 +451,6 @@ product_source:
                     root,
                     base,
                     "listing-more.html",
-                    'type: load_more\n        button_selector: "#more"\n        max_clicks: 5\n        settle_ms: 500\n        no_new_stop: 2',
                     shopify=True,
                 )
                 self._assert_valid_products(result, root, expected=7 if products else 6)
@@ -490,7 +469,7 @@ product_source:
                 root,
                 base,
                 "listing-scroll.html",
-                "type: infinite_scroll\n        mode: \"scroll\"\n        max_scrolls: 5\n        settle_ms: 500\n        no_new_stop: 2",
+                scroll=True,
             )
             self._assert_valid_products(result, root)
             listing = next(
@@ -515,7 +494,8 @@ product_source:
                 root,
                 base,
                 "listing-container.html",
-                "type: infinite_scroll\n        mode: \"scroll\"\n        container: \"#feed\"\n        max_scrolls: 5\n        settle_ms: 500\n        no_new_stop: 2",
+                scroll=True,
+                container="#feed",
             )
             self._assert_valid_products(result, root)
             listing = next(
@@ -557,14 +537,10 @@ class BrowserAdvanceValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             rule = Path(temporary) / "rule.yaml"
             text = RULE_TEMPLATE.replace("__BASE__", "https://example.test")
-            text = text.replace('default_engine: "browser"', 'default_engine: "static"')
-            text = text.replace(
-                "  per_url_type:\n"
-                '    navigation: {engine: "browser", wait_selector: "a.product"}\n'
-                '    product: {engine: "browser", wait_selector: "h1"}\n',
-                "",
-            )
-            rule.write_text(text, encoding="utf-8")
+            manifest = yaml.safe_load(text)
+            manifest["fetch"]["default_engine"] = "static"
+            del manifest["fetch"]["per_url_type"]
+            rule.write_text(yaml.safe_dump(manifest), encoding="utf-8")
             with self.assertRaises(RuleError):
                 load_rule(rule)
 

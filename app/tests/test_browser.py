@@ -28,7 +28,7 @@ from ecom_crawler.runtime.models import FetchResult
 from ecom_crawler.runtime.resources import pid_alive
 from ecom_crawler.runtime.rule import RuleError, load_rule
 from ecom_crawler.runtime.store import TaskStore
-from tests.support import serve_http_fixture
+from tests.support import ChromiumTestCase, serve_http_fixture
 
 RULE_TEMPLATE = """\
 schema_version: "1.1"
@@ -229,22 +229,6 @@ def fixture_server() -> Iterator[str]:
     server = QuietServer(("127.0.0.1", 0), Handler)
     with serve_http_fixture(server):
         yield f"http://127.0.0.1:{server.server_address[1]}"
-
-
-def _browser_available() -> bool:
-    try:
-        from patchright.sync_api import sync_playwright
-
-        playwright = sync_playwright().start()
-        try:
-            return Path(playwright.chromium.executable_path).is_file()
-        finally:
-            playwright.stop()
-    except Exception:  # noqa: BLE001 - optional browser probe
-        return False
-
-
-BROWSER_AVAILABLE = _browser_available()
 
 
 class ChallengeDetectionTests(unittest.TestCase):
@@ -545,8 +529,7 @@ class BrowserDocumentTests(unittest.TestCase):
         self.assertEqual(page.context.request.calls[0]["timeout"], 45000)
 
 
-@unittest.skipUnless(BROWSER_AVAILABLE, "Patchright Chromium is not installed")
-class BrowserIntegrationTests(unittest.TestCase):
+class BrowserIntegrationTests(ChromiumTestCase):
     # CI Chromium can report a transient chrome-error navigation; one retry
     # keeps these fixture tests about browser behavior, not startup timing.
     def _assert_valid_products(

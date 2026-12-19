@@ -2,11 +2,31 @@
 
 from __future__ import annotations
 
+import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import cache
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 from threading import Thread
 from typing import Any
+
+
+@cache
+def _chromium_available() -> bool:
+    try:
+        from patchright.sync_api import sync_playwright
+    except ImportError:
+        return False
+    with sync_playwright() as playwright:
+        return Path(playwright.chromium.executable_path).is_file()
+
+
+class ChromiumTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        # Discovery also runs in workers that never execute a browser test.
+        if not _chromium_available():
+            self.skipTest("Patchright Chromium is not installed")
 
 
 @contextmanager
