@@ -50,7 +50,7 @@ class FakeState:
     def __init__(self) -> None:
         self.session: dict[str, Any] | None = None
         self.prompt: str | None = None
-        self.forked: list[str] = []
+        self.forked: list[tuple[str, dict[str, Any]]] = []
         self.move_dirs: list[str] = []
         self.fork_model: dict[str, Any] | None = None
         self.fork_permissions: list[dict[str, Any]] = []
@@ -151,7 +151,9 @@ class FakeHandler(BaseHTTPRequestHandler):
             self._json(200, {"data": self.state.session})
             return
         if self.path == f"/api/session/{SESSION_ID}/fork":
-            self.state.forked.append(SESSION_ID)
+            # Read the POST body before replying so closing the socket cannot discard it.
+            body = self._body()
+            self.state.forked.append((SESSION_ID, body))
             location = (self.state.session or {}).get("location")
             self.state.fork_session = {
                 "id": FORK_ID,
@@ -785,7 +787,7 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(session.session_id, FORK_ID)
         self.assertEqual(session.harness["forked_from"], SESSION_ID)
         self.assertTrue(session.workspace.work_dir.is_dir())
-        self.assertEqual(FakeHandler.state.forked, [SESSION_ID])
+        self.assertEqual(FakeHandler.state.forked, [(SESSION_ID, {"before": None})])
         self.assertEqual(
             FakeHandler.state.move_dirs, [str(session.workspace.work_dir)]
         )
