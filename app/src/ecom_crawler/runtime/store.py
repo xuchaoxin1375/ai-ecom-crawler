@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +34,12 @@ from .models import (
     utc_now,
 )
 
+logger = logging.getLogger(__name__)
+
 _UNSET = object()
+# Increment when _apply_schema_migrations gains a step. Existing ledgers with an
+# older user_version are backed up next to the database before migrating.
+SCHEMA_VERSION = 1
 CONTENT_RESET_TABLES = (
     "task_resources",
     "task_requests",
@@ -539,6 +546,44 @@ class RuleActivationNotFoundError(ValueError):
     """Raised when an activation audit record does not exist."""
 
 
+def _backup_sqlite_connection(
+    connection: sqlite3.Connection, destination: Path
+) -> Path:
+    """Write a consistent copy of ``connection`` to ``destination``."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(destination.name + ".tmp")
+    temporary.unlink(missing_ok=True)
+    try:
+        target = sqlite3.connect(str(temporary), timeout=30, isolation_level=None)
+        try:
+            connection.backup(target)
+        finally:
+            target.close()
+        temporary.replace(destination)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+    return destination
+
+
+def backup_ledger(source: str | Path, destination: str | Path) -> Path:
+    """Back up a SQLite ledger with the online backup API.
+
+    Copying only the main database file can miss pages still in the WAL or
+    catch a writer mid-commit; sqlite3's backup API handles both.
+    """
+    source_path = Path(source)
+    if not source_path.is_file():
+        raise FileNotFoundError(f"task ledger not found: {source_path}")
+    connection = sqlite3.connect(
+        str(source_path), timeout=30, isolation_level=None
+    )
+    try:
+        return _backup_sqlite_connection(connection, Path(destination))
+    finally:
+        connection.close()
+
+
 class TaskStore:
     def __init__(self, path: str | Path, *, read_only: bool = False) -> None:
         self.path = Path(path)
@@ -580,268 +625,308 @@ class TaskStore:
 
     def _init_schema(self) -> None:
         with self._connect() as connection:
+            had_ledger_tables = (
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master "
+                    "WHERE type = 'table' AND name NOT LIKE 'sqlite_%' LIMIT 1"
+                ).fetchone()
+                is not None
+            )
+            current_version = int(
+                connection.execute("PRAGMA user_version").fetchone()[0]
+            )
+            if current_version > SCHEMA_VERSION:
+                raise RuntimeError(
+                    f"task ledger schema version {current_version} is newer than "
+                    f"this build supports ({SCHEMA_VERSION}): {self.path}"
+                )
+            if had_ledger_tables and current_version < SCHEMA_VERSION:
+                stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+                backup_path = self.path.with_name(
+                    f"{self.path.name}.pre-migration-{stamp}.bak"
+                )
+                suffix = 1
+                while backup_path.exists():
+                    backup_path = self.path.with_name(
+                        f"{self.path.name}.pre-migration-{stamp}-{suffix}.bak"
+                    )
+                    suffix += 1
+                _backup_sqlite_connection(connection, backup_path)
+                logger.info("task ledger migration backup: %s", backup_path)
             connection.executescript(SCHEMA)
-            # Formal tasks used to inherit the trial defaults when an older
-            # build or edit path did not clear them.  Normalize only the exact
-            # 100/20/180 triple; operator-entered limits stay intact.
+            if current_version >= SCHEMA_VERSION:
+                return
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                self._apply_schema_migrations(connection)
+                connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+
+    def _apply_schema_migrations(self, connection: sqlite3.Connection) -> None:
+        # Formal tasks used to inherit the trial defaults when an older
+        # build or edit path did not clear them.  Normalize only the exact
+        # 100/20/180 triple; operator-entered limits stay intact.
+        connection.execute(
+            "UPDATE workbench_task_defs "
+            "SET limits_json = json_remove(limits_json, "
+            "'$.max_urls', '$.max_products', '$.max_seconds') "
+            "WHERE collection_mode = 'formal' "
+            "AND json_valid(limits_json) "
+            "AND json_extract(limits_json, '$.max_urls') = 100 "
+            "AND json_extract(limits_json, '$.max_products') = 20 "
+            "AND json_extract(limits_json, '$.max_seconds') = 180"
+        )
+        connection.execute("DROP INDEX IF EXISTS idx_rule_versions_one_active")
+        task_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(tasks)")
+        }
+        if "plan_id" not in task_columns and "rule_id" in task_columns:
+            connection.execute("ALTER TABLE tasks RENAME COLUMN rule_id TO plan_id")
             connection.execute(
-                "UPDATE workbench_task_defs "
-                "SET limits_json = json_remove(limits_json, "
-                "'$.max_urls', '$.max_products', '$.max_seconds') "
-                "WHERE collection_mode = 'formal' "
-                "AND json_valid(limits_json) "
-                "AND json_extract(limits_json, '$.max_urls') = 100 "
-                "AND json_extract(limits_json, '$.max_products') = 20 "
-                "AND json_extract(limits_json, '$.max_seconds') = 180"
+                "ALTER TABLE tasks RENAME COLUMN rule_version TO plan_version"
             )
-            connection.execute("DROP INDEX IF EXISTS idx_rule_versions_one_active")
-            task_columns = {
-                row["name"] for row in connection.execute("PRAGMA table_info(tasks)")
-            }
-            if "plan_id" not in task_columns and "rule_id" in task_columns:
-                connection.execute("ALTER TABLE tasks RENAME COLUMN rule_id TO plan_id")
+        for column in (
+            "site_key",
+            "domain_key",
+            "market",
+            "rule_path",
+            "rule_sha256",
+            "rule_package_sha256",
+            "archived_at",
+            "details_cleared_at",
+            "results_cleared_at",
+            "cleared_components_json",
+        ):
+            if column not in task_columns:
+                connection.execute(f"ALTER TABLE tasks ADD COLUMN {column} TEXT")
+        connection.execute(
+            "UPDATE tasks SET cleared_components_json = '{}' "
+            "WHERE cleared_components_json IS NULL OR cleared_components_json = ''"
+        )
+        for row in connection.execute(
+            "SELECT task_id, details_cleared_at, results_cleared_at, "
+            "cleared_components_json FROM tasks"
+        ).fetchall():
+            mapping = json_loads(row["cleared_components_json"], {})
+            if not isinstance(mapping, dict):
+                mapping = {}
+            changed = False
+            if row["details_cleared_at"]:
+                for component in PROCESS_COMPONENTS:
+                    if component not in mapping:
+                        mapping[component] = row["details_cleared_at"]
+                        changed = True
+            if row["results_cleared_at"]:
+                for component in RESULT_COMPONENTS:
+                    if component not in mapping:
+                        mapping[component] = row["results_cleared_at"]
+                        changed = True
+            if changed:
                 connection.execute(
-                    "ALTER TABLE tasks RENAME COLUMN rule_version TO plan_version"
+                    "UPDATE tasks SET cleared_components_json = ? WHERE task_id = ?",
+                    (json_dumps(mapping), row["task_id"]),
                 )
-            for column in (
-                "site_key",
-                "domain_key",
-                "market",
-                "rule_path",
-                "rule_sha256",
-                "rule_package_sha256",
-                "archived_at",
-                "details_cleared_at",
-                "results_cleared_at",
-                "cleared_components_json",
-            ):
-                if column not in task_columns:
-                    connection.execute(f"ALTER TABLE tasks ADD COLUMN {column} TEXT")
-            connection.execute(
-                "UPDATE tasks SET cleared_components_json = '{}' "
-                "WHERE cleared_components_json IS NULL OR cleared_components_json = ''"
-            )
+        connection.execute("DROP TABLE IF EXISTS batch_sites")
+        connection.execute("DROP TABLE IF EXISTS batches")
+        connection.execute("DROP TABLE IF EXISTS batch_folders")
+        connection.execute("DROP TABLE IF EXISTS workbench_batch_imports")
+        connection.execute("DROP INDEX IF EXISTS idx_tasks_batch")
+        if "batch_id" in task_columns:
+            connection.execute("ALTER TABLE tasks DROP COLUMN batch_id")
+        workbench_def_columns = {
+            row["name"]
             for row in connection.execute(
-                "SELECT task_id, details_cleared_at, results_cleared_at, "
-                "cleared_components_json FROM tasks"
-            ).fetchall():
-                mapping = json_loads(row["cleared_components_json"], {})
-                if not isinstance(mapping, dict):
-                    mapping = {}
-                changed = False
-                if row["details_cleared_at"]:
-                    for component in PROCESS_COMPONENTS:
-                        if component not in mapping:
-                            mapping[component] = row["details_cleared_at"]
-                            changed = True
-                if row["results_cleared_at"]:
-                    for component in RESULT_COMPONENTS:
-                        if component not in mapping:
-                            mapping[component] = row["results_cleared_at"]
-                            changed = True
-                if changed:
-                    connection.execute(
-                        "UPDATE tasks SET cleared_components_json = ? WHERE task_id = ?",
-                        (json_dumps(mapping), row["task_id"]),
-                    )
-            connection.execute("DROP TABLE IF EXISTS batch_sites")
-            connection.execute("DROP TABLE IF EXISTS batches")
-            connection.execute("DROP TABLE IF EXISTS batch_folders")
-            connection.execute("DROP TABLE IF EXISTS workbench_batch_imports")
-            connection.execute("DROP INDEX IF EXISTS idx_tasks_batch")
-            if "batch_id" in task_columns:
-                connection.execute("ALTER TABLE tasks DROP COLUMN batch_id")
-            workbench_def_columns = {
-                row["name"]
-                for row in connection.execute(
-                    "PRAGMA table_info(workbench_task_defs)"
-                )
-            }
-            if "browser_assist" not in workbench_def_columns:
-                connection.execute(
-                    "ALTER TABLE workbench_task_defs ADD COLUMN "
-                    "browser_assist INTEGER NOT NULL DEFAULT 0"
-                )
-            if "dataset_reset_at" not in workbench_def_columns:
-                connection.execute(
-                    "ALTER TABLE workbench_task_defs ADD COLUMN "
-                    "dataset_reset_at TEXT"
-                )
-            if "batch_id" in workbench_def_columns:
-                connection.execute("DROP INDEX IF EXISTS idx_workbench_task_defs_batch")
-                connection.execute(
-                    "ALTER TABLE workbench_task_defs DROP COLUMN batch_id"
-                )
-            build_columns = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(builds)")
-            }
-            if "batch_id" in build_columns:
-                connection.execute("DROP INDEX IF EXISTS idx_builds_batch_site")
-                connection.execute("ALTER TABLE builds DROP COLUMN batch_id")
-            if "proxy" not in build_columns:
-                connection.execute("ALTER TABLE builds ADD COLUMN proxy TEXT")
-            if "mode" not in build_columns:
-                connection.execute(
-                    "ALTER TABLE builds ADD COLUMN mode TEXT NOT NULL DEFAULT 'build'"
-                )
-            if "harness_id" not in build_columns:
-                connection.execute(
-                    "ALTER TABLE builds ADD COLUMN harness_id TEXT NOT NULL "
-                    "DEFAULT 'opencode'"
-                )
-            for column in (
-                "origin_task_id",
-                "feedback_id",
-                "parent_build_id",
-                "request_id",
-                "source_rule_version",
-                "source_rule_sha256",
-                "target_rule_version",
-                "target_rule_sha256",
-                "error_class",
-                "evidence_sha256",
-            ):
-                if column not in build_columns:
-                    connection.execute(f"ALTER TABLE builds ADD COLUMN {column} TEXT")
-            for column in ("request_json", "change_summary_json", "validation_json"):
-                if column not in build_columns:
-                    connection.execute(
-                        f"ALTER TABLE builds ADD COLUMN {column} TEXT NOT NULL DEFAULT '{{}}'"
-                    )
-            if "feedback_ids_json" not in build_columns:
-                connection.execute(
-                    "ALTER TABLE builds ADD COLUMN feedback_ids_json TEXT NOT NULL DEFAULT '[]'"
-                )
-            connection.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS idx_builds_request "
-                "ON builds(request_id) WHERE request_id IS NOT NULL"
+                "PRAGMA table_info(workbench_task_defs)"
             )
+        }
+        if "browser_assist" not in workbench_def_columns:
             connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_builds_origin_task "
-                "ON builds(origin_task_id, created_at DESC)"
+                "ALTER TABLE workbench_task_defs ADD COLUMN "
+                "browser_assist INTEGER NOT NULL DEFAULT 0"
             )
+        if "dataset_reset_at" not in workbench_def_columns:
             connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_builds_feedback "
-                "ON builds(feedback_id, created_at DESC)"
+                "ALTER TABLE workbench_task_defs ADD COLUMN "
+                "dataset_reset_at TEXT"
             )
-            continuation_columns = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(build_continuations)")
-            }
-            if "message_text" not in continuation_columns:
-                connection.execute(
-                    "ALTER TABLE build_continuations "
-                    "ADD COLUMN message_text TEXT NOT NULL DEFAULT ''"
-                )
-            site_rule_columns = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(site_rules)")
-            }
-            for column in ("retired_at", "retired_by"):
-                if column not in site_rule_columns:
-                    connection.execute(
-                        f"ALTER TABLE site_rules ADD COLUMN {column} TEXT"
-                    )
-            rule_version_columns = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(rule_versions)")
-            }
-            if "package_sha256" not in rule_version_columns:
-                connection.execute(
-                    "ALTER TABLE rule_versions ADD COLUMN package_sha256 TEXT"
-                )
-            feedback_columns = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(quality_feedback)")
-            }
-            if "batch_id" in feedback_columns:
-                connection.execute(
-                    "ALTER TABLE quality_feedback DROP COLUMN batch_id"
-                )
-            if "applies_to" not in feedback_columns:
-                connection.execute(
-                    "ALTER TABLE quality_feedback "
-                    "ADD COLUMN applies_to TEXT NOT NULL DEFAULT 'CURRENT_RUN'"
-                )
+        if "batch_id" in workbench_def_columns:
+            connection.execute("DROP INDEX IF EXISTS idx_workbench_task_defs_batch")
             connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_tasks_rule_sha "
-                "ON tasks(rule_sha256)"
+                "ALTER TABLE workbench_task_defs DROP COLUMN batch_id"
             )
-            if "lease_owner" not in task_columns:
-                connection.execute("ALTER TABLE tasks ADD COLUMN lease_owner TEXT")
-            if "lease_token" not in task_columns:
-                connection.execute(
-                    "ALTER TABLE tasks ADD COLUMN lease_token INTEGER NOT NULL DEFAULT 0"
-                )
-            if "lease_expires_at" not in task_columns:
-                connection.execute(
-                    "ALTER TABLE tasks ADD COLUMN lease_expires_at REAL"
-                )
-            if "lease_heartbeat_at" not in task_columns:
-                connection.execute(
-                    "ALTER TABLE tasks ADD COLUMN lease_heartbeat_at REAL"
-                )
+        build_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(builds)")
+        }
+        if "batch_id" in build_columns:
+            connection.execute("DROP INDEX IF EXISTS idx_builds_batch_site")
+            connection.execute("ALTER TABLE builds DROP COLUMN batch_id")
+        if "proxy" not in build_columns:
+            connection.execute("ALTER TABLE builds ADD COLUMN proxy TEXT")
+        if "mode" not in build_columns:
             connection.execute(
-                "CREATE INDEX IF NOT EXISTS idx_tasks_lease "
-                "ON tasks(state, lease_expires_at)"
+                "ALTER TABLE builds ADD COLUMN mode TEXT NOT NULL DEFAULT 'build'"
             )
-            item_columns = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(task_items)")
-            }
-            if "failure_class" not in item_columns:
-                connection.execute(
-                    "ALTER TABLE task_items ADD COLUMN failure_class TEXT"
-                )
-            resource_columns = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(task_resources)")
-            }
-            if "lease_token" not in resource_columns:
-                connection.execute(
-                    "ALTER TABLE task_resources ADD COLUMN lease_token INTEGER"
-                )
-            if "expires_at" not in resource_columns:
-                connection.execute(
-                    "ALTER TABLE task_resources ADD COLUMN expires_at REAL"
-                )
-            cleanup_columns = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(data_cleanups)")
-            }
-            if "disposition" not in cleanup_columns:
-                connection.execute(
-                    "ALTER TABLE data_cleanups ADD COLUMN disposition TEXT"
-                )
-            if "trash_ids_json" not in cleanup_columns:
-                connection.execute(
-                    "ALTER TABLE data_cleanups ADD COLUMN trash_ids_json TEXT "
-                    "NOT NULL DEFAULT '[]'"
-                )
-            if "components_json" not in cleanup_columns:
-                connection.execute(
-                    "ALTER TABLE data_cleanups ADD COLUMN components_json TEXT "
-                    "NOT NULL DEFAULT '[]'"
-                )
-            if "preset" not in cleanup_columns:
-                connection.execute("ALTER TABLE data_cleanups ADD COLUMN preset TEXT")
-            rule_cleanup_columns = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(rule_cleanups)")
-            }
-            if "disposition" not in rule_cleanup_columns:
-                connection.execute(
-                    "ALTER TABLE rule_cleanups ADD COLUMN disposition TEXT"
-                )
-            if "trash_id" not in rule_cleanup_columns:
-                connection.execute(
-                    "ALTER TABLE rule_cleanups ADD COLUMN trash_id TEXT"
-                )
+        if "harness_id" not in build_columns:
             connection.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS idx_task_resources_browser_slot "
-                "ON task_resources(resource_id) WHERE kind = 'browser_slot'"
+                "ALTER TABLE builds ADD COLUMN harness_id TEXT NOT NULL "
+                "DEFAULT 'opencode'"
             )
+        for column in (
+            "origin_task_id",
+            "feedback_id",
+            "parent_build_id",
+            "request_id",
+            "source_rule_version",
+            "source_rule_sha256",
+            "target_rule_version",
+            "target_rule_sha256",
+            "error_class",
+            "evidence_sha256",
+        ):
+            if column not in build_columns:
+                connection.execute(f"ALTER TABLE builds ADD COLUMN {column} TEXT")
+        for column in ("request_json", "change_summary_json", "validation_json"):
+            if column not in build_columns:
+                connection.execute(
+                    f"ALTER TABLE builds ADD COLUMN {column} TEXT NOT NULL DEFAULT '{{}}'"
+                )
+        if "feedback_ids_json" not in build_columns:
+            connection.execute(
+                "ALTER TABLE builds ADD COLUMN feedback_ids_json TEXT NOT NULL DEFAULT '[]'"
+            )
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_builds_request "
+            "ON builds(request_id) WHERE request_id IS NOT NULL"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_builds_origin_task "
+            "ON builds(origin_task_id, created_at DESC)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_builds_feedback "
+            "ON builds(feedback_id, created_at DESC)"
+        )
+        continuation_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(build_continuations)")
+        }
+        if "message_text" not in continuation_columns:
+            connection.execute(
+                "ALTER TABLE build_continuations "
+                "ADD COLUMN message_text TEXT NOT NULL DEFAULT ''"
+            )
+        site_rule_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(site_rules)")
+        }
+        for column in ("retired_at", "retired_by"):
+            if column not in site_rule_columns:
+                connection.execute(
+                    f"ALTER TABLE site_rules ADD COLUMN {column} TEXT"
+                )
+        rule_version_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(rule_versions)")
+        }
+        if "package_sha256" not in rule_version_columns:
+            connection.execute(
+                "ALTER TABLE rule_versions ADD COLUMN package_sha256 TEXT"
+            )
+        feedback_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(quality_feedback)")
+        }
+        if "batch_id" in feedback_columns:
+            connection.execute(
+                "ALTER TABLE quality_feedback DROP COLUMN batch_id"
+            )
+        if "applies_to" not in feedback_columns:
+            connection.execute(
+                "ALTER TABLE quality_feedback "
+                "ADD COLUMN applies_to TEXT NOT NULL DEFAULT 'CURRENT_RUN'"
+            )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tasks_rule_sha "
+            "ON tasks(rule_sha256)"
+        )
+        if "lease_owner" not in task_columns:
+            connection.execute("ALTER TABLE tasks ADD COLUMN lease_owner TEXT")
+        if "lease_token" not in task_columns:
+            connection.execute(
+                "ALTER TABLE tasks ADD COLUMN lease_token INTEGER NOT NULL DEFAULT 0"
+            )
+        if "lease_expires_at" not in task_columns:
+            connection.execute(
+                "ALTER TABLE tasks ADD COLUMN lease_expires_at REAL"
+            )
+        if "lease_heartbeat_at" not in task_columns:
+            connection.execute(
+                "ALTER TABLE tasks ADD COLUMN lease_heartbeat_at REAL"
+            )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_tasks_lease "
+            "ON tasks(state, lease_expires_at)"
+        )
+        item_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(task_items)")
+        }
+        if "failure_class" not in item_columns:
+            connection.execute(
+                "ALTER TABLE task_items ADD COLUMN failure_class TEXT"
+            )
+        resource_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(task_resources)")
+        }
+        if "lease_token" not in resource_columns:
+            connection.execute(
+                "ALTER TABLE task_resources ADD COLUMN lease_token INTEGER"
+            )
+        if "expires_at" not in resource_columns:
+            connection.execute(
+                "ALTER TABLE task_resources ADD COLUMN expires_at REAL"
+            )
+        cleanup_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(data_cleanups)")
+        }
+        if "disposition" not in cleanup_columns:
+            connection.execute(
+                "ALTER TABLE data_cleanups ADD COLUMN disposition TEXT"
+            )
+        if "trash_ids_json" not in cleanup_columns:
+            connection.execute(
+                "ALTER TABLE data_cleanups ADD COLUMN trash_ids_json TEXT "
+                "NOT NULL DEFAULT '[]'"
+            )
+        if "components_json" not in cleanup_columns:
+            connection.execute(
+                "ALTER TABLE data_cleanups ADD COLUMN components_json TEXT "
+                "NOT NULL DEFAULT '[]'"
+            )
+        if "preset" not in cleanup_columns:
+            connection.execute("ALTER TABLE data_cleanups ADD COLUMN preset TEXT")
+        rule_cleanup_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(rule_cleanups)")
+        }
+        if "disposition" not in rule_cleanup_columns:
+            connection.execute(
+                "ALTER TABLE rule_cleanups ADD COLUMN disposition TEXT"
+            )
+        if "trash_id" not in rule_cleanup_columns:
+            connection.execute(
+                "ALTER TABLE rule_cleanups ADD COLUMN trash_id TEXT"
+            )
+        connection.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_task_resources_browser_slot "
+            "ON task_resources(resource_id) WHERE kind = 'browser_slot'"
+        )
 
     def _insert_task(self, connection: sqlite3.Connection, task: Task) -> None:
         connection.execute(

@@ -28,7 +28,7 @@ from .pipeline import export_run
 from .runtime.lock import WorkerLockError, worker_lock
 from .runtime.models import Task, utc_now
 from .runtime.rule import RuleError
-from .runtime.store import TaskNotFoundError, TaskStore, TaskTransitionError
+from .runtime.store import TaskNotFoundError, TaskStore, TaskTransitionError, backup_ledger
 from .runtime.worker import Worker
 from .validate import validate_run, validate_task_result_file
 from .web.access import (
@@ -929,8 +929,9 @@ def _reset_content(args: argparse.Namespace) -> int:
     backup_dir = (args.backup_dir or (args.db.parent / "backups")).expanduser()
     backup_dir.mkdir(parents=True, exist_ok=True)
     db_backup = backup_dir / f"{args.db.name}.{stamp}.bak"
-    shutil.copy2(args.db, db_backup)
+    backup_ledger(args.db, db_backup)
     print(f"ledger backup: {db_backup}")
+    rules_dir: Path | None = None
     if args.rules_dir is not None:
         rules_dir = args.rules_dir.expanduser()
         if rules_dir.is_dir():
@@ -939,16 +940,18 @@ def _reset_content(args: argparse.Namespace) -> int:
                 str(archive_base), "zip", root_dir=rules_dir
             )
             print(f"rules backup: {archive}")
-            for child in rules_dir.iterdir():
-                if child.is_dir():
-                    shutil.rmtree(child)
-                else:
-                    child.unlink()
-            print(f"rules cleared: {rules_dir}")
         else:
             print(f"rules directory not found; skipped: {rules_dir}")
+            rules_dir = None
     result = store.reset_content()
     print(f"reset complete: {result['deleted_total']} rows deleted")
+    if rules_dir is not None:
+        for child in rules_dir.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child)
+            else:
+                child.unlink()
+        print(f"rules cleared: {rules_dir}")
     return 0
 
 

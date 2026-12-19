@@ -14,12 +14,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable
 
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
-
 
 DEFAULT_STANDARD_ROUTES = (
     "/workbench/tasks/__shell_check__",

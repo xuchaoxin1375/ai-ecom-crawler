@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -427,7 +428,19 @@ class ResetAccessKeyTests(unittest.TestCase):
             self.assertIsNone(store.get_build("build-old"))
             self.assertEqual(store.get_setting("keep-me"), "yes")
             self.assertEqual(list(rules_dir.iterdir()), [])
-            self.assertTrue(any((root / "backups").iterdir()))
+            backups = list((root / "backups").iterdir())
+            self.assertTrue(backups)
+            ledger_backup = next(
+                item for item in backups if item.name.startswith(db_path.name)
+            )
+            backup_connection = sqlite3.connect(ledger_backup)
+            try:
+                kept = backup_connection.execute(
+                    "SELECT value FROM app_settings WHERE key = 'keep-me'"
+                ).fetchone()
+            finally:
+                backup_connection.close()
+            self.assertEqual(kept, ("yes",))
 
 
 if __name__ == "__main__":

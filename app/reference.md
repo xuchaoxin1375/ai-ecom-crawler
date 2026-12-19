@@ -77,7 +77,7 @@ python -m uv run --project app ecom-crawler reset-content --db "$data\tasks.db" 
 python -m uv run --project app ecom-crawler reset-content --db "$data\tasks.db" --rules-dir "$data\rules" --yes
 ```
 
-命令默认 dry-run。`--yes` 会先把账本和规则目录备份到 `<db 目录>/backups/`（可用 `--backup-dir` 改位置），再删除任务、运行、构建、反馈、规则版本、站点规则、激活和回收站内容；`app_settings` 保留。旧数据不可恢复时只能从备份还原。
+命令默认 dry-run。`--yes` 先用 SQLite Backup API 将账本备份到 `<db 目录>/backups/`（可用 `--backup-dir` 改位置），并把规则目录打包成 zip；随后重置账本，账本重置成功后才清空规则目录。重置会删除任务、运行、构建、反馈、规则版本、站点规则、激活和回收站内容；`app_settings` 保留。旧数据不可恢复时只能从备份还原。
 
 ## 局域网访问
 

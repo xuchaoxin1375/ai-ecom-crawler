@@ -227,6 +227,10 @@ class TargetSchemaTests(unittest.TestCase):
                     updated_at=now,
                 ),
             )
+        # Simulate a ledger written before schema versioning was introduced.
+        with closing(sqlite3.connect(self.root / "tasks.db")) as connection:
+            connection.execute("PRAGMA user_version = 0")
+            connection.commit()
         reopened = TaskStore(self.root / "tasks.db")
         legacy = reopened.get_workbench_task_def("n-legacy-trial")
         custom = reopened.get_workbench_task_def("n-custom-budget")
