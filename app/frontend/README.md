@@ -6,18 +6,18 @@
 
 ## 页面与路由
 
-| 路由 | 页面 |
-| --- | --- |
-| `/workbench`、`/workbench/tasks/:nodeId` | 任务工作台：任务树、最近运行、运行信息和新建入口；任务节点详情 |
-| `/tasks`、`/tasks/:taskId` | Agent 运行记录列表与运行详情 |
-| `/builds`、`/builds/:buildId` | 构建记录列表与构建详情 |
-| `/models`、`/models/subscriptions` | 模型配置与订阅用量 |
-| `/proxies` | 代理监控（mihomo 实例与代理池） |
-| `/monitor` | 监视模块：占用、运行开销与存储 |
-| `/tools/codec` | 编解码工作台 |
-| `/settings`、`/settings/access`、`/settings/runtime`、`/settings/collection`、`/settings/display`、`/settings/data` | 系统设置各工作区 |
-| `/settings/trash` | 回收站 |
-| `/login` | 访问密钥登录页 |
+| 路由                                                                                                                | 页面                                                           |
+| ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `/workbench`、`/workbench/tasks/:nodeId`                                                                            | 任务工作台：任务树、最近运行、运行信息和新建入口；任务节点详情 |
+| `/tasks`、`/tasks/:taskId`                                                                                          | Agent 运行记录列表与运行详情                                   |
+| `/builds`、`/builds/:buildId`                                                                                       | 构建记录列表与构建详情                                         |
+| `/models`、`/models/subscriptions`                                                                                  | 模型配置与订阅用量                                             |
+| `/proxies`                                                                                                          | 代理监控（mihomo 实例与代理池）                                |
+| `/monitor`                                                                                                          | 监视模块：占用、运行开销与存储                                 |
+| `/tools/codec`                                                                                                      | 编解码工作台                                                   |
+| `/settings`、`/settings/access`、`/settings/runtime`、`/settings/collection`、`/settings/display`、`/settings/data` | 系统设置各工作区                                               |
+| `/settings/trash`                                                                                                   | 回收站                                                         |
+| `/login`                                                                                                            | 访问密钥登录页                                                 |
 
 根路径 `/` 重定向到 `/workbench`。各页面功能和边界以对应设计文档与[前端开发契约](../../docs/120-前端开发契约.md)为准。
 

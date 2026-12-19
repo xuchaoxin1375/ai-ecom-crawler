@@ -165,6 +165,8 @@ class ProxyMonitorHealthTests(unittest.TestCase):
         instance.listeners[0].port = port
         with patch.dict(os.environ, {"MIHOMO_BIN": str(binary)}, clear=False):
             health = monitor.proxy_health(f"http://127.0.0.1:{port}")
+            with self.assertRaises(ProxyError) as caught:
+                monitor.require_proxy_health(f"http://127.0.0.1:{port}")
         self.assertFalse(health["ok"])
         matched = health["instance"]
         self.assertIsNotNone(matched)
@@ -173,8 +175,6 @@ class ProxyMonitorHealthTests(unittest.TestCase):
         self.assertEqual(matched["status"], "offline")
         self.assertTrue(matched["startable"])
         self.assertEqual(matched["start_blocked_reason"], "")
-        with self.assertRaises(ProxyError) as caught:
-            monitor.require_proxy_health(f"http://127.0.0.1:{port}")
         error = caught.exception
         self.assertEqual(error.code, "PROXY_UNHEALTHY")
         self.assertEqual(error.status, 409)

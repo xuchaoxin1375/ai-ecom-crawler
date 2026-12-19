@@ -19,6 +19,7 @@ from ecom_crawler.subscriptions.models import (
     parse_commandcode_usage,
     parse_opencode_models,
     parse_opencode_usage,
+    utc_now,
 )
 from ecom_crawler.subscriptions.opencode import OpenCodeBridge
 from ecom_crawler.subscriptions.opencode_console import (
@@ -31,7 +32,8 @@ from ecom_crawler.subscriptions.service import SubscriptionMonitor
 from ecom_crawler.subscriptions.settings import SubscriptionStore
 from ecom_crawler.web.app import create_app
 
-CAPTURED_AT = "2026-12-08T15:00:00Z"
+# 取运行时刻而非固定日期，避免历史保留期（24 小时）和健康结果保留期（7 天）过期。
+CAPTURED_AT = utc_now()
 CLIENT_HEADERS = {
     "Host": "127.0.0.1:8765",
     "Origin": "http://127.0.0.1:8765",
