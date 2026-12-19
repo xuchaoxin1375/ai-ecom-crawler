@@ -28,7 +28,7 @@ updated: 2026-12-20
 
 ## 验证记录
 
-2026-12-20，Windows、Python 3.13.13。旧表命中 577 项、缺 624 项、失效 94 项。执行 [串行录制](../23-测试策略.md#后端测试怎么跑)，选中 1,201 项，命令 267.99 秒，模拟服务的 `test_adapter_starts_build_from_fork` 在调用 fork 时出错。未写入基准。单独 `build -k test_harness. -q` 23 项复测全过，未定位根因。此次失败不能作为权重调整依据。待夹具和分组入口调整完成后，在新快照重新采样并单独标记版本。
+2026-12-20，Windows、Python 3.13.13。旧表命中 577 项、缺 624 项、失效 94 项。执行 [串行录制](../23-测试策略.md#后端测试怎么跑)，选中 1,201 项，命令 267.99 秒，模拟服务的 `test_adapter_starts_build_from_fork` 在调用 fork 时出错。未写入基准。单独 `build -k test_harness. -q` 23 项复测全过，未定位根因。此次失败不能作为权重调整依据。在 `993fcf0` 加 [SPEC-139](SPEC-139.md) 的 runner 改动后补采，1,204 项执行 260.19 秒，同一用例唯一报错。调用栈在读取 HTTP 响应状态行时出现 `ConnectionAbortedError [WinError 10053]`。`OpenCodeClient.fork_session` 会发 JSON，测试的 `FakeHandler.do_POST` 中 `/fork` 分支未读请求体就响应，是否造成断连待专项验证。停止串行录制，未更新权重。
 
 三个代理模块改用已有的 `serve_http_fixture` 和 unittest 上下文清理。保留每例或每类的原始作用域，退出轮询从 500 ms 降为 50 ms。比较测试方法语法树，34 项测试体不变。两次执行 `api -k test_proxy_mihomo. -k test_proxy_webshare. -k test_proxy_metacubexd. -q` 均无跳过，unittest 9.94 → 2.75 秒，含启动 10.72 → 3.52 秒。基线与全量采样有短暂重叠，结果只反映本机单轮观察。连接不可达用例仍走真实超时。
 

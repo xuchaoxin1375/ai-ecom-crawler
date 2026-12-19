@@ -46,13 +46,14 @@ python -m uv sync --project app --extra dev --frozen
 ```powershell
 python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py
 python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py api -k test_rename_move_and_dissolve_nodes
+python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py api -k test_workbench. --jobs 4 -q
 python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py build -k test_build_id_includes_the_site_slug
 python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py all -q
 python -m uv run --project app --extra dev --frozen --no-sync ruff check app
 ```
 
 - 不带参数时运行基础契约快跑组；涉及任务或工作台接口时先用 `api -k` 筛选，构建或运行时按改动选择组和用例；`all` 是 CI 的完整发现门禁，本地默认按改动范围选组，仅在[跨分组例外](../docs/23-测试策略.md#后端测试怎么跑)时补跑。
-- `jsonschema` 和 `ruff` 是开发依赖；缺少 `jsonschema` 时测试会失败而不会跳过。`all` 默认按 CPU 选择 2～4 个 worker，`--jobs N` 可覆盖，`--jobs 1` 回退串行；大模块分片优先使用 `app/tests/test-timings.json` 的逐用例耗时。
+- `jsonschema` 和 `ruff` 是开发依赖；缺少 `jsonschema` 时测试会失败而不会跳过。`all` 默认按 CPU 选择 2～4 个 worker，`--jobs N` 可覆盖，`--jobs 1` 回退串行。日常分组和带 `-k` 的筛选默认串行，重型模块可显式指定 `--jobs 4`。大模块分片优先使用 `app/tests/test-timings.json` 的逐用例耗时。
 - 浏览器采集还需要 Chromium：`python -m uv run --project app --extra dev --frozen --no-sync python -m patchright install chromium`；`real_chrome: true` 时使用系统 Chrome／Edge，不依赖 Patchright 下载。
 - 进程级恢复演练是独立入口，不进入默认测试发现，使用临时账本和回环 fixture，证据目录不要放入仓库：
 

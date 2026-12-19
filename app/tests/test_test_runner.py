@@ -15,6 +15,7 @@ from tests.run import (
     PARALLEL_GROUPS,
     iter_cases,
     load_suite,
+    main,
     parallel_plan,
     resolve_jobs,
     run_suite,
@@ -62,7 +63,7 @@ class TestSelectionTests(unittest.TestCase):
         full_suite = load_suite("quick", [])
         shards = split_full_suite(full_suite)
         shards.pop(next(iter(shards)))
-        with self.assertRaisesRegex(ValueError, "differ from full test discovery"):
+        with self.assertRaisesRegex(ValueError, "differ from selected tests"):
             parallel_plan(shards, full_suite=full_suite)
 
     def test_full_suite_defaults_by_cpu_and_respects_overrides(self) -> None:
@@ -77,6 +78,52 @@ class TestSelectionTests(unittest.TestCase):
         self.assertEqual(resolve_jobs("all", 6, []), 6)
         self.assertEqual(resolve_jobs("quick", None, []), 1)
         self.assertEqual(resolve_jobs("parallel", None, []), 2)
+
+    def test_explicit_jobs_shard_only_the_selected_group_and_patterns(self) -> None:
+        patterns = ["test_workbench.", "test_web.", "test_builds."]
+        expected = [test.id() for test in iter_cases(load_suite("api", patterns))]
+        self.assertTrue(any(name.startswith("tests.test_web.") for name in expected))
+        self.assertTrue(any(name.startswith("tests.test_workbench.") for name in expected))
+        self.assertFalse(any(name.startswith("tests.test_builds.") for name in expected))
+        filters = [arg for pattern in patterns for arg in ("-k", pattern)]
+        with (
+            patch("sys.path", sys.path.copy()),
+            patch("tests.parallel_runner.run_parallel", return_value=0) as run,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(main(["api", *filters, "-j", "4"]), 0)
+        shards = run.call_args.kwargs["tests_by_shard"]
+        self.assertEqual(len(shards), 4)
+        self.assertCountEqual(
+            [name for names in shards.values() for name in names], expected,
+        )
+
+    def test_filtered_runs_default_to_serial_and_groups_can_opt_in(self) -> None:
+        self.assertEqual(resolve_jobs("api", None, ["test_workbench."]), 1)
+        self.assertEqual(resolve_jobs("api", 4, []), 4)
+        self.assertEqual(resolve_jobs("all", 2, ["test_web."]), 2)
+
+    def test_invalid_parallel_selections_fail_before_starting_workers(self) -> None:
+        for args, reason in (
+            (["api", "-j", "2", "-k", "no_such_test"], "no tests matched"),
+            (["browser", "-j", "2"], "cannot split"),
+            (["parallel", "-j", "2"], "--jobs"),
+            (["parallel", "-k", "test_web."], "--match"),
+            (["api", "-j", "1", "--record-timings"], "--record-timings"),
+            (["all", "-j", "1", "-k", "test_web.", "--record-timings"], "--record-timings"),
+        ):
+            report = io.StringIO()
+            with (
+                self.subTest(args=args),
+                patch("sys.path", sys.path.copy()),
+                patch("tests.parallel_runner.run_parallel") as run,
+                contextlib.redirect_stderr(report),
+            ):
+                with self.assertRaises(SystemExit) as exit_info:
+                    main(args)
+                self.assertEqual(exit_info.exception.code, 2)
+                self.assertIn(reason, report.getvalue())
+                run.assert_not_called()
 
     def test_large_module_is_split_across_four_shards(self) -> None:
         full_suite = load_suite("build", [])

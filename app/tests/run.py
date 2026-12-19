@@ -326,14 +326,12 @@ def default_jobs() -> int:
 
 
 def resolve_jobs(group: str, jobs: int | None, match: list[str]) -> int:
-    """Resolve worker count; the full suite parallelizes unless filtered."""
+    """Only unfiltered full discovery and the fixed pair parallelize by default."""
     if group == "parallel":
         return 2
-    if group != "all":
-        return 1
     if jobs is not None:
         return jobs
-    return 1 if match else default_jobs()
+    return default_jobs() if group == "all" and not match else 1
 
 
 def parallel_plan(
@@ -351,7 +349,7 @@ def parallel_plan(
     if full_suite is not None and (
         len(seen) != full_suite.countTestCases() or seen != set(_test_ids(full_suite))
     ):
-        raise ValueError("parallel shards differ from full test discovery")
+        raise ValueError("parallel shards differ from selected tests")
     return plan
 
 
@@ -388,7 +386,9 @@ def run_suite(
     return 0
 
 
-def _run_child(group: str, expected: str, receipt: str, quiet: str) -> int:
+def _run_child(
+    scope: str, group: str, expected: str, receipt: str, quiet: str,
+) -> int:
     # No test imports or subprocesses before the parent has assigned the job.
     from tests.parallel_runner import wait_for_start_gate
 
@@ -406,7 +406,7 @@ def _run_child(group: str, expected: str, receipt: str, quiet: str) -> int:
                 isinstance(test_id, str) for test_id in test_ids
             ):
                 raise ValueError(f"invalid test selection in {group}")
-            suite_group = "all"
+            suite_group = scope
         suite = load_suite(suite_group, [], test_ids=test_ids)
         if _fingerprint(list(_test_ids(suite))) != expected:
             raise ValueError(f"test selection changed in {group}")
@@ -424,9 +424,13 @@ def main(argv: list[str] | None = None) -> int:
     args_list = sys.argv[1:] if argv is None else argv
     sys.path.insert(0, str(TESTS.parent))
     if args_list[:1] == [_CHILD]:
-        if len(args_list) != 5 or not (
-            args_list[1] in PARALLEL_GROUPS or args_list[1].startswith(SHARD_PREFIX)
-        ):
+        if len(args_list) != 6:
+            return 2
+        scope, worker = args_list[1:3]
+        if scope == "parallel":
+            if worker not in PARALLEL_GROUPS:
+                return 2
+        elif scope not in (*GROUPS, "all") or not worker.startswith(SHARD_PREFIX):
             return 2
         return _run_child(*args_list[1:])
 
@@ -436,6 +440,7 @@ def main(argv: list[str] | None = None) -> int:
         epilog=(
             "Examples (with app dev dependencies installed): "
             "python app/tests/run.py; python app/tests/run.py build -k price_regression; "
+            "python app/tests/run.py api -k test_workbench. -j 4; "
             "python app/tests/run.py parallel; python app/tests/run.py all; "
             "python app/tests/run.py all --jobs 1. "
             "Browser tests require installed Chromium; "
@@ -460,8 +465,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "-j", "--jobs", type=int, choices=tuple(range(1, 9)),
-        help="all only: number of workers (default: 2–4 by CPU); 1 runs serially; "
-        "--match falls back to serial unless 2+ is explicit",
+        help="workers for the selected tests (default: 1 for groups and --match, "
+        "2–4 by CPU for unfiltered all). The fixed parallel pair does not accept -j",
     )
     parser.add_argument(
         "--timeout", type=int, metavar="SECONDS",
@@ -475,14 +480,13 @@ def main(argv: list[str] | None = None) -> int:
     if any(not pattern.strip() for pattern in args.match):
         parser.error("--match requires a non-empty pattern")
 
-    if args.jobs is not None and args.group != "all":
-        parser.error("--jobs is only supported with all")
+    if args.group == "parallel" and (args.jobs is not None or args.match):
+        parser.error("the fixed parallel pair does not accept --jobs or --match")
     if args.record_timings and (args.group != "all" or args.jobs != 1 or args.match):
         parser.error("--record-timings requires all --jobs 1 without --match")
     jobs = resolve_jobs(args.group, args.jobs, args.match)
+    scope = f"{args.group} (filtered)" if args.match else args.group
     parallel = jobs > 1
-    if parallel and args.match:
-        parser.error("parallel mode does not accept --match; add --jobs 1 for a filtered run")
     if not parallel and args.timeout is not None:
         parser.error("--timeout is only supported in parallel mode")
     try:
@@ -492,24 +496,27 @@ def main(argv: list[str] | None = None) -> int:
             from tests.parallel_runner import run_parallel
 
             tests_by_shard = None
-            if args.group == "all":
-                full_suite = load_suite("all", [])
-                shards = split_full_suite(full_suite, jobs)
-                plan = parallel_plan(shards, full_suite=full_suite)
+            if args.group != "parallel":
+                selected = load_suite(args.group, args.match)
+                shards = split_full_suite(selected, jobs)
+                plan = parallel_plan(shards, full_suite=selected)
+                sys.stderr.write(f"Sharding {scope}: {selected.countTestCases()} tests selected\n")
                 tests_by_shard = {
                     name: tuple(_test_ids(shard)) for name, shard in shards.items()
                 }
             else:
                 plan = parallel_plan({group: load_suite(group, []) for group in PARALLEL_GROUPS})
             return run_parallel(
-                [sys.executable, "-B", "-X", "utf8", str(Path(__file__).resolve()), _CHILD],
+                [
+                    sys.executable, "-B", "-X", "utf8", str(Path(__file__).resolve()),
+                    _CHILD, args.group,
+                ],
                 plan, quiet=args.quiet, timeout=args.timeout or PARALLEL_TIMEOUT,
                 tests_by_shard=tests_by_shard,
             )
         suite = load_suite(args.group, args.match)
     except ValueError as exc:
         parser.exit(2, f"{exc}\n")
-    scope = f"{args.group} (filtered)" if args.match else args.group
     return run_suite(
         suite, scope, quiet=args.quiet,
         timings_out=TIMINGS_FILE if args.record_timings else None,
