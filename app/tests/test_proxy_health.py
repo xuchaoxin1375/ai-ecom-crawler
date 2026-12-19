@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
 import socket
@@ -10,6 +11,7 @@ from unittest.mock import patch
 
 from ecom_crawler.proxy.discovery import _manifest_homes
 from ecom_crawler.proxy.health import (
+    DEFAULT_PROXY_TIMEOUT_SECONDS,
     ProxyEndpointError,
     parse_proxy_endpoint,
     probe_proxy_tcp,
@@ -55,14 +57,6 @@ class FakeProcess:
 
     def kill(self) -> None:
         self.returncode = 1
-
-
-def closed_port() -> int:
-    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    server.bind(("127.0.0.1", 0))
-    port = server.getsockname()[1]
-    server.close()
-    return int(port)
 
 
 def listening_port() -> tuple[socket.socket, int]:
@@ -120,12 +114,14 @@ class ProxyHealthParsingTests(unittest.TestCase):
             self.assertGreaterEqual(ok["latency_ms"], 0)
         finally:
             server.close()
-        refused = probe_proxy_tcp(
-            f"http://127.0.0.1:{closed_port()}", timeout=1.0
-        )
+        # Keep the port reserved without listening so no other test can claim it.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as idle:
+            idle.bind(("127.0.0.1", 0))
+            refused = probe_proxy_tcp(
+                f"http://127.0.0.1:{idle.getsockname()[1]}", timeout=0.1
+            )
         self.assertFalse(refused["ok"])
-        # Windows loopback refusals can take ~2s, so a 1s probe times out
-        # there while POSIX reports connection refused immediately.
+        # Windows can time out before reporting a loopback refusal.
         self.assertIn(refused["error"], {"连接被拒绝", "连接超时"})
         invalid = probe_proxy_tcp("not-a-proxy", timeout=1.0)
         self.assertFalse(invalid["ok"])
@@ -161,13 +157,19 @@ class ProxyMonitorHealthTests(unittest.TestCase):
         binary.write_bytes(b"fake")
         instance = make_instance(config_path=str(config), home=str(home))
         monitor = self.monitor([instance])
-        port = closed_port()
-        instance.listeners[0].port = port
-        with patch.dict(os.environ, {"MIHOMO_BIN": str(binary)}, clear=False):
+        port = instance.listeners[0].port
+        with (
+            patch.dict(os.environ, {"MIHOMO_BIN": str(binary)}, clear=False),
+            patch("socket.create_connection", side_effect=TimeoutError) as connect,
+        ):
             health = monitor.proxy_health(f"http://127.0.0.1:{port}")
+            connect.assert_called_once_with(
+                ("127.0.0.1", port), timeout=DEFAULT_PROXY_TIMEOUT_SECONDS
+            )
             with self.assertRaises(ProxyError) as caught:
                 monitor.require_proxy_health(f"http://127.0.0.1:{port}")
         self.assertFalse(health["ok"])
+        self.assertEqual(health["error"], "连接超时")
         matched = health["instance"]
         self.assertIsNotNone(matched)
         assert matched is not None
@@ -185,9 +187,9 @@ class ProxyMonitorHealthTests(unittest.TestCase):
     def test_health_marks_online_and_non_startable_reasons(self) -> None:
         instance = make_instance(pid=111)
         monitor = self.monitor([instance], available={"up": True})
-        port = closed_port()
-        instance.mixed_port = port
-        health = monitor.proxy_health(f"http://127.0.0.1:{port}")
+        port = instance.mixed_port
+        with patch("socket.create_connection", side_effect=TimeoutError):
+            health = monitor.proxy_health(f"http://127.0.0.1:{port}")
         matched = health["instance"]
         assert matched is not None
         self.assertEqual(matched["status"], "online")
@@ -199,8 +201,8 @@ class ProxyMonitorHealthTests(unittest.TestCase):
             config_path=str(self.root / "missing.yaml")
         )
         monitor = self.monitor([offline])
-        offline.mixed_port = port
-        health = monitor.proxy_health(f"http://127.0.0.1:{port}")
+        with patch("socket.create_connection", side_effect=TimeoutError):
+            health = monitor.proxy_health(f"http://127.0.0.1:{offline.mixed_port}")
         matched = health["instance"]
         assert matched is not None
         self.assertFalse(matched["startable"])
@@ -208,16 +210,17 @@ class ProxyMonitorHealthTests(unittest.TestCase):
         self.assertIn("缺少可读的配置文件", monitor.unhealthy_message(health))
 
     def test_health_does_not_match_non_loopback_or_unknown_port(self) -> None:
-        port = closed_port()
-        instance = make_instance(mixed_port=port)
+        instance = make_instance(mixed_port=17897)
         monitor = self.monitor([instance])
-        # 127.0.0.2 is loopback on most systems; use a non-loopback address
-        # that fails immediately without waiting for a timeout.
-        health = monitor.proxy_health("http://192.0.2.1:9", timeout=0.1)
+        # Matching the local port alone must not associate a remote endpoint.
+        with patch("socket.create_connection", side_effect=TimeoutError) as connect:
+            health = monitor.proxy_health("http://192.0.2.1:17897", timeout=0.1)
+            connect.assert_called_once_with(("192.0.2.1", 17897), timeout=0.1)
+            mismatch = monitor.proxy_health("http://127.0.0.1:17898")
         self.assertFalse(health["ok"])
+        self.assertEqual(health["error"], "连接超时")
         self.assertIsNone(health["instance"])
-        instance.mixed_port = closed_port()
-        mismatch = monitor.proxy_health(f"http://127.0.0.1:{port}")
+        self.assertFalse(mismatch["ok"])
         self.assertIsNone(mismatch["instance"])
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
             server.bind(("127.0.0.1", 0))
@@ -227,7 +230,7 @@ class ProxyMonitorHealthTests(unittest.TestCase):
             self.assertTrue(ok["ok"])
 
     def test_webshare_state_restores_offline_startable_instance(self) -> None:
-        port = closed_port()
+        port = 17211
         config = self.root / "engine" / "webshare.generated.yaml"
         config.parent.mkdir(parents=True)
         config.write_text(
@@ -261,7 +264,12 @@ class ProxyMonitorHealthTests(unittest.TestCase):
         monitor = self.monitor([])
         with patch.dict(os.environ, {"MIHOMO_BIN": str(binary)}, clear=False):
             instances = monitor.list_instances(refresh=True)
-            health = monitor.proxy_health(f"http://127.0.0.1:{port}")
+            with patch(
+                "socket.create_connection",
+                side_effect=ConnectionRefusedError(errno.ECONNREFUSED, "refused"),
+            ):
+                health = monitor.proxy_health(f"http://127.0.0.1:{port}")
+        self.assertEqual(health["error"], "连接被拒绝")
         self.assertEqual(len(instances), 1)
         restored = instances[0]
         self.assertEqual(restored["id"], "mh-webshare")
