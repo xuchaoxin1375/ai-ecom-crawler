@@ -6,7 +6,6 @@ import base64
 import binascii
 import hashlib
 import ipaddress
-import json
 import logging
 import os
 import platform
@@ -36,56 +35,13 @@ from pydantic import ValidationError
 from starlette.middleware.gzip import GZipMiddleware
 
 from .. import __version__
-from ..build_trace_settings import (
-    BUILD_TRACE_SETTINGS_SETTING,
-    BuildTraceSettingsError,
-    dump_build_trace_settings,
-    load_build_trace_settings,
-    validate_build_trace_settings,
-)
 from ..builds import (
     ACTIVE_BUILD_STATES,
     BuildManager,
 )
-from ..collection_policy import (
-    COLLECTION_POLICY_SETTING,
-    CollectionPolicyError,
-    default_rate_overrides,
-    dump_collection_policy,
-    formal_collection_limits,
-    load_collection_policy,
-    validate_collection_policy,
-)
 from ..harness.dependencies import DependencyPolicy
-from ..image_proxy import (
-    IMAGE_PROXY_SETTING,
-    ImageProxyConfigError,
-    dump_image_proxy,
-    load_image_proxy,
-    validate_image_proxy,
-)
-from ..preferences import (
-    DEFAULT_EXPORT_SECTIONS,
-    MAX_PREFERENCES_BYTES,
-    PORTABLE_SECTIONS,
-    PreferencesError,
-    PreferencesValidationError,
-    export_bundle,
-    import_preferences,
-    validate_bundle,
-)
-from ..preview_settings import (
-    PREVIEW_SETTINGS_SETTING,
-    PreviewSettingsError,
-    dump_preview_settings,
-    load_preview_settings,
-    validate_preview_settings,
-)
 from ..proxy.models import ProxyError
 from ..proxy.service import ProxyMonitor
-from ..rate_policy import (
-    load_policies,
-)
 from ..runtime.identity import code_fingerprint, frontend_info, git_info
 from ..runtime.models import (
     BuildRecord,
@@ -137,6 +93,7 @@ from .cleanup_views import (
 from .feedback_api import register_feedback_routes
 from .manual_api import register_manual_routes
 from .monitor import MonitorService, load_work_summary, register_monitor_routes
+from .preferences_api import register_preferences_routes
 from .proxy_api import (
     proxy_gate,
     proxy_gate_error,
@@ -144,12 +101,7 @@ from .proxy_api import (
 )
 from .rule_api import register_rule_routes
 from .schemas import (
-    BuildTraceSettingsRequest,
-    CollectionPolicyRequest,
-    ImageProxyRequest,
     LoginRequest,
-    PreferencesRequest,
-    PreviewSettingsRequest,
     RuleVersionRecord,
     SiteRuleActive,
     SiteRuleCandidate,
@@ -159,6 +111,7 @@ from .schemas import (
     SystemDevNoAuthRequest,
     SystemTokenRequest,
 )
+from .settings_api import register_settings_routes
 from .subscriptions_api import register_subscription_routes
 from .task_views import (
     _sse,
@@ -194,16 +147,6 @@ def _saved_slots(store: TaskStore, setting: str) -> int | None:
         return None
 
 
-PREFERENCES_OPENAPI_EXTRA = {
-    "requestBody": {
-        "required": True,
-        "content": {
-            "application/json": {
-                "schema": PreferencesRequest.model_json_schema(),
-            }
-        },
-    }
-}
 
 
 def _mask_proxy(value: str | None) -> str | None:
@@ -253,24 +196,6 @@ def _error(
     )
 
 
-async def _read_limited_json(request: Request, max_bytes: int) -> Any:
-    length_header = request.headers.get("content-length")
-    if length_header:
-        try:
-            declared = int(length_header)
-        except ValueError as exc:
-            raise _error("INVALID_CONTENT_LENGTH", "Content-Length 无效", 400) from exc
-        if declared > max_bytes:
-            raise _error("PAYLOAD_TOO_LARGE", "偏好文件超过大小限制", 413)
-    body = await request.body()
-    if len(body) > max_bytes:
-        raise _error("PAYLOAD_TOO_LARGE", "偏好文件超过大小限制", 413)
-    if not body:
-        raise _error("INVALID_JSON", "请求体不能为空", 400)
-    try:
-        return json.loads(body)
-    except (TypeError, ValueError) as exc:
-        raise _error("INVALID_JSON", "请求体不是有效 JSON", 400) from exc
 
 
 def _client_is_loopback(request: Request) -> bool:
@@ -551,24 +476,7 @@ def create_app(
     preview_settings_lock = threading.Lock()
     build_trace_settings_lock = threading.Lock()
 
-    def _image_proxy_payload() -> dict[str, Any]:
-        setting = load_image_proxy(store)
-        return {
-            **setting,
-            "service_proxy_configured": bool(proxy),
-        }
 
-    def _collection_policy_payload() -> dict[str, Any]:
-        policy = load_collection_policy(store)
-        return {
-            "policy": policy,
-            "formal_limits": formal_collection_limits(policy),
-            "default_rate": default_rate_overrides(policy),
-            "site_policies": [
-                {"domain": domain, **fields}
-                for domain, fields in sorted(load_policies(store).items())
-            ],
-        }
 
     urls = [str(url) for url in (access_urls or ()) if str(url).strip()]
     if not urls:
@@ -1687,72 +1595,16 @@ def create_app(
             },
         )
 
-    @app.get("/api/system/collection-policy")
-    def get_collection_policy() -> dict[str, Any]:
-        return _collection_policy_payload()
-
-    @app.put("/api/system/collection-policy")
-    def put_collection_policy(payload: CollectionPolicyRequest) -> dict[str, Any]:
-        try:
-            policy = validate_collection_policy(payload.model_dump())
-        except CollectionPolicyError as exc:
-            raise _error("VALIDATION_ERROR", str(exc), 422) from exc
-        with collection_policy_lock:
-            store.set_setting(
-                COLLECTION_POLICY_SETTING,
-                dump_collection_policy(policy),
-            )
-        return _collection_policy_payload()
-
-    @app.get("/api/system/image-proxy")
-    def get_image_proxy() -> dict[str, Any]:
-        return _image_proxy_payload()
-
-    @app.put("/api/system/image-proxy")
-    def put_image_proxy(payload: ImageProxyRequest) -> dict[str, Any]:
-        try:
-            setting = validate_image_proxy(payload.model_dump())
-        except ImageProxyConfigError as exc:
-            raise _error("VALIDATION_ERROR", str(exc), 422) from exc
-        with image_proxy_lock:
-            store.set_setting(IMAGE_PROXY_SETTING, dump_image_proxy(setting))
-        return _image_proxy_payload()
-
-    @app.get("/api/system/preview-settings")
-    def get_preview_settings() -> dict[str, Any]:
-        return load_preview_settings(store)
-
-    @app.put("/api/system/preview-settings")
-    def put_preview_settings(payload: PreviewSettingsRequest) -> dict[str, Any]:
-        try:
-            setting = validate_preview_settings(payload.model_dump())
-        except PreviewSettingsError as exc:
-            raise _error("VALIDATION_ERROR", str(exc), 422) from exc
-        with preview_settings_lock:
-            store.set_setting(
-                PREVIEW_SETTINGS_SETTING,
-                dump_preview_settings(setting),
-            )
-        return load_preview_settings(store)
-
-    @app.get("/api/system/build-trace-settings")
-    def get_build_trace_settings() -> dict[str, Any]:
-        return load_build_trace_settings(store)
-
-    @app.put("/api/system/build-trace-settings")
-    def put_build_trace_settings(payload: BuildTraceSettingsRequest) -> dict[str, Any]:
-        if read_only:
-            raise _error("READ_ONLY", "read-only mode rejects write operations", 403)
-        try:
-            setting = validate_build_trace_settings(payload.model_dump())
-        except BuildTraceSettingsError as exc:
-            raise _error("VALIDATION_ERROR", str(exc), 422) from exc
-        with build_trace_settings_lock:
-            store.set_setting(
-                BUILD_TRACE_SETTINGS_SETTING,
-                dump_build_trace_settings(setting),
-            )
-        return load_build_trace_settings(store)
+    register_settings_routes(
+        app,
+        store=store,
+        proxy=proxy,
+        read_only=read_only,
+        collection_policy_lock=collection_policy_lock,
+        image_proxy_lock=image_proxy_lock,
+        preview_settings_lock=preview_settings_lock,
+        build_trace_settings_lock=build_trace_settings_lock,
+    )
 
     register_manual_routes(
         app,
@@ -1761,122 +1613,16 @@ def create_app(
         read_only=read_only,
     )
 
-    def _preferences_model_available() -> bool:
-        return build_manager is not None and not builds_disabled
-
-    @app.get("/api/system/preferences")
-    def get_preferences() -> dict[str, Any]:
-        bundle, warnings = export_bundle(
-            store,
-            build_manager,
-            PORTABLE_SECTIONS,
-            app_version=__version__,
-            strict=False,
-        )
-        return {
-            "bundle": bundle,
-            "warnings": [item.as_dict() for item in warnings],
-            "model_available": _preferences_model_available(),
-        }
-
-    @app.get("/api/system/preferences/export")
-    def export_preferences(include: str | None = None) -> Response:
-        if include is None:
-            sections = list(DEFAULT_EXPORT_SECTIONS)
-        else:
-            sections = [
-                item.strip() for item in include.split(",") if item.strip()
-            ]
-        try:
-            bundle, _ = export_bundle(
-                store,
-                build_manager,
-                sections,
-                app_version=__version__,
-                strict=True,
-            )
-        except PreferencesError as exc:
-            raise _error("PREFERENCES_UNAVAILABLE", str(exc), 409) from exc
-        filename = (
-            "ai-ecom-crawler-preferences-"
-            f"{datetime.now(UTC).strftime('%Y%m%d-%H%M%SZ')}.json"
-        )
-        return Response(
-            content=json.dumps(bundle, ensure_ascii=False, indent=2) + "\n",
-            media_type="application/json",
-            headers={
-                "Content-Disposition": f'attachment; filename="{filename}"',
-                "Cache-Control": "no-store",
-            },
-        )
-
-    async def _preferences_request(request: Request) -> PreferencesRequest:
-        raw = await _read_limited_json(request, MAX_PREFERENCES_BYTES)
-        try:
-            return PreferencesRequest.model_validate(raw)
-        except ValidationError as exc:
-            raise _error(
-                "VALIDATION_ERROR",
-                "偏好请求格式无效",
-                422,
-                {"errors": exc.errors(include_url=False)},
-            ) from exc
-
-    @app.post(
-        "/api/system/preferences/validate",
-        openapi_extra=PREFERENCES_OPENAPI_EXTRA,
+    register_preferences_routes(
+        app,
+        store=store,
+        build_manager=build_manager,
+        builds_disabled=builds_disabled,
+        read_only=read_only,
+        collection_policy_lock=collection_policy_lock,
+        image_proxy_lock=image_proxy_lock,
+        preview_settings_lock=preview_settings_lock,
     )
-    async def validate_preferences(request: Request) -> dict[str, Any]:
-        payload = await _preferences_request(request)
-        result = validate_bundle(
-            payload.bundle,
-            payload.sections,
-            build_manager=build_manager,
-            model_available=_preferences_model_available(),
-        )
-        return result.as_dict()
-
-    @app.post(
-        "/api/system/preferences/import",
-        openapi_extra=PREFERENCES_OPENAPI_EXTRA,
-    )
-    async def import_system_preferences(request: Request) -> dict[str, Any]:
-        if read_only:
-            raise _error("READ_ONLY", "read-only mode rejects write operations", 403)
-        payload = await _preferences_request(request)
-        try:
-            with (
-                collection_policy_lock,
-                image_proxy_lock,
-                preview_settings_lock,
-            ):
-                result = import_preferences(
-                    store,
-                    build_manager,
-                    payload.bundle,
-                    payload.sections,
-                    app_version=__version__,
-                    model_available=_preferences_model_available(),
-                )
-        except PreferencesValidationError as exc:
-            validation = exc.validation
-            raise _error(
-                "PREFERENCES_INVALID",
-                "配置校验失败",
-                422,
-                {
-                    "errors": [item.as_dict() for item in validation.errors],
-                    "warnings": [item.as_dict() for item in validation.warnings],
-                },
-            ) from exc
-        except PreferencesError as exc:
-            raise _error("PREFERENCES_INVALID", str(exc), 422) from exc
-        return {
-            "applied": result.applied,
-            "warnings": [item.as_dict() for item in result.warnings],
-            "backup": str(result.backup),
-            "settings": result.settings,
-        }
 
     def _slots_payload(setting: str, current: int, override: bool) -> dict[str, Any]:
         if override:
