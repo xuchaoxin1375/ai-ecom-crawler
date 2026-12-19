@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -15,6 +14,7 @@ from ecom_crawler.proxy.mihomo import (
     provider_summaries,
 )
 from ecom_crawler.proxy.models import ProxyError
+from tests.support import serve_http_fixture
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -156,15 +156,12 @@ class MihomoClientTests(unittest.TestCase):
     def setUp(self) -> None:
         self.server = _Server(("127.0.0.1", 0), _Handler)
         self.server.requests = []
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
+        self.enterContext(serve_http_fixture(self.server))
         self.controller = f"http://127.0.0.1:{self.server.server_port}"
         self.client = MihomoClient(self.controller, "secret")
 
     def tearDown(self) -> None:
         self.client.close()
-        self.server.shutdown()
-        self.server.server_close()
 
     def test_reads_and_auth_header(self) -> None:
         self.assertEqual(self.client.version()["version"], "v1.19.33")

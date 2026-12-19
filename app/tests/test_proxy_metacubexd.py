@@ -7,7 +7,6 @@ import io
 import json
 import tarfile
 import tempfile
-import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -36,6 +35,7 @@ from ecom_crawler.proxy.panel import (
 )
 from ecom_crawler.proxy.service import ProxyMonitor
 from ecom_crawler.proxy.webshare_config import build_generated_config
+from tests.support import serve_http_fixture
 
 
 def make_tarball(files: dict[str, bytes]) -> bytes:
@@ -225,16 +225,9 @@ class HelpersTests(unittest.TestCase):
 class ServicePanelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), PanelHandler)
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
-        cls.controller = f"127.0.0.1:{cls.server.server_port}"
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.server.shutdown()
-        cls.server.server_close()
-        cls.thread.join(timeout=5)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), PanelHandler)
+        cls.enterClassContext(serve_http_fixture(server))
+        cls.controller = f"127.0.0.1:{server.server_port}"
 
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -317,16 +310,9 @@ class ServicePanelTests(unittest.TestCase):
 class PanelProxyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), PanelHandler)
-        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
-        cls.thread.start()
-        cls.controller = f"http://127.0.0.1:{cls.server.server_port}"
-
-    @classmethod
-    def tearDownClass(cls) -> None:
-        cls.server.shutdown()
-        cls.server.server_close()
-        cls.thread.join(timeout=5)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), PanelHandler)
+        cls.enterClassContext(serve_http_fixture(server))
+        cls.controller = f"http://127.0.0.1:{server.server_port}"
 
     def setUp(self) -> None:
         PanelHandler.seen.clear()

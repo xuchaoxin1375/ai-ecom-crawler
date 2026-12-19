@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import threading
 import unittest
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,6 +14,7 @@ from ecom_crawler.proxy.webshare import (
     build_pool,
     parse_download_list,
 )
+from tests.support import serve_http_fixture
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -190,8 +190,7 @@ class WebshareClientTests(unittest.TestCase):
         self.server.requests = []
         self.server.mode = "ok"
         self.server.paginated = False
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
+        self.enterContext(serve_http_fixture(self.server))
         self.client = WebshareClient(
             "test-key",
             base_url=f"http://127.0.0.1:{self.server.server_port}",
@@ -200,8 +199,6 @@ class WebshareClientTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.client.close()
-        self.server.shutdown()
-        self.server.server_close()
 
     def test_snapshot_and_grouping(self) -> None:
         pool = self.client.snapshot()
