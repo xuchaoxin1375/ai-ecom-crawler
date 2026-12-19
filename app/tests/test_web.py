@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import zipfile
 from dataclasses import replace
+from functools import cached_property
 from pathlib import Path
 from unittest import mock
 
@@ -135,10 +136,10 @@ class WebApiTests(unittest.TestCase):
             / "familidoo-d03.yaml"
         )
         shutil.copy(self.rule_source, self.rules_dir / "familidoo.yaml")
-        self.client = TestClient(
-            create_app(self.db_path, self.out_root, self.rules_dir),
-            headers=CLIENT_HEADERS,
-        )
+
+    @cached_property
+    def client(self) -> TestClient:
+        return self._client_with(CLIENT_HEADERS)
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -148,6 +149,12 @@ class WebApiTests(unittest.TestCase):
             create_app(self.db_path, self.out_root, self.rules_dir),
             headers=headers,
         )
+
+    def test_default_client_is_created_only_on_first_use(self) -> None:
+        with mock.patch.object(self, "_client_with", wraps=self._client_with) as factory:
+            first = self.client
+            self.assertIs(first, self.client)
+            factory.assert_called_once_with(CLIENT_HEADERS)
 
     def test_health_and_read_only_index(self) -> None:
         health = self.client.get("/api/health")
@@ -1283,8 +1290,12 @@ class WebApiTests(unittest.TestCase):
         self.assertTrue(response.json()["opened"])
         opener.assert_called_once()
 
-    def _first_rule(self) -> dict:
-        payload = self.client.get("/api/rules").json()
+    def _first_rule(
+        self, client: TestClient, *, headers: dict[str, str] | None = None
+    ) -> dict:
+        response = client.get("/api/rules", headers=headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
         self.assertTrue(payload["configured"])
         self.assertTrue(payload["items"])
         return payload["items"][0]
@@ -1418,7 +1429,7 @@ class WebApiTests(unittest.TestCase):
         )
 
     def test_archive_running_task_is_rejected(self) -> None:
-        rule = self._first_rule()
+        rule = self._first_rule(self.client)
         body = {
             "request_id": "req-archive-running",
             "rule_id": rule["rule_id"],
@@ -1431,7 +1442,7 @@ class WebApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
 
     def test_events_stream_snapshot_and_end(self) -> None:
-        rule = self._first_rule()
+        rule = self._first_rule(self.client)
         body = {
             "request_id": "req-events",
             "rule_id": rule["rule_id"],
@@ -1457,7 +1468,7 @@ class WebApiTests(unittest.TestCase):
         self.assertIn("event: end", text)
 
     def test_write_requires_same_origin_and_requested_with(self) -> None:
-        rule = self._first_rule()
+        rule = self._first_rule(self.client)
         body = {
             "request_id": "req-guard",
             "rule_id": rule["rule_id"],
@@ -1558,7 +1569,7 @@ class WebApiTests(unittest.TestCase):
         )
         self.assertEqual(denied.get("/api/health").status_code, 403)
 
-        rule = self._first_rule()
+        rule = self._first_rule(client, headers=auth)
         body = {
             "request_id": "req-lan",
             "rule_id": rule["rule_id"],
@@ -2238,7 +2249,7 @@ class WebApiTests(unittest.TestCase):
         )
 
     def test_rule_lookup_rejects_path_traversal(self) -> None:
-        rule = self._first_rule()
+        rule = self._first_rule(self.client)
         body = {
             "request_id": "req-traversal",
             "rule_id": "../outside",

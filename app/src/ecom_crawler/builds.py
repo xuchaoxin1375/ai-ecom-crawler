@@ -1910,6 +1910,30 @@ def _stable_rule_payload(payload: Any) -> Any:
     return stable
 
 
+def _host_skill_roots() -> list[Path]:
+    configured = os.environ.get("ECOM_BUILD_SKILLS_DIR", "").strip()
+    roots = [Path(configured)] if configured else []
+    home = Path.home()
+    return [
+        *roots,
+        home / ".config" / "opencode" / "skills",
+        home / ".claude" / "skills",
+        home / ".agents" / "skills",
+    ]
+
+
+def _skill_files(root: Path) -> list[Path]:
+    # Prune before descent so ignored dependency trees cost one directory entry.
+    paths: list[Path] = []
+    target = os.path.normcase("SKILL.md")
+    for folder, dirs, files in os.walk(root, topdown=True, followlinks=False):
+        dirs[:] = [name for name in dirs if not name.startswith(".") and name != "node_modules"]
+        for name in files:
+            if os.path.normcase(name) == target:
+                paths.append(Path(folder) / name)
+    return sorted(paths)
+
+
 class BuildManager:
     """Own build records, harness sessions and host-side rule installation."""
 
@@ -3326,16 +3350,7 @@ class BuildManager:
         candidates: list[Path] = []
         if self.skills_dir is not None:
             candidates.append(self.skills_dir)
-        configured = os.environ.get("ECOM_BUILD_SKILLS_DIR", "").strip()
-        if configured:
-            candidates.append(Path(configured))
-        candidates.extend(
-            [
-                Path.home() / ".config" / "opencode" / "skills",
-                Path.home() / ".claude" / "skills",
-                Path.home() / ".agents" / "skills",
-            ]
-        )
+        candidates.extend(_host_skill_roots())
         roots: list[Path] = []
         seen: set[str] = set()
         for candidate in candidates:
@@ -3352,13 +3367,7 @@ class BuildManager:
         for root in roots:
             if not root.is_dir():
                 continue
-            for path in sorted(root.rglob("SKILL.md")):
-                relative = path.relative_to(root)
-                if any(
-                    part.startswith(".") or part == "node_modules"
-                    for part in relative.parts[:-1]
-                ):
-                    continue
+            for path in _skill_files(root):
                 try:
                     digest = hashlib.sha256(path.read_bytes()).hexdigest()
                 except OSError:

@@ -23,6 +23,19 @@ from tests.run import (
 
 
 class TestSelectionTests(unittest.TestCase):
+    def test_daily_groups_cover_full_discovery(self) -> None:
+        discovered = {test.id() for test in iter_cases(load_suite("all", []))}
+        grouped = {
+            test.id()
+            for group in GROUPS
+            for test in iter_cases(load_suite(group, []))
+        }
+        self.assertSetEqual(discovered, grouped)
+
+    def test_empty_filter_result_is_rejected(self) -> None:
+        with self.assertRaisesRegex(ValueError, "no tests matched"):
+            load_suite("quick", ["no_such_test_in_this_project"])
+
     def test_project_parallel_groups_are_disjoint(self) -> None:
         plan = parallel_plan({group: load_suite(group, []) for group in PARALLEL_GROUPS})
         self.assertEqual(tuple(plan), ("build", "runtime"))

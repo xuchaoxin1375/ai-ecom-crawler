@@ -60,15 +60,12 @@ python scripts/serve_dev.py start --db "$data/tasks.db" --out-root "$data/out" -
 
 ```powershell
 cd app/frontend
-npm run lint
-npm run typecheck
-npm run design:check
-npm test
-npm run format:check
-npm run build
+npm run verify
 ```
 
-- 迭代期按改动文件定向运行测试，例如 `npm test -- src/features/codec/CodecBenchPage.test.tsx`；提交前用 `npm run test:changed` 或 `npm run verify`，后者依次执行 lint、typecheck、design:check、全量测试、format:check 和 build。
+- 迭代期按改动文件定向运行测试，例如 `npm test -- src/features/codec/CodecBenchPage.test.tsx`。重型页面可追加 `-t "用例名片段"`。
+- 单页提交检查用 `npm run test:changed` 和 lint、design:check、format:check、build。零命中时指定测试文件。
+- `npm run verify` 和 CI 依次执行 lint、typecheck、design:check、全量测试、format:check 和 bundle。单独执行 `npm run build` 会先做 typecheck 再调用 bundle。仅在同一轮检查已通过类型检查时直接运行 bundle。
 - 全量测试默认最多 4 个 worker（`vite.config.ts` 的 `test.maxWorkers`），可用环境变量 `ECOM_TEST_MAX_WORKERS` 或命令行 `--maxWorkers` 覆盖；不要按本机核数跑满。
 - 列表、表格或响应式改动还需在 8765 上运行几何检查并实际查看截图，命令与证据边界见 [app/README.md](../README.md#环境与测试)、[前端开发契约](../../docs/120-前端开发契约.md) 和[测试策略](../../docs/23-测试策略.md#前端测试怎么跑)。
 

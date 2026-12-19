@@ -49,6 +49,7 @@ GROUPS = {
         "test_proxy_monitor",
         "test_proxy_health",
         "test_subscriptions",
+        "test_bridge",
     ),
     "build": (
         "test_builds",
@@ -58,6 +59,8 @@ GROUPS = {
         "test_dependency_bridge",
         "test_efficiency",
         "test_harness",
+        "test_live_probe",
+        "test_visual_evidence",
         "test_preflight",
         "test_rule_diff",
         "test_runtime_env",
@@ -68,18 +71,44 @@ GROUPS = {
         "test_archive",
         "test_atomic",
         "test_cli",
+        "test_collection_policy",
         "test_control",
         "test_control_flow",
         "test_execution",
         "test_hybrid",
+        "test_identity",
         "test_lease",
+        "test_rate_policy",
         "test_resources",
         "test_shopify",
         "test_stealth",
+        "test_stop_evidence",
         "test_store_migrations",
         "test_worker_quota",
     ),
     "browser": ("test_browser", "test_browser_actions"),
+    "rules": (
+        "test_attribute_audit",
+        "test_extractors",
+        "test_golden_examples",
+        "test_option_json_ld",
+        "test_pipeline",
+        "test_presets",
+        "test_rule_preflight",
+        "test_transforms",
+        "test_url_resolution",
+        "test_validate",
+    ),
+    "manual": ("test_manual_schema", "test_manual_drafts"),
+    "telemetry": (
+        "test_analysis",
+        "test_request_log",
+        "test_request_telemetry",
+        "test_run_discovery",
+        "test_task_analysis_api",
+        "test_task_requests_api",
+    ),
+    "runner": ("test_test_runner",),
 }
 PARALLEL_GROUPS = ("build", "runtime")
 SHARD_PREFIX = "shard-"
@@ -418,8 +447,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "group", nargs="?", default="quick", choices=(*GROUPS, "parallel", "all"),
-        help="quick (default): data contracts and task API; api, build, runtime, or browser: "
-        "one area; parallel: build + runtime in two workers, without Chromium; "
+        help="quick (default): data contracts and logging; named groups: one area; "
+        "parallel: build + runtime in two workers, without Chromium; "
         "all: discover the full backend suite (2–4 workers by CPU; --jobs overrides)",
     )
     parser.add_argument(

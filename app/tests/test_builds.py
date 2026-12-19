@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import queue
@@ -488,10 +489,83 @@ class FakeBuildAdapter:
         )
 
 
+class SkillDiscoveryTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.skills = self.root / "skills"
+        self.manager = BuildManager(
+            TaskStore(self.root / "tasks.db"),
+            self.root / "out",
+            self.root / "rules",
+            adapter=FakeBuildAdapter(self.root),
+            skills_dir=self.skills,
+        )
+        self.addCleanup(self.manager.shutdown)
+
+    def test_skill_roots_keep_source_order_and_deduplicate(self) -> None:
+        configured = self.root / "configured"
+        defaults = [
+            self.root / ".config" / "opencode" / "skills",
+            self.root / ".claude" / "skills",
+            self.root / ".agents" / "skills",
+        ]
+        with (
+            mock.patch.object(Path, "home", return_value=self.root),
+            mock.patch.dict(os.environ, {"ECOM_BUILD_SKILLS_DIR": str(configured)}),
+        ):
+            self.assertEqual(self.manager._skill_roots(), [self.skills, configured, *defaults])
+            os.environ["ECOM_BUILD_SKILLS_DIR"] = str(self.skills)
+            self.assertEqual(self.manager._skill_roots(), [self.skills, *defaults])
+
+    def test_skill_manifest_prunes_before_descent_and_keeps_order_and_hashes(self) -> None:
+        for name in (
+            "z/SKILL.md", "y/nested/SKILL.md", "z/ignored.md", "guide.md",
+            ".private.md", ".hidden/deep/SKILL.md", "a/node_modules/pkg/SKILL.md",
+            "SKILL.md", "broken/SKILL.md",
+        ):
+            path = self.skills / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+        read = Path.read_bytes
+
+        def read_bytes(path: Path) -> bytes:
+            if path.parent.name == "broken":
+                raise PermissionError
+            return read(path)
+
+        missing = self.root / "missing"
+        with (
+            mock.patch("os.scandir", wraps=os.scandir) as scan,
+            mock.patch.object(Path, "read_bytes", read_bytes),
+        ):
+            manifest = self.manager._skill_manifest([self.skills, missing])
+        visited = {Path(call.args[0]) for call in scan.call_args_list}
+        self.assertIn(self.skills / "y" / "nested", visited)
+        self.assertNotIn(self.skills / ".hidden", visited)
+        self.assertNotIn(self.skills / "a" / "node_modules", visited)
+        self.assertEqual(manifest["roots"], [str(self.skills), str(missing)])
+        entries = [
+            ("skills", "SKILL.md"), ("nested", "y/nested/SKILL.md"),
+            ("z", "z/SKILL.md"), ("guide", "guide.md"),
+        ]
+        self.assertEqual(
+            manifest["items"],
+            [
+                {
+                    "id": key,
+                    "root": str(self.skills),
+                    "sha256": hashlib.sha256(name.encode()).hexdigest(),
+                }
+                for key, name in entries
+            ],
+        )
+
+
 class BuildWorkflowTests(unittest.TestCase):
     def setUp(self) -> None:
         from ecom_crawler import build_models
 
+        self.enterContext(mock.patch("ecom_crawler.builds._host_skill_roots", return_value=[]))
         build_models._discovery_cache = None
         build_models._metadata_cache.clear()
         self._existing_threads = set(threading.enumerate())
@@ -766,6 +840,11 @@ class BuildWorkflowTests(unittest.TestCase):
 
     def _wait_ready(self, client: TestClient, build_id: str, timeout: float = 10) -> dict[str, Any]:
         return self._wait_for_build_state(client, build_id, "FINISHED", "CANCELLED", timeout=timeout)
+
+    def test_build_fixture_uses_only_its_own_skill_directory(self) -> None:
+        with mock.patch.dict(os.environ, {"ECOM_BUILD_SKILLS_DIR": str(self.root / "outside")}):
+            manager = self._manager(FakeBuildAdapter(self.root))
+            self.assertEqual(manager._skill_roots(), [(self.root / "skills").resolve()])
 
     def test_seconds_since_accepts_naive_legacy_timestamps(self) -> None:
         self.assertEqual(
