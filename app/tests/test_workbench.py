@@ -7,9 +7,11 @@ import tempfile
 import unittest
 import zipfile
 from datetime import UTC, datetime, timedelta
+from functools import cached_property
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from ecom_crawler.runtime.models import (
@@ -242,11 +244,18 @@ class WorkbenchApiTests(unittest.TestCase):
             RULE_TEMPLATE.replace("__BASE__", "https://fixture.example"),
             encoding="utf-8",
         )
-        self.client = TestClient(
-            create_app(self.db_path, self.out_root, self.rules_dir),
-            headers=CLIENT_HEADERS,
-        )
-        self.store = TaskStore(self.db_path)
+
+    @cached_property
+    def app(self) -> FastAPI:
+        return create_app(self.db_path, self.out_root, self.rules_dir)
+
+    @cached_property
+    def client(self) -> TestClient:
+        return TestClient(self.app, headers=CLIENT_HEADERS)
+
+    @property
+    def store(self) -> TaskStore:
+        return self.app.state.store
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
