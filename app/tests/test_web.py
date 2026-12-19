@@ -27,10 +27,10 @@ from ecom_crawler.web.access import (
 )
 from ecom_crawler.web.app import (
     FRONTEND_DIST_DIR,
-    Limits,
     _result_validity,
     create_app,
 )
+from ecom_crawler.web.schemas import Limits
 
 CLIENT_HEADERS = {
     "Host": "127.0.0.1:8765",
