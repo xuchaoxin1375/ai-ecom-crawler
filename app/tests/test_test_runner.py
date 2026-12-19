@@ -13,14 +13,58 @@ from tests.parallel_runner import run_parallel
 from tests.run import (
     GROUPS,
     PARALLEL_GROUPS,
+    _module_estimates,
     iter_cases,
     load_suite,
+    load_test_timings,
     main,
     parallel_plan,
     resolve_jobs,
     run_suite,
     split_full_suite,
 )
+
+
+class TimingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tests = list(iter_cases(load_suite("quick", ["test_normalize."])))
+
+    def test_new_cases_use_selected_median_without_inheriting_module_remainder(self) -> None:
+        first, second, third, new, another, removed = self.tests[:6]
+        timings = {first.id(): 0.3, second.id(): 0.4, third.id(): 15, removed.id(): 60}
+        for added in ([new], [new, another]):
+            selected = [first, second, third, *added]
+            self.assertEqual(
+                _module_estimates(selected, timings), [0.3, 0.4, 15, *([0.4] * len(added))],
+            )
+
+    def test_sparse_samples_do_not_multiply_a_single_slow_case(self) -> None:
+        first, second, new = self.tests[:3]
+        for samples in ([], [25], [25, 0.0]):
+            selected = [first, second][:len(samples)] + [new]
+            timings = {
+                case.id(): value for case, value in zip(selected[:-1], samples, strict=True)
+            }
+            self.assertEqual(_module_estimates(selected, timings), [*samples, 0.1])
+
+    def test_missing_time_has_a_floor_without_overwriting_measured_zeroes(self) -> None:
+        timings = {case.id(): 0.0 for case in self.tests[:3]}
+        self.assertEqual(_module_estimates(self.tests[:4], timings), [0, 0, 0, 0.05])
+
+    def test_invalid_timings_are_ignored_and_zero_is_preserved(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "times.json"
+            path.write_text(
+                '{"a": 0, "b": -1, "c": 1e999, "d": true, "e": "bad", "f": 0.4}',
+                encoding="utf-8",
+            )
+            self.assertEqual(load_test_timings(path), {"a": 0, "f": 0.4})
+
+    def test_zero_timings_still_fill_all_workers(self) -> None:
+        suite = unittest.TestSuite(self.tests)
+        with patch("tests.run.load_test_timings", return_value={t.id(): 0 for t in self.tests}):
+            shards = split_full_suite(suite, jobs=4)
+        self.assertEqual(len(parallel_plan(shards, full_suite=suite)), 4)
 
 
 class TestSelectionTests(unittest.TestCase):

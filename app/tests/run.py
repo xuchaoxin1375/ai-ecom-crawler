@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import sys
 import time
@@ -12,6 +13,7 @@ import unittest
 from collections import defaultdict
 from collections.abc import Iterator
 from pathlib import Path
+from statistics import median
 
 TESTS = Path(__file__).resolve().parent
 GROUPS = {
@@ -117,43 +119,6 @@ _SPLIT_MIN_TESTS = 20
 _CHILD = "_parallel-child"
 TIMINGS_FILE = TESTS / "test-timings.json"
 
-# Rounded seconds from the Windows serial baseline in docs/23. Modules absent
-# from the baseline use an estimate based on their test count. Per-test timings
-# in TIMINGS_FILE take precedence when present.
-_MODULE_SECONDS = {
-    "tests.test_builds": 163,
-    "tests.test_workbench": 35,
-    "tests.test_web": 31,
-    "tests.test_browser_actions": 25,
-    "tests.test_hybrid": 10,
-    "tests.test_control_flow": 10,
-    "tests.test_execution": 8,
-    "tests.test_browser": 5,
-    "tests.test_test_runner": 5,
-    "tests.test_shopify": 3,
-    "tests.test_store_migrations": 1,
-    "tests.test_stop_evidence": 3,
-    "tests.test_run_config": 3,
-    "tests.test_feedback": 3,
-    "tests.test_resources": 2,
-    "tests.test_lease": 2,
-    "tests.test_control": 2,
-    "tests.test_harness": 2,
-    "tests.test_efficiency": 1,
-    "tests.test_task_analysis_api": 2,
-    "tests.test_image_proxy": 1,
-    "tests.test_page_preview": 2,
-    "tests.test_rate_policy": 1,
-    "tests.test_worker_quota": 1,
-    "tests.test_dependency_bridge": 1,
-    "tests.test_cli": 1,
-    "tests.test_runtime_env": 1,
-    "tests.test_service": 1,
-    "tests.test_preview_settings": 1,
-    "tests.test_build_trace_settings": 1,
-    "tests.test_migrate_rules": 1,
-}
-
 
 class ModuleTimingResult(unittest.TextTestResult):
     def __init__(self, *args, **kwargs) -> None:
@@ -182,13 +147,13 @@ def load_test_timings(path: Path = TIMINGS_FILE) -> dict[str, float]:
         return {}
     timings: dict[str, float] = {}
     for test_id, value in payload.items():
-        if not isinstance(test_id, str):
+        if not isinstance(test_id, str) or isinstance(value, bool):
             continue
         try:
             seconds = float(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             continue
-        if seconds >= 0:
+        if math.isfinite(seconds) and seconds >= 0:
             timings[test_id] = seconds
     return timings
 
@@ -251,26 +216,16 @@ def _test_ids(suite: unittest.TestSuite) -> Iterator[str]:
 
 
 def _module_estimates(
-    module: str, tests: list[unittest.TestCase], timings: dict[str, float],
-) -> tuple[dict[str, float], float, int]:
-    total = _MODULE_SECONDS.get(module, 0.1 * len(tests))
-    known = {test.id(): timings[test.id()] for test in tests if test.id() in timings}
-    missing = len(tests) - len(known)
-    fallback = max(0.05, (total - sum(known.values())) / missing) if missing else 0.0
-    return known, fallback, missing
-
-
-def _bundle_seconds(
     tests: list[unittest.TestCase], timings: dict[str, float],
-) -> float:
-    by_module: dict[str, list[unittest.TestCase]] = {}
-    for test in tests:
-        by_module.setdefault(type(test).__module__, []).append(test)
-    total = 0.0
-    for module, module_tests in by_module.items():
-        known, fallback, missing = _module_estimates(module, module_tests, timings)
-        total += sum(known.values()) + fallback * missing
-    return total
+) -> list[float]:
+    """Estimate only missing cases from their selected peers in the same module."""
+    ids = [test.id() for test in tests]
+    samples = [timings[key] for key in ids if key in timings]
+    if len(samples) == len(ids):
+        return samples
+    # One slow integration case should not set the cost of every new test.
+    fallback = max(0.05, median(samples)) if len(samples) >= 3 else 0.1
+    return [timings.get(key, fallback) for key in ids]
 
 
 def split_full_suite(
@@ -286,20 +241,19 @@ def split_full_suite(
     # Keep Chromium integration tests on the same worker to limit contention.
     browser_modules = {f"tests.{name}" for name in GROUPS["browser"]}
     browser_tests: list[unittest.TestCase] = []
+    browser_seconds = 0.0
     bundles: list[tuple[list[unittest.TestCase], float]] = []
     for module, tests in by_module.items():
+        weights = _module_estimates(tests, timings)
         if module in browser_modules:
             browser_tests.extend(tests)
-            continue
-        known, fallback, _ = _module_estimates(module, tests, timings)
-        if len(tests) >= _SPLIT_MIN_TESTS:
-            bundles.extend(
-                ([test], known.get(test.id(), fallback)) for test in tests
-            )
+            browser_seconds += sum(weights)
+        elif len(tests) >= _SPLIT_MIN_TESTS:
+            bundles.extend(([test], weight) for test, weight in zip(tests, weights, strict=True))
         else:
-            bundles.append((tests, _bundle_seconds(tests, timings)))
+            bundles.append((tests, sum(weights)))
     if browser_tests:
-        bundles.append((browser_tests, _bundle_seconds(browser_tests, timings)))
+        bundles.append((browser_tests, browser_seconds))
     if jobs > len(bundles):
         raise ValueError(f"cannot split {len(bundles)} bundles into {jobs} workers")
 
@@ -307,12 +261,13 @@ def split_full_suite(
         f"{SHARD_PREFIX}{index}": unittest.TestSuite()
         for index in range(1, jobs + 1)
     }
-    totals = dict.fromkeys(shards, 0.0)
+    # Use case count to break ties even when every recorded duration is zero.
+    loads = dict.fromkeys(shards, (0.0, 0))
     for tests, weight in sorted(bundles, key=lambda item: (-item[1], item[0][0].id())):
-        shard = min(totals, key=lambda name: (totals[name], name))
-        for test in tests:
-            shards[shard].addTest(test)
-        totals[shard] += weight
+        shard = min(loads, key=loads.__getitem__)
+        seconds, count = loads[shard]
+        shards[shard].addTests(tests)
+        loads[shard] = (seconds + weight, count + len(tests))
     return shards
 
 
