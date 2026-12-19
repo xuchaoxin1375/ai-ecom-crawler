@@ -239,7 +239,7 @@ class BuildDeleteTests(unittest.TestCase):
         workspace = self._create_build("build-ok")
 
         with mock.patch(
-            "ecom_crawler.web.app.shutil.rmtree",
+            "ecom_crawler.web.builds_api.shutil.rmtree",
             side_effect=OSError("workspace is busy"),
         ):
             response = self._delete(["build-ok"])

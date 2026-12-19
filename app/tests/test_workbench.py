@@ -3049,7 +3049,7 @@ class WorkbenchApiTests(unittest.TestCase):
         group_id, nodes = self.create_group_tree()
         task_id = self.start_finished_run(nodes[0])
         with patch(
-            "ecom_crawler.web.app.remove_task_files",
+            "ecom_crawler.web.cleanup_api.remove_task_files",
             return_value={
                 "bytes": 3,
                 "files": 1,
