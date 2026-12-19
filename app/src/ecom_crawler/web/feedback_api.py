@@ -1,7 +1,5 @@
 """Feedback endpoints: create, list, triage, bundle, repair, rerun and resolve."""
 
-from __future__ import annotations
-
 import json
 import uuid
 from collections.abc import Callable

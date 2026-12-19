@@ -1,7 +1,5 @@
 """System collection, image proxy, preview and build trace settings endpoints."""
 
-from __future__ import annotations
-
 from typing import Any
 
 from fastapi import FastAPI, HTTPException

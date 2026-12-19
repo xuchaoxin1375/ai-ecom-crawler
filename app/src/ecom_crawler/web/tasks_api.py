@@ -1,7 +1,5 @@
 """Task endpoints: listing, creation, inspection, control, events and export."""
 
-from __future__ import annotations
-
 import asyncio
 import io
 import json

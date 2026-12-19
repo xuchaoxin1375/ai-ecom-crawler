@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ecom_crawler.runtime.identity import code_fingerprint, frontend_info, git_info
 
@@ -35,6 +37,43 @@ class IdentityTests(unittest.TestCase):
             self.assertTrue(info["exists"])
             self.assertEqual(len(info["sha256"]), 16)
             self.assertTrue(str(info["built_at"]).endswith("Z"))
+
+    def test_git_info_reads_head_and_changes_from_one_status(self) -> None:
+        oid = "a" * 40
+        self.addCleanup(git_info.cache_clear)
+        for head, branch, change, dirty in (
+            (oid, "main", "", False),
+            (oid, "(detached)", "1 .M N... 100644 100644 100644 a b file\n", True),
+            (oid, "main", "? untracked.txt\n", True),
+            ("(initial)", "main", "", False),
+            ("(initial)", "main", "? first.txt\n", True),
+        ):
+            with self.subTest(head=head, branch=branch, change=change), patch(
+                "ecom_crawler.runtime.identity.subprocess.run"
+            ) as run:
+                run.return_value = subprocess.CompletedProcess(
+                    [], 0, stdout=f"# branch.oid {head}\n# branch.head {branch}\n{change}"
+                )
+                git_info.cache_clear()
+                root = Path("fixture")
+                expected = {"commit": None if head == "(initial)" else oid, "dirty": dirty}
+                self.assertEqual(git_info(root), expected)
+                self.assertEqual(git_info(root), expected)
+                run.assert_called_once()
+                self.assertIn("--porcelain=v2", run.call_args.args[0])
+                self.assertIn("--branch", run.call_args.args[0])
+
+    def test_git_info_keeps_commit_if_status_fails(self) -> None:
+        oid = "b" * 40
+
+        def git(args, **kwargs):
+            if "status" in args:
+                return subprocess.CompletedProcess(args, 1, stdout="")
+            return subprocess.CompletedProcess(args, 0, stdout=oid + "\n")
+
+        self.addCleanup(git_info.cache_clear)
+        with patch("ecom_crawler.runtime.identity.subprocess.run", side_effect=git):
+            self.assertEqual(git_info("failed-status"), {"commit": oid, "dirty": None})
 
     def test_git_info_outside_repository_is_null(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

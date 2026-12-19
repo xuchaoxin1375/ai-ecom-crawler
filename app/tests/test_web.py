@@ -156,6 +156,26 @@ class WebApiTests(unittest.TestCase):
             self.assertIs(first, self.client)
             factory.assert_called_once_with(CLIENT_HEADERS)
 
+    def test_startup_reads_one_settings_snapshot_per_app(self) -> None:
+        self.store.set_setting(SETTING_DEV_NO_AUTH, "1")
+        other_db = self.root / "other.db"
+        with mock.patch.object(
+            TaskStore, "get_settings", autospec=True, side_effect=TaskStore.get_settings
+        ) as reads:
+            first = create_app(self.db_path, self.out_root)
+            second = create_app(other_db, self.root / "other")
+        self.assertEqual(
+            [call.args[0].path for call in reads.call_args_list], [self.db_path, other_db]
+        )
+        self.assertTrue(first.state.dev_no_auth_setting)
+        self.assertFalse(second.state.dev_no_auth_setting)
+        with (
+            TestClient(first, headers=CLIENT_HEADERS) as first_client,
+            TestClient(second, headers=CLIENT_HEADERS) as second_client,
+        ):
+            self.assertEqual(first_client.get("/api/health").json()["tasks"], 1)
+            self.assertEqual(second_client.get("/api/health").json()["tasks"], 0)
+
     def test_health_and_read_only_index(self) -> None:
         health = self.client.get("/api/health")
         self.assertEqual(health.status_code, 200)

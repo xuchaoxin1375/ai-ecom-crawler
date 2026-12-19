@@ -1,7 +1,5 @@
 """Workbench endpoints: tree, task definitions, runs, start and export."""
 
-from __future__ import annotations
-
 import hashlib
 import json
 import logging

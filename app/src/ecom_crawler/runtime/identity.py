@@ -63,29 +63,34 @@ def frontend_info(dist_dir: str | Path) -> dict[str, Any]:
 def git_info(repo_root: str | Path) -> dict[str, Any]:
     """Return the current commit and dirty flag, or ``None`` values outside git."""
     root = Path(repo_root)
+
+    def git(*args: str, timeout: int) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "-C", str(root), *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            check=False,
+            creationflags=_SUBPROCESS_FLAGS,
+        )
+
     try:
-        commit = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=3,
-            check=False,
-            creationflags=_SUBPROCESS_FLAGS,
-        )
-        status = subprocess.run(
-            ["git", "-C", str(root), "status", "--porcelain"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=5,
-            check=False,
-            creationflags=_SUBPROCESS_FLAGS,
-        )
+        status = git("status", "--porcelain=v2", "--branch", "--no-ahead-behind", timeout=5)
+        if status.returncode:
+            # A broken worktree can still have a readable HEAD.
+            head = git("rev-parse", "HEAD", timeout=3)
+            commit = head.stdout.strip() if head.returncode == 0 else None
+            return {"commit": commit or None, "dirty": None}
     except (OSError, subprocess.SubprocessError):
         return {"commit": None, "dirty": None}
-    commit_text = commit.stdout.strip() if commit.returncode == 0 else ""
-    dirty = bool(status.stdout.strip()) if status.returncode == 0 else None
-    return {"commit": commit_text or None, "dirty": dirty}
+
+    commit = None
+    for line in status.stdout.splitlines():
+        if line.startswith("# branch.oid "):
+            oid = line.removeprefix("# branch.oid ")
+            commit = None if oid == "(initial)" else oid
+        elif not line.startswith("# "):
+            return {"commit": commit, "dirty": True}
+    return {"commit": commit, "dirty": False}

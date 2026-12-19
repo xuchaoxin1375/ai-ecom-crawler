@@ -23,6 +23,28 @@ class StoreMigrationTests(unittest.TestCase):
         finally:
             connection.close()
 
+    def test_setting_snapshot_reads_only_requested_keys_and_refreshes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = TaskStore(Path(temporary) / "tasks.db")
+            store.apply_settings({"one": "1", "two": "", "other": "unrelated"})
+            with mock.patch.object(store, "_connect", wraps=store._connect) as connect:
+                self.assertEqual(
+                    store.get_settings("one", "two", "absent"), {"one": "1", "two": ""}
+                )
+                connect.assert_called_once()
+            store.set_setting("one", "changed")
+            self.assertEqual(store.get_settings("one"), {"one": "changed"})
+            self.assertIsNone(store.get_setting("missing"))
+
+    def test_read_only_settings_support_legacy_ledger_without_settings_table(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "legacy.db"
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("CREATE TABLE legacy (id INTEGER)")
+            store = TaskStore(path, read_only=True)
+            self.assertEqual(store.get_settings("one", "two"), {})
+            self.assertIsNone(store.get_setting("one"))
+
     def test_new_ledger_stamps_schema_version_without_backup(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             db_path = Path(temporary) / "tasks.db"

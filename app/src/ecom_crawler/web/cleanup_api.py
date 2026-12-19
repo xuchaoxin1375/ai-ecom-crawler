@@ -1,7 +1,5 @@
 """Cleanup and trash endpoints: previews, cleanup, delete, restore and purge."""
 
-from __future__ import annotations
-
 import logging
 import os
 import shutil

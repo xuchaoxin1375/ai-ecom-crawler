@@ -1,7 +1,5 @@
 """Build workflow endpoints: list, lifecycle, events and model settings."""
 
-from __future__ import annotations
-
 import asyncio
 import hashlib
 import json

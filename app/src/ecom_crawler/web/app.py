@@ -1,7 +1,5 @@
 """Local FastAPI surface for the D08 read-only and control slices."""
 
-from __future__ import annotations
-
 import base64
 import binascii
 import hashlib
@@ -136,8 +134,7 @@ DEFAULT_COLLECTION_SLOTS = 1
 BUILD_SLOTS_SETTING = "max_concurrent_builds"
 
 
-def _saved_slots(store: TaskStore, setting: str) -> int | None:
-    raw = store.get_setting(setting)
+def _parse_slots(raw: str | None, setting: str) -> int | None:
     if raw is None:
         return None
     try:
@@ -407,16 +404,26 @@ def create_app(
         name for name in (normalize_host_name(item) for item in raw_hosts) if name
     )
     store = TaskStore(db_path, read_only=read_only)
+    # Read a consistent startup snapshot. Live settings endpoints still query the ledger.
+    settings = store.get_settings(
+        COLLECTION_SLOTS_SETTING,
+        BUILD_SLOTS_SETTING,
+        SETTING_TOKEN,
+        SETTING_LAN_ENABLED,
+        SETTING_DEV_NO_AUTH,
+    )
     slots_override = max_tasks is not None
     if slots_override:
         max_tasks = max(1, max_tasks or 1)
     else:
-        max_tasks = _saved_slots(store, COLLECTION_SLOTS_SETTING) or DEFAULT_COLLECTION_SLOTS
+        max_tasks = _parse_slots(
+            settings.get(COLLECTION_SLOTS_SETTING), COLLECTION_SLOTS_SETTING
+        ) or DEFAULT_COLLECTION_SLOTS
     build_slots_override = max_builds is not None or build_manager is not None
     max_builds = (
         build_manager.max_concurrent if build_manager is not None
         else max(1, max_builds) if max_builds is not None
-        else _saved_slots(store, BUILD_SLOTS_SETTING) or 1
+        else _parse_slots(settings.get(BUILD_SLOTS_SETTING), BUILD_SLOTS_SETTING) or 1
     )
     root = Path(out_root)
     if not read_only:
@@ -430,7 +437,7 @@ def create_app(
         log_paths = default_log_paths(store.path)
     builds_disabled = os.environ.get("ECOM_BUILD_DISABLED") == "1"
 
-    stored_token = parse_token_setting(store.get_setting(SETTING_TOKEN))
+    stored_token = parse_token_setting(settings.get(SETTING_TOKEN))
     token_salt: str | None
     token_hash: str | None
     token_updated_at: str | None
@@ -454,9 +461,9 @@ def create_app(
         raise ValueError(
             "non-loopback serve_host requires an access token or a stored token"
         )
-    stored_lan = store.get_setting(SETTING_LAN_ENABLED)
+    stored_lan = settings.get(SETTING_LAN_ENABLED)
     lan_enabled = lan_capable and (stored_lan != "0" if stored_lan is not None else True)
-    stored_dev_no_auth = store.get_setting(SETTING_DEV_NO_AUTH)
+    stored_dev_no_auth = settings.get(SETTING_DEV_NO_AUTH)
     dev_no_auth_setting = stored_dev_no_auth == "1"
     dev_no_auth_forced = bool(dev_no_auth)
     dev_no_auth_active = dev_no_auth_forced or dev_no_auth_setting
@@ -1627,7 +1634,7 @@ def create_app(
     def _slots_payload(setting: str, current: int, override: bool) -> dict[str, Any]:
         if override:
             return {"next_start": current, "source": "cli"}
-        saved = _saved_slots(store, setting)
+        saved = _parse_slots(store.get_setting(setting), setting)
         return {
             "next_start": saved if saved is not None else DEFAULT_COLLECTION_SLOTS,
             "source": "settings" if saved is not None else "default",

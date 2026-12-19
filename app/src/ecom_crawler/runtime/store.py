@@ -1645,18 +1645,25 @@ class TaskStore(
 
 
     def get_setting(self, key: str) -> str | None:
+        return self.get_settings(key).get(key)
+
+    def get_settings(self, *keys: str) -> dict[str, str]:
+        """Read the requested settings in one snapshot, omitting absent keys."""
+        if not keys:
+            return {}
+        placeholders = ", ".join("?" for _ in keys)
         try:
             with self._connect() as connection:
-                row = connection.execute(
-                    "SELECT value FROM app_settings WHERE key = ?", (key,)
-                ).fetchone()
+                rows = connection.execute(
+                    f"SELECT key, value FROM app_settings WHERE key IN ({placeholders})",
+                    keys,
+                )
+                return {row["key"]: str(row["value"]) for row in rows}
         except sqlite3.OperationalError as exc:
-            # A read-only preview may open a ledger created before app_settings
-            # existed; an absent table means no override, not a failed read.
+            # Read-only previews may predate the app_settings table.
             if "no such table" in str(exc):
-                return None
+                return {}
             raise
-        return str(row["value"]) if row is not None else None
 
     def set_setting(self, key: str, value: str) -> None:
         if self.read_only:
