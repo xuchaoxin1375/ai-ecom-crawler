@@ -3,9 +3,11 @@ from __future__ import annotations
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
+from ecom_crawler.runtime import store as store_module
 from ecom_crawler.runtime.store import (
     SCHEMA_VERSION,
     TaskStore,
@@ -27,6 +29,51 @@ class StoreMigrationTests(unittest.TestCase):
             TaskStore(db_path)
             self.assertEqual(self._user_version(db_path), SCHEMA_VERSION)
             self.assertEqual(list(Path(temporary).glob("*.pre-migration-*.bak")), [])
+
+    def test_broken_schema_rolls_back_new_tables_and_indexes_before_retry(self) -> None:
+        broken_schema = """
+            CREATE TABLE partial (id INTEGER);
+            CREATE INDEX partial_index ON partial(id);
+            CREATE TABLE partial (id INTEGER);
+        """
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "tasks.db"
+            with (
+                mock.patch("ecom_crawler.runtime.store.SCHEMA", broken_schema),
+                self.assertRaises(sqlite3.OperationalError),
+            ):
+                TaskStore(path)
+
+            with closing(sqlite3.connect(path)) as db:
+                self.assertEqual(db.execute("SELECT name FROM sqlite_master").fetchall(), [])
+            self.assertEqual(self._user_version(path), 0)
+            TaskStore(path)
+            self.assertEqual(self._user_version(path), SCHEMA_VERSION)
+            self.assertEqual(list(root.glob("*.pre-migration-*.bak")), [])
+
+    def test_failed_first_migration_rolls_back_the_base_schema(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "tasks.db"
+            with (
+                mock.patch.object(
+                    TaskStore, "_apply_schema_migrations", side_effect=RuntimeError("stop")
+                ),
+                self.assertRaisesRegex(RuntimeError, "stop"),
+            ):
+                TaskStore(path)
+
+            with closing(sqlite3.connect(path)) as db:
+                self.assertIsNone(db.execute("SELECT name FROM sqlite_master LIMIT 1").fetchone())
+            self.assertEqual(self._user_version(path), 0)
+
+    def test_current_ledger_can_reopen_while_another_connection_is_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "tasks.db"
+            TaskStore(path).set_setting("key", "committed")
+            with closing(sqlite3.connect(path)) as writer:
+                writer.execute("UPDATE app_settings SET value = 'pending' WHERE key = 'key'")
+                self.assertEqual(TaskStore(path).get_setting("key"), "committed")
 
     def test_existing_ledger_backs_up_before_migration_and_keeps_data(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -79,9 +126,10 @@ class StoreMigrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             db_path = root / "tasks.db"
-            TaskStore(db_path)
+            TaskStore(db_path).set_setting("original", "kept")
             connection = sqlite3.connect(db_path)
             try:
+                connection.execute("DROP TABLE manual_drafts")
                 connection.execute("PRAGMA user_version = 0")
                 connection.commit()
             finally:
@@ -103,16 +151,40 @@ class StoreMigrationTests(unittest.TestCase):
             ):
                 TaskStore(db_path)
 
-            self.assertEqual(self._user_version(db_path), 0)
-            check = sqlite3.connect(db_path)
-            try:
-                probe = check.execute(
-                    "SELECT 1 FROM sqlite_master WHERE name = 'partial_migration_probe'"
-                ).fetchone()
-            finally:
-                check.close()
-            self.assertIsNone(probe)
-            self.assertTrue(list(root.glob("tasks.db.pre-migration-*.bak")))
+            backups = list(root.glob("tasks.db.pre-migration-*.bak"))
+            self.assertEqual(len(backups), 1)
+            for path in (db_path, backups[0]):
+                with self.subTest(path=path), closing(sqlite3.connect(path)) as db:
+                    self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 0)
+                    setting = db.execute(
+                        "SELECT value FROM app_settings WHERE key = 'original'"
+                    ).fetchone()
+                    self.assertEqual(setting, ("kept",))
+                    extra = db.execute(
+                        "SELECT name FROM sqlite_master "
+                        "WHERE name IN ('manual_drafts', 'partial_migration_probe')"
+                    ).fetchone()
+                    self.assertIsNone(extra)
+
+    def test_newer_version_committed_after_backup_is_not_overwritten(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "tasks.db"
+            TaskStore(path)
+            with closing(sqlite3.connect(path)) as db:
+                db.execute("PRAGMA user_version = 0")
+            backup = store_module._backup_sqlite_connection
+
+            def backup_then_upgrade(connection: sqlite3.Connection, destination: Path) -> None:
+                backup(connection, destination)
+                with closing(sqlite3.connect(path)) as writer:
+                    writer.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+
+            with (
+                mock.patch.object(store_module, "_backup_sqlite_connection", backup_then_upgrade),
+                self.assertRaisesRegex(RuntimeError, "newer than"),
+            ):
+                TaskStore(path)
+            self.assertEqual(self._user_version(path), SCHEMA_VERSION + 1)
 
     def test_newer_schema_version_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

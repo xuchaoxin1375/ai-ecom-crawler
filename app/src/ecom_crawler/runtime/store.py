@@ -129,6 +129,15 @@ class TaskStore(
         finally:
             connection.close()
 
+    def _checked_schema_version(self, connection: sqlite3.Connection) -> int:
+        version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+        if version > SCHEMA_VERSION:
+            raise RuntimeError(
+                f"task ledger schema version {version} is newer than "
+                f"this build supports ({SCHEMA_VERSION}): {self.path}"
+            )
+        return version
+
     def _init_schema(self) -> None:
         with self._connect() as connection:
             had_ledger_tables = (
@@ -138,14 +147,7 @@ class TaskStore(
                 ).fetchone()
                 is not None
             )
-            current_version = int(
-                connection.execute("PRAGMA user_version").fetchone()[0]
-            )
-            if current_version > SCHEMA_VERSION:
-                raise RuntimeError(
-                    f"task ledger schema version {current_version} is newer than "
-                    f"this build supports ({SCHEMA_VERSION}): {self.path}"
-                )
+            current_version = self._checked_schema_version(connection)
             if had_ledger_tables and current_version < SCHEMA_VERSION:
                 stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
                 backup_path = self.path.with_name(
@@ -159,17 +161,16 @@ class TaskStore(
                     suffix += 1
                 _backup_sqlite_connection(connection, backup_path)
                 logger.info("task ledger migration backup: %s", backup_path)
-            connection.executescript(SCHEMA)
-            if current_version >= SCHEMA_VERSION:
-                return
-            connection.execute("BEGIN IMMEDIATE")
-            try:
-                self._apply_schema_migrations(connection)
-                connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-                connection.commit()
-            except Exception:
-                connection.rollback()
-                raise
+            # executescript commits a pending transaction before running its SQL.
+            # Start inside the script so the schema, migrations and version commit
+            # together. A current ledger can reopen without reserving a writer.
+            begin = "BEGIN IMMEDIATE" if current_version < SCHEMA_VERSION else "BEGIN"
+            with connection:
+                connection.executescript(f"{begin};\n{SCHEMA}")
+                # Another opener may have upgraded the ledger while we backed it up.
+                if self._checked_schema_version(connection) < SCHEMA_VERSION:
+                    self._apply_schema_migrations(connection)
+                    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def _apply_schema_migrations(self, connection: sqlite3.Connection) -> None:
         # Formal tasks used to inherit the trial defaults when an older
