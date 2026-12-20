@@ -151,3 +151,13 @@ python -m uv run --project app --extra dev --frozen --no-sync python experiments
 ```
 
 三轮交错比较页面关闭、普通前台和带 DOM 观测的前台。默认窗口 15 秒，`--seconds` 可选 10 至 30。每轮仅在准备时选择任务，期间不执行控制操作。仅观测组测可见延迟，收尾额外 4 秒不计入 CPU。漏显、样本不足、目标超限、导出失配或窗口异常时检查退出码与证据。逐次值与测量边界见 [SPEC-163](../../docs/specs/SPEC-163.md#验证记录)。
+
+## 浏览器列表固定等待对照
+
+`p2_listing.py` 仅用本地 Chromium 合成站点。先按应用说明准备 Chromium 和开发环境，再从仓库根执行。使用仓库外的新文件，避免覆盖已保存的对照。
+
+```powershell
+python -m uv run --project app --extra dev --frozen --no-sync python experiments/perf/p2_listing.py --output ../ai-ecom-crawler-evidence/experiments/perf/p2-listing-20261220/recheck.ndjson
+```
+
+同步点击、窗口与容器滚动分别三轮，另测延迟、重复、无新增和分批追加。每次独立启动浏览器，结果逐行落盘。先检查 `correct` 和 `cleanup` 再比较耗时。实验已知会输出 `Reject shortcut: ['split']`，表示首个新增节点不足以证明该批已加载完毕。禁止根据成功样本直接修改生产默认值。测量边界和结果见 [SPEC-164](../../docs/specs/SPEC-164.md#验证记录)。
