@@ -20,7 +20,7 @@
 
 ### 前置条件
 
-- Python 3.11+ 与 `uv`；前端构建需要 Node.js 24（以仓库根 [.nvmrc](.nvmrc) 为准）和 npm。
+- 开发与 CI 使用 Python 3.13.x（见 [app/.python-version](app/.python-version)）和 `uv`，包声明保留 `>=3.11`。前端构建需要 Node.js 24（以仓库根 [.nvmrc](.nvmrc) 为准）和 npm。
 - 浏览器采集需要 Chromium；只运行静态规则时可暂不安装。安装命令与完整环境检查见 [app/README.md](app/README.md) 和[部署与迁移指南](docs/94-部署与迁移指南.md)。
 - AI 构建还需要 OpenCode 和模型提供方配置，模型调用、代理和服务器成本另计；只运行已有规则、查看记录和导出时不需要 OpenCode。应用不保存模型提供方的 API Key。
 

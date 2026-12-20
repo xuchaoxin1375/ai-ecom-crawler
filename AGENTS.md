@@ -68,8 +68,9 @@
 
 ## 仓库校验
 
+- **日常开发和 CI 只用 Python 3.13.x**，版本见 `app/.python-version`。包声明保留 `>=3.11`。不为普通改动追加其他小版本的适配和回归，具体兼容需求单独评估。
 - 文档：`python scripts/check_docs_links.py --require-tracked`；`python scripts/check_examples.py`；`python scripts/export_docs.py`；`python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip`。`--require-tracked` 要求链接目标已被 git 跟踪，避免工作区有未入库文件时本地通过、CI 断链。
-- 运行时原型：`python -m uv run --project experiments/framework-compare/scrapling --with "pyyaml==6.0.3" --with "jsonschema>=4.23" python -m unittest discover -s experiments/r06/tests -v`。
+- 运行时原型：`python -m uv run --python 3.13 --project experiments/framework-compare/scrapling --with "pyyaml==6.0.3" --with "jsonschema>=4.23" python -m unittest discover -s experiments/r06/tests -v`。
 - Schema 测试不得默认跳过；缺 `jsonschema` 时先补依赖再跑，带 skip 的结果不算完整通过。
 - 行尾：以 `.gitattributes` 和 `.editorconfig` 为准；`.sh`／`.bash` 必须 LF，`.bat`／`.cmd` 必须 CRLF。出现 `CRLF will be replaced by LF` 时先看 `git ls-files --eol`，按 [`docs/30`](docs/30-经验教训.md) 处理；不要用 `core.autocrlf`／`core.safecrlf=false` 静音。
 - 真实站点验证仍按预算和证据要求手工执行，不纳入默认校验。

@@ -36,6 +36,7 @@ class SelectionTests(unittest.TestCase):
             "docs/schema/manifest.schema.json",
             "app/schemas/openapi.json",
             "app/src/ecom_crawler/web/app.py",
+            "app/.python-version",
             ".nvmrc",
             ".github/workflows/app.yml",
             "scripts/app_ci.py",

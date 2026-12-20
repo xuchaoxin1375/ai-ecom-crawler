@@ -35,7 +35,7 @@
 
 ## 环境与测试
 
-从仓库根目录运行。先准备 Python 3.11+ 和 `uv`，首次运行或锁文件变化后执行：
+从仓库根目录运行。先准备 Python 3.13.x 和 `uv`。首次运行、切换 Python 或锁文件变化后执行以下命令。
 
 ```powershell
 python -m uv sync --project app --extra dev --frozen
@@ -85,7 +85,7 @@ python -X utf8 -m uv run --project app --extra dev --frozen python scripts/check
 
 前置：
 
-- Python 3.11+ 与 `uv`；本项目命令统一用 `python -m uv`，不假设 `uv` 在 PATH。
+- 开发和 CI 只验证 Python 3.13.x，由 `.python-version` 指定。包安装下限保留为 3.11。本项目命令统一用 `python -m uv`，不假设 `uv` 在 PATH。
 - 前端构建需要 Node.js 24（以仓库根 [.nvmrc](../.nvmrc) 为准）和 npm；`frontend/dist` 不提交，缺失时 `/` 返回 503 `UI_NOT_BUILT`。
 - 浏览器采集需要 Chromium（安装命令见上）；只跑静态规则时可暂不安装。
 - AI 构建还需要 OpenCode 和模型提供方配置，模型调用、代理和服务器成本另计；只运行已有规则、查看记录和导出时不需要 OpenCode。应用账本不保存模型提供方的 API Key。
