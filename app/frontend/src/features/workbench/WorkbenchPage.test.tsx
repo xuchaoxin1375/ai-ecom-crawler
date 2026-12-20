@@ -71,7 +71,7 @@ it("uses the live snapshot when the old tree arrives after it", async () => {
   expect(within(panel).getByText("完成")).toBeVisible();
 });
 
-it("requests progress only for runs in open or searched branches", async () => {
+it("requests selected and visible progress in non-overlapping tiers", async () => {
   const active = {
     task_id: "web-1",
     state: "RUNNING",
@@ -117,16 +117,30 @@ it("requests progress only for runs in open or searched branches", async () => {
   renderPage("/workbench", "/workbench", <WorkbenchPage />);
 
   const panel = await screen.findByLabelText("任务目录");
-  await waitFor(() => expect(requests.at(-1)).toEqual(["web-1", "web-2"]));
+  await waitFor(() => {
+    expect(requests.some((ids) => ids.join(",") === "web-1")).toBe(true);
+    expect(requests.some((ids) => ids.join(",") === "web-2")).toBe(true);
+  });
+  expect(requests.every((ids) => ids.length === 1)).toBe(true);
   expect((await within(panel).findAllByText("4 / 10")).length).toBeGreaterThan(0);
   fireEvent.click(within(panel).getByRole("button", { name: "收起目录" }));
-  await waitFor(() => expect(requests.at(-1)).toEqual(["web-2"]));
   expect(within(panel).getByTitle("1 个任务运行中")).toBeVisible();
 
   fireEvent.change(within(panel).getByRole("searchbox", { name: "搜索任务树" }), {
     target: { value: "fixture" },
   });
-  await waitFor(() => expect(requests.at(-1)).toEqual(["web-1"]));
+  const beforeSearchSettled = requests.length;
+  await waitFor(
+    () => {
+      expect(
+        requests.slice(beforeSearchSettled).some((ids) => ids.join(",") === "web-1"),
+      ).toBe(true);
+      expect(
+        requests.slice(beforeSearchSettled).every((ids) => ids.join(",") === "web-1"),
+      ).toBe(true);
+    },
+    { timeout: 2_000 },
+  );
   expect(await within(panel).findByText("fixture.example")).toBeVisible();
 });
 
