@@ -14,7 +14,7 @@ import time
 import traceback
 import uuid
 from collections.abc import Iterable
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -545,6 +545,12 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> Any:
+        # Keep ownership on the lifespan thread, including failed startup/shutdown.
+        with ExitStack() as resources, running_service(resources):
+            yield
+
+    @contextmanager
+    def running_service(resources: ExitStack) -> Any:
         startup = logging_handle.startup if logging_handle is not None else None
         started_monotonic = time.monotonic()
         stop: threading.Event | None = None
@@ -552,6 +558,7 @@ def create_app(
         trash_stop: threading.Event | None = None
         trash_thread: threading.Thread | None = None
         try:
+            resources.enter_context(store.keep_wal_open())
             if build_manager is not None and not read_only:
                 build_manager.reconcile()
             if not read_only:

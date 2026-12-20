@@ -7,7 +7,7 @@ import logging
 import sqlite3
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -118,16 +118,30 @@ class TaskStore(
             connection = sqlite3.connect(
                 self.path, timeout=30, isolation_level=None
             )
-        connection.row_factory = sqlite3.Row
-        if not self.read_only:
-            connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute("PRAGMA busy_timeout=30000")
-        if self.read_only:
-            connection.execute("PRAGMA query_only=ON")
         try:
+            connection.row_factory = sqlite3.Row
+            if not self.read_only:
+                connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("PRAGMA busy_timeout=30000")
+            if self.read_only:
+                connection.execute("PRAGMA query_only=ON")
             yield connection
         finally:
             connection.close()
+
+    @contextmanager
+    def keep_wal_open(self) -> Iterator[None]:
+        """Avoid last-connection WAL cleanup between requests without pinning a reader."""
+        if self.read_only:
+            yield
+            return
+        # The schema is already initialized. Never recreate a removed ledger here.
+        uri = f"{self.path.resolve().as_uri()}?mode=rw"
+        with closing(sqlite3.connect(uri, uri=True, timeout=30, isolation_level=None)) as idle:
+            # Opening the handle alone does not attach it to the WAL. Finish the
+            # statement before yielding so checkpoints can still truncate it.
+            idle.execute("PRAGMA journal_mode").fetchone()
+            yield
 
     def _checked_schema_version(self, connection: sqlite3.Connection) -> int:
         version = int(connection.execute("PRAGMA user_version").fetchone()[0])

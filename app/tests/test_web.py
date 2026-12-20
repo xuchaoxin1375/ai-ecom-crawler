@@ -456,6 +456,68 @@ class WebApiTests(unittest.TestCase):
         self.assertIsNone(limits.max_seconds)
         self.assertEqual(limits.max_attempts, 2)
 
+    def test_service_keeps_wal_open_without_blocking_backup_or_checkpoint(self) -> None:
+        wal = self.db_path.with_name("tasks.db-wal")
+        app = create_app(self.db_path, self.out_root, self.rules_dir)
+        self.assertFalse(wal.exists())
+        with TestClient(app, headers=CLIENT_HEADERS) as client:
+            created = client.post("/api/workbench/groups", json={"name": "test"})
+            self.assertEqual(created.status_code, 201, created.text)
+            node_id = created.json()["node"]["node_id"]
+            self.assertTrue(wal.exists())
+            self.assertGreater(wal.stat().st_size, 0)
+            self.assertIsNotNone(self.store.get_workbench_node(node_id))
+            snapshot = backup_ledger(self.db_path, self.root / "live.db")
+            self.assertIsNotNone(TaskStore(snapshot, read_only=True).get_workbench_node(node_id))
+            with self.store._connect() as connection:
+                connection.execute("PRAGMA busy_timeout=0")
+                result = connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                self.assertEqual(tuple(result), (0, 0, 0))
+            self.assertTrue(wal.exists())
+        self.assertFalse(wal.exists())
+        self.assertIsNotNone(TaskStore(self.db_path).get_workbench_node(node_id))
+
+    def test_service_releases_wal_on_startup_and_shutdown_errors(self) -> None:
+        wal = self.db_path.with_name("tasks.db-wal")
+
+        def fail() -> None:
+            self.store.set_setting("test", "committed")
+            self.assertTrue(wal.exists())
+            raise RuntimeError("lifecycle failure")
+
+        for method in ("reconcile", "shutdown"):
+            with self.subTest(method=method):
+                app = create_app(self.db_path, self.out_root, self.rules_dir)
+                with (
+                    mock.patch.object(app.state.build_manager, method, side_effect=fail),
+                    self.assertRaisesRegex(RuntimeError, "lifecycle failure"),
+                    TestClient(app),
+                ):
+                    self.assertEqual(method, "shutdown")
+                self.assertFalse(wal.exists())
+
+    def test_read_only_service_does_not_hold_ledger_open(self) -> None:
+        app = create_app(self.db_path, self.out_root, self.rules_dir, read_only=True)
+        with TestClient(app):
+            self.store.set_setting("test", "external writer")
+            self.assertFalse(self.db_path.with_name("tasks.db-wal").exists())
+
+    def test_service_does_not_recreate_removed_ledger_at_startup(self) -> None:
+        app = create_app(self.db_path, self.out_root, self.rules_dir)
+        self.db_path.unlink()
+        with self.assertRaises(sqlite3.OperationalError), TestClient(app):
+            self.fail("unexpected startup with a missing ledger")
+        self.assertFalse(self.db_path.exists())
+
+    def test_ledger_closes_connections_if_initialization_fails(self) -> None:
+        for opener in (self.store._connect, self.store.keep_wal_open):
+            with self.subTest(opener=opener.__name__), mock.patch.object(sqlite3, "connect") as connect:
+                handle = connect.return_value
+                handle.execute.side_effect = sqlite3.OperationalError("failed pragma")
+                with self.assertRaisesRegex(sqlite3.OperationalError, "failed pragma"), opener():
+                    self.fail("failed connection was made available")
+                handle.close.assert_called_once_with()
+
     def test_managed_worker_lifespan(self) -> None:
         app = create_app(
             self.db_path,
