@@ -1,4 +1,4 @@
-"""SPEC-167. Compare per-task browser launch with an async browser-actor pool."""
+"""SPEC-167/168. Separate browser launch changes from cross-task reuse."""
 
 from __future__ import annotations
 
@@ -45,6 +45,10 @@ TASK_PAGES = (
     ("reuse-c", "listing-c.html", "c", "probe"),
 )
 REUSE = "async_actor"
+FRESH = "async_fresh"
+FULL_REUSE = "full_actor"
+FULL_FRESH = "full_fresh"
+STRATEGIES = ("baseline", FRESH, REUSE, FULL_FRESH, FULL_REUSE)
 
 
 def elapsed(start: float) -> float:
@@ -109,6 +113,8 @@ def server_context() -> Iterator[tuple[str, list[str], list[dict[str, str]], lis
                 body = listing_html("b", "probe").encode("utf-8")
             elif path == "/listing-c.html":
                 body = listing_html("c", "probe").encode("utf-8")
+            elif path == "/probe":
+                body = b"<html><body>cache control</body></html>"
             elif path == "/cached.js":
                 cache_hits[0] += 1
                 body = f'window.sharedToken = "hit-{cache_hits[0]}";'.encode()
@@ -415,32 +421,33 @@ class AsyncBrowserActor:
 
     def _run_loop(self) -> None:
         asyncio.set_event_loop(self.loop)
-        self.loop.run_forever()
+        try:
+            self.loop.run_forever()
+        finally:
+            self.loop.close()
 
     def call(self, coro: Any, timeout: float = 120.0) -> Any:
         return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout=timeout)
 
-    def _find_browser(self) -> Any:
-        profile_arg = None
-        candidates = []
+    def _record_browser(self) -> None:
+        # Only the browser parent owns the profile. Renderer flags may repeat it.
         for proc in psutil.Process().children(recursive=True):
             try:
-                cmdline = " ".join(proc.cmdline())
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
-                continue
-            if "chrom" in proc.name().lower() and "--user-data-dir=" in cmdline:
-                match = next(
-                    (
-                        part.split("=", 1)[1]
-                        for part in proc.cmdline()
-                        if part.startswith("--user-data-dir=")
-                    ),
+                args = proc.cmdline()
+                if any(arg.startswith("--type=") for arg in args):
+                    continue
+                profile = next(
+                    (arg.split("=", 1)[1] for arg in args if arg.startswith("--user-data-dir=")),
                     None,
                 )
-                candidates.append((proc, match))
-                if profile_arg is None:
-                    profile_arg = match
-        return candidates, profile_arg
+                if profile and "chrom" in proc.name().lower():
+                    self.browser_pid = proc.pid
+                    self.report["pool"]["profile_dirs"].append(profile)
+                    self.report["binaries"].append([proc.exe(), self.version])
+                    return
+            except psutil.NoSuchProcess:
+                continue
+        raise AssertionError("could not identify actor browser and profile")
 
     def start(self, config: browser.BrowserConfig) -> None:
         started = time.perf_counter()
@@ -448,13 +455,7 @@ class AsyncBrowserActor:
         self.report["pool"]["launch_ms"].append(elapsed(started))
         self.report["pool"]["playwright_start_ms"].append(timings["playwright_start_ms"])
         self.report["pool"]["browser_launch_ms"].append(timings["browser_launch_ms"])
-        candidates, profile_dir = self._find_browser()
-        if candidates:
-            self.browser_pid = candidates[0][0].pid
-        if profile_dir:
-            self.report["pool"]["profile_dirs"].append(profile_dir)
-        for proc, _ in candidates:
-            proc.cmdline()
+        self._record_browser()
 
     async def _start_async(self, config: browser.BrowserConfig) -> dict[str, float]:
         started = time.perf_counter()
@@ -464,7 +465,9 @@ class AsyncBrowserActor:
             "headless": config.launch.headless,
             "args": actor_launch_args(config),
         }
-        if config.launch.executable_path:
+        if self.report["strategy"] in {FULL_REUSE, FULL_FRESH}:
+            kwargs["executable_path"] = self.playwright.chromium.executable_path
+        elif config.launch.executable_path:
             kwargs["executable_path"] = config.launch.executable_path
         if config.launch.proxy:
             kwargs["proxy"] = {"server": config.launch.proxy}
@@ -508,14 +511,11 @@ class AsyncBrowserActor:
         if session is None:
             return 0.0
         started = time.perf_counter()
-        try:
-            await session["page"].close()
-        except Exception:  # noqa: BLE001 - close boundary
-            browser.logger.debug("async page close failed", exc_info=True)
-        try:
-            await session["context"].close()
-        except Exception:  # noqa: BLE001 - close boundary
-            browser.logger.debug("async context close failed", exc_info=True)
+        page, context = session["page"], session["context"]
+        await page.close()
+        await context.close()
+        check(page.is_closed(), "page still open after close")
+        check(context not in self.browser.contexts, "browser still owns closed context")
         return round((time.perf_counter() - started) * 1000, 1)
 
     def fetch(
@@ -768,6 +768,21 @@ class AsyncBrowserActor:
             )
         return True
 
+    async def probe_cache(self, base: str) -> list[str]:
+        # Routing disables HTTP caching. Use un-routed contexts and prove a
+        # same-context hit before attributing a new request to isolation.
+        tokens = []
+        for loads in (2, 1):
+            context = await self.browser.new_context()
+            try:
+                page = await context.new_page()
+                await page.goto(base + "/probe")
+                for _ in range(loads):
+                    tokens.append(await page.evaluate("fetch('/cached.js').then(r => r.text())"))
+            finally:
+                await context.close()
+        return tokens
+
     def open_leaked_context(self) -> None:
         self.call(self._open_leaked_async())
 
@@ -782,31 +797,34 @@ class AsyncBrowserActor:
             return
         self.closed = True
         started = time.perf_counter()
-        metrics = self.call(self._close_async())
-        self.report["pool"]["browser_close_ms"].append(metrics["browser_close_ms"])
-        self.report["pool"]["playwright_stop_ms"].append(metrics["playwright_stop_ms"])
-        self.report["pool"]["leaked_contexts_closed"].append(metrics["leaked"])
-        self.loop.call_soon_threadsafe(self.loop.stop)
-        self.thread.join(timeout=5)
+        try:
+            metrics = self.call(self._close_async())
+            self.report["pool"]["browser_close_ms"].append(metrics["browser_close_ms"])
+            self.report["pool"]["playwright_stop_ms"].append(metrics["playwright_stop_ms"])
+            self.report["pool"]["leaked_contexts_closed"].append(metrics["leaked"])
+        finally:
+            self.loop.call_soon_threadsafe(self.loop.stop)
+            self.thread.join(timeout=5)
+            check(not self.thread.is_alive() and self.loop.is_closed(), "actor loop still running")
         self.report["pool"]["close_total_ms"].append(elapsed(started))
 
     async def _close_async(self) -> dict[str, Any]:
         leaked = len(self.sessions)
-        self.leaked_closed = leaked
-        for session_id in list(self.sessions):
-            await self._close_session_async(session_id)
-        browser_started = time.perf_counter()
-        if self.browser is not None:
+        try:
+            for session_id in list(self.sessions):
+                await self._close_session_async(session_id)
+            if self.browser is not None:
+                check(not self.browser.contexts, "untracked browser contexts remain")
+            self.leaked_closed = leaked
+        finally:
+            browser_started = time.perf_counter()
             try:
-                await self.browser.close()
-            except Exception:  # noqa: BLE001 - close boundary
-                browser.logger.debug("async browser close failed", exc_info=True)
-        browser_closed = time.perf_counter()
-        if self.playwright is not None:
-            try:
-                await self.playwright.stop()
-            except Exception:  # noqa: BLE001 - close boundary
-                browser.logger.debug("async playwright stop failed", exc_info=True)
+                if self.browser is not None:
+                    await self.browser.close()
+            finally:
+                browser_closed = time.perf_counter()
+                if self.playwright is not None:
+                    await self.playwright.stop()
         stopped = time.perf_counter()
         return {
             "leaked": leaked,
@@ -865,11 +883,15 @@ def new_task_metrics() -> dict[str, Any]:
     }
 
 
-def run_trial(strategy: str, trial: int) -> dict[str, Any]:
-    reuse = strategy == REUSE
+def run_trial(strategy: str, trial: int, *, probe: bool = False) -> dict[str, Any]:
+    use_actor = strategy != "baseline"
+    reuse = strategy in {REUSE, FULL_REUSE}
+    check(not probe or reuse, "run isolation probes only with a shared actor")
     report: dict[str, Any] = {
         "strategy": strategy,
         "trial": trial,
+        "probe": probe,
+        "binaries": [],
         "tasks": {task_id: new_task_metrics() for task_id, *_ in TASK_PAGES},
         "pool": {
             "launch_ms": [],
@@ -903,6 +925,7 @@ def run_trial(strategy: str, trial: int) -> dict[str, Any]:
         started = time.perf_counter()
         original_start(self, options)
         report["launch_count"] += 1
+        report["binaries"].append([self._proc.args[0], self._browser_version])
         launch_ms = elapsed(started)
         report["browser_paths"].extend([str(self._temp_dir), str(self._profile_dir)])
         report["browser_ports"].extend(
@@ -953,6 +976,7 @@ def run_trial(strategy: str, trial: int) -> dict[str, Any]:
     ) -> Any:
         stored = original_mark(self, task_id, item_id, state, result, **kwargs)
         if stored == "DONE" and (result or {}).get("product_record") is not None:
+            report.setdefault("trial_first_commit_ms", elapsed(trial_started))
             started = report["task_starts"].get(task_id)
             value = elapsed(started) if started is not None else 0.0
             task = report["tasks"].get(task_id)
@@ -961,7 +985,7 @@ def run_trial(strategy: str, trial: int) -> dict[str, Any]:
         return stored
 
     report["current_task"] = ""
-    actor = AsyncBrowserActor(report) if reuse else None
+    actor = None
 
     def worker_factory(store: TaskStore, **kwargs: Any) -> Any:
         assert actor is not None
@@ -983,17 +1007,17 @@ def run_trial(strategy: str, trial: int) -> dict[str, Any]:
         )
         stack.enter_context(patch.object(runner, "extract_product", timed_extract))
         stack.enter_context(patch.object(TaskStore, "mark_item", timed_mark))
-        if reuse:
+        if use_actor:
             stack.enter_context(patch.object(execution, "Worker", worker_factory))
-            assert actor is not None
-            stack.callback(actor.close)
         trial_started = time.perf_counter()
-        if actor is not None:
-            actor.start(pool_config(base))
         for task_id, page, _, _ in TASK_PAGES:
+            report["task_starts"][task_id] = time.perf_counter()
+            if use_actor and (actor is None or not reuse):
+                actor = AsyncBrowserActor(report)
+                stack.callback(actor.close)
+                actor.start(pool_config(base))
             rule = make_rule(root, base, page)
             report["current_task"] = task_id
-            report["task_starts"][task_id] = time.perf_counter()
             started = time.perf_counter()
             result = fixture.run_and_export(
                 rule_path=rule,
@@ -1042,12 +1066,16 @@ def run_trial(strategy: str, trial: int) -> dict[str, Any]:
                 actual == wanted
                 and len(products) == task["valid"] == len(task["commits_ms"]) == 6
                 and task["stop"] == "BUTTON_GONE"
+                and task["steps"] == 3
+                and task["outcome"] == "COMPLETED"
             )
             task["resources_left"] = len(store.list_resources(task_id))
             check(task["resources_left"] == 0, f"task resources left: {task_id}")
             if actor is not None:
                 task["open_contexts_after_task"] = len(actor.sessions)
                 check(not actor.sessions, f"context left open after {task_id}")
+                if not reuse:
+                    actor.close()
         report["tasks_total_wall_ms"] = round(
             sum(task["wall_ms"][0] for task in report["tasks"].values()), 1
         )
@@ -1072,12 +1100,27 @@ def run_trial(strategy: str, trial: int) -> dict[str, Any]:
         )
         report["isolation"] = isolation
         report["leaked_page_closed"] = None
-        if actor is not None:
+        report["task_requests"] = len(requests)
+        check(len(requests) == 30, f"unexpected task requests: {requests}")
+        if probe:
+            assert actor is not None
+            tokens = actor.call(actor.probe_cache(base))
+            report["cache_probe"] = {"tokens": tokens, "hits": cache_hits[0] - 3}
+            check(tokens[0] == tokens[1] != tokens[2] and cache_hits[0] == 5, "cache control failed")
             actor.open_leaked_context()
             report["open_contexts_before_close"] = len(actor.sessions)
+        if actor is not None:
             actor.close()
-            report["leaked_page_closed"] = actor.leaked_closed == 1
-        report["trial_total_ms"] = elapsed(trial_started)
+            expected = 1 if reuse else len(TASK_PAGES)
+            pool = report["pool"]
+            for key in ("launch_ms", "close_total_ms", "profile_dirs"):
+                check(len(pool[key]) == expected, f"wrong {key} count")
+            check(report["contexts_closed"] == len(TASK_PAGES), "wrong context count")
+            if probe:
+                report["leaked_page_closed"] = actor.leaked_closed == 1
+                check(report["leaked_page_closed"], "leaked page not closed")
+        if not probe:
+            report["trial_total_ms"] = elapsed(trial_started)
         report["pool_profile_left"] = [
             path for path in report["pool"]["profile_dirs"] if Path(path).exists()
         ]
@@ -1099,11 +1142,11 @@ def run_trial(strategy: str, trial: int) -> dict[str, Any]:
             ),
         )
         check(
-            report["launch_count"] == (0 if reuse else len(TASK_PAGES)),
+            report["launch_count"] == (0 if use_actor else len(TASK_PAGES)),
             f"unexpected launch count {report['launch_count']}",
         )
         check(
-            report["shutdown_count"] == (0 if reuse else len(TASK_PAGES)),
+            report["shutdown_count"] == (0 if use_actor else len(TASK_PAGES)),
             f"unexpected shutdown count {report['shutdown_count']}",
         )
         for path in [*report["browser_paths"], *report["pool"]["profile_dirs"]]:
@@ -1131,10 +1174,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--trials", type=int, default=3)
-    parser.add_argument("--strategies", default=f"baseline,{REUSE}")
+    parser.add_argument("--strategies", default=",".join(STRATEGIES))
+    parser.add_argument("--probe", action="store_true", help="untimed cache and leak controls")
     args = parser.parse_args()
     strategies = [item.strip() for item in args.strategies.split(",") if item.strip()]
-    allowed = {"baseline", REUSE}
+    allowed = {REUSE, FULL_REUSE} if args.probe else set(STRATEGIES)
     if not strategies or any(item not in allowed for item in strategies):
         parser.error(f"choose strategies from {sorted(allowed)}")
     output = args.output.resolve()
@@ -1143,15 +1187,16 @@ def main() -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x", encoding="utf-8") as stream:
         for trial in range(1, max(1, args.trials) + 1):
-            order = strategies if trial % 2 else list(reversed(strategies))
+            offset = (trial - 1) % len(strategies)
+            order = strategies[offset:] + strategies[:offset]
             for strategy in order:
-                row = run_trial(strategy, trial)
+                row = run_trial(strategy, trial, probe=args.probe)
                 print(json.dumps(row, ensure_ascii=False), file=stream, flush=True)
                 print(
                     strategy,
                     trial,
                     row["tasks_total_wall_ms"],
-                    row["trial_total_ms"],
+                    row.get("trial_total_ms"),
                     row["isolation"]["ok"],
                     row["cleanup"],
                     flush=True,

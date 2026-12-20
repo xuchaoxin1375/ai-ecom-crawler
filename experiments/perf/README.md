@@ -184,10 +184,21 @@ python -m uv run --project app --extra dev --frozen --no-sync python experiments
 
 ## 异步浏览器 actor 复用与隔离回收（SPEC-167）
 
-`p2_reuse.py` 对比逐任务新建浏览器与「专用 asyncio 线程持有唯一 `async_playwright`/浏览器 + 每任务独立 context」的异步 actor 池；三个任务共用隔离夹具（任务 A 写 cookie/localStorage/sessionStorage 并加载缓存脚本，B/C 探测），记录任务/试次墙钟、池启停、context 创建/关闭、首件、请求与回收。
+`8511460` 的 `p2_reuse.py` 对比逐任务新建浏览器与「专用 asyncio 线程持有唯一 `async_playwright`/浏览器 + 每任务独立 context」的异步 actor 池；三个任务共用隔离夹具（任务 A 写 cookie/localStorage/sessionStorage 并加载缓存脚本，B/C 探测），记录任务/试次墙钟、池启停、context 创建/关闭、首件、请求与回收。
 
 ```powershell
 python -m uv run --project app --extra dev --frozen --no-sync python experiments/perf/p2_reuse.py --trials 3 --output /path/to/ai-ecom-crawler-evidence/experiments/perf/p2-reuse-20261221/async-final-r1.ndjson
 ```
 
-三轮交错：三任务总耗时中位 7470.7→3907.4 ms，含池启停的试次总耗时 7516.7→4359.3 ms，每任务首件平均 1515.9→573.8 ms；cookie/storage/缓存隔离全部通过，泄漏 context 在池关闭时回收，无子进程、profile 目录、端口或任务资源残留。实验只验证本地顺序任务，生产化需另立规格设计 worker/pool 级资源登记、崩溃回收、配置键与并发语义；证据见 [SPEC-167](../../docs/specs/SPEC-167.md#验证记录)。
+三轮交错：三任务总耗时中位 7470.7→3907.4 ms，含池启停的试次总耗时 7516.7→4359.3 ms，各轮三任务首件均值的中位数为 1515.9→573.8 ms（未计池启动）。两组启动方式与浏览器程序也有差异。缓存命中和泄漏页面实际关闭由下一轮补证。实验只验证本地顺序任务，生产化需另立规格设计 worker/pool 级资源登记、崩溃回收、配置键与并发语义；证据见 [SPEC-167](../../docs/specs/SPEC-167.md#验证记录)。
+
+## 区分启动方式与跨任务复用（SPEC-168）
+
+当前 `p2_reuse.py` 默认轮换五组。`baseline` 走生产入口，`async_fresh` 和 `async_actor` 使用 Patchright 默认无头程序，`full_fresh` 和 `full_actor` 显式指定生产 Chromium。每对仅改变浏览器和驱动的生命周期，`fresh` 每任务重新创建，`actor` 在三任务之间保留，每个任务都新建 context。
+
+```powershell
+python -m uv run --project app --extra dev --frozen --no-sync python experiments/perf/p2_reuse.py --trials 5 --output /path/to/ai-ecom-crawler-evidence/experiments/perf/p2-attribution-20261221/rotation-r1.ndjson
+python -m uv run --project app --extra dev --frozen --no-sync python experiments/perf/p2_reuse.py --probe --strategies full_actor,async_actor --trials 1 --output /path/to/ai-ecom-crawler-evidence/experiments/perf/p2-attribution-20261221/probe-r1.ndjson
+```
+
+选择仓库外的新文件。按 `strategy` 汇总 `trial_total_ms` 和 `trial_first_commit_ms` 的中位数，二者包含首次启动。`tasks_total_wall_ms` 只累加三次 `run_and_export`，会漏掉实验侧启停。检查 `binaries` 的实际路径与版本。`--probe` 另跑缓存和泄漏回收，不生成整轮耗时。边界和结论见 [SPEC-168](../../docs/specs/SPEC-168.md#验证记录)。
