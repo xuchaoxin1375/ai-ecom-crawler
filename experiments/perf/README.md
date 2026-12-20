@@ -103,3 +103,41 @@ python -m uv run --project app --extra dev --frozen --no-sync `
 - **服务端观察**：`poller_paused_to_dom_ms`／`poller_running_to_dom_ms` 的参考时刻来自独立 `StatePoller` 每 15 ms 一次 HTTP GET 的观察，不是账本事务提交时刻；DOM 若经回执或补读更快到达，该差值可为负。它只用于辅助说明，不作为服务端状态机时延。
 - **场景隔离**：phase 使用 240 商品上限，避免基线较慢的状态节奏下任务提前自然结束；每场景使用独立临时账本、端口和浏览器上下文。`phase.json` 的请求计数含页面加载和 3 轮暂停/恢复（清理取消请求不计入）；`cost.json` 的活跃/空闲窗口为 6s（`--window-ms 6000`），隐藏窗口为 2.5s 且之前留 0.35s 稳定期，恢复窗口为恢复后 1.5s；`batch.json` 观察点击后 7s；`large.json` 为 300 节点树。
 - **证据与复跑**：SPEC-159C 正式对照使用 `p1-workbench-20261220/runs/{baseline,candidate}-r{1,2,3}/`，每份 `summary.json` 的 `meta` 记录前端 dist 哈希、轮数和窗口；脚本不会自动清理同名目录，重试或 smoke 目录不要混入正式结论。复跑换 `--run-label`。
+
+## 工作台托管长任务、成本与槽位交接测量（P1，SPEC-161）
+
+`p1_longtask.py` 承接[SPEC-160](../../docs/specs/SPEC-160.md) 的性能待补证和 [137 的下一轮](../../docs/137-工作台采集进度与操作反馈改进计划.md#当前结论与下一轮)。脚本只操作仓库外的临时 SQLite 账本、回环夹具、临时端口、真实托管 Worker 和临时 Chromium，不修改生产代码、不向日常 8765 账本写测试数据；结束时关闭浏览器、服务、Worker 线程与临时目录。结论与表格见 [SPEC-161](../../docs/specs/SPEC-161.md#验证记录)。
+
+### 入口
+
+从仓库根目录先构建当前前端，再运行（证据目录必须在仓库外）：
+
+```powershell
+cd app/frontend; npm run build; cd ../..
+python -m uv run --project app --extra dev --frozen --no-sync `
+  python experiments/perf/p1_longtask.py `
+  --evidence-dir /path/to/ai-ecom-crawler-evidence/experiments/perf/p1-longtask-20261220 `
+  --run-label final-r3 --scenario longtask --scenario slot `
+  --products 2000 --rounds 4 --pairs 5 --trials 5
+```
+
+`--scenario` 可重复；`slot` 不需要前端构建。脚本在仓库或证据目录校验失败、状态等待超时、空状态或意外终态时立即失败，保留此前块级 `progress.json` 并在同目录写 `<scenario>-error.json`。
+
+### 场景与固定输入
+
+- **`longtask`**：一个隔离账本内创建三个任务定义。`n-selected` 与 `n-other` 各以 `max_products=2000`、`max_seconds=600` 启动，共享 10 rps 域限速；`n-complete` 在最后以 10 件做自然完成与导出核对。托管 Worker `max_tasks=2`、`per_domain_rps=10`。四轮按 `closed→foreground→background`、`background→foreground→closed`、`foreground→background→closed`、`closed→background→foreground` 交错执行，每块 5 对暂停/恢复，每状态各 20 次暂停与 20 次恢复。
+- **`slot`**：独立临时账本、单槽位 `Worker(max_tasks=1, max_browser_tasks=0)`，同一夹具下顺序提交 `slot-a`、`slot-b` 各 3 件；先等待 Worker 进入空闲休眠，再入队 A，A 首件提交后入队 B，分别记录完成提交、线程退出、join 回收、下一次 `claim_tasks` 调用/返回、任务首次执行与首件提交。
+
+### 指标口径
+
+- **页面状态**：`closed` 无工作台页面，仅通过 API 控制；`foreground` 工作台页面可见并点击行内暂停/继续；`background` 页面经 CDP 主世界覆写 `visibilityState` 模拟隐藏，API 控制后在每次恢复时观察；页面首次打开单独记录，不计入块窗口。
+- **时延分段**：浏览器时间戳为 `performance.timeOrigin + performance.now()`；服务端为 Python epoch 毫秒；每次打开页面先做 7 次最小往返校准，汇总记录 `offset_ms` 与 `probe_rtt_ms`（本轮约 0.2–0.3／1.1–1.2 ms）。点击取 DOM 点击捕获；请求发送/接收优先以浏览器 `PerformanceResourceTiming` 校正 Playwright 事件延迟，无法匹配时才用 Playwright 事件时间；服务端阶段提交来自 `TaskStore` 过渡、`update_task`、`claim_tasks` 包装；首次读到指携带目标状态或计数的首个 API 响应结束时刻；DOM 变化取 `MutationObserver` 调度后 `requestAnimationFrame` 中读取的快照；下一绘制机会取快照后的 `setTimeout(0)` 任务时刻，不等同像素级 paint。
+- **进度可见**：服务端 `mark_item` 成功提交 `DONE` 商品记录为接纳；DOM/响应按“同一任务、分母等于商品候选数且已处理数 ≥ 该商品序号”判定首次覆盖，兼容多件合并刷新，不要求逐个中间值出现。`selected` 要求树、最近行与运行摘要三处都覆盖；`other` 要求树与最近行。块尾在进度截止时刻后等待目标序号覆盖再截断，避免把观察窗口截断误计为漏显。
+- **成本与吞吐**：进程 CPU 用 `psutil` 取本进程（服务、Worker、夹具与观测脚本）和后代进程（Playwright/Chromium）的 user+system 差值除以块墙钟；SQLite 在连接工厂中记录 `BEGIN IMMEDIATE`、普通写语句与 `commit` 的调用耗时及 busy/locked 错误数，`BEGIN IMMEDIATE` 时长含获取写锁等待；请求数/字节同时列服务端 ASGI 响应字节（状态行＋头＋体）、浏览器解码后的 API 体字节与 CDP `encodedDataLength`（含头与压缩后的传输量）；吞吐为块内两任务 `DONE` 商品提交数除以块窗口；目标站点请求来自夹具实际收到路径。
+- **正确性**：每次暂停结清后核对账本计数恒等式与 `task-progress.json` 是否匹配；取消后要求状态 `CANCELLED`、无新提交、计数稳定、失败项仅为 `task_cancelled`；独立 GET 计数、商品源 URL 集合、`products.jsonl`、`products.csv` 行与集合、导出 ZIP 内容一致，任务 `requests.ndjson` 无重复商品路径；`n-complete` 完成状态 `FINISHED` 且 10 件导出齐。
+
+### 证据与边界
+
+- 正式证据在仓库外 `experiments/perf/p1-longtask-20261220/runs/final-r3/`：`longtask.json`（汇总、块、样本与核对）、`longtask-sessions.json`、`longtask-browser-requests.json`、`longtask-cdp.json`、`longtask-commits.json`、`slot.json`；`runs/` 下其他 smoke、final-r1、final-r2 目录不参与正式结论。
+- 仅覆盖本机 Windows 回环合成站点、静态夹具规则、10 rps、单机单进程 Worker、无头 Chromium 与模拟页面可见性；不代表真实站点、真实网络、浏览器后台定时器节流、多标签页、多机部署、真实模型或 Linux/WSL2。DOM 与“下一绘制机会”仍是观测值，未做像素级 paint 追踪；页面 CPU 包含 Playwright 驱动进程，服务端 CPU 与观测脚本、夹具线程同进程，绝对值应按口径理解。首次打开加载静态资源约 385 KB，后续打开命中浏览器缓存（CDP 传输约 12–21 KB），不能把后续较小传输当作零加载成本。
+- 观测器（DOM 快照、响应体读取用于识别首次读到、`psutil` 与 SQLite 包装）会给被测路径增加开销，各页面状态使用同一套观测框架；`304` 响应仍有服务端生成与序列化成本，本轮只按响应头/体字节计量，未拆出独立成本。
