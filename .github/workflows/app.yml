@@ -69,7 +69,21 @@ jobs:
         run: python -m uv run --project app --extra dev --frozen --no-sync ruff check --output-format=github app
 
       - name: Install Chromium
-        run: python -m uv run --project app --extra dev --frozen --no-sync python -m patchright install --with-deps chromium
+        shell: bash
+        run: |
+          patchright=(python -m uv run --project app --extra dev --frozen --no-sync python -m patchright)
+          "${patchright[@]}" install-deps chromium &
+          deps_pid=$!
+
+          # Defer host validation until apt has finished. Always reap the installer.
+          download_status=0
+          PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1 "${patchright[@]}" install chromium || download_status=$?
+          wait "$deps_pid"
+          if (( download_status )); then
+            exit "$download_status"
+          fi
+          # Reuse the downloaded files and run Patchright's normal host checks.
+          "${patchright[@]}" install chromium
 
       - name: Run backend tests
         run: python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py all -q
