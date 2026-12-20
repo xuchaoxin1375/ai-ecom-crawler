@@ -61,6 +61,7 @@ import { WorkbenchTaskRulesTab } from "./WorkbenchTaskRulesTab";
 import { taskUrlLockReason } from "./workbenchTaskEdit";
 import { useWorkbenchState, WORKBENCH_STATE_KEY } from "./useWorkbenchState";
 import { mergeWorkbenchTaskDetail, workbenchStateNode } from "./workbenchLive";
+import { workbenchRuntimePollMs } from "./workbenchPolling";
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -565,7 +566,8 @@ export function WorkbenchTaskDetailPage() {
     enabled: Boolean(nodeId),
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
   });
   const refetchDetail = detailQuery.refetch;
   const treeQuery = useQuery({
@@ -602,15 +604,34 @@ export function WorkbenchTaskDetailPage() {
   const currentRun =
     detail?.current_run ?? latestProduction ?? productionRuns[0] ?? null;
   const currentRunId = currentRun?.task_id ?? null;
+  const runtimeFailuresRef = useRef(0);
+  const runtimeActive = Boolean(
+    currentRun && ["RUNNING", "PAUSING", "CANCELLING"].includes(currentRun.state),
+  );
+  useEffect(() => {
+    runtimeFailuresRef.current = 0;
+  }, [currentRunId]);
   const runtimeQuery = useQuery({
     queryKey: ["task-analysis", currentRunId, "runtime"],
-    queryFn: ({ signal }) => getTaskAnalysis(currentRunId!, {}, signal),
+    queryFn: async ({ signal }) => {
+      try {
+        const data = await getTaskAnalysis(currentRunId!, {}, signal);
+        if (!signal.aborted) runtimeFailuresRef.current = 0;
+        return data;
+      } catch (error) {
+        if (!signal.aborted) runtimeFailuresRef.current += 1;
+        throw error;
+      }
+    },
     enabled: Boolean(currentRunId),
-    refetchInterval:
-      currentRun && ["RUNNING", "PAUSING", "CANCELLING"].includes(currentRun.state)
-        ? 5_000
-        : false,
+    refetchInterval: () =>
+      workbenchRuntimePollMs({
+        failures: runtimeFailuresRef.current,
+        active: runtimeActive,
+      }),
     refetchIntervalInBackground: false,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
   });
 
   useEffect(() => {

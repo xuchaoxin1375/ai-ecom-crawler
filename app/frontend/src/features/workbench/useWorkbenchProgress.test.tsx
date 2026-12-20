@@ -1,4 +1,9 @@
-import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  focusManager,
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vitest";
@@ -311,6 +316,313 @@ it("keeps last trusted entries and calibrates when the whole progress query fail
       processed_products: 1,
       product_candidates: 3,
     });
+  } finally {
+    hook.unmount();
+    client.clear();
+    focusManager.setFocused(undefined);
+    vi.unstubAllGlobals();
+  }
+});
+
+it("polls a selected active run every 1s without stacking an in-flight request", async () => {
+  vi.useFakeTimers();
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let calls = 0;
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    calls += 1;
+    await gate;
+    return jsonResponse({
+      sampled_at_ms: 100,
+      items: requestIds(input).map((id) => ({
+        task_id: id,
+        state: "RUNNING",
+        updated_at: date,
+        counts: { processed_products: 1, product_candidates: 3 },
+      })),
+    });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  let seq = 0;
+  focusManager.setFocused(true);
+  const hook = renderHook(
+    () =>
+      useWorkbenchProgress({
+        taskIds: ["web-1"],
+        selectedTaskId: "web-1",
+        nextRequestSeq: () => ++seq,
+      }),
+    { wrapper: wrapper(client) },
+  );
+  const advance = async (ms: number) => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+  try {
+    await advance(0);
+    expect(calls).toBe(1);
+    await advance(5_000);
+    expect(calls).toBe(1);
+    release();
+    await advance(0);
+    expect(hook.result.current.entries["web-1"]).toBeDefined();
+    await advance(999);
+    expect(calls).toBe(1);
+    await advance(1);
+    expect(calls).toBe(2);
+    await advance(1_000);
+    expect(calls).toBe(3);
+  } finally {
+    release();
+    hook.unmount();
+    client.clear();
+    focusManager.setFocused(undefined);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("uses a 2.5s visible tier and backs failures off to 5s, 10s and 30s", async () => {
+  vi.useFakeTimers();
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  let fail = false;
+  const fetchMock = vi.fn((input: RequestInfo | URL) =>
+    fail
+      ? Promise.reject(new TypeError("Failed to fetch"))
+      : Promise.resolve(
+          jsonResponse({
+            sampled_at_ms: 100,
+            items: requestIds(input).map((id) => ({
+              task_id: id,
+              state: "RUNNING",
+              updated_at: date,
+              counts: { processed_products: 0, product_candidates: 1 },
+            })),
+          }),
+        ),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  let seq = 0;
+  focusManager.setFocused(true);
+  const hook = renderHook(
+    () =>
+      useWorkbenchProgress({
+        taskIds: ["web-1", "web-2"],
+        nextRequestSeq: () => ++seq,
+      }),
+    { wrapper: wrapper(client) },
+  );
+  const advance = async (ms: number) => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+  try {
+    await advance(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await advance(2_499);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await advance(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    fail = true;
+    await advance(2_500);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await advance(4_999);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await advance(1);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    await advance(9_999);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    await advance(1);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    await advance(29_999);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    await advance(1);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  } finally {
+    hook.unmount();
+    client.clear();
+    focusManager.setFocused(undefined);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("splits selected and other visible runs into non-overlapping 1s and 2.5s tiers", async () => {
+  vi.useFakeTimers();
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  const requests: string[][] = [];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const ids = requestIds(input);
+    requests.push(ids);
+    return jsonResponse({
+      sampled_at_ms: 100,
+      items: ids.map((id) => ({
+        task_id: id,
+        state: "RUNNING",
+        updated_at: date,
+        counts: { processed_products: 0, product_candidates: 2 },
+      })),
+    });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const advance = async (ms: number) => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+  let seq = 0;
+  focusManager.setFocused(true);
+  const hook = renderHook(
+    () =>
+      useWorkbenchProgress({
+        taskIds: ["web-1", "web-2"],
+        selectedTaskId: "web-1",
+        nextRequestSeq: () => ++seq,
+      }),
+    { wrapper: wrapper(client) },
+  );
+  try {
+    await advance(0);
+    expect(requests.map((ids) => ids.join(","))).toEqual(
+      expect.arrayContaining(["web-1", "web-2"]),
+    );
+    expect(requests).toHaveLength(2);
+    await advance(1_000);
+    expect(requests).toHaveLength(3);
+    expect(requests[2]).toEqual(["web-1"]);
+    await advance(1_499);
+    expect(requests).toHaveLength(4);
+    expect(requests[3]).toEqual(["web-1"]);
+    await advance(1);
+    expect(requests).toHaveLength(5);
+    expect(requests[4]).toEqual(["web-2"]);
+  } finally {
+    hook.unmount();
+    client.clear();
+    focusManager.setFocused(undefined);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("stops polling while hidden and refetches immediately once on return or reconnect", async () => {
+  vi.useFakeTimers();
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
+    jsonResponse({
+      sampled_at_ms: 100,
+      items: requestIds(input).map((id) => ({
+        task_id: id,
+        state: "RUNNING",
+        updated_at: date,
+        counts: { processed_products: 0, product_candidates: 2 },
+      })),
+    }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const advance = async (ms: number) => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+  let seq = 0;
+  focusManager.setFocused(true);
+  onlineManager.setOnline(true);
+  const hook = renderHook(
+    () =>
+      useWorkbenchProgress({
+        taskIds: ["web-1"],
+        selectedTaskId: "web-1",
+        nextRequestSeq: () => ++seq,
+      }),
+    { wrapper: wrapper(client) },
+  );
+  try {
+    await advance(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await advance(1_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    act(() => focusManager.setFocused(false));
+    await advance(5_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    act(() => focusManager.setFocused(true));
+    await advance(0);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await advance(999);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    await advance(1);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+
+    const beforeReconnect = fetchMock.mock.calls.length;
+    act(() => onlineManager.setOnline(false));
+    act(() => onlineManager.setOnline(true));
+    await advance(0);
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(beforeReconnect);
+  } finally {
+    hook.unmount();
+    client.clear();
+    onlineManager.setOnline(true);
+    focusManager.setFocused(undefined);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("does not re-calibrate the same persistent missing IDs on every poll", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  const fetchMock = vi.fn(() =>
+    Promise.resolve(jsonResponse({ sampled_at_ms: 100, items: [] })),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const onCalibration = vi.fn();
+  let seq = 0;
+  focusManager.setFocused(true);
+  const hook = renderHook(
+    () =>
+      useWorkbenchProgress({
+        taskIds: ["unlinked-run"],
+        selectedTaskId: "unlinked-run",
+        nextRequestSeq: () => ++seq,
+        onCalibration,
+        refetchIntervalMs: 20,
+      }),
+    { wrapper: wrapper(client) },
+  );
+  try {
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3));
+    expect(onCalibration).toHaveBeenCalledTimes(1);
+    expect(onCalibration).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: "missing",
+        taskIds: ["unlinked-run"],
+      }),
+    );
   } finally {
     hook.unmount();
     client.clear();

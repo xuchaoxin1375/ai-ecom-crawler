@@ -14,6 +14,7 @@ import type {
 } from "../../lib/api";
 import { taskStateLabel } from "../../lib/format";
 import { LIVE_RUN_STATES } from "./workbenchPageModel";
+import { controlStateChangeNeedsReadback } from "./workbenchPolling";
 
 function changedPhase(
   current: { state: string; outcome: string | null } | null | undefined,
@@ -84,6 +85,7 @@ export function workbenchStateNode(
 export function mergeWorkbenchTree(
   tree: WorkbenchTreePayload,
   payload: WorkbenchStatePayload,
+  controlEntries: Record<string, WorkbenchControlEntry> = {},
 ) {
   const stateById = new Map(payload.nodes.map((node) => [node.node_id, node]));
   const runs: Array<[string, string]> = [];
@@ -93,12 +95,38 @@ export function mergeWorkbenchTree(
     if (node.node_type !== "task") return node;
     const live = stateById.get(node.node_id);
     if (!live) return node;
-    const { runKey, buildKey } = changesForNode(node, live);
+    const current = node.current_run;
+    const sample = node.latest_sample_run;
+    const runChangeForState = (
+      run: NonNullable<WorkbenchNode["current_run"]> | null | undefined,
+      liveRun: WorkbenchStateRun | null,
+    ) => {
+      const change = runChange(run, liveRun);
+      if (!change || !run || !liveRun || run.task_id !== liveRun.task_id) {
+        return change;
+      }
+      const entry = controlEntries[run.task_id];
+      if (
+        entry?.phase === "accepted" &&
+        entry.receiptState &&
+        !controlStateChangeNeedsReadback(
+          entry.action,
+          entry.receiptState,
+          liveRun.state,
+        )
+      ) {
+        return "";
+      }
+      return change;
+    };
+    const currentKey = runChangeForState(current, live.current_run);
+    const sampleKey = runChangeForState(sample, live.latest_sample_run);
+    const runKey =
+      currentKey || sampleKey ? JSON.stringify([currentKey, sampleKey]) : "";
+    const buildKey = buildChange(node.build, live.build);
     if (runKey) runs.push([node.node_id, runKey]);
     if (buildKey) builds.push([node.node_id, buildKey]);
 
-    const current = node.current_run;
-    const sample = node.latest_sample_run;
     const current_run = current ? mergeRun(current, live.current_run) : current;
     const latest_sample_run = sample
       ? mergeRun(sample, live.latest_sample_run)
@@ -407,7 +435,9 @@ function overlayProgressOnRun<
     return { run, applied: false, conflict: false };
   }
   if (run.state !== entry.state) {
-    return { run, applied: false, conflict: true };
+    // A newer state is handled by the state channel and its full readback;
+    // keep counts unchanged until the structural read catches up.
+    return { run, applied: false, conflict: false };
   }
   if (progressCountsEqual(run.counts, entry.counts)) {
     return { run, applied: false, conflict: false };
@@ -573,6 +603,7 @@ function applyGroupRunningCounts(nodes: WorkbenchNode[]): WorkbenchNode[] {
 export function mergeWorkbenchRecent(
   page: WorkbenchRecentPage,
   payload: WorkbenchStatePayload,
+  controlEntries: Record<string, WorkbenchControlEntry> = {},
 ) {
   const byTask = new Map<string, WorkbenchStateRun>();
   for (const node of payload.nodes) {
@@ -581,14 +612,28 @@ export function mergeWorkbenchRecent(
       byTask.set(node.latest_sample_run.task_id, node.latest_sample_run);
   }
   const changes: string[] = [];
+  let changed = false;
   const items = page.items.map((item) => {
-    const merged = mergeRun(item, byTask.get(item.task_id) ?? null);
-    if (merged !== item)
-      changes.push(JSON.stringify([merged.task_id, merged.state, merged.outcome]));
+    const live = byTask.get(item.task_id) ?? null;
+    const entry = controlEntries[item.task_id];
+    const merged = mergeRun(item, live);
+    if (merged !== item) {
+      changed = true;
+      const suppressed = Boolean(
+        entry?.phase === "accepted" &&
+        entry.receiptState &&
+        !controlStateChangeNeedsReadback(entry.action, entry.receiptState, live?.state),
+      );
+      if (!suppressed) {
+        changes.push(
+          JSON.stringify([item.task_id, live?.state ?? null, live?.outcome ?? null]),
+        );
+      }
+    }
     return merged;
   });
   return {
-    page: changes.length ? { ...page, items } : page,
+    page: changed ? { ...page, items } : page,
     runKey: changes.length ? JSON.stringify(changes) : "",
   };
 }
@@ -654,6 +699,8 @@ export interface WorkbenchControlEntry {
   noticeSeq: number;
   /** Live-state query timestamp observed when the operation started. */
   stateBaselineUpdatedAt: number;
+  /** Shared fast-confirmation deadline in epoch milliseconds; 0 means idle. */
+  fastConfirmUntil?: number;
 }
 
 const TERMINAL_STATES = new Set(["FINISHED", "CANCELLED"]);

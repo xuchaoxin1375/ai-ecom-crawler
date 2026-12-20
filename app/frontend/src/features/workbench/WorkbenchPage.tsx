@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -114,6 +115,7 @@ import {
 } from "./workbenchLive";
 import { useWorkbenchProgress } from "./useWorkbenchProgress";
 import { collectRunningTaskIds, useWorkbenchControl } from "./useWorkbenchControl";
+import { activeFastConfirmUntil, workbenchRecentPollMs } from "./workbenchPolling";
 import { Toast, useToast } from "../../components/ui/Toast";
 import { WorkbenchContextMenu } from "./WorkbenchContextMenu";
 import {
@@ -364,6 +366,11 @@ export function WorkbenchPage() {
   const latestRecentRef = useRef(
     new Map<string, { seq: number; data: WorkbenchRecentPage }>(),
   );
+  const recentFailuresRef = useRef(0);
+  const fastConfirmUntil = useMemo(
+    () => activeFastConfirmUntil(control.entries),
+    [control.entries],
+  );
   const treeQuery = useQuery({
     queryKey: ["workbench-tree"],
     queryFn: async ({ signal }) => {
@@ -383,7 +390,8 @@ export function WorkbenchPage() {
     },
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
     structuralSharing: false,
   });
   const recentKey = `${scope}\u0000${queryValue}`;
@@ -392,10 +400,14 @@ export function WorkbenchPage() {
     queryFn: async ({ signal }) => {
       const controlSeq = control.beginQueryFetch();
       const sourceSeq = nextSourceRequestSeq();
-      const data = await getWorkbenchRecent(
-        { scope, q: queryValue || undefined },
-        signal,
-      );
+      let data: WorkbenchRecentPage;
+      try {
+        data = await getWorkbenchRecent({ scope, q: queryValue || undefined }, signal);
+        if (!signal.aborted) recentFailuresRef.current = 0;
+      } catch (error) {
+        if (!signal.aborted) recentFailuresRef.current += 1;
+        throw error;
+      }
       if (signal.aborted) throw abortedRequestError();
       const latest = latestRecentRef.current.get(recentKey);
       if (latest && sourceSeq < latest.seq) {
@@ -409,28 +421,34 @@ export function WorkbenchPage() {
     },
     refetchInterval: (query) => {
       const items = query.state.data?.items ?? [];
-      return items.some((item) => LIVE_RUN_STATES.has(item.state)) ? 5_000 : 30_000;
+      return workbenchRecentPollMs({
+        failures: recentFailuresRef.current,
+        hasActive: items.some((item) => LIVE_RUN_STATES.has(item.state)),
+      });
     },
     refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
     placeholderData: (previous) => previous,
     structuralSharing: false,
   });
-  const liveStateQuery = useWorkbenchState();
+  const liveStateQuery = useWorkbenchState(undefined, true, {
+    fastConfirmUntil,
+  });
   const liveState = liveStateQuery.isError ? undefined : liveStateQuery.data;
   const mergedTree = useMemo(
     () =>
       treeQuery.data && liveState
-        ? mergeWorkbenchTree(treeQuery.data, liveState)
+        ? mergeWorkbenchTree(treeQuery.data, liveState, control.entries)
         : null,
-    [treeQuery.data, liveState],
+    [control.entries, treeQuery.data, liveState],
   );
   const mergedRecent = useMemo(
     () =>
       recentQuery.data && liveState
-        ? mergeWorkbenchRecent(recentQuery.data, liveState)
+        ? mergeWorkbenchRecent(recentQuery.data, liveState, control.entries)
         : null,
-    [recentQuery.data, liveState],
+    [control.entries, recentQuery.data, liveState],
   );
   const liveRunKey = mergedTree?.runKey ?? "";
   const liveBuildKey = mergedTree?.buildKey ?? "";
@@ -447,12 +465,16 @@ export function WorkbenchPage() {
   }, [refetchLiveState, refetchRecent, refetchTree]);
 
   useEffect(() => {
-    if (liveRunKey || liveBuildKey) void refetchTree();
+    if (liveRunKey || liveBuildKey) {
+      void refetchTree({ cancelRefetch: false });
+    }
   }, [liveRunKey, liveBuildKey, refetchTree]);
 
   useEffect(() => {
-    if (liveRunKey || recentRunKey) void refetchRecent();
-  }, [liveRunKey, recentRunKey, scope, queryValue, refetchRecent]);
+    if (liveRunKey || recentRunKey) {
+      void refetchRecent({ cancelRefetch: false });
+    }
+  }, [liveRunKey, recentRunKey, refetchRecent]);
 
   useEffect(() => {
     if (liveBuildKey)
@@ -516,10 +538,27 @@ export function WorkbenchPage() {
     }
     return keep;
   }, [baseNodes, paths, searchNeedle]);
+  const autoRunSelectionRef = useRef(false);
+  const autoSelectionRef = useRef<{ nodeId: string | null; taskId: string } | null>(
+    null,
+  );
+  const autoCandidate =
+    !autoRunSelectionRef.current &&
+    !continueTaskId &&
+    !requestedTaskId &&
+    !requestedNodeId &&
+    !selectedNodeId &&
+    !selectedTaskId &&
+    recentQuery.isSuccess &&
+    !recentQuery.isPlaceholderData
+      ? (baseRecentItems.find((item) => ACTIVE_TASK_STATES.has(item.state)) ??
+        (baseRecentItems.length === 1 ? baseRecentItems[0] : undefined))
+      : undefined;
+  const effectiveSelectedTaskId = selectedTaskId ?? autoCandidate?.task_id ?? null;
   const preliminarySelectedNode =
     baseNodes.find((node) => node.node_id === selectedNodeId) ?? null;
   const preliminarySelectedRecent =
-    baseRecentItems.find((item) => item.task_id === selectedTaskId) ?? null;
+    baseRecentItems.find((item) => item.task_id === effectiveSelectedTaskId) ?? null;
   const preliminarySelectedState =
     preliminarySelectedRecent?.state ??
     preliminarySelectedNode?.current_run?.state ??
@@ -532,15 +571,15 @@ export function WorkbenchPage() {
         collapsed,
         visibleNodeIds,
         recentItems: baseRecentItems,
-        selectedTaskId,
+        selectedTaskId: effectiveSelectedTaskId,
         selectedState: preliminarySelectedState,
       }),
     [
       baseNodes,
       baseRecentItems,
       collapsed,
+      effectiveSelectedTaskId,
       preliminarySelectedState,
-      selectedTaskId,
       treePanelHidden,
       visibleNodeIds,
     ],
@@ -551,35 +590,45 @@ export function WorkbenchPage() {
   const recentSourceSeq = recentQuery.data
     ? (workbenchResponseSeq.get(recentQuery.data) ?? 0)
     : 0;
+  const selectedActive = Boolean(
+    preliminarySelectedState && LIVE_RUN_STATES.has(preliminarySelectedState),
+  );
   const progress = useWorkbenchProgress({
     taskIds: progressIds,
+    selectedTaskId: selectedActive ? effectiveSelectedTaskId : null,
     nextRequestSeq: nextSourceRequestSeq,
-    recentPage: baseVisibleRecent,
+    recentPage: rawVisibleRecent,
     recentRequestSeq: recentSourceSeq,
-    treePage: stateTree,
+    treePage: rawStateTree,
     treeRequestSeq: treeSourceSeq,
     onCalibration: calibrateWorkbenchData,
   });
   const treeProgress = useMemo(
     () =>
-      stateTree
-        ? applyWorkbenchProgressToTree(stateTree, progress.entries, treeSourceSeq)
+      rawStateTree
+        ? applyWorkbenchProgressToTree(rawStateTree, progress.entries, treeSourceSeq)
         : null,
-    [progress.entries, stateTree, treeSourceSeq],
+    [progress.entries, rawStateTree, treeSourceSeq],
   );
-  const visibleTree = treeProgress?.value ?? stateTree;
+  const visibleTree = useMemo(() => {
+    const base = treeProgress?.value ?? rawStateTree;
+    return base ? applyWorkbenchControlToTree(base, control.entries) : base;
+  }, [control.entries, rawStateTree, treeProgress]);
   const recentProgress = useMemo(
     () =>
-      baseVisibleRecent
+      rawVisibleRecent
         ? applyWorkbenchProgressToRecent(
-            baseVisibleRecent,
+            rawVisibleRecent,
             progress.entries,
             recentSourceSeq,
           )
         : null,
-    [baseVisibleRecent, progress.entries, recentSourceSeq],
+    [progress.entries, rawVisibleRecent, recentSourceSeq],
   );
-  const visibleRecent = recentProgress?.value ?? baseVisibleRecent;
+  const visibleRecent = useMemo(() => {
+    const base = recentProgress?.value ?? rawVisibleRecent;
+    return base ? applyWorkbenchControlToRecent(base, control.entries) : base;
+  }, [control.entries, rawVisibleRecent, recentProgress]);
   const progressConflictKey = useMemo(
     () =>
       [
@@ -669,12 +718,8 @@ export function WorkbenchPage() {
     treeQuery.isPending,
   ]);
   const recentItems = useMemo(() => visibleRecent?.items ?? [], [visibleRecent]);
-  const autoRunSelectionRef = useRef(false);
-  const autoSelectionRef = useRef<{ nodeId: string | null; taskId: string } | null>(
-    null,
-  );
   // 首次加载无显式选择时，底部面板默认跟随第一个未结束运行；显式参数或手动点击优先，且只尝试一次。
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (autoRunSelectionRef.current) return;
     if (continueTaskId || requestedTaskId || requestedNodeId) {
       autoRunSelectionRef.current = true;

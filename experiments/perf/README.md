@@ -63,3 +63,43 @@ python -m uv run --project app --extra dev --frozen --no-sync `
 - 轻量包装与 SQLite trace 回调会给被观测路径增加开销；各场景与前后对照使用同一套包装，绝对毫秒值应按此理解，不能当作无插桩生产基准。
 - 脚本依赖 `app/tests/test_execution.py` 的夹具与规则模板；测试夹具、规则或生产路径变化后，旧证据失效，需要重新运行并保留新的 `summary.json`。
 - 运行期间日志级别继承测试夹具环境，`requests.ndjson` 与日志输出也计入被观测路径的 I/O 成本；真实部署的日志落盘策略不同。
+
+## 工作台采集进度与刷新测量（P1，SPEC-159A/B/C）
+
+本目录保存 P1 工作台反馈、共享进度和分层刷新的隔离测量入口。三者只操作临时 SQLite 账本、回环商品夹具和临时端口，证据目录必须在仓库之外（脚本拒绝仓库内路径），结束后回收服务、浏览器和临时目录。结论与取舍见 [SPEC-159A](../../docs/specs/SPEC-159A.md)、[SPEC-159B](../../docs/specs/SPEC-159B.md)、[SPEC-159C](../../docs/specs/SPEC-159C.md)。
+
+### 入口与场景
+
+- `p1_control.py`（SPEC-159A）：操作回执与读回链路；`--scenario normal/resume-queued/readback-fail/bulk-running/bulk-selected/all`（`all` 为默认），记录点击、回执、行/摘要/提示以及 GET 503/409 等路径。
+- `p1_progress.py`（SPEC-159B）：共享进度同步；默认运行 `progress-sync` 与 `switch-terminal`，`--append-candidate` 补记独立刷新会话，记录树、最近行、摘要、进度请求 ID 集合与独立账本读数。
+- `p1_workbench.py`（SPEC-159C）：刷新节奏与请求成本；固定六个场景：
+
+| 场景 | 输入与动作 | 记录 |
+| --- | --- | --- |
+| `phase` | 托管 Worker、240 商品上限的单任务；3 轮点击暂停→已暂停、继续→运行中 | `click_to_pausing_dom_ms`、`click_to_paused_dom_ms`、`receipt_to_pausing_dom_ms`、`click_to_queued_dom_ms`、`click_to_running_dom_ms`、`poller_*_to_dom_ms`、POST 往返、整场请求计数 |
+| `progress` | 选中运行与另一可见运行各完成一件商品，3 轮 | 树的进度轨迹、最近行和摘要首见新的 `x / y` 的毫秒数（选中/其他分开） |
+| `cost` | 活跃页（选中 + 另一可见运行）、空闲页、隐藏 2.5s 与恢复 | 6s 活跃/空闲窗口与 2.5s 隐藏窗口内按 `state/progress/tree/recent/task_detail/other_api` 分类的请求数与解码字节；恢复首个 API 毫秒与立即触发的请求数（首个 API 返回时响应字节未必已到齐） |
+| `batch` | 3 个运行批量暂停且账本保持 PAUSING | 点击后 7s 状态请求偏移与间隔、进度请求 ID 分组、最终行与持久提示 |
+| `external` | 页外启动运行后立即写入完成项并结束 | 外部启动到行出现排队中的毫秒、完成到行/摘要 `1 / 1` 的毫秒 |
+| `large` | 300 个节点 + 单个活跃运行完成一件商品 | 初始/加载后树请求数与字节、进度请求 ID 集合、进度到树文本的毫秒 |
+
+复跑（从仓库根目录，先构建前端）：
+
+```powershell
+cd app/frontend; npm run build; cd ../..
+python -m uv run --project app --extra dev --frozen --no-sync `
+  python experiments/perf/p1_workbench.py `
+  --evidence-dir /path/to/ai-ecom-crawler-evidence/experiments/perf/p1-workbench-20261220 `
+  --run-label candidate-r1 --rounds 3 --window-ms 6000
+```
+
+基线与候选对照时，在独立检出（例如临时 `git worktree`，SPEC-159C 基线为提交 `4979783`）安装依赖并构建 `app/frontend`，再用 `--frontend-dist <基线检出>/app/frontend/dist` 指向基线构建；不要修改或提交主仓库的 `dist/`，也不要用会让清理工作树连带删除主仓库 `node_modules` 的链接方式。汇总里的 `meta.dist_index_sha256` 固定该次运行的前端构建。
+
+### 口径与边界
+
+- **时钟校准**：浏览器事件与 DOM 用 `performance.timeOrigin + performance.now()` 的 epoch 毫秒，Python 请求日志用 `time.time()` 毫秒。跨时钟相减前先做 7 次最小往返探针，记录 `clock.offset_ms` 与 `clock.probe_rtt_ms`（本轮通常小于 3 ms），结果按校准后的时钟换算；同一时钟内的差值（点击到 DOM、POST 往返、固定请求窗口）直接计算。
+- **DOM 采样**：`SNAPSHOT_SCRIPT` 在 `requestAnimationFrame` 中读取行、树节点、摘要和提示文本；时间戳是 DOM 变化后下一动画帧读取到的时刻，不等同绘制完成（paint）时间。
+- **页面可见性**：Patchright 的 `page.evaluate` 在隔离世界执行，直接覆写 `document.visibilityState` 不会影响应用主世界的 focusManager；隐藏/恢复使用 CDP `Runtime.evaluate` 在主世界覆写 `visibilityState` 并派发冒泡的 `visibilitychange`。这覆盖 React Query 的聚焦检查，但不等同真实切标签页或浏览器的后台定时器节流；断网/恢复由 `useWorkbenchProgress.test.tsx` 的 `onlineManager` 用例覆盖，浏览器脚本未模拟断网。
+- **服务端观察**：`poller_paused_to_dom_ms`／`poller_running_to_dom_ms` 的参考时刻来自独立 `StatePoller` 每 15 ms 一次 HTTP GET 的观察，不是账本事务提交时刻；DOM 若经回执或补读更快到达，该差值可为负。它只用于辅助说明，不作为服务端状态机时延。
+- **场景隔离**：phase 使用 240 商品上限，避免基线较慢的状态节奏下任务提前自然结束；每场景使用独立临时账本、端口和浏览器上下文。`phase.json` 的请求计数含页面加载和 3 轮暂停/恢复（清理取消请求不计入）；`cost.json` 的活跃/空闲窗口为 6s（`--window-ms 6000`），隐藏窗口为 2.5s 且之前留 0.35s 稳定期，恢复窗口为恢复后 1.5s；`batch.json` 观察点击后 7s；`large.json` 为 300 节点树。
+- **证据与复跑**：SPEC-159C 正式对照使用 `p1-workbench-20261220/runs/{baseline,candidate}-r{1,2,3}/`，每份 `summary.json` 的 `meta` 记录前端 dist 哈希、轮数和窗口；脚本不会自动清理同名目录，重试或 smoke 目录不要混入正式结论。复跑换 `--run-label`。

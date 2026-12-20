@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   getTask,
@@ -16,6 +16,7 @@ import {
   type WorkbenchTaskControlAction,
 } from "./workbenchLive";
 import { WORKBENCH_STATE_KEY } from "./useWorkbenchState";
+import { controlTargetReached, extendFastConfirmDeadline } from "./workbenchPolling";
 
 export async function collectRunningTaskIds(
   fetchPage: (params: {
@@ -107,6 +108,29 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
     queryClient.getQueryState(WORKBENCH_STATE_KEY)?.dataUpdatedAt ?? 0,
   );
 
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "hidden") return;
+      const current = entriesRef.current;
+      let changed = false;
+      const next: Record<string, WorkbenchControlEntry> = {};
+      for (const [taskId, entry] of Object.entries(current)) {
+        if (entry.fastConfirmUntil) {
+          next[taskId] = { ...entry, fastConfirmUntil: 0 };
+          changed = true;
+        } else {
+          next[taskId] = entry;
+        }
+      }
+      if (!changed) return;
+      entriesRef.current = next;
+      setEntries(next);
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, []);
+
   function commitEntries(
     updater: (
       current: Record<string, WorkbenchControlEntry>,
@@ -175,7 +199,7 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
     );
   }
 
-  function calibrateQueries(): Promise<void> {
+  function calibrateQueries(mode: "full" | "accepted" = "full"): Promise<void> {
     const keys: ReadonlyArray<readonly unknown[]> = [
       ["workbench-tree"],
       ["workbench-recent"],
@@ -188,8 +212,10 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
     for (const queryKey of keys) {
       void queryClient.cancelQueries({ queryKey });
     }
+    const refetchKeys =
+      mode === "accepted" ? [["workbench-progress"], WORKBENCH_STATE_KEY] : keys;
     return Promise.all(
-      keys.map((queryKey) =>
+      refetchKeys.map((queryKey) =>
         queryClient.invalidateQueries({ queryKey, refetchType: "active" }),
       ),
     ).then(() => undefined);
@@ -219,6 +245,9 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
           notice: null,
           noticeSeq: 0,
           stateSeq: readbackSeq,
+          fastConfirmUntil: controlTargetReached(action, summary.state)
+            ? 0
+            : (existing?.fastConfirmUntil ?? 0),
         },
         opSeq,
       );
@@ -266,6 +295,7 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
       lastStateUpdatedAtRef.current,
       stateUpdatedAt,
     );
+    const existing = entriesRef.current[taskId];
     patchEntry(
       taskId,
       {
@@ -276,6 +306,9 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
         stateSeq: acceptSeq,
         noticeSeq: 0,
         stateBaselineUpdatedAt: stateUpdatedAt,
+        fastConfirmUntil: controlTargetReached(action, receiptState)
+          ? 0
+          : extendFastConfirmDeadline(Date.now(), existing?.fastConfirmUntil ?? 0),
       },
       opSeq,
     );
@@ -301,6 +334,7 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
         },
         noticeSeq: beginQueryFetch(),
         stateSeq: 0,
+        fastConfirmUntil: 0,
       },
       opSeq,
     );
@@ -311,6 +345,7 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
     action: WorkbenchTaskControlAction,
     opSeq: number,
   ): void {
+    const existing = entriesRef.current[taskId];
     patchEntry(
       taskId,
       {
@@ -324,6 +359,10 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
         },
         noticeSeq: Number.MAX_SAFE_INTEGER,
         stateSeq: 0,
+        fastConfirmUntil: extendFastConfirmDeadline(
+          Date.now(),
+          existing?.fastConfirmUntil ?? 0,
+        ),
       },
       opSeq,
     );
@@ -354,6 +393,7 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
         stateSeq: 0,
         noticeSeq: 0,
         stateBaselineUpdatedAt: stateBaseline,
+        fastConfirmUntil: 0,
       },
     });
 
@@ -378,10 +418,12 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
     const accepted = acceptReceipt(taskId, action, receiptState, opSeq);
     if (accepted === "accepted") {
       showToast("success", controlAcknowledgementMessage(action, receiptState));
-      void calibrateQueries();
+      void calibrateQueries(
+        controlTargetReached(action, receiptState) ? "full" : "accepted",
+      );
       void backgroundReadback(taskId, action, opSeq, false);
     } else {
-      void calibrateQueries();
+      void calibrateQueries("full");
     }
     return outcome;
   }
@@ -416,6 +458,7 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
         stateSeq: 0,
         noticeSeq: 0,
         stateBaselineUpdatedAt: stateBaseline,
+        fastConfirmUntil: 0,
       };
     }
     setAllEntries(nextEntries);
@@ -550,6 +593,9 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
         patch.phase = "accepted";
         patch.receiptState = state;
         patch.stateSeq = seq;
+        if (entry.action && controlTargetReached(entry.action, state)) {
+          patch.fastConfirmUntil = 0;
+        }
       }
       if (
         entry.notice &&

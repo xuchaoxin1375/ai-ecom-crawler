@@ -1,6 +1,20 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  act,
+  fireEvent,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import type { WorkbenchRecentItem, WorkbenchRecentPage } from "../../lib/api";
+import type {
+  WorkbenchRecentItem,
+  WorkbenchRecentPage,
+  WorkbenchStatePayload,
+  WorkbenchTreePayload,
+} from "../../lib/api";
 import { renderPage } from "../../test/renderPage";
 import { WorkbenchPage } from "./WorkbenchPage";
 import {
@@ -11,7 +25,8 @@ import {
   stubFetch,
   tree,
 } from "./workbenchPageFixtures";
-import { collectRunningTaskIds } from "./useWorkbenchControl";
+import { collectRunningTaskIds, useWorkbenchControl } from "./useWorkbenchControl";
+import { activeFastConfirmUntil } from "./workbenchPolling";
 
 setupWorkbenchPage();
 
@@ -634,6 +649,272 @@ describe("SPEC-159A readback failures and ordering", () => {
     expect(
       screen.queryByText(/^web-1：暂停中，等待在途工作结清$/),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("SPEC-159C fast confirmation window", () => {
+  it("extends one shared fast window on acceptance and clears it on target state, direct result or hidden page", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+    });
+    let directState = "PAUSING";
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/pause") && init?.method === "POST") {
+        const taskId = decodeURIComponent(url.split("/")[3]);
+        return Response.json({
+          accepted: true,
+          task_id: taskId,
+          state: directState,
+          archived_at: null,
+        });
+      }
+      const taskId = decodeURIComponent(String(input).split("/")[3]);
+      return Response.json({
+        task_id: taskId,
+        state: taskId === "web-3" ? directState : "PAUSING",
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    function wrapper({ children }: { children: ReactNode }) {
+      return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    }
+    const hook = renderHook(
+      () => useWorkbenchControl({ readOnly: false, showToast: vi.fn() }),
+      { wrapper },
+    );
+    try {
+      await act(async () => {
+        await hook.result.current.controlTask({ task_id: "web-1" }, "pause");
+        await hook.result.current.controlTask({ task_id: "web-2" }, "pause");
+      });
+      const first = hook.result.current.entries["web-1"];
+      const second = hook.result.current.entries["web-2"];
+      expect(first.phase).toBe("accepted");
+      expect(first.receiptState).toBe("PAUSING");
+      expect(first.fastConfirmUntil).toBeGreaterThan(Date.now());
+      expect(second.fastConfirmUntil).toBeGreaterThan(Date.now());
+      expect(activeFastConfirmUntil(hook.result.current.entries)).toBe(
+        Math.max(first.fastConfirmUntil ?? 0, second.fastConfirmUntil ?? 0),
+      );
+
+      const seq = hook.result.current.beginQueryFetch();
+      act(() => {
+        hook.result.current.reconcileStateData(
+          {
+            revision: "state:1",
+            nodes: [
+              {
+                node_id: "n-1",
+                parent_id: null,
+                current_run: {
+                  task_id: "web-1",
+                  state: "PAUSED",
+                  outcome: null,
+                  updated_at: date,
+                },
+                latest_sample_run: null,
+                build: null,
+              },
+            ],
+          },
+          seq,
+        );
+      });
+      expect(hook.result.current.entries["web-1"].receiptState).toBe("PAUSED");
+      expect(hook.result.current.entries["web-1"].fastConfirmUntil).toBe(0);
+      expect(activeFastConfirmUntil(hook.result.current.entries)).toBe(
+        second.fastConfirmUntil,
+      );
+
+      directState = "PAUSED";
+      await act(async () => {
+        await hook.result.current.controlTask({ task_id: "web-3" }, "pause");
+      });
+      expect(hook.result.current.entries["web-3"].receiptState).toBe("PAUSED");
+      expect(hook.result.current.entries["web-3"].fastConfirmUntil).toBe(0);
+
+      const descriptor = Object.getOwnPropertyDescriptor(document, "visibilityState");
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value: "hidden",
+      });
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(hook.result.current.entries["web-2"].fastConfirmUntil).toBe(0);
+      expect(activeFastConfirmUntil(hook.result.current.entries)).toBe(0);
+      if (descriptor) {
+        Object.defineProperty(document, "visibilityState", descriptor);
+      } else {
+        delete (document as { visibilityState?: unknown }).visibilityState;
+      }
+    } finally {
+      hook.unmount();
+      client.clear();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("SPEC-159C phase refresh merging", () => {
+  it("reads tree and recent once when pause or resume reaches its target phase", async () => {
+    let serverState = "RUNNING";
+    let progressState = "RUNNING";
+    let progressSampledAt = 100;
+    let treeCalls = 0;
+    let recentCalls = 0;
+    let stateCalls = 0;
+    const runBrief = (state: string) => ({
+      task_id: "web-1",
+      state,
+      outcome: null,
+      stop_reason: null,
+      counts: { processed_products: 0, product_candidates: 2 },
+      started_at: date,
+      updated_at: date,
+    });
+    const treePayload = (): WorkbenchTreePayload => ({
+      nodes: tree.nodes.map((node) =>
+        node.node_id === "n-1" ? { ...node, current_run: runBrief(serverState) } : node,
+      ),
+      progress_sampled_at_ms: 100,
+    });
+    const statePayload = (): WorkbenchStatePayload => ({
+      revision: `${serverState}:${stateCalls}`,
+      nodes: [
+        {
+          node_id: "n-1",
+          parent_id: "g-1",
+          current_run: {
+            task_id: "web-1",
+            state: serverState,
+            outcome: null,
+            updated_at: date,
+          },
+          latest_sample_run: null,
+          build: null,
+        },
+      ],
+    });
+    stubWith(
+      (url, path) => {
+        if (path === "/api/workbench/tree") {
+          treeCalls += 1;
+          return Response.json(treePayload());
+        }
+        if (path === "/api/workbench/recent") {
+          recentCalls += 1;
+          return Response.json(
+            recentPage([runningItem("web-1", { state: serverState })]),
+          );
+        }
+        if (path === "/api/workbench/state") {
+          stateCalls += 1;
+          return Response.json(statePayload());
+        }
+        if (path === "/api/workbench/progress") {
+          return Response.json({
+            sampled_at_ms: progressSampledAt++,
+            items: [
+              {
+                task_id: "web-1",
+                state: progressState,
+                updated_at: date,
+                counts: { processed_products: 0, product_candidates: 2 },
+              },
+            ],
+          });
+        }
+        if (path === "/api/tasks/web-1") {
+          return Response.json(
+            runningItem("web-1", { state: serverState }) as unknown as Record<
+              string,
+              unknown
+            >,
+          );
+        }
+        if (url.includes("/analysis")) {
+          return Response.json({ runtime: null, scope: {}, requests: {} });
+        }
+        return undefined;
+      },
+      {
+        control: (_taskId, action) => {
+          if (action === "pause") {
+            serverState = "PAUSING";
+            progressState = "PAUSING";
+            return Response.json({
+              accepted: true,
+              task_id: "web-1",
+              state: "PAUSING",
+              archived_at: null,
+            });
+          }
+          serverState = "QUEUED";
+          progressState = "QUEUED";
+          return Response.json({
+            accepted: true,
+            task_id: "web-1",
+            state: "QUEUED",
+            archived_at: null,
+          });
+        },
+      },
+      recentPage([runningItem("web-1")]),
+    );
+    renderWorkbench();
+    const row = await screen.findByRole("row", { name: "运行 web-1，运行中" });
+    await waitFor(() => expect(treeCalls).toBe(1));
+    expect(recentCalls).toBe(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "暂停 web-1" }));
+    await waitFor(() => expect(row).toHaveTextContent("暂停中"));
+    const stateAtPause = stateCalls;
+    await waitFor(() => expect(stateCalls).toBeGreaterThanOrEqual(stateAtPause + 2), {
+      timeout: 2_000,
+    });
+    expect(treeCalls).toBe(1);
+    expect(recentCalls).toBe(1);
+
+    serverState = "PAUSED";
+    progressState = "PAUSED";
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+        "已暂停",
+      ),
+    );
+    await waitFor(() => expect(treeCalls).toBe(2), { timeout: 2_000 });
+    expect(recentCalls).toBe(2);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(treeCalls).toBe(2);
+    expect(recentCalls).toBe(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "继续 web-1" }));
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+        "排队中",
+      ),
+    );
+    const stateAtResume = stateCalls;
+    await waitFor(() => expect(stateCalls).toBeGreaterThanOrEqual(stateAtResume + 2), {
+      timeout: 2_000,
+    });
+    expect(treeCalls).toBe(2);
+    expect(recentCalls).toBe(2);
+
+    serverState = "RUNNING";
+    progressState = "RUNNING";
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+        "运行中",
+      ),
+    );
+    await waitFor(() => expect(treeCalls).toBe(3), { timeout: 2_000 });
+    expect(recentCalls).toBe(3);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(treeCalls).toBe(3);
+    expect(recentCalls).toBe(3);
   });
 });
 

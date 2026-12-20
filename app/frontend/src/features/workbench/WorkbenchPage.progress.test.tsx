@@ -198,6 +198,61 @@ it("B-1 shows 0/2 then one progress sample updates tree, recent row and summary 
   ).toHaveTextContent("1");
 });
 
+it("C-2 applies a normal product commit without refetching the full tree", async () => {
+  let treeCalls = 0;
+  let recentCalls = 0;
+  let progressCalls = 0;
+  stubWith((_url, path) => {
+    if (path === "/api/workbench/tree") {
+      treeCalls += 1;
+      return Response.json(runningTree());
+    }
+    if (path === "/api/workbench/recent") {
+      recentCalls += 1;
+      return Response.json(recentPage([runningItem("web-1")]));
+    }
+    if (path === "/api/workbench/progress") {
+      progressCalls += 1;
+      return Response.json(
+        progressCalls === 1
+          ? progressPayload(100, [
+              {
+                task_id: "web-1",
+                state: "RUNNING",
+                updated_at: date,
+                counts: { ...initialCounts },
+              },
+            ])
+          : progressPayload(200, [
+              {
+                task_id: "web-1",
+                state: "RUNNING",
+                updated_at: date,
+                counts: {
+                  ...initialCounts,
+                  processed_products: 1,
+                  product_candidates: 3,
+                  discovered_urls: 3,
+                  valid_products: 1,
+                },
+              },
+            ]),
+      );
+    }
+    return undefined;
+  });
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+  const recentRow = await screen.findByRole("row", { name: "运行 web-1，运行中" });
+  await waitFor(() => expect(treeCalls).toBe(1));
+  expect(recentCalls).toBe(1);
+  expect(recentRow).toHaveTextContent("0 / 2");
+  await waitFor(() => expect(recentRow).toHaveTextContent("1 / 3"), {
+    timeout: 2_500,
+  });
+  expect(treeCalls).toBe(1);
+  expect(progressCalls).toBeGreaterThanOrEqual(2);
+});
+
 it("B-2 follows collapsed tree, recent filter, selection and hidden tree consumers", async () => {
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: query.includes("min-width: 1280px"),
@@ -274,26 +329,70 @@ it("B-2 follows collapsed tree, recent filter, selection and hidden tree consume
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
   await waitFor(() =>
-    expect(progressRequests.at(-1)).toEqual(["web-1", "web-2", "web-3"]),
+    expect([...new Set(progressRequests.flat())].sort()).toEqual([
+      "web-1",
+      "web-2",
+      "web-3",
+    ]),
   );
+  for (const batch of progressRequests) {
+    expect(new Set(batch).size).toBe(batch.length);
+  }
   const treePanel = screen.getByRole("complementary", { name: "任务目录" });
   const groupRow = within(treePanel)
     .getByText("英国")
     .closest('[data-tree-node-id="g-1"]') as HTMLElement;
+  const collapsedAt = progressRequests.length;
   fireEvent.click(within(groupRow).getByRole("button", { name: "收起目录" }));
-  await waitFor(() => expect(progressRequests.at(-1)).toEqual(["web-3"]));
+  await waitFor(
+    () =>
+      expect(
+        progressRequests
+          .slice(collapsedAt)
+          .some((batch) => batch.length === 1 && batch[0] === "web-3"),
+      ).toBe(true),
+    { timeout: 2_500 },
+  );
+  expect(
+    progressRequests
+      .slice(collapsedAt)
+      .every((batch) => !batch.includes("web-1") && !batch.includes("web-2")),
+  ).toBe(true);
 
+  const expandedAt = progressRequests.length;
   fireEvent.click(within(groupRow).getByRole("button", { name: "展开目录" }));
   await waitFor(() =>
-    expect(progressRequests.at(-1)).toEqual(["web-1", "web-2", "web-3"]),
+    expect(
+      progressRequests
+        .slice(expandedAt)
+        .some((batch) => batch.join(",") === "web-1,web-2"),
+    ).toBe(true),
   );
+  for (const batch of progressRequests.slice(expandedAt)) {
+    expect(new Set(batch).size).toBe(batch.length);
+  }
 
+  const hiddenAt = progressRequests.length;
   fireEvent.click(screen.getByRole("button", { name: "收起任务目录" }));
-  await waitFor(() => expect(progressRequests.at(-1)).toEqual(["web-3"]));
+  await waitFor(
+    () =>
+      expect(
+        progressRequests
+          .slice(hiddenAt)
+          .some((batch) => batch.length === 1 && batch[0] === "web-3"),
+      ).toBe(true),
+    { timeout: 2_500 },
+  );
+  expect(
+    progressRequests
+      .slice(hiddenAt)
+      .every((batch) => !batch.includes("web-1") && !batch.includes("web-2")),
+  ).toBe(true);
 
   // Selecting the group clears selectedTaskId; filtering out the recent row
-  // leaves no consumer, so the progress query is disabled.
+  // leaves no consumer, so the progress queries are disabled.
   fireEvent.click(within(treePanel).getByText("英国"));
+  await waitFor(() => expect(progressRequests.at(-1)).toEqual(["web-3"]));
   const beforeFilter = progressRequests.length;
   const search = screen.getByLabelText("搜索最近运行");
   fireEvent.change(search, { target: { value: "missing" } });
@@ -301,13 +400,21 @@ it("B-2 follows collapsed tree, recent filter, selection and hidden tree consume
   await waitFor(() =>
     expect(screen.queryByRole("row", { name: /运行 web-3/ })).not.toBeInTheDocument(),
   );
+  await new Promise((resolve) => window.setTimeout(resolve, 300));
   expect(progressRequests.length).toBe(beforeFilter);
 
   fireEvent.click(screen.getByRole("button", { name: "清除最近运行搜索" }));
   await waitFor(() =>
     expect(screen.getByRole("row", { name: /运行 web-3/ })).toBeInTheDocument(),
   );
-  await waitFor(() => expect(progressRequests.at(-1)).toEqual(["web-3"]));
+  await waitFor(
+    () =>
+      expect(
+        progressRequests.length > beforeFilter &&
+          progressRequests.at(-1)?.join(",") === "web-3",
+      ).toBe(true),
+    { timeout: 2_500 },
+  );
   expect(fetchMock).toHaveBeenCalled();
 });
 

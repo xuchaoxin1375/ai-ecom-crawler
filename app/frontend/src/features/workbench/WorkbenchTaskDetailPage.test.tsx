@@ -1,4 +1,5 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { focusManager } from "@tanstack/react-query";
 import { Route } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
@@ -268,10 +269,15 @@ function stubFetch(
     ruleCleanupPreview?: Record<string, unknown>;
     ruleRunsPreview?: Record<string, unknown>;
     ruleBatchPreview?: Record<string, unknown>;
+    analysis?: (url: string) => Response;
   } = {},
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input.toString();
+    if (url.includes("/analysis")) {
+      if (options.analysis) return options.analysis(url);
+      throw new Error(`unexpected fetch: ${url}`);
+    }
     if (url.includes("/api/system")) {
       return json({
         runtime: { read_only: Boolean(options.readOnly) },
@@ -1031,6 +1037,62 @@ it("deletes selected rule versions in one batch", async () => {
       disposition: "trash",
     });
   });
+});
+
+it("C-3 refetches the current run analysis once when visibility returns", async () => {
+  const current = run({
+    task_id: "web-current",
+    state: "RUNNING",
+    outcome: null,
+    result_validity: "PENDING",
+    is_delivery: false,
+  });
+  let analysisCalls = 0;
+  stubFetch(
+    detail({
+      runs: [current],
+      production_run_total: 1,
+      current_run: current,
+      latest_production_run: current,
+    }),
+    {
+      analysis: () => {
+        analysisCalls += 1;
+        return json({
+          task_id: "web-current",
+          runtime: null,
+          scope: { state: "RUNNING" },
+          requests: {
+            available: false,
+            total: 0,
+            recent_per_minute: null,
+            average_per_minute: 0,
+            recent_window_seconds: 60,
+            last_request_at: null,
+          },
+        });
+      },
+    },
+  );
+  focusManager.setFocused(true);
+  try {
+    renderPage(
+      "/workbench/tasks/:nodeId",
+      { pathname: "/workbench/tasks/n-1" },
+      <WorkbenchTaskDetailPage />,
+      <Route path="/tasks/:taskId" element={<div>运行详情页</div>} />,
+    );
+    await waitFor(() => expect(analysisCalls).toBe(1));
+    act(() => focusManager.setFocused(false));
+    act(() => focusManager.setFocused(true));
+    await waitFor(() => expect(analysisCalls).toBe(2));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    expect(analysisCalls).toBe(2);
+  } finally {
+    focusManager.setFocused(undefined);
+  }
 });
 
 it("separates the current run from history and the current result", async () => {

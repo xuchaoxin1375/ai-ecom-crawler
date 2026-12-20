@@ -1,9 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { getWorkbenchState } from "../../lib/api";
+import { workbenchStatePollMs } from "./workbenchPolling";
 
 export const WORKBENCH_STATE_KEY = ["workbench-state"] as const;
-const POLL_DELAYS = [2_000, 5_000, 10_000, 30_000] as const;
+
+export interface UseWorkbenchStateOptions {
+  fastConfirmUntil?: number;
+}
 
 /**
  * Small live state channel for the workbench.
@@ -12,14 +16,22 @@ const POLL_DELAYS = [2_000, 5_000, 10_000, 30_000] as const;
  * not be refetched every few seconds.  This query only carries task/build
  * states and is safe to poll while the page is visible.
  */
-export function useWorkbenchState(nodeId?: string, enabled = true) {
+export function useWorkbenchState(
+  nodeId?: string,
+  enabled = true,
+  options: UseWorkbenchStateOptions = {},
+) {
   const failures = useRef(0);
+  const fastConfirmUntil = options.fastConfirmUntil ?? 0;
+  useEffect(() => {
+    failures.current = 0;
+  }, [nodeId, enabled]);
   return useQuery({
     queryKey: nodeId ? [...WORKBENCH_STATE_KEY, nodeId] : WORKBENCH_STATE_KEY,
     queryFn: async ({ signal }) => {
       try {
         const state = await getWorkbenchState(signal, nodeId);
-        failures.current = 0;
+        if (!signal.aborted) failures.current = 0;
         return state;
       } catch (error) {
         if (!signal.aborted) failures.current += 1;
@@ -32,7 +44,10 @@ export function useWorkbenchState(nodeId?: string, enabled = true) {
     refetchOnWindowFocus: "always",
     refetchOnReconnect: "always",
     refetchInterval: () =>
-      POLL_DELAYS[Math.min(failures.current, POLL_DELAYS.length - 1)],
+      workbenchStatePollMs({
+        failures: failures.current,
+        fastConfirmUntil,
+      }),
     refetchIntervalInBackground: false,
   });
 }
