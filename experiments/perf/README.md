@@ -138,6 +138,6 @@ python -m uv run --project app --extra dev --frozen --no-sync `
 
 ### 证据与边界
 
-- 正式证据在仓库外 `experiments/perf/p1-longtask-20261220/runs/final-r3/`：`longtask.json`（汇总、块、样本与核对）、`longtask-sessions.json`、`longtask-browser-requests.json`、`longtask-cdp.json`、`longtask-commits.json`、`slot.json`；`runs/` 下其他 smoke、final-r1、final-r2 目录不参与正式结论。
+- 正式证据在仓库外 `experiments/perf/p1-longtask-20261220/runs/final-r3/`：`longtask.json`（汇总、块、样本与核对）、`longtask-sessions.json`、`longtask-browser-requests.json`、`longtask-cdp.json`、`longtask-commits.json`、`slot.json`；`runs/` 下其他 smoke、final-r1、final-r2 目录不参与正式结论。[SPEC-162](../../docs/specs/SPEC-162.md#验证记录) 的槽位交接对照使用 `final-r3/slot.json`（修复前）与 `spec162-slot-r1/slot.json`（修复后）。
 - 仅覆盖本机 Windows 回环合成站点、静态夹具规则、10 rps、单机单进程 Worker、无头 Chromium 与模拟页面可见性；不代表真实站点、真实网络、浏览器后台定时器节流、多标签页、多机部署、真实模型或 Linux/WSL2。DOM 与“下一绘制机会”仍是观测值，未做像素级 paint 追踪；页面 CPU 包含 Playwright 驱动进程，服务端 CPU 与观测脚本、夹具线程同进程，绝对值应按口径理解。首次打开加载静态资源约 385 KB，后续打开命中浏览器缓存（CDP 传输约 12–21 KB），不能把后续较小传输当作零加载成本。
 - 观测器（DOM 快照、响应体读取用于识别首次读到、`psutil` 与 SQLite 包装）会给被测路径增加开销，各页面状态使用同一套观测框架；`304` 响应仍有服务端生成与序列化成本，本轮只按响应头/体字节计量，未拆出独立成本。

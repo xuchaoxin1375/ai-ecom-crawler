@@ -456,6 +456,10 @@ class Worker:
             if stop_event is not None and stop_event.is_set():
                 break
             self._maybe_settle()
+            for task_id, thread in list(running.items()):
+                if not thread.is_alive():
+                    thread.join()
+                    running.pop(task_id, None)
             capacity = self.max_tasks - len(running)
             if capacity > 0:
                 for task, lease in self.store.claim_tasks(
@@ -473,11 +477,6 @@ class Worker:
                     running[task.task_id] = thread
                     thread.start()
                     started += 1
-
-            for task_id, thread in list(running.items()):
-                if not thread.is_alive():
-                    thread.join()
-                    running.pop(task_id, None)
 
             if exit_when_idle and not running:
                 self._maybe_settle(force=True)

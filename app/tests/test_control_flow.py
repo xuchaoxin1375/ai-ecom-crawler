@@ -1137,6 +1137,81 @@ class ControlFlowTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("another worker", stderr)
 
+    def test_worker_reclaims_finished_thread_before_claiming_next_task(self) -> None:
+        from ecom_crawler.runtime import worker as worker_module
+
+        store = TaskStore(self.db_path)
+        first = self._queued_task("reclaim-first")
+        second = self._queued_task("reclaim-second")
+        worker = Worker(
+            store,
+            out_root=self.out_root,
+            max_tasks=1,
+            per_domain_rps=50,
+            fetcher_factory=lambda context: StaticFetcher(),
+        )
+        wake = threading.Event()
+        sleeps: list[float] = []
+
+        class SleepProxy:
+            def sleep(self, seconds: float) -> None:
+                sleeps.append(seconds)
+                if not wake.wait(timeout=10):
+                    raise AssertionError("test did not advance worker sleep")
+                wake.clear()
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(time, name)
+
+        stop = threading.Event()
+        thread = threading.Thread(
+            target=worker.run_forever,
+            kwargs={"stop_event": stop, "poll_interval": 7.0},
+            daemon=True,
+        )
+        with patch.object(worker_module, "time", SleepProxy()):
+            try:
+                thread.start()
+                self._wait_for(
+                    lambda: len(sleeps) >= 1, "worker did not reach first sleep"
+                )
+                self.assertEqual(store.get_task(second.task_id).state, "QUEUED")
+                self._wait_for(
+                    lambda: store.get_task(first.task_id).state == "FINISHED",
+                    "first task did not finish",
+                )
+                self._wait_for(
+                    lambda: not any(
+                        item.name == f"task-{first.task_id}"
+                        for item in threading.enumerate()
+                    ),
+                    "first task thread did not exit",
+                )
+                # The worker is blocked in the first sleep. One wake must
+                # reclaim the finished thread and claim the second task before
+                # the next sleep begins.
+                wake.set()
+                self._wait_for(
+                    lambda: len(sleeps) >= 2, "worker did not reach second sleep"
+                )
+                self.assertNotEqual(
+                    store.get_task(second.task_id).state,
+                    "QUEUED",
+                    "next task was not claimed after reclaiming the finished thread",
+                )
+                self._wait_for(
+                    lambda: store.get_task(second.task_id).state == "FINISHED",
+                    "second task did not finish",
+                )
+            finally:
+                stop.set()
+                wake.set()
+                thread.join(10)
+                self.assertFalse(thread.is_alive(), "run_forever did not stop")
+        self.assertEqual(store.get_task(first.task_id).state, "FINISHED")
+        self.assertEqual(store.get_task(second.task_id).state, "FINISHED")
+        self.assertTrue((self.out_root / second.task_id / "task-result.json").is_file())
+
     def test_worker_run_forever_processes_and_stops(self) -> None:
         task = self._submit("forever-flow")
         store = TaskStore(self.db_path)

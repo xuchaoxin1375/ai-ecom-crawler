@@ -2,7 +2,7 @@
 title: P1 托管长任务性能与交接补证
 spec_id: SPEC-161
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../137-工作台采集进度与操作反馈改进计划.md
 updated: 2026-12-20
@@ -146,4 +146,4 @@ python -m uv run --project app --extra dev --frozen --no-sync `
 - 脚本：`experiments/perf/p1_longtask.py`；`ruff check` 通过；`experiments/perf/README.md` 记录入口、场景、口径和边界；无生产代码改动、无数据库迁移、无新依赖。
 - 文档检查：`python scripts/check_docs_links.py --require-tracked`、`python scripts/check_examples.py`、`python scripts/export_docs.py`、`python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip` 通过（本页与索引、交接、分计划同步后复核）。
 - 未验证边界：本机 Windows 回环合成站点、静态夹具规则、10 rps、单机单进程托管 Worker、无头 Chromium、模拟页面可见性；未覆盖真实站点/网络、浏览器真实后台定时器节流、多标签页、多机或多进程部署、Linux/WSL2、真实模型、读屏与跨物理设备；DOM 与“下一绘制机会”不等于像素级 paint；观测器（快照、响应体解析、CPU/SQLite 包装）会增加被测路径开销，服务端 CPU 与夹具/观测脚本同进程；`304` 仍有生成和序列化成本，本轮只按头/体字节计量，未拆出独立成本。
-- 验收：性能与正确性补证完成，等待项目方独立验收；生产调度的回收顺序修正尚未立项。
+- 验收：2026-12-20 项目方验收通过；性能与正确性补证完成。回收顺序修正另立 [SPEC-162](SPEC-162.md) 并已实现，等待项目方验收。
