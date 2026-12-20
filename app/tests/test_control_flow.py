@@ -914,20 +914,46 @@ class ControlFlowTests(unittest.TestCase):
             heartbeat_interval=0.1,
         )
         thread = threading.Thread(target=worker.run_once, daemon=True)
-        thread.start()
-        self.assertTrue(started.wait(5), "product request did not start")
-        time.sleep(1.5)
-        running = store.get_task(task.task_id)
-        assert running is not None
-        self.assertEqual(running.state, "RUNNING")
-        lease = store.lease_info(task.task_id)
-        assert lease is not None
-        self.assertIsNotNone(lease["owner"])
-        self.assertGreater(lease["token"], 0)
+        # Advance only the ledger clock. The real heartbeat thread must renew
+        # before each step, including the step past the original lease expiry.
+        with (
+            patch("ecom_crawler.runtime.store.time", wraps=time) as clock,
+            patch("ecom_crawler.runtime.store_base.time", clock),
+        ):
+            start = time.time()
+            clock.time.return_value = start
+            thread.start()
+            try:
+                self.assertTrue(started.wait(5), "product request did not start")
+                initial = store.lease_info(task.task_id)
+                assert initial is not None
+                self.assertIsNotNone(initial["owner"])
+                self.assertGreater(initial["token"], 0)
+                self.assertEqual(initial["expires_at"], start + 1.0)
 
-        release.set()
-        thread.join(10)
-        self.assertFalse(thread.is_alive(), "worker did not stop")
+                def renewed() -> bool:
+                    info = store.lease_info(task.task_id)
+                    return info is not None and info["heartbeat_at"] == clock.time.return_value
+
+                for offset in (0.6, 1.2):
+                    clock.time.return_value = start + offset
+                    self._wait_for(
+                        renewed,
+                        f"lease not renewed at offset {offset}",
+                        timeout=2,
+                    )
+                lease = store.lease_info(task.task_id)
+                assert lease is not None
+                self.assertEqual(lease["owner"], initial["owner"])
+                self.assertEqual(lease["token"], initial["token"])
+                self.assertEqual(lease["expires_at"], clock.time.return_value + 1.0)
+                running = store.get_task(task.task_id)
+                assert running is not None
+                self.assertEqual(running.state, "RUNNING")
+            finally:
+                release.set()
+                thread.join(10)
+                self.assertFalse(thread.is_alive(), "worker did not stop")
         finished = store.get_task(task.task_id)
         assert finished is not None
         self.assertEqual(finished.state, "FINISHED")
@@ -974,8 +1000,11 @@ class ControlFlowTests(unittest.TestCase):
     def test_worker_takes_over_expired_task(self) -> None:
         task = self._submit("takeover-flow")
         dead = TaskStore(self.db_path)
-        claimed = dead.claim_tasks("dead-worker", 1, 0.05)
+        with patch("ecom_crawler.runtime.store.time", wraps=time) as clock:
+            clock.time.return_value = time.time() - 1
+            claimed = dead.claim_tasks("dead-worker", 1, 0.05)
         self.assertEqual(len(claimed), 1)
+        self.assertLess(claimed[0][1].expires_at, time.time())
         dead.add_item(
             WorkItem(
                 task_id=task.task_id,
@@ -1000,8 +1029,6 @@ class ControlFlowTests(unittest.TestCase):
             + "\n",
             encoding="utf-8",
         )
-        time.sleep(0.2)
-
         worker = Worker(
             TaskStore(self.db_path),
             out_root=self.out_root,

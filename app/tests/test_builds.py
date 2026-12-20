@@ -1373,30 +1373,20 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertEqual(response.json()["error"]["code"], "READ_ONLY")
             self.assertIsNone(self.store.get_setting("build_model_pool"))
 
-
-
-
-
-
-
-
-
-
-
+    def _wait_for_finished_build(self, build_id: str) -> BuildRecord:
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            current = self.store.get_build(build_id)
+            if current is not None and current.state == "FINISHED":
+                return current
+            time.sleep(0.05)
+        self.fail(f"Build {build_id} did not finish: {self.store.get_build(build_id)}")
 
     def test_per_build_wall_clock_budget_times_out(self) -> None:
         adapter = FakeBuildAdapter(self.root, hang=True)
         manager = self._manager(adapter)
         record = manager.start(self.target, max_seconds=1)
-        deadline = time.monotonic() + 8
-        current = None
-        while time.monotonic() < deadline:
-            current = self.store.get_build(record.build_id)
-            if current is not None and current.state == "FINISHED":
-                break
-            time.sleep(0.05)
-        self.assertIsNotNone(current)
-        self.assertEqual(current.state, "FINISHED", current)
+        current = self._wait_for_finished_build(record.build_id)
         self.assertEqual(current.outcome, "failed", current)
         self.assertIn("wall-clock budget", current.error or "")
         self.assertIn("1s", current.error or "")
@@ -1404,17 +1394,43 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertNotIn(record.build_id, adapter.canceled)
         manager.shutdown()
 
-
     def test_per_build_budget_overrides_shorter_global_default(self) -> None:
         adapter = FakeBuildAdapter(self.root, hang=True)
         manager = self._manager(adapter, max_seconds=1)
-        record = manager.start(self.target, max_seconds=4)
-        time.sleep(2)
-        current = self.store.get_build(record.build_id)
-        self.assertIsNotNone(current)
-        self.assertEqual(current.state, "RUNNING", current)
-        self.assertNotIn(record.build_id, adapter.canceled)
-        manager.shutdown()
+        past_default = threading.Event()
+        resume = threading.Event()
+
+        # Advance only the build watcher's clock. Pause after it has checked
+        # the budget at 2s, then let the same watcher reach the 4s deadline.
+        with mock.patch("ecom_crawler.builds.time", wraps=time) as clock:
+            clock.monotonic.return_value = 0.0
+
+            def advance(seconds: float) -> None:
+                if clock.monotonic.return_value >= 2 and not resume.is_set():
+                    past_default.set()
+                    if not resume.wait(5):
+                        raise TimeoutError("budget test did not release the watcher")
+                clock.monotonic.return_value += seconds
+
+            clock.sleep.side_effect = advance
+            record = manager.start(self.target, max_seconds=4)
+            try:
+                self.assertTrue(past_default.wait(5), "watcher stopped at the global limit")
+                current = self.store.get_build(record.build_id)
+                assert current is not None
+                self.assertEqual(current.state, "RUNNING", current)
+                self.assertNotIn(record.build_id, adapter.detached)
+                self.assertNotIn(record.build_id, adapter.canceled)
+                resume.set()
+                current = self._wait_for_finished_build(record.build_id)
+                self.assertEqual(current.outcome, "failed", current)
+                self.assertEqual(current.error_class, "budget", current)
+                self.assertIn("4s", current.error or "")
+                self.assertIn(record.build_id, adapter.detached)
+                self.assertNotIn(record.build_id, adapter.canceled)
+            finally:
+                resume.set()
+                manager.shutdown()
 
     def test_total_wall_clock_budget_overrides_initial_turn_budget(self) -> None:
         adapter = FakeBuildAdapter(self.root, hang=True)
@@ -1422,23 +1438,13 @@ class BuildWorkflowTests(unittest.TestCase):
         record = manager.start(
             self.target, max_seconds=60, max_total_seconds=1
         )
-        deadline = time.monotonic() + 8
-        current = None
-        while time.monotonic() < deadline:
-            current = self.store.get_build(record.build_id)
-            if current is not None and current.state == "FINISHED":
-                break
-            time.sleep(0.05)
-        self.assertIsNotNone(current)
-        self.assertEqual(current.state, "FINISHED", current)
+        current = self._wait_for_finished_build(record.build_id)
         self.assertEqual(current.outcome, "failed", current)
         self.assertEqual(current.error_class, "budget", current)
         self.assertIn("total wall-clock budget", current.error or "")
         self.assertIn(record.build_id, adapter.detached)
         self.assertNotIn(record.build_id, adapter.canceled)
         manager.shutdown()
-
-
 
     def test_explicit_reasoning_switches_override_dev_trace(self) -> None:
         env = {

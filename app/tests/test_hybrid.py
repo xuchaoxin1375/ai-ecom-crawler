@@ -8,11 +8,14 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
+import psutil
 import yaml
 
 from ecom_crawler.execution import run_and_export, run_task
 from ecom_crawler.runtime.rule import RuleError, load_rule
+from ecom_crawler.runtime.store import TaskStore
 from tests.support import serve_http_fixture
 
 RULE_TEMPLATE = """\
@@ -171,6 +174,7 @@ raise SystemExit(3)
 
 ADAPTER_HANG = """\
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -181,7 +185,7 @@ profile = context.get("browser", {}).get("profile_dir")
 if profile:
     Path(profile).mkdir(parents=True, exist_ok=True)
     (Path(profile) / "lock").write_text("x", encoding="utf-8")
-print(json.dumps({"event": "start", "adapter_id": "hang-adapter"}), flush=True)
+print(json.dumps({"event": "start", "adapter_id": "hang-adapter", "pid": os.getpid()}), flush=True)
 time.sleep(60)
 """
 
@@ -371,7 +375,13 @@ class HybridRuntimeTests(unittest.TestCase):
             self.assertTrue((task_dir / "adapter.ndjson").is_file())
 
     def test_adapter_timeout_is_bounded(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, fixture_server() as base:
+        # The hanging fixture never exits voluntarily. Keep the real one-second
+        # budget and process cleanup, omitting only the extra time for a clean exit.
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            fixture_server() as base,
+            patch("ecom_crawler.runtime.runner.ADAPTER_EXIT_GRACE_SECONDS", 0),
+        ):
             root = Path(temporary)
             rule = write_package(root, base, ADAPTER_HANG)
             enable_task_profile(rule)
@@ -395,7 +405,16 @@ class HybridRuntimeTests(unittest.TestCase):
             self.assertEqual(result["outcome"], "FAILED")
             self.assertEqual(result["stop_reason"], "ADAPTER_FAILED")
             self.assertIn("adapter_timeout", result["stop_detail"])
-            self.assertTrue((task_dir / "adapter.ndjson").is_file())
+            context = json.loads((task_dir / "adapter-context.json").read_text(encoding="utf-8"))
+            self.assertEqual(context["limits"]["max_seconds"], 1)
+            self.assertEqual(
+                Path(context["browser"]["profile_dir"]),
+                (task_dir / "adapter-browser-profile").resolve(),
+            )
+            started = json.loads((task_dir / "adapter.ndjson").read_text(encoding="utf-8"))
+            self.assertEqual(started["event"], "start")
+            self.assertFalse(psutil.pid_exists(started["pid"]))
+            self.assertEqual(TaskStore(root / "tasks.db").list_resources("hybrid-timeout-001"), [])
             self.assertFalse((task_dir / "adapter-browser-profile").exists())
 
     def test_hybrid_requires_runtime_and_safe_entrypoint(self) -> None:

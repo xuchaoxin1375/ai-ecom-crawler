@@ -56,6 +56,7 @@ RUNTIME_VERSION = "r06-runtime/0.3"
 UNLIMITED_ITEMS = 2**31 - 1
 UNLIMITED_BATCHES = 100000
 ADAPTER_SAFETY_SECONDS = 7 * 24 * 3600
+ADAPTER_EXIT_GRACE_SECONDS = 5
 MAX_SITEMAP_XML_BYTES = 50 * 1024 * 1024
 
 
@@ -1580,7 +1581,7 @@ class TaskRunner:
             lease_token=self.lease.token,
         )
         try:
-            stdout, stderr = process.communicate(timeout=max_seconds + 5)
+            stdout, stderr = process.communicate(timeout=max_seconds + ADAPTER_EXIT_GRACE_SECONDS)
         except subprocess.TimeoutExpired as exc:
             self._kill_adapter_tree(process)
             try:
