@@ -38,6 +38,8 @@ interface WorkbenchRunSummaryPanelProps {
   selectedTaskId: string | null;
   selectedNode: WorkbenchNode | null;
   selectedRecent: WorkbenchRecentItem | null;
+  selectedStartedAt?: string | null;
+  detachedError?: boolean;
   selectedLabel: string;
   selectedDefinition: WorkbenchDefinition | null;
   selectedState: string | null;
@@ -65,6 +67,8 @@ export function WorkbenchRunSummaryPanel({
   selectedTaskId,
   selectedNode,
   selectedRecent,
+  selectedStartedAt,
+  detachedError,
   selectedLabel,
   selectedDefinition,
   selectedState,
@@ -89,6 +93,10 @@ export function WorkbenchRunSummaryPanel({
       {!selectedTaskId && !selectedNode ? (
         <p className="px-2.5 py-4 text-xs text-ink-3">
           选择一个任务或运行查看任务配置、路径和计数。
+        </p>
+      ) : selectedTaskId && !selectedState ? (
+        <p role="status" className="px-2.5 py-4 text-xs text-ink-3">
+          {detachedError ? "无法读取所选运行，请刷新或重新选择。" : "正在读取所选运行…"}
         </p>
       ) : (
         <div className="space-y-2 px-2.5 py-2">
@@ -128,7 +136,7 @@ export function WorkbenchRunSummaryPanel({
                   value={compactTime(
                     selectedRecent?.started_at ||
                       selectedRecent?.created_at ||
-                      selectedNode?.current_run?.started_at,
+                      selectedStartedAt,
                   )}
                 />
                 <SummaryFact

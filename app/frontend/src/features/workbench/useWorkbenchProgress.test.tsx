@@ -161,6 +161,7 @@ it("requests deduped IDs, applies progress, ingests recent updates and prunes no
 });
 
 it("keeps last trusted entries and asks for calibration on missing or partial samples", async () => {
+  vi.useFakeTimers();
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
@@ -216,14 +217,17 @@ it("keeps last trusted entries and asks for calibration on missing or partial sa
         taskIds: ids,
         nextRequestSeq: () => ++seq,
         onCalibration,
-        refetchIntervalMs: 25,
       }),
     { wrapper: wrapper(client) },
   );
+  const advance = async (ms: number) => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  };
   try {
-    await waitFor(() =>
-      expect(hook.result.current.entries["task-0"].counts.product_candidates).toBe(2),
-    );
+    await advance(1);
+    expect(hook.result.current.entries["task-0"].counts.product_candidates).toBe(2);
     expect(hook.result.current.entries[lastId].counts.product_candidates).toBe(2);
     expect(
       fetchMock.mock.calls
@@ -233,14 +237,13 @@ it("keeps last trusted entries and asks for calibration on missing or partial sa
     ).toEqual([1, 100]);
 
     mode = "partial";
-    await waitFor(() =>
-      expect(onCalibration).toHaveBeenCalledWith(
-        expect.objectContaining({
-          reason: "partial",
-          taskIds: [lastId],
-          timedOut: false,
-        }),
-      ),
+    await advance(2500);
+    expect(onCalibration).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: "partial",
+        taskIds: [lastId],
+        timedOut: false,
+      }),
     );
     expect(hook.result.current.entries["task-0"].counts.processed_products).toBe(1);
     expect(hook.result.current.entries[lastId].counts).toEqual({
@@ -248,14 +251,28 @@ it("keeps last trusted entries and asks for calibration on missing or partial sa
       product_candidates: 2,
     });
 
+    const retries = () =>
+      fetchMock.mock.calls.filter(([input]) => requestIds(input).includes(lastId))
+        .length;
+    await advance(2500);
+    expect(retries()).toBe(2);
+    expect(onCalibration).toHaveBeenCalledTimes(1);
+    // At 5 seconds only the failed ID is retried alongside the regular healthy batch.
+    await advance(2500);
+    expect(retries()).toBe(3);
+    await advance(7500);
+    expect(retries()).toBe(3);
+    expect(
+      fetchMock.mock.calls.filter(([input]) => requestIds(input).length === 100),
+    ).toHaveLength(7);
     mode = "missing";
-    await waitFor(() =>
-      expect(onCalibration).toHaveBeenCalledWith(
-        expect.objectContaining({
-          reason: "missing",
-          taskIds: sortedIds,
-        }),
-      ),
+    await advance(2500);
+    expect(retries()).toBe(4);
+    expect(onCalibration).toHaveBeenCalledWith(
+      expect.objectContaining({
+        reason: "missing",
+        taskIds: sortedIds,
+      }),
     );
     expect(hook.result.current.entries["task-0"].counts.processed_products).toBe(1);
     expect(hook.result.current.entries[lastId].counts.processed_products).toBe(0);
@@ -264,6 +281,7 @@ it("keeps last trusted entries and asks for calibration on missing or partial sa
     client.clear();
     focusManager.setFocused(undefined);
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   }
 });
 
@@ -592,13 +610,12 @@ it("stops polling while hidden and refetches immediately once on return or recon
   }
 });
 
-it("does not re-calibrate the same persistent missing IDs on every poll", async () => {
+it("cools missing IDs independently across selected and visible tiers", async () => {
+  vi.useFakeTimers();
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity } },
   });
-  const fetchMock = vi.fn(() =>
-    Promise.resolve(jsonResponse({ sampled_at_ms: 100, items: [] })),
-  );
+  const fetchMock = vi.fn(async () => jsonResponse({ sampled_at_ms: 100, items: [] }));
   vi.stubGlobal("fetch", fetchMock);
   const onCalibration = vi.fn();
   let seq = 0;
@@ -606,27 +623,35 @@ it("does not re-calibrate the same persistent missing IDs on every poll", async 
   const hook = renderHook(
     () =>
       useWorkbenchProgress({
-        taskIds: ["unlinked-run"],
+        taskIds: ["unlinked-run", "other-run"],
         selectedTaskId: "unlinked-run",
         nextRequestSeq: () => ++seq,
         onCalibration,
-        refetchIntervalMs: 20,
       }),
     { wrapper: wrapper(client) },
   );
+  const advance = async (ms: number) => {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  };
   try {
-    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(3));
-    expect(onCalibration).toHaveBeenCalledTimes(1);
-    expect(onCalibration).toHaveBeenCalledWith(
-      expect.objectContaining({
-        reason: "missing",
-        taskIds: ["unlinked-run"],
-      }),
-    );
+    await advance(1);
+    for (const id of ["unlinked-run", "other-run"]) {
+      expect(onCalibration).toHaveBeenCalledWith(
+        expect.objectContaining({ reason: "missing", taskIds: [id] }),
+      );
+    }
+    await advance(5000);
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(7);
+    expect(onCalibration).toHaveBeenCalledTimes(2);
+    await advance(5000);
+    expect(onCalibration).toHaveBeenCalledTimes(4);
   } finally {
     hook.unmount();
     client.clear();
     focusManager.setFocused(undefined);
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   }
 });

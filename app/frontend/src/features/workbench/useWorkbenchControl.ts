@@ -98,16 +98,20 @@ function statePayloadTaskState(
   return null;
 }
 
+export interface BatchReceipt {
+  taskId: string;
+  opSeq?: number;
+  result?: TaskControlResult;
+}
+
 export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOptions) {
   const queryClient = useQueryClient();
   const [entries, setEntries] = useState<Record<string, WorkbenchControlEntry>>({});
+  const [batch, setBatch] = useState<BatchReceipt[]>([]);
+  const [batchOpen, setBatchOpen] = useState(false);
   const entriesRef = useRef(entries);
   const opSeqRef = useRef(0);
   const fetchSeqRef = useRef(0);
-  const lastStateUpdatedAtRef = useRef(
-    queryClient.getQueryState(WORKBENCH_STATE_KEY)?.dataUpdatedAt ?? 0,
-  );
-
   useEffect(() => {
     if (typeof document === "undefined") return;
     const onVisibilityChange = () => {
@@ -240,7 +244,7 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
         taskId,
         {
           phase: "accepted",
-          action,
+          action: controlTargetReached(action, summary.state) ? null : action,
           receiptState: summary.state,
           notice: null,
           noticeSeq: 0,
@@ -253,7 +257,8 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
       );
     } catch {
       const existing = entriesRef.current[taskId];
-      if (!existing || existing.opSeq !== opSeq) return;
+      if (!existing || existing.opSeq !== opSeq || readbackSeq < existing.stateSeq)
+        return;
       const noticeSeq = beginQueryFetch();
       patchEntry(
         taskId,
@@ -289,23 +294,16 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
       return "stale";
     }
     const acceptSeq = beginQueryFetch();
-    const stateUpdatedAt =
-      queryClient.getQueryState(WORKBENCH_STATE_KEY)?.dataUpdatedAt ?? 0;
-    lastStateUpdatedAtRef.current = Math.max(
-      lastStateUpdatedAtRef.current,
-      stateUpdatedAt,
-    );
     const existing = entriesRef.current[taskId];
     patchEntry(
       taskId,
       {
         phase: "accepted",
-        action,
+        action: controlTargetReached(action, receiptState) ? null : action,
         receiptState,
         notice: null,
         stateSeq: acceptSeq,
         noticeSeq: 0,
-        stateBaselineUpdatedAt: stateUpdatedAt,
         fastConfirmUntil: controlTargetReached(action, receiptState)
           ? 0
           : extendFastConfirmDeadline(Date.now(), existing?.fastConfirmUntil ?? 0),
@@ -379,8 +377,6 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
     const taskId = task.task_id;
     if (entriesRef.current[taskId]?.phase === "submitting") return null;
     const opSeq = ++opSeqRef.current;
-    const stateBaseline =
-      queryClient.getQueryState(WORKBENCH_STATE_KEY)?.dataUpdatedAt ?? 0;
     setAllEntries({
       ...entriesRef.current,
       [taskId]: {
@@ -392,7 +388,6 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
         notice: null,
         stateSeq: 0,
         noticeSeq: 0,
-        stateBaselineUpdatedAt: stateBaseline,
         fastConfirmUntil: 0,
       },
     });
@@ -441,8 +436,6 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
       (taskId) => entriesRef.current[taskId]?.phase !== "submitting",
     );
     if (!runnable.length) return;
-    const stateBaseline =
-      queryClient.getQueryState(WORKBENCH_STATE_KEY)?.dataUpdatedAt ?? 0;
     const nextEntries = { ...entriesRef.current };
     const opSeqs = new Map<string, number>();
     for (const taskId of runnable) {
@@ -457,11 +450,12 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
         notice: null,
         stateSeq: 0,
         noticeSeq: 0,
-        stateBaselineUpdatedAt: stateBaseline,
         fastConfirmUntil: 0,
       };
     }
     setAllEntries(nextEntries);
+    setBatch(unique.map((taskId) => ({ taskId, opSeq: opSeqs.get(taskId) })));
+    setBatchOpen(true);
 
     let calibrationStarted = false;
     function startCalibration(): void {
@@ -474,6 +468,9 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
       runnable.map(async (taskId) => {
         const opSeq = opSeqs.get(taskId) ?? 0;
         const outcome = await requestTaskControl(taskId, action);
+        setBatch((rows) =>
+          rows.map((row) => (row.opSeq === opSeq ? { ...row, result: outcome } : row)),
+        );
         const current = entriesRef.current[taskId];
         if (!current || current.opSeq !== opSeq) return { taskId, outcome };
         if (outcome.status === "rejected") {
@@ -497,47 +494,14 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
     );
 
     const accepted = settled.filter((item) => item.outcome.status === "accepted");
-    const rejected = settled
-      .filter(
-        (
-          item,
-        ): item is {
-          taskId: string;
-          outcome: Extract<TaskControlResult, { status: "rejected" }>;
-        } => item.outcome.status === "rejected",
-      )
-      .map((item) => ({
-        taskId: item.taskId,
-        message: errorMessage(item.outcome.error),
-      }));
-    const unconfirmed = settled
-      .filter(
-        (
-          item,
-        ): item is {
-          taskId: string;
-          outcome: Extract<TaskControlResult, { status: "unconfirmed" }>;
-        } => item.outcome.status === "unconfirmed",
-      )
-      .map((item) => ({ taskId: item.taskId, reason: item.outcome.reason }));
+    const rejected = settled.filter((item) => item.outcome.status === "rejected");
+    const unconfirmed = settled.filter((item) => item.outcome.status === "unconfirmed");
     const skipped = unique.length - runnable.length;
     const label = controlActionLabel(action);
     const parts: string[] = [];
     if (accepted.length) parts.push(`已受理${label} ${accepted.length} 个运行`);
-    if (rejected.length) {
-      parts.push(
-        `未受理 ${rejected.length} 个（${rejected
-          .map((item) => `${item.taskId}：${item.message}`)
-          .join("；")}）`,
-      );
-    }
-    if (unconfirmed.length) {
-      parts.push(
-        `结果未确认 ${unconfirmed.length} 个（${unconfirmed
-          .map((item) => `${item.taskId}：${item.reason}`)
-          .join("；")}）`,
-      );
-    }
+    if (rejected.length) parts.push(`未受理 ${rejected.length} 个`);
+    if (unconfirmed.length) parts.push(`结果未确认 ${unconfirmed.length} 个`);
     if (skipped) parts.push(`另有 ${skipped} 个正在提交，未重复发起`);
     if (!parts.length) return;
     const tone =
@@ -595,9 +559,11 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
         patch.stateSeq = seq;
         if (entry.action && controlTargetReached(entry.action, state)) {
           patch.fastConfirmUntil = 0;
+          patch.action = null;
         }
       }
       if (
+        seq >= entry.stateSeq &&
         entry.notice &&
         (entry.noticeSeq === 0 || seq > entry.noticeSeq) &&
         (source !== "state" || state !== entry.receiptState)
@@ -673,6 +639,9 @@ export function useWorkbenchControl({ readOnly, showToast }: WorkbenchControlOpt
 
   return {
     entries,
+    batch,
+    batchOpen,
+    setBatchOpen,
     isBusy: (taskId: string) => entriesRef.current[taskId]?.phase === "submitting",
     controlTask,
     controlTasks,

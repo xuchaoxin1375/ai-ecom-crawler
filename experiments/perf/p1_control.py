@@ -18,17 +18,16 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import shutil
 import socket
 import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from statistics import median
-from typing import Any, Iterator
+from typing import Any
 from urllib.parse import urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -238,9 +237,11 @@ def wait_task_state(
     last = ""
     while time.monotonic() < until:
         task = api_get(page, origin, f"/api/tasks/{task_id}")
-        last = str(task.get("state"))
+        last = task.get("state")
+        check(isinstance(last, str) and bool(last.strip()), f"task {task_id} has no state")
         if last in states:
             return last
+        check(last not in {"FINISHED", "CANCELLED"}, f"task {task_id} ended early: {last}")
         time.sleep(0.05)
     raise AssertionError(f"task {task_id} did not reach {states}; last={last}")
 
@@ -392,17 +393,6 @@ def summarize(
         ),
         None,
     )
-    post_click = next(
-        (
-            r
-            for r in requests
-            if r["method"] == "POST"
-            and r["url"] == f"/api/tasks/{task_id}/{action}"
-            and click is not None
-            and r["started"] >= click["t"] - 1
-        ),
-        None,
-    )
 
     def first_snapshot(predicate: Any, after: float) -> float | None:
         for snap in snapshots:
@@ -464,7 +454,7 @@ def summarize(
 
 
 def run_normal(origin: str) -> dict[str, Any]:
-    from patchright.sync_api import expect, sync_playwright
+    from patchright.sync_api import sync_playwright
 
     result: dict[str, Any] = {"scenario": "normal"}
     with sync_playwright() as pw:
@@ -522,7 +512,7 @@ def run_normal(origin: str) -> dict[str, Any]:
 
 
 def run_resume_queued(origin: str) -> dict[str, Any]:
-    from patchright.sync_api import expect, sync_playwright
+    from patchright.sync_api import sync_playwright
 
     result: dict[str, Any] = {"scenario": "resume_queued"}
     with sync_playwright() as pw:
@@ -564,7 +554,7 @@ def run_resume_queued(origin: str) -> dict[str, Any]:
 
 
 def run_readback_failure(origin: str, task_id: str) -> dict[str, Any]:
-    from patchright.sync_api import expect, sync_playwright
+    from patchright.sync_api import sync_playwright
 
     result: dict[str, Any] = {"scenario": "readback_failure"}
     with sync_playwright() as pw:
@@ -650,7 +640,6 @@ def run_bulk(origin: str, *, mode: str, task_ids: list[str]) -> dict[str, Any]:
         page = context.new_page()
         page.set_default_timeout(12_000)
         requests = attach_request_log(page)
-        intercept_state = {"paused": 0}
 
         def intercept(route: Any) -> None:
             request = route.request

@@ -61,7 +61,7 @@ import { WorkbenchTaskRulesTab } from "./WorkbenchTaskRulesTab";
 import { taskUrlLockReason } from "./workbenchTaskEdit";
 import { useWorkbenchState, WORKBENCH_STATE_KEY } from "./useWorkbenchState";
 import { mergeWorkbenchTaskDetail, workbenchStateNode } from "./workbenchLive";
-import { workbenchRuntimePollMs } from "./workbenchPolling";
+import { WORKBENCH_POLL, workbenchRuntimePollMs } from "./workbenchPolling";
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -564,7 +564,7 @@ export function WorkbenchTaskDetailPage() {
     queryKey: ["workbench-task-detail", nodeId],
     queryFn: ({ signal }) => getWorkbenchTaskDetail(nodeId, signal),
     enabled: Boolean(nodeId),
-    refetchInterval: 30_000,
+    refetchInterval: WORKBENCH_POLL.detailCalibrationMs,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: "always",
     refetchOnReconnect: "always",
@@ -624,6 +624,7 @@ export function WorkbenchTaskDetailPage() {
       }
     },
     enabled: Boolean(currentRunId),
+    retry: false,
     refetchInterval: () =>
       workbenchRuntimePollMs({
         failures: runtimeFailuresRef.current,

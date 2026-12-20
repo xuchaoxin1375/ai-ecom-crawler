@@ -19,7 +19,8 @@ import {
   observeTreeProgress,
   type WorkbenchProgressEntries,
 } from "./workbenchLive";
-import { workbenchProgressPollMs } from "./workbenchPolling";
+import { LIVE_RUN_STATES } from "./workbenchPageModel";
+import { failureBackoffMs, workbenchProgressPollMs } from "./workbenchPolling";
 
 export interface WorkbenchProgressCalibration {
   reason: "error" | "partial" | "missing" | "conflict" | "timeout";
@@ -43,6 +44,7 @@ export interface UseWorkbenchProgressOptions {
   treePage?: WorkbenchTreePayload | null;
   treeRequestSeq?: number;
   onCalibration?: (information: WorkbenchProgressCalibration) => void;
+  retainUntilCalibrated?: boolean;
   refetchIntervalMs?: number;
 }
 
@@ -55,6 +57,7 @@ export function useWorkbenchProgress({
   treePage,
   treeRequestSeq = 0,
   onCalibration,
+  retainUntilCalibrated,
   refetchIntervalMs,
 }: UseWorkbenchProgressOptions) {
   const idsKey = useMemo(() => {
@@ -86,16 +89,38 @@ export function useWorkbenchProgress({
   const visibleErrorAtRef = useRef(0);
   const selectedFailuresRef = useRef(0);
   const visibleFailuresRef = useRef(0);
-  const lastMissingCalibrationRef = useRef<{ key: string; at: number }>({
-    key: "",
-    at: 0,
-  });
+  const retryById = useRef(new Map<string, { failures: number; retryAt: number }>());
+  const missingCalibration = useRef(new Map<string, number>());
+  // Keep the last accepted counts while the underlying full reads still show
+  // an active run. This does not add any IDs to either polling tier.
+  const retainedIds = useMemo(() => {
+    const keep = new Set(uniqueIds);
+    if (retainUntilCalibrated) {
+      for (const node of treePage?.nodes ?? []) {
+        for (const run of [node.current_run, node.latest_sample_run]) {
+          if (run && LIVE_RUN_STATES.has(run.state)) keep.add(run.task_id);
+        }
+      }
+      for (const run of recentPage?.items ?? []) {
+        if (LIVE_RUN_STATES.has(run.state)) keep.add(run.task_id);
+      }
+    }
+    return keep;
+  }, [uniqueIds, treePage, recentPage, retainUntilCalibrated]);
 
   useLayoutEffect(() => {
     requestedIdsRef.current = uniqueIds;
+    const active = new Set(uniqueIds);
+    for (const map of [retryById.current, missingCalibration.current]) {
+      for (const id of map.keys()) if (!active.has(id)) map.delete(id);
+    }
+  }, [uniqueIds]);
+  useLayoutEffect(() => {
     selectedFailuresRef.current = 0;
+  }, [selectedKey]);
+  useLayoutEffect(() => {
     visibleFailuresRef.current = 0;
-  }, [idsKey, selectedKey, visibleKey, uniqueIds]);
+  }, [visibleKey]);
 
   useEffect(() => {
     onCalibrationRef.current = onCalibration;
@@ -119,9 +144,27 @@ export function useWorkbenchProgress({
     ): Promise<ProgressQueryPayload> => {
       const requestSeq = nextRequestSeq();
       try {
-        const result = await getWorkbenchProgress(ids, signal);
-        if (!signal.aborted) failuresRef.current = 0;
-        return { result, requestSeq, requestedIds: ids };
+        const now = Date.now();
+        const due = ids.filter(
+          (id) => (retryById.current.get(id)?.retryAt ?? 0) <= now,
+        );
+        const result = await getWorkbenchProgress(due, signal);
+        if (!signal.aborted) {
+          const failed = new Set(result.failed_task_ids);
+          for (const id of due) {
+            if (!failed.has(id)) {
+              retryById.current.delete(id);
+              continue;
+            }
+            const failures = (retryById.current.get(id)?.failures ?? 0) + 1;
+            retryById.current.set(id, {
+              failures,
+              retryAt: Date.now() + (failureBackoffMs(failures) ?? 0),
+            });
+          }
+          failuresRef.current = 0;
+        }
+        return { result, requestSeq, requestedIds: due };
       } catch (error) {
         if (!signal.aborted) failuresRef.current += 1;
         throw error;
@@ -167,51 +210,25 @@ export function useWorkbenchProgress({
   });
 
   useLayoutEffect(() => {
-    const active = new Set(uniqueIds);
     commitEntries((current) => {
-      let changed = false;
-      const next: WorkbenchProgressEntries = {};
-      for (const [taskId, entry] of Object.entries(current)) {
-        if (active.has(taskId)) next[taskId] = entry;
-        else changed = true;
-      }
-      return changed ? next : current;
+      let next = current;
+      if (recentPage)
+        next = observeRecentProgress(next, recentPage, recentRequestSeq).entries;
+      if (treePage) next = observeTreeProgress(next, treePage, treeRequestSeq).entries;
+      const stale = Object.keys(next).filter((id) => !retainedIds.has(id));
+      if (!stale.length) return next;
+      const kept = { ...next };
+      for (const id of stale) delete kept[id];
+      return kept;
     });
-  }, [idsKey, uniqueIds, commitEntries]);
-
-  useLayoutEffect(() => {
-    if (!recentPage || recentRequestSeq <= 0) return;
-    const active = new Set(requestedIdsRef.current);
-    if (!active.size) return;
-    commitEntries((current) => {
-      const observed = observeRecentProgress(current, recentPage, recentRequestSeq);
-      let changed = false;
-      const next: WorkbenchProgressEntries = {};
-      for (const [taskId, entry] of Object.entries(observed.entries)) {
-        if (active.has(taskId)) next[taskId] = entry;
-        else changed = true;
-      }
-      if (!changed && observed.entries !== current) return observed.entries;
-      return changed ? next : current;
-    });
-  }, [recentPage, recentRequestSeq, commitEntries]);
-
-  useLayoutEffect(() => {
-    if (!treePage || treeRequestSeq <= 0) return;
-    const active = new Set(requestedIdsRef.current);
-    if (!active.size) return;
-    commitEntries((current) => {
-      const observed = observeTreeProgress(current, treePage, treeRequestSeq);
-      let changed = false;
-      const next: WorkbenchProgressEntries = {};
-      for (const [taskId, entry] of Object.entries(observed.entries)) {
-        if (active.has(taskId)) next[taskId] = entry;
-        else changed = true;
-      }
-      if (!changed && observed.entries !== current) return observed.entries;
-      return changed ? next : current;
-    });
-  }, [treePage, treeRequestSeq, commitEntries]);
+  }, [
+    recentPage,
+    recentRequestSeq,
+    treePage,
+    treeRequestSeq,
+    retainedIds,
+    commitEntries,
+  ]);
 
   const ingestPayload = useCallback(
     (payload: ProgressQueryPayload | undefined) => {
@@ -223,15 +240,21 @@ export function useWorkbenchProgress({
         payload.result.batches,
         payload.requestSeq,
       );
+      // Only consume data for the current tier. Late payloads cannot remove
+      // snapshots retained for another run awaiting its final read.
       commitEntries((current) => {
-        let changed = false;
-        const next: WorkbenchProgressEntries = {};
-        for (const [taskId, entry] of Object.entries(merged.entries)) {
-          if (active.has(taskId)) next[taskId] = entry;
-          else changed = true;
+        let next = current;
+        for (const id of payload.requestedIds) {
+          if (
+            !active.has(id) ||
+            !merged.entries[id] ||
+            current[id] === merged.entries[id]
+          )
+            continue;
+          if (next === current) next = { ...current };
+          next[id] = merged.entries[id];
         }
-        if (!changed && merged.entries !== current) return merged.entries;
-        return changed ? next : current;
+        return next;
       });
       const conflicts = merged.conflicts.filter((taskId) => active.has(taskId));
       const failed = payload.result.failed_task_ids.filter((taskId) =>
@@ -249,18 +272,14 @@ export function useWorkbenchProgress({
             (taskId) => active.has(taskId) && !returned.has(taskId),
           )
         : [];
-      let shouldCalibrateMissing = false;
-      if (missing.length) {
-        const missingKey = [...missing].sort().join("\u0000");
-        const now = Date.now();
-        shouldCalibrateMissing =
-          missingKey !== lastMissingCalibrationRef.current.key ||
-          now - lastMissingCalibrationRef.current.at >= 10_000;
-        if (shouldCalibrateMissing) {
-          lastMissingCalibrationRef.current = { key: missingKey, at: now };
-        }
-      }
-      if (!failed.length && !conflicts.length && !shouldCalibrateMissing) {
+      const now = Date.now();
+      for (const id of returned) missingCalibration.current.delete(id);
+      const missingDue = missing.filter(
+        (id) =>
+          !failed.includes(id) && (missingCalibration.current.get(id) ?? 0) <= now,
+      );
+      for (const id of missingDue) missingCalibration.current.set(id, now + 10_000);
+      if (!failed.length && !conflicts.length && !missingDue.length) {
         return;
       }
       const reason: WorkbenchProgressCalibration["reason"] =
@@ -273,13 +292,7 @@ export function useWorkbenchProgress({
             : "missing";
       onCalibrationRef.current?.({
         reason,
-        taskIds: [
-          ...new Set([
-            ...failed,
-            ...conflicts,
-            ...(shouldCalibrateMissing ? missing : []),
-          ]),
-        ],
+        taskIds: [...new Set([...failed, ...conflicts, ...missingDue])],
         timedOut: payload.result.timed_out,
         message: payload.result.failures[0]?.message,
       });

@@ -256,6 +256,14 @@ export async function requestTaskControl(
     payload = await postTaskControl(taskId, action);
   } catch (error) {
     if (error instanceof ApiError) {
+      // The server may have committed before a gateway lost the response.
+      if (error.status >= 500 || error.status === 408) {
+        return {
+          status: "unconfirmed",
+          reason: `HTTP ${error.status}，请求结果待核对`,
+          error,
+        };
+      }
       return { status: "rejected", error };
     }
     if (error instanceof TaskControlTimeoutError) {

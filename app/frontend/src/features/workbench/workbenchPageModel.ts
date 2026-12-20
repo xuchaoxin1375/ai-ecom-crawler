@@ -149,7 +149,7 @@ export function progressForCounts(
 ): WorkbenchProgressCounts {
   const value = counts || {};
   const processed = Number(value.processed_products || 0);
-  const total = Number(value.product_candidates || value.discovered_urls || 0);
+  const total = Number(value.product_candidates ?? 0);
   return {
     processed,
     total,

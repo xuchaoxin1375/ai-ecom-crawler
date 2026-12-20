@@ -341,7 +341,6 @@ function controlEntry(
     notice: null,
     stateSeq: 1,
     noticeSeq: 0,
-    stateBaselineUpdatedAt: 0,
     ...overrides,
   };
 }
@@ -594,21 +593,21 @@ describe("SPEC-159B shared progress", () => {
     });
     expect(
       progressForCounts({
-        processed_products: 2,
+        processed_products: 0,
         product_candidates: 0,
         discovered_urls: 8,
-        valid_products: 1,
-        failed_products: 1,
+        valid_products: 0,
+        failed_products: 0,
         excluded_products: 0,
       }),
-    ).toMatchObject({ processed: 2, total: 8, percent: 25 });
+    ).toMatchObject({ processed: 0, total: 0, percent: 0 });
 
     const baseTree = progressTree({
       processed_products: 0,
       product_candidates: 2,
       valid_products: 0,
-      failed_products: 1,
-      excluded_products: 1,
+      failed_products: 0,
+      excluded_products: 0,
     });
     const merged = mergeWorkbenchProgressBatches(
       {},
@@ -620,7 +619,7 @@ describe("SPEC-159B shared progress", () => {
             counts: {
               processed_products: 1,
               product_candidates: 3,
-              valid_products: 1,
+              valid_products: 0,
               failed_products: 0,
             },
           },
@@ -636,7 +635,7 @@ describe("SPEC-159B shared progress", () => {
     expect(updated?.counts).toMatchObject({
       processed_products: 1,
       product_candidates: 3,
-      valid_products: 1,
+      valid_products: 0,
       failed_products: 0,
       excluded_products: 1,
     });

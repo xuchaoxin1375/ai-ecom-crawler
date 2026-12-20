@@ -41,6 +41,7 @@ from experiments.perf.p1_control import (
     install_browser,
     live_server,
     sha256,
+    wait_task_state,
 )
 from experiments.perf.p1_progress import (
     finish_task,
@@ -412,10 +413,15 @@ class StatePoller:
                     f"{self.origin}/api/tasks/{self.task_id}", timeout=2
                 ) as response:
                     payload = json.loads(response.read().decode("utf-8"))
-                state = str(payload.get("state"))
+                state = payload.get("state")
+                if not isinstance(state, str) or not state.strip():
+                    self.last_error = "missing task state"
+                    return
                 if state != last:
                     self.transitions.append({"t": epoch_ms(), "state": state})
                     last = state
+                if state in {"CANCELLED", "FINISHED"}:
+                    return
             except (OSError, ValueError) as error:
                 self.last_error = str(error)
             time.sleep(0.015)
@@ -457,12 +463,7 @@ def scenario_phase(rounds: int) -> dict[str, Any]:
                 check(response.status == 202, f"start failed: {response.status} {response.text()}")
                 task_id = response.json()["task"]["task_id"]
                 result["task_id"] = task_id
-                until = time.monotonic() + 10
-                while time.monotonic() < until:
-                    state = page.request.get(f"{origin}/api/tasks/{task_id}").json().get("state")
-                    if state == "RUNNING":
-                        break
-                    page.wait_for_timeout(50)
+                wait_task_state(page, origin, task_id, {"RUNNING"}, timeout_s=10)
                 page.goto(f"{origin}/workbench", wait_until="domcontentloaded")
                 install_browser(page, origin)
                 install_snapshot(page)
@@ -603,20 +604,16 @@ def scenario_phase(rounds: int) -> dict[str, Any]:
                     headers={"Origin": origin, "X-Requested-With": "XMLHttpRequest"},
                     data={},
                 )
-                if cleanup.status == 202:
-                    until_cleanup = time.monotonic() + 8
-                    while time.monotonic() < until_cleanup:
-                        state = page.request.get(
-                            f"{origin}/api/tasks/{task_id}"
-                        ).json().get("state")
-                        if state in {"CANCELLED", "FINISHED"}:
-                            break
-                        page.wait_for_timeout(50)
+                check(cleanup.status == 202, f"cancel request failed: {cleanup.status}")
+                wait_task_state(page, origin, task_id, {"CANCELLED"}, timeout_s=8)
             finally:
-                if poller is not None:
-                    poller.stop()
-                page.close()
-                browser.close()
+                try:
+                    if poller is not None:
+                        poller.stop()
+                finally:
+                    browser.close()
+            if poller is not None:
+                check(not poller.last_error, f"invalid state measurement: {poller.last_error}")
     return result
 
 
@@ -942,9 +939,12 @@ def scenario_batch_fallback() -> dict[str, Any]:
                 data = collect_snapshots(page)
                 click_t = click_time(data, "暂停")
                 check(click_t is not None, "batch pause click time missing")
-                expect(page.get_by_role("row", name=f"运行 {task_ids[0]}，暂停中")).to_be_visible(
-                    timeout=5_000
-                )
+                dialog = page.get_by_role("dialog", name="批量暂停回执")
+                first_row = page.get_by_role("row", name=f"运行 {task_ids[0]}，暂停中")
+                expect(dialog.or_(first_row).first).to_be_visible(timeout=5_000)
+                if dialog.is_visible():
+                    page.get_by_role("button", name="关闭回执").click()
+                expect(first_row).to_be_visible(timeout=5_000)
                 ledger_states = {
                     task_id: page.request.get(f"{origin}/api/tasks/{task_id}").json().get(
                         "state"

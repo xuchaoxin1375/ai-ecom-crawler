@@ -26,6 +26,7 @@ import {
   tree,
 } from "./workbenchPageFixtures";
 import { collectRunningTaskIds, useWorkbenchControl } from "./useWorkbenchControl";
+import { useWorkbenchState } from "./useWorkbenchState";
 import { activeFastConfirmUntil } from "./workbenchPolling";
 
 setupWorkbenchPage();
@@ -863,58 +864,43 @@ describe("SPEC-159C phase refresh merging", () => {
       },
       recentPage([runningItem("web-1")]),
     );
-    renderWorkbench();
-    const row = await screen.findByRole("row", { name: "运行 web-1，运行中" });
-    await waitFor(() => expect(treeCalls).toBe(1));
-    expect(recentCalls).toBe(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "暂停 web-1" }));
-    await waitFor(() => expect(row).toHaveTextContent("暂停中"));
-    const stateAtPause = stateCalls;
-    await waitFor(() => expect(stateCalls).toBeGreaterThanOrEqual(stateAtPause + 2), {
-      timeout: 2_000,
-    });
-    expect(treeCalls).toBe(1);
-    expect(recentCalls).toBe(1);
-
-    serverState = "PAUSED";
-    progressState = "PAUSED";
-    await waitFor(() =>
-      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
-        "已暂停",
-      ),
-    );
-    await waitFor(() => expect(treeCalls).toBe(2), { timeout: 2_000 });
-    expect(recentCalls).toBe(2);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(treeCalls).toBe(2);
-    expect(recentCalls).toBe(2);
-
-    fireEvent.click(screen.getByRole("button", { name: "继续 web-1" }));
-    await waitFor(() =>
-      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
-        "排队中",
-      ),
-    );
-    const stateAtResume = stateCalls;
-    await waitFor(() => expect(stateCalls).toBeGreaterThanOrEqual(stateAtResume + 2), {
-      timeout: 2_000,
-    });
-    expect(treeCalls).toBe(2);
-    expect(recentCalls).toBe(2);
-
-    serverState = "RUNNING";
-    progressState = "RUNNING";
-    await waitFor(() =>
-      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
-        "运行中",
-      ),
-    );
-    await waitFor(() => expect(treeCalls).toBe(3), { timeout: 2_000 });
-    expect(recentCalls).toBe(3);
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(treeCalls).toBe(3);
-    expect(recentCalls).toBe(3);
+    vi.useFakeTimers();
+    const advance = async (ms: number) => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    };
+    try {
+      renderWorkbench();
+      await advance(5);
+      await advance(5);
+      expect(
+        screen.getByRole("heading", { level: 1, name: "采集工作台" }),
+      ).toBeInTheDocument();
+      const row = screen.getByRole("row", { name: "运行 web-1，运行中" });
+      expect([treeCalls, recentCalls]).toEqual([1, 1]);
+      for (const [action, transition, target, label, reads] of [
+        ["暂停", "暂停中", "PAUSED", "已暂停", 2],
+        ["继续", "排队中", "RUNNING", "运行中", 3],
+      ] as const) {
+        fireEvent.click(screen.getByRole("button", { name: action + " web-1" }));
+        await advance(10);
+        expect(row).toHaveTextContent(transition);
+        const before = stateCalls;
+        await advance(810);
+        expect(stateCalls - before).toBe(2);
+        expect([treeCalls, recentCalls]).toEqual([reads - 1, reads - 1]);
+        serverState = progressState = target;
+        await advance(400);
+        await advance(10);
+        expect(row).toHaveTextContent(label);
+        expect([treeCalls, recentCalls]).toEqual([reads, reads]);
+        await advance(250);
+        expect([treeCalls, recentCalls]).toEqual([reads, reads]);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -1008,17 +994,21 @@ describe("SPEC-159A bulk pause results and targets", () => {
         fireEvent.click(screen.getByRole("button", { name: "暂停所选" }));
       }
 
+      const dialog = await screen.findByRole("dialog", { name: "批量暂停回执" });
       expect(
-        await screen.findByText(
-          /已受理暂停 1 个运行；未受理 1 个（web-2：cannot pause task web-2 in state FINISHED）；结果未确认 1 个（web-3：网络请求未完成）/,
-        ),
-      ).toBeInTheDocument();
+        await within(dialog).findByText(/已处理 3\/3 · 已受理 1 · 未受理 1 · 待确认 1/),
+      ).toBeVisible();
       expect(
-        await screen.findByText(
-          /^web-2：未受理：cannot pause task web-2 in state FINISHED$/,
-        ),
+        within(dialog).getByText(/未受理：cannot pause task web-2 in state FINISHED/),
+      ).toBeVisible();
+      expect(within(dialog).getByText(/结果未确认：网络请求未完成/)).toBeVisible();
+      fireEvent.click(within(dialog).getByRole("button", { name: "关闭回执" }));
+      fireEvent.click(screen.getByRole("button", { name: /查看暂停回执/ }));
+      expect(screen.getByRole("dialog")).toHaveTextContent("web-3");
+      fireEvent.click(screen.getByRole("button", { name: "关闭回执" }));
+      expect(
+        await screen.findByText(/已受理暂停 1 个运行；未受理 1 个；结果未确认 1 个/),
       ).toBeInTheDocument();
-      expect(await screen.findByText(/^web-3：结果未确认/)).toBeInTheDocument();
       expect(postCalls("/api/tasks/web-1/pause")).toBe(1);
       expect(postCalls("/api/tasks/web-2/pause")).toBe(1);
       expect(postCalls("/api/tasks/web-3/pause")).toBe(1);
@@ -1036,4 +1026,83 @@ describe("SPEC-159A bulk pause results and targets", () => {
       ).toBe(true);
     },
   );
+});
+
+it("ignores a state read dispatched before the second batch receipt", async () => {
+  const delayedState = deferred<Response>();
+  const delayedReceipt = deferred<Response>();
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  function wrapper({ children }: { children: ReactNode }) {
+    return <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  }
+  const readStarted = deferred<void>();
+  const receipt = (task_id: string) =>
+    Response.json({ accepted: true, task_id, state: "PAUSING", archived_at: null });
+  let calls = 0;
+  stubWith(
+    (_url, path) => {
+      if (path !== "/api/workbench/state") return;
+      if (++calls === 1) return Response.json({ revision: "initial", nodes: [] });
+      readStarted.resolve();
+      return delayedState.promise;
+    },
+    {
+      control: (id) => (id === "web-1" ? receipt(id) : delayedReceipt.promise),
+      task: (id) =>
+        Response.json(
+          runningItem(id, { state: id === "web-2" ? "PAUSED" : "PAUSING" }),
+        ),
+    },
+  );
+  const hook = renderHook(
+    () => {
+      const control = useWorkbenchControl({ readOnly: false, showToast: vi.fn() });
+      const state = useWorkbenchState(undefined, true, { control });
+      return { control, state };
+    },
+    { wrapper },
+  );
+  try {
+    await waitFor(() => expect(hook.result.current.state.isSuccess).toBe(true));
+    await act(async () => {
+      const batch = hook.result.current.control.controlTasks(
+        ["web-1", "web-2"],
+        "pause",
+      );
+      await readStarted.promise;
+      delayedReceipt.resolve(receipt("web-2"));
+      await batch;
+    });
+    const phase = () => hook.result.current.control.entries["web-2"]?.receiptState;
+    await waitFor(() => expect(phase()).toBe("PAUSED"));
+    delayedState.resolve(
+      Response.json({
+        revision: "earlier",
+        nodes: [
+          {
+            node_id: "n-2",
+            parent_id: null,
+            current_run: {
+              task_id: "web-2",
+              state: "RUNNING",
+              updated_at: date,
+              outcome: null,
+            },
+            latest_sample_run: null,
+            build: null,
+          },
+        ],
+      }),
+    );
+    await waitFor(() =>
+      expect(hook.result.current.state.data?.revision).toBe("earlier"),
+    );
+    expect(phase()).toBe("PAUSED");
+  } finally {
+    hook.unmount();
+    client.clear();
+  }
 });

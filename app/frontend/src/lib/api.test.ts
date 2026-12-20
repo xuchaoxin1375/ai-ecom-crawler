@@ -104,6 +104,22 @@ describe("requestTaskControl receipt handling", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("/api/tasks/task-1/pause");
   });
 
+  it.each([408, 500, 502, 503, 504])(
+    "reconciles an ambiguous HTTP %i without retrying the POST",
+    async (status) => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse({ error: { message: "upstream failure" } }, status),
+        );
+      vi.stubGlobal("fetch", fetchMock);
+      expect(await requestTaskControl("task-1", "pause")).toMatchObject({
+        status: "unconfirmed",
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("separates an explicit rejection from an unconfirmed result", async () => {
     const fetchMock = vi
       .fn()

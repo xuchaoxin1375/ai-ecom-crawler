@@ -48,6 +48,7 @@ import {
   dismissWorkbenchRecentBulk,
   dissolveWorkbenchGroup,
   getSystemInfo,
+  getTask,
   getWorkbenchRecent,
   getWorkbenchStartPreview,
   getWorkbenchTree,
@@ -110,12 +111,17 @@ import {
   applyWorkbenchProgressToTree,
   controlHintForEntry,
   mergeWorkbenchRecent,
+  selectedNodeRun,
   mergeWorkbenchTree,
   workbenchProgressTaskIds,
 } from "./workbenchLive";
 import { useWorkbenchProgress } from "./useWorkbenchProgress";
 import { collectRunningTaskIds, useWorkbenchControl } from "./useWorkbenchControl";
-import { activeFastConfirmUntil, workbenchRecentPollMs } from "./workbenchPolling";
+import {
+  WORKBENCH_POLL,
+  activeFastConfirmUntil,
+  workbenchRecentPollMs,
+} from "./workbenchPolling";
 import { Toast, useToast } from "../../components/ui/Toast";
 import { WorkbenchContextMenu } from "./WorkbenchContextMenu";
 import {
@@ -191,6 +197,7 @@ import {
   TOP_PANE,
   TREE_PANE,
 } from "./workbenchPageModel";
+import { WorkbenchControlResults } from "./WorkbenchControlResults";
 import { createWorkbenchRecentColumns } from "./workbenchRecentColumns";
 import { createWorkbenchMenus } from "./workbenchMenus";
 import {
@@ -198,6 +205,9 @@ import {
   type WorkbenchTreeRowContext,
 } from "./workbenchTreeRow";
 
+// Cached query data outlives a page mount. Never restart its ordering clock on navigation.
+let sourceSeq = 0;
+const nextSourceRequestSeq = () => ++sourceSeq;
 const workbenchResponseSeq = new WeakMap<object, number>();
 
 function abortedRequestError(): Error {
@@ -349,24 +359,13 @@ export function WorkbenchPage() {
   });
   const readOnly = Boolean(systemQuery.data?.runtime.read_only);
   const control = useWorkbenchControl({ readOnly, showToast });
-  const controlRef = useRef(control);
-  controlRef.current = control;
-  const lastStateSnapshotRef = useRef<{ data: unknown; updatedAt: number }>({
-    data: null,
-    updatedAt: 0,
-  });
-  const sourceSeqRef = useRef(0);
-  const nextSourceRequestSeq = useCallback(() => {
-    sourceSeqRef.current += 1;
-    return sourceSeqRef.current;
-  }, []);
   const latestTreeRef = useRef<{ seq: number; data: WorkbenchTreePayload } | null>(
     null,
   );
   const latestRecentRef = useRef(
     new Map<string, { seq: number; data: WorkbenchRecentPage }>(),
   );
-  const recentFailuresRef = useRef(0);
+  const recentFailuresRef = useRef({ key: "", count: 0 });
   const fastConfirmUntil = useMemo(
     () => activeFastConfirmUntil(control.entries),
     [control.entries],
@@ -388,7 +387,7 @@ export function WorkbenchPage() {
       control.reconcileTreeData(data, controlSeq);
       return data;
     },
-    refetchInterval: 30_000,
+    refetchInterval: WORKBENCH_POLL.treeCalibrationMs,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: "always",
     refetchOnReconnect: "always",
@@ -403,9 +402,15 @@ export function WorkbenchPage() {
       let data: WorkbenchRecentPage;
       try {
         data = await getWorkbenchRecent({ scope, q: queryValue || undefined }, signal);
-        if (!signal.aborted) recentFailuresRef.current = 0;
+        if (!signal.aborted) recentFailuresRef.current = { key: recentKey, count: 0 };
       } catch (error) {
-        if (!signal.aborted) recentFailuresRef.current += 1;
+        if (!signal.aborted) {
+          const previous = recentFailuresRef.current;
+          recentFailuresRef.current = {
+            key: recentKey,
+            count: previous.key === recentKey ? previous.count + 1 : 1,
+          };
+        }
         throw error;
       }
       if (signal.aborted) throw abortedRequestError();
@@ -419,10 +424,14 @@ export function WorkbenchPage() {
       control.reconcileRecentData(data, controlSeq);
       return data;
     },
+    retry: false,
     refetchInterval: (query) => {
       const items = query.state.data?.items ?? [];
       return workbenchRecentPollMs({
-        failures: recentFailuresRef.current,
+        failures:
+          recentFailuresRef.current.key === recentKey
+            ? recentFailuresRef.current.count
+            : 0,
         hasActive: items.some((item) => LIVE_RUN_STATES.has(item.state)),
       });
     },
@@ -434,6 +443,7 @@ export function WorkbenchPage() {
   });
   const liveStateQuery = useWorkbenchState(undefined, true, {
     fastConfirmUntil,
+    control,
   });
   const liveState = liveStateQuery.isError ? undefined : liveStateQuery.data;
   const mergedTree = useMemo(
@@ -461,7 +471,7 @@ export function WorkbenchPage() {
   const calibrateWorkbenchData = useCallback(() => {
     void refetchTree({ cancelRefetch: false });
     void refetchRecent({ cancelRefetch: false });
-    void refetchLiveState();
+    void refetchLiveState({ cancelRefetch: false });
   }, [refetchLiveState, refetchRecent, refetchTree]);
 
   useEffect(() => {
@@ -480,22 +490,6 @@ export function WorkbenchPage() {
     if (liveBuildKey)
       void queryClient.invalidateQueries({ queryKey: ["workbench-task-rules"] });
   }, [liveBuildKey, queryClient]);
-
-  useEffect(() => {
-    const data = liveStateQuery.data;
-    const updatedAt = liveStateQuery.dataUpdatedAt;
-    if (
-      liveStateQuery.isError ||
-      !data ||
-      (data === lastStateSnapshotRef.current.data &&
-        updatedAt === lastStateSnapshotRef.current.updatedAt)
-    ) {
-      return;
-    }
-    lastStateSnapshotRef.current = { data, updatedAt };
-    const seq = controlRef.current.beginQueryFetch();
-    controlRef.current.reconcileStateData(data, seq);
-  }, [liveStateQuery.data, liveStateQuery.dataUpdatedAt, liveStateQuery.isError]);
 
   const rawStateTree = mergedTree?.tree ?? treeQuery.data;
   const stateTree = useMemo(
@@ -561,7 +555,7 @@ export function WorkbenchPage() {
     baseRecentItems.find((item) => item.task_id === effectiveSelectedTaskId) ?? null;
   const preliminarySelectedState =
     preliminarySelectedRecent?.state ??
-    preliminarySelectedNode?.current_run?.state ??
+    selectedNodeRun(preliminarySelectedNode, effectiveSelectedTaskId)?.state ??
     null;
   const progressIds = useMemo(
     () =>
@@ -597,16 +591,22 @@ export function WorkbenchPage() {
     taskIds: progressIds,
     selectedTaskId: selectedActive ? effectiveSelectedTaskId : null,
     nextRequestSeq: nextSourceRequestSeq,
-    recentPage: rawVisibleRecent,
+    recentPage: recentQuery.isPlaceholderData ? undefined : recentQuery.data,
     recentRequestSeq: recentSourceSeq,
-    treePage: rawStateTree,
+    treePage: treeQuery.data,
+    retainUntilCalibrated: true,
     treeRequestSeq: treeSourceSeq,
     onCalibration: calibrateWorkbenchData,
   });
   const treeProgress = useMemo(
     () =>
       rawStateTree
-        ? applyWorkbenchProgressToTree(rawStateTree, progress.entries, treeSourceSeq)
+        ? applyWorkbenchProgressToTree(
+            rawStateTree,
+            progress.entries,
+            treeSourceSeq,
+            true,
+          )
         : null,
     [progress.entries, rawStateTree, treeSourceSeq],
   );
@@ -621,6 +621,7 @@ export function WorkbenchPage() {
             rawVisibleRecent,
             progress.entries,
             recentSourceSeq,
+            true,
           )
         : null,
     [progress.entries, rawVisibleRecent, recentSourceSeq],
@@ -753,9 +754,32 @@ export function WorkbenchPage() {
   const selectedNode = nodes.find((node) => node.node_id === selectedNodeId) ?? null;
   const selectedRecent =
     recentItems.find((item) => item.task_id === selectedTaskId) ?? null;
-  const selectedRun = selectedNode?.current_run ?? null;
-  const selectedState = selectedRecent?.state ?? selectedRun?.state ?? null;
-  const selectedOutcome = selectedRecent?.outcome ?? selectedRun?.outcome ?? null;
+  const nodeRun = selectedNodeRun(selectedNode, selectedTaskId);
+  // A filtered-out historical run still owns its summary. Never borrow a sibling's counts.
+  const detached = useQuery({
+    queryKey: ["task", selectedTaskId],
+    enabled: Boolean(
+      selectedTaskId &&
+      !selectedRecent &&
+      !nodeRun &&
+      recentQuery.isSuccess &&
+      !recentQuery.isPlaceholderData,
+    ),
+    queryFn: ({ signal }) => getTask(selectedTaskId!, signal),
+    retry: false,
+    refetchInterval: (query) =>
+      query.state.data && LIVE_RUN_STATES.has(query.state.data.state)
+        ? WORKBENCH_POLL.recentActiveMs
+        : false,
+  });
+  const selectedRun =
+    selectedRecent ??
+    nodeRun ??
+    (selectedTaskId && detached.data?.task_id === selectedTaskId
+      ? detached.data
+      : null);
+  const selectedState = selectedRun?.state ?? null;
+  const selectedOutcome = selectedRun?.outcome ?? null;
   const selectedTaskUrl = selectedTaskId
     ? `/tasks/${encodeURIComponent(selectedTaskId)}`
     : null;
@@ -934,7 +958,7 @@ export function WorkbenchPage() {
 
   function selectRecent(item: WorkbenchRecentItem) {
     clearAutoSelection();
-    if (item.node_id) setSelectedNodeId(item.node_id);
+    setSelectedNodeId(item.node_id);
     setSelectedTaskId(item.task_id);
   }
 
@@ -2243,8 +2267,7 @@ export function WorkbenchPage() {
     selectedRecent?.path ??
     selectedNode?.path ??
     (selectedRecent?.node_id || selectedNode ? "根目录" : "未加入任务树");
-  const detailCounts =
-    selectedRecent?.counts ?? selectedNode?.current_run?.counts ?? {};
+  const detailCounts = selectedRun?.counts ?? {};
   const selectedProgress = progressForCounts(detailCounts);
   const selectedValidity = dataValidityCopy(selectedNode?.data_validity);
   const selectedRequestTotal = recentRequestCount(selectedRecent);
@@ -2306,7 +2329,9 @@ export function WorkbenchPage() {
       text: string;
       dismissible: boolean;
     }> = [];
+    const batchOps = new Set(control.batch.map((row) => row.opSeq));
     for (const entry of Object.values(control.entries)) {
+      if (batchOps.has(entry.opSeq)) continue;
       if (entry.notice) {
         list.push({
           taskId: entry.taskId,
@@ -2327,7 +2352,7 @@ export function WorkbenchPage() {
       }
     }
     return list;
-  }, [control.entries]);
+  }, [control.entries, control.batch]);
   const controlNoticeTone = controlNotices.some((notice) => notice.tone === "danger")
     ? "danger"
     : controlNotices.some((notice) => notice.tone === "warning")
@@ -2344,11 +2369,21 @@ export function WorkbenchPage() {
 
   return (
     <div className="flex min-h-[calc(100vh-3.5rem)] flex-col xl:h-[calc(100vh-3.5rem)]">
+      <h1 className="sr-only">采集工作台</h1>
       {readOnly ? (
         <p className="border-b border-line bg-info-soft px-2.5 py-1.5 text-xs text-info">
           只读预览：只能查看任务目录、最近运行和运行事件；新建、开始采集、控制和隐藏入口已禁用。
         </p>
       ) : null}
+      {control.batch.length > 0 && (
+        <div className="border-b border-line px-2.5 py-1" data-p1-notice>
+          <WorkbenchControlResults
+            rows={control.batch}
+            open={control.batchOpen}
+            onOpenChange={control.setBatchOpen}
+          />
+        </div>
+      )}
       {controlNotices.length ? (
         <div
           className="border-b border-line bg-surface-muted px-2.5 py-2"
@@ -2362,13 +2397,14 @@ export function WorkbenchPage() {
                     {`${notice.taskId}：${notice.text}`}
                   </span>
                   {notice.dismissible ? (
-                    <button
-                      type="button"
-                      className="ml-2 text-xs underline"
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="ml-2"
                       onClick={() => control.dismissNotice(notice.taskId)}
                     >
-                      关闭
-                    </button>
+                      关闭提示
+                    </Button>
                   ) : null}
                 </li>
               ))}
@@ -3360,6 +3396,13 @@ export function WorkbenchPage() {
                 selectedTaskId={selectedTaskId}
                 selectedNode={selectedNode}
                 selectedRecent={selectedRecent}
+                selectedStartedAt={
+                  selectedRun?.started_at ||
+                  (selectedRun && "created_at" in selectedRun
+                    ? selectedRun.created_at
+                    : null)
+                }
+                detachedError={!selectedRun && detached.isError}
                 selectedLabel={selectedLabel}
                 selectedDefinition={selectedDefinition}
                 selectedState={selectedState}
@@ -3749,7 +3792,7 @@ export function WorkbenchPage() {
           )
         }
       />
-      <Toast toast={toast} onDismiss={dismissToast} />
+      {!control.batchOpen && <Toast toast={toast} onDismiss={dismissToast} />}
     </div>
   );
 }

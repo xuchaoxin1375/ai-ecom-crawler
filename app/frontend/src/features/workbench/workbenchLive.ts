@@ -55,7 +55,9 @@ function mergeRun<T extends WorkbenchStateRun & { can_continue?: boolean }>(
   if (!changedPhase(current, live)) return current;
   return {
     ...current,
-    ...live,
+    state: live.state,
+    updated_at: live.updated_at,
+    outcome: live.outcome,
     ...(current.can_continue && current.state !== live.state
       ? { can_continue: false }
       : {}),
@@ -91,6 +93,7 @@ export function mergeWorkbenchTree(
   const runs: Array<[string, string]> = [];
   const builds: Array<[string, string]> = [];
   let runningChanged = false;
+  let changed = false;
   const nodes = tree.nodes.map((node) => {
     if (node.node_type !== "task") return node;
     const live = stateById.get(node.node_id);
@@ -146,13 +149,13 @@ export function mergeWorkbenchTree(
     ) {
       return node;
     }
+    changed = true;
     return { ...node, current_run, latest_sample_run, build };
   });
   return {
-    tree:
-      runs.length || builds.length
-        ? { ...tree, nodes: runningChanged ? applyGroupRunningCounts(nodes) : nodes }
-        : tree,
+    tree: changed
+      ? { ...tree, nodes: runningChanged ? applyGroupRunningCounts(nodes) : nodes }
+      : tree,
     runKey: runs.length ? JSON.stringify(runs) : "",
     buildKey: builds.length ? JSON.stringify(builds) : "",
   };
@@ -198,6 +201,22 @@ function progressCountsEqual(
   return Object.entries(next).every(([key, value]) => current[key] === value);
 }
 
+// The lightweight endpoint omits exclusions. Only derive them from one complete sample.
+function sampledCounts(counts: Record<string, number>) {
+  const {
+    processed_products: processed,
+    valid_products: valid,
+    failed_products: failed,
+  } = counts;
+  if (
+    [processed, valid, failed].every(Number.isSafeInteger) &&
+    processed >= valid + failed
+  ) {
+    return { ...counts, excluded_products: processed - valid - failed };
+  }
+  return { ...counts };
+}
+
 function sameProgressItem(left: WorkbenchProgressEntry, right: WorkbenchProgressEntry) {
   return (
     left.task_id === right.task_id &&
@@ -205,6 +224,27 @@ function sameProgressItem(left: WorkbenchProgressEntry, right: WorkbenchProgress
     left.updated_at === right.updated_at &&
     progressCountsEqual(left.counts, right.counts)
   );
+}
+
+// Full reads and progress share a sampling clock only when both include a timestamp.
+// Otherwise the dispatch sequence is the only comparable ordering information.
+function acceptProgressEntry(
+  existing: WorkbenchProgressEntry | undefined,
+  entry: WorkbenchProgressEntry,
+  conflicts: Set<string>,
+) {
+  if (!existing) return true;
+  const sameFullRead =
+    entry.source !== "progress" &&
+    existing.source === entry.source &&
+    existing.request_seq === entry.request_seq;
+  if (sameFullRead) return !sameProgressItem(existing, entry);
+  const order =
+    entry.sampled_at_ms !== null && existing.sampled_at_ms !== null
+      ? entry.sampled_at_ms - existing.sampled_at_ms
+      : entry.request_seq - existing.request_seq;
+  if (order === 0 && !sameProgressItem(existing, entry)) conflicts.add(entry.task_id);
+  return order > 0;
 }
 
 export function mergeWorkbenchProgressBatches(
@@ -223,38 +263,12 @@ export function mergeWorkbenchProgressBatches(
         task_id: item.task_id,
         state: item.state,
         updated_at: item.updated_at,
-        counts: { ...item.counts },
+        counts: sampledCounts(item.counts),
         source: "progress",
         sampled_at_ms: sampledAt,
         request_seq: requestSeq,
       };
-      const existing = (next === current ? current : next)[entry.task_id] ?? undefined;
-      if (existing) {
-        if (existing.source !== "recent") {
-          if (existing.sampled_at_ms !== null && entry.sampled_at_ms !== null) {
-            if (entry.sampled_at_ms < existing.sampled_at_ms) continue;
-            if (entry.sampled_at_ms === existing.sampled_at_ms) {
-              if (sameProgressItem(existing, entry)) continue;
-              conflicts.add(entry.task_id);
-              continue;
-            }
-          } else {
-            if (existing.request_seq > entry.request_seq) continue;
-            if (existing.request_seq === entry.request_seq) {
-              if (sameProgressItem(existing, entry)) continue;
-              conflicts.add(entry.task_id);
-              continue;
-            }
-          }
-        } else {
-          if (existing.request_seq > entry.request_seq) continue;
-          if (existing.request_seq === entry.request_seq) {
-            if (sameProgressItem(existing, entry)) continue;
-            conflicts.add(entry.task_id);
-            continue;
-          }
-        }
-      }
+      if (!acceptProgressEntry(next[entry.task_id], entry, conflicts)) continue;
       if (next === current) next = { ...current };
       next[entry.task_id] = entry;
     }
@@ -298,39 +312,7 @@ export function observeTreeProgress(
     }
   }
   for (const entry of observed.values()) {
-    const existing = (next === current ? current : next)[entry.task_id] ?? undefined;
-    if (existing) {
-      if (existing.source === "tree" && existing.request_seq === requestSeq) {
-        if (sameProgressItem(existing, entry)) continue;
-        if (next === current) next = { ...current };
-        next[entry.task_id] = entry;
-        continue;
-      }
-      if (existing.source !== "recent") {
-        if (existing.sampled_at_ms !== null && entry.sampled_at_ms !== null) {
-          if (entry.sampled_at_ms < existing.sampled_at_ms) continue;
-          if (entry.sampled_at_ms === existing.sampled_at_ms) {
-            if (sameProgressItem(existing, entry)) continue;
-            conflicts.add(entry.task_id);
-            continue;
-          }
-        } else {
-          if (existing.request_seq > entry.request_seq) continue;
-          if (existing.request_seq === entry.request_seq) {
-            if (sameProgressItem(existing, entry)) continue;
-            conflicts.add(entry.task_id);
-            continue;
-          }
-        }
-      } else {
-        if (existing.request_seq > entry.request_seq) continue;
-        if (existing.request_seq === entry.request_seq) {
-          if (sameProgressItem(existing, entry)) continue;
-          conflicts.add(entry.task_id);
-          continue;
-        }
-      }
-    }
+    if (!acceptProgressEntry(next[entry.task_id], entry, conflicts)) continue;
     if (next === current) next = { ...current };
     next[entry.task_id] = entry;
   }
@@ -362,20 +344,7 @@ export function observeRecentProgress(
       sampled_at_ms: null,
       request_seq: requestSeq,
     };
-    const existing = (next === current ? current : next)[entry.task_id] ?? undefined;
-    if (existing) {
-      if (existing.request_seq > entry.request_seq) continue;
-      if (existing.request_seq === entry.request_seq) {
-        if (sameProgressItem(existing, entry)) continue;
-        if (existing.source === "recent") {
-          if (next === current) next = { ...current };
-          next[entry.task_id] = entry;
-          continue;
-        }
-        conflicts.add(entry.task_id);
-        continue;
-      }
-    }
+    if (!acceptProgressEntry(next[entry.task_id], entry, conflicts)) continue;
     if (next === current) next = { ...current };
     next[entry.task_id] = entry;
   }
@@ -423,6 +392,7 @@ function overlayProgressOnRun<
   run: T,
   entry: WorkbenchProgressEntry,
   order: number,
+  retainCounts: boolean,
 ): { run: T; applied: boolean; conflict: boolean } {
   if (order < 0) return { run, applied: false, conflict: false };
   if (order === 0) {
@@ -431,12 +401,12 @@ function overlayProgressOnRun<
     }
     return { run, applied: false, conflict: true };
   }
-  if (run.updated_at > entry.updated_at) {
-    return { run, applied: false, conflict: false };
-  }
-  if (run.state !== entry.state) {
-    // A newer state is handled by the state channel and its full readback;
-    // keep counts unchanged until the structural read catches up.
+  // The state channel changes phase without resampling counts. In the page
+  // the order above compares count sources, even during a pause or resume.
+  if (
+    !retainCounts &&
+    (run.updated_at > entry.updated_at || run.state !== entry.state)
+  ) {
     return { run, applied: false, conflict: false };
   }
   if (progressCountsEqual(run.counts, entry.counts)) {
@@ -453,6 +423,7 @@ export function applyWorkbenchProgressToTree(
   tree: WorkbenchTreePayload,
   entries: WorkbenchProgressEntries,
   sourceSeq = 0,
+  retainCounts = false,
 ): WorkbenchProgressApplyResult<WorkbenchTreePayload> {
   if (!Object.keys(entries).length) {
     return { value: tree, applied: [], conflicts: [] };
@@ -477,7 +448,7 @@ export function applyWorkbenchProgressToTree(
       const entry = entries[run.task_id];
       if (!entry) return run;
       const order = compareTreeProgressOrder(entry, treeSampledAt, sourceSeq);
-      const result = overlayProgressOnRun(run, entry, order);
+      const result = overlayProgressOnRun(run, entry, order, retainCounts);
       if (result.conflict) conflicts.add(run.task_id);
       if (result.applied) applied.add(run.task_id);
       return result.run;
@@ -505,6 +476,7 @@ export function applyWorkbenchProgressToRecent(
   page: WorkbenchRecentPage,
   entries: WorkbenchProgressEntries,
   sourceSeq = 0,
+  retainCounts = false,
 ): WorkbenchProgressApplyResult<WorkbenchRecentPage> {
   if (!Object.keys(entries).length) {
     return { value: page, applied: [], conflicts: [] };
@@ -515,7 +487,7 @@ export function applyWorkbenchProgressToRecent(
     const entry = entries[item.task_id];
     if (!entry) return item;
     const order = compareRecentProgressOrder(entry, sourceSeq, item);
-    const result = overlayProgressOnRun(item, entry, order);
+    const result = overlayProgressOnRun(item, entry, order, retainCounts);
     if (result.conflict) conflicts.add(item.task_id);
     if (result.applied) applied.add(item.task_id);
     return result.run as WorkbenchRecentItem;
@@ -535,6 +507,15 @@ export function mergeWorkbenchProgress(
 ) {
   const merged = mergeWorkbenchProgressBatches({}, batches, 0);
   return applyWorkbenchProgressToTree(tree, merged.entries, 0).value;
+}
+
+export function selectedNodeRun(node: WorkbenchNode | null, taskId: string | null) {
+  if (!taskId) return node?.current_run ?? null;
+  return (
+    [node?.current_run, node?.latest_sample_run].find(
+      (run) => run?.task_id === taskId,
+    ) ?? null
+  );
 }
 
 export function workbenchProgressTaskIds(
@@ -697,8 +678,6 @@ export interface WorkbenchControlEntry {
   stateSeq: number;
   /** Reads started after this token may clear a pending/confirmation notice. */
   noticeSeq: number;
-  /** Live-state query timestamp observed when the operation started. */
-  stateBaselineUpdatedAt: number;
   /** Shared fast-confirmation deadline in epoch milliseconds; 0 means idle. */
   fastConfirmUntil?: number;
 }

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { renderPage } from "../../test/renderPage";
 import { PreviewSettingsContext } from "../../lib/previewSettings";
@@ -65,7 +65,7 @@ it("uses the live snapshot when the old tree arrives after it", async () => {
 
   await waitFor(() => expect(readState).toHaveBeenCalled());
   releaseTree(Response.json(oldTree));
-  const panel = await screen.findByLabelText("任务目录");
+  const panel = await screen.findByRole("complementary", { name: "任务目录" });
   expect(await within(panel).findByText("完成")).toBeVisible();
   await waitFor(() => expect(treeReads).toBe(2));
   expect(within(panel).getByText("完成")).toBeVisible();
@@ -114,41 +114,43 @@ it("requests selected and visible progress in non-overlapping tiers", async () =
       })),
     });
   });
-  renderPage("/workbench", "/workbench", <WorkbenchPage />);
-
-  const panel = await screen.findByLabelText("任务目录");
-  await waitFor(() => {
+  vi.useFakeTimers();
+  try {
+    renderPage("/workbench", "/workbench", <WorkbenchPage />);
+    const advance = async (ms: number) => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    };
+    await advance(5);
+    await advance(5);
+    const panel = screen.getByRole("complementary", { name: "任务目录" });
     expect(requests.some((ids) => ids.join(",") === "web-1")).toBe(true);
     expect(requests.some((ids) => ids.join(",") === "web-2")).toBe(true);
-  });
-  expect(requests.every((ids) => ids.length === 1)).toBe(true);
-  expect((await within(panel).findAllByText("4 / 10")).length).toBeGreaterThan(0);
-  fireEvent.click(within(panel).getByRole("button", { name: "收起目录" }));
-  expect(within(panel).getByTitle("1 个任务运行中")).toBeVisible();
+    expect(requests.every((ids) => ids.length === 1)).toBe(true);
+    expect(within(panel).getAllByText("4 / 10").length).toBeGreaterThan(0);
+    fireEvent.click(within(panel).getByRole("button", { name: "收起目录" }));
+    expect(within(panel).getByTitle("1 个任务运行中")).toBeVisible();
 
-  fireEvent.change(within(panel).getByRole("searchbox", { name: "搜索任务树" }), {
-    target: { value: "fixture" },
-  });
-  const beforeSearchSettled = requests.length;
-  await waitFor(
-    () => {
-      expect(
-        requests.slice(beforeSearchSettled).some((ids) => ids.join(",") === "web-1"),
-      ).toBe(true);
-      expect(
-        requests.slice(beforeSearchSettled).every((ids) => ids.join(",") === "web-1"),
-      ).toBe(true);
-    },
-    { timeout: 2_000 },
-  );
-  expect(await within(panel).findByText("fixture.example")).toBeVisible();
+    fireEvent.change(within(panel).getByRole("searchbox", { name: "搜索任务树" }), {
+      target: { value: "fixture" },
+    });
+    const beforeSearchSettled = requests.length;
+    await advance(3000);
+    const afterSearch = requests.slice(beforeSearchSettled);
+    expect(afterSearch.length).toBeGreaterThanOrEqual(2);
+    expect(afterSearch.every((ids) => ids.join(",") === "web-1")).toBe(true);
+    expect(within(panel).getByText("fixture.example")).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("renders the task tree, recent run and structured events", async () => {
   stubFetch();
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
-  const treePanel = await screen.findByLabelText("任务目录");
+  const treePanel = await screen.findByRole("complementary", { name: "任务目录" });
   expect(await within(treePanel).findByText("fixture.example")).toBeInTheDocument();
   const recentSection = screen.getByLabelText("最近运行");
   fireEvent.click(within(recentSection).getByText(/web-1/));
@@ -289,7 +291,7 @@ it("resizes and collapses the workbench panels", async () => {
   stubFetch();
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
-  const treePanel = await screen.findByLabelText("任务目录");
+  const treePanel = await screen.findByRole("complementary", { name: "任务目录" });
   const treeSplitter = screen.getByRole("separator", {
     name: "调整任务目录宽度",
   });

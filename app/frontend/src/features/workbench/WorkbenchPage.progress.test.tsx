@@ -152,7 +152,7 @@ it("B-1 shows 0/2 then one progress sample updates tree, recent row and summary 
   });
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 
-  const treePanel = await screen.findByLabelText("任务目录");
+  const treePanel = await screen.findByRole("complementary", { name: "任务目录" });
   const treeRow = (await within(treePanel).findByText("fixture.example")).closest(
     '[data-tree-node-id="n-1"]',
   );
@@ -667,4 +667,115 @@ it("B-4 reads back paused then cancelled counts and actions and stops active sam
   } finally {
     focusManager.setFocused(undefined);
   }
+});
+
+it("keeps a filtered historical run separate from its node's active run", async () => {
+  const history = runningItem(
+    "web-old",
+    { ...initialCounts, product_candidates: 7 },
+    { state: "FINISHED", outcome: "COMPLETED" },
+  );
+  const current = runningItem("web-1");
+  const sampled: string[] = [];
+  stubWith((url, path) => {
+    if (path === "/api/workbench/recent")
+      return Response.json(
+        recentPage(url.includes("q=active") ? [current] : [history, current]),
+      );
+    if (path === "/api/tasks/web-old") return Response.json(history);
+    if (path === "/api/workbench/progress") {
+      sampled.push(...progressIdsFromUrl(url));
+      return Response.json(progressPayload(0, []));
+    }
+  });
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+  fireEvent.click(await screen.findByRole("row", { name: /运行 web-old/ }));
+  fireEvent.click(screen.getByRole("tab", { name: "运行摘要" }));
+  const summary = screen.getByRole("tabpanel", { name: "运行摘要" });
+  expect(summary).toHaveTextContent("0 / 7");
+  const search = screen.getByLabelText("搜索最近运行");
+  fireEvent.change(search, { target: { value: "active" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  await waitFor(() =>
+    expect(screen.queryByRole("row", { name: /运行 web-old/ })).not.toBeInTheDocument(),
+  );
+  await waitFor(() => expect(summary).toHaveTextContent("web-old"));
+  expect(summary).toHaveTextContent("0 / 7");
+  expect(sampled).toContain("web-1");
+  expect(sampled).not.toContain("web-old");
+});
+
+it("preserves the last sampled counts through pause and failed final reads", async () => {
+  let state = "RUNNING";
+  let failedReads = 0;
+  stubWith((_url, path) => {
+    if (path === "/api/workbench/progress")
+      return Response.json(
+        progressPayload(200, [
+          {
+            task_id: "web-1",
+            state: "RUNNING",
+            updated_at: date,
+            counts: {
+              processed_products: 1,
+              product_candidates: 3,
+              valid_products: 0,
+              failed_products: 0,
+            },
+          },
+        ]),
+      );
+    if (path === "/api/tasks/web-1/pause") {
+      state = "PAUSING";
+      return Response.json({ accepted: true, task_id: "web-1", state });
+    }
+    if (path === "/api/tasks/web-1")
+      return Response.json(runningItem("web-1", initialCounts, { state }));
+    if (path === "/api/workbench/state")
+      return Response.json({
+        revision: state,
+        nodes: [
+          {
+            node_id: "n-1",
+            parent_id: "g-1",
+            current_run: { task_id: "web-1", state, updated_at: date, outcome: null },
+            latest_sample_run: null,
+            build: null,
+          },
+        ],
+      });
+    if (
+      state === "PAUSED" &&
+      ["/api/workbench/tree", "/api/workbench/recent"].includes(path)
+    ) {
+      failedReads++;
+      return Response.json(
+        { error: { code: "UNAVAILABLE", message: "offline" } },
+        { status: 503 },
+      );
+    }
+  });
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+  const treePanel = await screen.findByRole("complementary", { name: "任务目录" });
+  const treeRow = (await within(treePanel).findByText("fixture.example")).closest(
+    '[data-tree-node-id="n-1"]',
+  );
+  await waitFor(() => expect(treeRow).toHaveTextContent("1 / 3"));
+  fireEvent.click(screen.getByRole("tab", { name: "运行摘要" }));
+  const summary = screen.getByRole("tabpanel", { name: "运行摘要" });
+  expect(
+    within(summary).getByText("已排除").closest("div")?.parentElement,
+  ).toHaveTextContent("1");
+  fireEvent.click(screen.getByRole("button", { name: "暂停 web-1" }));
+  expect(
+    await screen.findByRole("row", { name: "运行 web-1，暂停中" }),
+  ).toHaveTextContent("1 / 3");
+  expect(treeRow).toHaveTextContent("1 / 3");
+  state = "PAUSED";
+  await waitFor(() => expect(failedReads).toBeGreaterThanOrEqual(2));
+  expect(
+    await screen.findByRole("row", { name: "运行 web-1，已暂停" }),
+  ).toHaveTextContent("1 / 3");
+  expect(treeRow).toHaveTextContent("1 / 3");
+  expect(summary).toHaveTextContent("1 / 3");
 });
