@@ -738,6 +738,16 @@ export interface TaskPage {
 
 export type BulkTaskControlAction = "pause" | "resume" | "cancel";
 
+export type TaskControlAction =
+  "start" | "pause" | "resume" | "cancel" | "archive" | "restore";
+
+export interface TaskControlReceipt {
+  accepted: true;
+  task_id: string;
+  state: string;
+  archived_at: string | null;
+}
+
 export interface BulkTaskControlItem {
   task_id: string;
   ok: boolean;

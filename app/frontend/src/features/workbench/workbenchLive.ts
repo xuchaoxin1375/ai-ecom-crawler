@@ -1,4 +1,5 @@
 import type {
+  BulkTaskControlAction,
   WorkbenchNode,
   WorkbenchNodeBuild,
   WorkbenchProgressPayload,
@@ -10,6 +11,7 @@ import type {
   WorkbenchTaskDetail,
   WorkbenchTreePayload,
 } from "../../lib/api";
+import { taskStateLabel } from "../../lib/format";
 
 function changedPhase(
   current: { state: string; outcome: string | null } | null | undefined,
@@ -243,4 +245,135 @@ export function mergeWorkbenchTaskDetail(
     runKey,
     buildKey,
   };
+}
+
+export type WorkbenchTaskControlAction = BulkTaskControlAction;
+
+export interface WorkbenchControlNotice {
+  tone: "info" | "warning" | "danger";
+  text: string;
+  dismissible?: boolean;
+}
+
+export interface WorkbenchControlEntry {
+  taskId: string;
+  action: WorkbenchTaskControlAction | null;
+  opSeq: number;
+  phase: "submitting" | "accepted" | "unconfirmed" | "rejected";
+  /** Latest authoritative state from a receipt or a fresh post-operation read. */
+  receiptState: string | null;
+  notice: WorkbenchControlNotice | null;
+  /** Ordering token of the latest state-bearing source. */
+  stateSeq: number;
+  /** Reads started after this token may clear a pending/confirmation notice. */
+  noticeSeq: number;
+  /** Live-state query timestamp observed when the operation started. */
+  stateBaselineUpdatedAt: number;
+}
+
+const TERMINAL_STATES = new Set(["FINISHED", "CANCELLED"]);
+
+export function isTerminalTaskState(state: string | null | undefined): boolean {
+  return Boolean(state && TERMINAL_STATES.has(state));
+}
+
+export function controlActionLabel(
+  action: WorkbenchTaskControlAction | null | undefined,
+): string {
+  if (action === "pause") return "暂停";
+  if (action === "resume") return "继续";
+  if (action === "cancel") return "取消";
+  return "操作";
+}
+
+export function controlAcknowledgementMessage(
+  action: WorkbenchTaskControlAction,
+  state: string,
+): string {
+  if (action === "pause") {
+    if (state === "PAUSING") return "已受理暂停：暂停中，等待在途工作结清。";
+    if (state === "PAUSED") return "已受理暂停：已暂停。";
+  }
+  if (action === "resume") {
+    if (state === "QUEUED") return "已受理继续：已排队，等待执行。";
+    if (state === "RUNNING") return "已受理继续：运行中。";
+  }
+  if (action === "cancel") {
+    if (state === "CANCELLING") return "已受理取消：取消中。";
+    if (state === "CANCELLED") return "已受理取消：已取消。";
+  }
+  return `已受理${controlActionLabel(action)}：${taskStateLabel(state)}。`;
+}
+
+export function controlHintForEntry(entry: WorkbenchControlEntry): string {
+  if (entry.phase === "submitting" && entry.action) {
+    return `正在提交${controlActionLabel(entry.action)}…`;
+  }
+  if (entry.phase !== "accepted") return "";
+  if (entry.action === "resume" && entry.receiptState === "QUEUED") {
+    return "已排队，等待执行";
+  }
+  if (entry.action === "pause" && entry.receiptState === "PAUSING") {
+    return "暂停中，等待在途工作结清";
+  }
+  if (entry.action === "cancel" && entry.receiptState === "CANCELLING") {
+    return "取消中，等待在途工作结束";
+  }
+  return "";
+}
+
+function controlledState(
+  taskId: string,
+  currentState: string,
+  entries: Record<string, WorkbenchControlEntry>,
+): string {
+  const next = entries[taskId]?.receiptState;
+  return next && next !== currentState ? next : currentState;
+}
+
+export function applyWorkbenchControlToTree(
+  tree: WorkbenchTreePayload,
+  entries: Record<string, WorkbenchControlEntry>,
+): WorkbenchTreePayload {
+  if (!Object.values(entries).some((entry) => entry.receiptState)) return tree;
+  let changed = false;
+  const nodes = tree.nodes.map((node) => {
+    if (node.node_type !== "task") return node;
+    const current = node.current_run;
+    const sample = node.latest_sample_run;
+    const currentState = current
+      ? controlledState(current.task_id, current.state, entries)
+      : null;
+    const sampleState = sample
+      ? controlledState(sample.task_id, sample.state, entries)
+      : null;
+    const nextCurrent =
+      current && currentState !== current.state
+        ? { ...current, state: currentState ?? current.state }
+        : current;
+    const nextSample =
+      sample && sampleState !== sample.state
+        ? { ...sample, state: sampleState ?? sample.state }
+        : sample;
+    if (nextCurrent === current && nextSample === sample) return node;
+    changed = true;
+    return { ...node, current_run: nextCurrent, latest_sample_run: nextSample };
+  });
+  if (!changed) return tree;
+  return { ...tree, nodes: applyGroupRunningCounts(nodes) };
+}
+
+export function applyWorkbenchControlToRecent(
+  page: WorkbenchRecentPage,
+  entries: Record<string, WorkbenchControlEntry>,
+): WorkbenchRecentPage {
+  if (!Object.values(entries).some((entry) => entry.receiptState)) return page;
+  let changed = false;
+  const items = page.items.map((item) => {
+    const nextState = controlledState(item.task_id, item.state, entries);
+    if (nextState === item.state) return item;
+    changed = true;
+    return { ...item, state: nextState };
+  });
+  return changed ? { ...page, items } : page;
 }

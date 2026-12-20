@@ -6,10 +6,15 @@ import type {
   WorkbenchTreePayload,
 } from "../../lib/api";
 import {
+  applyWorkbenchControlToRecent,
+  applyWorkbenchControlToTree,
+  controlAcknowledgementMessage,
+  controlHintForEntry,
   mergeWorkbenchProgress,
   mergeWorkbenchRecent,
   mergeWorkbenchTaskDetail,
   mergeWorkbenchTree,
+  type WorkbenchControlEntry,
 } from "./workbenchLive";
 
 const date = "2026-12-05T10:00:00Z";
@@ -312,5 +317,87 @@ describe("workbenchLive", () => {
       runKey: "",
       buildKey: "",
     });
+  });
+});
+
+function controlEntry(
+  taskId: string,
+  overrides: Partial<WorkbenchControlEntry> = {},
+): WorkbenchControlEntry {
+  return {
+    taskId,
+    action: "pause",
+    opSeq: 1,
+    phase: "accepted",
+    receiptState: "PAUSING",
+    notice: null,
+    stateSeq: 1,
+    noticeSeq: 0,
+    stateBaselineUpdatedAt: 0,
+    ...overrides,
+  };
+}
+
+describe("workbench control overlay", () => {
+  it("applies receipt states to tree and recent rows without mutating input", () => {
+    const baseTree = tree();
+    const baseRecent = recent();
+    const entries = { "web-1": controlEntry("web-1") };
+
+    const nextTree = applyWorkbenchControlToTree(baseTree, entries);
+    const nextRecent = applyWorkbenchControlToRecent(baseRecent, entries);
+
+    expect(nextTree).not.toBe(baseTree);
+    expect(nextTree.nodes[1].current_run?.state).toBe("PAUSING");
+    expect(nextTree.nodes[0].running_count).toBe(0);
+    expect(baseTree.nodes[1].current_run?.state).toBe("RUNNING");
+    expect(nextRecent.items[0].state).toBe("PAUSING");
+    expect(baseRecent.items[0].state).toBe("RUNNING");
+  });
+
+  it("reapplies overlaid state on top of fresh server data", () => {
+    const baseRecent = recent();
+    const entries = { "web-1": controlEntry("web-1") };
+    const refreshed = {
+      ...baseRecent,
+      items: [{ ...baseRecent.items[0], state: "RUNNING" }],
+    };
+    expect(applyWorkbenchControlToRecent(refreshed, entries).items[0].state).toBe(
+      "PAUSING",
+    );
+  });
+
+  it("leaves unrelated runs and rejects no-op entries unchanged", () => {
+    const other = controlEntry("web-old", { receiptState: "PAUSED" });
+    const base = recent();
+    const baseTree = tree();
+    expect(applyWorkbenchControlToRecent(base, { "web-old": other })).toBe(base);
+    expect(applyWorkbenchControlToTree(baseTree, {})).toBe(baseTree);
+  });
+
+  it("uses truthful acknowledgement and hint copy", () => {
+    expect(controlAcknowledgementMessage("pause", "PAUSING")).toContain("暂停中");
+    expect(controlAcknowledgementMessage("pause", "PAUSING")).not.toContain("已暂停");
+    expect(controlAcknowledgementMessage("pause", "PAUSED")).toContain("已暂停");
+    expect(controlAcknowledgementMessage("resume", "QUEUED")).toContain(
+      "已排队，等待执行",
+    );
+    expect(controlAcknowledgementMessage("resume", "QUEUED")).not.toContain("运行中");
+    expect(controlAcknowledgementMessage("resume", "RUNNING")).toContain("运行中");
+    expect(controlAcknowledgementMessage("cancel", "CANCELLING")).toContain("取消中");
+    expect(controlAcknowledgementMessage("cancel", "CANCELLED")).toContain("已取消");
+    expect(
+      controlHintForEntry(
+        controlEntry("web-1", {
+          action: "resume",
+          receiptState: "QUEUED",
+        }),
+      ),
+    ).toBe("已排队，等待执行");
+    expect(
+      controlHintForEntry(
+        controlEntry("web-1", { phase: "submitting", receiptState: null }),
+      ),
+    ).toContain("正在提交暂停");
   });
 });

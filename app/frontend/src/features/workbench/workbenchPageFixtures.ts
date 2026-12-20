@@ -5,6 +5,7 @@ import type {
   TaskEventHistoryPage,
   TaskSummary,
   WorkbenchNode,
+  WorkbenchRecentItem,
   WorkbenchRecentPage,
   WorkbenchRunConfig,
   WorkbenchStartPreview,
@@ -355,6 +356,28 @@ export function setupWorkbenchPage() {
   });
 }
 
+export interface WorkbenchFetchOptions {
+  control?: (
+    taskId: string,
+    action: "pause" | "resume" | "cancel",
+  ) => Response | Promise<Response> | undefined;
+  task?: (taskId: string) => Response | Promise<Response> | undefined;
+}
+
+function pausedStateFor(current: string, action: "pause" | "resume" | "cancel") {
+  if (action === "pause") {
+    if (current === "PAUSED" || current === "PAUSING") return current;
+    if (current === "QUEUED") return "PAUSED";
+    return "PAUSING";
+  }
+  if (action === "resume") {
+    if (current === "QUEUED" || current === "RUNNING") return current;
+    return "QUEUED";
+  }
+  if (current === "CANCELLING" || current === "CANCELLED") return current;
+  return current === "RUNNING" || current === "PAUSING" ? "CANCELLING" : "CANCELLED";
+}
+
 export function stubFetch(
   systemReadOnly = false,
   recentPage: WorkbenchRecentPage = recent,
@@ -362,13 +385,66 @@ export function stubFetch(
   doneItems: Array<typeof productItem> = [productItem],
   previewOverrides: Partial<WorkbenchStartPreview> = {},
   statePage: WorkbenchStatePayload = { revision: `${date}:0`, nodes: [] },
+  options: WorkbenchFetchOptions = {},
 ) {
   let createdGroupCount = 0;
+  const controlStates = new Map<string, string>();
+  const currentState = (item: WorkbenchRecentItem) =>
+    controlStates.get(item.task_id) ?? item.state;
+  const currentRecentPage = (): WorkbenchRecentPage => {
+    if (!controlStates.size) return recentPage;
+    return {
+      ...recentPage,
+      items: recentPage.items.map((item) => {
+        const state = currentState(item);
+        return state === item.state ? item : { ...item, state };
+      }),
+    };
+  };
+  const currentTreePage = (): WorkbenchTreePayload => {
+    if (!controlStates.size) return treePage;
+    return {
+      ...treePage,
+      nodes: treePage.nodes.map((node) => {
+        if (node.node_type !== "task") return node;
+        const patchRun = <T extends { task_id: string; state: string }>(
+          run: T | null | undefined,
+        ): T | null | undefined => {
+          if (!run) return run;
+          const state = controlStates.get(run.task_id) ?? run.state;
+          return state === run.state ? run : { ...run, state };
+        };
+        return {
+          ...node,
+          current_run: patchRun(node.current_run),
+          latest_sample_run: patchRun(node.latest_sample_run),
+        };
+      }),
+    };
+  };
+  const currentStatePage = (): WorkbenchStatePayload => {
+    if (!controlStates.size) return statePage;
+    return {
+      ...statePage,
+      nodes: statePage.nodes.map((node) => {
+        const patchRun = (run: typeof node.current_run) => {
+          if (!run) return run;
+          const state = controlStates.get(run.task_id) ?? run.state;
+          return state === run.state ? run : { ...run, state };
+        };
+        return {
+          ...node,
+          current_run: patchRun(node.current_run),
+          latest_sample_run: patchRun(node.latest_sample_run),
+        };
+      }),
+    };
+  };
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const path = url.split("?")[0];
-    if (path === "/api/workbench/tree") return Response.json(treePage);
-    if (path === "/api/workbench/state") return Response.json(statePage);
+    if (path === "/api/workbench/tree") return Response.json(currentTreePage());
+    if (path === "/api/workbench/state") return Response.json(currentStatePage());
     if (path === "/api/workbench/progress") {
       return Response.json({ sampled_at_ms: 0, items: [] });
     }
@@ -376,7 +452,59 @@ export function stubFetch(
     if (path === "/api/system") {
       return Response.json(systemInfo(systemReadOnly));
     }
-    if (path === "/api/workbench/recent") return Response.json(recentPage);
+    if (path === "/api/workbench/recent") return Response.json(currentRecentPage());
+    const controlMatch = /^\/api\/tasks\/([^/]+)\/(pause|resume|cancel)$/.exec(path);
+    if (controlMatch && init?.method === "POST") {
+      const taskId = decodeURIComponent(controlMatch[1]);
+      const action = controlMatch[2] as "pause" | "resume" | "cancel";
+      const override = options.control?.(taskId, action);
+      let response: Response;
+      if (override) {
+        response = await override;
+      } else {
+        const item = recentPage.items.find((candidate) => candidate.task_id === taskId);
+        const current = item ? currentState(item) : "RUNNING";
+        const state = pausedStateFor(current, action);
+        response = Response.json({
+          accepted: true,
+          task_id: taskId,
+          state,
+          archived_at: null,
+        });
+        if (response.ok) controlStates.set(taskId, state);
+      }
+      if (response.ok) {
+        try {
+          const body = (await response.clone().json()) as {
+            accepted?: boolean;
+            state?: string;
+          };
+          if (body.accepted === true && typeof body.state === "string") {
+            controlStates.set(taskId, body.state);
+          }
+        } catch {
+          // A malformed receipt is handled by the client validation path.
+        }
+      }
+      return response;
+    }
+    const taskMatch = /^\/api\/tasks\/([^/]+)$/.exec(path);
+    if (taskMatch && (!init?.method || init.method === "GET")) {
+      const taskId = decodeURIComponent(taskMatch[1]);
+      const override = options.task?.(taskId);
+      if (override) return override instanceof Promise ? override : override;
+      const item = recentPage.items.find((candidate) => candidate.task_id === taskId);
+      if (item) {
+        return Response.json({
+          ...item,
+          state: currentState(item),
+        } satisfies TaskSummary);
+      }
+      return Response.json(
+        { error: { code: "NOT_FOUND", message: `unknown task: ${taskId}` } },
+        { status: 404 },
+      );
+    }
     if (path === "/api/workbench/runs/web-1/config") {
       return Response.json(runConfig);
     }
@@ -532,12 +660,6 @@ export function stubFetch(
         },
         { status: 409 },
       );
-    }
-    if (path === "/api/tasks/web-1/pause" && init?.method === "POST") {
-      return Response.json({ accepted: true });
-    }
-    if (path === "/api/tasks/web-1/resume" && init?.method === "POST") {
-      return Response.json({ accepted: true });
     }
     throw new Error(`Unexpected request: ${url}`);
   });

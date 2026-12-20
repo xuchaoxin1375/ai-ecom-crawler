@@ -38,6 +38,7 @@ interface WorkbenchRecentColumnsOptions {
     task: { task_id: string },
     action: "pause" | "resume" | "cancel",
   ) => Promise<void>;
+  controlPending: (taskId: string) => boolean;
   openRunConfig: (taskId: string) => void;
   nodes: WorkbenchNode[];
   runNode: (node: WorkbenchNode) => void;
@@ -53,6 +54,7 @@ export function createWorkbenchRecentColumns({
   recentMenuGroups,
   readOnly,
   controlTask,
+  controlPending,
   openRunConfig,
   nodes,
   runNode,
@@ -104,6 +106,13 @@ export function createWorkbenchRecentColumns({
       sortable: true,
       sortValue: (item) => recentStatusLabel(item),
       cell: (item) => {
+        if (controlPending(item.task_id)) {
+          return (
+            <div className="flex items-center gap-1">
+              <Badge tone="info">提交中…</Badge>
+            </div>
+          );
+        }
         const statusLabel = recentStatusLabel(item);
         const statusHint = recentStatusHint(item);
         return (

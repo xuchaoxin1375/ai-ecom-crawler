@@ -1,8 +1,10 @@
-import { getJson, query, sendJson } from "./apiCore";
+import { ApiError, getJson, query, sendJson } from "./apiCore";
 
 import type {
   BulkTaskControlAction,
   BulkTaskControlResult,
+  TaskControlAction,
+  TaskControlReceipt,
   TaskAnalysis,
   TaskCsvPage,
   TaskCsvQuery,
@@ -161,9 +163,112 @@ export function getTaskRequests(
   );
 }
 
+const TASK_CONTROL_STATES = new Set([
+  "DRAFT",
+  "QUEUED",
+  "RUNNING",
+  "PAUSING",
+  "PAUSED",
+  "CANCELLING",
+  "CANCELLED",
+  "FINISHED",
+]);
+
+export const TASK_CONTROL_TIMEOUT_MS = 10_000;
+
+class TaskControlTimeoutError extends Error {
+  constructor() {
+    super("task control request timed out");
+    this.name = "TaskControlTimeoutError";
+  }
+}
+
+export type TaskControlResult =
+  | { status: "accepted"; receipt: TaskControlReceipt }
+  | { status: "rejected"; error: ApiError }
+  | { status: "unconfirmed"; reason: string; error?: unknown };
+
+function validateTaskControlReceipt(
+  taskId: string,
+  payload: unknown,
+): TaskControlResult {
+  if (typeof payload !== "object" || payload === null) {
+    return { status: "unconfirmed", reason: "回执缺少字段" };
+  }
+  const body = payload as Record<string, unknown>;
+  if (body.accepted !== true) {
+    return { status: "unconfirmed", reason: "回执未确认受理" };
+  }
+  if (typeof body.task_id !== "string" || !body.task_id) {
+    return { status: "unconfirmed", reason: "回执缺少运行 ID" };
+  }
+  if (body.task_id !== taskId) {
+    return { status: "unconfirmed", reason: "回执运行 ID 不符" };
+  }
+  if (typeof body.state !== "string" || !TASK_CONTROL_STATES.has(body.state)) {
+    return { status: "unconfirmed", reason: "回执缺少有效状态" };
+  }
+  if (!(typeof body.archived_at === "string" || body.archived_at === null)) {
+    return { status: "unconfirmed", reason: "回执缺少归档字段" };
+  }
+  return {
+    status: "accepted",
+    receipt: {
+      accepted: true,
+      task_id: body.task_id,
+      state: body.state,
+      archived_at: body.archived_at,
+    },
+  };
+}
+
+async function postTaskControl(
+  taskId: string,
+  action: TaskControlAction,
+): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      sendJson<unknown>(`/api/tasks/${encodeURIComponent(taskId)}/${action}`, "POST"),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new TaskControlTimeoutError()),
+          TASK_CONTROL_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
+ * Send a task control request and return its validated acknowledgement.
+ * Unlike the legacy summary helpers below it never fabricates a TaskSummary
+ * and leaves any detail readback to the caller.
+ */
+export async function requestTaskControl(
+  taskId: string,
+  action: TaskControlAction,
+): Promise<TaskControlResult> {
+  let payload: unknown;
+  try {
+    payload = await postTaskControl(taskId, action);
+  } catch (error) {
+    if (error instanceof ApiError) {
+      return { status: "rejected", error };
+    }
+    if (error instanceof TaskControlTimeoutError) {
+      return { status: "unconfirmed", reason: "请求超时", error };
+    }
+    return { status: "unconfirmed", reason: "网络请求未完成", error };
+  }
+  return validateTaskControlReceipt(taskId, payload);
+}
+
 async function controlTask(
   taskId: string,
-  action: "start" | "pause" | "resume" | "cancel" | "archive" | "restore",
+  action: TaskControlAction,
 ): Promise<TaskSummary> {
   await sendJson<{ accepted?: boolean; state?: string }>(
     `/api/tasks/${encodeURIComponent(taskId)}/${action}`,

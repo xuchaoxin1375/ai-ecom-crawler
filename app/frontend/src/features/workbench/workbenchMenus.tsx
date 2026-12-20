@@ -60,6 +60,7 @@ interface WorkbenchMenusOptions {
     task: { task_id: string },
     action: "pause" | "resume" | "cancel",
   ) => Promise<void>;
+  controlBusy: (taskId: string) => boolean;
   exportWorkbenchTaskResult: (nodeId: string) => Promise<void>;
   restoreItem: (item: WorkbenchRecentItem) => Promise<void>;
   dismissItem: (item: WorkbenchRecentItem) => Promise<void>;
@@ -92,6 +93,7 @@ export function createWorkbenchMenus({
   setCleanupTarget,
   runNode,
   controlTask,
+  controlBusy,
   exportWorkbenchTaskResult,
   restoreItem,
   dismissItem,
@@ -302,7 +304,7 @@ export function createWorkbenchMenus({
         key: "pause",
         label: "暂停运行",
         icon: <Pause size={14} />,
-        disabled: readOnly,
+        disabled: readOnly || controlBusy(run!.task_id),
         onSelect: () => void controlTask(run!, "pause"),
       });
     }
@@ -311,7 +313,7 @@ export function createWorkbenchMenus({
         key: "resume",
         label: "继续运行",
         icon: <Play size={14} />,
-        disabled: readOnly,
+        disabled: readOnly || controlBusy(run!.task_id),
         onSelect: () => void controlTask(run!, "resume"),
       });
     }
@@ -320,7 +322,7 @@ export function createWorkbenchMenus({
         key: "cancel",
         label: "取消运行",
         icon: <X size={14} />,
-        disabled: readOnly,
+        disabled: readOnly || controlBusy(run.task_id),
         onSelect: () => void controlTask(run, "cancel"),
       });
     }
@@ -432,7 +434,7 @@ export function createWorkbenchMenus({
         key: "pause",
         label: "暂停运行",
         icon: <Pause size={14} />,
-        disabled: readOnly,
+        disabled: readOnly || controlBusy(item.task_id),
         onSelect: () => void controlTask(item, "pause"),
       });
     }
@@ -441,7 +443,7 @@ export function createWorkbenchMenus({
         key: "resume",
         label: "继续运行",
         icon: <Play size={14} />,
-        disabled: readOnly,
+        disabled: readOnly || controlBusy(item.task_id),
         onSelect: () => void controlTask(item, "resume"),
       });
     }
@@ -450,7 +452,7 @@ export function createWorkbenchMenus({
         key: "cancel",
         label: "取消运行",
         icon: <X size={14} />,
-        disabled: readOnly,
+        disabled: readOnly || controlBusy(item.task_id),
         onSelect: () => void controlTask(item, "cancel"),
       });
     }

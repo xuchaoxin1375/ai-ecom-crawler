@@ -40,7 +40,6 @@ import {
 import {
   attachUnassignedWorkbenchRuns,
   attachWorkbenchRun,
-  cancelTask,
   createWorkbenchGroup,
   createWorkbenchTask,
   dismissWorkbenchRecent,
@@ -52,10 +51,8 @@ import {
   getWorkbenchStartPreview,
   getWorkbenchTree,
   moveWorkbenchNode,
-  pauseTask,
   renameWorkbenchNode,
   restoreWorkbenchRecent,
-  resumeTask,
   startWorkbenchTask,
   taskExportUrl,
   workbenchTaskExportUrl,
@@ -93,6 +90,7 @@ import { FullscreenTableDialog } from "../../components/ui/FullscreenTableDialog
 import { SearchInput } from "../../components/ui/SearchInput";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
+import { InlineNotice } from "../../components/ui/InlineNotice";
 import { RowActionsMenu } from "../../components/ui/DropdownMenu";
 import { TableDisplayOptions } from "../../components/ui/TableDisplayOptions";
 import {
@@ -103,10 +101,14 @@ import { useTablePreferences } from "../../components/ui/tablePreferences";
 import { RealtimeProductTable } from "./RealtimeProductTable";
 import { useWorkbenchState, WORKBENCH_STATE_KEY } from "./useWorkbenchState";
 import {
+  applyWorkbenchControlToRecent,
+  applyWorkbenchControlToTree,
+  controlHintForEntry,
   mergeWorkbenchProgress,
   mergeWorkbenchRecent,
   mergeWorkbenchTree,
 } from "./workbenchLive";
+import { collectRunningTaskIds, useWorkbenchControl } from "./useWorkbenchControl";
 import { Toast, useToast } from "../../components/ui/Toast";
 import { WorkbenchContextMenu } from "./WorkbenchContextMenu";
 import {
@@ -325,22 +327,41 @@ export function WorkbenchPage() {
   const leftLiveTopRef = useRef(false);
   const [dataFullscreenOpen, setDataFullscreenOpen] = useState(false);
 
-  const treeQuery = useQuery({
-    queryKey: ["workbench-tree"],
-    queryFn: ({ signal }) => getWorkbenchTree(signal),
-    refetchInterval: 30_000,
-    refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true,
-  });
   const systemQuery = useQuery({
     queryKey: ["system"],
     queryFn: ({ signal }) => getSystemInfo(signal),
   });
   const readOnly = Boolean(systemQuery.data?.runtime.read_only);
+  const control = useWorkbenchControl({ readOnly, showToast });
+  const controlRef = useRef(control);
+  controlRef.current = control;
+  const lastStateSnapshotRef = useRef<{ data: unknown; updatedAt: number }>({
+    data: null,
+    updatedAt: 0,
+  });
+  const treeQuery = useQuery({
+    queryKey: ["workbench-tree"],
+    queryFn: async ({ signal }) => {
+      const seq = control.beginQueryFetch();
+      const data = await getWorkbenchTree(signal);
+      if (!signal.aborted) control.reconcileTreeData(data, seq);
+      return data;
+    },
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+  });
   const recentQuery = useQuery({
     queryKey: ["workbench-recent", scope, queryValue],
-    queryFn: ({ signal }) =>
-      getWorkbenchRecent({ scope, q: queryValue || undefined }, signal),
+    queryFn: async ({ signal }) => {
+      const seq = control.beginQueryFetch();
+      const data = await getWorkbenchRecent(
+        { scope, q: queryValue || undefined },
+        signal,
+      );
+      if (!signal.aborted) control.reconcileRecentData(data, seq);
+      return data;
+    },
     refetchInterval: (query) => {
       const items = query.state.data?.items ?? [];
       return items.some((item) => LIVE_RUN_STATES.has(item.state)) ? 5_000 : 30_000;
@@ -386,7 +407,30 @@ export function WorkbenchPage() {
       void queryClient.invalidateQueries({ queryKey: ["workbench-task-rules"] });
   }, [liveBuildKey, queryClient]);
 
-  const stateTree = mergedTree?.tree ?? treeQuery.data;
+  useEffect(() => {
+    const data = liveStateQuery.data;
+    const updatedAt = liveStateQuery.dataUpdatedAt;
+    if (
+      liveStateQuery.isError ||
+      !data ||
+      (data === lastStateSnapshotRef.current.data &&
+        updatedAt === lastStateSnapshotRef.current.updatedAt)
+    ) {
+      return;
+    }
+    lastStateSnapshotRef.current = { data, updatedAt };
+    const seq = controlRef.current.beginQueryFetch();
+    controlRef.current.reconcileStateData(data, seq);
+  }, [liveStateQuery.data, liveStateQuery.dataUpdatedAt, liveStateQuery.isError]);
+
+  const rawStateTree = mergedTree?.tree ?? treeQuery.data;
+  const stateTree = useMemo(
+    () =>
+      rawStateTree
+        ? applyWorkbenchControlToTree(rawStateTree, control.entries)
+        : rawStateTree,
+    [rawStateTree, control.entries],
+  );
   const baseNodes = useMemo(() => stateTree?.nodes ?? [], [stateTree]);
   const paths = useMemo(() => nodePaths(baseNodes), [baseNodes]);
   const searchNeedle = treeSearch.trim().toLowerCase();
@@ -450,7 +494,14 @@ export function WorkbenchPage() {
         : stateTree,
     [stateTree, progressQuery.data, progressQuery.isError],
   );
-  const visibleRecent = mergedRecent?.page ?? recentQuery.data;
+  const rawVisibleRecent = mergedRecent?.page ?? recentQuery.data;
+  const visibleRecent = useMemo(
+    () =>
+      rawVisibleRecent
+        ? applyWorkbenchControlToRecent(rawVisibleRecent, control.entries)
+        : rawVisibleRecent,
+    [rawVisibleRecent, control.entries],
+  );
   const nodes = useMemo(() => visibleTree?.nodes ?? [], [visibleTree]);
   const requestedNodeHandled = useRef(false);
 
@@ -781,9 +832,7 @@ export function WorkbenchPage() {
 
   function recentRowBusy(item: WorkbenchRecentItem): boolean {
     return (
-      actionBusy === `pause:${item.task_id}` ||
-      actionBusy === `resume:${item.task_id}` ||
-      actionBusy === `cancel:${item.task_id}` ||
+      control.isBusy(item.task_id) ||
       actionBusy === `dismiss:${item.task_id}` ||
       actionBusy === `restore:${item.task_id}` ||
       (item.node_id ? actionBusy === `start:${item.node_id}` : false)
@@ -1660,21 +1709,16 @@ export function WorkbenchPage() {
     if (readOnly || recentCounts.running === 0) return;
     setActionBusy("pause:running");
     try {
-      const running = await getWorkbenchRecent({ scope: "running", limit: 200 });
-      const taskIds = running.items.map((item) => item.task_id);
+      const taskIds = await collectRunningTaskIds((params) =>
+        getWorkbenchRecent(params),
+      );
       if (taskIds.length === 0) {
         showToast("info", "当前没有正在进行的运行。");
         return;
       }
-      const results = await Promise.allSettled(
-        taskIds.map((taskId) => pauseTask(taskId)),
-      );
-      const paused = results.filter((result) => result.status === "fulfilled").length;
-      await refreshWorkbench();
-      showToast(
-        paused === results.length ? "success" : "info",
-        `已请求暂停 ${paused} 个运行${paused < results.length ? "，部分失败" : ""}。`,
-      );
+      await control.controlTasks(taskIds, "pause");
+    } catch (error) {
+      showToast("error", `读取运行中任务失败：${errorText(error)}`);
     } finally {
       setActionBusy("");
     }
@@ -1740,25 +1784,7 @@ export function WorkbenchPage() {
     task: { task_id: string },
     action: "pause" | "resume" | "cancel",
   ) {
-    if (readOnly) {
-      showToast("error", "只读预览不能控制运行。");
-      return;
-    }
-    setActionBusy(`${action}:${task.task_id}`);
-    try {
-      if (action === "pause") await pauseTask(task.task_id);
-      if (action === "resume") await resumeTask(task.task_id);
-      if (action === "cancel") await cancelTask(task.task_id);
-      await refreshWorkbench();
-      showToast(
-        "success",
-        `运行已${action === "pause" ? "请求暂停" : action === "resume" ? "继续" : "请求取消"}。`,
-      );
-    } catch (error) {
-      showToast("error", `操作失败：${errorText(error)}`);
-    } finally {
-      setActionBusy("");
-    }
+    await control.controlTask(task, action);
   }
 
   async function handleRunConfigSaved(result: WorkbenchRunConfigResult) {
@@ -1936,9 +1962,7 @@ export function WorkbenchPage() {
     if (readOnly || bulkPauseIds.length === 0) return;
     setActionBusy("pause:bulk");
     try {
-      await Promise.all(bulkPauseIds.map((taskId) => pauseTask(taskId)));
-      await refreshWorkbench();
-      showToast("success", `已请求暂停 ${bulkPauseIds.length} 个运行。`);
+      await control.controlTasks([...bulkPauseIds], "pause");
     } catch (error) {
       showToast("error", `批量暂停失败：${errorText(error)}`);
     } finally {
@@ -2003,6 +2027,7 @@ export function WorkbenchPage() {
       setCleanupTarget,
       runNode,
       controlTask,
+      controlBusy: control.isBusy,
       exportWorkbenchTaskResult,
       restoreItem,
       dismissItem,
@@ -2017,6 +2042,7 @@ export function WorkbenchPage() {
     recentMenuGroups,
     readOnly,
     controlTask,
+    controlPending: control.isBusy,
     openRunConfig,
     nodes,
     runNode,
@@ -2136,6 +2162,41 @@ export function WorkbenchPage() {
     visibleNodeIds,
   };
 
+  const controlNotices = useMemo(() => {
+    const list: Array<{
+      taskId: string;
+      tone: "info" | "warning" | "danger";
+      text: string;
+      dismissible: boolean;
+    }> = [];
+    for (const entry of Object.values(control.entries)) {
+      if (entry.notice) {
+        list.push({
+          taskId: entry.taskId,
+          tone: entry.notice.tone,
+          text: entry.notice.text,
+          dismissible: Boolean(entry.notice.dismissible),
+        });
+        continue;
+      }
+      const hint = controlHintForEntry(entry);
+      if (hint) {
+        list.push({
+          taskId: entry.taskId,
+          tone: "info",
+          text: hint,
+          dismissible: false,
+        });
+      }
+    }
+    return list;
+  }, [control.entries]);
+  const controlNoticeTone = controlNotices.some((notice) => notice.tone === "danger")
+    ? "danger"
+    : controlNotices.some((notice) => notice.tone === "warning")
+      ? "warning"
+      : "info";
+
   function renderNode(
     treeNode: WorkbenchNode,
     depth: number,
@@ -2150,6 +2211,33 @@ export function WorkbenchPage() {
         <p className="border-b border-line bg-info-soft px-2.5 py-1.5 text-xs text-info">
           只读预览：只能查看任务目录、最近运行和运行事件；新建、开始采集、控制和隐藏入口已禁用。
         </p>
+      ) : null}
+      {controlNotices.length ? (
+        <div
+          className="border-b border-line bg-surface-muted px-2.5 py-2"
+          data-p1-notice
+        >
+          <InlineNotice tone={controlNoticeTone} title="操作反馈">
+            <ul className="space-y-1">
+              {controlNotices.map((notice) => (
+                <li key={notice.taskId} data-p1-notice-item={notice.taskId}>
+                  <span className="font-medium">
+                    {`${notice.taskId}：${notice.text}`}
+                  </span>
+                  {notice.dismissible ? (
+                    <button
+                      type="button"
+                      className="ml-2 text-xs underline"
+                      onClick={() => control.dismissNotice(notice.taskId)}
+                    >
+                      关闭
+                    </button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </InlineNotice>
+        </div>
       ) : null}
 
       <div

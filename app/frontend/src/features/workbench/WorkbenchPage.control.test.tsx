@@ -1,0 +1,758 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { WorkbenchRecentItem, WorkbenchRecentPage } from "../../lib/api";
+import { renderPage } from "../../test/renderPage";
+import { WorkbenchPage } from "./WorkbenchPage";
+import {
+  date,
+  definition,
+  recent,
+  setupWorkbenchPage,
+  stubFetch,
+  tree,
+} from "./workbenchPageFixtures";
+import { collectRunningTaskIds } from "./useWorkbenchControl";
+
+setupWorkbenchPage();
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function runningItem(taskId: string, overrides: Partial<WorkbenchRecentItem> = {}) {
+  return {
+    ...recent.items[0],
+    task_id: taskId,
+    node_id: null,
+    path: null,
+    definition_name: `Site ${taskId}`,
+    definition,
+    dismissed: false,
+    can_dismiss: false,
+    state: "RUNNING",
+    outcome: null,
+    stop_reason: null,
+    started_at: date,
+    updated_at: date,
+    ...overrides,
+  };
+}
+
+function recentPage(
+  items: WorkbenchRecentItem[],
+  counts: Partial<WorkbenchRecentPage["counts"]> = {},
+): WorkbenchRecentPage {
+  return {
+    ...recent,
+    total: items.length,
+    items,
+    counts: {
+      recent: items.length,
+      running: items.filter((item) => item.state === "RUNNING").length,
+      queued: items.filter((item) => item.state === "QUEUED").length,
+      removed: 0,
+      ...counts,
+    },
+  };
+}
+
+function stubWith(
+  handler: (
+    url: string,
+    path: string,
+    init: RequestInit | undefined,
+    base: ReturnType<typeof stubFetch>,
+  ) => Response | Promise<Response> | undefined,
+  options: Parameters<typeof stubFetch>[6] = {},
+  recentOverride: WorkbenchRecentPage = recent,
+) {
+  const base = stubFetch(
+    false,
+    recentOverride,
+    tree,
+    undefined,
+    undefined,
+    undefined,
+    options,
+  );
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const path = url.split("?")[0];
+    const handled = handler(url, path, init, base);
+    if (handled !== undefined) return handled;
+    return base(input, init);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function rememberFetchMock() {
+  return vi.mocked(fetch);
+}
+
+function postCalls(url: string) {
+  return rememberFetchMock().mock.calls.filter(
+    ([input, init]) =>
+      String(input).split("?")[0] === url &&
+      String(init?.method ?? "GET").toUpperCase() === "POST",
+  ).length;
+}
+
+function renderWorkbench() {
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+}
+
+describe("SPEC-159A single control feedback", () => {
+  it("shows submitting, blocks duplicates per run, allows another run and readOnly sends no POST", async () => {
+    const pauseWeb1 = deferred<Response>();
+    const page = recentPage([runningItem("web-1"), runningItem("web-2")]);
+    const fetchMock = stubWith(
+      () => undefined,
+      {
+        control: (taskId, action) => {
+          if (taskId === "web-1" && action === "pause") return pauseWeb1.promise;
+          return undefined;
+        },
+      },
+      page,
+    );
+    renderWorkbench();
+
+    const pause1 = await screen.findByRole("button", { name: "暂停 web-1" });
+    fireEvent.click(pause1);
+
+    expect(await screen.findByText(/正在提交暂停/)).toBeInTheDocument();
+    const row1 = screen.getByRole("row", { name: /运行 web-1/ });
+    expect(within(row1).getByText("提交中…")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "暂停 web-1" })).toBeDisabled();
+    expect(postCalls("/api/tasks/web-1/pause")).toBe(1);
+    fireEvent.click(pause1);
+    expect(postCalls("/api/tasks/web-1/pause")).toBe(1);
+
+    const pause2 = screen.getByRole("button", { name: "暂停 web-2" });
+    expect(pause2).toBeEnabled();
+    fireEvent.click(pause2);
+    await waitFor(() => expect(postCalls("/api/tasks/web-2/pause")).toBe(1));
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-2/ })).toHaveTextContent(
+        "暂停中",
+      ),
+    );
+
+    pauseWeb1.resolve(
+      Response.json({
+        accepted: true,
+        task_id: "web-1",
+        state: "PAUSING",
+        archived_at: null,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+        "暂停中",
+      ),
+    );
+    expect(
+      await screen.findByText(/已受理暂停：暂停中，等待在途工作结清/),
+    ).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalled();
+
+    // Switching selection must not move the receipt feedback to another run.
+    fireEvent.click(screen.getByRole("row", { name: /运行 web-2/ }));
+    expect(await screen.findByText(/Site web-2 · 暂停中/)).toBeInTheDocument();
+    expect(screen.queryByText(/Site web-2 · 已暂停/)).not.toBeInTheDocument();
+  });
+
+  it("uses the same feedback from the context menu and blocks read-only POSTs", async () => {
+    const pauseWeb1 = deferred<Response>();
+    stubWith(
+      () => undefined,
+      {
+        control: (taskId, action) =>
+          taskId === "web-1" && action === "pause" ? pauseWeb1.promise : undefined,
+      },
+      recentPage([runningItem("web-1")]),
+    );
+    renderWorkbench();
+
+    const more = await screen.findByRole("button", { name: /更多 web-1 操作/ });
+    fireEvent.pointerDown(more, { button: 0 });
+    const pauseItem = await screen.findByRole("menuitem", { name: "暂停运行" });
+    fireEvent.click(pauseItem);
+    expect(await screen.findByText(/正在提交暂停/)).toBeInTheDocument();
+    expect(postCalls("/api/tasks/web-1/pause")).toBe(1);
+    pauseWeb1.resolve(
+      Response.json({
+        accepted: true,
+        task_id: "web-1",
+        state: "PAUSING",
+        archived_at: null,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+        "暂停中",
+      ),
+    );
+  });
+
+  it("does not POST in read-only mode", async () => {
+    const fetchMock = stubFetch(true, recentPage([runningItem("web-1")]));
+    renderWorkbench();
+    const pause = await screen.findByRole("button", { name: "暂停 web-1" });
+    expect(pause).toBeDisabled();
+    fireEvent.click(pause);
+    expect(postCalls("/api/tasks/web-1/pause")).toBe(0);
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
+  it("keeps PAUSING until PAUSED, and direct or queued states use truthful copy", async () => {
+    let phase = "RUNNING";
+    const page = recentPage([runningItem("web-1")]);
+    stubWith(
+      (_url, path) => {
+        if (path === "/api/workbench/recent" && phase === "PAUSED") {
+          return Response.json(recentPage([runningItem("web-1", { state: "PAUSED" })]));
+        }
+        return undefined;
+      },
+      {
+        control: (taskId, action) => {
+          if (taskId !== "web-1") return undefined;
+          if (action === "pause") {
+            const state = phase === "QUEUED" ? "PAUSED" : "PAUSING";
+            if (state === "PAUSED") phase = "PAUSED";
+            return Response.json({
+              accepted: true,
+              task_id: taskId,
+              state,
+              archived_at: null,
+            });
+          }
+          if (action === "resume") {
+            return Response.json({
+              accepted: true,
+              task_id: taskId,
+              state: "QUEUED",
+              archived_at: null,
+            });
+          }
+          return undefined;
+        },
+      },
+      page,
+    );
+    renderWorkbench();
+
+    fireEvent.click(await screen.findByRole("button", { name: "暂停 web-1" }));
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+        "暂停中",
+      ),
+    );
+    expect(screen.queryByText(/已暂停/)).not.toBeInTheDocument();
+    expect(
+      await screen.findByText(/^web-1：暂停中，等待在途工作结清$/),
+    ).toBeInTheDocument();
+
+    phase = "PAUSED";
+    fireEvent.click(screen.getByRole("button", { name: "刷新最近运行" }));
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+        "已暂停",
+      ),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByText(/^web-1：暂停中，等待在途工作结清$/),
+      ).not.toBeInTheDocument(),
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "继续 web-1" }));
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+        "排队中",
+      ),
+    );
+    expect(await screen.findByText(/已受理继续：已排队，等待执行/)).toBeInTheDocument();
+    expect(screen.getByText(/^web-1：已排队，等待执行$/)).toBeInTheDocument();
+    expect(screen.queryByText(/运行已继续/)).not.toBeInTheDocument();
+  });
+
+  it("shows cancel as CANCELLING or CANCELLED without announcing an early finish", async () => {
+    const page = recentPage([runningItem("web-1")]);
+    const state = "CANCELLING";
+    stubWith(
+      () => undefined,
+      {
+        control: (taskId, action) => {
+          if (taskId !== "web-1" || action !== "cancel") return undefined;
+          return Response.json({
+            accepted: true,
+            task_id: taskId,
+            state,
+            archived_at: null,
+          });
+        },
+      },
+      page,
+    );
+    renderWorkbench();
+    const more = await screen.findByRole("button", { name: /更多 web-1 操作/ });
+    fireEvent.pointerDown(more, { button: 0 });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "取消运行" }));
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+        "取消中",
+      ),
+    );
+    expect(await screen.findByText(/已受理取消：取消中。/)).toBeInTheDocument();
+    expect(screen.getByText(/^web-1：取消中，等待在途工作结束$/)).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("row", { name: /运行 web-1/ })).queryByText("已取消"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows a direct PAUSED receipt and CANCELLED receipt without waiting", async () => {
+    const queued = recentPage([runningItem("web-1", { state: "QUEUED" })]);
+    stubWith(
+      () => undefined,
+      {
+        control: () =>
+          Response.json({
+            accepted: true,
+            task_id: "web-1",
+            state: "PAUSED",
+            archived_at: null,
+          }),
+      },
+      queued,
+    );
+    renderWorkbench();
+    await screen.findByRole("button", { name: "取消 web-1" });
+    // QUEUED rows expose cancel in the quick action; use the row menu pause.
+    const more = await screen.findByRole("button", { name: /更多 web-1 操作/ });
+    fireEvent.pointerDown(more, { button: 0 });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "暂停运行" }));
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+        "已暂停",
+      ),
+    );
+    expect(await screen.findByText(/已受理暂停：已暂停。/)).toBeInTheDocument();
+  });
+});
+
+describe("SPEC-159A readback failures and ordering", () => {
+  it("keeps the accepted state when detail readback returns 503 and clears the notice on recovery", async () => {
+    const page = recentPage([runningItem("web-1")]);
+    const states = { failedOnce: false };
+    const fetchMock = stubWith(
+      () => undefined,
+      {
+        control: (taskId, action) => {
+          if (taskId !== "web-1" || action !== "pause") return undefined;
+          return Response.json({
+            accepted: true,
+            task_id: taskId,
+            state: "PAUSING",
+            archived_at: null,
+          });
+        },
+        task: () => {
+          states.failedOnce = true;
+          return Response.json(
+            { error: { code: "UNAVAILABLE", message: "详情暂时不可用" } },
+            { status: 503 },
+          );
+        },
+      },
+      page,
+    );
+    renderWorkbench();
+    fireEvent.click(await screen.findByRole("button", { name: "暂停 web-1" }));
+
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+        "暂停中",
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByText(/^web-1：已受理，状态待确认$/)).toBeInTheDocument(),
+    );
+    expect(screen.queryByText(/操作失败/)).not.toBeInTheDocument();
+    expect(states.failedOnce).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "刷新最近运行" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/^web-1：已受理，状态待确认$/)).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent("暂停中");
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
+  it("shows explicit 409 reasons, calibrates and does not fake acceptance", async () => {
+    const page = recentPage([runningItem("web-1")]);
+    const stateGets = { count: 0 };
+    const fetchMock = stubWith(
+      (_url, path) => {
+        if (path === "/api/workbench/state") stateGets.count += 1;
+        return undefined;
+      },
+      {
+        control: () =>
+          Response.json(
+            {
+              error: {
+                code: "INVALID_STATE",
+                message: "cannot pause task web-1 in state FINISHED",
+              },
+            },
+            { status: 409 },
+          ),
+      },
+      page,
+    );
+    renderWorkbench();
+    const before = stateGets.count;
+    fireEvent.click(await screen.findByRole("button", { name: "暂停 web-1" }));
+    expect(
+      await screen.findByText(/暂停未受理：cannot pause task web-1 in state FINISHED/),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        /web-1：未受理：cannot pause task web-1 in state FINISHED/,
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+        "运行中",
+      ),
+    );
+    await waitFor(() => expect(stateGets.count).toBeGreaterThan(before));
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
+  it("marks lost responses and mismatched IDs as unconfirmed, checks state and never resends", async () => {
+    for (const kind of ["lost", "mismatch"] as const) {
+      const detail = deferred<Response>();
+      vi.unstubAllGlobals();
+      const page = recentPage([runningItem("web-1")]);
+      stubWith(
+        () => undefined,
+        {
+          control: (taskId, action) => {
+            if (taskId !== "web-1" || action !== "pause") return undefined;
+            if (kind === "lost") {
+              return Promise.reject(new TypeError("Failed to fetch"));
+            }
+            return Response.json({
+              accepted: true,
+              task_id: "web-other",
+              state: "PAUSING",
+              archived_at: null,
+            });
+          },
+          task: () => detail.promise,
+        },
+        page,
+      );
+      const { unmount } = renderPage(
+        "/workbench",
+        { pathname: "/workbench" },
+        <WorkbenchPage />,
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "暂停 web-1" }));
+      await waitFor(() =>
+        expect(
+          screen.getByText(/^web-1：结果未确认，正在核对运行状态$/),
+        ).toBeInTheDocument(),
+      );
+      expect(postCalls("/api/tasks/web-1/pause")).toBe(1);
+      expect(
+        rememberFetchMock().mock.calls.some(
+          ([input, init]) =>
+            String(input) === "/api/tasks/web-1" &&
+            String(init?.method ?? "GET").toUpperCase() === "GET",
+        ),
+      ).toBe(true);
+      detail.resolve(
+        Response.json({
+          ...runningItem("web-1"),
+          state: "RUNNING",
+        }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByText(/^web-1：结果未确认/)).not.toBeInTheDocument(),
+      );
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+        "运行中",
+      );
+      expect(postCalls("/api/tasks/web-1/pause")).toBe(1);
+      unmount();
+    }
+  });
+
+  it("ignores a delayed pre-operation same-timestamp response after acceptance", async () => {
+    const oldRecent = deferred<Response>();
+    let recentCalls = 0;
+    const page = recentPage([runningItem("web-1")]);
+    stubWith(
+      (_url, path) => {
+        if (path === "/api/workbench/recent") {
+          recentCalls += 1;
+          if (recentCalls === 2) return oldRecent.promise;
+        }
+        return undefined;
+      },
+      {
+        control: () =>
+          Response.json({
+            accepted: true,
+            task_id: "web-1",
+            state: "PAUSING",
+            archived_at: null,
+          }),
+      },
+      page,
+    );
+    renderWorkbench();
+    await screen.findByRole("row", { name: /运行 web-1/ });
+
+    fireEvent.click(screen.getByRole("button", { name: "刷新最近运行" }));
+    await waitFor(() => expect(recentCalls).toBe(2));
+
+    fireEvent.click(screen.getByRole("button", { name: "暂停 web-1" }));
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+        "暂停中",
+      ),
+    );
+    oldRecent.resolve(Response.json(page));
+    await new Promise((resolve) => window.setTimeout(resolve, 20));
+    const row = screen.getByRole("row", { name: /运行 web-1/ });
+    expect(row).toHaveTextContent("暂停中");
+    expect(within(row).queryByText("运行中")).not.toBeInTheDocument();
+  });
+
+  it("does not let a late receipt overwrite a newer terminal state and converges when phases skip", async () => {
+    const lateReceipt = deferred<Response>();
+    let terminal = false;
+    const page = recentPage([runningItem("web-1")]);
+    stubWith(
+      (_url, path) => {
+        if (path === "/api/workbench/recent" && terminal) {
+          return Response.json(
+            recentPage([
+              runningItem("web-1", {
+                state: "FINISHED",
+                outcome: "COMPLETED",
+                can_dismiss: true,
+              }),
+            ]),
+          );
+        }
+        return undefined;
+      },
+      {
+        control: () => lateReceipt.promise,
+      },
+      page,
+    );
+    renderWorkbench();
+    fireEvent.click(await screen.findByRole("button", { name: "暂停 web-1" }));
+    expect(await screen.findByText(/正在提交暂停/)).toBeInTheDocument();
+
+    terminal = true;
+    fireEvent.click(screen.getByRole("button", { name: "刷新最近运行" }));
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent("完成"),
+    );
+    lateReceipt.resolve(
+      Response.json({
+        accepted: true,
+        task_id: "web-1",
+        state: "PAUSING",
+        archived_at: null,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent("完成"),
+    );
+    expect(screen.queryByText(/暂停中/)).not.toBeInTheDocument();
+  });
+
+  it("converges PAUSING to a skipped terminal state from fresh polling", async () => {
+    let terminal = false;
+    const page = recentPage([runningItem("web-1")]);
+    stubWith(
+      (_url, path) => {
+        if (path === "/api/workbench/recent" && terminal) {
+          return Response.json(
+            recentPage([
+              runningItem("web-1", {
+                state: "CANCELLED",
+                outcome: "CANCELLED",
+                can_dismiss: true,
+              }),
+            ]),
+          );
+        }
+        return undefined;
+      },
+      {
+        control: () =>
+          Response.json({
+            accepted: true,
+            task_id: "web-1",
+            state: "PAUSING",
+            archived_at: null,
+          }),
+      },
+      page,
+    );
+    renderWorkbench();
+    fireEvent.click(await screen.findByRole("button", { name: "暂停 web-1" }));
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+        "暂停中",
+      ),
+    );
+    terminal = true;
+    fireEvent.click(screen.getByRole("button", { name: "刷新最近运行" }));
+    await waitFor(() =>
+      expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+        "已取消",
+      ),
+    );
+    expect(
+      screen.queryByText(/^web-1：暂停中，等待在途工作结清$/),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe("SPEC-159A bulk pause results and targets", () => {
+  it("collects every running page within the 200-row API cap", async () => {
+    const items = Array.from({ length: 205 }, (_, index) =>
+      runningItem(`web-${index + 1}`),
+    );
+    const calls: Array<{ limit: number; offset: number }> = [];
+    const ids = await collectRunningTaskIds(async ({ limit, offset }) => {
+      calls.push({ limit, offset });
+      return {
+        ...recentPage(items.slice(offset, offset + limit)),
+        total: items.length,
+        counts: { recent: items.length, running: items.length, queued: 0, removed: 0 },
+      };
+    });
+    expect(ids).toHaveLength(205);
+    expect(new Set(ids).size).toBe(205);
+    expect(calls).toEqual([
+      { limit: 200, offset: 0 },
+      { limit: 200, offset: 200 },
+    ]);
+  });
+
+  it.each(["running", "selected"] as const)(
+    "summarises accepted, rejected and lost runs for pause %s without losing success refresh",
+    async (mode) => {
+      vi.unstubAllGlobals();
+      const page = recentPage([
+        runningItem("web-1"),
+        runningItem("web-2"),
+        runningItem("web-3"),
+      ]);
+      const recentAfterAccept = { called: false };
+      const fetchMock = stubWith(
+        (_url, path) => {
+          if (path === "/api/workbench/recent" && recentAfterAccept.called) {
+            return undefined;
+          }
+          return undefined;
+        },
+        {
+          control: (taskId, action) => {
+            if (action !== "pause") return undefined;
+            if (taskId === "web-1") {
+              recentAfterAccept.called = true;
+              return Response.json({
+                accepted: true,
+                task_id: taskId,
+                state: "PAUSING",
+                archived_at: null,
+              });
+            }
+            if (taskId === "web-2") {
+              return Response.json(
+                {
+                  error: {
+                    code: "INVALID_STATE",
+                    message: "cannot pause task web-2 in state FINISHED",
+                  },
+                },
+                { status: 409 },
+              );
+            }
+            if (taskId === "web-3") {
+              return Promise.reject(new TypeError("Failed to fetch"));
+            }
+            return undefined;
+          },
+          task: (taskId) =>
+            taskId === "web-3"
+              ? Response.json(
+                  { error: { code: "UNAVAILABLE", message: "详情暂时不可用" } },
+                  { status: 503 },
+                )
+              : undefined,
+        },
+        page,
+      );
+      renderWorkbench();
+      await screen.findByRole("row", { name: /运行 web-3/ });
+      if (mode === "running") {
+        fireEvent.click(screen.getByRole("button", { name: "暂停运行中" }));
+      } else {
+        for (const taskId of ["web-1", "web-2", "web-3"]) {
+          fireEvent.click(
+            await screen.findByRole("checkbox", { name: `选择运行 ${taskId}` }),
+          );
+        }
+        fireEvent.click(screen.getByRole("button", { name: "暂停所选" }));
+      }
+
+      expect(
+        await screen.findByText(
+          /已受理暂停 1 个运行；未受理 1 个（web-2：cannot pause task web-2 in state FINISHED）；结果未确认 1 个（web-3：网络请求未完成）/,
+        ),
+      ).toBeInTheDocument();
+      expect(
+        await screen.findByText(
+          /^web-2：未受理：cannot pause task web-2 in state FINISHED$/,
+        ),
+      ).toBeInTheDocument();
+      expect(await screen.findByText(/^web-3：结果未确认/)).toBeInTheDocument();
+      expect(postCalls("/api/tasks/web-1/pause")).toBe(1);
+      expect(postCalls("/api/tasks/web-2/pause")).toBe(1);
+      expect(postCalls("/api/tasks/web-3/pause")).toBe(1);
+      await waitFor(() =>
+        expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
+          "暂停中",
+        ),
+      );
+      expect(
+        fetchMock.mock.calls.some(
+          ([input]) =>
+            String(input).startsWith("/api/workbench/recent") &&
+            !String(input).includes("scope=running"),
+        ),
+      ).toBe(true);
+    },
+  );
+});
