@@ -161,3 +161,33 @@ python -m uv run --project app --extra dev --frozen --no-sync python experiments
 ```
 
 同步点击、窗口与容器滚动分别三轮，另测延迟、重复、无新增和分批追加。每次独立启动浏览器，结果逐行落盘。先检查 `correct` 和 `cleanup` 再比较耗时。实验已知会输出 `Reject shortcut: ['split']`，表示首个新增节点不足以证明该批已加载完毕。禁止根据成功样本直接修改生产默认值。测量边界和结果见 [SPEC-164](../../docs/specs/SPEC-164.md#验证记录)。
+
+## 可判定完成页面对照（SPEC-165）
+
+`p2_completion.py` 对照同步点击/窗口滚动/容器滚动，以及异步页面的朴素完成标志和动作关联快照策略；夹具在脚本内提供旧标志未清、先隐藏按钮后追加、重复节点、分批间隔变化、请求失败和无完成标志场景。输出到仓库外新文件，逐行 NDJSON，不修改生产代码。
+
+```powershell
+python -m uv run --project app --extra dev --frozen --no-sync python experiments/perf/p2_completion.py --output /path/to/ai-ecom-crawler-evidence/experiments/perf/p2-completion-20261221/final-r2.ndjson
+```
+
+同步点击使用 `settle_ms: 0` 三轮均正确，总耗时中位 5473.9→2270.9 ms；窗口与容器滚动设 0 各 0/3 正确，只采到 2/6 件却仍 `COMPLETED`。异步页面普通场景朴素标志与关联快照都能节省约 1 秒，但旧标志未清时朴素标志 0/2 只采到 2/4 件，关联快照通过全部反例并在无标志时保持原等待。先检查 `correct` 和 `cleanup`；结论见 [SPEC-165](../../docs/specs/SPEC-165.md#验证记录)。
+
+## 浏览器启动与退出成本拆分（SPEC-166）
+
+`p2_lifecycle.py` 在真实 `BrowserFetcher` 外包一层计时代理，拆分启动/退出内部阶段，并隔离测试 `stderr_ready`、`fast_shutdown`、`combined` 三个进程内候选；不修改生产代码。默认每种策略 5 轮，结果逐行落盘。
+
+```powershell
+python -m uv run --project app --extra dev --frozen --no-sync python experiments/perf/p2_lifecycle.py --trials 5 --output /path/to/ai-ecom-crawler-evidence/experiments/perf/p2-lifecycle-20261221/candidates-r2.ndjson
+```
+
+基线单任务启动中位 808.4 ms（`wait_devtools` 515.6、`playwright_start` 234.8、`connect_cdp` 26.5），退出中位 208.5 ms（`browser.close` 双峰约 5/109 ms、`taskkill` 约 116.9、清理约 60）。`stderr_ready` 启动降到约 568.7 ms；`fast_shutdown` 退出降到约 162.6 ms 但放弃优雅关闭；所有候选均核对商品与清理。阶段、范围和判定见 [SPEC-166](../../docs/specs/SPEC-166.md#验证记录)。
+
+## 异步浏览器 actor 复用与隔离回收（SPEC-167）
+
+`p2_reuse.py` 对比逐任务新建浏览器与「专用 asyncio 线程持有唯一 `async_playwright`/浏览器 + 每任务独立 context」的异步 actor 池；三个任务共用隔离夹具（任务 A 写 cookie/localStorage/sessionStorage 并加载缓存脚本，B/C 探测），记录任务/试次墙钟、池启停、context 创建/关闭、首件、请求与回收。
+
+```powershell
+python -m uv run --project app --extra dev --frozen --no-sync python experiments/perf/p2_reuse.py --trials 3 --output /path/to/ai-ecom-crawler-evidence/experiments/perf/p2-reuse-20261221/async-final-r1.ndjson
+```
+
+三轮交错：三任务总耗时中位 7470.7→3907.4 ms，含池启停的试次总耗时 7516.7→4359.3 ms，每任务首件平均 1515.9→573.8 ms；cookie/storage/缓存隔离全部通过，泄漏 context 在池关闭时回收，无子进程、profile 目录、端口或任务资源残留。实验只验证本地顺序任务，生产化需另立规格设计 worker/pool 级资源登记、崩溃回收、配置键与并发语义；证据见 [SPEC-167](../../docs/specs/SPEC-167.md#验证记录)。

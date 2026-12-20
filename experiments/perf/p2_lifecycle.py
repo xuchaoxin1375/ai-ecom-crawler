@@ -1,0 +1,589 @@
+"""SPEC-166. Break down per-task browser launch and shutdown cost on local fixtures."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from contextlib import ExitStack
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import patchright.sync_api as patchright_api
+import psutil
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "app"))
+from ecom_crawler.runtime import browser
+from ecom_crawler.runtime.store import TaskStore
+from tests import test_browser_actions as fixture
+
+TASK = "browser-listing"
+REAL_SLEEP = time.sleep
+
+
+def elapsed(start: float) -> float:
+    return round(1000 * (time.perf_counter() - start), 1)
+
+
+def check(condition: bool, message: str) -> None:
+    if not condition:
+        raise AssertionError(message)
+
+
+class Tracker:
+    def __init__(self, report: dict[str, Any]) -> None:
+        self.report = report
+        self.phase = "other"
+        self.stderr_event = threading.Event()
+        self.stderr_ws: str | None = None
+        self.stderr_line_ms: float | None = None
+        self.reader_thread: threading.Thread | None = None
+
+    def add(self, name: str, value: float) -> None:
+        self.report["phases"].setdefault(name, []).append(round(value, 1))
+
+    def sleep(self, seconds: float) -> None:
+        self.report["sleeps"].append(
+            {"phase": self.phase, "ms": round(seconds * 1000, 1)}
+        )
+        REAL_SLEEP(seconds)
+
+
+class TimeProxy:
+    def __init__(self, tracker: Tracker) -> None:
+        self._tracker = tracker
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+    def sleep(self, seconds: float) -> None:
+        self._tracker.sleep(seconds)
+
+
+class TempfileProxy:
+    def __init__(self, tracker: Tracker) -> None:
+        self._tracker = tracker
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(tempfile, name)
+
+    def mkdtemp(self, *args: Any, **kwargs: Any) -> Any:
+        started = time.perf_counter()
+        result = tempfile.mkdtemp(*args, **kwargs)
+        self._tracker.add("mkdtemp", elapsed(started))
+        return result
+
+
+class PopenProxy:
+    def __init__(self, proc: Any, tracker: Tracker) -> None:
+        self._proc = proc
+        self._tracker = tracker
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._proc, name)
+
+    def wait(self, *args: Any, **kwargs: Any) -> Any:
+        started = time.perf_counter()
+        result = self._proc.wait(*args, **kwargs)
+        self._tracker.add("proc_wait", elapsed(started))
+        return result
+
+
+class SubprocessProxy:
+    def __init__(self, tracker: Tracker, collect_stderr: bool = False) -> None:
+        self._tracker = tracker
+        self._collect_stderr = collect_stderr
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(subprocess, name)
+
+    def Popen(self, *args: Any, **kwargs: Any) -> PopenProxy:
+        if self._collect_stderr:
+            kwargs["stderr"] = subprocess.PIPE
+        started = time.perf_counter()
+        proc = subprocess.Popen(*args, **kwargs)
+        self._tracker.add("popen", elapsed(started))
+        if self._collect_stderr:
+            self._watch_stderr(proc, started)
+        return PopenProxy(proc, self._tracker)
+
+    def _watch_stderr(self, proc: Any, started: float) -> None:
+        def read() -> None:
+            pattern = re.compile(r"DevTools listening on (ws://\S+)")
+            stream = getattr(proc, "stderr", None)
+            if stream is None:
+                return
+            for raw in stream:
+                text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw
+                match = pattern.search(text)
+                if match and not self._tracker.stderr_event.is_set():
+                    self._tracker.stderr_ws = match.group(1)
+                    self._tracker.stderr_line_ms = elapsed(started)
+                    self._tracker.stderr_event.set()
+
+        thread = threading.Thread(target=read, daemon=True)
+        self._tracker.reader_thread = thread
+        thread.start()
+
+
+class PageProxy:
+    def __init__(self, page: Any, tracker: Tracker) -> None:
+        self._page = page
+        self._tracker = tracker
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._page, name)
+
+    def close(self, *args: Any, **kwargs: Any) -> Any:
+        started = time.perf_counter()
+        try:
+            return self._page.close(*args, **kwargs)
+        finally:
+            self._tracker.add("page_close", elapsed(started))
+
+
+class ContextProxy:
+    def __init__(self, context: Any, tracker: Tracker) -> None:
+        self._context = context
+        self._tracker = tracker
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._context, name)
+
+    @property
+    def pages(self) -> list[PageProxy]:
+        return [PageProxy(page, self._tracker) for page in self._context.pages]
+
+    def new_page(self, *args: Any, **kwargs: Any) -> PageProxy:
+        started = time.perf_counter()
+        page = self._context.new_page(*args, **kwargs)
+        self._tracker.add("new_page", elapsed(started))
+        return PageProxy(page, self._tracker)
+
+
+class BrowserProxy:
+    def __init__(self, owner: Any, tracker: Tracker) -> None:
+        self._owner = owner
+        self._tracker = tracker
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._owner, name)
+
+    @property
+    def contexts(self) -> list[ContextProxy]:
+        return [ContextProxy(context, self._tracker) for context in self._owner.contexts]
+
+    def new_context(self, *args: Any, **kwargs: Any) -> ContextProxy:
+        started = time.perf_counter()
+        context = self._owner.new_context(*args, **kwargs)
+        self._tracker.add("new_context", elapsed(started))
+        return ContextProxy(context, self._tracker)
+
+    def close(self, *args: Any, **kwargs: Any) -> Any:
+        started = time.perf_counter()
+        try:
+            return self._owner.close(*args, **kwargs)
+        finally:
+            self._tracker.add("browser_close", elapsed(started))
+
+
+class ChromiumProxy:
+    def __init__(self, owner: Any, tracker: Tracker) -> None:
+        self._owner = owner
+        self._tracker = tracker
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._owner, name)
+
+    def connect_over_cdp(self, *args: Any, **kwargs: Any) -> BrowserProxy:
+        started = time.perf_counter()
+        result = self._owner.connect_over_cdp(*args, **kwargs)
+        self._tracker.add("connect_cdp", elapsed(started))
+        return BrowserProxy(result, self._tracker)
+
+
+class PlaywrightProxy:
+    def __init__(self, owner: Any, tracker: Tracker) -> None:
+        self._owner = owner
+        self._tracker = tracker
+
+    def __getattr__(self, name: str) -> Any:
+        if name == "chromium":
+            return ChromiumProxy(getattr(self._owner, name), self._tracker)
+        return getattr(self._owner, name)
+
+    def stop(self, *args: Any, **kwargs: Any) -> Any:
+        started = time.perf_counter()
+        try:
+            return self._owner.stop(*args, **kwargs)
+        finally:
+            self._tracker.add("playwright_stop", elapsed(started))
+
+
+class PlaywrightManagerProxy:
+    def __init__(self, owner: Any, tracker: Tracker) -> None:
+        self._owner = owner
+        self._tracker = tracker
+
+    def start(self) -> PlaywrightProxy:
+        started = time.perf_counter()
+        result = self._owner.start()
+        self._tracker.add("playwright_start", elapsed(started))
+        return PlaywrightProxy(result, self._tracker)
+
+    def __enter__(self) -> PlaywrightProxy:
+        started = time.perf_counter()
+        result = self._owner.__enter__()
+        self._tracker.add("playwright_start", elapsed(started))
+        return PlaywrightProxy(result, self._tracker)
+
+    def __exit__(self, *args: object) -> Any:
+        return self._owner.__exit__(*args)
+
+
+def instrument(
+    stack: ExitStack,
+    report: dict[str, Any],
+    strategy: str,
+) -> tuple[Tracker, list[Any], list[Path], list[int]]:
+    tracker = Tracker(report)
+    use_stderr = strategy in {"stderr_ready", "combined"}
+    use_fast_shutdown = strategy in {"fast_shutdown", "combined"}
+    fetcher = browser.BrowserFetcher
+    original_start = fetcher._start
+    original_shutdown = fetcher._shutdown
+    original_wait_devtools = browser._wait_for_devtools
+    original_terminate = browser.terminate_process
+    original_remove_path = browser._remove_path
+    original_resolve = fetcher._resolve_executable
+    original_free_port = browser._free_port
+    original_launch_args = fetcher._launch_args
+    original_configure = fetcher._configure_page
+    original_register_path = browser.register_path
+    original_register_process = browser.register_process
+    original_remove_resource = TaskStore.remove_resource
+    original_sync_playwright = patchright_api.sync_playwright
+    children: list[Any] = []
+    paths: list[Path] = []
+    ports: list[int] = []
+
+    def timed(name: str, func: Any) -> Any:
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            previous = tracker.phase
+            tracker.phase = name
+            started = time.perf_counter()
+            try:
+                return func(*args, **kwargs)
+            finally:
+                tracker.add(name, elapsed(started))
+                tracker.phase = previous
+
+        return wrapper
+
+    def launch(self: Any, options: Any) -> None:
+        started = time.perf_counter()
+        try:
+            original_start(self, options)
+        finally:
+            tracker.add("launch_total", elapsed(started))
+        paths.extend([self._temp_dir, self._profile_dir])
+        ports.extend(
+            int(arg.split("=")[1])
+            for arg in self._proc.args
+            if arg.startswith("--remote-debugging-port=")
+        )
+        if use_stderr and not self._browser_version:
+            started_version = time.perf_counter()
+            try:
+                self._browser_version = str(self._browser.version)
+            except Exception:  # noqa: BLE001 - version probe is diagnostic only
+                self._browser_version = ""
+            tracker.add("browser_version", elapsed(started_version))
+        report["chromium"] = self.describe()["browser_version"]
+
+    def fast_shutdown(self: Any) -> None:
+        playwright = self._playwright
+        proc = self._proc
+        self._page = None
+        self._browser = None
+        self._context = None
+        self._playwright = None
+        self._proc = None
+        self._launched = False
+        if proc is not None:
+            if proc.poll() is None:
+                browser.terminate_process(proc.pid, grace_seconds=2.0)
+            try:
+                proc.wait(timeout=5)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+        try:
+            if playwright is not None:
+                playwright.stop()
+        except Exception:  # noqa: BLE001 - shutdown boundary
+            browser.logger.debug("playwright stop failed", exc_info=True)
+        temp_dir = self._temp_dir
+        self._temp_dir = None
+        if temp_dir is not None and not browser._remove_path(temp_dir):
+            browser.logger.debug("browser temp cleanup failed: %s", temp_dir)
+        if browser._remove_path(self._profile_dir):
+            try:
+                self.store.remove_resource(self.task_id, self._process_resource)
+                self.store.remove_resource(self.task_id, self._profile_resource)
+            except Exception:  # noqa: BLE001 - shutdown boundary
+                browser.logger.debug("resource row cleanup failed", exc_info=True)
+
+    def shutdown(self: Any) -> None:
+        if self._proc is not None:
+            proc = psutil.Process(self._proc.pid)
+            children.extend([proc, *proc.children(recursive=True)])
+        started = time.perf_counter()
+        try:
+            if use_fast_shutdown:
+                fast_shutdown(self)
+            else:
+                original_shutdown(self)
+        finally:
+            tracker.add("shutdown_total", elapsed(started))
+        thread = tracker.reader_thread
+        if thread is not None:
+            thread.join(timeout=2)
+            report["reader_alive_after"].append(thread.is_alive())
+
+    def wait_devtools(port: int, timeout: float) -> Any:
+        previous = tracker.phase
+        tracker.phase = "wait_devtools"
+        started = time.perf_counter()
+        try:
+            if use_stderr:
+                ready = tracker.stderr_event.wait(timeout=max(0.1, timeout))
+                if tracker.stderr_line_ms is not None:
+                    tracker.add("stderr_ready", tracker.stderr_line_ms)
+                if ready and tracker.stderr_ws:
+                    return tracker.stderr_ws, ""
+                remaining = max(0.1, timeout / 2)
+                return original_wait_devtools(port, remaining)
+            return original_wait_devtools(port, timeout)
+        finally:
+            tracker.add("wait_devtools", elapsed(started))
+            tracker.phase = previous
+
+    def terminate(pid: int, *args: Any, **kwargs: Any) -> Any:
+        previous = tracker.phase
+        tracker.phase = "terminate_process"
+        started = time.perf_counter()
+        alive_before = psutil.pid_exists(pid)
+        try:
+            result = original_terminate(pid, *args, **kwargs)
+            report["terminate_calls"] += 1
+            report["terminate_alive_before"].append(alive_before)
+            return result
+        finally:
+            tracker.add("terminate_process", elapsed(started))
+            tracker.phase = previous
+
+    def remove_path(path: Path) -> Any:
+        name = "remove_temp" if "ecom-b-" in Path(path).name else "remove_profile"
+        previous = tracker.phase
+        tracker.phase = name
+        started = time.perf_counter()
+        try:
+            return original_remove_path(path)
+        finally:
+            tracker.add(name, elapsed(started))
+            tracker.phase = previous
+
+    def remove_resource(self: Any, *args: Any, **kwargs: Any) -> Any:
+        started = time.perf_counter()
+        try:
+            return original_remove_resource(self, *args, **kwargs)
+        finally:
+            tracker.add("store_remove_resource", elapsed(started))
+
+    def sync_playwright() -> PlaywrightManagerProxy:
+        return PlaywrightManagerProxy(original_sync_playwright(), tracker)
+
+    stack.enter_context(patch.object(browser, "time", TimeProxy(tracker)))
+    stack.enter_context(patch.object(browser, "tempfile", TempfileProxy(tracker)))
+    stack.enter_context(
+        patch.object(browser, "subprocess", SubprocessProxy(tracker, use_stderr))
+    )
+    for cls, attr, methods in (
+        (fetcher, "_start", launch),
+        (fetcher, "_shutdown", shutdown),
+        (fetcher, "_resolve_executable", timed("resolve_executable", original_resolve)),
+        (fetcher, "_launch_args", timed("launch_args", original_launch_args)),
+        (fetcher, "_configure_page", timed("configure_page", original_configure)),
+        (TaskStore, "remove_resource", remove_resource),
+    ):
+        stack.enter_context(patch.object(cls, attr, methods))
+    for target, attr, value in (
+        (browser, "_free_port", timed("free_port", original_free_port)),
+        (browser, "_wait_for_devtools", wait_devtools),
+        (browser, "terminate_process", terminate),
+        (browser, "_remove_path", remove_path),
+        (browser, "register_path", timed("register_path", original_register_path)),
+        (browser, "register_process", timed("register_process", original_register_process)),
+        (patchright_api, "sync_playwright", sync_playwright),
+    ):
+        stack.enter_context(patch.object(target, attr, value))
+    return tracker, children, paths, ports
+
+
+def make_rule(root: Path, base: str) -> Path:
+    text = fixture.RULE_TEMPLATE.replace("__BASE__", base)
+    rule = yaml.safe_load(text)
+    rule["discovery"]["sources"][0]["advance"]["settle_ms"] = 0
+    path = root / "rule.yaml"
+    path.write_text(yaml.safe_dump(rule), encoding="utf-8")
+    return path
+
+
+def run_case(strategy: str, trial: int) -> dict[str, Any]:
+    report: dict[str, Any] = {
+        "strategy": strategy,
+        "trial": trial,
+        "phases": {},
+        "sleeps": [],
+        "terminate_calls": 0,
+        "terminate_alive_before": [],
+        "reader_alive_after": [],
+        "commits_ms": [],
+    }
+    with (
+        tempfile.TemporaryDirectory(prefix="p2-lifecycle-") as tmp,
+        ExitStack() as stack,
+    ):
+        root = Path(tmp)
+        base = stack.enter_context(fixture.fixture_server())
+        rule = make_rule(root, base)
+        tracker, children, paths, ports = instrument(stack, report, strategy)
+        original_mark = TaskStore.mark_item
+
+        def timed_mark(
+            self: Any,
+            task_id: str,
+            item_id: str,
+            state: str,
+            result: Any = None,
+            **kwargs: Any,
+        ) -> Any:
+            stored = original_mark(self, task_id, item_id, state, result, **kwargs)
+            if stored == "DONE" and (result or {}).get("product_record") is not None:
+                report["commits_ms"].append(elapsed(report["started"]))
+            return stored
+
+        stack.enter_context(patch.object(TaskStore, "mark_item", timed_mark))
+        report["started"] = time.perf_counter()
+        result = fixture.run_and_export(
+            rule_path=rule,
+            db_path=root / "tasks.db",
+            out_root=root / "tasks",
+            task_id=TASK,
+            task_type="product",
+            max_products=10,
+            max_seconds=60,
+            max_attempts=1,
+            per_domain_rps=50,
+        )
+        report["wall_ms"] = elapsed(report.pop("started"))
+        store = TaskStore(root / "tasks.db")
+        listing = next(
+            item
+            for item in store.items(TASK, "navigation")
+            if item.discovered_from == "listing"
+        )
+        products = store.items(TASK, "product")
+        actual = sorted(item.url for item in products if item.state == "DONE")
+        wanted = [f"{base}/p{i}.html" for i in range(1, 7)]
+        advance = listing.result.get("advance")
+        check(
+            isinstance(advance, dict),
+            f"listing item has no advance: {listing.state} {listing.result} "
+            f"outcome={result.task_result.get('outcome')}",
+        )
+        report.update(
+            stop=advance["stop"],
+            steps=advance["steps"],
+            dom_items=advance["items"],
+            outcome=result.task_result["outcome"],
+            valid=result.task_result["counts"]["valid_products"],
+            first_commit_ms=report["commits_ms"][0] if report["commits_ms"] else None,
+        )
+        report["correct"] = (
+            actual == wanted
+            and len(products) == report["valid"] == len(report["commits_ms"]) == 6
+            and report["stop"] == "BUTTON_GONE"
+        )
+        report["sleep_ms_by_phase"] = {}
+        for sleep in report["sleeps"]:
+            key = str(sleep["phase"])
+            report["sleep_ms_by_phase"][key] = round(
+                report["sleep_ms_by_phase"].get(key, 0) + float(sleep["ms"]), 1
+            )
+        report["sleep_calls_by_phase"] = {}
+        for sleep in report["sleeps"]:
+            key = str(sleep["phase"])
+            report["sleep_calls_by_phase"][key] = (
+                report["sleep_calls_by_phase"].get(key, 0) + 1
+            )
+        check(not store.list_resources(TASK), "task resources still registered")
+        check(not any(path.exists() for path in paths), "browser temporary directory left behind")
+    _, alive = psutil.wait_procs(children, timeout=2)
+    check(not alive and not root.exists(), "process or temporary directory left behind")
+    for port in [*ports, int(base.rsplit(":", 1)[1])]:
+        with socket.socket() as sock:
+            sock.settimeout(0.5)
+            check(sock.connect_ex(("127.0.0.1", port)) != 0, "port still accepting connections")
+    report["cleanup"] = True
+    del tracker
+    return report
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--trials", type=int, default=5)
+    parser.add_argument(
+        "--strategies",
+        default="baseline,stderr_ready,fast_shutdown,combined",
+    )
+    args = parser.parse_args()
+    strategies = [item.strip() for item in args.strategies.split(",") if item.strip()]
+    allowed = {"baseline", "stderr_ready", "fast_shutdown", "combined"}
+    if not strategies or any(item not in allowed for item in strategies):
+        parser.error(f"choose strategies from {sorted(allowed)}")
+    output = args.output.resolve()
+    if output.is_relative_to(ROOT) or output.exists():
+        parser.error("choose a new evidence file outside the repository")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("x", encoding="utf-8") as stream:
+        for trial in range(1, max(1, args.trials) + 1):
+            order = strategies if trial % 2 else list(reversed(strategies))
+            for strategy in order:
+                row = run_case(strategy, trial)
+                print(json.dumps(row, ensure_ascii=False), file=stream, flush=True)
+                print(
+                    strategy,
+                    trial,
+                    row["wall_ms"],
+                    row["correct"],
+                    row["valid"],
+                    row["phases"].get("launch_total", [None])[0],
+                    row["phases"].get("shutdown_total", [None])[0],
+                    row.get("cleanup"),
+                    flush=True,
+                )
+
+
+if __name__ == "__main__":
+    main()
