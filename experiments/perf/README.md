@@ -213,3 +213,13 @@ python -m uv run --project app --extra dev --frozen --no-sync python experiments
 ```
 
 每次选仓库外的新文件。按策略统计中位数，并按 `trial` 配对比较。两个指标的计时起点不同，`launch_total` 从浏览器初始化开始，`first_commit_ms` 从采集任务执行开始。检查 6 件商品的完整 URL 集合与 `cleanup`。结果与决策见 [SPEC-170](../../docs/specs/SPEC-170.md#验证记录)。
+
+## 首件入账的分段计时（SPEC-171）
+
+`--first-item` 使用与短连接实验相同的夹具。原始记录 `first_item_trace` 按调用开始顺序列出区间，`parent` 为父区间在数组中的下标，空值表示顶层。`first_item_ms` 已扣除包含的子区间。该表与 `first_commit_ms` 从同一入口计时。
+
+```powershell
+python -m uv run --project app --extra dev --frozen --no-sync python experiments/perf/p2_lifecycle.py --first-item --strategies baseline,short_connect --trials 8 --output /path/to/ai-ecom-crawler-evidence/experiments/perf/p2-first-item-20261221/paired-r1.ndjson
+```
+
+按 `trial` 配对。`robots` 总时长读取原始区间，净时长读取 `first_item_ms`。`enqueue_item` 包含初始种子写入，单独统计列表商品入队时只取父区间为 `listing_discovery` 的行。结果见 [SPEC-171](../../docs/specs/SPEC-171.md#验证记录)。

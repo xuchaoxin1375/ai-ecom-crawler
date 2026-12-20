@@ -1,4 +1,4 @@
-"""SPEC-166/170. Break down per-task browser launch and shutdown cost on local fixtures."""
+"""SPEC-166/170/171. Break down per-task browser launch and shutdown cost on local fixtures."""
 
 from __future__ import annotations
 
@@ -25,7 +25,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "app"))
-from ecom_crawler.runtime import browser
+from ecom_crawler.runtime import browser, runner
+from ecom_crawler.runtime.fetcher import DomainLimiter
 from ecom_crawler.runtime.models import Task
 from ecom_crawler.runtime.store import TaskStore
 from tests import test_browser_actions as fixture
@@ -51,6 +52,34 @@ class Tracker:
         self.stderr_ws: str | None = None
         self.stderr_line_ms: float | None = None
         self.reader_thread: threading.Thread | None = None
+        self.page_kind = ""
+        self.parent_span: int | None = None
+
+    @property
+    def tracing_first_item(self) -> bool:
+        return "first_item_trace" in self.report and not self.report["commits_ms"]
+
+    def trace(self, name: str, method: Any) -> Any:
+        def measured(*args: Any, **kwargs: Any) -> Any:
+            if not self.tracing_first_item:
+                return method(*args, **kwargs)
+            origin = self.report["started"]
+            spans = self.report["first_item_trace"]
+            parent = self.parent_span
+            span = {
+                "stage": name,
+                "parent": parent,
+                "start_ms": (time.perf_counter() - origin) * 1000,
+            }
+            self.parent_span = len(spans)
+            spans.append(span)
+            try:
+                return method(*args, **kwargs)
+            finally:
+                span["end_ms"] = (time.perf_counter() - origin) * 1000
+                self.parent_span = parent
+
+        return measured
 
     def add(self, name: str, value: float) -> None:
         self.report["phases"].setdefault(name, []).append(round(value, 1))
@@ -145,7 +174,12 @@ class PageProxy:
         self._tracker = tracker
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._page, name)
+        attribute = getattr(self._page, name)
+        if self._tracker.tracing_first_item and name in {
+            "goto", "wait_for_selector", "content", "title"
+        }:
+            return self._tracker.trace(f"{self._tracker.page_kind}.{name}", attribute)
+        return attribute
 
     def close(self, *args: Any, **kwargs: Any) -> Any:
         started = time.perf_counter()
@@ -498,6 +532,81 @@ def instrument(
     return tracker, children, paths, ports
 
 
+def trace_first_item(stack: ExitStack, tracker: Tracker) -> None:
+    fetcher = browser.BrowserFetcher
+    original_navigate = fetcher._navigate
+    original_run = runner.TaskRunner.run
+
+    def navigate(self: Any, url: str, *args: Any, **kwargs: Any) -> Any:
+        if url.endswith("/robots.txt"):
+            tracker.page_kind = "robots"
+        else:
+            tracker.page_kind = "listing" if kwargs.get("advance") else "product"
+        try:
+            return original_navigate(self, url, *args, **kwargs)
+        finally:
+            tracker.page_kind = ""
+
+    def run(self: Any, *args: Any, **kwargs: Any) -> Any:
+        tracker.report["runner_start_ms"] = (
+            time.perf_counter() - tracker.report["started"]
+        ) * 1000
+        return original_run(self, *args, **kwargs)
+
+    def rendered_status(self: Any, page: Any) -> int:
+        return tracker.trace(
+            f"{tracker.page_kind}.rendered_status", original_rendered_status
+        )(self, page)
+
+    original_rendered_status = fetcher._rendered_status
+    stack.enter_context(patch.object(fetcher, "_navigate", navigate))
+    stack.enter_context(patch.object(fetcher, "_rendered_status", rendered_status))
+    stack.enter_context(patch.object(runner.TaskRunner, "run", run))
+    for owner, attribute, stage in (
+        (fetcher, "_start", "browser_start"),
+        (fetcher, "_advance_listing", "listing_advance"),
+        (DomainLimiter, "wait", "rate_limit"),
+        (runner.TaskRunner, "_probe_robots_sitemaps", "robots"),
+        (runner.TaskRunner, "_seed_sources", "seed"),
+        (runner.TaskRunner, "_process_listing", "listing_discovery"),
+        (TaskStore, "add_item", "enqueue_item"),
+        (TaskStore, "claim_items", "claim_items"),
+        (runner, "extract_product", "extract_product"),
+    ):
+        stack.enter_context(
+            patch.object(owner, attribute, tracker.trace(stage, getattr(owner, attribute)))
+        )
+
+
+def summarize_first_item(report: dict[str, Any]) -> None:
+    end = report["first_commit_ms"]
+    runner_start = report["runner_start_ms"]
+    totals = {"task_setup": runner_start}
+    spans = report["first_item_trace"]
+    previous_ends = {None: runner_start}
+    for index, span in enumerate(spans):
+        parent = span["parent"]
+        start, stop = span["start_ms"], span["end_ms"]
+        boundary = end + 0.05 if parent is None else spans[parent]["end_ms"]
+        lower = runner_start if parent is None else spans[parent]["start_ms"]
+        check(previous_ends.get(parent, lower) <= start <= stop <= boundary, f"invalid span: {span}")
+        duration = stop - start
+        totals[span["stage"]] = totals.get(span["stage"], 0.0) + duration
+        if parent is not None:
+            totals[spans[parent]["stage"]] -= duration
+        previous_ends[parent] = stop
+
+    required = {
+        "robots", "seed", "browser_start", "listing.goto", "listing.wait_for_selector",
+        "listing_advance", "listing_discovery", "product.goto", "product.wait_for_selector",
+        "extract_product", "product_commit",
+    }
+    check(required <= totals.keys(), f"missing first-item spans: {required - totals.keys()}")
+    totals["other"] = end - sum(totals.values())
+    check(totals["other"] >= 0, "negative residual before first commit")
+    report["first_item_ms"] = {name: round(value, 3) for name, value in totals.items()}
+
+
 def make_rule(root: Path, base: str) -> Path:
     text = fixture.RULE_TEMPLATE.replace("__BASE__", base)
     rule = yaml.safe_load(text)
@@ -507,7 +616,7 @@ def make_rule(root: Path, base: str) -> Path:
     return path
 
 
-def run_case(strategy: str, trial: int) -> dict[str, Any]:
+def run_case(strategy: str, trial: int, *, first_item: bool = False) -> dict[str, Any]:
     report: dict[str, Any] = {
         "strategy": strategy,
         "trial": trial,
@@ -527,7 +636,11 @@ def run_case(strategy: str, trial: int) -> dict[str, Any]:
         base = stack.enter_context(fixture.fixture_server())
         rule = make_rule(root, base)
         tracker, children, paths, ports = instrument(stack, report, strategy)
+        if first_item:
+            report["first_item_trace"] = []
+            trace_first_item(stack, tracker)
         original_mark = TaskStore.mark_item
+        traced_mark = tracker.trace("product_commit", original_mark)
 
         def timed_mark(
             self: Any,
@@ -537,8 +650,10 @@ def run_case(strategy: str, trial: int) -> dict[str, Any]:
             result: Any = None,
             **kwargs: Any,
         ) -> Any:
-            stored = original_mark(self, task_id, item_id, state, result, **kwargs)
-            if stored == "DONE" and (result or {}).get("product_record") is not None:
+            product_commit = state == "DONE" and (result or {}).get("product_record") is not None
+            mark = traced_mark if product_commit else original_mark
+            stored = mark(self, task_id, item_id, state, result, **kwargs)
+            if stored == "DONE" and product_commit:
                 report["commits_ms"].append(elapsed(report["started"]))
             return stored
 
@@ -586,6 +701,8 @@ def run_case(strategy: str, trial: int) -> dict[str, Any]:
             and report["steps"] == 3
             and report["outcome"] == "COMPLETED"
         )
+        if first_item:
+            summarize_first_item(report)
         report["urls"] = actual
         report["expected"] = wanted
         check(report["correct"], f"product or listing result changed: {report}")
@@ -610,7 +727,6 @@ def run_case(strategy: str, trial: int) -> dict[str, Any]:
             sock.settimeout(0.5)
             check(sock.connect_ex(("127.0.0.1", port)) != 0, "port still accepting connections")
     report["cleanup"] = True
-    del tracker
     return report
 
 
@@ -696,6 +812,7 @@ def main() -> None:
         default="baseline,stderr_ready,fast_shutdown,combined",
     )
     parser.add_argument("--probe-checks", action="store_true")
+    parser.add_argument("--first-item", action="store_true", help="trace fixture stages to the first commit")
     args = parser.parse_args()
     strategies = [item.strip() for item in args.strategies.split(",") if item.strip()]
     allowed = {"baseline", "stderr_ready", "fast_shutdown", "combined", "short_connect"}
@@ -715,7 +832,7 @@ def main() -> None:
         for trial in range(1, max(1, args.trials) + 1):
             order = strategies if trial % 2 else list(reversed(strategies))
             for strategy in order:
-                row = run_case(strategy, trial)
+                row = run_case(strategy, trial, first_item=args.first_item)
                 print(json.dumps(row, ensure_ascii=False), file=stream, flush=True)
                 print(
                     strategy,
