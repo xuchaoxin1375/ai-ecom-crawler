@@ -202,3 +202,14 @@ python -m uv run --project app --extra dev --frozen --no-sync python experiments
 ```
 
 选择仓库外的新文件。按 `strategy` 汇总 `trial_total_ms` 和 `trial_first_commit_ms` 的中位数，二者包含首次启动。`tasks_total_wall_ms` 只累加三次 `run_and_export`，会漏掉实验侧启停。检查 `binaries` 的实际路径与版本。`--probe` 另跑缓存和泄漏回收，不生成整轮耗时。边界和结论见 [SPEC-168](../../docs/specs/SPEC-168.md#验证记录)。
+
+## 单次 Chromium 启动就绪探测（SPEC-170）
+
+同一 `p2_lifecycle.py` 追加 `short_connect`。它保留生产任务路径、Chrome 程序和版本字段，单独替换本机 DevTools 的 HTTP 探测。连接和读响应分别计预算。基线和候选均记录每次 TCP 连接、DevTools 等待、CDP 握手、首件入账及整个任务的耗时。另跑两个故障用例核对延迟响应和启动失败后的清理。
+
+```powershell
+python -m uv run --project app --extra dev --frozen --no-sync python experiments/perf/p2_lifecycle.py --strategies baseline,short_connect --trials 7 --output /path/to/ai-ecom-crawler-evidence/experiments/perf/p2-startup-20261221/paired-r1.ndjson
+python -m uv run --project app --extra dev --frozen --no-sync python experiments/perf/p2_lifecycle.py --probe-checks --output /path/to/ai-ecom-crawler-evidence/experiments/perf/p2-startup-20261221/faults-r1.ndjson
+```
+
+每次选仓库外的新文件。按策略统计中位数，并按 `trial` 配对比较。两个指标的计时起点不同，`launch_total` 从浏览器初始化开始，`first_commit_ms` 从采集任务执行开始。检查 6 件商品的完整 URL 集合与 `cleanup`。结果与决策见 [SPEC-170](../../docs/specs/SPEC-170.md#验证记录)。

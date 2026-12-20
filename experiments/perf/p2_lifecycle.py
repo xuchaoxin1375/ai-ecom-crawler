@@ -1,8 +1,9 @@
-"""SPEC-166. Break down per-task browser launch and shutdown cost on local fixtures."""
+"""SPEC-166/170. Break down per-task browser launch and shutdown cost on local fixtures."""
 
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import re
 import socket
@@ -11,7 +12,9 @@ import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -23,6 +26,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "app"))
 from ecom_crawler.runtime import browser
+from ecom_crawler.runtime.models import Task
 from ecom_crawler.runtime.store import TaskStore
 from tests import test_browser_actions as fixture
 
@@ -250,6 +254,37 @@ class PlaywrightManagerProxy:
         return self._owner.__exit__(*args)
 
 
+def wait_with_short_connect(port: int, timeout: float) -> tuple[str, str]:
+    deadline = time.monotonic() + timeout
+    last_error = ""
+    while (remaining := deadline - time.monotonic()) > 0:
+        # Bound TCP connect separately from the response read.
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", port, timeout=min(0.06, remaining)
+        )
+        try:
+            connection.connect()
+            assert connection.sock is not None
+            connection.sock.settimeout(min(1.0, max(0.001, deadline - time.monotonic())))
+            connection.request("GET", "/json/version")
+            with connection.getresponse() as response:
+                if response.status != 200:
+                    last_error = f"HTTP {response.status}"
+                else:
+                    payload = json.loads(response.read())
+                    if payload.get("webSocketDebuggerUrl"):
+                        return str(payload["webSocketDebuggerUrl"]), str(
+                            payload.get("Browser") or ""
+                        )
+                    last_error = "DevTools endpoint has no webSocketDebuggerUrl"
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            last_error = f"{type(exc).__name__}: {exc}"
+        finally:
+            connection.close()
+        time.sleep(min(0.04, max(0.0, deadline - time.monotonic())))
+    raise browser.BrowserLaunchError(f"browser DevTools did not start: {last_error}")
+
+
 def instrument(
     stack: ExitStack,
     report: dict[str, Any],
@@ -360,6 +395,28 @@ def instrument(
             report["reader_alive_after"].append(thread.is_alive())
 
     def wait_devtools(port: int, timeout: float) -> Any:
+        if strategy not in {"baseline", "short_connect"}:
+            return wait_devtools_impl(port, timeout)
+        connect = http.client.HTTPConnection.connect
+
+        def timed_connect(connection: http.client.HTTPConnection) -> None:
+            if connection.host != "127.0.0.1" or connection.port != port:
+                connect(connection)
+                return
+            started = time.perf_counter()
+            try:
+                connect(connection)
+            except OSError as exc:
+                report["connect_attempts"].append(
+                    {"ms": elapsed(started), "error": type(exc).__name__}
+                )
+                raise
+            report["connect_attempts"].append({"ms": elapsed(started), "error": None})
+
+        with patch.object(http.client.HTTPConnection, "connect", timed_connect):
+            return wait_devtools_impl(port, timeout)
+
+    def wait_devtools_impl(port: int, timeout: float) -> Any:
         previous = tracker.phase
         tracker.phase = "wait_devtools"
         started = time.perf_counter()
@@ -372,6 +429,8 @@ def instrument(
                     return tracker.stderr_ws, ""
                 remaining = max(0.1, timeout / 2)
                 return original_wait_devtools(port, remaining)
+            if strategy == "short_connect":
+                return wait_with_short_connect(port, timeout)
             return original_wait_devtools(port, timeout)
         finally:
             tracker.add("wait_devtools", elapsed(started))
@@ -457,6 +516,7 @@ def run_case(strategy: str, trial: int) -> dict[str, Any]:
         "terminate_calls": 0,
         "terminate_alive_before": [],
         "reader_alive_after": [],
+        "connect_attempts": [],
         "commits_ms": [],
     }
     with (
@@ -523,7 +583,12 @@ def run_case(strategy: str, trial: int) -> dict[str, Any]:
             actual == wanted
             and len(products) == report["valid"] == len(report["commits_ms"]) == 6
             and report["stop"] == "BUTTON_GONE"
+            and report["steps"] == 3
+            and report["outcome"] == "COMPLETED"
         )
+        report["urls"] = actual
+        report["expected"] = wanted
+        check(report["correct"], f"product or listing result changed: {report}")
         report["sleep_ms_by_phase"] = {}
         for sleep in report["sleeps"]:
             key = str(sleep["phase"])
@@ -549,6 +614,79 @@ def run_case(strategy: str, trial: int) -> dict[str, Any]:
     return report
 
 
+def probe_delayed_listener() -> dict[str, Any]:
+    class VersionHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            check(self.path == "/json/version", f"unexpected probe URL: {self.path}")
+            time.sleep(0.15)
+            payload = json.dumps(
+                {"Browser": "Chrome/fixture", "webSocketDebuggerUrl": "ws://fixture"}
+            ).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), VersionHandler, bind_and_activate=False) as server:
+        server.server_bind()
+        server.timeout = 2.0
+
+        def serve_version() -> None:
+            time.sleep(0.25)
+            server.server_activate()
+            server.handle_request()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            served = pool.submit(serve_version)
+            started = time.perf_counter()
+            response = wait_with_short_connect(server.server_port, timeout=2.0)
+            waited = elapsed(started)
+            served.result(timeout=3.0)
+        check(response == ("ws://fixture", "Chrome/fixture"), f"wrong version: {response}")
+        check(350 <= waited < 2000, f"unexpected wait: {waited} ms")
+    return {"scenario": "delayed_listener_and_response", "wait_ms": waited, "version": response[1]}
+
+
+def probe_startup_failure() -> dict[str, Any]:
+    snapshots: list[tuple[int, Any, Path, Path]] = []
+    with tempfile.TemporaryDirectory(prefix="p2-startup-failure-") as tmp:
+        root = Path(tmp)
+        store = TaskStore(root / "tasks.db")
+        store.create_task(Task(TASK, "startup-failure", "1", "product"))
+        fetcher = browser.BrowserFetcher(store, task_id=TASK, out_root=root)
+
+        def wait_for_failed_process(port: int, timeout: float) -> tuple[str, str]:
+            assert fetcher._temp_dir is not None and fetcher._proc is not None
+            snapshots.append((port, fetcher._proc, fetcher._profile_dir, fetcher._temp_dir))
+            check(len(store.list_resources(TASK)) == 2, "startup resources missing")
+            return wait_with_short_connect(port, min(0.7, timeout))
+
+        with (
+            patch.object(fetcher, "_launch_args", return_value=[sys.executable, "-c", "raise SystemExit(7)"]),
+            patch.object(browser, "_wait_for_devtools", wait_for_failed_process),
+        ):
+            started = time.perf_counter()
+            try:
+                fetcher._start(fetcher.config.page)
+            except browser.BrowserLaunchError as exc:
+                check("DevTools did not start" in str(exc), str(exc))
+            else:
+                raise AssertionError("startup succeeded after process exit")
+            failed_ms = elapsed(started)
+
+        [(port, process, profile, scratch)] = snapshots
+        check(process.poll() == 7, "failing process not reaped")
+        check(not profile.exists() and not scratch.exists(), "browser directory left behind")
+        check(not store.list_resources(TASK), "startup resources left behind")
+        with socket.socket() as sock:
+            sock.settimeout(0.5)
+            check(sock.connect_ex(("127.0.0.1", port)) != 0, "port still accepting connections")
+    return {"scenario": "startup_process_exit", "startup_failure_ms": failed_ms, "cleanup": True}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
@@ -557,9 +695,10 @@ def main() -> None:
         "--strategies",
         default="baseline,stderr_ready,fast_shutdown,combined",
     )
+    parser.add_argument("--probe-checks", action="store_true")
     args = parser.parse_args()
     strategies = [item.strip() for item in args.strategies.split(",") if item.strip()]
-    allowed = {"baseline", "stderr_ready", "fast_shutdown", "combined"}
+    allowed = {"baseline", "stderr_ready", "fast_shutdown", "combined", "short_connect"}
     if not strategies or any(item not in allowed for item in strategies):
         parser.error(f"choose strategies from {sorted(allowed)}")
     output = args.output.resolve()
@@ -567,6 +706,12 @@ def main() -> None:
         parser.error("choose a new evidence file outside the repository")
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x", encoding="utf-8") as stream:
+        if args.probe_checks:
+            for probe in (probe_delayed_listener, probe_startup_failure):
+                row = probe()
+                print(json.dumps(row), file=stream, flush=True)
+                print(row, flush=True)
+            return
         for trial in range(1, max(1, args.trials) + 1):
             order = strategies if trial % 2 else list(reversed(strategies))
             for strategy in order:
