@@ -2,7 +2,7 @@
 title: 后端 CI 并行准备 Chromium
 spec_id: SPEC-150
 document_type: spec
-status: in-progress
+status: implemented
 owner: Codex
 design: ../23-测试策略.md
 updated: 2026-12-20
@@ -17,7 +17,7 @@ updated: 2026-12-20
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
 | T1 安装与错误传递 | Codex | IMPLEMENTED | `.github/workflows/app.yml` |
-| T2 运行说明与证据 | Codex | IN_PROGRESS | `docs/specs/SPEC-150.md`、`docs/specs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md` |
+| T2 运行说明与证据 | Codex | IMPLEMENTED | `docs/specs/SPEC-150.md`、`docs/specs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md` |
 
 ## 验收
 
@@ -32,3 +32,17 @@ updated: 2026-12-20
 - **安装边界**。核对锁定的 Patchright 1.64.4 驱动。`install --with-deps chromium` 先装系统包，再下载浏览器并检查宿主。拆开后仅下载命令临时推迟宿主检查。两个进程成功后，普通 `install chromium` 复用就绪文件并执行原检查。驱动仍可能将宿主缺库报告为警告，真实可用性由浏览器回归覆盖。
 - **静态检查**。actionlint 1.7.12 通过。解析基线与现行 YAML，只有后端 `Install Chromium` 的脚本和 shell 有变化。保留 `all -q`、R06、前端与汇总检查。
 - **失败路径**。取出实际脚本，按 Actions 的 Bash 参数运行。模拟两种完成顺序，两个安装进程相互等待就绪信号，分别组合系统安装、下载和最终命令成功或非零退出，共 16 组。所有组合均等到两项结束，任一失败均阻断下游。另在 Windows 用 uv 0.13.9 实际启动两个受控 Python 模块，确认项目锁未串行化两个进程，最终命令未继承推迟检查的环境变量。
+- **复用验证**。Windows 下将 Chromium、无头版、FFmpeg 和 Winldd 的已安装副本复制到独立临时目录，排除宿主校验标记。将下载地址指向不可用的本机端口，按工作流顺序执行两次真实安装命令。第一次没有写标记，第二次用时 0.29 秒，日志显示四项文件全部复用且逐项校验通过，四个标记均已写入。临时目录已回收。该用时仅用于核对重复安装成本，不能代替 Ubuntu 记录。
+
+### 托管运行
+
+提交 `50754d4` 的 [app #384](https://github.com/xuchaoxin1375/ai-ecom-crawler/actions/runs/50560419449) 和 [docs #607](https://github.com/xuchaoxin1375/ai-ecom-crawler/actions/runs/50560419497) 通过。工作流变更选中全量，前端任务 107 秒、汇总 3 秒，应用工作流从创建到完成 152 秒。与上一提交 [app #383](https://github.com/xuchaoxin1375/ai-ecom-crawler/actions/runs/50559351568) 比较，后端应用、测试和锁文件一致。表内单位为秒。
+
+| 运行 | Python | 依赖同步 | Chromium 安装 | 后端全量 | R06 | 后端任务合计 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| #383 串行安装 | 3.11 | 23 | 25 | 67 | 6 | 140 |
+| #384 并行安装 | 3.11 | 3 | 10 | 75 | 5 | 101 |
+| #383 串行安装 | 3.13 | 24 | 34 | 68 | 6 | 149 |
+| #384 并行安装 | 3.13 | 3 | 13 | 90 | 7 | 122 |
+
+此次两项安装均低于历史中位数。未改的依赖同步也明显变快，后端测试本身则变慢。托管机器、网络及同批任务不同，暂时保留并行安装，利用后续正常推送继续观察。不要将任务总耗时的差值归因于安装改动。
