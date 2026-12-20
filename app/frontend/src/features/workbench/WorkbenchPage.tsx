@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -47,7 +48,6 @@ import {
   dissolveWorkbenchGroup,
   getSystemInfo,
   getWorkbenchRecent,
-  getWorkbenchProgress,
   getWorkbenchStartPreview,
   getWorkbenchTree,
   moveWorkbenchNode,
@@ -61,12 +61,14 @@ import {
   type WorkbenchAttachUnassignedResult,
   type WorkbenchNode,
   type WorkbenchRecentItem,
+  type WorkbenchRecentPage,
   type WorkbenchRunBrief,
   type WorkbenchRunConfigResult,
   type WorkbenchStartPreview,
   type WorkbenchStartResponse,
   type WorkbenchTaskCreateRequest,
   type WorkbenchTaskUpdateRequest,
+  type WorkbenchTreePayload,
 } from "../../lib/api";
 import { formatNumber, taskStatusLabel } from "../../lib/format";
 import { cn } from "../../lib/cn";
@@ -103,11 +105,14 @@ import { useWorkbenchState, WORKBENCH_STATE_KEY } from "./useWorkbenchState";
 import {
   applyWorkbenchControlToRecent,
   applyWorkbenchControlToTree,
+  applyWorkbenchProgressToRecent,
+  applyWorkbenchProgressToTree,
   controlHintForEntry,
-  mergeWorkbenchProgress,
   mergeWorkbenchRecent,
   mergeWorkbenchTree,
+  workbenchProgressTaskIds,
 } from "./workbenchLive";
+import { useWorkbenchProgress } from "./useWorkbenchProgress";
 import { collectRunningTaskIds, useWorkbenchControl } from "./useWorkbenchControl";
 import { Toast, useToast } from "../../components/ui/Toast";
 import { WorkbenchContextMenu } from "./WorkbenchContextMenu";
@@ -170,6 +175,7 @@ import {
   LIVE_RUN_STATES,
   nodePaths,
   persistLayout,
+  progressForCounts,
   proxyLabel,
   readRecentView,
   readStoredNumber,
@@ -189,6 +195,14 @@ import {
   renderWorkbenchTreeNode,
   type WorkbenchTreeRowContext,
 } from "./workbenchTreeRow";
+
+const workbenchResponseSeq = new WeakMap<object, number>();
+
+function abortedRequestError(): Error {
+  const error = new Error("请求已取消");
+  error.name = "AbortError";
+  return error;
+}
 
 const TREE_DENSITY_OPTIONS: readonly TableViewOption<TreeDensity>[] = [
   {
@@ -339,27 +353,58 @@ export function WorkbenchPage() {
     data: null,
     updatedAt: 0,
   });
+  const sourceSeqRef = useRef(0);
+  const nextSourceRequestSeq = useCallback(() => {
+    sourceSeqRef.current += 1;
+    return sourceSeqRef.current;
+  }, []);
+  const latestTreeRef = useRef<{ seq: number; data: WorkbenchTreePayload } | null>(
+    null,
+  );
+  const latestRecentRef = useRef(
+    new Map<string, { seq: number; data: WorkbenchRecentPage }>(),
+  );
   const treeQuery = useQuery({
     queryKey: ["workbench-tree"],
     queryFn: async ({ signal }) => {
-      const seq = control.beginQueryFetch();
+      const controlSeq = control.beginQueryFetch();
+      const sourceSeq = nextSourceRequestSeq();
       const data = await getWorkbenchTree(signal);
-      if (!signal.aborted) control.reconcileTreeData(data, seq);
+      if (signal.aborted) throw abortedRequestError();
+      const latest = latestTreeRef.current;
+      if (latest && sourceSeq < latest.seq) {
+        workbenchResponseSeq.set(latest.data, latest.seq);
+        return latest.data;
+      }
+      latestTreeRef.current = { seq: sourceSeq, data };
+      workbenchResponseSeq.set(data, sourceSeq);
+      control.reconcileTreeData(data, controlSeq);
       return data;
     },
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
+    structuralSharing: false,
   });
+  const recentKey = `${scope}\u0000${queryValue}`;
   const recentQuery = useQuery({
     queryKey: ["workbench-recent", scope, queryValue],
     queryFn: async ({ signal }) => {
-      const seq = control.beginQueryFetch();
+      const controlSeq = control.beginQueryFetch();
+      const sourceSeq = nextSourceRequestSeq();
       const data = await getWorkbenchRecent(
         { scope, q: queryValue || undefined },
         signal,
       );
-      if (!signal.aborted) control.reconcileRecentData(data, seq);
+      if (signal.aborted) throw abortedRequestError();
+      const latest = latestRecentRef.current.get(recentKey);
+      if (latest && sourceSeq < latest.seq) {
+        workbenchResponseSeq.set(latest.data, latest.seq);
+        return latest.data;
+      }
+      latestRecentRef.current.set(recentKey, { seq: sourceSeq, data });
+      workbenchResponseSeq.set(data, sourceSeq);
+      control.reconcileRecentData(data, controlSeq);
       return data;
     },
     refetchInterval: (query) => {
@@ -369,6 +414,7 @@ export function WorkbenchPage() {
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: true,
     placeholderData: (previous) => previous,
+    structuralSharing: false,
   });
   const liveStateQuery = useWorkbenchState();
   const liveState = liveStateQuery.isError ? undefined : liveStateQuery.data;
@@ -393,6 +439,12 @@ export function WorkbenchPage() {
     : (mergedRecent?.runKey ?? "");
   const refetchTree = treeQuery.refetch;
   const refetchRecent = recentQuery.refetch;
+  const refetchLiveState = liveStateQuery.refetch;
+  const calibrateWorkbenchData = useCallback(() => {
+    void refetchTree({ cancelRefetch: false });
+    void refetchRecent({ cancelRefetch: false });
+    void refetchLiveState();
+  }, [refetchLiveState, refetchRecent, refetchTree]);
 
   useEffect(() => {
     if (liveRunKey || liveBuildKey) void refetchTree();
@@ -432,6 +484,18 @@ export function WorkbenchPage() {
     [rawStateTree, control.entries],
   );
   const baseNodes = useMemo(() => stateTree?.nodes ?? [], [stateTree]);
+  const rawVisibleRecent = mergedRecent?.page ?? recentQuery.data;
+  const baseVisibleRecent = useMemo(
+    () =>
+      rawVisibleRecent
+        ? applyWorkbenchControlToRecent(rawVisibleRecent, control.entries)
+        : rawVisibleRecent,
+    [rawVisibleRecent, control.entries],
+  );
+  const baseRecentItems = useMemo(
+    () => baseVisibleRecent?.items ?? [],
+    [baseVisibleRecent],
+  );
   const paths = useMemo(() => nodePaths(baseNodes), [baseNodes]);
   const searchNeedle = treeSearch.trim().toLowerCase();
   const visibleNodeIds = useMemo(() => {
@@ -452,56 +516,85 @@ export function WorkbenchPage() {
     }
     return keep;
   }, [baseNodes, paths, searchNeedle]);
-  const progressIds = useMemo(() => {
-    if (treePanelHidden) return [];
-    const byId = new Map(baseNodes.map((node) => [node.node_id, node]));
-    const ids: string[] = [];
-    for (const node of baseNodes) {
-      const run = node.current_run;
-      if (!run || !LIVE_RUN_STATES.has(run.state)) continue;
-      if (visibleNodeIds) {
-        if (visibleNodeIds.has(node.node_id)) ids.push(run.task_id);
-        continue;
-      }
-      let parentId = node.parent_id;
-      const seen = new Set<string>();
-      while (parentId && !collapsed.has(parentId) && !seen.has(parentId)) {
-        seen.add(parentId);
-        parentId = byId.get(parentId)?.parent_id ?? null;
-      }
-      if (!parentId) ids.push(run.task_id);
-    }
-    return ids.sort();
-  }, [baseNodes, collapsed, treePanelHidden, visibleNodeIds]);
-  const progressQuery = useQuery({
-    queryKey: ["workbench-progress", progressIds],
-    queryFn: ({ signal }) => getWorkbenchProgress(progressIds, signal),
-    enabled: progressIds.length > 0,
-    refetchInterval: 10_000,
-    refetchIntervalInBackground: false,
-    refetchOnWindowFocus: "always",
-    retry: false,
+  const preliminarySelectedNode =
+    baseNodes.find((node) => node.node_id === selectedNodeId) ?? null;
+  const preliminarySelectedRecent =
+    baseRecentItems.find((item) => item.task_id === selectedTaskId) ?? null;
+  const preliminarySelectedState =
+    preliminarySelectedRecent?.state ??
+    preliminarySelectedNode?.current_run?.state ??
+    null;
+  const progressIds = useMemo(
+    () =>
+      workbenchProgressTaskIds({
+        nodes: baseNodes,
+        treePanelHidden,
+        collapsed,
+        visibleNodeIds,
+        recentItems: baseRecentItems,
+        selectedTaskId,
+        selectedState: preliminarySelectedState,
+      }),
+    [
+      baseNodes,
+      baseRecentItems,
+      collapsed,
+      preliminarySelectedState,
+      selectedTaskId,
+      treePanelHidden,
+      visibleNodeIds,
+    ],
+  );
+  const treeSourceSeq = treeQuery.data
+    ? (workbenchResponseSeq.get(treeQuery.data) ?? 0)
+    : 0;
+  const recentSourceSeq = recentQuery.data
+    ? (workbenchResponseSeq.get(recentQuery.data) ?? 0)
+    : 0;
+  const progress = useWorkbenchProgress({
+    taskIds: progressIds,
+    nextRequestSeq: nextSourceRequestSeq,
+    recentPage: baseVisibleRecent,
+    recentRequestSeq: recentSourceSeq,
+    treePage: stateTree,
+    treeRequestSeq: treeSourceSeq,
+    onCalibration: calibrateWorkbenchData,
   });
-  const progressErrorAt = progressQuery.errorUpdatedAt;
+  const treeProgress = useMemo(
+    () =>
+      stateTree
+        ? applyWorkbenchProgressToTree(stateTree, progress.entries, treeSourceSeq)
+        : null,
+    [progress.entries, stateTree, treeSourceSeq],
+  );
+  const visibleTree = treeProgress?.value ?? stateTree;
+  const recentProgress = useMemo(
+    () =>
+      baseVisibleRecent
+        ? applyWorkbenchProgressToRecent(
+            baseVisibleRecent,
+            progress.entries,
+            recentSourceSeq,
+          )
+        : null,
+    [baseVisibleRecent, progress.entries, recentSourceSeq],
+  );
+  const visibleRecent = recentProgress?.value ?? baseVisibleRecent;
+  const progressConflictKey = useMemo(
+    () =>
+      [
+        ...new Set([
+          ...(treeProgress?.conflicts ?? []),
+          ...(recentProgress?.conflicts ?? []),
+        ]),
+      ]
+        .sort()
+        .join("|"),
+    [recentProgress, treeProgress],
+  );
   useEffect(() => {
-    if (progressErrorAt) void refetchTree({ cancelRefetch: false });
-  }, [progressErrorAt, refetchTree]);
-
-  const visibleTree = useMemo(
-    () =>
-      stateTree && !progressQuery.isError && progressQuery.data
-        ? mergeWorkbenchProgress(stateTree, progressQuery.data)
-        : stateTree,
-    [stateTree, progressQuery.data, progressQuery.isError],
-  );
-  const rawVisibleRecent = mergedRecent?.page ?? recentQuery.data;
-  const visibleRecent = useMemo(
-    () =>
-      rawVisibleRecent
-        ? applyWorkbenchControlToRecent(rawVisibleRecent, control.entries)
-        : rawVisibleRecent,
-    [rawVisibleRecent, control.entries],
-  );
+    if (progressConflictKey) calibrateWorkbenchData();
+  }, [calibrateWorkbenchData, progressConflictKey]);
   const nodes = useMemo(() => visibleTree?.nodes ?? [], [visibleTree]);
   const requestedNodeHandled = useRef(false);
 
@@ -2107,8 +2200,7 @@ export function WorkbenchPage() {
     (selectedRecent?.node_id || selectedNode ? "根目录" : "未加入任务树");
   const detailCounts =
     selectedRecent?.counts ?? selectedNode?.current_run?.counts ?? {};
-  const selectedValidCount = Number(detailCounts.valid_products || 0);
-  const selectedFailedCount = Number(detailCounts.failed_products || 0);
+  const selectedProgress = progressForCounts(detailCounts);
   const selectedValidity = dataValidityCopy(selectedNode?.data_validity);
   const selectedRequestTotal = recentRequestCount(selectedRecent);
   const selectedRequestRate = recentRequestRate(selectedRecent);
@@ -3228,8 +3320,7 @@ export function WorkbenchPage() {
                 selectedState={selectedState}
                 selectedOutcome={selectedOutcome}
                 selectedPath={selectedPath}
-                selectedValidCount={selectedValidCount}
-                selectedFailedCount={selectedFailedCount}
+                selectedProgress={selectedProgress}
                 selectedValidity={selectedValidity}
                 selectedRequestTotal={selectedRequestTotal}
                 selectedRequestRate={selectedRequestRate}

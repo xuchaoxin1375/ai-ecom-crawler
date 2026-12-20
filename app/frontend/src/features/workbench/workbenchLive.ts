@@ -3,6 +3,7 @@ import type {
   WorkbenchNode,
   WorkbenchNodeBuild,
   WorkbenchProgressPayload,
+  WorkbenchRecentItem,
   WorkbenchRecentPage,
   WorkbenchStateBuild,
   WorkbenchStateNode,
@@ -12,6 +13,7 @@ import type {
   WorkbenchTreePayload,
 } from "../../lib/api";
 import { taskStateLabel } from "../../lib/format";
+import { LIVE_RUN_STATES } from "./workbenchPageModel";
 
 function changedPhase(
   current: { state: string; outcome: string | null } | null | undefined,
@@ -128,40 +130,423 @@ export function mergeWorkbenchTree(
   };
 }
 
-export function mergeWorkbenchProgress(
-  tree: WorkbenchTreePayload,
-  batches: WorkbenchProgressPayload[],
-) {
-  const byRun = new Map(
-    batches
-      .filter((batch) => batch.sampled_at_ms > (tree.progress_sampled_at_ms ?? 0))
-      .flatMap((batch) => batch.items.map((item) => [item.task_id, item] as const)),
+export interface WorkbenchProgressEntry {
+  task_id: string;
+  state: string;
+  updated_at: string;
+  counts: Record<string, number>;
+  source: "progress" | "recent" | "tree";
+  sampled_at_ms: number | null;
+  request_seq: number;
+}
+
+export type WorkbenchProgressEntries = Record<string, WorkbenchProgressEntry>;
+
+export interface WorkbenchProgressMergeResult {
+  entries: WorkbenchProgressEntries;
+  conflicts: string[];
+}
+
+export interface WorkbenchProgressApplyResult<T> {
+  value: T;
+  applied: string[];
+  conflicts: string[];
+}
+
+export interface WorkbenchProgressDemandInput {
+  nodes: WorkbenchNode[];
+  treePanelHidden: boolean;
+  collapsed: ReadonlySet<string>;
+  visibleNodeIds: ReadonlySet<string> | null;
+  recentItems: ReadonlyArray<Pick<WorkbenchRecentItem, "task_id" | "state">>;
+  selectedTaskId: string | null;
+  selectedState: string | null;
+}
+
+function progressCountsEqual(
+  current: Record<string, number | undefined>,
+  next: Record<string, number>,
+): boolean {
+  return Object.entries(next).every(([key, value]) => current[key] === value);
+}
+
+function sameProgressItem(left: WorkbenchProgressEntry, right: WorkbenchProgressEntry) {
+  return (
+    left.task_id === right.task_id &&
+    left.state === right.state &&
+    left.updated_at === right.updated_at &&
+    progressCountsEqual(left.counts, right.counts)
   );
-  if (!byRun.size) return tree;
+}
+
+export function mergeWorkbenchProgressBatches(
+  current: WorkbenchProgressEntries,
+  batches: WorkbenchProgressPayload[],
+  requestSeq = 0,
+): WorkbenchProgressMergeResult {
+  let next = current;
+  const conflicts = new Set<string>();
+  for (const batch of batches) {
+    const sampledAt = Number(batch.sampled_at_ms);
+    if (!Number.isFinite(sampledAt) || sampledAt <= 0) continue;
+    for (const item of batch.items) {
+      if (!item?.task_id) continue;
+      const entry: WorkbenchProgressEntry = {
+        task_id: item.task_id,
+        state: item.state,
+        updated_at: item.updated_at,
+        counts: { ...item.counts },
+        source: "progress",
+        sampled_at_ms: sampledAt,
+        request_seq: requestSeq,
+      };
+      const existing = (next === current ? current : next)[entry.task_id] ?? undefined;
+      if (existing) {
+        if (existing.source !== "recent") {
+          if (existing.sampled_at_ms !== null && entry.sampled_at_ms !== null) {
+            if (entry.sampled_at_ms < existing.sampled_at_ms) continue;
+            if (entry.sampled_at_ms === existing.sampled_at_ms) {
+              if (sameProgressItem(existing, entry)) continue;
+              conflicts.add(entry.task_id);
+              continue;
+            }
+          } else {
+            if (existing.request_seq > entry.request_seq) continue;
+            if (existing.request_seq === entry.request_seq) {
+              if (sameProgressItem(existing, entry)) continue;
+              conflicts.add(entry.task_id);
+              continue;
+            }
+          }
+        } else {
+          if (existing.request_seq > entry.request_seq) continue;
+          if (existing.request_seq === entry.request_seq) {
+            if (sameProgressItem(existing, entry)) continue;
+            conflicts.add(entry.task_id);
+            continue;
+          }
+        }
+      }
+      if (next === current) next = { ...current };
+      next[entry.task_id] = entry;
+    }
+  }
+  return {
+    entries: next,
+    conflicts: [...conflicts].sort(),
+  };
+}
+
+export function observeTreeProgress(
+  current: WorkbenchProgressEntries,
+  tree: WorkbenchTreePayload,
+  requestSeq: number,
+): { entries: WorkbenchProgressEntries; conflicts: string[] } {
+  if (!Number.isFinite(requestSeq) || requestSeq <= 0) {
+    return { entries: current, conflicts: [] };
+  }
+  const rawSample = Number(tree.progress_sampled_at_ms ?? 0);
+  const sampledAt = Number.isFinite(rawSample) && rawSample > 0 ? rawSample : null;
+  let next = current;
+  const conflicts = new Set<string>();
+  const observed = new Map<string, WorkbenchProgressEntry>();
+  for (const node of tree.nodes) {
+    if (node.node_type !== "task") continue;
+    for (const run of [node.current_run, node.latest_sample_run]) {
+      if (!run?.task_id) continue;
+      const counts: Record<string, number> = {};
+      for (const [key, value] of Object.entries(run.counts ?? {})) {
+        if (typeof value === "number") counts[key] = value;
+      }
+      observed.set(run.task_id, {
+        task_id: run.task_id,
+        state: run.state,
+        updated_at: run.updated_at,
+        counts,
+        source: "tree",
+        sampled_at_ms: sampledAt,
+        request_seq: requestSeq,
+      });
+    }
+  }
+  for (const entry of observed.values()) {
+    const existing = (next === current ? current : next)[entry.task_id] ?? undefined;
+    if (existing) {
+      if (existing.source === "tree" && existing.request_seq === requestSeq) {
+        if (sameProgressItem(existing, entry)) continue;
+        if (next === current) next = { ...current };
+        next[entry.task_id] = entry;
+        continue;
+      }
+      if (existing.source !== "recent") {
+        if (existing.sampled_at_ms !== null && entry.sampled_at_ms !== null) {
+          if (entry.sampled_at_ms < existing.sampled_at_ms) continue;
+          if (entry.sampled_at_ms === existing.sampled_at_ms) {
+            if (sameProgressItem(existing, entry)) continue;
+            conflicts.add(entry.task_id);
+            continue;
+          }
+        } else {
+          if (existing.request_seq > entry.request_seq) continue;
+          if (existing.request_seq === entry.request_seq) {
+            if (sameProgressItem(existing, entry)) continue;
+            conflicts.add(entry.task_id);
+            continue;
+          }
+        }
+      } else {
+        if (existing.request_seq > entry.request_seq) continue;
+        if (existing.request_seq === entry.request_seq) {
+          if (sameProgressItem(existing, entry)) continue;
+          conflicts.add(entry.task_id);
+          continue;
+        }
+      }
+    }
+    if (next === current) next = { ...current };
+    next[entry.task_id] = entry;
+  }
+  return { entries: next, conflicts: [...conflicts].sort() };
+}
+
+export function observeRecentProgress(
+  current: WorkbenchProgressEntries,
+  page: WorkbenchRecentPage,
+  requestSeq: number,
+): { entries: WorkbenchProgressEntries; conflicts: string[] } {
+  if (!Number.isFinite(requestSeq) || requestSeq <= 0) {
+    return { entries: current, conflicts: [] };
+  }
+  let next = current;
+  const conflicts = new Set<string>();
+  for (const item of page.items) {
+    if (!item?.task_id) continue;
+    const counts: Record<string, number> = {};
+    for (const [key, value] of Object.entries(item.counts ?? {})) {
+      if (typeof value === "number") counts[key] = value;
+    }
+    const entry: WorkbenchProgressEntry = {
+      task_id: item.task_id,
+      state: item.state,
+      updated_at: item.updated_at,
+      counts,
+      source: "recent",
+      sampled_at_ms: null,
+      request_seq: requestSeq,
+    };
+    const existing = (next === current ? current : next)[entry.task_id] ?? undefined;
+    if (existing) {
+      if (existing.request_seq > entry.request_seq) continue;
+      if (existing.request_seq === entry.request_seq) {
+        if (sameProgressItem(existing, entry)) continue;
+        if (existing.source === "recent") {
+          if (next === current) next = { ...current };
+          next[entry.task_id] = entry;
+          continue;
+        }
+        conflicts.add(entry.task_id);
+        continue;
+      }
+    }
+    if (next === current) next = { ...current };
+    next[entry.task_id] = entry;
+  }
+  return { entries: next, conflicts: [...conflicts].sort() };
+}
+
+function compareTreeProgressOrder(
+  entry: WorkbenchProgressEntry,
+  treeSampledAt: number,
+  sourceSeq: number,
+): number {
+  if (entry.source !== "recent" && entry.sampled_at_ms !== null) {
+    if (treeSampledAt > 0 && entry.sampled_at_ms !== treeSampledAt) {
+      return entry.sampled_at_ms > treeSampledAt ? 1 : -1;
+    }
+  }
+  if (entry.request_seq !== sourceSeq) {
+    return entry.request_seq > sourceSeq ? 1 : -1;
+  }
+  return 0;
+}
+
+function compareRecentProgressOrder(
+  entry: WorkbenchProgressEntry,
+  sourceSeq: number,
+  run: { updated_at: string },
+): number {
+  if (entry.request_seq !== sourceSeq) {
+    return entry.request_seq > sourceSeq ? 1 : -1;
+  }
+  if (entry.updated_at !== run.updated_at) {
+    return entry.updated_at > run.updated_at ? 1 : -1;
+  }
+  return 0;
+}
+
+function overlayProgressOnRun<
+  T extends {
+    task_id: string;
+    state: string;
+    updated_at: string;
+    counts: Record<string, number | undefined>;
+  },
+>(
+  run: T,
+  entry: WorkbenchProgressEntry,
+  order: number,
+): { run: T; applied: boolean; conflict: boolean } {
+  if (order < 0) return { run, applied: false, conflict: false };
+  if (order === 0) {
+    if (progressCountsEqual(run.counts, entry.counts)) {
+      return { run, applied: false, conflict: false };
+    }
+    return { run, applied: false, conflict: true };
+  }
+  if (run.updated_at > entry.updated_at) {
+    return { run, applied: false, conflict: false };
+  }
+  if (run.state !== entry.state) {
+    return { run, applied: false, conflict: true };
+  }
+  if (progressCountsEqual(run.counts, entry.counts)) {
+    return { run, applied: false, conflict: false };
+  }
+  return {
+    run: { ...run, counts: { ...run.counts, ...entry.counts } },
+    applied: true,
+    conflict: false,
+  };
+}
+
+export function applyWorkbenchProgressToTree(
+  tree: WorkbenchTreePayload,
+  entries: WorkbenchProgressEntries,
+  sourceSeq = 0,
+): WorkbenchProgressApplyResult<WorkbenchTreePayload> {
+  if (!Object.keys(entries).length) {
+    return { value: tree, applied: [], conflicts: [] };
+  }
+  const treeSampledAt = Number(tree.progress_sampled_at_ms ?? 0);
+  const applied = new Set<string>();
+  const conflicts = new Set<string>();
   let changed = false;
   const nodes = tree.nodes.map((node) => {
-    const run = node.current_run;
-    const progress = run && byRun.get(run.task_id);
-    if (
-      !run ||
-      !progress ||
-      run.state !== progress.state ||
-      run.updated_at > progress.updated_at
-    ) {
-      return node;
-    }
-    if (
-      Object.entries(progress.counts).every(([key, value]) => run.counts[key] === value)
-    ) {
+    if (node.node_type !== "task") return node;
+    const overlayRun = <
+      T extends {
+        task_id: string;
+        state: string;
+        updated_at: string;
+        counts: Record<string, number | undefined>;
+      },
+    >(
+      run: T | null | undefined,
+    ): T | null | undefined => {
+      if (!run) return run;
+      const entry = entries[run.task_id];
+      if (!entry) return run;
+      const order = compareTreeProgressOrder(entry, treeSampledAt, sourceSeq);
+      const result = overlayProgressOnRun(run, entry, order);
+      if (result.conflict) conflicts.add(run.task_id);
+      if (result.applied) applied.add(run.task_id);
+      return result.run;
+    };
+    const currentRun = overlayRun(node.current_run);
+    const sampleRun = overlayRun(node.latest_sample_run);
+    if (currentRun === node.current_run && sampleRun === node.latest_sample_run) {
       return node;
     }
     changed = true;
     return {
       ...node,
-      current_run: { ...run, counts: { ...run.counts, ...progress.counts } },
+      current_run: currentRun as typeof node.current_run,
+      latest_sample_run: sampleRun as typeof node.latest_sample_run,
     };
   });
-  return changed ? { ...tree, nodes } : tree;
+  return {
+    value: changed ? { ...tree, nodes } : tree,
+    applied: [...applied].sort(),
+    conflicts: [...conflicts].sort(),
+  };
+}
+
+export function applyWorkbenchProgressToRecent(
+  page: WorkbenchRecentPage,
+  entries: WorkbenchProgressEntries,
+  sourceSeq = 0,
+): WorkbenchProgressApplyResult<WorkbenchRecentPage> {
+  if (!Object.keys(entries).length) {
+    return { value: page, applied: [], conflicts: [] };
+  }
+  const applied = new Set<string>();
+  const conflicts = new Set<string>();
+  const items = page.items.map((item) => {
+    const entry = entries[item.task_id];
+    if (!entry) return item;
+    const order = compareRecentProgressOrder(entry, sourceSeq, item);
+    const result = overlayProgressOnRun(item, entry, order);
+    if (result.conflict) conflicts.add(item.task_id);
+    if (result.applied) applied.add(item.task_id);
+    return result.run as WorkbenchRecentItem;
+  });
+  return {
+    value: items.some((item, index) => item !== page.items[index])
+      ? { ...page, items }
+      : page,
+    applied: [...applied].sort(),
+    conflicts: [...conflicts].sort(),
+  };
+}
+
+export function mergeWorkbenchProgress(
+  tree: WorkbenchTreePayload,
+  batches: WorkbenchProgressPayload[],
+) {
+  const merged = mergeWorkbenchProgressBatches({}, batches, 0);
+  return applyWorkbenchProgressToTree(tree, merged.entries, 0).value;
+}
+
+export function workbenchProgressTaskIds(
+  input: WorkbenchProgressDemandInput,
+): string[] {
+  const ids = new Set<string>();
+  if (!input.treePanelHidden) {
+    const byId = new Map(input.nodes.map((node) => [node.node_id, node]));
+    for (const node of input.nodes) {
+      if (node.node_type !== "task") continue;
+      const run = node.current_run;
+      if (!run || !LIVE_RUN_STATES.has(run.state)) continue;
+      if (input.visibleNodeIds) {
+        if (!input.visibleNodeIds.has(node.node_id)) continue;
+      } else {
+        let parentId = node.parent_id;
+        const seen = new Set<string>();
+        let hidden = false;
+        while (parentId && !seen.has(parentId)) {
+          seen.add(parentId);
+          if (input.collapsed.has(parentId)) {
+            hidden = true;
+            break;
+          }
+          parentId = byId.get(parentId)?.parent_id ?? null;
+        }
+        if (hidden) continue;
+      }
+      ids.add(run.task_id);
+    }
+  }
+  for (const item of input.recentItems) {
+    if (LIVE_RUN_STATES.has(item.state)) ids.add(item.task_id);
+  }
+  if (
+    input.selectedTaskId &&
+    input.selectedState &&
+    LIVE_RUN_STATES.has(input.selectedState)
+  ) {
+    ids.add(input.selectedTaskId);
+  }
+  return [...ids].sort();
 }
 
 function applyGroupRunningCounts(nodes: WorkbenchNode[]): WorkbenchNode[] {

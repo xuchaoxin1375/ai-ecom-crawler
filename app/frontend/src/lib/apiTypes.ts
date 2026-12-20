@@ -907,13 +907,30 @@ export interface WorkbenchTreePayload {
   progress_sampled_at_ms?: number;
 }
 
+export interface WorkbenchProgressItem {
+  task_id: string;
+  state: string;
+  updated_at: string;
+  counts: Record<string, number>;
+}
+
 export interface WorkbenchProgressPayload {
   sampled_at_ms: number;
-  items: Array<
-    Pick<WorkbenchStateRun, "task_id" | "state" | "updated_at"> & {
-      counts: Record<string, number>;
-    }
-  >;
+  items: WorkbenchProgressItem[];
+}
+
+export interface WorkbenchProgressBatchFailure {
+  task_ids: string[];
+  reason: "timeout" | "error";
+  message: string;
+}
+
+export interface WorkbenchProgressResult {
+  batches: WorkbenchProgressPayload[];
+  requested_task_ids: string[];
+  failed_task_ids: string[];
+  failures: WorkbenchProgressBatchFailure[];
+  timed_out: boolean;
 }
 
 export interface WorkbenchStateRun {

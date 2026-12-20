@@ -21,7 +21,9 @@ import type {
   WorkbenchDefinitionCleanupPreview,
   WorkbenchGroupCleanupPreview,
   WorkbenchNode,
+  WorkbenchProgressBatchFailure,
   WorkbenchProgressPayload,
+  WorkbenchProgressResult,
   WorkbenchRecentPage,
   WorkbenchRunAttachResponse,
   WorkbenchRunCleanupPreview,
@@ -54,16 +56,131 @@ export function getWorkbenchState(
   );
 }
 
-export function getWorkbenchProgress(taskIds: string[], signal?: AbortSignal) {
-  const batches: Array<Promise<WorkbenchProgressPayload>> = [];
-  for (let offset = 0; offset < taskIds.length; offset += 100) {
-    const query = new URLSearchParams();
-    for (const id of taskIds.slice(offset, offset + 100)) query.append("task_id", id);
-    batches.push(
-      getJson<WorkbenchProgressPayload>(`/api/workbench/progress?${query}`, signal),
-    );
+export const WORKBENCH_PROGRESS_BATCH_SIZE = 100;
+export const WORKBENCH_PROGRESS_BATCH_TIMEOUT_MS = 10_000;
+
+export interface GetWorkbenchProgressOptions {
+  batchSize?: number;
+  timeoutMs?: number;
+}
+
+interface ProgressBatchOutcome {
+  taskIds: string[];
+  payload?: WorkbenchProgressPayload;
+  failure?: WorkbenchProgressBatchFailure;
+}
+
+function abortError(signal: AbortSignal): Error {
+  if (signal.reason instanceof Error) return signal.reason;
+  const error = new Error("请求已取消");
+  error.name = "AbortError";
+  return error;
+}
+
+function progressErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return String(error) || "进度请求失败";
+}
+
+export async function getWorkbenchProgress(
+  taskIds: string[],
+  signal?: AbortSignal,
+  options: GetWorkbenchProgressOptions = {},
+): Promise<WorkbenchProgressResult> {
+  const uniqueIds: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of taskIds) {
+    const id = String(raw ?? "").trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    uniqueIds.push(id);
   }
-  return Promise.all(batches);
+  if (!uniqueIds.length) {
+    return {
+      batches: [],
+      requested_task_ids: [],
+      failed_task_ids: [],
+      failures: [],
+      timed_out: false,
+    };
+  }
+  if (signal?.aborted) throw abortError(signal);
+
+  const requestedSize = Math.floor(options.batchSize ?? WORKBENCH_PROGRESS_BATCH_SIZE);
+  const batchSize = Math.max(
+    1,
+    Math.min(WORKBENCH_PROGRESS_BATCH_SIZE, requestedSize || 1),
+  );
+  const timeoutMs = options.timeoutMs ?? WORKBENCH_PROGRESS_BATCH_TIMEOUT_MS;
+  const chunks: string[][] = [];
+  for (let offset = 0; offset < uniqueIds.length; offset += batchSize) {
+    chunks.push(uniqueIds.slice(offset, offset + batchSize));
+  }
+
+  const outcomes = await Promise.all(
+    chunks.map(async (ids): Promise<ProgressBatchOutcome> => {
+      const query = new URLSearchParams();
+      for (const id of ids) query.append("task_id", id);
+      const controller = new AbortController();
+      let timedOut = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const onAbort = () => controller.abort(signal?.reason);
+      signal?.addEventListener("abort", onAbort, { once: true });
+      const request = getJson<WorkbenchProgressPayload>(
+        `/api/workbench/progress?${query}`,
+        controller.signal,
+      );
+      const timeout = new Promise<never>((_, reject) => {
+        if (timeoutMs <= 0) return;
+        timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+          reject(new Error("进度请求超时"));
+        }, timeoutMs);
+      });
+      try {
+        const payload = await Promise.race([request, timeout]);
+        return { taskIds: ids, payload };
+      } catch (error) {
+        if (signal?.aborted) throw abortError(signal);
+        return {
+          taskIds: ids,
+          failure: {
+            task_ids: ids,
+            reason: timedOut ? "timeout" : "error",
+            message: timedOut ? "进度请求超时" : progressErrorMessage(error),
+          },
+        };
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+      }
+    }),
+  );
+  if (signal?.aborted) throw abortError(signal);
+
+  const batches: WorkbenchProgressPayload[] = [];
+  const failures: WorkbenchProgressBatchFailure[] = [];
+  for (const outcome of outcomes) {
+    if (outcome.payload) {
+      batches.push(outcome.payload);
+    } else if (outcome.failure) {
+      failures.push(outcome.failure);
+    }
+  }
+  if (!batches.length) {
+    const timedOut = failures.some((failure) => failure.reason === "timeout");
+    const message =
+      failures[0]?.message ?? (timedOut ? "进度请求超时" : "进度请求失败");
+    throw new Error(message);
+  }
+  return {
+    batches,
+    requested_task_ids: uniqueIds,
+    failed_task_ids: failures.flatMap((failure) => failure.task_ids),
+    failures,
+    timed_out: failures.some((failure) => failure.reason === "timeout"),
+  };
 }
 
 export function getWorkbenchTaskDetail(

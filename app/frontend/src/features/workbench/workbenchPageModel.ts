@@ -135,18 +135,42 @@ export function nodePaths(nodes: WorkbenchNode[]): Map<string, string> {
   return paths;
 }
 
+export interface WorkbenchProgressCounts {
+  processed: number;
+  total: number;
+  percent: number;
+  valid: number;
+  failed: number;
+  excluded: number;
+}
+
+export function progressForCounts(
+  counts: Record<string, number | undefined> | null | undefined,
+): WorkbenchProgressCounts {
+  const value = counts || {};
+  const processed = Number(value.processed_products || 0);
+  const total = Number(value.product_candidates || value.discovered_urls || 0);
+  return {
+    processed,
+    total,
+    percent:
+      total > 0 ? Math.min(100, Math.max(0, Math.round((processed / total) * 100))) : 0,
+    valid: Number(value.valid_products || 0),
+    failed: Number(value.failed_products || 0),
+    excluded: Number(value.excluded_products || 0),
+  };
+}
+
 export function progressFor(item: WorkbenchRecentItem): {
   processed: number;
   total: number;
   percent: number;
 } {
-  const counts = item.counts || {};
-  const processed = Number(counts.processed_products || 0);
-  const total = Number(counts.product_candidates || counts.discovered_urls || 0);
+  const progress = progressForCounts(item.counts);
   return {
-    processed,
-    total,
-    percent: total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 0,
+    processed: progress.processed,
+    total: progress.total,
+    percent: progress.percent,
   };
 }
 

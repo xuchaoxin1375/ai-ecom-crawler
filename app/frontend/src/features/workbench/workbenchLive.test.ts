@@ -8,14 +8,22 @@ import type {
 import {
   applyWorkbenchControlToRecent,
   applyWorkbenchControlToTree,
+  applyWorkbenchProgressToRecent,
+  applyWorkbenchProgressToTree,
   controlAcknowledgementMessage,
   controlHintForEntry,
   mergeWorkbenchProgress,
+  mergeWorkbenchProgressBatches,
   mergeWorkbenchRecent,
   mergeWorkbenchTaskDetail,
   mergeWorkbenchTree,
+  observeRecentProgress,
+  observeTreeProgress,
+  workbenchProgressTaskIds,
   type WorkbenchControlEntry,
+  type WorkbenchProgressEntries,
 } from "./workbenchLive";
+import { progressForCounts } from "./workbenchPageModel";
 
 const date = "2026-12-05T10:00:00Z";
 
@@ -399,5 +407,763 @@ describe("workbench control overlay", () => {
         controlEntry("web-1", { phase: "submitting", receiptState: null }),
       ),
     ).toContain("正在提交暂停");
+  });
+});
+
+function progressTree(
+  counts: Record<string, number>,
+  sampledAt = 100,
+): WorkbenchTreePayload {
+  const base = tree();
+  base.progress_sampled_at_ms = sampledAt;
+  const taskNode = base.nodes.find((node) => node.node_id === "n-1");
+  if (taskNode?.current_run) taskNode.current_run.counts = { ...counts };
+  return base;
+}
+
+function progressRecent(
+  counts: Record<string, number>,
+  overrides: Partial<WorkbenchRecentPage["items"][number]> = {},
+): WorkbenchRecentPage {
+  const base = recent();
+  const item = base.items[0];
+  item.counts = { ...counts };
+  Object.assign(item, overrides);
+  return base;
+}
+
+function progressPayload(
+  sampledAt: number,
+  items: Array<{
+    taskId: string;
+    state: string;
+    updatedAt?: string;
+    counts: Record<string, number>;
+  }>,
+) {
+  return {
+    sampled_at_ms: sampledAt,
+    items: items.map((item) => ({
+      task_id: item.taskId,
+      state: item.state,
+      updated_at: item.updatedAt ?? date,
+      counts: { ...item.counts },
+    })),
+  };
+}
+
+describe("SPEC-159B shared progress", () => {
+  it("B-1 applies one sampling to tree, recent and summary from manual 0/2 to 1/3", () => {
+    const initial = {
+      processed_products: 0,
+      product_candidates: 2,
+      discovered_urls: 2,
+      valid_products: 0,
+      failed_products: 0,
+      excluded_products: 0,
+    };
+    const baseTree = progressTree(initial);
+    const baseRecent = progressRecent(initial);
+    const merged = mergeWorkbenchProgressBatches(
+      {},
+      [
+        progressPayload(200, [
+          {
+            taskId: "web-1",
+            state: "RUNNING",
+            counts: {
+              processed_products: 1,
+              product_candidates: 3,
+              discovered_urls: 3,
+              valid_products: 1,
+              failed_products: 0,
+              excluded_products: 0,
+            },
+          },
+        ]),
+      ],
+      2,
+    );
+    const treeResult = applyWorkbenchProgressToTree(baseTree, merged.entries, 1);
+    const recentResult = applyWorkbenchProgressToRecent(baseRecent, merged.entries, 1);
+    const treeRun = treeResult.value.nodes.find(
+      (node) => node.node_id === "n-1",
+    )?.current_run;
+    const recentItem = recentResult.value.items[0];
+
+    expect(treeRun?.counts).toMatchObject({
+      processed_products: 1,
+      product_candidates: 3,
+      discovered_urls: 3,
+      valid_products: 1,
+      failed_products: 0,
+      excluded_products: 0,
+    });
+    expect(recentItem.counts).toMatchObject({
+      processed_products: 1,
+      product_candidates: 3,
+      valid_products: 1,
+      failed_products: 0,
+      excluded_products: 0,
+    });
+    expect(progressForCounts(treeRun?.counts)).toMatchObject({
+      processed: 1,
+      total: 3,
+      percent: 33,
+    });
+    expect(progressForCounts(recentItem.counts)).toMatchObject({
+      processed: 1,
+      total: 3,
+      percent: 33,
+    });
+
+    const appended = mergeWorkbenchProgressBatches(
+      merged.entries,
+      [
+        progressPayload(300, [
+          {
+            taskId: "web-1",
+            state: "RUNNING",
+            counts: {
+              processed_products: 1,
+              product_candidates: 4,
+              discovered_urls: 4,
+              valid_products: 1,
+              failed_products: 0,
+              excluded_products: 0,
+            },
+          },
+        ]),
+      ],
+      3,
+    );
+    const updatedRecent = applyWorkbenchProgressToRecent(
+      recentResult.value,
+      appended.entries,
+      1,
+    ).value.items[0];
+    expect(progressForCounts(updatedRecent.counts)).toMatchObject({
+      processed: 1,
+      total: 4,
+      percent: 25,
+    });
+    expect(progressForCounts(updatedRecent.counts).percent).toBeLessThan(33);
+  });
+
+  it("B-1 covers zero candidates, no denominator, failures and exclusions", () => {
+    expect(progressForCounts({})).toEqual({
+      processed: 0,
+      total: 0,
+      percent: 0,
+      valid: 0,
+      failed: 0,
+      excluded: 0,
+    });
+    expect(
+      progressForCounts({
+        processed_products: 0,
+        product_candidates: 0,
+        discovered_urls: 0,
+        valid_products: 0,
+        failed_products: 0,
+        excluded_products: 0,
+      }),
+    ).toEqual({
+      processed: 0,
+      total: 0,
+      percent: 0,
+      valid: 0,
+      failed: 0,
+      excluded: 0,
+    });
+    expect(
+      progressForCounts({
+        processed_products: 3,
+        product_candidates: 4,
+        valid_products: 1,
+        failed_products: 1,
+        excluded_products: 1,
+      }),
+    ).toEqual({
+      processed: 3,
+      total: 4,
+      percent: 75,
+      valid: 1,
+      failed: 1,
+      excluded: 1,
+    });
+    expect(
+      progressForCounts({
+        processed_products: 2,
+        product_candidates: 0,
+        discovered_urls: 8,
+        valid_products: 1,
+        failed_products: 1,
+        excluded_products: 0,
+      }),
+    ).toMatchObject({ processed: 2, total: 8, percent: 25 });
+
+    const baseTree = progressTree({
+      processed_products: 0,
+      product_candidates: 2,
+      valid_products: 0,
+      failed_products: 1,
+      excluded_products: 1,
+    });
+    const merged = mergeWorkbenchProgressBatches(
+      {},
+      [
+        progressPayload(200, [
+          {
+            taskId: "web-1",
+            state: "RUNNING",
+            counts: {
+              processed_products: 1,
+              product_candidates: 3,
+              valid_products: 1,
+              failed_products: 0,
+            },
+          },
+        ]),
+      ],
+      2,
+    );
+    const updated = applyWorkbenchProgressToTree(
+      baseTree,
+      merged.entries,
+      1,
+    ).value.nodes.find((node) => node.node_id === "n-1")?.current_run;
+    expect(updated?.counts).toMatchObject({
+      processed_products: 1,
+      product_candidates: 3,
+      valid_products: 1,
+      failed_products: 0,
+      excluded_products: 1,
+    });
+  });
+
+  it("B-2 selects deduped task IDs from visible tree, current recent list and selection", () => {
+    const g1 = { ...tree().nodes[0], node_id: "g-1" };
+    const g2 = { ...tree().nodes[0], node_id: "g-2", parent_id: "g-1", name: "Sub" };
+    const t1 = {
+      ...tree().nodes[1],
+      node_id: "t-1",
+      parent_id: "g-1",
+      current_run: { ...tree().nodes[1].current_run!, task_id: "web-1" },
+    };
+    const t2 = {
+      ...tree().nodes[1],
+      node_id: "t-2",
+      parent_id: "g-2",
+      current_run: { ...tree().nodes[1].current_run!, task_id: "web-2" },
+    };
+    const t3 = {
+      ...tree().nodes[1],
+      node_id: "t-3",
+      parent_id: "g-1",
+      current_run: {
+        ...tree().nodes[1].current_run!,
+        task_id: "web-3",
+        state: "PAUSED",
+      },
+    };
+    const nodes = [g1, g2, t1, t2, t3];
+    const baseInput = {
+      nodes,
+      treePanelHidden: false,
+      collapsed: new Set(["g-2"]),
+      visibleNodeIds: null,
+      recentItems: [
+        { task_id: "web-1", state: "RUNNING" },
+        { task_id: "web-1", state: "RUNNING" },
+        { task_id: "web-4", state: "RUNNING" },
+      ],
+      selectedTaskId: "web-5",
+      selectedState: "RUNNING",
+    };
+    expect(workbenchProgressTaskIds(baseInput)).toEqual(["web-1", "web-4", "web-5"]);
+    expect(
+      workbenchProgressTaskIds({
+        ...baseInput,
+        visibleNodeIds: new Set(["g-1", "g-2", "t-2"]),
+      }),
+    ).toEqual(["web-1", "web-2", "web-4", "web-5"]);
+    expect(
+      workbenchProgressTaskIds({
+        ...baseInput,
+        treePanelHidden: true,
+        recentItems: [{ task_id: "web-4", state: "RUNNING" }],
+        selectedTaskId: "web-5",
+      }),
+    ).toEqual(["web-4", "web-5"]);
+    expect(
+      workbenchProgressTaskIds({
+        ...baseInput,
+        selectedTaskId: null,
+        selectedState: null,
+        recentItems: [],
+      }),
+    ).toEqual(["web-1"]);
+    expect(
+      workbenchProgressTaskIds({
+        ...baseInput,
+        treePanelHidden: true,
+        recentItems: [],
+        selectedTaskId: null,
+        selectedState: null,
+      }),
+    ).toEqual([]);
+
+    const many = Array.from({ length: 101 }, (_, index) => ({
+      task_id: `bulk-${String(index).padStart(3, "0")}`,
+      state: "RUNNING",
+    }));
+    const manyIds = workbenchProgressTaskIds({
+      ...baseInput,
+      treePanelHidden: true,
+      recentItems: [...many, ...many],
+      selectedTaskId: null,
+      selectedState: null,
+    });
+    expect(manyIds).toHaveLength(101);
+    expect(new Set(manyIds).size).toBe(101);
+  });
+
+  it("B-3 rejects older progress batches and older tree snapshots", () => {
+    const newer = mergeWorkbenchProgressBatches(
+      {},
+      [
+        progressPayload(200, [
+          {
+            taskId: "web-1",
+            state: "RUNNING",
+            counts: { processed_products: 1, product_candidates: 3 },
+          },
+        ]),
+      ],
+      5,
+    );
+    const olderBatch = mergeWorkbenchProgressBatches(
+      newer.entries,
+      [
+        progressPayload(150, [
+          {
+            taskId: "web-1",
+            state: "RUNNING",
+            counts: { processed_products: 0, product_candidates: 2 },
+          },
+        ]),
+      ],
+      4,
+    );
+    expect(olderBatch.entries["web-1"].counts).toEqual({
+      processed_products: 1,
+      product_candidates: 3,
+    });
+
+    const staleTree = progressTree(
+      { processed_products: 0, product_candidates: 2 },
+      100,
+    );
+    const applied = applyWorkbenchProgressToTree(
+      staleTree,
+      newer.entries,
+      1,
+    ).value.nodes.find((node) => node.node_id === "n-1")?.current_run;
+    expect(applied?.counts).toMatchObject({
+      processed_products: 1,
+      product_candidates: 3,
+    });
+    const delayedTree = applyWorkbenchProgressToTree(
+      progressTree({ processed_products: 0, product_candidates: 2 }, 100),
+      newer.entries,
+      1,
+    ).value.nodes.find((node) => node.node_id === "n-1")?.current_run;
+    expect(delayedTree?.counts).toMatchObject({
+      processed_products: 1,
+      product_candidates: 3,
+    });
+    const newerTree = applyWorkbenchProgressToTree(
+      progressTree({ processed_products: 2, product_candidates: 4 }, 300),
+      newer.entries,
+      6,
+    ).value.nodes.find((node) => node.node_id === "n-1")?.current_run;
+    expect(newerTree?.counts).toMatchObject({
+      processed_products: 2,
+      product_candidates: 4,
+    });
+  });
+
+  it("B-3 converges for opposite response orders and delayed recent responses", () => {
+    const entries: WorkbenchProgressEntries = {
+      "web-1": {
+        task_id: "web-1",
+        state: "RUNNING",
+        updated_at: date,
+        counts: { processed_products: 1, product_candidates: 3 },
+        source: "progress",
+        sampled_at_ms: 200,
+        request_seq: 5,
+      },
+    };
+    const oldTree = applyWorkbenchProgressToTree(
+      progressTree({ processed_products: 0, product_candidates: 2 }, 100),
+      entries,
+      1,
+    ).value;
+    const progressFirstTree = applyWorkbenchProgressToTree(oldTree, entries, 1).value;
+    expect(progressFirstTree.nodes[1].current_run?.counts).toMatchObject({
+      processed_products: 1,
+      product_candidates: 3,
+    });
+
+    const oldRecent = progressRecent({
+      processed_products: 0,
+      product_candidates: 2,
+    });
+    const delayedOldRecent = applyWorkbenchProgressToRecent(
+      oldRecent,
+      entries,
+      2,
+    ).value;
+    expect(delayedOldRecent.items[0].counts).toMatchObject({
+      processed_products: 1,
+      product_candidates: 3,
+    });
+    const newerRecent = progressRecent(
+      { processed_products: 1, product_candidates: 4 },
+      { updated_at: date },
+    );
+    const freshRecent = applyWorkbenchProgressToRecent(newerRecent, entries, 6).value;
+    expect(freshRecent.items[0].counts).toMatchObject({
+      processed_products: 1,
+      product_candidates: 4,
+    });
+
+    const oldRecentEntry = observeRecentProgress({}, newerRecent, 6).entries;
+    const staleProgressIgnored = mergeWorkbenchProgressBatches(
+      oldRecentEntry,
+      [
+        progressPayload(200, [
+          {
+            taskId: "web-1",
+            state: "RUNNING",
+            counts: { processed_products: 1, product_candidates: 3 },
+          },
+        ]),
+      ],
+      5,
+    );
+    expect(staleProgressIgnored.entries["web-1"]).toMatchObject({
+      source: "recent",
+      request_seq: 6,
+      counts: { processed_products: 1, product_candidates: 4 },
+    });
+  });
+
+  it("B-3 handles same-second pause/resume, new runs and formal/sample interleaving", () => {
+    const paused = mergeWorkbenchProgressBatches(
+      {},
+      [
+        progressPayload(150, [
+          {
+            taskId: "web-1",
+            state: "PAUSING",
+            counts: { processed_products: 0, product_candidates: 2 },
+          },
+        ]),
+      ],
+      4,
+    ).entries;
+    const resumed = mergeWorkbenchProgressBatches(
+      paused,
+      [
+        progressPayload(200, [
+          {
+            taskId: "web-1",
+            state: "RUNNING",
+            counts: { processed_products: 1, product_candidates: 3 },
+          },
+        ]),
+      ],
+      5,
+    );
+    expect(resumed.entries["web-1"].state).toBe("RUNNING");
+    const oldPausedLater = mergeWorkbenchProgressBatches(
+      resumed.entries,
+      [
+        progressPayload(150, [
+          {
+            taskId: "web-1",
+            state: "PAUSING",
+            counts: { processed_products: 0, product_candidates: 2 },
+          },
+        ]),
+      ],
+      4,
+    );
+    expect(oldPausedLater.entries["web-1"]).toMatchObject({
+      state: "RUNNING",
+      request_seq: 5,
+      counts: { processed_products: 1, product_candidates: 3 },
+    });
+    const applied = applyWorkbenchProgressToTree(
+      progressTree({ processed_products: 0, product_candidates: 2 }, 100),
+      oldPausedLater.entries,
+      1,
+    ).value.nodes[1].current_run;
+    expect(applied?.state).toBe("RUNNING");
+    expect(applied?.counts).toMatchObject({
+      processed_products: 1,
+      product_candidates: 3,
+    });
+
+    const equalSample = mergeWorkbenchProgressBatches(
+      resumed.entries,
+      [
+        progressPayload(200, [
+          {
+            taskId: "web-1",
+            state: "RUNNING",
+            counts: { processed_products: 2, product_candidates: 9 },
+          },
+        ]),
+      ],
+      6,
+    );
+    expect(equalSample.conflicts).toEqual(["web-1"]);
+    expect(equalSample.entries["web-1"].counts).toMatchObject({
+      processed_products: 1,
+      product_candidates: 3,
+    });
+
+    const nextRunTree = progressTree(
+      { processed_products: 0, product_candidates: 2 },
+      100,
+    );
+    nextRunTree.nodes[1].current_run!.task_id = "web-new";
+    const oldRunEntries: WorkbenchProgressEntries = {
+      "web-old": {
+        task_id: "web-old",
+        state: "RUNNING",
+        updated_at: date,
+        counts: { processed_products: 9, product_candidates: 9 },
+        source: "progress",
+        sampled_at_ms: 300,
+        request_seq: 7,
+      },
+    };
+    const noCross = applyWorkbenchProgressToTree(nextRunTree, oldRunEntries, 1).value
+      .nodes[1].current_run;
+    expect(noCross?.task_id).toBe("web-new");
+    expect(noCross?.counts).toMatchObject({
+      processed_products: 0,
+      product_candidates: 2,
+    });
+
+    const mixedTree = progressTree(
+      { processed_products: 0, product_candidates: 2 },
+      100,
+    );
+    mixedTree.nodes[1].latest_sample_run = {
+      task_id: "web-sample",
+      state: "RUNNING",
+      outcome: null,
+      stop_reason: null,
+      counts: { processed_products: 0, product_candidates: 1 },
+      started_at: date,
+      updated_at: date,
+    };
+    const mixedEntries: WorkbenchProgressEntries = {
+      "web-sample": {
+        task_id: "web-sample",
+        state: "RUNNING",
+        updated_at: date,
+        counts: { processed_products: 1, product_candidates: 1 },
+        source: "progress",
+        sampled_at_ms: 200,
+        request_seq: 5,
+      },
+    };
+    const mixed = applyWorkbenchProgressToTree(mixedTree, mixedEntries, 1).value
+      .nodes[1];
+    expect(mixed.current_run?.counts).toMatchObject({
+      processed_products: 0,
+      product_candidates: 2,
+    });
+    expect(mixed.latest_sample_run?.counts).toMatchObject({
+      processed_products: 1,
+      product_candidates: 1,
+    });
+  });
+
+  it("B-3 propagates a newer tree snapshot across views and ignores an older tree snapshot", () => {
+    const progress = mergeWorkbenchProgressBatches(
+      {},
+      [
+        progressPayload(200, [
+          {
+            taskId: "web-1",
+            state: "RUNNING",
+            counts: { processed_products: 1, product_candidates: 3 },
+          },
+        ]),
+      ],
+      5,
+    ).entries;
+    const observed = observeTreeProgress(
+      progress,
+      progressTree({ processed_products: 2, product_candidates: 4 }, 300),
+      7,
+    );
+    expect(observed.entries["web-1"]).toMatchObject({
+      source: "tree",
+      sampled_at_ms: 300,
+      request_seq: 7,
+      counts: { processed_products: 2, product_candidates: 4 },
+    });
+    const applied = applyWorkbenchProgressToRecent(
+      progressRecent({ processed_products: 1, product_candidates: 3 }),
+      observed.entries,
+      6,
+    ).value.items[0];
+    expect(applied.counts).toMatchObject({
+      processed_products: 2,
+      product_candidates: 4,
+    });
+    const ignored = observeTreeProgress(
+      observed.entries,
+      progressTree({ processed_products: 0, product_candidates: 2 }, 150),
+      4,
+    );
+    expect(ignored.entries["web-1"]).toMatchObject({
+      source: "tree",
+      sampled_at_ms: 300,
+      counts: { processed_products: 2, product_candidates: 4 },
+    });
+  });
+
+  it("B-3 preserves recent-only fields, tree metadata and directory summaries", () => {
+    const baseTree = progressTree(
+      { processed_products: 0, product_candidates: 2 },
+      100,
+    );
+    baseTree.nodes[1].build = {
+      build_id: "build-1",
+      state: "FINISHED",
+      outcome: "succeeded",
+    };
+    baseTree.nodes[1].data_count = 7;
+    baseTree.nodes[1].data_validity = "CURRENT";
+    const baseRecent = progressRecent(
+      { processed_products: 0, product_candidates: 2 },
+      {
+        requests: {
+          available: true,
+          total: 345,
+          recent_per_minute: 22.5,
+          last_request_at: date,
+          window_seconds: 60,
+        },
+        can_dismiss: false,
+        definition: { ...recent().items[0].definition! },
+      },
+    );
+    baseRecent.items[0].definition!.proxy = "http://user:secret@127.0.0.1:17397";
+    const entries = mergeWorkbenchProgressBatches(
+      {},
+      [
+        progressPayload(200, [
+          {
+            taskId: "web-1",
+            state: "RUNNING",
+            counts: { processed_products: 1, product_candidates: 3 },
+          },
+        ]),
+      ],
+      5,
+    ).entries;
+    const treeResult = applyWorkbenchProgressToTree(baseTree, entries, 1).value;
+    const treeNode = treeResult.nodes[1];
+    expect(treeNode.build?.build_id).toBe("build-1");
+    expect(treeNode.data_count).toBe(7);
+    expect(treeNode.data_validity).toBe("CURRENT");
+    expect(treeNode.name).toBe("fixture.example");
+    expect(treeResult.nodes[0].running_count).toBe(1);
+
+    const recentResult = applyWorkbenchProgressToRecent(baseRecent, entries, 1).value;
+    const item = recentResult.items[0];
+    expect(item.counts).toMatchObject({
+      processed_products: 1,
+      product_candidates: 3,
+    });
+    expect(item.requests?.total).toBe(345);
+    expect(item.requests?.recent_per_minute).toBe(22.5);
+    expect(item.definition?.proxy).toBe("http://user:secret@127.0.0.1:17397");
+    expect(item.can_dismiss).toBe(false);
+    expect(recentResult.total).toBe(baseRecent.total);
+    expect(recentResult.counts).toEqual(baseRecent.counts);
+  });
+
+  it("B-4 refreshes unlinked recent runs and stops overlay on terminal states", () => {
+    const unlinkedPage = progressRecent(
+      { processed_products: 0, product_candidates: 2 },
+      {
+        node_id: null,
+        path: null,
+        definition_name: null,
+        definition: null,
+      },
+    );
+    const observed = observeRecentProgress({}, unlinkedPage, 7).entries;
+    expect(observed["web-1"]).toMatchObject({
+      source: "recent",
+      request_seq: 7,
+      counts: { processed_products: 0, product_candidates: 2 },
+    });
+    const refreshedPage = progressRecent(
+      { processed_products: 1, product_candidates: 3 },
+      {
+        node_id: null,
+        path: null,
+        definition_name: null,
+        definition: null,
+      },
+    );
+    const refreshed = observeRecentProgress(observed, refreshedPage, 8).entries;
+    expect(refreshed["web-1"].counts).toMatchObject({
+      processed_products: 1,
+      product_candidates: 3,
+    });
+
+    const terminalPage = progressRecent(
+      { processed_products: 1, product_candidates: 4, valid_products: 1 },
+      {
+        state: "FINISHED",
+        outcome: "COMPLETED",
+        can_dismiss: true,
+        updated_at: "2026-12-05T10:00:05Z",
+      },
+    );
+    const terminalResult = applyWorkbenchProgressToRecent(terminalPage, observed, 8)
+      .value.items[0];
+    expect(terminalResult.state).toBe("FINISHED");
+    expect(terminalResult.outcome).toBe("COMPLETED");
+    expect(terminalResult.can_dismiss).toBe(true);
+    expect(terminalResult.counts).toMatchObject({
+      processed_products: 1,
+      product_candidates: 4,
+    });
+    expect(
+      workbenchProgressTaskIds({
+        nodes: [],
+        treePanelHidden: false,
+        collapsed: new Set(),
+        visibleNodeIds: null,
+        recentItems: [terminalResult],
+        selectedTaskId: terminalResult.task_id,
+        selectedState: terminalResult.state,
+      }),
+    ).toEqual([]);
   });
 });

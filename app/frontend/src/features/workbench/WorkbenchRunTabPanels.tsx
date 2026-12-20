@@ -27,7 +27,11 @@ import {
 } from "../../lib/api";
 import { formatNumber, taskStatusLabel, taskStatusTone } from "../../lib/format";
 import { formatRate } from "../tasks/analysis/analysis";
-import { compactTime, lastRequestLabel } from "./workbenchPageModel";
+import {
+  compactTime,
+  lastRequestLabel,
+  type WorkbenchProgressCounts,
+} from "./workbenchPageModel";
 import { SummaryFact, SummaryGroup, SummaryMetric } from "./WorkbenchSummaryParts";
 
 interface WorkbenchRunSummaryPanelProps {
@@ -39,8 +43,7 @@ interface WorkbenchRunSummaryPanelProps {
   selectedState: string | null;
   selectedOutcome: string | null;
   selectedPath: string;
-  selectedValidCount: number;
-  selectedFailedCount: number;
+  selectedProgress: WorkbenchProgressCounts;
   selectedValidity: { label: string; tone: "success" | "warning" | "neutral" };
   selectedRequestTotal: number | null;
   selectedRequestRate: number | null;
@@ -67,8 +70,7 @@ export function WorkbenchRunSummaryPanel({
   selectedState,
   selectedOutcome,
   selectedPath,
-  selectedValidCount,
-  selectedFailedCount,
+  selectedProgress,
   selectedValidity,
   selectedRequestTotal,
   selectedRequestRate,
@@ -152,20 +154,32 @@ export function WorkbenchRunSummaryPanel({
               <div className="grid grid-cols-2 gap-2 px-3 pt-2.5">
                 <SummaryMetric
                   label="有效"
-                  value={formatNumber(selectedValidCount)}
+                  value={formatNumber(selectedProgress.valid)}
                   unit="件"
                   tone="success"
                   icon={<PackageCheck size={11} />}
                 />
                 <SummaryMetric
                   label="失败"
-                  value={formatNumber(selectedFailedCount)}
+                  value={formatNumber(selectedProgress.failed)}
                   unit="件"
-                  tone={selectedFailedCount ? "warning" : "neutral"}
+                  tone={selectedProgress.failed ? "warning" : "neutral"}
                   icon={<CircleAlert size={11} />}
                 />
               </div>
               <dl className="grid grid-cols-2 gap-x-4 gap-y-2 px-3 py-2.5">
+                <SummaryFact
+                  label="进度"
+                  value={
+                    selectedProgress.total > 0
+                      ? `${formatNumber(selectedProgress.processed)} / ${formatNumber(selectedProgress.total)} · ${selectedProgress.percent}%`
+                      : `${formatNumber(selectedProgress.processed)} / —`
+                  }
+                />
+                <SummaryFact
+                  label="已排除"
+                  value={`${formatNumber(selectedProgress.excluded)} 件`}
+                />
                 <SummaryFact
                   label="当前数据"
                   icon={<Database size={11} />}

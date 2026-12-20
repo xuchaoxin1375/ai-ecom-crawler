@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   getPagePreview,
+  getWorkbenchProgress,
   pauseTask,
   requestTaskControl,
   startTask,
@@ -158,5 +159,88 @@ describe("requestTaskControl receipt handling", () => {
       reason: "请求超时",
     });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("workbench progress batching", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("deduplicates IDs and splits 101 runs into batches of at most 100", async () => {
+    const ids = Array.from({ length: 101 }, (_, index) => `task-${index}`);
+    const batches: string[][] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      const batch = url.searchParams.getAll("task_id");
+      batches.push(batch);
+      return jsonResponse({ sampled_at_ms: 100 + batches.length, items: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await getWorkbenchProgress([...ids, ...ids.slice(0, 3)]);
+
+    expect(batches.map((batch) => batch.length)).toEqual([100, 1]);
+    expect(batches.flat()).toHaveLength(101);
+    expect(new Set(batches.flat()).size).toBe(101);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.requested_task_ids).toEqual(ids);
+    expect(result.batches).toHaveLength(2);
+    expect(result.failures).toEqual([]);
+    expect(result.failed_task_ids).toEqual([]);
+    expect(result.timed_out).toBe(false);
+  });
+
+  it("keeps successful batches when another batch times out without aborting the round", async () => {
+    vi.useFakeTimers();
+    const ids = Array.from({ length: 101 }, (_, index) => `task-${index}`);
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      const batch = url.searchParams.getAll("task_id");
+      if (batch.length === 100) {
+        return Promise.resolve(
+          jsonResponse({
+            sampled_at_ms: 200,
+            items: [
+              {
+                task_id: batch[0],
+                state: "RUNNING",
+                updated_at: "2026-12-05T10:00:00Z",
+                counts: { processed_products: 1, product_candidates: 3 },
+              },
+            ],
+          }),
+        );
+      }
+      return new Promise<Response>(() => undefined);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pending = getWorkbenchProgress(ids, undefined, { timeoutMs: 50 });
+    await vi.advanceTimersByTimeAsync(50);
+    const result = await pending;
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.batches).toHaveLength(1);
+    expect(result.batches[0].items[0].task_id).toBe("task-0");
+    expect(result.failed_task_ids).toEqual(["task-100"]);
+    expect(result.failures).toEqual([
+      {
+        task_ids: ["task-100"],
+        reason: "timeout",
+        message: "进度请求超时",
+      },
+    ]);
+    expect(result.timed_out).toBe(true);
+  });
+
+  it("rejects the round only when every batch failed", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise(() => undefined)));
+    const pending = getWorkbenchProgress(["task-1"], undefined, { timeoutMs: 50 });
+    const rejection = expect(pending).rejects.toThrow("进度请求超时");
+    await vi.advanceTimersByTimeAsync(50);
+    await rejection;
   });
 });
