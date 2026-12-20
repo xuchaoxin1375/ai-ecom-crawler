@@ -63,4 +63,4 @@ Windows、Python 3.13.13、Patchright、无头 Chromium 156.0.8078.4，复用 [�
 
 ### 决定与复跑
 
-保留逐任务启动。先验证单次启动，再按短任务占比评估共享池，具体边界见[计划](../136-生产性能改进计划.md#第三轮复核与下一步)。原始记录在仓库外 `ai-ecom-crawler-evidence/experiments/perf/p2-attribution-20261221/` 的 `rotation-r1.ndjson` 与 `probe-r1.ndjson`。复跑见仓库 `experiments/perf/README.md` 的「区分启动方式与跨任务复用」。`ruff check experiments/perf/p2_reuse.py` 通过，`python app/tests/run.py browser -k test_browser_actions. -q` 7 项通过，19.225 秒，无跳过。
+保留逐任务启动。先验证单次启动，再按短任务占比评估共享池，具体边界见[计划](../136-生产性能改进计划.md#第三轮复核与复审候选)。原始记录在仓库外 `ai-ecom-crawler-evidence/experiments/perf/p2-attribution-20261221/` 的 `rotation-r1.ndjson` 与 `probe-r1.ndjson`。复跑见仓库 `experiments/perf/README.md` 的「区分启动方式与跨任务复用」。`ruff check experiments/perf/p2_reuse.py` 通过，`python app/tests/run.py browser -k test_browser_actions. -q` 7 项通过，19.225 秒，无跳过。
