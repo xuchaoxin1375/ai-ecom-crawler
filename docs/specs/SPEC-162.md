@@ -2,7 +2,7 @@
 title: Worker 完成线程先回收再领取
 spec_id: SPEC-162
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../137-工作台采集进度与操作反馈改进计划.md
 updated: 2026-12-20
@@ -75,3 +75,5 @@ python -m uv run --project app --extra dev --frozen --no-sync `
 ### 边界与回退
 
 仅验证本机 Windows 回环夹具、单 Worker 顺序任务与现有 runtime 组；未重跑完整长任务浏览器对照、真实站点、多机或多 Worker 部署。修复不改变采集吞吐、并发上限、数据库或状态机；回退只需撤回 `worker.py` 循环顺序与新增回归测试，无数据迁移，旧证据保留。文档链接、示例与导出检查在提交前复核通过（315 文件、3321 条链接；示例与 docs ZIP 复核通过）。
+
+2026-12-20 项目方验收通过。
