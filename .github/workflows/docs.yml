@@ -1,18 +1,7 @@
 name: docs
 
 on:
-  push:
-    paths:
-      - "app/.python-version"
-      - "docs/**"
-      - "scripts/**"
-      - ".github/workflows/docs.yml"
-  pull_request:
-    paths:
-      - "app/.python-version"
-      - "docs/**"
-      - "scripts/**"
-      - ".github/workflows/docs.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read

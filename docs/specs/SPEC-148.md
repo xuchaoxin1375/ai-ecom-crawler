@@ -28,6 +28,8 @@ updated: 2026-12-20
 
 ## 验证记录
 
+> 以下为启用自动分流时的历史证据。现行策略与入口见 [SPEC-169](SPEC-169.md)。
+
 2026-12-20，本地基线 `6878b10`。实施前通过 GitHub 的默认分支与适用规则接口核对 `main`，当时未开启分支保护，必需检查和适用规则均为空。保留原任务名并提供固定的 `app-checks` 结果，未更改远端设置。
 
 - **输入核查**。除黄金样例、探测脚本和共享的 `.nvmrc` 外，发现 `harness/capabilities.py` 还读取 `docs/engine/engine-capabilities.md`。将该目录纳入后端。定向运行 `build -k test_build_injects_engine_capabilities -k test_live_probe. -q` 11 项及 `rules -k test_golden_examples. -q` 1 项通过，无跳过。

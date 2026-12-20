@@ -84,7 +84,9 @@
 
 ## 文档校验
 
-文档修改后运行与 CI 相同的检查（见 [docs.yml](.github/workflows/docs.yml)）：
+日常提交在本地按改动范围验证。大版本发布前手动运行应用、文档、桌面壳工作流。其他远端检查按需发起。见[测试策略](docs/23-测试策略.md#ci-与失败政策)。
+
+文档修改后运行以下检查。
 
 ```powershell
 python scripts/check_docs_links.py --require-tracked
