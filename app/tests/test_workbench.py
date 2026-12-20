@@ -3,12 +3,11 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-import sqlite3
 import tempfile
 import unittest
 import zipfile
 from datetime import UTC, datetime, timedelta
-from functools import cache, cached_property
+from functools import cached_property
 from pathlib import Path
 from unittest.mock import patch
 
@@ -28,7 +27,7 @@ from ecom_crawler.runtime.models import (
     utc_now,
 )
 from ecom_crawler.runtime.rule import load_rule
-from ecom_crawler.runtime.store import TaskStore, backup_ledger
+from ecom_crawler.runtime.store import TaskStore
 from ecom_crawler.runtime.target import site_identity
 from ecom_crawler.runtime.worker import Worker
 from ecom_crawler.web.app import (
@@ -40,6 +39,7 @@ from ecom_crawler.web.task_views import (
     _load_result,
     _workbench_run_can_continue,
 )
+from tests.ledger_fixture import keep_test_wal_open, prepare_empty_ledger
 from tests.test_execution import RULE_TEMPLATE, fixture_server
 
 CLIENT_HEADERS = {
@@ -231,15 +231,6 @@ class WorkbenchStoreTests(unittest.TestCase):
         self.assertEqual(self.store.get_workbench_run("web-owned").node_id, "n-owned")
 
 
-@cache
-def _empty_ledger_bytes() -> bytes:
-    # Build on first use. Only immutable SQLite backup bytes outlive this directory.
-    with tempfile.TemporaryDirectory() as temporary:
-        root = Path(temporary)
-        store = TaskStore(root / "empty.db")
-        return backup_ledger(store.path, root / "snapshot.db").read_bytes()
-
-
 class WorkbenchApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -257,14 +248,9 @@ class WorkbenchApiTests(unittest.TestCase):
 
     @cached_property
     def app(self) -> FastAPI:
-        if not self.db_path.exists():
-            self.db_path.write_bytes(_empty_ledger_bytes())
+        prepare_empty_ledger(self.db_path)
         app = create_app(self.db_path, self.out_root, self.rules_dir)
-        # Keep the WAL open between requests without holding a transaction.
-        # TaskStore still opens and commits its own connections.
-        idle = sqlite3.connect(self.db_path, isolation_level=None)
-        self.addCleanup(idle.close)
-        self.assertEqual(idle.execute("PRAGMA journal_mode").fetchone(), ("wal",))
+        keep_test_wal_open(self, app.state.store)
         return app
 
     @cached_property

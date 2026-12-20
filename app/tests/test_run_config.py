@@ -5,6 +5,7 @@ import json
 import tempfile
 import time
 import unittest
+from functools import cached_property
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,9 +14,9 @@ from fastapi.testclient import TestClient
 from ecom_crawler.proxy.models import ProxyError
 from ecom_crawler.runtime.models import RuleVersion, Task, WorkItem, utc_now
 from ecom_crawler.runtime.runner import TaskRunner
-from ecom_crawler.runtime.store import TaskStore
 from ecom_crawler.web.app import create_app
 from ecom_crawler.web.task_views import _workbench_stop_detail
+from tests.ledger_fixture import keep_test_wal_open, prepare_empty_ledger
 from tests.test_execution import RULE_TEMPLATE
 
 CLIENT_HEADERS = {
@@ -85,6 +86,7 @@ class StubProxyMonitor:
 class RunConfigApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         self.db_path = self.root / "tasks.db"
         self.out_root = self.root / "out"
@@ -95,17 +97,18 @@ class RunConfigApiTests(unittest.TestCase):
             RULE_TEMPLATE.replace("__BASE__", "https://fixture.example"),
             encoding="utf-8",
         )
+        prepare_empty_ledger(self.db_path)
         self.app = create_app(self.db_path, self.out_root, self.rules_dir)
         self.proxy_stub = StubProxyMonitor(healthy=True)
         self.app.state.proxy_monitor = self.proxy_stub
-        self.client = TestClient(
-            self.app,
-            headers=CLIENT_HEADERS,
-        )
-        self.store = TaskStore(self.db_path)
+        self.store = self.app.state.store
 
-    def tearDown(self) -> None:
-        self.temporary.cleanup()
+    @cached_property
+    def client(self) -> TestClient:
+        keep_test_wal_open(self, self.store)
+        client = TestClient(self.app, headers=CLIENT_HEADERS)
+        self.addCleanup(client.close)
+        return client
 
     def create_task_node(
         self,

@@ -52,6 +52,7 @@ from ecom_crawler.runtime.models import (
 )
 from ecom_crawler.runtime.store import TaskStore
 from ecom_crawler.web.app import create_app
+from tests.ledger_fixture import keep_test_wal_open, prepare_empty_ledger
 from tests.support import serve_http_fixture
 
 CLIENT_HEADERS = {
@@ -570,9 +571,13 @@ class BuildWorkflowTests(unittest.TestCase):
         build_models._metadata_cache.clear()
         self._existing_threads = set(threading.enumerate())
         self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self._clean_workspace)
+        self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        self.store = TaskStore(self.root / "tasks.db")
+        db_path = self.root / "tasks.db"
+        prepare_empty_ledger(db_path)
+        self.store = TaskStore(db_path)
+        keep_test_wal_open(self, self.store)
+        self.addCleanup(self._wait_for_build_threads)
         self.rules = self.root / "rules"
         self.rules.mkdir()
         now = utc_now()
@@ -632,7 +637,7 @@ class BuildWorkflowTests(unittest.TestCase):
         target.collection_mode = None
         return target
 
-    def _clean_workspace(self) -> None:
+    def _wait_for_build_threads(self) -> None:
         # BuildManager releases its slot before dispatching the next build. A
         # watcher can already have removed itself from the manager's registry
         # but still be dispatching. Wait for the test's threads, not the slot.
@@ -650,7 +655,6 @@ class BuildWorkflowTests(unittest.TestCase):
                 self.fail(f"Build fixture left threads running: {[thread.name for thread in pending]}")
             for thread in pending:
                 thread.join(timeout=max(0, deadline - time.monotonic()))
-        self.temporary.cleanup()
 
     def _stop_manager(self, manager: BuildManager, adapter: FakeBuildAdapter) -> None:
         if not adapter.shutdown_called:
