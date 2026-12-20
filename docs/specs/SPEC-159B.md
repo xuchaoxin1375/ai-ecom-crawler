@@ -2,7 +2,7 @@
 title: P1-B 工作台共享采集进度
 spec_id: SPEC-159B
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../137-工作台采集进度与操作反馈改进计划.md
 updated: 2026-12-20
@@ -35,7 +35,9 @@ updated: 2026-12-20
 
 ## 验证记录
 
-**状态**：`implemented`，等待独立验收；未自行标 `verified`。基线为 A 提交 `0879e44`（`0879e447faa65e02c994b072ce50ac825522b70d`）的前端构建，候选为本次工作区改动构建（`app/frontend/dist/index.html` SHA-256 `0158c40c42eb1f045b01d59ec3872485f42f967fc7e348b3f3dc4b61e28ab863`，见 `summary.json`）。环境为 Windows、Python 3.13.13、Node 24.14.1、Patchright Chromium、临时 SQLite 账本和回环合成站点。原始快照、请求日志与独立 GET 对照保存在仓库外 `C:/repos/ai-ecom-crawler-evidence/experiments/perf/p1-progress-20261220/runs/{baseline,candidate-159b}/`。
+> 按[分计划已登记的验收结论](../137-工作台采集进度与操作反馈改进计划.md#当前结论与下一轮)，2026-12-20 项目方已验收本项。统一树、最近运行和摘要的进度，后续复核见 [160](SPEC-160.md)。下文保留当时的测量环境与边界。
+
+基线为 A 提交 `0879e44`（`0879e447faa65e02c994b072ce50ac825522b70d`）的前端构建，候选为本次工作区改动构建（`app/frontend/dist/index.html` SHA-256 `0158c40c42eb1f045b01d59ec3872485f42f967fc7e348b3f3dc4b61e28ab863`，见 `summary.json`）。环境为 Windows、Python 3.13.13、Node 24.14.1、Patchright Chromium、临时 SQLite 账本和回环合成站点。原始快照、请求日志与独立 GET 对照保存在仓库外 `C:/repos/ai-ecom-crawler-evidence/experiments/perf/p1-progress-20261220/runs/{baseline,candidate-159b}/`。
 
 ### 复跑入口
 

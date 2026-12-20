@@ -2,7 +2,7 @@
 title: P1-A 操作回执与失败反馈
 spec_id: SPEC-159A
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../137-工作台采集进度与操作反馈改进计划.md
 updated: 2026-12-20
@@ -36,7 +36,9 @@ updated: 2026-12-20
 
 ## 验证记录
 
-**状态**：`implemented`，等待独立验收；未自行标 `verified`。基线与候选均为本机 Windows、Python 3.13.13、Node 24.14.1、Chromium（Patchright 内置）、临时 SQLite 账本与回环合成站点。基线按 `6967de5`（提交 `6967de5ab20d1d3e583cc206fab8e30f12382ac3`）构建的前端运行；候选为本次工作区改动构建（`app/frontend/dist/index.html` SHA-256 见证据 `summary.json`）。原始时间线和请求日志在仓库外 `C:/repos/ai-ecom-crawler-evidence/experiments/perf/p1-control-20261220/runs/{baseline,candidate-159a}/`。
+> 按[分计划已登记的验收结论](../137-工作台采集进度与操作反馈改进计划.md#当前结论与下一轮)，2026-12-20 项目方已验收本项。操作回执与状态核对，后续乱序与 504 处理见 [160](SPEC-160.md)。下文保留当时的测量环境与边界。
+
+基线与候选均为本机 Windows、Python 3.13.13、Node 24.14.1、Chromium（Patchright 内置）、临时 SQLite 账本与回环合成站点。基线按 `6967de5`（提交 `6967de5ab20d1d3e583cc206fab8e30f12382ac3`）构建的前端运行；候选为本次工作区改动构建（`app/frontend/dist/index.html` SHA-256 见证据 `summary.json`）。原始时间线和请求日志在仓库外 `C:/repos/ai-ecom-crawler-evidence/experiments/perf/p1-control-20261220/runs/{baseline,candidate-159a}/`。
 
 ### 复跑入口
 

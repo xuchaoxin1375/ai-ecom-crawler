@@ -32,7 +32,7 @@ W 为 `app/frontend/src/features/workbench/`，L 为 `app/frontend/src/lib/`。�
 
 ## 验证记录
 
-2026-12-20，Windows、Python 3.13、Node 24、Chromium。基线 `d97932b`，最终构建 `dist/index.html` 的 SHA-256 为 `87a0d2e9827f67f315bc35a75d771c2304d725ed9b40befcc585e81f08328a55`。以下功能复测通过，性能结论待补证，留给独立验收。私有证据根目录为同级 `ai-ecom-crawler-evidence/experiments/perf/p1-160/`，原始复核见同级 `p1-review-d97932b/review.md`。
+2026-12-20，Windows、Python 3.13、Node 24、Chromium。基线 `d97932b`，最终构建 `dist/index.html` 的 SHA-256 为 `87a0d2e9827f67f315bc35a75d771c2304d725ed9b40befcc585e81f08328a55`。以下功能复测通过，后续性能补证见 [161](SPEC-161.md) 和 [163](SPEC-163.md)。本切片仍待项目方验收。私有证据根目录为同级 `ai-ecom-crawler-evidence/experiments/perf/p1-160/`，原始复核见同级 `p1-review-d97932b/review.md`。
 
 ### 功能复测
 
@@ -70,7 +70,7 @@ python -m uv run --project app --extra dev --frozen --no-sync python experiments
 
 `phase` 为本机托管 Worker，时钟探测 RTT 2.29 毫秒。该场记录 54 次 API 请求，含树 7、最近 7、轻状态 13、进度 8、详情 12、其他 7。`progress` 由合成写入驱动。`cost` 各 6 秒，活跃 13 次（进度 8、状态 3、最近 1、其他 1），空闲 4 次，模拟隐藏 0 次。`batch` 三项持续暂停中，快速窗口后轻状态间隔恢复至 2341.6 毫秒。`external` 外部启动至排队行 1497 毫秒，结束至完成行 1978 毫秒，摘要 1/1。`large` 300 节点仅一次树读取，进度更新 405.6 毫秒。
 
-同类 n < 20，P95 证据不足。只测至 DOM，后台观察器首次读到的时间不等于事务提交时间。未覆盖真实站点、长时间吞吐、CPU、SQLite 写等待、线上传输量与多页压力。后续按[下一轮](../137-工作台采集进度与操作反馈改进计划.md#当前结论与下一轮)做交错对照。
+同类 n < 20，P95 证据不足。只测至 DOM，后台观察器首次读到的时间不等于事务提交时间。未覆盖真实站点、长时间吞吐、CPU、SQLite 写等待、线上传输量与多页压力。后续交错对照见[分计划](../137-工作台采集进度与操作反馈改进计划.md#当前结论与下一轮)。
 
 ### visual_review
 
