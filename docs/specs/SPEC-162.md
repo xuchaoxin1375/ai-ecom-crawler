@@ -68,6 +68,10 @@ python -m uv run --project app --extra dev --frozen --no-sync `
 
 证据在仓库外 `experiments/perf/p1-longtask-20261220/runs/final-r3/slot.json`（修复前）与 `runs/spec162-slot-r1/slot.json`（修复后）；其余目录不参与本项对照。剩余约 0.5 秒来自 Worker 休眠到下一次检查已结束线程的轮询相位，需要提交通知或更短轮询周期才能继续降低，仍按 [SPEC-159D](SPEC-159D.md) 暂缓，不在本切片改变轮询语义。
 
+### 常驻入口
+
+2026-12-20 执行 `python scripts/serve_dev.py restart` 让 8765 加载新代码并复核：`status` 显示代码 `015cb575` 与工作区一致；`/api/health` 返回 `status=ok`、`git.commit=015cb57581b2c8986b219f25a6455300203b0460`、`dirty=false`、`frontend.index_sha256=87a0d2e9827f67f3`、`mounted=true`、`worker=managed`。只读打开 `http://127.0.0.1:8765/workbench`，标题为“任务工作台 · 电商采集”、一级标题“采集工作台”，最近运行显示 1 行，控制台与页面错误 0；未向日常账本写入任务。
+
 ### 边界与回退
 
-仅验证本机 Windows 回环夹具、单 Worker 顺序任务与现有 runtime 组；未重跑完整长任务浏览器对照、真实站点、多机或多 Worker 部署。修复不改变采集吞吐、并发上限、数据库或状态机；回退只需撤回 `worker.py` 循环顺序与新增回归测试，无数据迁移，旧证据保留。文档链接、示例与导出检查在提交前复核。
+仅验证本机 Windows 回环夹具、单 Worker 顺序任务与现有 runtime 组；未重跑完整长任务浏览器对照、真实站点、多机或多 Worker 部署。修复不改变采集吞吐、并发上限、数据库或状态机；回退只需撤回 `worker.py` 循环顺序与新增回归测试，无数据迁移，旧证据保留。文档链接、示例与导出检查在提交前复核通过（315 文件、3321 条链接；示例与 docs ZIP 复核通过）。
