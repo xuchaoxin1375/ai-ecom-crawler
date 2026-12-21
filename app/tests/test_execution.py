@@ -183,6 +183,7 @@ def product_html(base: str, index: int) -> str:
 def fixture_server(
     *, products: int = 2, proxy_origin: str | None = None,
     requests: list[str] | None = None,
+    pagination_pages: dict[str, str | dict] | None = None,
 ) -> Iterator[str]:
     # For batch tests, serve an exact synthetic origin in HTTP proxy form.
     # Requests are never forwarded, and other origins are never served.
@@ -216,6 +217,16 @@ def fixture_server(
                     path += f"?{target.query}"
             if requests is not None:
                 requests.append(path)
+            if pagination_pages is not None and path in pagination_pages:
+                page = pagination_pages[path]
+                content_type = "text/html" if isinstance(page, str) else "application/json"
+                body = (page if isinstance(page, str) else json.dumps(page)).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if path in image_paths:
                 # One-pixel GIF; the fixture uses .jpg URLs for extraction tests.
                 body = bytes.fromhex("47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b")
@@ -554,6 +565,164 @@ class ExecutionTests(unittest.TestCase):
                 if line.strip()
             }
             self.assertNotIn(f"{base}/p3.html", product_urls)
+
+    def _run_pagination_fixture(
+        self, source: str, pages: dict[str, str | dict]
+    ) -> tuple[list[str], set[str], dict[str, str | None]]:
+        requests: list[str] = []
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            fixture_server(requests=requests, pagination_pages=pages) as base,
+        ):
+            root = Path(temporary)
+            template = RULE_TEMPLATE.replace("__BASE__", base)
+            start = template.index("\ndiscovery:") + 1
+            end = template.index("\nfetch:") + 1
+            source = source.replace("__BASE__", base)
+            rule_path = root / "rule.yaml"
+            rule_path.write_text(
+                template[:start]
+                + "discovery:\n  sources:\n"
+                + source
+                + "  product_url_patterns: ['^/p[0-9]+[.]html$']\n  url_identity: canonical\n"
+                + template[end:],
+                encoding="utf-8",
+            )
+            db_path = root / "tasks.db"
+            run_task(
+                rule_path=rule_path,
+                db_path=db_path,
+                out_root=root / "tasks",
+                task_id="pagination",
+                task_type="discovery",
+                max_urls=10,
+                max_products=10,
+                max_seconds=10,
+                max_attempts=1,
+                per_domain_rps=10,
+            )
+            store = TaskStore(db_path)
+            products = {item.url.removeprefix(base) for item in store.items("pagination", "product")}
+            stops = {
+                item.url.removeprefix(base): item.result.get("stop")
+                for item in store.items("pagination", "navigation")
+            }
+        return [path for path in requests if path != "/robots.txt"], products, stops
+
+    def test_listing_explicit_next_continues_past_duplicate_and_filtered_pages(self) -> None:
+        source = """\
+    - type: listing
+      url: "__BASE__/list"
+      product_link_selector: a.product
+      advance: {type: next_link}
+"""
+        pages = {
+            "/list": '<a class="product" href="/p1.html">A</a><a rel="next" href="/list?brand=x&brand=y&p=2">Next</a>',
+            "/list?brand=x&brand=y&p=2": '<a class="product" href="/p1.html">A</a><a rel="next" href="/list?p=3">Next</a>',
+            "/list?p=3": '<a class="product" href="/terms">Excluded</a><a rel="next" href="/list?p=4">Next</a>',
+            "/list?p=4": '<a class="product" href="/p2.html">B</a>',
+        }
+        requests, products, stops = self._run_pagination_fixture(source, pages)
+        self.assertEqual(requests, list(pages))
+        self.assertEqual(products, {"/p1.html", "/p2.html"})
+        self.assertIsNone(stops["/list?brand=x&brand=y&p=2"])
+        self.assertEqual(stops["/list?p=4"], "natural_end")
+
+    def test_public_json_cursor_continues_past_duplicate_page(self) -> None:
+        source = """\
+    - type: public_json
+      url: "__BASE__/catalog.json"
+      items_path: items
+      url_field: url
+      pagination: {type: cursor, next_cursor_path: next}
+"""
+        pages = {
+            "/catalog.json": {"items": [{"url": "/p1.html"}], "next": "second"},
+            "/catalog.json?cursor=second": {"items": [{"url": "/p1.html"}], "next": "third"},
+            "/catalog.json?cursor=third": {"items": [], "next": "fourth"},
+            "/catalog.json?cursor=fourth": {"items": [{"url": "/p2.html"}], "next": None},
+        }
+        requests, products, stops = self._run_pagination_fixture(source, pages)
+        self.assertEqual(requests, list(pages))
+        self.assertEqual(products, {"/p1.html", "/p2.html"})
+        self.assertIsNone(stops["/catalog.json?cursor=second"])
+        self.assertIsNone(stops["/catalog.json?cursor=third"])
+        self.assertEqual(stops["/catalog.json?cursor=fourth"], "natural_end")
+
+    def test_pagination_reports_repeated_and_outside_scope_next_link(self) -> None:
+        source = """\
+    - type: listing
+      url: "__BASE__/list"
+      product_link_selector: a.product
+      advance: {type: next_link}
+"""
+        for next_url, stop in (
+            ("/list#same-page", "next_already_scheduled"),
+            ("http://127.0.0.1:1/outside", "next_outside_scope"),
+        ):
+            with self.subTest(next_url=next_url):
+                requests, products, stops = self._run_pagination_fixture(
+                    source,
+                    {"/list": f'<a class="product" href="/p1.html">A</a><a rel="next" href="{next_url}">Next</a>'},
+                )
+                self.assertEqual(requests, ["/list"])
+                self.assertEqual(products, {"/p1.html"})
+                self.assertEqual(stops["/list"], stop)
+
+    def test_public_json_cursor_reports_repeat_or_trial_page_limit(self) -> None:
+        for max_pages, last_url, stop in (
+            (5, "/catalog.json?cursor=two", "next_already_scheduled"),
+            (1, "/catalog.json", "max_pages"),
+        ):
+            with self.subTest(max_pages=max_pages):
+                source = f"""\
+    - type: public_json
+      url: "__BASE__/catalog.json"
+      items_path: items
+      url_field: url
+      pagination: {{type: cursor, next_cursor_path: next, max_pages: {max_pages}}}
+"""
+                pages = {
+                    "/catalog.json": {"items": [{"url": "/p1.html"}], "next": "one"},
+                    "/catalog.json?cursor=one": {"items": [{"url": "/p1.html"}], "next": "two"},
+                    "/catalog.json?cursor=two": {"items": [{"url": "/p1.html"}], "next": "one"},
+                }
+                requests, products, stops = self._run_pagination_fixture(source, pages)
+                self.assertEqual(requests, list(pages)[:max_pages])
+                self.assertEqual(products, {"/p1.html"})
+                self.assertEqual(stops[last_url], stop)
+
+    def test_inferred_pagination_stops_when_no_products_added(self) -> None:
+        cases = [
+            (
+                """\
+    - type: listing
+      url: "__BASE__/list"
+      product_link_selector: a.product
+      advance: {type: page_param, param: p}
+""",
+                {"/list": '<a class="product" href="/p1.html">A</a>', "/list?p=2": "<p>No items</p>"},
+            ),
+            (
+                """\
+    - type: public_json
+      url: "__BASE__/catalog.json?offset=0&limit=1"
+      items_path: items
+      url_field: url
+      pagination: {type: offset, page_size: 1}
+""",
+                {
+                    "/catalog.json?offset=0&limit=1": {"items": [{"url": "/p1.html"}]},
+                    "/catalog.json?offset=1&limit=1": {"items": []},
+                },
+            ),
+        ]
+        for source, pages in cases:
+            with self.subTest(source=source):
+                requests, products, stops = self._run_pagination_fixture(source, pages)
+                self.assertEqual(requests, list(pages))
+                self.assertEqual(products, {"/p1.html"})
+                self.assertEqual(stops[requests[-1]], "no_new_items")
 
     def test_optional_category_missing_is_not_failure_or_quality_exception(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, fixture_server() as base:

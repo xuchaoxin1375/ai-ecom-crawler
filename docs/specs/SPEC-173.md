@@ -2,7 +2,7 @@
 title: 有下一页的重复商品页继续发现
 spec_id: SPEC-173
 document_type: spec
-status: draft
+status: implemented
 design: ../22-网址发现与分页策略.md
 updated: 2026-12-21
 ---
@@ -26,10 +26,10 @@ updated: 2026-12-21
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 分离去重与分页推进，补回归 | 待认领 | PLANNED | `app/src/ecom_crawler/runtime/runner.py`、`app/tests/test_execution.py` |
-| T2 核对停止记录与兼容性 | 待认领 | PLANNED | 本页、`docs/22-网址发现与分页策略.md`、`app/tests/test_stop_evidence.py` |
+| T1 分离去重与分页推进，补回归 | Codex | IMPLEMENTED | `app/src/ecom_crawler/runtime/runner.py`、`app/tests/test_execution.py` |
+| T2 核对停止记录与兼容性 | Codex | IMPLEMENTED | 本页、`docs/22-网址发现与分页策略.md`、`app/tests/test_stop_evidence.py` |
 
-沿用现有导航项、URL 范围、限速与预算。明确的下一链接或游标与推算页码分别处理。对推算页码保留有界空页或重复页终止，避免一直探测同一目录。状态及结果字段沿用现有契约。若必须新增对外停止枚举、历史数据结构或规则配置，先说明兼容影响并补规格。浏览器滚动、站点适配器和工作台规则激活另有边界。
+沿用现有导航项、URL 范围、限速与预算。明确的下一链接或游标与推算页码分别处理。对推算页码保留有界空页或重复页终止，避免一直探测同一目录。状态及外部任务结果结构沿用现有契约。在已有导航项结果里记录具体的分页停止依据，任务终态沿用既有采集模式与预算语义。若必须新增对外停止枚举、历史数据结构或规则配置，先说明兼容影响并补规格。浏览器滚动、站点适配器和工作台规则激活另有边界。
 
 ## 验收
 
@@ -44,6 +44,21 @@ updated: 2026-12-21
 python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py runtime -k test_execution. -k test_stop_evidence. -q
 ```
 
+## 验证记录
+
+2026-12-21，Python 3.13，主分支应用环境，临时账本和回环 HTTP 夹具。先加入回归测试，确认旧代码在 HTML 第二页和 JSON 第二页停止。修复后两条路径均实际请求到最后一页，预期与实际集合均为 `{A, B}`。HTML 同时覆盖全过滤中间页与重复筛选参数，JSON 同时覆盖空批次返回新游标。
+
+五个定向测试包含八个场景。另有回环链接、越界链接、多跳游标回环、试采页数上限、推算页码和 offset 的空页停止。导航项使用原有 `next` 和 `stop`，可区分自然终止、已有目标、越界和预算；任务级汇总沿用原有契约。以下均通过，无跳过。
+
+```powershell
+python -m uv run --project app --extra dev --frozen --no-sync ruff check app
+python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py runtime -k test_execution. -k test_stop_evidence. -k test_control_flow. -k test_shopify. -k test_hybrid. -q
+python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py telemetry -k test_run_discovery. -q
+python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py api -k test_start_preserves_filtered_listing_when_paginating -q
+```
+
+运行时 69 项（含五个定向测试），投影 5 项，工作台 API 1 项。复用既有暂停与接管回归。本轮验证范围是合成页面、现有控制和同域范围，没有真实站点复采证据。
+
 ## 交付与回退
 
-记录修复提交、请求序列、预期／实际 URL 集合和停止依据。既有历史结果保留原样，有疑问的运行按相同范围和锁定规则重新采集。回退以还原修复提交为主。当前证据仅覆盖修复前的两个本地反例，修复与回归待执行。
+既有历史结果保留原样，有疑问的运行按相同范围和锁定规则重新采集。回退时还原修复提交。

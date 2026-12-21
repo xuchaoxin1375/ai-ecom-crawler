@@ -708,29 +708,25 @@ class TaskRunner:
                 added += 1
 
         pagination = item.result.get("pagination", {"type": "none"})
+        pagination_type = pagination.get("type", "none")
         next_url, state = self._next_public_json_url(item, payload, pagination)
-        if added and next_url:
-            max_pages = pagination.get("max_pages")
-            if self.task.input.get("collection_mode") == "formal":
-                max_pages = None
-            elif max_pages is None:
-                max_pages = 20
-            if max_pages is not None and int(
-                item.result.get("page", 1)
-            ) >= max(1, int(max_pages)):
-                self._note_discovery_limit("public JSON pagination reached max_pages")
+        stop = None
+        if pagination_type != "none":
+            if next_url is None:
+                stop = "natural_end"
+            elif not added and pagination_type != "cursor":
+                stop = "no_new_items"
             else:
-                self._add_navigation(
-                    next_url,
-                    source="public_json",
-                    parent=item.url,
-                    result={**item.result, **state},
+                stop = self._schedule_next_page(
+                    item, next_url, state, max_pages=pagination.get("max_pages", 20)
                 )
+        elif not added:
+            stop = "no_new_items"
         return "DONE", {
             "items": len(items),
             "added": added,
             "next": next_url,
-            "stop": "no_new_items" if added == 0 else None,
+            "stop": stop,
             "pagination": pagination,
         }
 
@@ -766,7 +762,7 @@ class TaskRunner:
             next_cursor = _json_get(
                 payload, str(pagination.get("next_cursor_path", ""))
             )
-            if not next_cursor or next_cursor == item.result.get("cursor"):
+            if not next_cursor:
                 return None, {}
             next_url = _with_query(
                 item.url,
@@ -1124,31 +1120,28 @@ class TaskRunner:
             if self._add_product_item(url, parent=item.url, source="listing"):
                 added += 1
         advance = self._listing_advance(item) or {"type": "none"}
-        next_url = self._next_listing_url(item, page, advance) if added else None
+        advance_type = advance.get("type")
+        current = int(item.result.get("page", 1))
+        next_url = (
+            self._next_listing_url(item, page, advance)
+            if added or advance_type == "next_link"
+            else None
+        )
+        stop = "no_new_items" if not added else None
         if next_url:
-            current = int(item.result.get("page", 1))
             max_pages = advance.get("max_pages")
             if max_pages is None:
                 max_pages = self.rule.discovery.get("limits", {}).get("max_pages")
-            if self.task.input.get("collection_mode") == "formal":
-                # Formal collection follows the site's next link to its natural
-                # end; max_pages only bounds trial runs.
-                max_pages = None
-            if max_pages is not None and current >= max(1, int(max_pages)):
-                if self._is_new_navigation(next_url, advance):
-                    self._note_discovery_limit("listing pagination reached max_pages")
-            else:
-                self._add_navigation(
-                    next_url,
-                    source="listing",
-                    parent=item.url,
-                    result={**item.result, "page": current + 1},
-                )
+            stop = self._schedule_next_page(
+                item, next_url, {"page": current + 1}, max_pages=max_pages
+            )
+        elif advance_type == "next_link":
+            stop = "natural_end"
         payload: dict[str, Any] = {
             "links": len(urls),
             "added": added,
             "next": next_url,
-            "stop": "no_new_items" if added == 0 else None,
+            "stop": stop,
             "advance": advance,
         }
         advance_stats = result.meta.get("advance")
@@ -1809,6 +1802,19 @@ class TaskRunner:
             events.append(payload)
         return events
 
+    def _schedule_next_page(
+        self, item: WorkItem, url: str, state: dict[str, Any], *, max_pages: int | None
+    ) -> str | None:
+        if (
+            self.task.input.get("collection_mode") != "formal"
+            and max_pages is not None
+            and int(item.result.get("page", 1)) >= max(1, int(max_pages))
+        ):
+            return "max_pages"
+        return self._enqueue_navigation(
+            url, source=item.discovered_from, parent=item.url, result={**item.result, **state}
+        )
+
     def _add_navigation(
         self,
         url: str,
@@ -1817,9 +1823,20 @@ class TaskRunner:
         parent: str | None = None,
         result: dict[str, Any] | None = None,
     ) -> bool:
+        return self._enqueue_navigation(url, source=source, parent=parent, result=result) is None
+
+    def _enqueue_navigation(
+        self,
+        url: str,
+        *,
+        source: str,
+        parent: str | None,
+        result: dict[str, Any] | None,
+    ) -> str | None:
+        """Queue a navigation item or report why it was not queued."""
         advance = (result or {}).get("advance")
         if not self._navigation_allowed(url, advance):
-            return False
+            return "next_outside_scope"
         if (
             self._max_navigation is not None
             and self.store.count_items(self.task.task_id, "navigation")
@@ -1827,10 +1844,10 @@ class TaskRunner:
         ):
             if self._is_new_navigation(url, advance):
                 self._note_discovery_limit("navigation queue reached max_navigation")
-            return False
+            return "max_navigation"
         normalized = _normalize_url(url)
         item_id = hashlib.sha1(f"nav:{normalized}".encode()).hexdigest()[:16]
-        return self.store.add_item(
+        added = self.store.add_item(
             WorkItem(
                 task_id=self.task.task_id,
                 item_id=item_id,
@@ -1845,6 +1862,7 @@ class TaskRunner:
             ),
             lease=self.lease,
         )
+        return None if added else "next_already_scheduled"
 
     def _navigation_allowed(self, url: str, advance: dict[str, Any] | None = None) -> bool:
         target = self.task.input.get("target_entry")
