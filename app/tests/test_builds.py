@@ -2778,6 +2778,199 @@ class BuildWorkflowTests(unittest.TestCase):
 
 
 
+    def test_effective_target_resolution_defaults_and_explicit_overrides(self) -> None:
+        from ecom_crawler.runtime.target import resolve_effective_target
+
+        france = resolve_effective_target(country="FR")
+        self.assertEqual(
+            (france.market, france.locale, france.currency),
+            ("FR", "fr-FR", "EUR"),
+        )
+        self.assertEqual(
+            (france.market_source, france.locale_source),
+            ("country_default", "market_default"),
+        )
+        britain = resolve_effective_target(country="gb")
+        self.assertEqual(
+            (britain.market, britain.locale, britain.currency),
+            ("GB", "en-GB", "GBP"),
+        )
+        explicit = resolve_effective_target(
+            country="FR", language="en-US", market="DE"
+        )
+        self.assertEqual(
+            (explicit.market, explicit.locale, explicit.currency),
+            ("DE", "en-US", "EUR"),
+        )
+        self.assertEqual(
+            (explicit.market_source, explicit.locale_source),
+            ("explicit", "explicit"),
+        )
+        market_only = resolve_effective_target(market="it")
+        self.assertEqual(
+            (market_only.market, market_only.locale, market_only.currency),
+            ("IT", "it-IT", "EUR"),
+        )
+
+    def test_effective_target_resolution_does_not_guess_multilingual_or_unknown(self) -> None:
+        from ecom_crawler.runtime.target import resolve_effective_target
+
+        belgium = resolve_effective_target(country="BE")
+        self.assertEqual(
+            (belgium.market, belgium.locale, belgium.currency),
+            ("BE", None, "EUR"),
+        )
+        self.assertTrue(belgium.locale_by_site)
+        self.assertEqual(belgium.locale_source, "site")
+        canada = resolve_effective_target(country="CA")
+        self.assertEqual(
+            (canada.market, canada.locale, canada.currency),
+            ("CA", None, "CAD"),
+        )
+        self.assertTrue(canada.locale_by_site)
+        unknown = resolve_effective_target(country="CH")
+        self.assertEqual(
+            (unknown.market, unknown.locale, unknown.currency),
+            (None, None, None),
+        )
+        self.assertTrue(unknown.market_by_site)
+        self.assertTrue(unknown.locale_by_site)
+        explicit_unknown_market = resolve_effective_target(
+            country="CH", market="CH"
+        )
+        self.assertEqual(explicit_unknown_market.market, "CH")
+        self.assertIsNone(explicit_unknown_market.locale)
+        self.assertIsNone(explicit_unknown_market.currency)
+        self.assertTrue(explicit_unknown_market.locale_by_site)
+        empty = resolve_effective_target()
+        self.assertEqual(
+            (empty.market, empty.locale, empty.currency),
+            (None, None, None),
+        )
+        self.assertTrue(empty.market_by_site)
+        self.assertTrue(empty.locale_by_site)
+
+    def test_build_snapshot_freezes_inflight_target_and_skips_changed_auto_collect(self) -> None:
+        gate = threading.Event()
+        adapter = FakeBuildAdapter(
+            self.root, gate=gate, rule_payloads=[listing_rule_payload()]
+        )
+        manager = self._manager(adapter, activation_mode="manual")
+        with self._client(manager) as client:
+            node_id = self._create_task(client, collection_mode="sample")
+            started = self._start_task(client, node_id)
+            self.assertEqual(started.status_code, 202, started.text)
+            build_id = started.json()["build"]["build_id"]
+            self.store.update_workbench_task(
+                node_id,
+                utc_now(),
+                country="DE",
+                language="de-DE",
+                market="DE",
+            )
+            gate.set()
+            result = self._wait_ready(client, build_id)
+            self.assertEqual(result["outcome"], "succeeded", result.get("error"))
+            build = self.store.get_build(build_id)
+            assert build is not None
+            snapshot = build.request["target_snapshot"]
+            self.assertEqual(snapshot["market"], "FR")
+            self.assertEqual(snapshot["locale"], "fr-FR")
+            self.assertEqual(snapshot["currency"], "EUR")
+            self.assertEqual(snapshot["input"]["market"], "FR")
+            self.assertEqual(build.validation["market"], "FR")
+            self.assertEqual(build.validation["locale"], "fr-FR")
+            self.assertEqual(build.validation["currency"], "EUR")
+            auto_collect = build.validation["auto_collect"]
+            self.assertEqual(auto_collect["status"], "skipped")
+            self.assertIn("task target changed", auto_collect["reason"])
+            runs = [
+                run
+                for run in self.store.list_workbench_task_runs()
+                if run.node_id == node_id
+            ]
+            self.assertEqual(runs, [])
+            frozen = manager.target_for_record(build)
+            effective = manager._effective_for(frozen)
+            self.assertEqual((effective.market, effective.locale), ("FR", "fr-FR"))
+            workspace = Path(build.workspace or "")
+            task_payload = json.loads(
+                (workspace / "input" / "build-task.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(task_payload["site"]["market"], "FR")
+            self.assertEqual(task_payload["site"]["locale"], "fr-FR")
+            brief = (workspace / "input" / "build-brief.md").read_text(
+                encoding="utf-8"
+            )
+            self.assertIn("Task market: `FR`", brief)
+            self.assertIn("Task language: `fr-FR`", brief)
+            self.assertNotIn("UNKNOWN", brief)
+            self.assertNotIn("en-US", brief)
+        manager.shutdown()
+
+    def test_build_validation_rejects_rule_locale_mismatch(self) -> None:
+        payload = rule_payload()
+        payload["site"]["locale"] = "en-GB"
+        adapter = FakeBuildAdapter(self.root, rule_payloads=[payload])
+        manager = self._manager(adapter)
+        record = manager.start(self.target)
+        current = self._wait_for_finished_build(record.build_id)
+        self.assertEqual(current.outcome, "failed")
+        self.assertIn("rule locale en-GB", current.error or "")
+        self.assertIn("fr-FR", current.error or "")
+        manager.shutdown()
+
+    def test_build_validation_rejects_rule_currency_mismatch(self) -> None:
+        payload = rule_payload()
+        payload["site"]["currency"] = "USD"
+        adapter = FakeBuildAdapter(self.root, rule_payloads=[payload])
+        manager = self._manager(adapter)
+        record = manager.start(self.target)
+        current = self._wait_for_finished_build(record.build_id)
+        self.assertEqual(current.outcome, "failed")
+        self.assertIn("rule currency USD", current.error or "")
+        self.assertIn("EUR", current.error or "")
+        manager.shutdown()
+
+    def test_build_validation_records_rule_target_when_task_target_is_unset(self) -> None:
+        self.store.update_workbench_task(
+            self.node_id,
+            utc_now(),
+            country=None,
+            language=None,
+            market=None,
+        )
+        definition = self.store.get_workbench_task_def(self.node_id)
+        assert definition is not None
+        target = BuildTarget.from_workbench_definition(definition)
+        target.collection_mode = None
+        adapter = FakeBuildAdapter(self.root)
+        manager = self._manager(adapter)
+        record = manager.start(target)
+        current = self._wait_for_finished_build(record.build_id)
+        self.assertEqual(current.outcome, "succeeded", current.error)
+        snapshot = current.request["target_snapshot"]
+        self.assertIsNone(snapshot["market"])
+        self.assertIsNone(snapshot["locale"])
+        self.assertTrue(snapshot["market_by_site"])
+        self.assertTrue(snapshot["locale_by_site"])
+        self.assertEqual(current.validation["market"], "FR")
+        self.assertEqual(current.validation["locale"], "fr-FR")
+        self.assertEqual(current.validation["currency"], "EUR")
+        workspace = Path(current.workspace or "")
+        task_payload = json.loads(
+            (workspace / "input" / "build-task.json").read_text(encoding="utf-8")
+        )
+        self.assertIsNone(task_payload["site"]["market"])
+        self.assertIsNone(task_payload["site"]["locale"])
+        brief = (workspace / "input" / "build-brief.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("determined from the site", brief)
+        self.assertNotIn("UNKNOWN", brief)
+        self.assertNotIn("en-US", brief)
+        manager.shutdown()
+
     def test_task_onboarding_creates_mapped_run_and_rule(self) -> None:
         adapter = FakeBuildAdapter(self.root, rule_payloads=[listing_rule_payload()])
         with mock.patch.dict(
@@ -2872,6 +3065,9 @@ class BuildWorkflowTests(unittest.TestCase):
             task = self.store.get_task(runs[0].task_id)
             self.assertIsNotNone(task)
             assert task is not None
+            self.assertEqual(task.market, "FR")
+            self.assertEqual(task.input.get("market"), "FR")
+            self.assertEqual(task.input.get("locale"), "fr-FR")
             self.assertEqual(task.limits["max_urls"], 7)
             self.assertEqual(task.limits["max_products"], 4)
             self.assertEqual(task.limits["max_seconds"], 33)
@@ -2896,6 +3092,8 @@ class BuildWorkflowTests(unittest.TestCase):
                 connection.close()
             self.assertIsNotNone(row)
             request_payload = json.loads(str(row[0]))
+            self.assertEqual(request_payload["market"], "FR")
+            self.assertEqual(request_payload["locale"], "fr-FR")
             self.assertEqual(request_payload["limits"]["max_products"], 4)
             self.assertEqual(request_payload["rate_policy"]["concurrency"], 2)
             self.assertIs(request_payload["browser_assist"], True)

@@ -48,7 +48,7 @@ from .shopify import (
     parse_products_payload,
 )
 from .store import LeaseLostError, TaskStore
-from .target import target_entry_mode, within_target_navigation
+from .target import run_target_values, target_entry_mode, within_target_navigation
 
 logger = logging.getLogger(__name__)
 
@@ -2043,7 +2043,7 @@ class TaskRunner:
             return
         self._language_checked_types.add(item.item_type)
         expected = _language_tag(
-            self.rule.site.get("locale") or self.rule.site.get("language")
+            run_target_values(self.task, self.rule.site)[1]
         )
         expected_primary = _primary_language(expected)
         url = result.url or item.url
@@ -2489,13 +2489,14 @@ class TaskRunner:
                     1, self._failure_classes().get("blocked", 0)
                 )
             stop_evidence.setdefault("abandoned", True)
+        market, locale = run_target_values(self.task, self.rule.site)
         return {
             "task_id": self.task.task_id,
             "task_type": self.task.task_type,
             "plan_id": self.task.plan_id,
             "plan_version": self.task.plan_version,
-            "market": self.rule.site.get("market"),
-            "locale": self.rule.site.get("locale"),
+            "market": market,
+            "locale": locale,
             "state": state,
             "outcome": outcome,
             "stop_reason": stop_reason,

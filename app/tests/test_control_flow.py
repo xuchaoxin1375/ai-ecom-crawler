@@ -196,6 +196,27 @@ class StaticFetcher:
         return FetchResult(status=200, url=url, body=PRODUCT_HTML.encode("utf-8"))
 
 
+class LanguageStaticFetcher(StaticFetcher):
+    def __init__(
+        self,
+        language: str,
+        started: threading.Event | None = None,
+        release: threading.Event | None = None,
+    ) -> None:
+        super().__init__(started, release)
+        self.language = language
+
+    def get(self, url: str, *, item_type: str | None = None) -> FetchResult:
+        result = super().get(url, item_type=item_type)
+        if result.status == 200 and result.body:
+            result.body = result.body.replace(
+                b"<html>",
+                f'<html lang="{self.language}">'.encode(),
+                1,
+            )
+        return result
+
+
 class MetaStaticFetcher(StaticFetcher):
     """Static fixture that exposes the fetch metadata used by event fields."""
 
@@ -391,6 +412,144 @@ class ControlFlowTests(unittest.TestCase):
         )
         worker.run_once()
         self._assert_plan_error("market-mismatch", "market mismatch")
+
+    def _run_snapshot_task(
+        self,
+        task_id: str,
+        *,
+        language: str,
+        market: str | None = "GB",
+        locale: str | None = "fr-FR",
+    ) -> dict[str, Any]:
+        task = build_task(
+            rule_path=self.rule_path,
+            task_id=task_id,
+            task_type="product",
+            max_urls=5,
+            max_products=5,
+            max_seconds=30,
+            max_attempts=1,
+            market=market,
+            locale=locale,
+        )
+        store = TaskStore(self.db_path)
+        store.create_task(task)
+        store.request_start(task.task_id)
+        worker = Worker(
+            store,
+            out_root=self.out_root,
+            max_tasks=1,
+            per_domain_rps=50,
+            fetcher_factory=lambda context: LanguageStaticFetcher(language),
+        )
+        worker.run_once()
+        return json.loads(
+            (self.out_root / task_id / "task-result.json").read_text(
+                encoding="utf-8"
+            )
+        )
+
+    def test_run_result_and_language_check_use_target_snapshot_on_completion(self) -> None:
+        result = self._run_snapshot_task(
+            "snapshot-complete", language="fr", market="GB", locale="fr-FR"
+        )
+        self.assertEqual(result["state"], "FINISHED")
+        self.assertEqual(result["outcome"], "COMPLETED")
+        self.assertEqual(result["market"], "GB")
+        self.assertEqual(result["locale"], "fr-FR")
+        self.assertEqual(result["language_check"]["status"], "matched")
+        self.assertEqual(result["language_check"]["expected"], "fr-FR")
+        self.assertEqual(result["language_check"]["actual"], "fr")
+
+    def test_language_mismatch_stop_uses_snapshot_locale_and_records_result(self) -> None:
+        result = self._run_snapshot_task(
+            "snapshot-mismatch", language="en", market="GB", locale="fr-FR"
+        )
+        self.assertEqual(result["state"], "FINISHED")
+        self.assertEqual(result["outcome"], "FAILED")
+        self.assertEqual(result["stop_reason"], "LANGUAGE_MISMATCH")
+        self.assertEqual(result["stop_detail_code"], "language_mismatch")
+        self.assertEqual(result["market"], "GB")
+        self.assertEqual(result["locale"], "fr-FR")
+        self.assertEqual(result["language_check"]["status"], "mismatch")
+        self.assertEqual(result["language_check"]["expected"], "fr-FR")
+        self.assertEqual(result["language_check"]["actual"], "en")
+
+    def test_stopped_task_result_uses_snapshot_when_rule_changed_before_claim(self) -> None:
+        task = build_task(
+            rule_path=self.rule_path,
+            task_id="snapshot-rule-changed",
+            task_type="product",
+            max_urls=5,
+            max_products=5,
+            max_seconds=30,
+            max_attempts=1,
+            market="GB",
+            locale="fr-FR",
+        )
+        store = TaskStore(self.db_path)
+        store.create_task(task)
+        store.request_start(task.task_id)
+        changed = (
+            RULE.replace('market: "GB"', 'market: "FR"')
+            .replace('locale: "en-GB"', 'locale: "de-DE"')
+            .replace('currency: "GBP"', 'currency: "EUR"')
+        )
+        self.rule_path.write_text(changed, encoding="utf-8")
+        worker = Worker(
+            store,
+            out_root=self.out_root,
+            max_tasks=1,
+            per_domain_rps=50,
+            fetcher_factory=lambda context: LanguageStaticFetcher("de"),
+        )
+        worker.run_once()
+        result = json.loads(
+            (self.out_root / task.task_id / "task-result.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(result["state"], "FINISHED")
+        self.assertEqual(result["outcome"], "FAILED")
+        self.assertEqual(result["stop_reason"], "PLAN_ERROR")
+        self.assertIn("rule file hash mismatch", result["stop_detail"])
+        self.assertEqual(result["market"], "GB")
+        self.assertEqual(result["locale"], "fr-FR")
+
+    def test_legacy_run_without_target_snapshot_falls_back_to_rule_site(self) -> None:
+        task = build_task(
+            rule_path=self.rule_path,
+            task_id="legacy-snapshot",
+            task_type="product",
+            max_urls=5,
+            max_products=5,
+            max_seconds=30,
+            max_attempts=1,
+        )
+        task.market = None
+        task.input.pop("market", None)
+        task.input.pop("locale", None)
+        store = TaskStore(self.db_path)
+        store.create_task(task)
+        store.request_start(task.task_id)
+        worker = Worker(
+            store,
+            out_root=self.out_root,
+            max_tasks=1,
+            per_domain_rps=50,
+            fetcher_factory=lambda context: LanguageStaticFetcher("en-GB"),
+        )
+        worker.run_once()
+        result = json.loads(
+            (self.out_root / task.task_id / "task-result.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(result["outcome"], "COMPLETED")
+        self.assertEqual(result["market"], "GB")
+        self.assertEqual(result["locale"], "en-GB")
+        self.assertEqual(result["language_check"]["status"], "matched")
+        self.assertEqual(result["language_check"]["expected"], "en-GB")
 
     def test_paused_queued_task_is_not_claimed(self) -> None:
         task = self._queued_task("queued-pause")
@@ -816,6 +975,13 @@ class ControlFlowTests(unittest.TestCase):
         self.assertEqual(stored.state, "CANCELLED")
         self.assertEqual(stored.outcome, "CANCELLED")
         self.assertEqual(stored.stop_reason, "USER_CANCELLED")
+        result = json.loads(
+            (self.out_root / task.task_id / "task-result.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(result["market"], "GB")
+        self.assertEqual(result["locale"], "en-GB")
         items = {item.item_type: item for item in store.items(task.task_id)}
         self.assertNotIn("IN_FLIGHT", {item.state for item in store.items(task.task_id)})
         product_item = items["product"]

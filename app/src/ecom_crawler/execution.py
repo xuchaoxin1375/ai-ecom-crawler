@@ -124,11 +124,23 @@ def build_task(
     max_navigation: int | None = None,
     max_sitemaps: int | None = None,
     browser_assist: bool | None = None,
+    market: str | None = None,
+    locale: str | None = None,
 ) -> Task:
     rule_path = Path(rule_path).resolve()
     if not rule_path.is_file():
         raise ContractError(f"rule package not found: {rule_path}")
     rule = load_rule(rule_path)
+    snapshot_market = (
+        (str(market).strip() if market is not None else "")
+        or str(rule.site.get("market") or "").strip()
+        or None
+    )
+    snapshot_locale = (
+        (str(locale).strip() if locale is not None else "")
+        or str(rule.site.get("locale") or "").strip()
+        or None
+    )
     rule.validate_task_type(task_type)
     if task_type not in {"product", "discovery"}:
         raise ContractError(f"unsupported task_type: {task_type}")
@@ -159,6 +171,10 @@ def build_task(
         task_input["rate_policy"] = dict(rate_policy)
     if browser_assist is not None:
         task_input["browser_assist"] = bool(browser_assist)
+    if snapshot_market:
+        task_input["market"] = snapshot_market
+    if snapshot_locale:
+        task_input["locale"] = snapshot_locale
     archive = _archive_input(
         mode=archive_mode,
         root=archive_root,
@@ -206,7 +222,7 @@ def build_task(
         },
         site_key=str(rule.site.get("name") or urlparse(rule.entry_url).hostname or rule.rule_id),
         domain_key=urlparse(rule.entry_url).hostname or "",
-        market=str(rule.site.get("market")) if rule.site.get("market") else None,
+        market=snapshot_market,
         rule_path=str(rule_path),
         rule_sha256=hashlib.sha256(rule_path.read_bytes()).hexdigest(),
         rule_package_sha256=rule.package_sha256,

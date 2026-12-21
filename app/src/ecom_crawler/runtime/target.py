@@ -13,12 +13,200 @@ import ipaddress
 import re
 from dataclasses import dataclass
 from hashlib import sha256
+from typing import Any
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
-from .models import SAMPLE_COLLECTION_LIMITS
+from .models import SAMPLE_COLLECTION_LIMITS, EffectiveTarget, Task
 from .rule import RulePackage
 
 _HEADER_CELLS = {"url", "site", "domain", "website", "网址", "站点", "域名"}
+MARKET_CURRENCY = {
+    "US": "USD",
+    "GB": "GBP",
+    "FR": "EUR",
+    "DE": "EUR",
+    "ES": "EUR",
+    "IT": "EUR",
+    "NL": "EUR",
+    "BE": "EUR",
+    "AT": "EUR",
+    "JP": "JPY",
+    "CA": "CAD",
+    "AU": "AUD",
+    "CN": "CNY",
+}
+# Only markets with one primary language get a country-level locale default.
+# Multilingual markets such as BE and CA must be determined from the site.
+MARKET_DEFAULT_LOCALES = {
+    "US": "en-US",
+    "GB": "en-GB",
+    "FR": "fr-FR",
+    "DE": "de-DE",
+    "ES": "es-ES",
+    "IT": "it-IT",
+    "NL": "nl-NL",
+    "AT": "de-AT",
+    "JP": "ja-JP",
+    "AU": "en-AU",
+    "CN": "zh-CN",
+}
+
+
+def _clean_text(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _normalize_language_tag(value: Any) -> str:
+    return str(value or "").strip().replace("_", "-")
+
+
+def primary_language(value: Any) -> str:
+    tag = _normalize_language_tag(value).lower()
+    return tag.split("-", 1)[0] if tag else ""
+
+
+def languages_match(left: Any, right: Any) -> bool:
+    """Compare primary language tags (``en-GB`` matches ``en``)."""
+
+    left_primary = primary_language(left)
+    right_primary = primary_language(right)
+    return bool(left_primary and right_primary and left_primary == right_primary)
+
+
+def resolve_effective_target(
+    *,
+    country: Any = None,
+    language: Any = None,
+    market: Any = None,
+) -> EffectiveTarget:
+    """Resolve target defaults without mutating task fields.
+
+    Explicit operator inputs win.  A missing market defaults from a registered
+    country code; a missing language defaults only for single-language
+    registered markets.  Multilingual and unregistered targets stay unresolved
+    and are marked for detection from the site.
+    """
+
+    country_code = _clean_text(country)
+    if country_code:
+        country_code = country_code.upper()
+    explicit_market = _clean_text(market)
+    if explicit_market:
+        market_value = explicit_market.upper()
+        market_source = "explicit"
+    elif country_code and country_code in MARKET_CURRENCY:
+        market_value = country_code
+        market_source = "country_default"
+    else:
+        market_value = None
+        market_source = "site"
+    explicit_language = _clean_text(language)
+    if explicit_language:
+        locale_value = _normalize_language_tag(explicit_language)
+        locale_source = "explicit"
+    elif market_value and market_value in MARKET_DEFAULT_LOCALES:
+        locale_value = MARKET_DEFAULT_LOCALES[market_value]
+        locale_source = "market_default"
+    else:
+        locale_value = None
+        locale_source = "site"
+    return EffectiveTarget(
+        country=country_code,
+        market=market_value,
+        locale=locale_value,
+        currency=MARKET_CURRENCY.get(market_value or ""),
+        market_source=market_source,
+        locale_source=locale_source,
+    )
+
+
+def target_rule_mismatches(
+    target: EffectiveTarget,
+    rule_site: dict[str, Any] | None,
+) -> list[dict[str, str | None]]:
+    """Return fixed target fields that disagree with a rule's site block."""
+
+    site = rule_site if isinstance(rule_site, dict) else {}
+    mismatches: list[dict[str, str | None]] = []
+    target_market = str(target.market or "").strip().upper()
+    rule_market = str(site.get("market") or "").strip().upper()
+    if target_market and rule_market != target_market:
+        mismatches.append(
+            {
+                "field": "market",
+                "code": "SITE_MARKET_MISMATCH",
+                "expected": target_market,
+                "actual": rule_market or None,
+            }
+        )
+    rule_currency = str(site.get("currency") or "").strip().upper()
+    expected_currency = str(
+        target.currency or MARKET_CURRENCY.get(target_market) or ""
+    ).strip().upper()
+    if target_market and expected_currency and rule_currency != expected_currency:
+        mismatches.append(
+            {
+                "field": "currency",
+                "code": "SITE_CURRENCY_MISMATCH",
+                "expected": expected_currency,
+                "actual": rule_currency or None,
+            }
+        )
+    target_locale = _normalize_language_tag(target.locale)
+    rule_locale = _normalize_language_tag(site.get("locale") or site.get("language"))
+    if target_locale and not languages_match(rule_locale, target_locale):
+        mismatches.append(
+            {
+                "field": "language",
+                "code": "SITE_LANGUAGE_MISMATCH",
+                "expected": target_locale,
+                "actual": rule_locale or None,
+            }
+        )
+    return mismatches
+
+
+def target_mismatch_message(mismatch: dict[str, str | None]) -> str:
+    field = mismatch.get("field")
+    expected = mismatch.get("expected") or "未声明"
+    actual = mismatch.get("actual") or "未声明"
+    if field == "currency":
+        return f"币种不匹配：规则 {actual}，任务 {expected}"
+    if field == "language":
+        return f"语言不匹配：规则 {actual}，任务 {expected}"
+    return f"市场不匹配：规则 {actual}，任务 {expected}"
+
+
+def effective_target_changed(
+    snapshot: EffectiveTarget, current: EffectiveTarget
+) -> bool:
+    def normalized(value: EffectiveTarget) -> tuple[str, str, str]:
+        return (
+            str(value.country or "").strip().upper(),
+            str(value.market or "").strip().upper(),
+            _normalize_language_tag(value.locale).lower(),
+        )
+
+    return normalized(snapshot) != normalized(current)
+
+
+def run_target_values(
+    task: Task, rule_site: dict[str, Any] | None = None
+) -> tuple[str | None, str | None]:
+    """Return the frozen run target, falling back to rule.site for old runs."""
+
+    input_data = task.input if isinstance(task.input, dict) else {}
+    site = rule_site if isinstance(rule_site, dict) else {}
+    market = _clean_text(task.market) or _clean_text(site.get("market"))
+    locale = (
+        _clean_text(input_data.get("locale"))
+        or _clean_text(site.get("locale"))
+        or _clean_text(site.get("language"))
+    )
+    return market, locale
 _LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 TARGET_COLLECTION_LIMITS = {
     "sample": dict(SAMPLE_COLLECTION_LIMITS),

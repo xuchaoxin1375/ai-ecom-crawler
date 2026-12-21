@@ -35,7 +35,7 @@ from .runner import (
 )
 from .stealth import StealthConfig, StealthFetcher
 from .store import LeaseLostError, TaskStore
-from .target import target_entry_mode
+from .target import run_target_values, target_entry_mode
 from .telemetry import RequestRecorder
 
 logger = logging.getLogger(__name__)
@@ -743,13 +743,23 @@ class Worker:
         outcome = "CANCELLED" if cancelled else "PARTIAL" if (products or counts.get("valid_urls")) else "FAILED"
         if missing:
             detail += f"。缺少 {missing} 条已接纳商品明细"
+        rule_site: dict[str, Any] | None = None
+        if (
+            (not task.market or not task.input.get("locale"))
+            and task.rule_path
+        ):
+            try:
+                rule_site = load_rule(Path(task.rule_path)).site
+            except (OSError, RuleError):
+                rule_site = None
+        market, locale = run_target_values(task, rule_site)
         payload = {
             "task_id": task.task_id,
             "task_type": task.task_type,
             "plan_id": task.plan_id,
             "plan_version": task.plan_version,
-            "market": task.market,
-            "locale": task.input.get("locale"),
+            "market": market,
+            "locale": locale,
             "state": state,
             "outcome": outcome,
             "stop_reason": reason,

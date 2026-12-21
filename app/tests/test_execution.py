@@ -965,5 +965,41 @@ class UnlimitedLimitTests(unittest.TestCase):
         self.assertFalse(TaskRunner._budget_exceeded(fake))
 
 
+class ExecutionTargetSnapshotTests(unittest.TestCase):
+    def test_build_task_snapshots_rule_target_and_applies_overrides(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary, fixture_server() as base:
+            rule = Path(temporary) / "rule.yaml"
+            rule.write_text(
+                RULE_TEMPLATE.replace("__BASE__", base),
+                encoding="utf-8",
+            )
+            default = build_task(
+                rule_path=rule,
+                task_id="snapshot-default",
+                task_type="product",
+                max_urls=5,
+                max_products=5,
+                max_seconds=30,
+                max_attempts=1,
+            )
+            self.assertEqual(default.market, "GB")
+            self.assertEqual(default.input.get("market"), "GB")
+            self.assertEqual(default.input.get("locale"), "en-GB")
+            explicit = build_task(
+                rule_path=rule,
+                task_id="snapshot-explicit",
+                task_type="product",
+                max_urls=5,
+                max_products=5,
+                max_seconds=30,
+                max_attempts=1,
+                market="GB",
+                locale="fr-FR",
+            )
+            self.assertEqual(explicit.market, "GB")
+            self.assertEqual(explicit.input.get("market"), "GB")
+            self.assertEqual(explicit.input.get("locale"), "fr-FR")
+
+
 if __name__ == "__main__":
     unittest.main()

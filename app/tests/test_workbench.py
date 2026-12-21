@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import sqlite3
 import tempfile
 import unittest
 import zipfile
@@ -1972,6 +1973,23 @@ class WorkbenchApiTests(unittest.TestCase):
             rerun_id,
             r"^web-fixture\.example-\d{8}-\d{6}-[0-9a-f]{6}$",
         )
+        task = self.store.get_task(rerun_id)
+        assert task is not None
+        self.assertEqual(task.market, "GB")
+        self.assertEqual(task.input.get("market"), "GB")
+        self.assertEqual(task.input.get("locale"), "en-GB")
+        connection = sqlite3.connect(self.db_path)
+        try:
+            row = connection.execute(
+                "SELECT request_json FROM task_requests WHERE request_id = ?",
+                ("rerun-owner-request",),
+            ).fetchone()
+        finally:
+            connection.close()
+        self.assertIsNotNone(row)
+        request_payload = json.loads(str(row[0]))
+        self.assertEqual(request_payload["market"], "GB")
+        self.assertEqual(request_payload["locale"], "en-GB")
         mapped = self.store.get_workbench_run(rerun_id)
         self.assertIsNotNone(mapped)
         self.assertEqual(mapped.node_id, node_id)
@@ -2636,6 +2654,255 @@ class WorkbenchApiTests(unittest.TestCase):
             f"/api/tasks/{second_task.task_id}"
         ).json()
         self.assertFalse(second_summary["rule"]["stale"])
+
+    def test_start_preview_resolves_effective_target_without_rewriting_definition(self) -> None:
+        group_id = self.create_group("有效目标")
+        cases = (
+            ("france.example", "FR", "FR", "fr-FR", "EUR", "country_default", "market_default"),
+            ("belgium.example", "BE", "BE", None, "EUR", "country_default", "site"),
+            ("unknown.example", "CH", None, None, None, "site", "site"),
+        )
+        for name, country, market, locale, currency, market_source, locale_source in cases:
+            with self.subTest(country=country):
+                created = self.client.post(
+                    "/api/workbench/tasks",
+                    json={
+                        "name": name,
+                        "input_url": f"https://{name}/",
+                        "parent_id": group_id,
+                        "task_type": "product",
+                        "collection_mode": "sample",
+                        "country": country,
+                    },
+                )
+                self.assertEqual(created.status_code, 201, created.text)
+                node_id = created.json()["node"]["node_id"]
+                preview = self.client.get(
+                    f"/api/workbench/tasks/{node_id}/start-preview"
+                )
+                self.assertEqual(preview.status_code, 200, preview.text)
+                body = preview.json()
+                self.assertEqual(body["market"], market)
+                self.assertEqual(body["language"], locale)
+                self.assertEqual(body["currency"], currency)
+                self.assertEqual(body["effective_target"]["market"], market)
+                self.assertEqual(body["effective_target"]["locale"], locale)
+                self.assertEqual(body["effective_target"]["currency"], currency)
+                self.assertEqual(body["effective_target"]["market_source"], market_source)
+                self.assertEqual(body["effective_target"]["locale_source"], locale_source)
+                self.assertEqual(
+                    body["effective_target"]["market_by_site"],
+                    market is None,
+                )
+                self.assertEqual(
+                    body["effective_target"]["locale_by_site"],
+                    locale is None,
+                )
+                self.assertEqual(body["definition"]["country"], country)
+                self.assertIsNone(body["definition"]["market"])
+                self.assertIsNone(body["definition"]["language"])
+                stored = self.store.get_workbench_task_def(node_id)
+                assert stored is not None
+                self.assertIsNone(stored.market)
+                self.assertIsNone(stored.language)
+
+    def test_start_rejects_language_mismatch_before_enqueue(self) -> None:
+        _, node_id = self.create_task_node()
+        patched = self.client.patch(
+            f"/api/workbench/tasks/{node_id}", json={"language": "fr-FR"}
+        )
+        self.assertEqual(patched.status_code, 200, patched.text)
+        preview = self.client.get(f"/api/workbench/tasks/{node_id}/start-preview")
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertFalse(preview.json()["can_start"])
+        self.assertIn(
+            "SITE_LANGUAGE_MISMATCH",
+            {item["code"] for item in preview.json()["blockers"]},
+        )
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 409, started.text)
+        self.assertEqual(
+            started.json()["error"]["code"], "SITE_LANGUAGE_MISMATCH"
+        )
+        self.assertIn("语言不匹配", started.json()["error"]["message"])
+        self.assertIn("en-GB", started.json()["error"]["message"])
+        self.assertIn("fr-FR", started.json()["error"]["message"])
+        self.assertEqual(self.store.list_workbench_task_runs(), [])
+
+    def test_start_rejects_currency_mismatch_before_enqueue(self) -> None:
+        _, node_id = self.create_task_node(attach_rule=False)
+        template = (self.rules_dir / "fixture.yaml").read_text(encoding="utf-8")
+        self.attach_fixture_rule(
+            node_id,
+            rule_text=template.replace('currency: "GBP"', 'currency: "USD"'),
+        )
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 409, started.text)
+        self.assertEqual(
+            started.json()["error"]["code"], "SITE_CURRENCY_MISMATCH"
+        )
+        self.assertIn("币种不匹配", started.json()["error"]["message"])
+        self.assertIn("USD", started.json()["error"]["message"])
+        self.assertIn("GBP", started.json()["error"]["message"])
+        self.assertEqual(self.store.list_workbench_task_runs(), [])
+
+    def test_start_accepts_primary_language_match_and_snapshots_run_target(self) -> None:
+        _, node_id = self.create_task_node()
+        patched = self.client.patch(
+            f"/api/workbench/tasks/{node_id}", json={"language": "en"}
+        )
+        self.assertEqual(patched.status_code, 200, patched.text)
+        preview = self.client.get(f"/api/workbench/tasks/{node_id}/start-preview")
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertTrue(body["can_start"])
+        self.assertEqual(body["market"], "GB")
+        self.assertEqual(body["language"], "en")
+        self.assertEqual(body["effective_target"]["locale_source"], "explicit")
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        task_id = started.json()["task"]["task_id"]
+        task = self.store.get_task(task_id)
+        assert task is not None
+        self.assertEqual(task.market, "GB")
+        self.assertEqual(task.input.get("market"), "GB")
+        self.assertEqual(task.input.get("locale"), "en")
+        connection = sqlite3.connect(self.db_path)
+        try:
+            row = connection.execute(
+                "SELECT request_json FROM task_requests WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+        finally:
+            connection.close()
+        self.assertIsNotNone(row)
+        request_payload = json.loads(str(row[0]))
+        self.assertEqual(request_payload["market"], "GB")
+        self.assertEqual(request_payload["locale"], "en")
+        detail = self.client.get(f"/api/workbench/tasks/{node_id}")
+        self.assertEqual(detail.status_code, 200, detail.text)
+        detail_body = detail.json()
+        self.assertEqual(detail_body["current_run"]["market"], "GB")
+        self.assertEqual(detail_body["current_run"]["locale"], "en")
+        self.assertEqual(detail_body["runs"][0]["market"], "GB")
+        self.assertEqual(detail_body["runs"][0]["locale"], "en")
+        recent = self.client.get("/api/workbench/recent").json()["items"]
+        item = next(entry for entry in recent if entry["task_id"] == task_id)
+        self.assertEqual(item["market"], "GB")
+        self.assertEqual(item["locale"], "en")
+        config = self.client.get(f"/api/workbench/runs/{task_id}/config")
+        self.assertEqual(config.status_code, 200, config.text)
+        self.assertEqual(config.json()["market"], "GB")
+        self.assertEqual(config.json()["locale"], "en")
+
+    def test_start_resolves_country_default_without_writing_task_fields(self) -> None:
+        group_id = self.create_group("仅国家")
+        created = self.client.post(
+            "/api/workbench/tasks",
+            json={
+                "name": "country-only",
+                "input_url": "https://fixture.example/",
+                "parent_id": group_id,
+                "task_type": "product",
+                "collection_mode": "sample",
+                "country": "GB",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        node_id = created.json()["node"]["node_id"]
+        self.attach_fixture_rule(node_id)
+        preview = self.client.get(f"/api/workbench/tasks/{node_id}/start-preview")
+        self.assertEqual(preview.status_code, 200, preview.text)
+        body = preview.json()
+        self.assertEqual(body["market"], "GB")
+        self.assertEqual(body["language"], "en-GB")
+        self.assertEqual(body["currency"], "GBP")
+        self.assertEqual(
+            body["effective_target"]["market_source"], "country_default"
+        )
+        self.assertEqual(
+            body["effective_target"]["locale_source"], "market_default"
+        )
+        self.assertEqual(body["definition"]["country"], "GB")
+        self.assertIsNone(body["definition"]["market"])
+        self.assertIsNone(body["definition"]["language"])
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        task_id = started.json()["task"]["task_id"]
+        task = self.store.get_task(task_id)
+        assert task is not None
+        self.assertEqual(task.market, "GB")
+        self.assertEqual(task.input.get("market"), "GB")
+        self.assertEqual(task.input.get("locale"), "en-GB")
+        stored = self.store.get_workbench_task_def(node_id)
+        assert stored is not None
+        self.assertIsNone(stored.market)
+        self.assertIsNone(stored.language)
+
+    def test_task_rule_activate_rejects_language_mismatch(self) -> None:
+        _, node_id = self.create_task_node()
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        patched = self.client.patch(
+            f"/api/workbench/tasks/{node_id}", json={"language": "fr-FR"}
+        )
+        self.assertEqual(patched.status_code, 200, patched.text)
+        version = "2026.12.21-1"
+        self.attach_passed_candidate(
+            node_id,
+            version=version,
+            build_id="build-activate-language",
+            parent_version=definition.rule_version,
+        )
+        activated = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/activate",
+            json={
+                "request_id": "activate-language-mismatch",
+                "rule_version": version,
+                "expected_current_version": definition.rule_version,
+            },
+        )
+        self.assertEqual(activated.status_code, 409, activated.text)
+        self.assertEqual(
+            activated.json()["error"]["code"], "SITE_LANGUAGE_MISMATCH"
+        )
+        self.assertEqual(activated.json()["error"]["details"]["rule_version"], version)
+        current = self.store.get_workbench_task_def(node_id)
+        assert current is not None
+        self.assertEqual(current.rule_version, definition.rule_version)
+
+    def test_feedback_rerun_rejects_changed_task_language_before_enqueue(self) -> None:
+        node_id = self.create_task_node()[1]
+        run_id = self.start_finished_run(node_id)
+        created = self.client.post(
+            f"/api/tasks/{run_id}/feedback",
+            json={
+                "request_id": "feedback-rerun-language",
+                "category": "OTHER",
+                "expectation": "language mismatch blocks rerun",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        feedback_id = created.json()["feedback"]["feedback_id"]
+        self.store.update_feedback(feedback_id, status="AWAITING_RERUN")
+        patched = self.client.patch(
+            f"/api/workbench/tasks/{node_id}", json={"language": "fr-FR"}
+        )
+        self.assertEqual(patched.status_code, 200, patched.text)
+        before = len(self.store.list_workbench_task_runs())
+        rerun = self.client.post(
+            f"/api/feedback/{feedback_id}/rerun",
+            json={"request_id": "rerun-language-mismatch"},
+        )
+        self.assertEqual(rerun.status_code, 409, rerun.text)
+        self.assertEqual(
+            rerun.json()["error"]["code"], "SITE_LANGUAGE_MISMATCH"
+        )
+        self.assertEqual(len(self.store.list_workbench_task_runs()), before)
+        pending = self.store.get_feedback(feedback_id)
+        assert pending is not None
+        self.assertEqual(pending.status, "AWAITING_RERUN")
+        self.assertIsNone(pending.rerun_task_id)
 
     def test_start_rejects_market_mismatch_before_enqueue(self) -> None:
         _, node_id = self.create_task_node()

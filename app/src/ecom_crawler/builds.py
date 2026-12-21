@@ -93,10 +93,12 @@ from .rule_diff import (
     feedback_issue_checks,
     normalize_validation,
 )
+from .runtime import target as _runtime_target
 from .runtime.archive import prefetch_rule_samples
 from .runtime.models import (
     BuildRecord,
     BuildTarget,
+    EffectiveTarget,
     RuleVersion,
     SiteRule,
     utc_now,
@@ -104,11 +106,14 @@ from .runtime.models import (
 from .runtime.rule import RuleError, load_rule
 from .runtime.store import RequestConflictError, RuleVersionError, TaskStore
 from .runtime.target import (
+    effective_target_changed,
     normalize_site,
+    resolve_effective_target,
     rule_domains,
     rule_has_catalog_discovery,
     target_entry,
     target_entry_mode,
+    target_rule_mismatches,
 )
 from .workbench_run_config import resolve_workbench_run_config
 
@@ -139,22 +144,9 @@ SAFE_PERMISSIONS = {
     "websearch",
     "write",
 }
-MARKET_CURRENCY = {
-    "US": "USD",
-    "GB": "GBP",
-    "FR": "EUR",
-    "DE": "EUR",
-    "ES": "EUR",
-    "IT": "EUR",
-    "NL": "EUR",
-    "BE": "EUR",
-    "AT": "EUR",
-    "JP": "JPY",
-    "CA": "CAD",
-    "AU": "AUD",
-    "CN": "CNY",
-}
+MARKET_CURRENCY = _runtime_target.MARKET_CURRENCY
 RULE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+SITE_DETERMINED_LABEL = "determined from the site"
 TIMELINE_LIMIT = 200
 TIMELINE_CHANGE_BUDGET = 96_000
 TIMELINE_WRITE_BUDGET = 48_000
@@ -2353,38 +2345,85 @@ class BuildManager:
     def ensure_site_rule(self, site_key: str) -> SiteRule | None:
         return self.store.get_site_rule(site_key)
 
+    @staticmethod
+    def _effective_for(site: BuildTarget) -> EffectiveTarget:
+        if site.effective_target is not None:
+            return site.effective_target
+        return resolve_effective_target(
+            country=site.country,
+            language=site.language,
+            market=site.market,
+        )
+
+    @staticmethod
+    def _target_from_request(raw: dict[str, Any]) -> BuildTarget | None:
+        allowed = {
+            "name",
+            "input_url",
+            "site_key",
+            "domain",
+            "country",
+            "language",
+            "market",
+            "category",
+            "proxy",
+            "note",
+            "workbench_node_id",
+            "collection_mode",
+            "rule_id",
+            "rule_version",
+            "rule_path",
+            "readiness",
+        }
+        values = {key: raw.get(key) for key in allowed}
+        if values.get("input_url") and values.get("site_key") and values.get("domain"):
+            return BuildTarget(**values)
+        return None
+
     def target_for_record(self, record: BuildRecord) -> BuildTarget:
-        """Rebuild the in-memory build target from its task or request."""
+        """Rebuild the build target from its frozen snapshot when available."""
+        request = record.request if isinstance(record.request, dict) else {}
+        raw = request.get("target")
+        snapshot = request.get("target_snapshot")
+        if isinstance(raw, dict) and isinstance(snapshot, dict):
+            frozen = self._target_from_request(raw)
+            if frozen is not None:
+                frozen.effective_target = EffectiveTarget.from_payload(snapshot)
+                if isinstance(record.origin_task_id, str) and record.origin_task_id:
+                    definition = self.store.get_workbench_task_def(
+                        record.origin_task_id
+                    )
+                    if definition is not None:
+                        node = self.store.get_workbench_node(definition.node_id)
+                        frozen.readiness = (
+                            "ready" if definition.rule_version else "needs_onboarding"
+                        )
+                        frozen.rule_id = definition.rule_id
+                        frozen.rule_version = definition.rule_version
+                        frozen.rule_path = definition.rule_path
+                        frozen.category = definition.category
+                        frozen.proxy = definition.proxy
+                        frozen.note = definition.note
+                        frozen.collection_mode = definition.collection_mode
+                        if node is not None:
+                            frozen.name = node.name
+                return frozen
+        # Legacy records without a target snapshot keep the previous lookup
+        # order: current task definition first, then the recorded request.
         if isinstance(record.origin_task_id, str) and record.origin_task_id:
             definition = self.store.get_workbench_task_def(record.origin_task_id)
             if definition is not None:
                 node = self.store.get_workbench_node(definition.node_id)
-                return BuildTarget.from_workbench_definition(
+                target = BuildTarget.from_workbench_definition(
                     definition, name=node.name if node else None
                 )
-        raw = record.request.get("target") if isinstance(record.request, dict) else None
+                target.effective_target = self._effective_for(target)
+                return target
         if isinstance(raw, dict):
-            allowed = {
-                "name",
-                "input_url",
-                "site_key",
-                "domain",
-                "country",
-                "language",
-                "market",
-                "category",
-                "proxy",
-                "note",
-                "workbench_node_id",
-                "collection_mode",
-                "rule_id",
-                "rule_version",
-                "rule_path",
-                "readiness",
-            }
-            values = {key: raw.get(key) for key in allowed}
-            if values.get("input_url") and values.get("site_key") and values.get("domain"):
-                return BuildTarget(**values)
+            target = self._target_from_request(raw)
+            if target is not None:
+                target.effective_target = self._effective_for(target)
+                return target
         raise BuildError("build target is no longer available")
 
     def start(
@@ -2716,6 +2755,7 @@ class BuildManager:
                     ),
                 ),
             }
+            effective_build_target = self._effective_for(target)
             request = {
                 "max_products": product_budget,
                 "max_seconds": second_budget,
@@ -2763,10 +2803,18 @@ class BuildManager:
                     "note": target.note,
                     "workbench_node_id": target.workbench_node_id,
                     "collection_mode": target.collection_mode,
-                    "rule_id": target.rule_id,
-                    "rule_version": target.rule_version,
-                    "rule_path": target.rule_path,
-                    "readiness": target.readiness,
+                    "rule_id": site.rule_id,
+                    "rule_version": site.rule_version,
+                    "rule_path": site.rule_path,
+                    "readiness": site.readiness,
+                },
+                "target_snapshot": {
+                    **effective_build_target.to_payload(),
+                    "input": {
+                        "country": target.country,
+                        "language": target.language,
+                        "market": target.market,
+                    },
                 },
             }
             linked_feedback_ids = list(
@@ -3106,6 +3154,7 @@ class BuildManager:
         request: dict[str, Any],
     ) -> BuildTask:
         entry_url = _entry_url(site)
+        effective = self._effective_for(site)
         workspace_path = self.workspace_root / record.build_id
         model = record.model or self.model
         skill_roots = self._skill_roots()
@@ -3152,16 +3201,16 @@ class BuildManager:
                 "entry_urls": [entry_url],
                 "allowed_origins": [_origin(entry_url)],
                 "allowed_path_prefixes": ["/"],
-                "market": site.market or "UNKNOWN",
-                "locale": site.language or "en-US",
-                "currency": MARKET_CURRENCY.get((site.market or "").upper(), ""),
+                "market": effective.market,
+                "locale": effective.locale,
+                "currency": effective.currency,
             },
             scope={
                 "max_products": product_budget,
                 "max_seconds": second_budget,
             },
-            market=site.market,
-            locale=site.language,
+            market=effective.market,
+            locale=effective.locale,
             limits={
                 "max_products": product_budget,
                 "max_seconds": second_budget,
@@ -3850,6 +3899,7 @@ raise SystemExit(main(sys.argv[1:]))
         shutil.copyfile(existing, input_dir / "existing-rule.yaml")
         runtime_task = self._runtime_task_evidence(site)
         existing_versions = self._existing_rule_versions(site.rule_id)
+        effective = self._effective_for(site)
         context = {
             "mode": "rebuild",
             "previous_readiness": previous_readiness or site.readiness,
@@ -3857,8 +3907,9 @@ raise SystemExit(main(sys.argv[1:]))
             "previous_rule_version": site.rule_version,
             "previous_rule_path": site.rule_path,
             "existing_rule_versions": existing_versions,
-            "market": site.market,
-            "language": site.language,
+            "market": effective.market,
+            "language": effective.locale,
+            "currency": effective.currency,
             "reason": reason,
             "runtime_task": runtime_task,
         }
@@ -4102,6 +4153,7 @@ raise SystemExit(main(sys.argv[1:]))
             or "- No Sitemap lines found."
         )
         resource_section = self._resource_section(task)
+        effective = self._effective_for(site)
         return f"""# Rule repair brief: {site.site_key}
 
 You are repairing an **installed declarative rule**, not building a new site
@@ -4113,7 +4165,7 @@ from scratch. The previous rule is available at
 
 - Site key: `{site.site_key}`
 - Entry URL: `{task.site["entry_urls"][0]}`
-- Market / locale: `{site.market or "unknown"}` / `{site.language or "unknown"}`
+- Market / locale: `{effective.market or SITE_DETERMINED_LABEL}` / `{effective.locale or SITE_DETERMINED_LABEL}`
 - Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
 - Model input modalities: `{model_inputs}`
@@ -4259,6 +4311,7 @@ Use these URLs only if relevant to the repair.
             or "- No Sitemap lines found."
         )
         resource_section = self._resource_section(task)
+        effective = self._effective_for(site)
         return f"""# Rule rebuild brief: {site.site_key}
 
 You are rewriting an installed declarative rule from scratch. The previous rule
@@ -4269,7 +4322,7 @@ prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
 
 - Site key: `{site.site_key}`
 - Entry URL: `{task.site["entry_urls"][0]}`
-- Market / locale: `{site.market or "unknown"}` / `{site.language or "unknown"}`
+- Market / locale: `{effective.market or SITE_DETERMINED_LABEL}` / `{effective.locale or SITE_DETERMINED_LABEL}`
 - Model time budget: `{task.limits.get("max_seconds")}` seconds
 - Request budget: `{task.limits.get("max_requests")}`
 - Model input modalities: `{model_inputs}`
@@ -4774,6 +4827,7 @@ candidate; the host validates and installs it.
     def _brief(self, site: BuildTarget, task: BuildTask) -> str:
         entry = task.site["entry_urls"][0]
         origin = task.site["allowed_origins"][0]
+        effective = self._effective_for(site)
         catalog_scope = str(task.extra.get("catalog_scope") or "sample").strip().lower()
         catalog_products = int(
             task.extra.get("catalog_products") or task.limits.get("max_products") or 1
@@ -4950,9 +5004,9 @@ candidate; the host validates and installs it.
             + assist_note
         )
         robots_note = str(task.extra.get("robots_note") or "robots.txt not probed")
-        expected_currency = MARKET_CURRENCY.get((site.market or "").upper(), "")
+        expected_currency = effective.currency or ""
         expected_currency_line = (
-            f"- Expected currency for market `{site.market}`: `{expected_currency}` "
+            f"- Expected currency for market `{effective.market}`: `{expected_currency}` "
             "(verify on a static product page; the host rejects a mismatch)\n"
             if expected_currency
             else "- Expected currency: determine it from the site's static product page.\n"
@@ -4985,8 +5039,8 @@ by the host and can automatically queue collection for the site.
 - Site key: `{site.site_key}`
 - Entry URL: `{entry}`
 - Allowed origin: `{origin}`
-- Task market: `{site.market or "unknown"}`
-- Task language: `{site.language or "unknown"}`
+- Task market: `{effective.market or SITE_DETERMINED_LABEL}`
+- Task language: `{effective.locale or SITE_DETERMINED_LABEL}`
 {expected_currency_line}- Stock／availability is not a required business field for this build;
   do not spend budget verifying it or reject a product only because it is out
   of stock. Price and currency must match; minor price differences between
@@ -5056,8 +5110,8 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
 {rule_id_line}- `rule_version`: `YYYY.MM.DD-1`.
 - `site`: `name`, `entry_urls`, `allowed_origins`, `allowed_path_prefixes`,
   `market`, `locale`, `currency`. Determine the currency from the site; it must
-  be a 3-letter code. Use `{site.market or "the task market"}` as the market
-  hint and `{site.language or "the page language"}` as the locale hint.
+  be a 3-letter code. Use `{effective.market or "the site market"}` as the market
+  hint and `{effective.locale or "the page language"}` as the locale hint.
 - `scope`: `include`, `exclude` (Python regex on URL path/full URL),
   `max_products`, `max_seconds`, `notes`. `scope.max_products`/`max_seconds`
   declare the build's coverage target; they are not production runtime caps.
@@ -5828,20 +5882,33 @@ correct the rule; a currency or market mismatch fails host validation.
                         f"description_html; merge the declared blocks with compose "
                         f"or adjust audit.blocks. {sample_text}"
                     )
-                target_market = (target.market or "").strip().upper()
+                effective_target = self._effective_for(target)
                 rule_market = str(rule.site.get("market") or "").strip().upper()
-                if target_market and rule_market and target_market != rule_market:
-                    raise BuildError(
-                        f"rule market {rule_market} does not match task market "
-                        f"{target_market}; fix the rule or the task before retrying"
-                    )
                 rule_currency = str(rule.site.get("currency") or "").strip().upper()
-                expected_currency = MARKET_CURRENCY.get(target_market)
-                if expected_currency and rule_currency != expected_currency:
+                rule_locale = str(rule.site.get("locale") or "").strip()
+                for mismatch in target_rule_mismatches(effective_target, rule.site):
+                    field = mismatch.get("field")
+                    actual = mismatch.get("actual") or "missing"
+                    expected = mismatch.get("expected") or ""
+                    if field == "market":
+                        raise BuildError(
+                            f"rule market {actual} does not match task market "
+                            f"{expected}; fix the rule or the task before retrying"
+                        )
+                    if field == "currency":
+                        raise BuildError(
+                            f"rule currency {actual} does not match task market "
+                            f"{effective_target.market} (expected {expected})"
+                        )
                     raise BuildError(
-                        f"rule currency {rule_currency or 'missing'} does not match "
-                        f"task market {target_market} (expected {expected_currency})"
+                        f"rule locale {actual} does not match task language "
+                        f"{expected}; fix the rule or the task before retrying"
                     )
+                resolved_market = effective_target.market or rule_market or None
+                resolved_locale = effective_target.locale or rule_locale or None
+                resolved_currency = (
+                    effective_target.currency or rule_currency or None
+                )
                 currencies = task_result.get("currencies") or {}
                 currencies = {
                     str(key).upper(): int(value)
@@ -5960,7 +6027,9 @@ correct the rule; a currency or market mismatch fails host validation.
                     "rule_path": rule_name,
                     "rule_sha256": rule_sha256,
                     "rule_package_sha256": rule_package_sha256,
-                    "market": target_market or None,
+                    "market": resolved_market,
+                    "locale": resolved_locale,
+                    "currency": resolved_currency,
                 }
             )
             validation = normalize_validation(validation, change_summary)
@@ -6165,8 +6234,22 @@ correct the rule; a currency or market mismatch fails host validation.
             ):
                 skip_auto_collect("task target unavailable")
             else:
+                build_effective = self._effective_for(target)
+                current_effective = resolve_effective_target(
+                    country=definition.country,
+                    language=definition.language,
+                    market=definition.market,
+                )
                 run_config = resolve_workbench_run_config(self.store, definition)
-                if run_config.collection_mode not in {"sample", "formal"}:
+                if effective_target_changed(build_effective, current_effective):
+                    skip_auto_collect(
+                        "task target changed since build snapshot "
+                        f"(build={build_effective.market or '-'}/"
+                        f"{build_effective.locale or '-'}, task="
+                        f"{current_effective.market or '-'}/"
+                        f"{current_effective.locale or '-'})"
+                    )
+                elif run_config.collection_mode not in {"sample", "formal"}:
                     skip_auto_collect("task collection mode is unavailable")
                 elif (
                     _rule_requires_headful(installed_rule)
@@ -6182,6 +6265,16 @@ correct the rule; a currency or market mismatch fails host validation.
                 else:
                     limits = run_config.limits
                     rate_policy = run_config.rate_policy
+                    snapshot_market = (
+                        build_effective.market
+                        or str(installed_rule.site.get("market") or "").strip()
+                        or None
+                    )
+                    snapshot_locale = (
+                        build_effective.locale
+                        or str(installed_rule.site.get("locale") or "").strip()
+                        or None
+                    )
                     task = build_task(
                         rule_path=self.rules_dir / rule_name,
                         task_id=new_web_task_id(target.domain),
@@ -6198,10 +6291,12 @@ correct the rule; a currency or market mismatch fails host validation.
                         rate_policy=rate_policy,
                         max_navigation=run_config.max_navigation,
                         browser_assist=run_config.browser_assist,
+                        market=snapshot_market,
+                        locale=snapshot_locale,
                     )
                     task.site_key = target.site_key
                     task.domain_key = normalize_site(target.input_value).site_key or target.domain
-                    task.market = target.market or task.market
+                    task.market = snapshot_market or task.market
                     task.rule_sha256 = rule_sha256
                     task.rule_package_sha256 = rule_package_sha256
                     task.input["collection_mode"] = run_config.collection_mode
@@ -6213,6 +6308,8 @@ correct the rule; a currency or market mismatch fails host validation.
                             "node_id": workbench_node_id,
                             "rule_id": rule_id,
                             "rule_version": rule_version,
+                            "market": snapshot_market,
+                            "locale": snapshot_locale,
                             "limits": limits,
                             "rate_policy": rate_policy,
                             "browser_assist": run_config.browser_assist,

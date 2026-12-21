@@ -165,6 +165,64 @@ class WorkbenchRun:
     created_at: str = field(default_factory=utc_now)
 
 
+@dataclass(frozen=True)
+class EffectiveTarget:
+    """Resolved target values used for build validation and run snapshots."""
+
+    country: str | None = None
+    market: str | None = None
+    locale: str | None = None
+    currency: str | None = None
+    market_source: str = "site"
+    locale_source: str = "site"
+
+    @property
+    def market_by_site(self) -> bool:
+        return self.market_source == "site"
+
+    @property
+    def locale_by_site(self) -> bool:
+        return self.locale_source == "site"
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "country": self.country,
+            "market": self.market,
+            "locale": self.locale,
+            "currency": self.currency,
+            "market_source": self.market_source,
+            "locale_source": self.locale_source,
+            "market_by_site": self.market_by_site,
+            "locale_by_site": self.locale_by_site,
+        }
+
+    @classmethod
+    def from_payload(cls, payload: dict[str, Any] | None) -> EffectiveTarget:
+        data = payload if isinstance(payload, dict) else {}
+
+        def clean(key: str) -> str | None:
+            value = data.get(key)
+            if value is None:
+                return None
+            text = str(value).strip()
+            return text or None
+
+        market = clean("market")
+        locale = clean("locale")
+        return cls(
+            country=clean("country"),
+            market=market,
+            locale=locale,
+            currency=clean("currency"),
+            market_source=str(
+                data.get("market_source") or ("explicit" if market else "site")
+            ),
+            locale_source=str(
+                data.get("locale_source") or ("explicit" if locale else "site")
+            ),
+        )
+
+
 @dataclass
 class BuildTarget:
     """Internal site context for one build.
@@ -192,6 +250,7 @@ class BuildTarget:
     task_id: str | None = None
     build_id: str | None = None
     updated_at: str = field(default_factory=utc_now)
+    effective_target: EffectiveTarget | None = None
 
     @property
     def input_value(self) -> str:

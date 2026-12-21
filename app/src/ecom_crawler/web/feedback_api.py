@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Query, Response
 from ..builds import BuildError, BuildManager
 from ..execution import build_task, new_web_task_id
 from ..runtime.models import QualityFeedback, SiteRule, Task, WorkbenchTaskDef, utc_now
-from ..runtime.rule import load_rule
+from ..runtime.rule import RuleError, load_rule
 from ..runtime.store import (
     FeedbackNotFoundError,
     FeedbackRequestConflictError,
@@ -19,7 +19,13 @@ from ..runtime.store import (
     RequestConflictError,
     TaskStore,
 )
-from ..runtime.target import target_entry, target_entry_mode
+from ..runtime.target import (
+    resolve_effective_target,
+    target_entry,
+    target_entry_mode,
+    target_mismatch_message,
+    target_rule_mismatches,
+)
 from .feedback_views import (
     _feedback_bundle,
     _feedback_payload,
@@ -523,10 +529,68 @@ def register_feedback_routes(
             if (item := store.get_feedback(linked_id)) is not None
             and item.site_key == feedback.site_key
         ]
+        source = store.get_task(feedback.task_id)
+        if definition is not None:
+            target_effective = resolve_effective_target(
+                country=definition.country,
+                language=definition.language,
+                market=definition.market,
+            )
+        elif source is not None:
+            source_input = source.input if isinstance(source.input, dict) else {}
+            target_effective = resolve_effective_target(
+                country=source_input.get("country"),
+                language=source_input.get("locale") or source_input.get("language"),
+                market=source.market,
+            )
+        else:
+            target_effective = resolve_effective_target()
+        try:
+            target = _feedback_target(store, feedback)
+        except ValueError as exc:
+            raise _error("INVALID_STATE", str(exc), 409) from exc
+        try:
+            (
+                rule_id,
+                rule_version,
+                rule_path,
+                rule_sha256,
+                rule_package_sha256,
+            ) = _resolved_rerun_rule(
+                store,
+                rules,
+                feedback=feedback,
+                definition=definition,
+                ensure_site_rule=ensure_site_rule,
+            )
+            rule_package = load_rule(rule_path)
+        except RuleError as exc:
+            raise _error("INVALID_RULE", str(exc), 409) from exc
+        mismatches = target_rule_mismatches(target_effective, rule_package.site)
+        if mismatches:
+            first = mismatches[0]
+            raise _error(
+                str(first.get("code") or "SITE_MARKET_MISMATCH"),
+                target_mismatch_message(first),
+                409,
+                {"mismatches": mismatches},
+            )
+        snapshot_market = (
+            target_effective.market
+            or str(rule_package.site.get("market") or "").strip()
+            or None
+        )
+        snapshot_locale = (
+            target_effective.locale
+            or str(rule_package.site.get("locale") or "").strip()
+            or None
+        )
         request_json = json.dumps(
             {
                 "feedback_id": feedback_id,
                 "feedback_ids": [item.feedback_id for item in linked_feedbacks],
+                "market": snapshot_market,
+                "locale": snapshot_locale,
                 **payload.model_dump(),
             },
             ensure_ascii=False, sort_keys=True, separators=(",", ":"),
@@ -609,34 +673,16 @@ def register_feedback_routes(
                 "feedback has no site; create a task manually",
                 409,
             )
-        try:
-            target = _feedback_target(store, feedback)
-        except ValueError as exc:
-            raise _error("INVALID_STATE", str(exc), 409) from exc
-        (
-            rule_id,
-            rule_version,
-            rule_path,
-            rule_sha256,
-            rule_package_sha256,
-        ) = _resolved_rerun_rule(
-            store,
-            rules,
-            feedback=feedback,
-            definition=definition,
-            ensure_site_rule=ensure_site_rule,
-        )
         busy = site_busy(feedback.site_key)
         if busy:
             raise _error("SITE_BUSY", "site has active work", 409, busy)
         task_id = new_web_task_id(target.domain)
-        source = store.get_task(feedback.task_id)
         limits = payload.limits.model_dump()
         if target.collection_mode and source is not None:
             limits = {key: source.limits.get(key, value) for key, value in limits.items()}
             if (
                 target_entry_mode(
-                    load_rule(rule_path), target_entry(target.input_value)
+                    rule_package, target_entry(target.input_value)
                 )
                 is None
             ):
@@ -660,6 +706,8 @@ def register_feedback_routes(
             browser_assist=(
                 definition.browser_assist if definition is not None else None
             ),
+            market=snapshot_market,
+            locale=snapshot_locale,
         )
         if task.plan_id != rule_id or task.plan_version != rule_version:
             raise _error(
@@ -669,10 +717,12 @@ def register_feedback_routes(
                 f"本次复跑绑定 {rule_id}@{rule_version}",
                 409,
             )
+        task.market = snapshot_market or task.market
+        if snapshot_locale:
+            task.input["locale"] = snapshot_locale
         if definition is not None:
             task.site_key = definition.site_key
             task.domain_key = definition.domain
-            task.market = definition.market or task.market
             task.input["workbench_node_id"] = node_id
             mode = definition.collection_mode or (
                 source.input.get("collection_mode") if source is not None else None
@@ -683,7 +733,6 @@ def register_feedback_routes(
             task.site_key = feedback.site_key
             if source is not None:
                 task.domain_key = source.domain_key
-                task.market = source.market or task.market
                 if mode := source.input.get("collection_mode"):
                     task.input["collection_mode"] = mode
                 if entry := source.input.get("target_entry"):

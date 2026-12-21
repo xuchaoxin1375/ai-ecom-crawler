@@ -41,7 +41,14 @@ from ..runtime.rule import RuleError, RulePackage, load_rule
 from ..runtime.store import (
     TaskStore,
 )
-from ..runtime.target import target_entry, target_entry_mode
+from ..runtime.target import (
+    resolve_effective_target,
+    run_target_values,
+    target_entry,
+    target_entry_mode,
+    target_mismatch_message,
+    target_rule_mismatches,
+)
 from ..workbench_run_config import START_LIMIT_KEYS, resolve_workbench_run_config
 from .task_views import (
     _counts,
@@ -631,6 +638,14 @@ def _workbench_run_rule(task: Task) -> RulePackage | None:
         return None
 
 
+def _workbench_task_target(task: Task) -> tuple[str | None, str | None]:
+    market, locale = run_target_values(task)
+    if market is not None and locale is not None:
+        return market, locale
+    rule = _workbench_run_rule(task)
+    return run_target_values(task, rule.site if rule is not None else None)
+
+
 def _workbench_run_rule_limits(
     task: Task,
     rule: RulePackage | None = None,
@@ -735,9 +750,12 @@ def _workbench_run_config_payload(
             definition.collection_mode if definition is not None else None
         ),
     )
+    market, locale = run_target_values(task, rule.site if rule is not None else None)
     return {
         "task_id": task.task_id,
         "task_type": task.task_type,
+        "market": market,
+        "locale": locale,
         "collection_mode": (
             task.input.get("collection_mode")
             or (definition.collection_mode if definition is not None else None)
@@ -793,8 +811,11 @@ def _workbench_task_brief(
         definition_mode=definition_mode,
         item_counts=item_counts,
     )
+    market, locale = _workbench_task_target(task)
     return {
         "task_id": task.task_id,
+        "market": market,
+        "locale": locale,
         "state": task.state,
         "outcome": task.outcome,
         "stop_reason": task.stop_reason,
@@ -1092,10 +1113,13 @@ def _workbench_task_run_payload(
         site_rules=site_rules,
         feedback_summaries={},
     )
+    market, locale = _workbench_task_target(task)
     return {
         "task_id": task.task_id,
         "run_kind": _workbench_run_kind(task) or "production",
         "run_scope": _task_run_scope(task),
+        "market": market,
+        "locale": locale,
         "state": task.state,
         "outcome": task.outcome,
         "stop_reason": task.stop_reason,
@@ -1283,10 +1307,6 @@ def _with_sample_defaults(limits: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _normalize_market_value(value: Any) -> str:
-    return str(value or "").strip().upper()
-
-
 def _rule_browser_preview(
     package: RulePackage | None, *, assist_allowed: bool
 ) -> dict[str, Any] | None:
@@ -1403,6 +1423,11 @@ def _workbench_start_preview_payload(
     def block(code: str, message: str) -> None:
         blockers.append({"code": code, "message": message})
 
+    effective = resolve_effective_target(
+        country=definition.country,
+        language=definition.language,
+        market=definition.market,
+    )
     package: RulePackage | None = None
     has_rule = bool(
         selected_version
@@ -1488,14 +1513,10 @@ def _workbench_start_preview_payload(
                             "规则文件哈希与账本不一致："
                             f"{definition.rule_id}@{selected_version}",
                         )
-                    rule_market = _normalize_market_value(
-                        package.site.get("market")
-                    )
-                    task_market = _normalize_market_value(definition.market)
-                    if rule_market and task_market and rule_market != task_market:
+                    for mismatch in target_rule_mismatches(effective, package.site):
                         block(
-                            "SITE_MARKET_MISMATCH",
-                            f"市场不匹配：规则 {rule_market}，任务 {task_market}",
+                            str(mismatch.get("code") or "TARGET_MISMATCH"),
+                            target_mismatch_message(mismatch),
                         )
         if sample_url:
             parsed_sample = urlsplit(sample_url)
@@ -1620,8 +1641,8 @@ def _workbench_start_preview_payload(
                 }
             )
 
-    market = definition.market
-    language = definition.language
+    market = effective.market
+    language = effective.locale
     kind = "onboarding" if not has_rule else "sample" if sample_url else "production"
     return {
         "node_id": node.node_id,
@@ -1643,6 +1664,8 @@ def _workbench_start_preview_payload(
         },
         "market": market,
         "language": language,
+        "currency": effective.currency,
+        "effective_target": effective.to_payload(),
         "task_type": definition.task_type,
         "collection_mode": definition.collection_mode,
         "browser_assist": bool(definition.browser_assist),
@@ -1745,8 +1768,11 @@ def _workbench_recent_payload(
             result=results[task.task_id],
             item_counts=item_counts.get(task.task_id, {}),
         )
+        market, locale = _workbench_task_target(task)
         summary.update(
             {
+                "market": market,
+                "locale": locale,
                 "node_id": node_id,
                 "path": _workbench_path(node, nodes_by_id),
                 "definition_name": node.name if node else None,

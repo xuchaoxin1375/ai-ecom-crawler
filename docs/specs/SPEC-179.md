@@ -2,7 +2,7 @@
 title: 构建与运行的目标市场与语言快照
 spec_id: SPEC-179
 document_type: spec
-status: approved
+status: implemented
 owner: OpenCode
 design: ../33-用户工作流与前端信息架构.md
 updated: 2026-12-21
@@ -28,10 +28,10 @@ updated: 2026-12-21
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 有效目标解析与构建目标快照 | OpenCode | PLANNED | `app/src/ecom_crawler/runtime/models.py`、`app/src/ecom_crawler/builds.py`、`app/src/ecom_crawler/runtime/target.py`、`app/tests/test_builds.py` |
-| T2 构建与启动校验规则市场、币种与语言 | OpenCode | PLANNED | `app/src/ecom_crawler/builds.py`、`app/src/ecom_crawler/web/workbench_api.py`、`app/src/ecom_crawler/web/workbench_views.py`、`app/tests/test_builds.py`、`app/tests/test_workbench.py` |
-| T3 运行目标快照与结果一致性 | OpenCode | PLANNED | `app/src/ecom_crawler/execution.py`、`app/src/ecom_crawler/web/workbench_api.py`、`app/src/ecom_crawler/web/feedback_api.py`、`app/src/ecom_crawler/runtime/runner.py`、`app/src/ecom_crawler/runtime/worker.py`、`app/tests/test_execution.py`、`app/tests/test_workbench.py` |
-| T4 运行期语言校验与文档收口 | OpenCode | PLANNED | `app/src/ecom_crawler/runtime/runner.py`、`app/tests/test_control_flow.py`、`docs/09-任务状态与计数契约.md`、`docs/19-采集规则与任务运行时.md`、`docs/33-用户工作流与前端信息架构.md`、`docs/49-任务树与最近任务工作台设计.md`、本页 |
+| T1 有效目标解析与构建目标快照 | OpenCode | IMPLEMENTED | `app/src/ecom_crawler/runtime/models.py`、`app/src/ecom_crawler/builds.py`、`app/src/ecom_crawler/runtime/target.py`、`app/tests/test_builds.py` |
+| T2 构建与启动校验规则市场、币种与语言 | OpenCode | IMPLEMENTED | `app/src/ecom_crawler/builds.py`、`app/src/ecom_crawler/web/workbench_api.py`、`app/src/ecom_crawler/web/workbench_views.py`、`app/tests/test_builds.py`、`app/tests/test_workbench.py` |
+| T3 运行目标快照与结果一致性 | OpenCode | IMPLEMENTED | `app/src/ecom_crawler/execution.py`、`app/src/ecom_crawler/web/workbench_api.py`、`app/src/ecom_crawler/web/feedback_api.py`、`app/src/ecom_crawler/runtime/runner.py`、`app/src/ecom_crawler/runtime/worker.py`、`app/tests/test_execution.py`、`app/tests/test_workbench.py` |
+| T4 运行期语言校验与文档收口 | OpenCode | IMPLEMENTED | `app/src/ecom_crawler/runtime/runner.py`、`app/tests/test_control_flow.py`、`docs/09-任务状态与计数契约.md`、`docs/19-采集规则与任务运行时.md`、`docs/33-用户工作流与前端信息架构.md`、`docs/49-任务树与最近任务工作台设计.md`、本页 |
 
 `app/src/ecom_crawler/builds.py` 的自动采集分支在 [SPEC-177](SPEC-177.md) 已调整限额与浏览器许可；本切片只补充目标快照：自动采集沿用构建快照的目标市场与语言，若任务当前国家／语言／市场已与构建快照不一致则跳过并记录原因，不用不匹配的规则创建运行。允许修改路径不含规则 DSL、验证器字段选择算法、任务导出、清理套餐与构建队列状态机。
 
@@ -71,4 +71,29 @@ flowchart LR
 
 ## 验证记录
 
-待实现后填写。
+2026-12-21，Windows、Python 3.13，基线 `5233490`，使用本地临时账本、`TestClient`、`FakeBuildAdapter` 与本地 HTTP fixture；未调用真实模型或真实站点。
+
+实现落点：
+
+- **有效目标解析**。`runtime/models.py` 新增 `EffectiveTarget` 并附在 `BuildTarget` 上；`runtime/target.py` 统一维护 `MARKET_CURRENCY`、`MARKET_DEFAULT_LOCALES`、`resolve_effective_target`、`target_rule_mismatches`／`target_mismatch_message`、`effective_target_changed` 与 `run_target_values`。显式语言／市场优先；缺市场按已登记国家代码取默认市场，缺语言只对已登记单一主语言市场取默认区域标签；多语言市场与未登记国家不猜测并标记由站点判断。`builds.py` 保留 `MARKET_CURRENCY` 导出，任务原字段不被改写。
+- **构建目标快照冻结**。`builds.py` 的 `start` 在 `request.target` 保存原始输入并新增 `request.target_snapshot`（有效市场、语言、币种及来源）；`target_for_record` 优先读取该快照的国家／语言／市场／有效目标，仅在快照缺失时按既有顺序兼容读取；当前任务仅补充规则指针、就绪状态、代理、备注、品类与模式等运行元数据，以便重新构建和改写复用当前规则指针。`BuildTask.site` 与构建／修复／重写简报改用有效目标，不再写入 `UNKNOWN`／`en-US`，缺失字段写为 `determined from the site`。主机验证按固定目标核对规则市场、币种与主语言并记录 `validation.market`／`locale`／`currency`（目标缺失时取规则声明值）。自动采集在创建运行前比较构建快照与任务当前有效目标，变化时记录 `validation.auto_collect.status=skipped` 与原因；未变化时把快照市场和语言传给 `execution.build_task` 并写入运行。
+- **启动、激活与反馈复跑校验**。`web/workbench_views.py` 启动预览返回有效 `market`／`language`／`currency` 与 `effective_target`（来源、`market_by_site`／`locale_by_site`），并对规则市场／币种／语言不匹配生成阻断项；`web/workbench_api.py` 的普通启动、任务规则激活、切换版本与恢复上一版，以及 `web/feedback_api.py` 的反馈复跑均用同一差异检查返回 `409`（`SITE_MARKET_MISMATCH`、`SITE_CURRENCY_MISMATCH`、`SITE_LANGUAGE_MISMATCH`），不创建运行；语言比较沿用主语言标签口径。
+- **运行快照与结果一致**。`execution.build_task` 新增 `market`／`locale` 参数，默认取规则 `site`，写入 `Task.market`、`task.input["market"]`／`task.input["locale"]`；工作台普通启动、接入自动采集与反馈复跑在 `Task.market`、`task.input` 和 `request_json` 中冻结同一市场与语言。`runtime/runner.py` 的 `_task_result` 与 `runtime/worker.py` 的 `_publish_stopped_task` 统一通过 `run_target_values` 取快照，缺失时回退规则 `site`；`runner.py` 的 `language_check` 预期语言同样优先快照语言。工作台运行摘要、任务详情运行项、最近运行与运行配置响应提供 `market`／`locale`。
+- **文档**。更新 [09](../09-任务状态与计数契约.md)、[19](../19-采集规则与任务运行时.md)、[33](../33-用户工作流与前端信息架构.md) 与 [49](../49-任务树与最近任务工作台设计.md)，同步规格索引与交接页。未改动前端表单、规则 DSL、发现分页、执行器计数、导出选择、清理套餐、构建队列状态机或数据库结构。
+
+| 项目 | 观察 | 判定 |
+| --- | --- | --- |
+| 基线定向回归 | 在分离工作树检出基线 `5233490` 并运行新增用例：`build` 6 项中 5 项失败或报错（任务编辑后构建按 DE 校验失败、规则 locale 不一致仍成功、缺少 `target_snapshot` 与有效目标解析）；`api` 6 项全部失败或报错（预览未解析有效目标，语言不匹配仍可启动、激活与复跑）；`runtime` 7 项中 4 项失败或报错（`build_task` 不记录 `input.market`／`locale` 快照，新运行无法传入目标覆盖）；缺快照历史回退用例在基线已通过 | 已复现 |
+| 定向回归 | 同一批新增用例在当前实现全部通过，覆盖目标解析、构建快照冻结与自动采集跳过、规则 locale／currency 拒绝、目标缺失记录、启动预览有效目标、启动／激活／复跑语言或币种拒绝、主语言匹配与运行快照、完成／语言不匹配／规则变更提前停止／历史缺快照回退与取消结果 | 通过 |
+| 后端 `build` 分组 | 234 项通过，耗时 29.636 秒 | 通过 |
+| 后端 `runtime` 分组 | 184 项通过，耗时 40.599 秒 | 通过 |
+| 后端 `api` 分组 | 539 项通过，耗时 79.417 秒 | 通过 |
+| 静态检查 | `ruff check app` 通过 | 通过 |
+| 前端验证 | `npm run verify`：eslint、typecheck、`design:check`、Vitest 125 文件 874 项、Prettier 格式检查与构建通过；未改前端文件，既有表单与启动预览保持兼容 | 通过 |
+| 文档检查 | 链接、示例与导出复核通过；本 spec 与索引链接可解析 | 通过 |
+| 8765 常驻入口 | `python scripts/serve_dev.py restart` 后 status 与工作区一致；`GET /workbench` 返回 200；SkatePro España 任务定义仅填国家 `ES`，启动预览返回 `effective_target` 市场 `ES`、语言 `es-ES`、币种 `EUR`（`country_default`／`market_default`）且保留既有 `PROXY_UNHEALTHY` 阻断，任务详情运行项返回 `market=ES`、`locale=es-ES`；tissus.net 未填目标字段时返回 `market_by_site=true`／`locale_by_site=true`；日志无异常。未启动真实运行或调用模型 | 通过 |
+| 范围边界 | 无数据库结构迁移或历史重写；旧任务、旧构建、旧运行与旧结果仍可读取；未调用真实模型或站点 | 符合 AC-06 |
+
+### 边界与回退
+
+旧构建记录没有 `target_snapshot` 时继续按原查找顺序读取当前任务定义或请求目标，并在读取时解析有效目标；旧运行缺少 `task.input.locale` 或 `Task.market` 时，结果与 `language_check` 回退规则 `site` 值，不改写历史。多语言市场与未登记国家在任务只填国家时不会猜测语言，构建由规则声明并经主机验证记录。回退撤回目标解析、构建／运行快照与校验改动即可，旧记录按回退兼容读取，无历史数据变化。验收前状态为 `implemented`。

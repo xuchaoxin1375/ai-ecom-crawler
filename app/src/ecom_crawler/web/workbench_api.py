@@ -39,7 +39,14 @@ from ..runtime.store import (
     RuleVersionError,
     TaskTransitionError,
 )
-from ..runtime.target import normalize_site, target_entry, target_entry_mode
+from ..runtime.target import (
+    normalize_site,
+    resolve_effective_target,
+    target_entry,
+    target_entry_mode,
+    target_mismatch_message,
+    target_rule_mismatches,
+)
 from ..workbench_run_config import resolve_workbench_run_config
 from .proxy_api import fallback_proxy
 from .schemas import (
@@ -77,7 +84,6 @@ from .workbench_views import (
     _directory_stats,
     _empty_rule_template,
     _is_sample_task,
-    _normalize_market_value,
     _rule_requires_headful,
     _rule_source_payload,
     _task_data_payload,
@@ -132,6 +138,41 @@ def register_workbench_routes(
     root = app.state.out_root
     rules = app.state.rules_dir
     build_manager = app.state.build_manager
+
+    def raise_rule_target_mismatch(
+        definition: WorkbenchTaskDef,
+        version: RuleVersion,
+        *,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        if rules is None:
+            return
+        rule_path = (rules / version.path).resolve()
+        if not rule_path.is_relative_to(rules.resolve()) or not rule_path.is_file():
+            return
+        try:
+            package = load_rule(rule_path)
+        except (OSError, RuleError, ContractError):
+            return
+        effective = resolve_effective_target(
+            country=definition.country,
+            language=definition.language,
+            market=definition.market,
+        )
+        mismatches = target_rule_mismatches(effective, package.site)
+        if not mismatches:
+            return
+        first = mismatches[0]
+        raise _error(
+            str(first.get("code") or "SITE_MARKET_MISMATCH"),
+            target_mismatch_message(first),
+            409,
+            {
+                "rule_version": version.rule_version,
+                **(details or {}),
+                "mismatches": mismatches,
+            },
+        )
 
     @app.get("/api/workbench/tree", response_model=dict[str, Any])
     def get_workbench_tree() -> JSONResponse:
@@ -428,6 +469,11 @@ def register_workbench_routes(
                 },
             )
         package_digest = require_file_hash(target)
+        raise_rule_target_mismatch(
+            definition,
+            target,
+            details={"build_id": target.source_build_id},
+        )
         active_runs = [
             task
             for run in store.list_workbench_task_runs()
@@ -541,6 +587,7 @@ def register_workbench_routes(
                 409,
             )
         package_digest = require_file_hash(target)
+        raise_rule_target_mismatch(definition, target)
         active_runs = [
             task
             for run in store.list_workbench_task_runs()
@@ -1848,13 +1895,19 @@ def register_workbench_routes(
                 f"{selected_version}",
                 409,
             )
-        rule_market = _normalize_market_value(package.site.get("market"))
-        task_market = _normalize_market_value(definition.market)
-        if rule_market and task_market and rule_market != task_market:
+        effective_target = resolve_effective_target(
+            country=definition.country,
+            language=definition.language,
+            market=definition.market,
+        )
+        mismatches = target_rule_mismatches(effective_target, package.site)
+        if mismatches:
+            first = mismatches[0]
             raise _error(
-                "SITE_MARKET_MISMATCH",
-                f"市场不匹配：规则 {rule_market}，任务 {task_market}",
+                str(first.get("code") or "SITE_MARKET_MISMATCH"),
+                target_mismatch_message(first),
                 409,
+                {"mismatches": mismatches},
             )
         sample_url = (
             payload.sample_url.strip()
@@ -1992,6 +2045,16 @@ def register_workbench_routes(
         rate_policy = run_config.rate_policy
         max_attempts = run_config.max_attempts
         _proxy_gate(definition.proxy)
+        snapshot_market = (
+            effective_target.market
+            or str(package.site.get("market") or "").strip()
+            or None
+        )
+        snapshot_locale = (
+            effective_target.locale
+            or str(package.site.get("locale") or "").strip()
+            or None
+        )
         try:
             task = build_task(
                 rule_path=rule_path,
@@ -2011,12 +2074,16 @@ def register_workbench_routes(
                 rate_policy=rate_policy,
                 max_navigation=run_config.max_navigation,
                 browser_assist=run_config.browser_assist,
+                market=snapshot_market,
+                locale=snapshot_locale,
             )
         except (RuleError, ContractError) as exc:
             raise _error("INVALID_RULE", str(exc), 400) from exc
         task.site_key = definition.site_key
         task.domain_key = definition.domain
-        task.market = definition.market or task.market
+        task.market = snapshot_market or task.market
+        if snapshot_locale:
+            task.input["locale"] = snapshot_locale
         task.input["collection_mode"] = definition.collection_mode
         task.input["workbench_node_id"] = node_id
         task.input["run_scope"] = (
@@ -2045,6 +2112,8 @@ def register_workbench_routes(
                 "rule_id": definition.rule_id,
                 "rule_version": selected_version,
                 "current_rule_version": current_version,
+                "market": snapshot_market,
+                "locale": snapshot_locale,
                 "limits": effective_limits,
                 "rate_policy": rate_policy,
                 "browser_assist": bool(run_config.browser_assist),
