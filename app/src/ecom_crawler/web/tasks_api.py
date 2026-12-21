@@ -157,10 +157,23 @@ def task_export_response(
     written = 0
     summary = _summary(store, task, root)
     validity = summary["result_validity"]
-    warning = None
-    if validity != "CURRENT":
+    reason = summary["result_validity_reason"]
+    rule_stale = (summary.get("rule") or {}).get("stale")
+    warning_type: str | None = None
+    warning: str | None = None
+    if validity == "CURRENT":
+        pass
+    elif validity == "PARTIAL" and rule_stale is not True:
+        warning_type = "PARTIAL_DATA"
+        reason = "运行部分完成，结果包含部分失败或未完成项"
         warning = (
-            f"结果有效性为 {validity}：{summary['result_validity_reason']}；"
+            f"结果有效性为 PARTIAL（部分数据）：{reason}；"
+            "此包按部分结果导出，仅包含本次运行已采集的数据。"
+        )
+    else:
+        warning_type = "HISTORICAL_REFERENCE"
+        warning = (
+            f"结果有效性为 {validity}：{reason}；"
             "此包仅用于历史对照，不代表站点当前生效规则下的结果。"
         )
     export_payload: dict[str, Any] = {
@@ -171,7 +184,8 @@ def task_export_response(
         "rule_version": task.plan_version,
         "rule_sha256": task.rule_sha256,
         "result_validity": validity,
-        "result_validity_reason": summary["result_validity_reason"],
+        "result_validity_reason": reason,
+        "warning_type": warning_type,
         "warning": warning,
     }
     if extra:

@@ -383,11 +383,25 @@ export function createWorkbenchMenus({
         onSelect: () => setRuleDrawerNode(node),
       },
     ];
+    const canExportTask = node.data_exportable ?? node.data_validity === "CURRENT";
+    const exportHint = canExportTask
+      ? undefined
+      : node.data_validity === "STALE_RULE"
+        ? "数据页签导出"
+        : "无当前数据";
+    const exportTitle = canExportTask
+      ? undefined
+      : node.data_validity === "STALE_RULE"
+        ? "当前数据来自旧规则；请在任务详情「数据」页签导出旧规则数据。"
+        : "当前没有可导出的完整正式数据；请在任务详情「数据」页签查看运行历史。";
     const dataItems: WorkbenchMenuItem[] = [
       {
         key: "task-export",
         label: "导出任务结果",
         icon: <Download size={14} />,
+        disabled: !canExportTask,
+        hint: exportHint,
+        title: exportTitle,
         onSelect: () => {
           void exportWorkbenchTaskResult(node.node_id);
         },

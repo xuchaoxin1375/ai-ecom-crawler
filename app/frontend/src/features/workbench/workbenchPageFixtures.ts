@@ -84,6 +84,9 @@ export const nodes: WorkbenchNode[] = [
     updated_at: date,
     definition,
     current_run: null,
+    data_count: 0,
+    data_validity: "CURRENT",
+    data_exportable: true,
     path: "英国",
   },
 ];

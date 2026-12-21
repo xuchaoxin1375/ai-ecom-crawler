@@ -2,7 +2,7 @@
 title: 任务默认导出遵守当前数据契约
 spec_id: SPEC-178
 document_type: spec
-status: approved
+status: implemented
 owner: OpenCode
 design: ../117-任务即规则与任务数据简化设计.md
 updated: 2026-12-21
@@ -27,10 +27,10 @@ updated: 2026-12-21
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 默认导出复用当前数据选择 | OpenCode | PLANNED | `app/src/ecom_crawler/web/workbench_api.py`、`app/src/ecom_crawler/web/workbench_views.py`、`app/tests/test_workbench.py` |
-| T2 导出元数据与警告区分当前部分／旧规则 | OpenCode | PLANNED | `app/src/ecom_crawler/web/tasks_api.py`、`app/src/ecom_crawler/web/workbench_api.py`、`app/tests/test_workbench.py`、必要时 `app/tests/test_api.py` |
-| T3 前端默认导出入口与数据页签口径一致 | OpenCode | PLANNED | `app/frontend/src/features/workbench/WorkbenchPage.tsx`、`WorkbenchTaskDetailPage.tsx`、`workbenchMenus.tsx`、对应测试与 fixtures、`app/frontend/src/lib/apiTasks.ts` |
-| T4 文档与验证记录 | OpenCode | PLANNED | 本页、`docs/117-任务即规则与任务数据简化设计.md`（仅澄清默认导出口径）、`docs/49-任务树与最近任务工作台设计.md`、规格索引与交接 |
+| T1 默认导出复用当前数据选择 | OpenCode | IMPLEMENTED | `app/src/ecom_crawler/web/workbench_api.py`、`app/src/ecom_crawler/web/workbench_views.py`、`app/tests/test_workbench.py` |
+| T2 导出元数据与警告区分当前部分／旧规则 | OpenCode | IMPLEMENTED | `app/src/ecom_crawler/web/tasks_api.py`、`app/src/ecom_crawler/web/workbench_api.py`、`app/tests/test_workbench.py`、必要时 `app/tests/test_api.py` |
+| T3 前端默认导出入口与数据页签口径一致 | OpenCode | IMPLEMENTED | `app/frontend/src/features/workbench/WorkbenchPage.tsx`、`WorkbenchTaskDetailPage.tsx`、`workbenchMenus.tsx`、对应测试与 fixtures、`app/frontend/src/lib/apiTasks.ts` |
+| T4 文档与验证记录 | OpenCode | IMPLEMENTED | 本页、`docs/117-任务即规则与任务数据简化设计.md`（仅澄清默认导出口径）、`docs/49-任务树与最近任务工作台设计.md`、规格索引与交接 |
 
 实现只复用 `_task_data_selection`／`_task_data_payload` 的判定，不得在导出路由复制第二套筛选条件，也不得回退到 `site_rules` 旧指针。允许修改路径不含运行状态机、CSV 解析、清理套餐与任务数据清空。
 
@@ -67,4 +67,25 @@ flowchart LR
 
 ## 验证记录
 
-待实现后填写。
+2026-12-21，Windows、Python 3.13，基线 `6683370`，本地临时账本与 `TestClient`，未调用模型或真实站点。
+
+实现落点：
+
+- `web/workbench_api.py` 的默认导出（不带 `run_id`）改为调用 `workbench_views._task_data_payload` 的选择结果，不再自行按最近终态生产运行排序：`CURRENT` 选择当前数据运行，`PARTIAL` 且存在当前规则完整正式运行（`outcome=PARTIAL`）时按部分结果导出。`STALE_RULE`、`EMPTY`、只有取消／失败／试采／定向／样本／进行中运行返回 409，错误详情包含 `validity`、`export_run_id` 与 `stale_export_run_id`，不写文件也不返回 ZIP。显式 `run_id` 保持运行归属校验、样本拒绝与未终止运行 `partial` 规则。
+- `workbench_views.py` 任务树节点新增 `data_exportable`（与详情 `data.export_run_id` 同源）；详情 `actions.export_run_id` 覆盖当前规则下有可导出运行的 `CURRENT` 与 `PARTIAL`。`web/tasks_api.py` 的 `task_export_response` 区分 `CURRENT`（无警告）、当前规则 `PARTIAL`（`warning_type=PARTIAL_DATA`，说明部分结果及原因）与旧规则／其他显式历史导出（`warning_type=HISTORICAL_REFERENCE`，保留规则版本与历史对照警告）；导出文件清单与质量状态归一化不变。
+- 前端 `workbenchMenus.tsx` 的任务菜单“导出任务结果”与 `WorkbenchTaskDetailPage.tsx` 页头默认导出只在 `CURRENT` 或 `PARTIAL` 有当前运行（`data_exportable`／`actions.export_run_id`）时发起请求；`STALE_RULE` 与无当前数据时禁用并提示到「数据」页签或显式导出，`WorkbenchPage.tsx` 默认导出函数对非可导出节点只给出指引、不请求。数据页签的“导出当前数据”“导出部分数据”“导出旧规则数据”继续使用显式 `run_id`，`PARTIAL` 带 `partial=true`。为树节点新增 `data_exportable` 同步补充 `app/frontend/src/lib/apiTypes.ts` 一行类型声明。
+- 文档澄清 [117](../117-任务即规则与任务数据简化设计.md) 与 [49](../49-任务树与最近任务工作台设计.md) 的默认导出口径。
+
+| 项目 | 观察 | 判定 |
+| --- | --- | --- |
+| 修复前定向回归 | 定向 7 项新增／修改用例均失败，复现旧规则默认导出返回 200、定向补采晚于当前数据仍被导出、取消运行可默认导出、`dataset_reset_at` 后仍导出、`PARTIAL` 详情缺少可导出动作且元数据写成历史对照、活动运行 `partial=true` 仍可无 `run_id` 导出、错误详情缺少有效性字段 | 已复现 |
+| 修复后定向回归 | 上述 7 项与既有质量归一化共 8 项通过 | 通过 |
+| 后端 `api` 分组 | 532 项通过，耗时 77.411 秒；含 `test_workbench` 118 项（新增 5 项：旧规则指引、空与辅助运行、跳过更新旧规则／定向、当前部分元数据、清空重置；覆盖取消／失败、试采完整、样本、活动部分与显式历史导出） | 通过 |
+| 静态检查 | `ruff check app` 全部通过 | 通过 |
+| 前端验证 | `npm run verify`：eslint、typecheck、`design:check`、Vitest 125 文件 874 项、Prettier 格式检查与构建通过；新增树菜单禁用／启用与详情页头／数据页签显式导出用例 | 通过 |
+| 文档检查 | 链接、示例与导出复核见提交前记录；本 spec 与索引链接可解析 | 通过 |
+| 范围边界 | 未改运行状态机、CSV 解析、清理套餐、任务数据清空与单运行导出接口；未调用真实模型或站点 | 符合 AC-06 |
+
+### 边界与回退
+
+默认导出不再识别“没有当前数据时按 `partial=true` 导出活动运行”；需要导出未结束运行必须显式传 `run_id` 与 `partial=true`。历史运行与辅助运行继续可通过显式 `run_id` 导出，旧规则 `PARTIAL` 等组合以 `result_validity` 表达结果结论并以 `warning_type` 表达历史对照提示。回退只需撤回导出选择、元数据与前端入口改动，无数据库迁移，历史运行与文件保留。验收前状态为 `implemented`。

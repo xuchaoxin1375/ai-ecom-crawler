@@ -140,6 +140,20 @@ function validityTone(value: string | null | undefined) {
   return "neutral" as const;
 }
 
+function defaultExportTitle(
+  exportRunId: string | null,
+  validity: string | null | undefined,
+): string | undefined {
+  if (exportRunId) return undefined;
+  if (validity === "STALE_RULE") {
+    return "当前数据来自旧规则；请到「数据」页签导出旧规则数据。";
+  }
+  if (validity === "PARTIAL") {
+    return "当前没有可导出的完整正式数据；请到「数据」页签查看运行历史。";
+  }
+  return "当前没有可导出的完整正式数据；请先完成一次完整正式运行。";
+}
+
 function runDeliveryLabel(
   run: WorkbenchTaskRun,
   source: WorkbenchTaskDetail["actions"]["export_source"],
@@ -713,6 +727,14 @@ export function WorkbenchTaskDetailPage() {
   }
 
   async function exportTaskResult() {
+    if (!detail?.actions.export_run_id) {
+      showToast(
+        "info",
+        defaultExportTitle(null, detail?.data?.validity) ??
+          "当前没有可导出的完整正式数据。",
+      );
+      return;
+    }
     setBusy(true);
     try {
       const response = await fetch(workbenchTaskExportUrl(nodeId));
@@ -834,9 +856,10 @@ export function WorkbenchTaskDetailPage() {
               variant="secondary"
               onClick={() => void exportTaskResult()}
               disabled={busy || !detail.actions.export_run_id}
-              title={
-                detail.actions.export_run_id ? undefined : "还没有可导出的生产运行"
-              }
+              title={defaultExportTitle(
+                detail.actions.export_run_id,
+                detail.data?.validity,
+              )}
             >
               <Download size={14} aria-hidden="true" />
               导出任务结果

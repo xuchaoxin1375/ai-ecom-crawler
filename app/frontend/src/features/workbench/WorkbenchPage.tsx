@@ -1892,6 +1892,19 @@ export function WorkbenchPage() {
   }
 
   async function exportWorkbenchTaskResult(nodeId: string) {
+    const node = nodesById.get(nodeId);
+    if (node?.node_type === "task") {
+      const canExport = node.data_exportable ?? node.data_validity === "CURRENT";
+      if (!canExport) {
+        showToast(
+          "info",
+          node.data_validity === "STALE_RULE"
+            ? "当前数据来自旧规则，请到任务详情「数据」页签导出旧规则数据。"
+            : "当前没有可导出的完整正式数据，请到任务详情「数据」页签查看。",
+        );
+        return;
+      }
+    }
     try {
       const response = await fetch(workbenchTaskExportUrl(nodeId));
       if (!response.ok) {

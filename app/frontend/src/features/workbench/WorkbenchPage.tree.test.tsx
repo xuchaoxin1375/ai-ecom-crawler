@@ -493,6 +493,78 @@ it("groups the task row menu into run, edit and data sections", async () => {
   expect(within(menu).getByRole("menuitem", { name: "导出任务结果" })).toBeVisible();
 });
 
+it("disables tree default export for stale rule data without requesting", async () => {
+  const staleTree: WorkbenchTreePayload = {
+    nodes: nodes.map((node) =>
+      node.node_id === "n-1"
+        ? { ...node, data_validity: "STALE_RULE", data_exportable: false }
+        : node,
+    ),
+  };
+  const fetchMock = stubFetch(false, recent, staleTree);
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const treePanel = await screen.findByLabelText("任务目录");
+  fireEvent.contextMenu(await within(treePanel).findByText("fixture.example"));
+  const item = await screen.findByRole("menuitem", { name: /导出任务结果/ });
+  expect(item).toBeDisabled();
+  expect(item).toHaveAttribute(
+    "title",
+    "当前数据来自旧规则；请在任务详情「数据」页签导出旧规则数据。",
+  );
+  fireEvent.click(item);
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/export"))).toBe(
+    false,
+  );
+});
+
+it("disables tree default export for empty task data without requesting", async () => {
+  const emptyTree: WorkbenchTreePayload = {
+    nodes: nodes.map((node) =>
+      node.node_id === "n-1"
+        ? { ...node, data_validity: "EMPTY", data_exportable: false }
+        : node,
+    ),
+  };
+  const fetchMock = stubFetch(false, recent, emptyTree);
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const treePanel = await screen.findByLabelText("任务目录");
+  fireEvent.contextMenu(await within(treePanel).findByText("fixture.example"));
+  const item = await screen.findByRole("menuitem", { name: /导出任务结果/ });
+  expect(item).toBeDisabled();
+  expect(item).toHaveTextContent("无当前数据");
+  fireEvent.click(item);
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/export"))).toBe(
+    false,
+  );
+});
+
+it("keeps tree default export enabled for current partial data", async () => {
+  const partialTree: WorkbenchTreePayload = {
+    nodes: nodes.map((node) =>
+      node.node_id === "n-1"
+        ? { ...node, data_validity: "PARTIAL", data_exportable: true }
+        : node,
+    ),
+  };
+  const fetchMock = stubFetch(false, recent, partialTree);
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const treePanel = await screen.findByLabelText("任务目录");
+  fireEvent.contextMenu(await within(treePanel).findByText("fixture.example"));
+  const item = await screen.findByRole("menuitem", { name: /导出任务结果/ });
+  expect(item).toBeEnabled();
+  fireEvent.click(item);
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.some(
+        ([url]) => String(url) === "/api/workbench/tasks/n-1/export",
+      ),
+    ).toBe(true),
+  );
+});
+
 it("disables write actions in a read-only preview", async () => {
   stubFetch(true);
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);

@@ -9,6 +9,7 @@ import zipfile
 from datetime import UTC, datetime, timedelta
 from functools import cached_property
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -2373,6 +2374,10 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(created.status_code, 201, created.text)
         return created.json()["task"]["task_id"]
 
+    def export_manifest(self, response: Any) -> dict[str, Any]:
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            return json.loads(archive.read("export.json"))
+
     def write_cleanup_files(self, task_id: str) -> Path:
         run_dir = self.out_root / task_id
         run_dir.mkdir(parents=True, exist_ok=True)
@@ -4646,8 +4651,17 @@ class WorkbenchApiTests(unittest.TestCase):
 
         exported = self.client.get(f"/api/workbench/tasks/{node_id}/export")
         self.assertEqual(exported.status_code, 409, exported.text)
+        error = exported.json()["error"]
+        self.assertEqual(error["code"], "TASK_EXPORT_NOT_READY")
+        self.assertEqual(error["details"]["validity"], "EMPTY")
+        self.assertIsNone(error["details"]["export_run_id"])
+        explicit = self.client.get(
+            f"/api/workbench/tasks/{node_id}/export",
+            params={"run_id": sample_id},
+        )
+        self.assertEqual(explicit.status_code, 409, explicit.text)
         self.assertEqual(
-            exported.json()["error"]["code"], "TASK_EXPORT_NOT_READY"
+            explicit.json()["error"]["code"], "SAMPLE_RUN_NOT_EXPORTABLE"
         )
 
     def test_workbench_task_export_partial_active_run(self) -> None:
@@ -4659,14 +4673,274 @@ class WorkbenchApiTests(unittest.TestCase):
 
         blocked = self.client.get(f"/api/workbench/tasks/{node_id}/export")
         self.assertEqual(blocked.status_code, 409, blocked.text)
-        exported = self.client.get(
+        default_partial = self.client.get(
             f"/api/workbench/tasks/{node_id}/export",
             params={"partial": "true"},
         )
+        self.assertEqual(default_partial.status_code, 409, default_partial.text)
+        self.assertEqual(
+            default_partial.json()["error"]["code"], "TASK_EXPORT_NOT_READY"
+        )
+        explicit_blocked = self.client.get(
+            f"/api/workbench/tasks/{node_id}/export",
+            params={"run_id": task_id},
+        )
+        self.assertEqual(explicit_blocked.status_code, 409, explicit_blocked.text)
+        self.assertEqual(
+            explicit_blocked.json()["error"]["code"], "EXPORT_NOT_READY"
+        )
+        exported = self.client.get(
+            f"/api/workbench/tasks/{node_id}/export",
+            params={"partial": "true", "run_id": task_id},
+        )
         self.assertEqual(exported.status_code, 200, exported.text)
-        with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
-            payload = json.loads(archive.read("export.json"))
-        self.assertEqual(payload["selection"], "partial")
+        payload = self.export_manifest(exported)
+        self.assertEqual(payload["selection"], "explicit_run")
+        self.assertEqual(payload["requested_run_id"], task_id)
+
+    def test_task_default_export_rejects_stale_rule_with_explicit_guidance(
+        self,
+    ) -> None:
+        _, node_id = self.create_task_node()
+        run_id = self.start_finished_run(node_id)
+        self.attach_fixture_rule(node_id, version="2026.12.05-1", activate=True)
+
+        blocked = self.client.get(f"/api/workbench/tasks/{node_id}/export")
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        error = blocked.json()["error"]
+        self.assertEqual(error["code"], "TASK_EXPORT_NOT_READY")
+        self.assertEqual(error["details"]["validity"], "STALE_RULE")
+        self.assertIsNone(error["details"]["export_run_id"])
+        self.assertEqual(error["details"]["stale_export_run_id"], run_id)
+
+        detail = self.client.get(f"/api/workbench/tasks/{node_id}").json()
+        self.assertEqual(detail["data"]["validity"], "STALE_RULE")
+        self.assertIsNone(detail["actions"]["export_run_id"])
+        tree = self.client.get("/api/workbench/tree").json()
+        node = next(item for item in tree["nodes"] if item["node_id"] == node_id)
+        self.assertFalse(node["data_exportable"])
+
+        exported = self.client.get(
+            f"/api/workbench/tasks/{node_id}/export",
+            params={"run_id": run_id},
+        )
+        self.assertEqual(exported.status_code, 200, exported.text)
+        manifest = self.export_manifest(exported)
+        self.assertEqual(manifest["selection"], "explicit_run")
+        self.assertEqual(manifest["requested_run_id"], run_id)
+        self.assertEqual(manifest["task_id"], run_id)
+        self.assertEqual(manifest["rule_version"], "2026.11.21-1")
+        self.assertEqual(manifest["result_validity"], "STALE_RULE")
+        self.assertEqual(manifest["warning_type"], "HISTORICAL_REFERENCE")
+        self.assertIn("历史对照", manifest["warning"])
+
+    def test_task_default_export_rejects_empty_and_auxiliary_runs_only(
+        self,
+    ) -> None:
+        origin = "https://fixture.example"
+        _, empty_node = self.create_task_node(input_url=f"{origin}/")
+        empty = self.client.get(f"/api/workbench/tasks/{empty_node}/export")
+        self.assertEqual(empty.status_code, 409, empty.text)
+        self.assertEqual(
+            empty.json()["error"]["details"],
+            {
+                "node_id": empty_node,
+                "validity": "EMPTY",
+                "export_run_id": None,
+                "stale_export_run_id": None,
+            },
+        )
+
+        _, trial_node = self.create_task_node(input_url=f"{origin}/")
+        started = self.client.post(f"/api/workbench/tasks/{trial_node}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        trial_id = started.json()["task"]["task_id"]
+        trial = self.store.get_task(trial_id)
+        assert trial is not None
+        self.store.update_task(
+            trial_id,
+            state="FINISHED",
+            outcome="COMPLETED",
+            input={**trial.input, "collection_mode": "sample"},
+        )
+        self.write_cleanup_files(trial_id)
+        blocked_trial = self.client.get(f"/api/workbench/tasks/{trial_node}/export")
+        self.assertEqual(blocked_trial.status_code, 409, blocked_trial.text)
+        self.assertEqual(
+            blocked_trial.json()["error"]["details"]["validity"], "EMPTY"
+        )
+        exported_trial = self.client.get(
+            f"/api/workbench/tasks/{trial_node}/export",
+            params={"run_id": trial_id},
+        )
+        self.assertEqual(exported_trial.status_code, 200, exported_trial.text)
+        trial_manifest = self.export_manifest(exported_trial)
+        self.assertEqual(trial_manifest["selection"], "explicit_run")
+        self.assertIsNone(trial_manifest["warning_type"])
+
+        _, targeted_node = self.create_task_node(input_url=f"{origin}/")
+        started = self.client.post(
+            f"/api/workbench/tasks/{targeted_node}/start",
+            json={"seed_urls": [f"{origin}/p1.html"]},
+        )
+        self.assertEqual(started.status_code, 202, started.text)
+        targeted_id = started.json()["task"]["task_id"]
+        self.store.update_task(targeted_id, state="FINISHED", outcome="COMPLETED")
+        self.write_cleanup_files(targeted_id)
+        blocked_targeted = self.client.get(
+            f"/api/workbench/tasks/{targeted_node}/export"
+        )
+        self.assertEqual(blocked_targeted.status_code, 409, blocked_targeted.text)
+        self.assertEqual(
+            blocked_targeted.json()["error"]["details"]["validity"], "EMPTY"
+        )
+        exported_targeted = self.client.get(
+            f"/api/workbench/tasks/{targeted_node}/export",
+            params={"run_id": targeted_id},
+        )
+        self.assertEqual(exported_targeted.status_code, 200, exported_targeted.text)
+
+        _, cancelled_node = self.create_task_node(input_url=f"{origin}/")
+        started = self.client.post(f"/api/workbench/tasks/{cancelled_node}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        cancelled_id = started.json()["task"]["task_id"]
+        self.store.update_task(
+            cancelled_id, state="CANCELLED", outcome="CANCELLED"
+        )
+        self.write_cleanup_files(cancelled_id)
+        blocked_cancelled = self.client.get(
+            f"/api/workbench/tasks/{cancelled_node}/export"
+        )
+        self.assertEqual(blocked_cancelled.status_code, 409, blocked_cancelled.text)
+        details = blocked_cancelled.json()["error"]["details"]
+        self.assertEqual(details["validity"], "PARTIAL")
+        self.assertIsNone(details["export_run_id"])
+        partial_cancelled = self.client.get(
+            f"/api/workbench/tasks/{cancelled_node}/export",
+            params={"partial": "true"},
+        )
+        self.assertEqual(partial_cancelled.status_code, 409, partial_cancelled.text)
+        explicit_cancelled = self.client.get(
+            f"/api/workbench/tasks/{cancelled_node}/export",
+            params={"run_id": cancelled_id},
+        )
+        self.assertEqual(explicit_cancelled.status_code, 200, explicit_cancelled.text)
+        cancelled_manifest = self.export_manifest(explicit_cancelled)
+        self.assertEqual(cancelled_manifest["result_validity"], "CANCELLED")
+        self.assertEqual(
+            cancelled_manifest["warning_type"], "HISTORICAL_REFERENCE"
+        )
+
+        _, failed_node = self.create_task_node(input_url=f"{origin}/")
+        started = self.client.post(f"/api/workbench/tasks/{failed_node}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        failed_id = started.json()["task"]["task_id"]
+        self.store.update_task(failed_id, state="FINISHED", outcome="FAILED")
+        self.write_cleanup_files(failed_id)
+        blocked_failed = self.client.get(f"/api/workbench/tasks/{failed_node}/export")
+        self.assertEqual(blocked_failed.status_code, 409, blocked_failed.text)
+        self.assertIsNone(blocked_failed.json()["error"]["details"]["export_run_id"])
+
+    def test_task_default_export_skips_newer_old_rule_and_targeted_runs(
+        self,
+    ) -> None:
+        origin = "https://fixture.example"
+        _, node_id = self.create_task_node(input_url=f"{origin}/")
+        current_id = self.start_finished_run(node_id)
+
+        self.attach_fixture_rule(
+            node_id,
+            version="2026.11.29-2",
+            status="superseded",
+            activate=False,
+        )
+        self.start_run_with_rule(node_id, "2026.11.29-2")
+
+        started = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={"seed_urls": [f"{origin}/p1.html"]},
+        )
+        self.assertEqual(started.status_code, 202, started.text)
+        targeted_id = started.json()["task"]["task_id"]
+        self.store.update_task(targeted_id, state="FINISHED", outcome="COMPLETED")
+        self.write_cleanup_files(targeted_id)
+
+        exported = self.client.get(f"/api/workbench/tasks/{node_id}/export")
+        self.assertEqual(exported.status_code, 200, exported.text)
+        manifest = self.export_manifest(exported)
+        self.assertEqual(manifest["task_id"], current_id)
+        self.assertEqual(manifest["selection"], "current_data")
+        self.assertEqual(manifest["result_validity"], "CURRENT")
+        self.assertIsNone(manifest["warning"])
+        self.assertIsNone(manifest["warning_type"])
+
+    def test_task_default_export_partial_current_is_not_history(self) -> None:
+        _, node_id = self.create_task_node()
+        started = self.client.post(f"/api/workbench/tasks/{node_id}/start")
+        self.assertEqual(started.status_code, 202, started.text)
+        task_id = started.json()["task"]["task_id"]
+        self.store.update_task(task_id, state="FINISHED", outcome="PARTIAL")
+        self.write_cleanup_files(task_id)
+
+        detail = self.client.get(f"/api/workbench/tasks/{node_id}").json()
+        self.assertEqual(detail["data"]["validity"], "PARTIAL")
+        self.assertEqual(detail["data"]["export_run_id"], task_id)
+        self.assertEqual(detail["actions"]["export_run_id"], task_id)
+        tree = self.client.get("/api/workbench/tree").json()
+        node = next(item for item in tree["nodes"] if item["node_id"] == node_id)
+        self.assertEqual(node["data_validity"], "PARTIAL")
+        self.assertTrue(node["data_exportable"])
+
+        default = self.client.get(f"/api/workbench/tasks/{node_id}/export")
+        self.assertEqual(default.status_code, 200, default.text)
+        default_manifest = self.export_manifest(default)
+        self.assertEqual(default_manifest["task_id"], task_id)
+        self.assertEqual(default_manifest["selection"], "current_partial_data")
+        self.assertEqual(default_manifest["result_validity"], "PARTIAL")
+        self.assertEqual(default_manifest["warning_type"], "PARTIAL_DATA")
+        self.assertIn("部分", default_manifest["warning"])
+        self.assertNotIn("历史对照", default_manifest["warning"])
+        self.assertEqual(default_manifest["rule_version"], "2026.11.21-1")
+
+        explicit = self.client.get(
+            f"/api/workbench/tasks/{node_id}/export",
+            params={"run_id": task_id},
+        )
+        self.assertEqual(explicit.status_code, 200, explicit.text)
+        explicit_manifest = self.export_manifest(explicit)
+        self.assertEqual(explicit_manifest["selection"], "explicit_run")
+        self.assertEqual(explicit_manifest["result_validity"], "PARTIAL")
+        self.assertEqual(explicit_manifest["warning_type"], "PARTIAL_DATA")
+        self.assertNotIn("历史对照", explicit_manifest["warning"])
+
+    def test_task_default_export_respects_dataset_reset(self) -> None:
+        _, node_id = self.create_task_node()
+        run_id = self.start_finished_run(node_id)
+        cleared = self.client.post(
+            f"/api/workbench/tasks/{node_id}/data/clear",
+            json={"request_id": "task-export-clear-1"},
+        )
+        self.assertEqual(cleared.status_code, 200, cleared.text)
+
+        blocked = self.client.get(f"/api/workbench/tasks/{node_id}/export")
+        self.assertEqual(blocked.status_code, 409, blocked.text)
+        details = blocked.json()["error"]["details"]
+        self.assertEqual(details["validity"], "EMPTY")
+        self.assertIsNone(details["export_run_id"])
+        tree = self.client.get("/api/workbench/tree").json()
+        node = next(item for item in tree["nodes"] if item["node_id"] == node_id)
+        self.assertFalse(node["data_exportable"])
+
+        explicit = self.client.get(
+            f"/api/workbench/tasks/{node_id}/export",
+            params={"run_id": run_id},
+        )
+        self.assertEqual(explicit.status_code, 200, explicit.text)
+        manifest = self.export_manifest(explicit)
+        self.assertEqual(manifest["task_id"], run_id)
+        self.assertEqual(manifest["result_validity"], "CURRENT")
+        self.assertIsNone(manifest["warning"])
+        self.assertIsNone(manifest["warning_type"])
 
     def test_workbench_export_normalizes_legacy_quality_status(self) -> None:
         _, node_id = self.create_task_node()

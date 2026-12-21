@@ -270,6 +270,7 @@ function stubFetch(
     ruleRunsPreview?: Record<string, unknown>;
     ruleBatchPreview?: Record<string, unknown>;
     analysis?: (url: string) => Response;
+    exportResponse?: (url: string) => Response;
   } = {},
 ) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -604,6 +605,16 @@ function stubFetch(
           sort_order: 0,
         },
         url_changed: false,
+      });
+    }
+    if (url.includes(`/api/workbench/tasks/${value.node.node_id}/export`)) {
+      if (options.exportResponse) return options.exportResponse(url);
+      return new Response("zip", {
+        status: 200,
+        headers: {
+          "Content-Type": "application/zip",
+          "Content-Disposition": 'attachment; filename="task-export.zip"',
+        },
       });
     }
     if (url.includes(`/api/workbench/tasks/${value.node.node_id}`)) {
@@ -1506,6 +1517,184 @@ it("loads current data and enables actions when the same run finishes", async ()
   expect(exportButton).toBeEnabled();
   fireEvent.click(screen.getByRole("tab", { name: "数据" }));
   expect(await screen.findByRole("button", { name: "导出当前数据" })).toBeEnabled();
+});
+
+it("enables default export for current partial data and keeps explicit run export", async () => {
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    writable: true,
+    value: vi.fn(() => "blob:export"),
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    writable: true,
+    value: vi.fn(),
+  });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const base = detail();
+  const partialRun = run({
+    task_id: "web-partial",
+    outcome: "PARTIAL",
+    is_delivery: true,
+    result_validity: "PARTIAL",
+  });
+  const exportUrls: string[] = [];
+  stubFetch(
+    detail({
+      data: {
+        validity: "PARTIAL",
+        current: {
+          task_id: "web-partial",
+          state: "FINISHED",
+          outcome: "PARTIAL",
+          run_scope: "full",
+          collection_mode: "formal",
+          rule_version: "2026.11.21-1",
+          created_at: date,
+          finished_at: date,
+          counts: { valid_products: 12, failed_products: 1 },
+        },
+        latest_run: null,
+        export_run_id: "web-partial",
+        stale_export_run_id: null,
+        exportable: true,
+        reset_at: null,
+        auxiliary: { trial: null, targeted: null, sample: null },
+      },
+      actions: {
+        ...base.actions,
+        export_run_id: "web-partial",
+        export_source: "latest_production",
+      },
+      runs: [partialRun],
+      run_total: 1,
+      production_run_total: 1,
+      sample_run_total: 0,
+      latest_production_run: partialRun,
+      latest_sample_run: null,
+      current_run: partialRun,
+      current_result_run: partialRun,
+    }),
+    {
+      exportResponse: (url) => {
+        exportUrls.push(url);
+        return new Response("zip", {
+          status: 200,
+          headers: {
+            "Content-Type": "application/zip",
+            "Content-Disposition": 'attachment; filename="task-export.zip"',
+          },
+        });
+      },
+    },
+  );
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1" },
+    <WorkbenchTaskDetailPage />,
+  );
+
+  const headerExport = await screen.findByRole("button", { name: "导出任务结果" });
+  expect(headerExport).toBeEnabled();
+  fireEvent.click(headerExport);
+  await waitFor(() => expect(exportUrls).toEqual(["/api/workbench/tasks/n-1/export"]));
+  await waitFor(() => expect(headerExport).toBeEnabled());
+  fireEvent.click(screen.getByRole("tab", { name: "数据" }));
+  const partialExport = await screen.findByRole("button", {
+    name: "导出部分数据",
+  });
+  await waitFor(() => expect(partialExport).toBeEnabled());
+  fireEvent.click(partialExport);
+  await waitFor(() =>
+    expect(exportUrls).toEqual([
+      "/api/workbench/tasks/n-1/export",
+      "/api/workbench/tasks/n-1/export?partial=true&run_id=web-partial",
+    ]),
+  );
+});
+
+it("disables header default export for stale rule data and points to the data tab", async () => {
+  Object.defineProperty(URL, "createObjectURL", {
+    configurable: true,
+    writable: true,
+    value: vi.fn(() => "blob:export"),
+  });
+  Object.defineProperty(URL, "revokeObjectURL", {
+    configurable: true,
+    writable: true,
+    value: vi.fn(),
+  });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const base = detail();
+  const staleRun = run({
+    task_id: "web-old",
+    result_validity: "STALE_RULE",
+  });
+  const exportUrls: string[] = [];
+  const fetchMock = stubFetch(
+    detail({
+      data: {
+        validity: "STALE_RULE",
+        current: {
+          ...base.data!.current!,
+          task_id: "web-old",
+        },
+        latest_run: null,
+        export_run_id: null,
+        stale_export_run_id: "web-old",
+        exportable: true,
+        reset_at: null,
+        auxiliary: { trial: null, targeted: null, sample: null },
+      },
+      actions: {
+        ...base.actions,
+        export_run_id: null,
+        export_source: null,
+      },
+      runs: [staleRun],
+      run_total: 1,
+      production_run_total: 1,
+      sample_run_total: 0,
+      latest_production_run: staleRun,
+      latest_sample_run: null,
+      current_run: staleRun,
+      current_result_run: staleRun,
+    }),
+    {
+      exportResponse: (url) => {
+        exportUrls.push(url);
+        return new Response("zip", {
+          status: 200,
+          headers: {
+            "Content-Type": "application/zip",
+            "Content-Disposition": 'attachment; filename="task-export.zip"',
+          },
+        });
+      },
+    },
+  );
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1" },
+    <WorkbenchTaskDetailPage />,
+  );
+
+  const headerExport = await screen.findByRole("button", { name: "导出任务结果" });
+  expect(headerExport).toBeDisabled();
+  expect(headerExport).toHaveAttribute(
+    "title",
+    "当前数据来自旧规则；请到「数据」页签导出旧规则数据。",
+  );
+  fireEvent.click(headerExport);
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/export"))).toBe(
+    false,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: "数据" }));
+  const staleExport = await screen.findByRole("button", { name: "导出旧规则数据" });
+  fireEvent.click(staleExport);
+  await waitFor(() =>
+    expect(exportUrls).toEqual(["/api/workbench/tasks/n-1/export?run_id=web-old"]),
+  );
 });
 
 it("disables start in read-only mode", async () => {

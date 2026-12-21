@@ -923,6 +923,7 @@ export interface WorkbenchNode {
   result_stale?: boolean;
   data_count?: number;
   data_validity?: WorkbenchDataValidity | null;
+  data_exportable?: boolean;
   path?: string | null;
   site_readiness?: string | null;
   url_lock_reason?: string | null;

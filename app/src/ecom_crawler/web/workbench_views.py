@@ -987,6 +987,9 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
             )
             payload["data_count"] = _task_count(data_run, "valid_products") if data_run else 0
             payload["data_validity"] = validity
+            payload["data_exportable"] = bool(
+                validity in {"CURRENT", "PARTIAL"} and data_run is not None
+            )
         if node.node_type == "group":
             payload["task_count"] = task_counts.get(node.node_id, 0)
             payload["running_count"] = running_counts.get(node.node_id, 0)
@@ -1160,7 +1163,9 @@ def _workbench_task_detail_payload(
         None,
     )
     delivery_task: Task | None = (
-        data_run if data_payload.get("validity") == "CURRENT" else None
+        data_run
+        if data_payload.get("export_run_id") and data_run is not None
+        else None
     )
     export_source = "latest_production" if delivery_task is not None else None
     delivery_task_id = delivery_task.task_id if delivery_task is not None else None

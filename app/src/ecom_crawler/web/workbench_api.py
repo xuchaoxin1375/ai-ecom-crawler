@@ -80,6 +80,7 @@ from .workbench_views import (
     _normalize_market_value,
     _rule_requires_headful,
     _rule_source_payload,
+    _task_data_payload,
     _with_sample_defaults,
     _workbench_clone_preview,
     _workbench_definition_payload,
@@ -2110,42 +2111,46 @@ def register_workbench_routes(
                 )
             return task, "explicit_run"
 
-        production = [
-            task
-            for task_id in mapped
-            for task in [store.get_task(task_id)]
-            if task is not None and usable(task)
-        ]
-        if production:
-            latest = max(
-                production,
-                key=lambda task: (task.started_at or task.created_at or "", task.task_id),
-            )
-            return latest, "latest_production"
-
-        if partial:
-            active = [
-                task
-                for task_id in mapped
-                for task in [store.get_task(task_id)]
-                if task is not None and usable(task, allow_active=True)
-            ]
-            if active:
-                latest = max(
-                    active,
-                    key=lambda task: (
-                        task.started_at or task.created_at or "",
-                        task.task_id,
-                    ),
-                )
-                return latest, "partial"
-
-        raise _error(
-            "TASK_EXPORT_NOT_READY",
-            "task has no exportable production run",
-            409,
-            {"node_id": node_id},
+        active_sha, _ = store.workbench_rule_facts(node_id).get(
+            node_id, (None, False)
         )
+        tasks = [
+            task
+            for task_id in sorted(mapped)
+            if (task := store.get_task(task_id)) is not None
+        ]
+        data_payload = _task_data_payload(definition, tasks, active_sha=active_sha)
+        validity = data_payload.get("validity")
+        export_run_id = data_payload.get("export_run_id")
+        if validity in {"CURRENT", "PARTIAL"} and export_run_id:
+            data_task = next(
+                (task for task in tasks if task.task_id == export_run_id), None
+            )
+            if data_task is not None:
+                selection = (
+                    "current_data"
+                    if validity == "CURRENT"
+                    else "current_partial_data"
+                )
+                return data_task, selection
+
+        details = {
+            "node_id": node_id,
+            "validity": validity,
+            "export_run_id": export_run_id,
+            "stale_export_run_id": data_payload.get("stale_export_run_id"),
+        }
+        if validity == "STALE_RULE":
+            message = (
+                "task data is STALE_RULE; default export is disabled, "
+                "export an explicit run_id"
+            )
+        else:
+            message = (
+                f"task has no exportable current data (validity={validity}); "
+                "export an explicit run_id from the data tab"
+            )
+        raise _error("TASK_EXPORT_NOT_READY", message, 409, details)
 
     @app.get("/api/workbench/tasks/{node_id}/export")
     def export_workbench_task(
