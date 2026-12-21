@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "采集方案 manifest v1.0～v1.6",
+  "title": "采集方案 manifest v1.0～v1.7",
   "description": "校验运行时规则包（rule_*）与对外方案包（plan_*）两种投影。两种投影共享 site/scope/discovery/fetch/extract 语义；选择器值为 CSS 字符串或 {xpath: \"...\"} 映射；跨字段约束仍由执行器校验。",
   "oneOf": [
     {
@@ -703,6 +703,7 @@
               "type": {
                 "enum": [
                   "json_ld",
+                  "embedded_json",
                   "css_text",
                   "css_attr",
                   "css_html",
@@ -723,6 +724,16 @@
               "xpath": {
                 "type": "string",
                 "minLength": 1
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200,
+                "pattern": "^[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*$"
+              },
+              "index": {
+                "type": "integer",
+                "minimum": 0
               },
               "exclude_selectors": {
                 "type": "array",
@@ -792,7 +803,7 @@
       ],
       "properties": {
         "schema_version": {
-          "enum": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6"]
+          "enum": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"]
         },
         "rule_id": {
           "type": "string",
@@ -1152,7 +1163,7 @@
           },
           "then": {
             "properties": {
-              "schema_version": {"enum": ["1.2", "1.3", "1.4", "1.5", "1.6"]},
+              "schema_version": {"enum": ["1.2", "1.3", "1.4", "1.5", "1.6", "1.7"]},
               "fetch": {
                 "if": {
                   "required": ["per_url_type"],
@@ -1184,7 +1195,7 @@
           "then": {
             "properties": {
               "schema_version": {
-                "enum": ["1.3", "1.4", "1.5", "1.6"]
+                "enum": ["1.3", "1.4", "1.5", "1.6", "1.7"]
               },
               "capabilities": {
                 "required": ["product"],

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import unicodedata
 from collections.abc import Iterator
@@ -35,6 +36,13 @@ from .transforms import apply_transforms
 JSON_LD_TYPE_XPATH = (
     '//script[translate(@type, "ABCDEFGHIJKLMNOPQRSTUVWXYZ", '
     '"abcdefghijklmnopqrstuvwxyz")="application/ld+json"]'
+)
+MAX_EMBEDDED_JSON_BYTES = 1024 * 1024
+EMBEDDED_JSON_CURRENCY_KEYS = (
+    "priceCurrency",
+    "currencyCode",
+    "currency_code",
+    "currency",
 )
 
 PRODUCT_IDENTITY_KEYS = (
@@ -118,6 +126,7 @@ class HtmlPage:
         self._json_ld_cache: dict[
             tuple[str, ...], tuple[dict[str, Any] | None, dict[str, Any] | None]
         ] = {}
+        self._embedded_json_cache: dict[str, tuple[str, Any]] = {}
 
     def _document_base_url(self) -> str:
         """Effective base for relative URL resolution, honouring ``<base href>``."""
@@ -664,7 +673,7 @@ def _extract_price_fields(
         if "price.currency" not in fields:
             return {"price.amount": amount_hit}
         first_amount = first_amount or amount_hit
-        quote = amount_hit.extra.get("json_ld_quote")
+        quote = _field_quote(amount_hit.extra)
         expected = ""
         if quote:
             expected = quote["currency"] or normalize_currency(plan["site"].get("currency"))
@@ -697,6 +706,12 @@ def _source_label(fallback: dict[str, Any]) -> str:
     return str(fallback.get("label") or fallback["type"])
 
 
+def _field_quote(extra: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not extra:
+        return None
+    return extra.get("json_ld_quote") or extra.get("embedded_json_quote")
+
+
 def _run_extractor(
     page: HtmlPage,
     field_name: str,
@@ -709,6 +724,8 @@ def _run_extractor(
     label = _source_label(fallback)
     if extractor_type == "json_ld":
         return _extract_json_ld(page, field_name, fallback, plan, label, amount_hit, trace)
+    if extractor_type == "embedded_json":
+        return _extract_embedded_json(page, field_name, fallback, plan, label, amount_hit, trace)
     if extractor_type == "css_text":
         return _extract_css_text(page, field_name, fallback, plan, label, trace)
     if extractor_type == "css_attr":
@@ -870,6 +887,309 @@ def _extract_json_ld_currency(
             trace.status = "offer_currency_mismatch"
         return None
     return FieldHit(currency, label)
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"invalid JSON constant: {value}")
+
+
+def _embedded_json_payload(page: HtmlPage, element: etree._Element) -> tuple[str, Any]:
+    key = element.getroottree().getpath(element)
+    cached = page._embedded_json_cache.get(key)
+    if cached is not None:
+        return cached
+    raw = element.text or ""
+    if not raw.strip():
+        result = ("no_value", None)
+    elif len(raw.encode("utf-8")) > MAX_EMBEDDED_JSON_BYTES:
+        result = ("payload_too_large", None)
+    else:
+        try:
+            data = json.loads(raw, parse_constant=_reject_json_constant)
+        except (ValueError, RecursionError):
+            result = ("invalid_json", None)
+        else:
+            result = ("", data)
+    page._embedded_json_cache[key] = result
+    return result
+
+
+def _embedded_json_leaves(
+    value: Any, path: tuple[str | int, ...],
+) -> Iterator[tuple[Any, tuple[str | int, ...]]]:
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from _embedded_json_leaves(item, (*path, index))
+    else:
+        yield value, path
+
+
+def _embedded_dict_ancestors(root: Any, path: tuple[str | int, ...]) -> list[dict[str, Any]]:
+    node = root
+    ancestors: list[dict[str, Any]] = []
+    if isinstance(node, dict):
+        ancestors.append(node)
+    for key in path:
+        in_dict = isinstance(node, dict) and key in node
+        in_list = isinstance(node, list) and isinstance(key, int) and 0 <= key < len(node)
+        if not (in_dict or in_list):
+            break
+        node = node[key]
+        if isinstance(node, dict):
+            ancestors.append(node)
+    return ancestors
+
+
+def _embedded_currency_for(root: Any, path: tuple[str | int, ...]) -> str:
+    for entry in reversed(_embedded_dict_ancestors(root, path)):
+        for key in EMBEDDED_JSON_CURRENCY_KEYS:
+            if key not in entry:
+                continue
+            value = entry[key]
+            if isinstance(value, str):
+                currency = normalize_currency(value)
+                if currency:
+                    return currency
+            elif isinstance(value, dict):
+                for inner in ("code", "isoCode", "value"):
+                    candidate = value.get(inner)
+                    if isinstance(candidate, str):
+                        currency = normalize_currency(candidate)
+                        if currency:
+                            return currency
+    return ""
+
+
+def _extract_embedded_json(
+    page: HtmlPage,
+    field_name: str,
+    fallback: dict[str, Any],
+    plan: dict[str, Any],
+    label: str,
+    amount_hit: FieldHit | None,
+    trace: CandidateTrace | None,
+) -> FieldHit | None:
+    elements = page.select(
+        fallback["selector"], f"extract.fields.{field_name}.fallbacks.selector"
+    )
+    if not elements:
+        if trace is not None:
+            trace.matches = 0
+        return None
+    index = int(fallback.get("index", 0))
+    if index >= len(elements):
+        if trace is not None:
+            trace.matches = len(elements)
+            trace.status = "index_out_of_range"
+        return None
+    element = elements[index]
+    if not isinstance(element.tag, str) or element.tag.lower() != "script":
+        if trace is not None:
+            trace.matches = len(elements)
+            trace.status = "not_script_node"
+        return None
+    status, data = _embedded_json_payload(page, element)
+    if status:
+        if trace is not None:
+            trace.matches = len(elements)
+            trace.status = status
+        return None
+    entries = list(_json_path_entries(data, str(fallback["path"]).split(".")))
+    if not entries:
+        if trace is not None:
+            trace.matches = 0
+            trace.status = "missing_path"
+        return None
+    candidates: list[tuple[Any, tuple[str | int, ...], str]] = []
+    for value, actual_path in entries:
+        for leaf, leaf_path in _embedded_json_leaves(value, actual_path):
+            candidates.append((leaf, leaf_path, _embedded_currency_for(data, leaf_path)))
+    if trace is not None:
+        trace.matches = len(candidates) if candidates else len(entries)
+    if not candidates:
+        if trace is not None:
+            trace.status = "no_value"
+        return None
+    if field_name == "price.amount":
+        return _extract_embedded_amount(candidates, fallback, plan, label, trace)
+    if field_name == "price.currency":
+        return _extract_embedded_currency(candidates, plan, label, amount_hit, trace)
+    return _extract_embedded_scalar(field_name, candidates, fallback, label, trace)
+
+
+def _extract_embedded_amount(
+    candidates: list[tuple[Any, tuple[str | int, ...], str]],
+    fallback: dict[str, Any],
+    plan: dict[str, Any],
+    label: str,
+    trace: CandidateTrace | None,
+) -> FieldHit | None:
+    site = plan.get("site") or {}
+    locale = str(site.get("locale") or "")
+    target = normalize_currency(site.get("currency"))
+    take = fallback.get("take", "first")
+    options: list[tuple[float, str, tuple[str | int, ...]]] = []
+    saw_wrong = False
+    saw_invalid = False
+    saw_mismatch = False
+    for value, path, currency in candidates:
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            saw_wrong = True
+            continue
+        if isinstance(value, float) and not math.isfinite(value):
+            saw_wrong = True
+            continue
+        if isinstance(value, str) and not value.strip():
+            continue
+        amount = parse_number(value, locale=locale, machine=True)
+        if amount is None:
+            saw_invalid = True
+            continue
+        if target and currency and currency != target:
+            saw_mismatch = True
+            continue
+        options.append((amount, currency, path))
+    if not options:
+        if trace is not None:
+            if saw_wrong:
+                trace.status = "wrong_type"
+            elif saw_mismatch:
+                trace.status = "offer_currency_mismatch"
+            elif saw_invalid:
+                trace.status = "invalid_value"
+            else:
+                trace.status = "no_value"
+        return None
+    currencies = {currency for _, currency, _ in options if currency}
+    if not target and len(currencies) > 1:
+        if trace is not None:
+            trace.status = "ambiguous_offer_currency"
+        return None
+    if not target and currencies:
+        only = next(iter(currencies))
+        options = [item for item in options if item[1] == only]
+    if take == "min_positive":
+        chosen = min(options, key=lambda item: item[0])
+    else:
+        chosen = options[0]
+    amount, currency, path = chosen
+    basis = fallback.get("tax_basis", "unspecified")
+    quote = {
+        "currency": currency,
+        "path": path,
+        "basis": basis,
+        "unit": {},
+        "subject": "",
+    }
+    return FieldHit(
+        amount,
+        label,
+        {"basis": basis, "machine": True, "embedded_json_quote": quote},
+    )
+
+
+def _extract_embedded_currency(
+    candidates: list[tuple[Any, tuple[str | int, ...], str]],
+    plan: dict[str, Any],
+    label: str,
+    amount_hit: FieldHit | None,
+    trace: CandidateTrace | None,
+) -> FieldHit | None:
+    site = plan.get("site") or {}
+    quote = _field_quote(amount_hit.extra) if amount_hit is not None else None
+    preferred = normalize_currency(quote.get("currency")) if quote else ""
+    if not preferred:
+        preferred = normalize_currency(site.get("currency"))
+    currencies: list[str] = []
+    saw_wrong = False
+    for value, _path, _currency in candidates:
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            saw_wrong = True
+            continue
+        currency = normalize_currency(value)
+        if currency:
+            currencies.append(currency)
+    if preferred:
+        if preferred in currencies:
+            return FieldHit(preferred, label)
+        if currencies:
+            if trace is not None:
+                trace.status = "offer_currency_mismatch"
+            return None
+    if len(set(currencies)) > 1:
+        if trace is not None:
+            trace.status = "ambiguous_offer_currency"
+        return None
+    if currencies:
+        return FieldHit(currencies[0], label)
+    if trace is not None:
+        trace.status = "wrong_type" if saw_wrong else "no_value"
+    return None
+
+
+def _extract_embedded_scalar(
+    field_name: str,
+    candidates: list[tuple[Any, tuple[str | int, ...], str]],
+    fallback: dict[str, Any],
+    label: str,
+    trace: CandidateTrace | None,
+) -> FieldHit | None:
+    saw_wrong = False
+    saw_invalid = False
+    for value, _path, _currency in candidates:
+        if value is None:
+            continue
+        if field_name == "description_html":
+            if not isinstance(value, str):
+                saw_wrong = True
+                continue
+            if not value.strip():
+                continue
+            cleaned = clean_description(value)
+            if not cleaned:
+                saw_invalid = True
+                continue
+            return FieldHit(
+                cleaned,
+                label,
+                {"description_status": fallback.get("description_status", "complete")},
+            )
+        if field_name in {"primary_image_url", "source_url"}:
+            if not isinstance(value, str):
+                saw_wrong = True
+                continue
+            text = clean_text(value)
+            if not text:
+                continue
+            return FieldHit(text, label)
+        if isinstance(value, (bool, dict, list)):
+            saw_wrong = True
+            continue
+        if isinstance(value, float) and not math.isfinite(value):
+            saw_wrong = True
+            continue
+        if isinstance(value, str):
+            text = clean_text(value)
+        elif isinstance(value, (int, float)):
+            text = str(value)
+        else:
+            saw_wrong = True
+            continue
+        if not text:
+            continue
+        return FieldHit(text, label)
+    if trace is not None:
+        if saw_wrong:
+            trace.status = "wrong_type"
+        elif saw_invalid:
+            trace.status = "invalid_value"
+        else:
+            trace.status = "no_value"
+    return None
 
 
 def _first_match(

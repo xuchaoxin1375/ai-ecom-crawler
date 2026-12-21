@@ -140,6 +140,12 @@ describe("PagePreviewWindow", () => {
               status: "no_match",
             },
             {
+              extractor: "embedded_json",
+              source: "next_data",
+              matches: 1,
+              status: "wrong_type",
+            },
+            {
               extractor: "css_text",
               source: "headline",
               matches: 2,
@@ -165,6 +171,7 @@ describe("PagePreviewWindow", () => {
       showValues: false,
     });
     expect(within(report).getByText("未命中")).toBeInTheDocument();
+    expect(within(report).getByText("字段类型不符")).toBeInTheDocument();
     expect(within(report).getByText("2")).toBeInTheDocument();
     expect(within(report).queryByText("处理前 Sample Pack")).not.toBeInTheDocument();
     fireEvent.click(within(report).getByRole("button", { name: "显示取值预览" }));

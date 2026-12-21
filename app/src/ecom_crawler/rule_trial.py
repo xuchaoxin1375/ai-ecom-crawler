@@ -141,10 +141,11 @@ def inspect_rule_html(
             "source": _preview("", product.sources.get(field_name)),
             "candidates": attempts,
         }
-        quote = product.extras.get(field_name, {}).get("json_ld_quote")
+        extras = product.extras.get(field_name, {})
+        quote = extras.get("json_ld_quote") or extras.get("embedded_json_quote")
         if quote:
             field_report["quote_path"] = quote["path"]
-            if show_values:
+            if show_values and quote.get("subject"):
                 field_report["quote_subject"] = _preview("", quote["subject"])
         if show_values:
             field_report["value"] = _preview(field_name, product.values.get(field_name))

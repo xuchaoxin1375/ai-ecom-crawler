@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import unittest
+from unittest import mock
 
 from ecom_crawler.executor.extract import FieldDiagnostics, HtmlPage, extract_field, extract_product
 
@@ -992,6 +993,495 @@ class FieldFallbackTests(unittest.TestCase):
         assert hit is not None
         self.assertEqual(hit.value, "https://cdn.example.test/widget.jpg")
         self.assertEqual(hit.source, "json_ld_image")
+
+
+class EmbeddedJsonExtractionTests(unittest.TestCase):
+    @staticmethod
+    def _page(payload: object, *, extra_head: str = "", body: str = "") -> HtmlPage:
+        raw = payload if isinstance(payload, str) else json.dumps(payload)
+        return HtmlPage(
+            "<html><head>"
+            f'<script id="__NEXT_DATA__" type="application/json">{raw}</script>'
+            f"{extra_head}</head><body>{body}</body></html>",
+            "https://example.test/products/pack",
+        )
+
+    @staticmethod
+    def _field(fallback: dict, *rest: dict) -> dict:
+        return {"fallbacks": [fallback, *rest]}
+
+    def test_scalar_list_and_field_types(self) -> None:
+        payload = {
+            "page": {
+                "product": {
+                    "title": "  Sample   Pack  ",
+                    "brandName": "Acme",
+                    "category": ["Toys", "Games"],
+                    "description": "<p>Hello <iframe>bad()</iframe><strong>world</strong></p>",
+                    "source": "/products/pack?from=json",
+                    "image": "/img/pack.jpg",
+                    "offers": [
+                        {"price": "25.00", "currency": "usd"},
+                        {"price": 19.5, "currency": "USD"},
+                    ],
+                }
+            }
+        }
+        selector = 'script#__NEXT_DATA__'
+        fields = {
+            "name": self._field({
+                "type": "embedded_json", "selector": selector,
+                "path": "page.product.title", "label": "next_name",
+            }),
+            "brand": self._field({
+                "type": "embedded_json", "selector": selector,
+                "path": "page.product.brandName", "label": "next_brand",
+            }),
+            "category": self._field({
+                "type": "embedded_json", "selector": selector,
+                "path": "page.product.category", "label": "next_category",
+            }),
+            "description_html": self._field({
+                "type": "embedded_json", "selector": selector,
+                "path": "page.product.description", "label": "next_description",
+                "description_status": "complete",
+            }),
+            "primary_image_url": self._field({
+                "type": "embedded_json", "selector": selector,
+                "path": "page.product.image", "label": "next_image",
+            }),
+            "source_url": self._field({
+                "type": "embedded_json", "selector": selector,
+                "path": "page.product.source", "label": "next_source",
+            }),
+            "price.amount": self._field({
+                "type": "embedded_json", "selector": selector,
+                "path": "page.product.offers.price", "take": "min_positive",
+                "label": "next_price",
+            }),
+            "price.currency": self._field({
+                "type": "embedded_json", "selector": selector,
+                "path": "page.product.offers.currency", "label": "next_currency",
+            }),
+        }
+        plan = {
+            "site": {"locale": "en-US", "currency": "USD"},
+            "extract": {"fields": fields},
+        }
+        page = self._page(payload)
+        diagnostics = FieldDiagnostics(show_values=True)
+        product = extract_product(page, plan, diagnostics=diagnostics)
+        self.assertEqual(
+            product,
+            extract_product(page, plan),
+        )
+        self.assertEqual(product.values["name"], "Sample Pack")
+        self.assertEqual(product.values["brand"], "Acme")
+        self.assertEqual(product.values["category"], "Toys")
+        self.assertIn("<strong>world</strong>", product.values["description_html"])
+        self.assertNotIn("bad()", product.values["description_html"])
+        self.assertEqual(product.values["primary_image_url"], "https://example.test/img/pack.jpg")
+        self.assertEqual(product.values["source_url"], "https://example.test/products/pack?from=json")
+        self.assertEqual((product.price_amount, product.price_currency), (19.5, "USD"))
+        self.assertEqual(
+            product.sources,
+            {
+                "name": "next_name",
+                "brand": "next_brand",
+                "category": "next_category",
+                "description_html": "next_description",
+                "primary_image_url": "next_image",
+                "source_url": "next_source",
+                "price.amount": "next_price",
+                "price.currency": "next_currency",
+            },
+        )
+        quote = product.extras["price.amount"]["embedded_json_quote"]
+        self.assertEqual(quote["path"], ("page", "product", "offers", 1, "price"))
+        self.assertEqual(quote["currency"], "USD")
+        prices = diagnostics.candidates["price.amount"]
+        self.assertEqual([(item.matches, item.status) for item in prices], [(2, "selected")])
+        self.assertEqual(diagnostics.candidates["name"][0].before, "Sample Pack")
+        self.assertEqual(diagnostics.candidates["name"][0].status, "selected")
+
+    def test_site_currency_filters_quotes_and_binds_currency(self) -> None:
+        payload = {
+            "product": {
+                "offers": [
+                    {"price": 25, "currency": "USD"},
+                    {"price": 19, "currency": "EUR"},
+                    {"price": 0, "currency": "EUR"},
+                ]
+            }
+        }
+        fields = {
+            "price.amount": self._field({
+                "type": "embedded_json", "selector": 'script#__NEXT_DATA__',
+                "path": "product.offers.price", "take": "min_positive",
+                "label": "next_price",
+            }),
+            "price.currency": self._field({
+                "type": "embedded_json", "selector": 'script#__NEXT_DATA__',
+                "path": "product.offers.currency", "label": "next_currency",
+            }),
+        }
+        plan = {
+            "site": {"locale": "en-US", "currency": "EUR"},
+            "extract": {"fields": fields},
+        }
+        diagnostics = FieldDiagnostics(show_values=True)
+        product = extract_product(self._page(payload), plan, diagnostics=diagnostics)
+        self.assertEqual((product.price_amount, product.price_currency), (19, "EUR"))
+        quote = product.extras["price.amount"]["embedded_json_quote"]
+        self.assertEqual(quote["path"], ("product", "offers", 1, "price"))
+        self.assertEqual(quote["currency"], "EUR")
+        self.assertEqual(
+            [item.status for item in diagnostics.candidates["price.currency"]],
+            ["selected"],
+        )
+
+    def test_ambiguous_currencies_do_not_compare_across_markets(self) -> None:
+        payload = {
+            "product": {
+                "offers": [
+                    {"price": 25, "currency": "USD"},
+                    {"price": 19, "currency": "EUR"},
+                ]
+            }
+        }
+        page = self._page(
+            payload,
+            body='<p class="price">17</p><p class="currency">EUR</p>',
+        )
+        plan = {
+            "site": {"currency": ""},
+            "extract": {
+                "fields": {
+                    "price.amount": self._field(
+                        {
+                            "type": "embedded_json", "selector": 'script#__NEXT_DATA__',
+                            "path": "product.offers.price", "take": "min_positive",
+                            "label": "next_price",
+                        },
+                        {"type": "css_text", "selector": ".price", "label": "dom_price"},
+                    ),
+                    "price.currency": self._field({
+                        "type": "embedded_json", "selector": 'script#__NEXT_DATA__',
+                        "path": "product.offers.currency", "label": "next_currency",
+                    }, {"type": "css_text", "selector": ".currency", "label": "dom_currency"}),
+                }
+            },
+        }
+        diagnostics = FieldDiagnostics()
+        product = extract_product(page, plan, diagnostics=diagnostics)
+        self.assertEqual((product.price_amount, product.price_currency), (17, "EUR"))
+        self.assertEqual(product.sources["price.amount"], "dom_price")
+        self.assertEqual(
+            [item.status for item in diagnostics.candidates["price.amount"]],
+            ["ambiguous_offer_currency", "selected"],
+        )
+        self.assertEqual(
+            [item.status for item in diagnostics.candidates["price.currency"]],
+            ["ambiguous_offer_currency", "selected"],
+        )
+
+    def test_site_currency_mismatch_falls_back_to_dom(self) -> None:
+        payload = {"product": {"offers": [{"price": 25, "currency": "USD"}]}}
+        page = self._page(
+            payload,
+            body='<p class="price">17</p><p class="currency">EUR</p>',
+        )
+        plan = {
+            "site": {"currency": "EUR"},
+            "extract": {
+                "fields": {
+                    "price.amount": self._field(
+                        {
+                            "type": "embedded_json", "selector": 'script#__NEXT_DATA__',
+                            "path": "product.offers.price", "take": "min_positive",
+                            "label": "next_price",
+                        },
+                        {"type": "css_text", "selector": ".price", "label": "dom_price"},
+                    ),
+                    "price.currency": self._field(
+                        {
+                            "type": "embedded_json", "selector": 'script#__NEXT_DATA__',
+                            "path": "product.offers.currency", "label": "next_currency",
+                        },
+                        {"type": "css_text", "selector": ".currency", "label": "dom_currency"},
+                    ),
+                }
+            },
+        }
+        diagnostics = FieldDiagnostics()
+        product = extract_product(page, plan, diagnostics=diagnostics)
+        self.assertEqual((product.price_amount, product.price_currency), (17, "EUR"))
+        self.assertEqual(
+            [item.status for item in diagnostics.candidates["price.amount"]],
+            ["offer_currency_mismatch", "selected"],
+        )
+
+    def test_path_selects_target_product_not_sibling_products(self) -> None:
+        payload = {
+            "related": {"name": "Other", "price": 5, "currency": "USD"},
+            "product": {"name": "Target", "price": 25, "currency": "EUR"},
+        }
+        selector = 'script#__NEXT_DATA__'
+        fields = {
+            "name": self._field({
+                "type": "embedded_json", "selector": selector,
+                "path": "product.name", "label": "target_name",
+            }),
+            "price.amount": self._field({
+                "type": "embedded_json", "selector": selector,
+                "path": "product.price", "label": "target_price",
+            }),
+            "price.currency": self._field({
+                "type": "embedded_json", "selector": selector,
+                "path": "product.currency", "label": "target_currency",
+            }),
+        }
+        product = extract_product(
+            self._page(payload),
+            {"site": {"currency": "EUR"}, "extract": {"fields": fields}},
+        )
+        self.assertEqual(product.values["name"], "Target")
+        self.assertEqual((product.price_amount, product.price_currency), (25, "EUR"))
+        self.assertEqual(product.sources["price.amount"], "target_price")
+
+    def test_missing_path_wrong_type_and_invalid_value_continue_fallback(self) -> None:
+        payload = {
+            "product": {
+                "name": {"nested": "bad"},
+                "price": "abc",
+                "currency": 123,
+            }
+        }
+        page = self._page(
+            payload,
+            body='<h1>DOM Pack</h1><p class="price">17</p><p class="currency">EUR</p>',
+        )
+        plan = {
+            "site": {"currency": "EUR"},
+            "extract": {
+                "fields": {
+                    "name": self._field(
+                        {
+                            "type": "embedded_json", "selector": 'script#__NEXT_DATA__',
+                            "path": "product.missing", "label": "missing",
+                        },
+                        {
+                            "type": "embedded_json", "selector": 'script#__NEXT_DATA__',
+                            "path": "product.name", "label": "wrong_type",
+                        },
+                        {"type": "css_text", "selector": "h1", "label": "dom_name"},
+                    ),
+                    "price.amount": self._field(
+                        {
+                            "type": "embedded_json", "selector": 'script#__NEXT_DATA__',
+                            "path": "product.price", "label": "invalid_price",
+                        },
+                        {"type": "css_text", "selector": ".price", "label": "dom_price"},
+                    ),
+                    "price.currency": self._field(
+                        {
+                            "type": "embedded_json", "selector": 'script#__NEXT_DATA__',
+                            "path": "product.currency", "label": "wrong_currency",
+                        },
+                        {"type": "css_text", "selector": ".currency", "label": "dom_currency"},
+                    ),
+                }
+            },
+        }
+        diagnostics = FieldDiagnostics()
+        product = extract_product(page, plan, diagnostics=diagnostics)
+        self.assertEqual(product.values["name"], "DOM Pack")
+        self.assertEqual((product.price_amount, product.price_currency), (17, "EUR"))
+        self.assertEqual(
+            [item.status for item in diagnostics.candidates["name"]],
+            ["missing_path", "wrong_type", "selected"],
+        )
+        self.assertEqual(diagnostics.candidates["name"][0].matches, 0)
+        self.assertIn(
+            "invalid_value",
+            [item.status for item in diagnostics.candidates["price.amount"]],
+        )
+        self.assertEqual(
+            [item.status for item in diagnostics.candidates["price.currency"]],
+            ["wrong_type", "selected"],
+        )
+
+    def test_multiple_script_blocks_selection_and_boundaries(self) -> None:
+        html = (
+            '<script id="other" type="application/json">{"product":{"name":"Other"}}</script>'
+            '<script id="target" type="application/json">{"product":{"name":"Target"}}</script>'
+            '<script id="js">window.__STATE__ = {"product":{"name":"Assignment"}}</script>'
+            '<div id="box">not script</div>'
+        )
+        page = HtmlPage(html, "https://example.test/products/pack")
+        plan = {"site": {}}
+
+        def extract(selector, path: str = "product.name", index: int | None = None):
+            fallback = {
+                "type": "embedded_json", "selector": selector, "path": path,
+                "label": "embedded",
+            }
+            if index is not None:
+                fallback["index"] = index
+            diagnostics = FieldDiagnostics()
+            hit = extract_field(
+                page, "name", {"fallbacks": [fallback]}, plan, diagnostics=diagnostics
+            )
+            return hit, diagnostics.candidates.get("name", [])
+
+        hit, traces = extract('script[type="application/json"]', index=1)
+        assert hit is not None
+        self.assertEqual((hit.value, hit.source), ("Target", "embedded"))
+        self.assertEqual((traces[0].matches, traces[0].status), (1, "selected"))
+
+        hit, traces = extract('script[type="application/json"]', index=2)
+        self.assertIsNone(hit)
+        self.assertEqual((traces[0].matches, traces[0].status), (2, "index_out_of_range"))
+
+        hit, traces = extract("script#js")
+        self.assertIsNone(hit)
+        self.assertEqual((traces[0].matches, traces[0].status), (1, "invalid_json"))
+
+        hit, traces = extract("div#box")
+        self.assertIsNone(hit)
+        self.assertEqual((traces[0].matches, traces[0].status), (1, "not_script_node"))
+
+        hit, traces = extract("script#missing")
+        self.assertIsNone(hit)
+        self.assertEqual((traces[0].matches, traces[0].status), (0, "no_match"))
+
+    def test_malformed_json_does_not_skip_to_later_script_block(self) -> None:
+        html = (
+            '<script id="bad" type="application/json">{broken</script>'
+            '<script id="good" type="application/json">{"product":{"name":"Good"}}</script>'
+        )
+        page = HtmlPage(html, "https://example.test/products/pack")
+        diagnostics = FieldDiagnostics()
+        hit = extract_field(
+            page,
+            "name",
+            {"fallbacks": [{
+                "type": "embedded_json",
+                "selector": 'script[type="application/json"]',
+                "path": "product.name",
+            }]},
+            {"site": {}},
+            diagnostics=diagnostics,
+        )
+        self.assertIsNone(hit)
+        self.assertEqual(
+            [(item.matches, item.status) for item in diagnostics.candidates["name"]],
+            [(2, "invalid_json")],
+        )
+
+    def test_strict_json_size_limit_empty_script_and_xpath_selector(self) -> None:
+        for raw in ("{not-json}", '{"product":{"price":NaN}}', '{"product":{"price":Infinity}}'):
+            with self.subTest(raw=raw):
+                page = self._page(raw)
+                diagnostics = FieldDiagnostics()
+                hit = extract_field(
+                    page,
+                    "name",
+                    {"fallbacks": [{
+                        "type": "embedded_json", "selector": 'script#__NEXT_DATA__',
+                        "path": "product.name",
+                    }]},
+                    {"site": {}},
+                    diagnostics=diagnostics,
+                )
+                self.assertIsNone(hit)
+                self.assertEqual(diagnostics.candidates["name"][0].status, "invalid_json")
+        empty = HtmlPage(
+            '<script id="empty" type="application/json">  </script>',
+            "https://example.test/products/pack",
+        )
+        diagnostics = FieldDiagnostics()
+        self.assertIsNone(extract_field(
+            empty,
+            "name",
+            {"fallbacks": [{
+                "type": "embedded_json", "selector": "script#empty", "path": "product.name",
+            }]},
+            {"site": {}},
+            diagnostics=diagnostics,
+        ))
+        self.assertEqual(
+            (diagnostics.candidates["name"][0].matches, diagnostics.candidates["name"][0].status),
+            (1, "no_value"),
+        )
+        page = self._page(
+            {"product": {"name": "Oversized value"}},
+            body="<h1>DOM Pack</h1>",
+        )
+        diagnostics = FieldDiagnostics()
+        with mock.patch("ecom_crawler.executor.extract.MAX_EMBEDDED_JSON_BYTES", 16):
+            hit = extract_field(
+                page,
+                "name",
+                {"fallbacks": [
+                    {
+                        "type": "embedded_json", "selector": 'script#__NEXT_DATA__',
+                        "path": "product.name", "label": "embedded",
+                    },
+                    {"type": "css_text", "selector": "h1", "label": "dom"},
+                ]},
+                {"site": {}},
+                diagnostics=diagnostics,
+            )
+        assert hit is not None
+        self.assertEqual((hit.value, hit.source), ("DOM Pack", "dom"))
+        self.assertEqual(
+            [item.status for item in diagnostics.candidates["name"]],
+            ["payload_too_large", "selected"],
+        )
+        xpath_page = HtmlPage(
+            '<script id="data" type="application/json">{"product":{"name":"XPath Pack"}}</script>',
+            "https://example.test/products/pack",
+        )
+        hit = extract_field(
+            xpath_page,
+            "name",
+            {"fallbacks": [{
+                "type": "embedded_json",
+                "selector": {"xpath": "//script[@id='data']"},
+                "path": "product.name",
+            }]},
+            {"site": {}},
+        )
+        assert hit is not None
+        self.assertEqual(hit.value, "XPath Pack")
+
+    def test_transforms_rejected_embedded_value_continues_fallback(self) -> None:
+        page = self._page(
+            {"product": {"name": "Related product"}},
+            body="<h1>Pack</h1>",
+        )
+        diagnostics = FieldDiagnostics()
+        hit = extract_field(
+            page,
+            "name",
+            {"fallbacks": [
+                {
+                    "type": "embedded_json", "selector": 'script#__NEXT_DATA__',
+                    "path": "product.name",
+                    "transforms": [{"op": "reject_if", "pattern": "^Related"}],
+                },
+                {"type": "css_text", "selector": "h1", "label": "dom"},
+            ]},
+            {"site": {}},
+            diagnostics=diagnostics,
+        )
+        assert hit is not None
+        self.assertEqual(hit.value, "Pack")
+        self.assertEqual(
+            [item.status for item in diagnostics.candidates["name"]],
+            ["transform_rejected", "selected"],
+        )
 
 
 if __name__ == "__main__":

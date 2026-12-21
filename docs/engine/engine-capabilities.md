@@ -1,7 +1,7 @@
 ---
 title: 引擎能力卡
-version: 2026.12.03-2
-updated: 2026-12-03
+version: 2026.12.21-1
+updated: 2026-12-21
 applies_to: app/src/ecom_crawler/runtime
 ---
 
@@ -21,7 +21,7 @@ applies_to: app/src/ecom_crawler/runtime
 | `shopify_json` | 从 `/products.json` 映射商品，描述不足时可回退商品页 | 需要 `schema_version: "1.3"` 及以上；单商品 `.js`／`.json` 未实现 |
 | `adapter` | `kind: hybrid` 的包内子进程发现 | 商品页仍走声明式 `fetch`／`extract`；虚拟列表走 adapter，不扩声明式 DSL |
 
-`embedded_json`、站内搜索和通用 `program` 方案未接入运行时；不要把设计目标写成已支持能力。
+`embedded_json` 只作为商品字段提取器使用（见下）；它作为发现来源、站内搜索和通用 `program` 方案未接入运行时，不要把设计目标写成已支持能力。
 
 ## 推进方式
 
@@ -48,6 +48,7 @@ applies_to: app/src/ecom_crawler/runtime
 ## 提取、校验与输出
 
 - 字段回退支持 CSS 和 XPath（`css_text`／`css_attr`／`css_html`、`xpath_text`／`xpath_attr`／`xpath_html`）；XPath 不支持命名空间、扩展函数或变量。
+- 字段回退支持 `embedded_json`（`schema_version: "1.7"`）：用 `selector` 选择 `<script>` 节点、`index` 在多个匹配块中选择、`path` 读取严格合法 JSON；只解析纯 JSON，不执行 JavaScript，载荷上限 1 MiB。`price.amount` 可配 `take: min_positive`，并与同对象上下文或 `site.currency` 绑定币种；解析失败、超限、缺路径、类型不符等状态可在试跑诊断中查看。
 - 字段级 `transforms`、`preset`、选项组、描述状态和 `audit.blocks` 按规则 schema 执行。
 - `category`／`breadcrumb` 不是必填字段；不要加入 `required_fields` 或字段级 `required`。
 - 输出分 discovery 的 URL 清单和 product 的 9 列 CSV；`task-result.json` 是机器合同，不手写业务状态。
@@ -55,7 +56,7 @@ applies_to: app/src/ecom_crawler/runtime
 
 ## 已知缺口
 
-- `embedded_json`、站内搜索、POST／GraphQL、认证接口未实现。
+- `embedded_json` 发现来源、站内搜索、POST／GraphQL、认证接口未实现；发现侧 `embedded_json` 与商品字段的 `embedded_json` 提取器不是同一能力。
 - 声明式层不支持替换式虚拟列表、任意点击序列和复杂表单；虚拟列表按 hybrid adapter 处理。
 - `cursor` 分页主要是 fixture／有界验证，真实站点证据不足。
 - 跨机租约、跨机浏览器配额和分布式 worker 不在当前范围。

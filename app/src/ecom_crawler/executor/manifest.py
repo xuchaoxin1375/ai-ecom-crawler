@@ -20,6 +20,7 @@ PLAN_STATUSES = {"candidate", "verified", "deprecated"}
 SUPPORTED_DISCOVERY = {"entry_links"}
 SUPPORTED_EXTRACTORS = {
     "json_ld",
+    "embedded_json",
     "css_text",
     "css_attr",
     "css_html",
@@ -50,6 +51,7 @@ COMPOSE_PART_TYPES = {
     "xpath_html",
 }
 PLAN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,80}$")
+EMBEDDED_JSON_PATH_RE = re.compile(r"^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$")
 
 REQUIRED_TOP_LEVEL = {
     "schema_version",
@@ -327,6 +329,7 @@ def _validate_fallback(field_name: str, index: int, fallback: Any) -> None:
         raise PlanError(f"unsupported extractor type {extractor_type!r} at {path}")
     required_keys = {
         "json_ld": ("path",),
+        "embedded_json": ("selector", "path"),
         "css_text": ("selector",),
         "css_attr": ("selector", "attr"),
         "css_html": ("selector",),
@@ -348,6 +351,25 @@ def _validate_fallback(field_name: str, index: int, fallback: Any) -> None:
         _require_string(fallback.get("selector"), f"{path}.selector")
     if extractor_type in {"xpath_text", "xpath_attr", "xpath_html"}:
         _require_string(fallback.get("xpath"), f"{path}.xpath")
+    if extractor_type == "embedded_json":
+        _require_selector(fallback.get("selector"), f"{path}.selector")
+        raw_path = fallback.get("path")
+        if (
+            not isinstance(raw_path, str)
+            or len(raw_path) > 200
+            or not EMBEDDED_JSON_PATH_RE.fullmatch(raw_path)
+        ):
+            raise PlanError(
+                f"{path}.path must be a dotted identifier path of at most 200 characters"
+            )
+        if "index" in fallback:
+            index = fallback["index"]
+            if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+                raise PlanError(f"{path}.index must be a non-negative integer")
+        if fallback.get("take", "first") != "first" and field_name != "price.amount":
+            raise PlanError(
+                f"{path}.take is only supported for price.amount with embedded_json"
+            )
     if extractor_type == "breadcrumb":
         _require_selector(fallback.get("selector"), f"{path}.selector")
     if "json_ld" in fallback and extractor_type != "option_groups":

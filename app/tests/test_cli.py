@@ -141,6 +141,94 @@ class RuleTrialCliTests(unittest.TestCase):
         self.assertEqual(json.loads(output)["validation_reasons"], ["challenge_page"])
 
 
+class EmbeddedJsonRuleTrialCliTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(directory)
+        ref = (
+            Path(__file__).resolve().parents[1]
+            / "src/ecom_crawler/harness/resources/reference-rule.yaml"
+        )
+        rule = yaml.safe_load(ref.read_text(encoding="utf-8"))
+        rule["schema_version"] = "1.7"
+        selector = 'script#__NEXT_DATA__'
+        fields = rule["extract"]["fields"]
+        fields["name"]["fallbacks"] = [
+            {"type": "embedded_json", "selector": selector, "path": "product.title",
+             "label": "next_title"},
+        ]
+        fields["price.amount"]["fallbacks"] = [
+            {"type": "embedded_json", "selector": selector, "path": "product.price",
+             "take": "min_positive", "label": "next_price"},
+        ]
+        fields["price.currency"]["fallbacks"] = [
+            {"type": "embedded_json", "selector": selector, "path": "product.currency",
+             "label": "next_currency"},
+        ]
+        fields["primary_image_url"]["fallbacks"] = [
+            {"type": "embedded_json", "selector": selector, "path": "product.image",
+             "label": "next_image"},
+        ]
+        self.rule = self.root / "rule.yaml"
+        self.rule.write_text(yaml.safe_dump(rule, allow_unicode=True, sort_keys=False), encoding="utf-8")
+        self.html = self.root / "sample.html"
+        self.html.write_text(
+            '<html><head><script id="__NEXT_DATA__" type="application/json">'
+            '{"product":{"title":"Sample Pack","price":25,"currency":"USD",'
+            '"image":"https://example.com/image.jpg?trace=private-value"}}'
+            '</script></head><body><h1>Ignored DOM</h1></body></html>',
+            encoding="utf-8",
+        )
+
+    def _run(self, *options: str):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = main(["rule-test", "--rule", str(self.rule), "--html", str(self.html),
+                         "--url", "https://example.com/products/pack", *options])
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_embedded_json_trial_reports_diagnostics_and_previews(self) -> None:
+        with (
+            mock.patch("socket.getaddrinfo", side_effect=AssertionError("no network")),
+            mock.patch("ecom_crawler.cli.TaskStore", side_effect=AssertionError("no ledger")),
+        ):
+            code, output, error = self._run()
+        self.assertEqual((code, error), (0, ""))
+        report = json.loads(output)
+        self.assertEqual(report["ok"], True)
+        field = report["fields"]["name"]
+        self.assertEqual(field["source"], "next_title")
+        self.assertEqual(
+            [(item["extractor"], item["matches"], item["status"]) for item in field["candidates"]],
+            [("embedded_json", 1, "selected")],
+        )
+        self.assertEqual(report["fields"]["price.amount"]["quote_path"], ["product", "price"])
+        self.assertNotIn("Sample Pack", output)
+        self.assertNotIn("private-value", output)
+        code, output, error = self._run("--show-values")
+        self.assertEqual((code, error), (0, ""))
+        fields = json.loads(output)["fields"]
+        self.assertEqual(fields["name"]["value"], "Sample Pack")
+        self.assertEqual(fields["price.amount"]["value"], 25)
+        self.assertEqual(fields["primary_image_url"]["value"], "https://example.com/image.jpg")
+        self.assertNotIn("private-value", output)
+
+    def test_embedded_json_trial_surfaces_invalid_json_status(self) -> None:
+        self.html.write_text(
+            '<html><head><script id="__NEXT_DATA__" type="application/json">'
+            '{broken</script></head><body></body></html>',
+            encoding="utf-8",
+        )
+        code, output, error = self._run()
+        self.assertEqual((code, error), (1, ""))
+        report = json.loads(output)
+        self.assertEqual(
+            report["fields"]["name"]["candidates"][0]["status"], "invalid_json"
+        )
+        self.assertIn("missing_name", report["validation_reasons"])
+
+
 class CliTests(unittest.TestCase):
     def test_export_validate_and_force(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

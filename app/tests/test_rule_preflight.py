@@ -451,6 +451,106 @@ class XPathPreflightReportTest(PreflightTestCase):
         )
 
 
+class EmbeddedJsonRuleReportTest(PreflightTestCase):
+    def _payload(self) -> dict:
+        payload = yaml.safe_load(DECLARATIVE_RULE)
+        payload["schema_version"] = "1.7"
+        payload["extract"]["fields"]["name"]["fallbacks"] = [
+            {
+                "type": "embedded_json",
+                "selector": "script#__NEXT_DATA__",
+                "path": "product.name",
+                "label": "next_name",
+            }
+        ]
+        payload["extract"]["fields"]["price.amount"]["fallbacks"] = [
+            {
+                "type": "embedded_json",
+                "selector": {"xpath": "//script[@id='__NEXT_DATA__']"},
+                "index": 0,
+                "path": "product.offers.price",
+                "take": "min_positive",
+                "label": "next_price",
+            }
+        ]
+        return payload
+
+    def test_accepts_embedded_json_with_schema_17_and_xpath(self) -> None:
+        payload = self._payload()
+        rule_path = self.write_rule(
+            "embedded-json",
+            yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
+        )
+        schema_path = (
+            Path(__file__).resolve().parents[2] / "docs/schema/manifest.schema.json"
+        )
+        schema = yaml.safe_load(schema_path.read_text(encoding="utf-8"))
+        validator = jsonschema.Draft202012Validator(
+            {"$ref": "#/$defs/rulePackage", "$defs": schema["$defs"]}
+        )
+        self.assertEqual(
+            list(validator.iter_errors(payload)),
+            [],
+            [error.message for error in validator.iter_errors(payload)],
+        )
+        report = preflight_rule(rule_path)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertEqual(report["schema_version"], "1.7")
+        self.assertEqual(report["selectors"]["errors"], [])
+
+    def test_rejects_embedded_json_under_schema_16(self) -> None:
+        payload = self._payload()
+        payload["schema_version"] = "1.6"
+        payload["extract"]["fields"]["name"]["fallbacks"][0]["selector"] = (
+            "script#__NEXT_DATA__"
+        )
+        rule_path = self.write_rule(
+            "embedded-json-old",
+            yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
+        )
+        with self.assertRaisesRegex(RuleError, "embedded_json"):
+            load_rule(rule_path)
+        report = preflight_rule(rule_path)
+        self.assertFalse(report["ok"])
+        self.assertTrue(
+            any("embedded_json" in (item.get("message") or "") for item in report["errors"]),
+            report["errors"],
+        )
+
+    def test_rejects_invalid_embedded_json_path_index_take_and_selector(self) -> None:
+        cases = []
+        bad_path = self._payload()
+        bad_path["extract"]["fields"]["name"]["fallbacks"][0]["path"] = "product..name"
+        cases.append(bad_path)
+        bad_index = self._payload()
+        bad_index["extract"]["fields"]["name"]["fallbacks"][0]["index"] = True
+        cases.append(bad_index)
+        bad_take = self._payload()
+        bad_take["extract"]["fields"]["name"]["fallbacks"][0]["take"] = "min_positive"
+        cases.append(bad_take)
+        bad_selector = self._payload()
+        bad_selector["extract"]["fields"]["name"]["fallbacks"][0]["selector"] = {
+            "xpath": "//script["
+        }
+        cases.append(bad_selector)
+        for index, payload in enumerate(cases):
+            with self.subTest(case=index):
+                rule_path = self.write_rule(
+                    f"embedded-json-bad-{index}",
+                    yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
+                )
+                if index == len(cases) - 1:
+                    report = preflight_rule(rule_path)
+                    self.assertFalse(report["ok"])
+                    self.assertTrue(
+                        any(item["code"] == "SELECTOR_INVALID" for item in report["errors"]),
+                        report["errors"],
+                    )
+                else:
+                    with self.assertRaises(RuleError):
+                        load_rule(rule_path)
+
+
 class BuildInstallPackageTest(PreflightTestCase):
     def test_hybrid_install_copies_package_files_and_records_digest(self) -> None:
         rule_path, _helper, _data = self.write_hybrid()

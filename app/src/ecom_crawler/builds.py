@@ -4220,8 +4220,8 @@ from scratch. The previous rule is available at
   disabled or hidden options; also drop a group when it contains only
   placeholders. `normalize.options.exclude_placeholders` defaults to true; use
   `placeholder_values`/`placeholder_texts` only for site-specific wording.
-- For site-specific text cleanup, use `schema_version: "1.4"`, `"1.5"` or `"1.6"` and field or
-  fallback `transforms` (`regex_replace`, `strip_prefix/suffix`,
+- For site-specific text cleanup, use `schema_version: "1.4"`, `"1.5"`, `"1.6"` or `"1.7"` and
+  field or fallback `transforms` (`regex_replace`, `strip_prefix/suffix`,
   `replace_literals`, `reject_if`, `accept_if`, ...). Do not write arbitrary
   code or apply transforms to prices or `options`.
 - For image repairs, try `- preset: product_image` before enumerating common
@@ -4369,10 +4369,17 @@ prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
   `attributes` are only for purchasable options. Drop placeholder prompts such
   as `Select`, `Select First:`, `Please select`, `Choose...`, `value=NULL_` and
   disabled or hidden options; drop a group when it contains only placeholders.
-- For site-specific text cleanup, use `schema_version: "1.4"`, `"1.5"` or `"1.6"` and
+- For site-specific text cleanup, use `schema_version: "1.4"`, `"1.5"`, `"1.6"` or `"1.7"` and
   field or fallback `transforms` (`regex_replace`, `strip_prefix/suffix`,
   `replace_literals`, `reject_if`, `accept_if`, ...). Do not write arbitrary
   code or apply transforms to prices or `options`.
+- If the page embeds product JSON in a `<script>` node (for example
+  `__NEXT_DATA__` or `application/json`), use `embedded_json` with
+  `schema_version: "1.7"`: set `selector` to the script node, optional `index`
+  among multiple matches, and dotted `path`. Only strict JSON is parsed;
+  `window.X = {...}` assignments are not. `price.amount` can use
+  `take: min_positive`; `price.currency` should come from the same JSON object
+  or `site.currency`. Payloads over 1 MiB are rejected.
 - For images, try `- preset: product_image` before enumerating meta, `srcset`
   and gallery selectors. Relative image URLs are resolved by the host.
 - Validation is candidate smoke plus content audit. Cross-version regression is
@@ -5100,7 +5107,7 @@ Sitemap URLs from robots.txt:
 A generic reference rule is at `../input/reference-rule.yaml`; adapt it, do not
 copy its site or selectors blindly.
 
-## Rule contract (schema_version 1.1, 1.2, 1.3, 1.4, 1.5 or 1.6)
+## Rule contract (schema_version 1.1, 1.2, 1.3, 1.4, 1.5, 1.6 or 1.7)
 
 Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
 `site`, `scope`, `capabilities`, `discovery`, `fetch`, `extract`, `normalize`,
@@ -5138,7 +5145,7 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
 - Selector values are CSS strings by default. When CSS cannot express the DOM
   (mixed node types, text matching, ancestor/following-sibling axes, or a
   breadcrumb that needs XPath), use `{{xpath: "..."}}` and set
-  `schema_version: "1.6"`. Every selector key accepts the same value:
+  `schema_version: "1.6"` or `"1.7"`. Every selector key accepts the same value:
   `link_selector`, `product_link_selector`, `next_link.selector`,
   `button_selector`, `container`, `item_selector`, `group_selector`,
   `label_selector`, `option_selector`, `radio_selector`, `selector` and
@@ -5151,7 +5158,7 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
       xpath: "//a[contains(@class, 'product-card')]"
   ```
 
-- `product_source` (optional, Shopify only, requires `schema_version: "1.3"`, `"1.4"`, `"1.5"` or `"1.6"`):
+- `product_source` (optional, Shopify only, requires `schema_version: "1.3"`, `"1.4"`, `"1.5"`, `"1.6"` or `"1.7"`):
   for a whole-shop catalog, prefer the public `/products.json` when a sample
   confirms the market, price, and fields. Keep `discovery` as the fallback.
   An explicit category or filtered entry uses discovery scoped to that entry.
@@ -5200,18 +5207,19 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   Use `schema_version: "1.1"` by default, `"1.2"`
   only for `load_more`/`infinite_scroll`, `"1.3"` when `product_source` is
   present, `"1.4"` when field-level `transforms` or `product_image` presets are
-  used, `"1.5"` when `option_groups.json_ld` is used, and `"1.6"` when any
-  selector uses `{{xpath: ...}}` or an `xpath_*` fallback. A later rule may also
-  contain earlier features.
+  used, `"1.5"` when `option_groups.json_ld` is used, `"1.6"` when any
+  selector uses `{{xpath: ...}}` or an `xpath_*` fallback, and `"1.7"` when an
+  `embedded_json` fallback is used. A later rule may also contain earlier
+  features.
 - `extract.fields` must cover `name`, `price.amount`, `price.currency`,
   `primary_image_url`, `source_url`; add `description_html`, `category`,
   `brand`, `options` when available. Every field needs an ordered `fallbacks`
   list with explicit `type` and `label`; put `json_ld` first when the page has
   Product JSON-LD, then CSS/attribute/title fallbacks.
-- Supported fallback `type` values: `json_ld`, `css_text`, `css_html`,
-  `css_attr`, `xpath_text`, `xpath_attr`, `xpath_html`, `compose`, `title`,
-  `breadcrumb`, `option_groups`, `price_pair`, `canonical`, `constant`. There is
-  no `url` or `meta` fallback type. `source_url` may use `canonical`; when it is
+- Supported fallback `type` values: `json_ld`, `embedded_json`, `css_text`,
+  `css_html`, `css_attr`, `xpath_text`, `xpath_attr`, `xpath_html`, `compose`,
+  `title`, `breadcrumb`, `option_groups`, `price_pair`, `canonical`, `constant`.
+  There is no `url` or `meta` fallback type. `source_url` may use `canonical`; when it is
   absent, the runtime uses the page URL. `css_*` types require a CSS string;
   use `xpath_*` when the field needs XPath. For breadcrumbs, keep
   `type: breadcrumb` and pass `{{xpath: ...}}` as its `selector`.
@@ -5235,9 +5243,17 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   with `hasVariant` and the static DOM omits dependent variant groups. DOM
   labels and order define the groups; each variant's `additionalProperty` and
   `size` fill the values; static options are kept and merged. Requires
-  `schema_version: "1.5"` or `"1.6"`. JSON-LD may omit paid additions and `#additions`
+  `schema_version: "1.5"`, `"1.6"` or `"1.7"`. JSON-LD may omit paid additions and `#additions`
   groups, so it is not proof that the option set is complete. It reads JSON-LD
   only and does not trigger AJAX or a browser.
+- For valid JSON embedded in a `<script>` node (for example `__NEXT_DATA__` or
+  an `application/json` block), use `type: embedded_json` with
+  `schema_version: "1.7"`: `selector` chooses the script node, `index: 0`
+  selects among multiple matched blocks, and `path` is a dotted path (numeric
+  segments index lists; omitted indices walk list items in order). Only strict
+  JSON is read; assignments such as `window.X = {...}` are not parsed.
+  `price.amount` may use `take: min_positive`; bind `price.currency` from the
+  same object or the site currency. Payloads over 1 MiB are rejected.
 - Product descriptions are often split across a narrative block and a
   specification list/table. Do not accept a short microdata summary as the
   complete description when the page also shows specs. Use a `compose` fallback
@@ -6758,7 +6774,7 @@ correct the rule; a currency or market mismatch fails host validation.
                     "- Every selector must compile under the same engine the "
                     "runtime uses: CSS under lxml/cssselect, XPath under "
                     "lxml.etree.XPath. XPath values are written as "
-                    "`{xpath: '...'}` and require `schema_version: \"1.6\"`. "
+                    "`{xpath: '...'}` and require `schema_version: \"1.6\"` or later. "
                     "In particular, `:not(:first-of-type)` fails in lxml with "
                     "`*:first-of-type is not implemented`; use "
                     "`:nth-of-type(n+2)`, a class, or an attribute selector "

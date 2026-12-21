@@ -18,7 +18,7 @@ from ecom_crawler.executor.selector import parse_selector
 
 from .models import TASK_TYPES, utc_now
 
-SCHEMA_VERSIONS = {"1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6"}
+SCHEMA_VERSIONS = {"1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"}
 RULE_STATUSES = {"candidate", "verified", "deprecated"}
 SUPPORTED_KINDS = {"declarative", "hybrid"}
 SUPPORTED_DISCOVERY = {"entry_links"}
@@ -518,6 +518,24 @@ def _uses_16_features(value: Any) -> bool:
     return False
 
 
+def _uses_17_features(extract: Any) -> bool:
+    if not isinstance(extract, dict):
+        return False
+    fields = extract.get("fields")
+    if not isinstance(fields, dict):
+        return False
+    for spec in fields.values():
+        if not isinstance(spec, dict):
+            continue
+        fallbacks = spec.get("fallbacks")
+        if isinstance(fallbacks, list) and any(
+            isinstance(fallback, dict) and fallback.get("type") == "embedded_json"
+            for fallback in fallbacks
+        ):
+            return True
+    return False
+
+
 def _validate_common(data: dict[str, Any]) -> None:
     unknown = set(data) - REQUIRED_TOP_LEVEL - OPTIONAL_TOP_LEVEL
     if unknown:
@@ -532,17 +550,25 @@ def _validate_common(data: dict[str, Any]) -> None:
         "1.4",
         "1.5",
         "1.6",
+        "1.7",
     }:
         raise RuleError(
-            "extract transforms/presets require schema_version 1.4, 1.5 or 1.6"
+            "extract transforms/presets require schema_version 1.4, 1.5, 1.6 or 1.7"
         )
     if _uses_15_features(data.get("extract")) and data["schema_version"] not in {
         "1.5",
         "1.6",
+        "1.7",
     }:
-        raise RuleError("option_groups.json_ld requires schema_version 1.5 or 1.6")
-    if _uses_16_features(data) and data["schema_version"] != "1.6":
-        raise RuleError("XPath selectors/extractors require schema_version 1.6")
+        raise RuleError(
+            "option_groups.json_ld requires schema_version 1.5, 1.6 or 1.7"
+        )
+    if _uses_16_features(data) and data["schema_version"] not in {"1.6", "1.7"}:
+        raise RuleError(
+            "XPath selectors/extractors require schema_version 1.6 or 1.7"
+        )
+    if _uses_17_features(data.get("extract")) and data["schema_version"] != "1.7":
+        raise RuleError("embedded_json requires schema_version 1.7")
     rule_id = _require_string(data["rule_id"], "rule_id")
     if not RULE_ID_RE.fullmatch(rule_id):
         raise RuleError("rule_id must be lowercase letters, digits and hyphens")
@@ -673,9 +699,16 @@ def _validate_common(data: dict[str, Any]) -> None:
                 "set fetch.default_engine=browser or "
                 "fetch.per_url_type.navigation.engine=browser"
             )
-        if data["schema_version"] not in {"1.2", "1.3", "1.4", "1.5", "1.6"}:
+        if data["schema_version"] not in {
+            "1.2",
+            "1.3",
+            "1.4",
+            "1.5",
+            "1.6",
+            "1.7",
+        }:
             raise RuleError(
-                "load_more/infinite_scroll require schema_version 1.2, 1.3, 1.4, 1.5 or 1.6"
+                "load_more/infinite_scroll require schema_version 1.2, 1.3, 1.4, 1.5, 1.6 or 1.7"
             )
 
     output = _require_mapping(data["output"], "output")
@@ -1131,8 +1164,10 @@ def _validate_public_json_source(source: dict[str, Any], path: str) -> None:
 
 def _validate_product_source(data: dict[str, Any], fetch: dict[str, Any]) -> None:
     raw = _require_mapping(data.get("product_source"), "product_source")
-    if data["schema_version"] not in {"1.3", "1.4", "1.5", "1.6"}:
-        raise RuleError("product_source requires schema_version 1.3, 1.4, 1.5 or 1.6")
+    if data["schema_version"] not in {"1.3", "1.4", "1.5", "1.6", "1.7"}:
+        raise RuleError(
+            "product_source requires schema_version 1.3, 1.4, 1.5, 1.6 or 1.7"
+        )
     if not data["capabilities"].get("product"):
         raise RuleError("product_source requires capabilities.product=true")
     unknown = set(raw) - {
