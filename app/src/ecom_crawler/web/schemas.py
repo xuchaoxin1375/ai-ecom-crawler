@@ -62,6 +62,7 @@ class TaskRuleTestRequest(BaseModel):
     fetched_at: str = Field(min_length=1, max_length=64)
     archive_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     show_values: bool = False
+    scope: Literal["product", "rows"] = "product"
 
 
 class WorkbenchGroupCreateRequest(BaseModel):

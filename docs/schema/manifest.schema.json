@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "采集方案 manifest v1.0～v1.7",
+  "title": "采集方案 manifest v1.0～v1.8",
   "description": "校验运行时规则包（rule_*）与对外方案包（plan_*）两种投影。两种投影共享 site/scope/discovery/fetch/extract 语义；选择器值为 CSS 字符串或 {xpath: \"...\"} 映射；跨字段约束仍由执行器校验。",
   "oneOf": [
     {
@@ -245,6 +245,9 @@
                   },
                   "product_link_selector": {
                     "$ref": "#/$defs/selector"
+                  },
+                  "row": {
+                    "$ref": "#/$defs/rowExtract"
                   },
                   "advance": {
                     "type": "object",
@@ -755,6 +758,65 @@
         }
       }
     },
+    "rowExtract": {
+      "type": "object",
+      "required": ["selector", "fields"],
+      "properties": {
+        "selector": {
+          "$ref": "#/$defs/selector"
+        },
+        "id": {
+          "$ref": "#/$defs/rowFieldSpec"
+        },
+        "fields": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "enum": [
+              "name",
+              "price.amount",
+              "price.currency",
+              "primary_image_url"
+            ]
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/rowFieldSpec"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "rowFieldSpec": {
+      "type": "object",
+      "required": ["fallbacks"],
+      "properties": {
+        "transforms": {
+          "$ref": "#/$defs/transforms"
+        },
+        "fallbacks": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["type"],
+            "properties": {
+              "type": {
+                "enum": [
+                  "css_text",
+                  "css_attr",
+                  "css_html",
+                  "xpath_text",
+                  "xpath_attr",
+                  "xpath_html",
+                  "constant",
+                  "price_pair"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "normalize": {
       "type": "object"
     },
@@ -803,7 +865,7 @@
       ],
       "properties": {
         "schema_version": {
-          "enum": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"]
+          "enum": ["1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8"]
         },
         "rule_id": {
           "type": "string",
@@ -1163,7 +1225,7 @@
           },
           "then": {
             "properties": {
-              "schema_version": {"enum": ["1.2", "1.3", "1.4", "1.5", "1.6", "1.7"]},
+              "schema_version": {"enum": ["1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8"]},
               "fetch": {
                 "if": {
                   "required": ["per_url_type"],
@@ -1195,7 +1257,7 @@
           "then": {
             "properties": {
               "schema_version": {
-                "enum": ["1.3", "1.4", "1.5", "1.6", "1.7"]
+                "enum": ["1.3", "1.4", "1.5", "1.6", "1.7", "1.8"]
               },
               "capabilities": {
                 "required": ["product"],
@@ -1205,6 +1267,31 @@
                   }
                 }
               }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": ["discovery"],
+            "properties": {
+              "discovery": {
+                "required": ["sources"],
+                "properties": {
+                  "sources": {
+                    "contains": {
+                      "required": ["type", "row"],
+                      "properties": {
+                        "type": {"const": "listing"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "schema_version": {"const": "1.8"}
             }
           }
         }

@@ -13,6 +13,7 @@ import {
   getPagePreview,
   testTaskRule,
   type PagePreviewResult,
+  type RuleTrialResult,
 } from "../../lib/api";
 import { PreviewSettingsContext } from "../../lib/previewSettings";
 import { PagePreviewLink, PagePreviewProvider } from "./PagePreviewProvider";
@@ -169,6 +170,7 @@ describe("PagePreviewWindow", () => {
       fetchedAt: SAMPLE_TIME,
       archiveSha256: SAMPLE_HASH,
       showValues: false,
+      scope: "product",
     });
     expect(within(report).getByText("未命中")).toBeInTheDocument();
     expect(within(report).getByText("字段类型不符")).toBeInTheDocument();
@@ -181,11 +183,109 @@ describe("PagePreviewWindow", () => {
       fetchedAt: SAMPLE_TIME,
       archiveSha256: SAMPLE_HASH,
       showValues: true,
+      scope: "product",
     });
     fireEvent.click(within(report).getByRole("button", { name: "关闭试跑" }));
     await waitFor(() => expect(trigger).toHaveFocus());
     expect(screen.queryByRole("dialog", { name: "规则试跑" })).not.toBeInTheDocument();
     expect(screen.getByTitle("原网页源码渲染")).toBeInTheDocument();
+  });
+
+  it("switches the rule trial to listing rows and shows row diagnostics", async () => {
+    mockGetPagePreview.mockResolvedValue(archivedPreview());
+    mockTestTaskRule.mockImplementation(async (input): Promise<RuleTrialResult> =>
+      input.scope === "rows"
+        ? {
+            ok: true,
+            rule_id: "shop",
+            rule_version: "1.0.0",
+            fetched_at: SAMPLE_TIME,
+            scope: "rows",
+            validation_reasons: [],
+            rows: {
+              matched: 2,
+              shown: 2,
+              truncated: false,
+              candidates: 1,
+              stats: { candidates: 1, duplicate_link: 1 },
+              items: [
+                {
+                  row_index: 0,
+                  status: "candidate",
+                  ...(input.showValues
+                    ? { id: "SKU-1", url: "https://1.1.1.1/products/a" }
+                    : {}),
+                  fields: {
+                    name: {
+                      source: "card_name",
+                      candidates: [
+                        {
+                          extractor: "css_text",
+                          source: "card_name",
+                          matches: 1,
+                          status: "selected",
+                          ...(input.showValues
+                            ? { before: "Row A", after: "Row A" }
+                            : {}),
+                        },
+                      ],
+                      ...(input.showValues ? { value: "Row A" } : {}),
+                    },
+                    id: {
+                      source: "row_sku",
+                      candidates: [
+                        {
+                          extractor: "css_text",
+                          source: "row_sku",
+                          matches: 1,
+                          status: "selected",
+                        },
+                      ],
+                    },
+                  },
+                },
+                { row_index: 1, status: "duplicate_link", fields: {} },
+              ],
+            },
+          }
+        : {
+            ok: true,
+            rule_id: "shop",
+            rule_version: "1.0.0",
+            fetched_at: SAMPLE_TIME,
+            validation_reasons: [],
+            fields: {},
+          },
+    );
+    renderWindow();
+    await screen.findByTitle("原网页源码渲染");
+    fireEvent.click(screen.getByRole("button", { name: "规则试跑" }));
+    const report = await screen.findByRole("dialog", { name: "规则试跑" });
+    expect(await within(report).findByText("校验通过")).toBeInTheDocument();
+    fireEvent.click(within(report).getByRole("tab", { name: "列表行" }));
+    expect(await within(report).findByText("行提取通过")).toBeInTheDocument();
+    expect(mockTestTaskRule).toHaveBeenLastCalledWith({
+      ...TARGET,
+      fetchedAt: SAMPLE_TIME,
+      archiveSha256: SAMPLE_HASH,
+      showValues: false,
+      scope: "rows",
+    });
+    expect(
+      within(report).getByText(/匹配 2 行，候选 1 个；重复链接 1/),
+    ).toBeInTheDocument();
+    expect(within(report).getByText("重复链接")).toBeInTheDocument();
+    expect(within(report).getByText("行编号")).toBeInTheDocument();
+    expect(within(report).queryByText("最终值 Row A")).not.toBeInTheDocument();
+    fireEvent.click(within(report).getByRole("button", { name: "显示取值预览" }));
+    expect(await within(report).findByText("最终值 Row A")).toBeInTheDocument();
+    expect(mockTestTaskRule).toHaveBeenLastCalledWith({
+      ...TARGET,
+      fetchedAt: SAMPLE_TIME,
+      archiveSha256: SAMPLE_HASH,
+      showValues: true,
+      scope: "rows",
+    });
   });
 
   it("explains another task's archive without issuing a trial request", async () => {

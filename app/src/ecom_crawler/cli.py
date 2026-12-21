@@ -149,6 +149,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rule_test.add_argument("--url", required=True, help="final URL of the saved response")
     rule_test.add_argument(
+        "--scope",
+        choices=("product", "rows"),
+        default="product",
+        help="evaluate product page fields (default) or listing rows from discovery.sources[].row",
+    )
+    rule_test.add_argument(
         "--show-values", action="store_true", help="include bounded previews for reviewed sample values",
     )
 
@@ -1096,7 +1102,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "rule-test":
             from .rule_trial import inspect_rule_sample
 
-            report = inspect_rule_sample(args.rule, args.html, args.url, show_values=args.show_values)
+            report = inspect_rule_sample(
+                args.rule,
+                args.html,
+                args.url,
+                show_values=args.show_values,
+                scope=args.scope,
+            )
             print(json.dumps(report, ensure_ascii=False, indent=2))
             return 0 if report["ok"] else 1
         if args.command == "preflight":

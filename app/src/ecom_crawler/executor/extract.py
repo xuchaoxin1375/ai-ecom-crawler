@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field
 from typing import Any
-from urllib.parse import ParseResult, urljoin, urlparse
+from urllib.parse import ParseResult, urljoin, urlparse, urlunparse
 
 from lxml import etree
 from lxml import html as lxml_html
@@ -106,6 +106,48 @@ class ExtractedProduct:
     @property
     def price_currency(self) -> str:
         return str(self.values.get("price.currency", ""))
+
+
+@dataclass
+class RowCandidate:
+    row_index: int
+    source_url: str
+    identity: str = ""
+    identity_source: str = ""
+    values: dict[str, Any] = field(default_factory=dict)
+    sources: dict[str, str] = field(default_factory=dict)
+    extras: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def to_result(self) -> dict[str, Any]:
+        return {
+            "row_index": self.row_index,
+            "id": self.identity,
+            "id_source": self.identity_source,
+            "values": dict(self.values),
+            "sources": dict(self.sources),
+            "extras": {
+                key: dict(value) for key, value in self.extras.items()
+            },
+        }
+
+
+@dataclass
+class RowDiagnostic:
+    row_index: int
+    status: str
+    link: str = ""
+    identity: str = ""
+    field_diagnostics: FieldDiagnostics = field(default_factory=FieldDiagnostics)
+    values: dict[str, Any] = field(default_factory=dict)
+    sources: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass
+class RowExtraction:
+    matched: int
+    candidates: list[RowCandidate] = field(default_factory=list)
+    stats: dict[str, int] = field(default_factory=dict)
+    diagnostics: list[RowDiagnostic] = field(default_factory=list)
 
 
 class HtmlPage:
@@ -1815,6 +1857,411 @@ def extract_product(
         description_status=status,
         partial_reason=partial_reason,
         missing_reasons=missing_reasons,
+    )
+
+
+class ScopedHtmlPage:
+    """View an HTML page through one row element for row-scoped extractors."""
+
+    def __init__(self, page: HtmlPage, root: etree._Element) -> None:
+        self.page = page
+        self.root = root
+        self.url = page.url
+        self.base_url = page.base_url
+
+    def select(self, selector: Any, path: str = "selector") -> list[etree._Element]:
+        return select_elements(self.root, selector, path)
+
+    def first(self, selector: Any, path: str = "selector") -> etree._Element | None:
+        elements = self.select(selector, path)
+        return elements[0] if elements else None
+
+    def values(self, selector: Any, path: str = "selector") -> list[str]:
+        return select_values(self.root, selector, path)
+
+    def xpath_values(self, expression: str, path: str = "xpath") -> list[Any]:
+        return xpath_values(self.root, expression, path)
+
+
+def _normalize_row_origin(value: str) -> str:
+    parsed = urlparse(value)
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}".rstrip("/")
+
+
+def _normalize_row_url(value: str) -> str:
+    parsed = urlparse(value)
+    return urlunparse(
+        (
+            parsed.scheme.lower(),
+            parsed.netloc.lower(),
+            parsed.path or "/",
+            parsed.params,
+            parsed.query,
+            "",
+        )
+    )
+
+
+def _row_url_allowed(url: str, plan: dict[str, Any]) -> bool:
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    site = plan.get("site") or {}
+    origins = {
+        _normalize_row_origin(origin)
+        for origin in site.get("allowed_origins", [])
+    }
+    if _normalize_row_origin(url) not in origins:
+        return False
+    prefixes = site.get("allowed_path_prefixes", [])
+    if prefixes and not any(parsed.path.startswith(prefix) for prefix in prefixes):
+        return False
+    scope = plan.get("scope") or {}
+    discovery = plan.get("discovery") or {}
+    includes = [re.compile(pattern) for pattern in scope.get("include", [])]
+    excludes = [re.compile(pattern) for pattern in scope.get("exclude", [])]
+    patterns = [
+        re.compile(pattern)
+        for pattern in discovery.get("product_url_patterns", [])
+    ]
+    if includes and not any(pattern.search(parsed.path) for pattern in includes):
+        return False
+    if any(pattern.search(url) for pattern in excludes):
+        return False
+    return not (
+        patterns and not any(pattern.search(parsed.path) for pattern in patterns)
+    )
+
+
+def _row_link(
+    page: HtmlPage,
+    row: etree._Element,
+    selector: Any,
+    plan: dict[str, Any],
+) -> tuple[str, str]:
+    elements = select_elements(
+        row, selector, "discovery.sources[].product_link_selector"
+    )
+    saw_http = False
+    saw_invalid = False
+    for element in elements:
+        href = element.get("href")
+        if href is None:
+            continue
+        text = clean_text(href)
+        if not text:
+            continue
+        try:
+            absolute = urljoin(page.base_url, text)
+            parsed = urlparse(absolute)
+        except ValueError:
+            saw_invalid = True
+            continue
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            saw_invalid = True
+            continue
+        saw_http = True
+        if _row_url_allowed(absolute, plan):
+            return "candidate", _normalize_row_url(absolute)
+    if saw_http:
+        return "out_of_scope_link", ""
+    if saw_invalid:
+        return "invalid_link", ""
+    return "missing_link", ""
+
+
+@dataclass
+class _RowPayload:
+    values: dict[str, Any]
+    sources: dict[str, str]
+    extras: dict[str, dict[str, Any]]
+    identity: str
+    identity_source: str
+
+
+def _extract_row_payload(
+    page: HtmlPage,
+    row: etree._Element,
+    row_config: dict[str, Any],
+    plan: dict[str, Any],
+    *,
+    diagnostics: FieldDiagnostics | None = None,
+) -> _RowPayload:
+    scoped = ScopedHtmlPage(page, row)
+    fields = row_config.get("fields") or {}
+    values: dict[str, Any] = {}
+    sources: dict[str, str] = {}
+    extras: dict[str, dict[str, Any]] = {}
+    price_fields = {
+        key: fields[key]
+        for key in ("price.amount", "price.currency")
+        if key in fields
+    }
+    price_hits: dict[str, FieldHit] = {}
+    if price_fields:
+        price_hits = _extract_price_fields(scoped, price_fields, plan, diagnostics)
+        for hit in price_hits.values():
+            hit.mark_selected()
+    for field_name, spec in fields.items():
+        if field_name in {"price.amount", "price.currency"}:
+            continue
+        hit = extract_field(
+            scoped, field_name, spec, plan, diagnostics=diagnostics
+        )
+        if hit is not None and _has_value(hit.value):
+            values[field_name] = hit.value
+            sources[field_name] = hit.source
+            extras[field_name] = dict(hit.extra)
+
+    site = plan.get("site") or {}
+    locale = str(site.get("locale") or "")
+    amount_hit = price_hits.get("price.amount")
+    currency_hit = price_hits.get("price.currency")
+    amount: float | None = None
+    if amount_hit is not None:
+        raw_amount = amount_hit.value
+        if isinstance(raw_amount, (int, float)) and not isinstance(raw_amount, bool):
+            number = float(raw_amount)
+            amount = number if math.isfinite(number) else None
+        else:
+            amount = parse_number(
+                str(raw_amount),
+                locale=locale,
+                machine=bool(amount_hit.extra.get("machine", True)),
+            )
+        if (
+            (amount is None or amount <= 0)
+            and diagnostics is not None
+            and amount_hit.trace is not None
+        ):
+            amount_hit.trace.status = "invalid_value"
+    currency = ""
+    if currency_hit is not None:
+        currency = normalize_currency(currency_hit.value)
+        if (
+            not re.fullmatch(r"[A-Z]{3}", currency)
+            and diagnostics is not None
+            and currency_hit.trace is not None
+        ):
+            currency_hit.trace.status = "invalid_value"
+    quote_complete = (
+        amount is not None
+        and amount > 0
+        and bool(re.fullmatch(r"[A-Z]{3}", currency))
+        and amount_hit is not None
+        and currency_hit is not None
+    )
+    if quote_complete:
+        values["price.amount"] = amount
+        values["price.currency"] = currency
+        sources["price.amount"] = amount_hit.source
+        sources["price.currency"] = currency_hit.source
+        extras["price.amount"] = dict(amount_hit.extra)
+        extras["price.currency"] = dict(currency_hit.extra)
+    elif (
+        diagnostics is not None
+        and amount_hit is not None
+        and amount_hit.trace is not None
+        and amount_hit.trace.status == "selected"
+    ):
+        amount_hit.trace.status = "selected_without_currency"
+
+    if "name" in values:
+        name = clean_name(
+            str(values["name"]),
+            page_url=page.url,
+            site_names=_site_names(scoped, plan),
+        )
+        if name:
+            values["name"] = name
+        else:
+            values.pop("name", None)
+            sources.pop("name", None)
+            extras.pop("name", None)
+    if "primary_image_url" in values:
+        image = clean_text(str(values["primary_image_url"]))
+        if image:
+            values["primary_image_url"] = urljoin(page.base_url, image)
+        else:
+            values.pop("primary_image_url", None)
+            sources.pop("primary_image_url", None)
+            extras.pop("primary_image_url", None)
+
+    identity = ""
+    identity_source = ""
+    id_spec = row_config.get("id")
+    if isinstance(id_spec, dict):
+        id_hit = extract_field(
+            scoped, "id", id_spec, plan, diagnostics=diagnostics
+        )
+        if id_hit is not None:
+            identity = clean_text(str(id_hit.value))
+            identity_source = id_hit.source if identity else ""
+    return _RowPayload(
+        values=values,
+        sources=sources,
+        extras=extras,
+        identity=identity,
+        identity_source=identity_source,
+    )
+
+
+def extract_rows(
+    page: HtmlPage,
+    row_config: dict[str, Any],
+    plan: dict[str, Any],
+    *,
+    link_selector: Any,
+    limit: int | None = None,
+    collect_diagnostics: bool = False,
+    show_values: bool = False,
+) -> RowExtraction:
+    """Extract one candidate per listing row using row-scoped selectors."""
+    row_elements = page.select(
+        row_config["selector"], "discovery.sources[].row.selector"
+    )
+    stats = {
+        "matched": len(row_elements),
+        "candidates": 0,
+        "duplicate_link": 0,
+        "missing_link": 0,
+        "out_of_scope_link": 0,
+        "invalid_link": 0,
+    }
+    result = RowExtraction(matched=len(row_elements), stats=stats)
+    seen_links: set[str] = set()
+    for index, row in enumerate(row_elements):
+        if limit is not None and len(result.candidates) >= limit:
+            break
+        status, link = _row_link(page, row, link_selector, plan)
+        if status != "candidate":
+            stats[status] = int(stats.get(status, 0)) + 1
+            if collect_diagnostics:
+                result.diagnostics.append(
+                    RowDiagnostic(row_index=index, status=status)
+                )
+            continue
+        duplicate = link in seen_links
+        row_diagnostics = FieldDiagnostics(show_values=show_values) if collect_diagnostics else None
+        payload = (
+            _extract_row_payload(
+                page, row, row_config, plan, diagnostics=row_diagnostics
+            )
+            if (collect_diagnostics or not duplicate)
+            else None
+        )
+        if duplicate:
+            stats["duplicate_link"] += 1
+            if collect_diagnostics and payload is not None:
+                result.diagnostics.append(
+                    RowDiagnostic(
+                        row_index=index,
+                        status="duplicate_link",
+                        link=link,
+                        identity=payload.identity,
+                        field_diagnostics=row_diagnostics or FieldDiagnostics(),
+                        values=dict(payload.values),
+                        sources=dict(payload.sources),
+                    )
+                )
+            continue
+        seen_links.add(link)
+        payload = payload or _extract_row_payload(page, row, row_config, plan)
+        candidate = RowCandidate(
+            row_index=index,
+            source_url=link,
+            identity=payload.identity,
+            identity_source=payload.identity_source,
+            values=dict(payload.values),
+            sources=dict(payload.sources),
+            extras={
+                key: dict(value) for key, value in payload.extras.items()
+            },
+        )
+        result.candidates.append(candidate)
+        stats["candidates"] += 1
+        if collect_diagnostics and row_diagnostics is not None:
+            result.diagnostics.append(
+                RowDiagnostic(
+                    row_index=index,
+                    status="candidate",
+                    link=link,
+                    identity=payload.identity,
+                    field_diagnostics=row_diagnostics,
+                    values=dict(payload.values),
+                    sources=dict(payload.sources),
+                )
+            )
+    return result
+
+
+def apply_row_candidate(
+    product: ExtractedProduct, candidate: dict[str, Any]
+) -> tuple[ExtractedProduct, list[str]]:
+    """Fill missing core product fields from a listing row candidate."""
+    if not isinstance(candidate, dict):
+        return product, []
+    row_values = candidate.get("values")
+    if not isinstance(row_values, dict):
+        return product, []
+    row_sources = candidate.get("sources")
+    if not isinstance(row_sources, dict):
+        row_sources = {}
+    row_extras = candidate.get("extras")
+    if not isinstance(row_extras, dict):
+        row_extras = {}
+    values = dict(product.values)
+    sources = dict(product.sources)
+    extras = {
+        key: dict(value) if isinstance(value, dict) else value
+        for key, value in product.extras.items()
+    }
+    used: list[str] = []
+
+    def take_row_field(field_name: str, row_value: Any) -> None:
+        values[field_name] = row_value
+        label = str(row_sources.get(field_name) or "candidate")
+        sources[field_name] = f"row:{label}"
+        extra = row_extras.get(field_name)
+        extras[field_name] = dict(extra) if isinstance(extra, dict) else {}
+        used.append(field_name)
+
+    for field_name in ("name", "primary_image_url"):
+        if _has_value(values.get(field_name)):
+            continue
+        candidate_value = row_values.get(field_name)
+        if _has_value(candidate_value):
+            take_row_field(field_name, candidate_value)
+
+    detail_amount = values.get("price.amount")
+    detail_currency = str(values.get("price.currency") or "")
+    detail_quote_present = detail_amount is not None and bool(detail_currency)
+    if not detail_quote_present:
+        row_amount = row_values.get("price.amount")
+        row_currency = normalize_currency(row_values.get("price.currency"))
+        row_quote_valid = (
+            isinstance(row_amount, (int, float))
+            and not isinstance(row_amount, bool)
+            and math.isfinite(float(row_amount))
+            and float(row_amount) > 0
+            and bool(re.fullmatch(r"[A-Z]{3}", row_currency))
+        )
+        if row_quote_valid:
+            take_row_field("price.amount", float(row_amount))
+            take_row_field("price.currency", row_currency)
+    return (
+        ExtractedProduct(
+            values=values,
+            sources=sources,
+            extras=extras,
+            description_status=product.description_status,
+            partial_reason=product.partial_reason,
+            missing_reasons=dict(product.missing_reasons),
+        ),
+        used,
     )
 
 

@@ -4220,10 +4220,15 @@ from scratch. The previous rule is available at
   disabled or hidden options; also drop a group when it contains only
   placeholders. `normalize.options.exclude_placeholders` defaults to true; use
   `placeholder_values`/`placeholder_texts` only for site-specific wording.
-- For site-specific text cleanup, use `schema_version: "1.4"`, `"1.5"`, `"1.6"` or `"1.7"` and
+- For site-specific text cleanup, use `schema_version: "1.4"`, `"1.5"`, `"1.6"`, `"1.7"` or `"1.8"` and
   field or fallback `transforms` (`regex_replace`, `strip_prefix/suffix`,
   `replace_literals`, `reject_if`, `accept_if`, ...). Do not write arbitrary
   code or apply transforms to prices or `options`.
+- For listing cards or table rows, use `schema_version: "1.8"` and add `row` to
+  a `listing` source: `selector`, optional `id`, and `fields` from `name`,
+  `price.amount`, `price.currency`, `primary_image_url`. Link selectors run
+  inside each row; row XPath must be relative (start with `.`). Row data only
+  fills missing detail-page core fields; the detail page is still fetched.
 - For image repairs, try `- preset: product_image` before enumerating common
   meta, `srcset` and gallery selectors; add the site's reliable image container
   only when the preset misses it. Relative image URLs are resolved against the
@@ -4369,17 +4374,24 @@ prepopulated `../out/plan/rule.yaml`, so write the new rule yourself.
   `attributes` are only for purchasable options. Drop placeholder prompts such
   as `Select`, `Select First:`, `Please select`, `Choose...`, `value=NULL_` and
   disabled or hidden options; drop a group when it contains only placeholders.
-- For site-specific text cleanup, use `schema_version: "1.4"`, `"1.5"`, `"1.6"` or `"1.7"` and
+- For site-specific text cleanup, use `schema_version: "1.4"`, `"1.5"`, `"1.6"`, `"1.7"` or `"1.8"` and
   field or fallback `transforms` (`regex_replace`, `strip_prefix/suffix`,
   `replace_literals`, `reject_if`, `accept_if`, ...). Do not write arbitrary
   code or apply transforms to prices or `options`.
 - If the page embeds product JSON in a `<script>` node (for example
   `__NEXT_DATA__` or `application/json`), use `embedded_json` with
-  `schema_version: "1.7"`: set `selector` to the script node, optional `index`
-  among multiple matches, and dotted `path`. Only strict JSON is parsed;
-  `window.X = {...}` assignments are not. `price.amount` can use
+  `schema_version: "1.7"` or `"1.8"`: set `selector` to the script node,
+  optional `index` among multiple matches, and dotted `path`. Only strict JSON
+  is parsed; `window.X = {...}` assignments are not. `price.amount` can use
   `take: min_positive`; `price.currency` should come from the same JSON object
   or `site.currency`. Payloads over 1 MiB are rejected.
+- For listing cards or table rows, use `schema_version: "1.8"` and add `row` to
+  a `listing` source: `selector`, optional `id`, and `fields` from `name`,
+  `price.amount`, `price.currency`, `primary_image_url`. Link selectors run
+  inside each row; row XPath must be relative (start with `.`). Row fields
+  support only `css_*`, `xpath_*`, `constant` and `price_pair` (no presets).
+  Row candidates fill missing detail-page core fields only after the detail page
+  is fetched.
 - For images, try `- preset: product_image` before enumerating meta, `srcset`
   and gallery selectors. Relative image URLs are resolved by the host.
 - Validation is candidate smoke plus content audit. Cross-version regression is
@@ -5107,7 +5119,7 @@ Sitemap URLs from robots.txt:
 A generic reference rule is at `../input/reference-rule.yaml`; adapt it, do not
 copy its site or selectors blindly.
 
-## Rule contract (schema_version 1.1, 1.2, 1.3, 1.4, 1.5, 1.6 or 1.7)
+## Rule contract (schema_version 1.1, 1.2, 1.3, 1.4, 1.5, 1.6, 1.7 or 1.8)
 
 Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
 `site`, `scope`, `capabilities`, `discovery`, `fetch`, `extract`, `normalize`,
@@ -5145,7 +5157,7 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
 - Selector values are CSS strings by default. When CSS cannot express the DOM
   (mixed node types, text matching, ancestor/following-sibling axes, or a
   breadcrumb that needs XPath), use `{{xpath: "..."}}` and set
-  `schema_version: "1.6"` or `"1.7"`. Every selector key accepts the same value:
+  `schema_version: "1.6"`, `"1.7"` or `"1.8"`. Every selector key accepts the same value:
   `link_selector`, `product_link_selector`, `next_link.selector`,
   `button_selector`, `container`, `item_selector`, `group_selector`,
   `label_selector`, `option_selector`, `radio_selector`, `selector` and
@@ -5158,7 +5170,7 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
       xpath: "//a[contains(@class, 'product-card')]"
   ```
 
-- `product_source` (optional, Shopify only, requires `schema_version: "1.3"`, `"1.4"`, `"1.5"`, `"1.6"` or `"1.7"`):
+- `product_source` (optional, Shopify only, requires `schema_version: "1.3"`, `"1.4"`, `"1.5"`, `"1.6"`, `"1.7"` or `"1.8"`):
   for a whole-shop catalog, prefer the public `/products.json` when a sample
   confirms the market, price, and fields. Keep `discovery` as the fallback.
   An explicit category or filtered entry uses discovery scoped to that entry.
@@ -5208,9 +5220,9 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   only for `load_more`/`infinite_scroll`, `"1.3"` when `product_source` is
   present, `"1.4"` when field-level `transforms` or `product_image` presets are
   used, `"1.5"` when `option_groups.json_ld` is used, `"1.6"` when any
-  selector uses `{{xpath: ...}}` or an `xpath_*` fallback, and `"1.7"` when an
-  `embedded_json` fallback is used. A later rule may also contain earlier
-  features.
+  selector uses `{{xpath: ...}}` or an `xpath_*` fallback, `"1.7"` when an
+  `embedded_json` fallback is used, and `"1.8"` when a listing `row` is used.
+  A later rule may also contain earlier features.
 - `extract.fields` must cover `name`, `price.amount`, `price.currency`,
   `primary_image_url`, `source_url`; add `description_html`, `category`,
   `brand`, `options` when available. Every field needs an ordered `fallbacks`
@@ -5243,17 +5255,26 @@ Required top-level keys: `schema_version`, `rule_id`, `rule_version`, `kind`,
   with `hasVariant` and the static DOM omits dependent variant groups. DOM
   labels and order define the groups; each variant's `additionalProperty` and
   `size` fill the values; static options are kept and merged. Requires
-  `schema_version: "1.5"`, `"1.6"` or `"1.7"`. JSON-LD may omit paid additions and `#additions`
+  `schema_version: "1.5"`, `"1.6"`, `"1.7"` or `"1.8"`. JSON-LD may omit paid additions and `#additions`
   groups, so it is not proof that the option set is complete. It reads JSON-LD
   only and does not trigger AJAX or a browser.
 - For valid JSON embedded in a `<script>` node (for example `__NEXT_DATA__` or
   an `application/json` block), use `type: embedded_json` with
-  `schema_version: "1.7"`: `selector` chooses the script node, `index: 0`
+  `schema_version: "1.7"` or `"1.8"`: `selector` chooses the script node, `index: 0`
   selects among multiple matched blocks, and `path` is a dotted path (numeric
   segments index lists; omitted indices walk list items in order). Only strict
   JSON is read; assignments such as `window.X = {...}` are not parsed.
   `price.amount` may use `take: min_positive`; bind `price.currency` from the
   same object or the site currency. Payloads over 1 MiB are rejected.
+- For product cards or table rows on a listing page, use `schema_version: "1.8"`
+  and add `row` under a `listing` source: `selector` selects each card/row,
+  `id` is an optional row identity fallback, and `fields` may contain only
+  `name`, `price.amount`, `price.currency`, `primary_image_url`. The source's
+  `product_link_selector` (or `discovery.link_selector`) runs inside each row;
+  row XPath selectors must be relative and start with `.`. Row fields allow only
+  `css_text`, `css_attr`, `css_html`, `xpath_text`, `xpath_attr`, `xpath_html`,
+  `constant`, `price_pair` (no presets). Row candidates fill missing detail-page
+  core fields after the detail page is still fetched and validated.
 - Product descriptions are often split across a narrative block and a
   specification list/table. Do not accept a short microdata summary as the
   complete description when the page also shows specs. Use a `compose` fallback

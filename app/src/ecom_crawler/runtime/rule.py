@@ -13,12 +13,17 @@ from urllib.parse import urlparse
 
 import yaml
 
-from ecom_crawler.executor.manifest import validate_plan
+from ecom_crawler.executor.manifest import (
+    ROW_FIELDS,
+    validate_plan,
+    validate_row_field_spec,
+)
 from ecom_crawler.executor.selector import parse_selector
 
 from .models import TASK_TYPES, utc_now
 
-SCHEMA_VERSIONS = {"1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7"}
+SCHEMA_VERSIONS = {"1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8"}
+LATEST_SCHEMA_VERSIONS = {"1.4", "1.5", "1.6", "1.7", "1.8"}
 RULE_STATUSES = {"candidate", "verified", "deprecated"}
 SUPPORTED_KINDS = {"declarative", "hybrid"}
 SUPPORTED_DISCOVERY = {"entry_links"}
@@ -536,6 +541,21 @@ def _uses_17_features(extract: Any) -> bool:
     return False
 
 
+def _uses_18_features(data: Any) -> bool:
+    if not isinstance(data, dict):
+        return False
+    discovery = data.get("discovery")
+    if not isinstance(discovery, dict):
+        return False
+    sources = discovery.get("sources")
+    return isinstance(sources, list) and any(
+        isinstance(source, dict)
+        and source.get("type") == "listing"
+        and "row" in source
+        for source in sources
+    )
+
+
 def _validate_common(data: dict[str, Any]) -> None:
     unknown = set(data) - REQUIRED_TOP_LEVEL - OPTIONAL_TOP_LEVEL
     if unknown:
@@ -546,29 +566,34 @@ def _validate_common(data: dict[str, Any]) -> None:
 
     if data["schema_version"] not in SCHEMA_VERSIONS:
         raise RuleError(f"unsupported schema_version: {data['schema_version']!r}")
-    if _uses_14_features(data.get("extract")) and data["schema_version"] not in {
-        "1.4",
-        "1.5",
-        "1.6",
-        "1.7",
-    }:
+    if _uses_14_features(data.get("extract")) and data["schema_version"] not in LATEST_SCHEMA_VERSIONS:
         raise RuleError(
-            "extract transforms/presets require schema_version 1.4, 1.5, 1.6 or 1.7"
+            "extract transforms/presets require schema_version 1.4, 1.5, 1.6, 1.7 or 1.8"
         )
     if _uses_15_features(data.get("extract")) and data["schema_version"] not in {
         "1.5",
         "1.6",
         "1.7",
+        "1.8",
     }:
         raise RuleError(
-            "option_groups.json_ld requires schema_version 1.5, 1.6 or 1.7"
+            "option_groups.json_ld requires schema_version 1.5, 1.6, 1.7 or 1.8"
         )
-    if _uses_16_features(data) and data["schema_version"] not in {"1.6", "1.7"}:
+    if _uses_16_features(data) and data["schema_version"] not in {
+        "1.6",
+        "1.7",
+        "1.8",
+    }:
         raise RuleError(
-            "XPath selectors/extractors require schema_version 1.6 or 1.7"
+            "XPath selectors/extractors require schema_version 1.6, 1.7 or 1.8"
         )
-    if _uses_17_features(data.get("extract")) and data["schema_version"] != "1.7":
-        raise RuleError("embedded_json requires schema_version 1.7")
+    if _uses_17_features(data.get("extract")) and data["schema_version"] not in {
+        "1.7",
+        "1.8",
+    }:
+        raise RuleError("embedded_json requires schema_version 1.7 or 1.8")
+    if _uses_18_features(data) and data["schema_version"] != "1.8":
+        raise RuleError("listing row extraction requires schema_version 1.8")
     rule_id = _require_string(data["rule_id"], "rule_id")
     if not RULE_ID_RE.fullmatch(rule_id):
         raise RuleError("rule_id must be lowercase letters, digits and hyphens")
@@ -706,9 +731,10 @@ def _validate_common(data: dict[str, Any]) -> None:
             "1.5",
             "1.6",
             "1.7",
+            "1.8",
         }:
             raise RuleError(
-                "load_more/infinite_scroll require schema_version 1.2, 1.3, 1.4, 1.5, 1.6 or 1.7"
+                "load_more/infinite_scroll require schema_version 1.2, 1.3, 1.4, 1.5, 1.6, 1.7 or 1.8"
             )
 
     output = _require_mapping(data["output"], "output")
@@ -937,7 +963,22 @@ def _validate_sources(value: Any, discovery: dict[str, Any]) -> None:
                     source.get("product_link_selector"),
                     f"{path}.product_link_selector",
                 )
+            if "row" in source:
+                _validate_listing_row(source.get("row"), f"{path}.row")
+                link_selector = source.get("product_link_selector") or discovery.get(
+                    "link_selector"
+                )
+                if link_selector in (None, ""):
+                    raise RuleError(
+                        f"{path} listing row extraction needs product_link_selector "
+                        "or discovery.link_selector"
+                    )
+                _require_relative_selector(
+                    link_selector, f"{path}.product_link_selector"
+                )
             _validate_advance(source.get("advance", {"type": "none"}), path)
+        elif "row" in source:
+            raise RuleError(f"{path}.row is only supported for listing sources")
         if source_type == "html_index":
             has_html_index = True
             _require_string(source.get("url") or source.get("seed"), f"{path}.url")
@@ -1039,6 +1080,51 @@ def _validate_sources(value: Any, discovery: dict[str, Any]) -> None:
         )
     ):
         raise RuleError("html_index source needs link_selector")
+
+
+def _validate_listing_row(value: Any, path: str) -> None:
+    row = _require_mapping(value, path)
+    unknown = set(row) - {"selector", "id", "fields"}
+    if unknown:
+        raise RuleError(
+            f"unknown {path} keys: {', '.join(sorted(unknown))}; "
+            "supported: selector, id, fields"
+        )
+    _require_selector(row.get("selector"), f"{path}.selector")
+    fields = _require_mapping(row.get("fields"), f"{path}.fields")
+    if not fields:
+        raise RuleError(f"{path}.fields must not be empty")
+    unknown_fields = set(fields) - ROW_FIELDS
+    if unknown_fields:
+        raise RuleError(
+            f"unsupported {path}.fields keys: {', '.join(sorted(unknown_fields))}; "
+            f"supported: {sorted(ROW_FIELDS)}"
+        )
+    for field_name, spec in fields.items():
+        try:
+            validate_row_field_spec(field_name, spec, f"{path}.fields.{field_name}")
+        except Exception as exc:  # PlanError from shared field validation
+            raise RuleError(str(exc)) from exc
+    if "id" in row:
+        try:
+            validate_row_field_spec(
+                "id",
+                row.get("id"),
+                f"{path}.id",
+                allow_unrestricted_transforms=True,
+            )
+        except Exception as exc:  # PlanError from shared field validation
+            raise RuleError(str(exc)) from exc
+
+
+def _require_relative_selector(value: Any, name: str) -> Any:
+    try:
+        syntax, expression = parse_selector(value, name)
+    except Exception as exc:  # PlanError from the shared selector parser
+        raise RuleError(str(exc)) from exc
+    if syntax == "xpath" and not expression.startswith("."):
+        raise RuleError(f"{name} must be relative to the row and start with '.'")
+    return value
 
 
 def _validate_advance(value: Any, path: str) -> None:
@@ -1164,9 +1250,16 @@ def _validate_public_json_source(source: dict[str, Any], path: str) -> None:
 
 def _validate_product_source(data: dict[str, Any], fetch: dict[str, Any]) -> None:
     raw = _require_mapping(data.get("product_source"), "product_source")
-    if data["schema_version"] not in {"1.3", "1.4", "1.5", "1.6", "1.7"}:
+    if data["schema_version"] not in {
+        "1.3",
+        "1.4",
+        "1.5",
+        "1.6",
+        "1.7",
+        "1.8",
+    }:
         raise RuleError(
-            "product_source requires schema_version 1.3, 1.4, 1.5, 1.6 or 1.7"
+            "product_source requires schema_version 1.3, 1.4, 1.5, 1.6, 1.7 or 1.8"
         )
     if not data["capabilities"].get("product"):
         raise RuleError("product_source requires capabilities.product=true")

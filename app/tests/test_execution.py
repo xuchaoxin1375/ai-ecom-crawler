@@ -219,6 +219,8 @@ def fixture_server(
                 requests.append(path)
             if pagination_pages is not None and path in pagination_pages:
                 page = pagination_pages[path]
+                if callable(page):
+                    page = page(base)
                 content_type = "text/html" if isinstance(page, str) else "application/json"
                 body = (page if isinstance(page, str) else json.dumps(page)).encode("utf-8")
                 self.send_response(200)
@@ -854,6 +856,383 @@ class ExecutionTests(unittest.TestCase):
                 records[0]["field_issues"],
                 {"brand": "looks_like_availability_text"},
             )
+
+    def _listing_row_rule(self, base: str, *, advance: str = "{type: none}") -> str:
+        template = RULE_TEMPLATE.replace("__BASE__", base)
+        template = template.replace(
+            'schema_version: "1.1"', 'schema_version: "1.8"', 1
+        )
+        start = template.index("\ndiscovery:") + 1
+        end = template.index("\nfetch:") + 1
+        discovery = f'''discovery:
+  sources:
+    - type: listing
+      url: "{base}/list"
+      product_link_selector: "a.product"
+      row:
+        selector: "tr.item"
+        id:
+          fallbacks:
+            - {{type: css_text, selector: ".sku", label: "row_sku"}}
+        fields:
+          name:
+            fallbacks:
+              - {{type: css_text, selector: ".name", label: "card_name"}}
+          price.amount:
+            fallbacks:
+              - {{type: css_text, selector: ".price", label: "card_price"}}
+          price.currency:
+            fallbacks:
+              - {{type: css_text, selector: ".currency", label: "card_currency"}}
+          primary_image_url:
+            fallbacks:
+              - {{type: css_attr, selector: "img[src]", attr: "src", label: "card_image"}}
+      advance: {advance}
+  product_url_patterns: ['^/p[0-9]+\\.html$']
+  url_identity: canonical
+
+'''
+        return template[:start] + discovery + template[end:]
+
+    @staticmethod
+    def _row_listing(index: int, **values: object) -> str:
+        sku = str(values.get("sku", f"SKU-{index}"))
+        href = str(values.get("href", f"/p{index}.html"))
+        cells = [f'<td class="sku">{sku}</td>']
+        link = f'<a class="product" href="{href}">'
+        if values.get("name") is not None:
+            link += f'<span class="name">{values["name"]}</span>'
+        link += "</a>"
+        cells.append(f"<td>{link}</td>")
+        if values.get("price") is not None:
+            cells.append(f'<td class="price">{values["price"]}</td>')
+        if values.get("currency") is not None:
+            cells.append(f'<td class="currency">{values["currency"]}</td>')
+        if values.get("image") is not None:
+            cells.append(f'<td><img src="{values["image"]}"></td>')
+        return f'<tr class="item">{"".join(cells)}</tr>'
+
+    @staticmethod
+    def _row_table(rows: list[str], extra: str = "") -> str:
+        return (
+            '<html><body><table class="products"><tbody>'
+            + "".join(rows)
+            + f"</tbody></table>{extra}</body></html>"
+        )
+
+    @staticmethod
+    def _detail_page(
+        base: str,
+        index: int,
+        *,
+        name: bool = True,
+        price: bool = True,
+        currency: str | None = "GBP",
+        image: bool = True,
+    ) -> str:
+        head = ['<meta property="og:site_name" content="Fixture">']
+        if image:
+            head.append(f'<meta property="og:image" content="{base}/img/d{index}.jpg">')
+        if price:
+            head.append('<meta property="product:price:amount" content="9.00">')
+            head.append(
+                '<meta property="product:pretax_price:amount" content="8.00">'
+            )
+        if currency is not None:
+            head.append(
+                f'<meta property="product:price:currency" content="{currency}">'
+            )
+        head.append(f'<link rel="canonical" href="{base}/p{index}.html">')
+        body = f'<div class="desc"><p>Detail body {index}.</p></div>'
+        if name:
+            body = f"<h1>Detail {index}</h1>" + body
+        return f"<html><head>{''.join(head)}</head><body>{body}</body></html>"
+
+    def _detail_pages(self, configured: dict[str, tuple[int, dict[str, object]]]) -> dict:
+        return {
+            path: (
+                lambda base, index=index, options=options: self._detail_page(
+                    base, index, **options
+                )
+            )
+            for path, (index, options) in configured.items()
+        }
+
+    def test_listing_row_candidates_complete_detail_products(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            listing = self._row_table(
+                [
+                    self._row_listing(
+                        1,
+                        sku="SKU-1",
+                        name="Row One",
+                        price="7.50",
+                        currency="GBP",
+                        image="/img/row1.jpg",
+                    ),
+                    self._row_listing(
+                        2,
+                        sku="SKU-2",
+                        name="Row Two",
+                        price="8.00",
+                        currency="EUR",
+                        image="/img/row2.jpg",
+                    ),
+                    (
+                        '<tr class="item"><td class="currency">GBP</td>'
+                        '<td class="price">10.00</td><td class="sku">SKU-3</td>'
+                        '<td><a class="product" href="/p3.html">'
+                        '<span class="name">Row Three</span></a></td>'
+                        '<td><img src="/img/row3.jpg"></td></tr>'
+                    ),
+                    self._row_listing(
+                        1,
+                        sku="SKU-1-DUP",
+                        name="Duplicate One",
+                        price="99.00",
+                        currency="GBP",
+                    ),
+                    self._row_listing(
+                        9,
+                        sku="SKU-OUT",
+                        href="/category/x.html",
+                        name="Outside",
+                    ),
+                ]
+            )
+            pages = {
+                "/list": listing,
+                **self._detail_pages(
+                    {
+                        "/p1.html": (1, {"price": False}),
+                        "/p2.html": (2, {}),
+                        "/p3.html": (3, {"name": False}),
+                    }
+                ),
+            }
+            requests: list[str] = []
+            with fixture_server(
+                requests=requests, pagination_pages=pages
+            ) as base:
+                rule = root / "rule.yaml"
+                rule.write_text(self._listing_row_rule(base), encoding="utf-8")
+                result = run_and_export(
+                    rule_path=rule,
+                    db_path=root / "tasks.db",
+                    out_root=root / "tasks",
+                    task_id="row-fixture",
+                    task_type="product",
+                    max_products=10,
+                    max_seconds=30,
+                    max_attempts=1,
+                    per_domain_rps=50,
+                )
+            counts = result.task_result["counts"]
+            self.assertEqual(counts["valid_products"], 3)
+            self.assertEqual(counts["failed_products"], 0)
+            self.assertEqual(counts["excluded_products"], 0)
+            assert result.export_dir is not None
+            self.assertEqual(validate_run(result.export_dir), [])
+            self.assertEqual(requests.count("/p1.html"), 1)
+            store = TaskStore(root / "tasks.db")
+            products = {
+                item.url: item for item in store.items("row-fixture", "product")
+            }
+            self.assertEqual(
+                set(products),
+                {
+                    f"{base}/p1.html",
+                    f"{base}/p2.html",
+                    f"{base}/p3.html",
+                },
+            )
+            p1 = products[f"{base}/p1.html"]
+            self.assertEqual(p1.result["price_amount"], 7.5)
+            self.assertEqual(p1.result["price_currency"], "GBP")
+            self.assertEqual(p1.result["row_candidate"]["id"], "SKU-1")
+            self.assertEqual(p1.result["row_candidate"]["row_index"], 0)
+            self.assertEqual(
+                set(p1.result["row_candidate"]["used_fields"]),
+                {"price.amount", "price.currency"},
+            )
+            p1_record = p1.result["product_record"]
+            self.assertEqual(p1_record["field_sources"]["name"], "h1")
+            self.assertEqual(
+                p1_record["field_sources"]["price.amount"], "row:card_price"
+            )
+            self.assertEqual(
+                p1_record["field_sources"]["price.currency"],
+                "row:card_currency",
+            )
+            p2 = products[f"{base}/p2.html"]
+            self.assertEqual(p2.result["price_amount"], 8.0)
+            self.assertEqual(p2.result["price_currency"], "GBP")
+            self.assertEqual(p2.result["row_candidate"]["id"], "SKU-2")
+            self.assertEqual(p2.result["row_candidate"]["used_fields"], [])
+            p2_record = p2.result["product_record"]
+            self.assertFalse(
+                p2_record["field_sources"]["price.amount"].startswith("row:")
+            )
+            p3 = products[f"{base}/p3.html"]
+            self.assertEqual(p3.result["name"], "Row Three")
+            self.assertEqual(p3.result["price_amount"], 8.0)
+            self.assertEqual(p3.result["price_currency"], "GBP")
+            self.assertEqual(p3.result["row_candidate"]["id"], "SKU-3")
+            self.assertEqual(p3.result["row_candidate"]["used_fields"], ["name"])
+            self.assertEqual(
+                p3.result["product_record"]["field_sources"]["name"],
+                "row:card_name",
+            )
+            navigation = {
+                item.url: item
+                for item in store.items("row-fixture", "navigation")
+            }
+            rows_stats = navigation[f"{base}/list"].result["rows"]
+            self.assertEqual(rows_stats["matched"], 5)
+            self.assertEqual(rows_stats["candidates"], 3)
+            self.assertEqual(rows_stats["duplicate_link"], 1)
+            self.assertEqual(rows_stats["out_of_scope_link"], 1)
+
+    def test_row_config_survives_next_link_pagination(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            page_one = self._row_table(
+                [
+                    self._row_listing(
+                        1,
+                        sku="SKU-P1",
+                        name="Page One",
+                        price="5.00",
+                        currency="GBP",
+                        image="/img/row1.jpg",
+                    )
+                ],
+                '<a rel="next" href="/list?p=2">Next</a>',
+            )
+            page_two = self._row_table(
+                [
+                    self._row_listing(
+                        2,
+                        sku="SKU-P2",
+                        name="Page Two",
+                        price="6.00",
+                        currency="GBP",
+                        image="/img/row2.jpg",
+                    ),
+                    self._row_listing(
+                        1,
+                        sku="SKU-P1-AGAIN",
+                        name="Page One Again",
+                        price="5.00",
+                        currency="GBP",
+                    ),
+                ]
+            )
+            pages = {
+                "/list": page_one,
+                "/list?p=2": page_two,
+                **self._detail_pages(
+                    {
+                        "/p1.html": (1, {}),
+                        "/p2.html": (2, {}),
+                    }
+                ),
+            }
+            requests: list[str] = []
+            with fixture_server(
+                requests=requests, pagination_pages=pages
+            ) as base:
+                rule = root / "rule.yaml"
+                rule.write_text(
+                    self._listing_row_rule(base, advance="{type: next_link}"),
+                    encoding="utf-8",
+                )
+                result, _ = run_task(
+                    rule_path=rule,
+                    db_path=root / "tasks.db",
+                    out_root=root / "tasks",
+                    task_id="row-pages",
+                    task_type="product",
+                    max_products=10,
+                    max_seconds=30,
+                    max_attempts=1,
+                    per_domain_rps=50,
+                )
+            self.assertEqual(result["counts"]["valid_products"], 2)
+            store = TaskStore(root / "tasks.db")
+            product_items = store.items("row-pages", "product")
+            self.assertEqual(
+                {item.url for item in product_items},
+                {f"{base}/p1.html", f"{base}/p2.html"},
+            )
+            p2 = next(item for item in product_items if item.url.endswith("/p2.html"))
+            self.assertEqual(p2.result["row_candidate"]["id"], "SKU-P2")
+            navigation = {
+                item.url: item for item in store.items("row-pages", "navigation")
+            }
+            first_nav = navigation[f"{base}/list"]
+            second_nav = navigation[f"{base}/list?p=2"]
+            self.assertEqual(first_nav.result["rows"]["candidates"], 1)
+            self.assertEqual(second_nav.result["rows"]["candidates"], 2)
+            self.assertEqual(second_nav.result["added"], 1)
+            self.assertEqual(second_nav.result["stop"], "natural_end")
+            self.assertEqual(requests.count("/p1.html"), 1)
+
+    def test_row_candidate_does_not_bypass_detail_fetch_or_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            listing = self._row_table(
+                [
+                    self._row_listing(
+                        2,
+                        sku="SKU-NO-NAME",
+                        price="5.00",
+                        currency="GBP",
+                        image="/img/row2.jpg",
+                    ),
+                    self._row_listing(
+                        404,
+                        sku="SKU-404",
+                        name="Missing Detail",
+                        price="6.00",
+                        currency="GBP",
+                        image="/img/row404.jpg",
+                    ),
+                ]
+            )
+            pages = {
+                "/list": listing,
+                **self._detail_pages(
+                    {"/p2.html": (2, {"name": False})}
+                ),
+            }
+            with fixture_server(pagination_pages=pages) as base:
+                rule = root / "rule.yaml"
+                rule.write_text(self._listing_row_rule(base), encoding="utf-8")
+                result, _ = run_task(
+                    rule_path=rule,
+                    db_path=root / "tasks.db",
+                    out_root=root / "tasks",
+                    task_id="row-final",
+                    task_type="product",
+                    max_products=10,
+                    max_seconds=30,
+                    max_attempts=1,
+                    per_domain_rps=50,
+                )
+            counts = result["counts"]
+            self.assertEqual(counts["valid_products"], 0)
+            self.assertEqual(counts["failed_products"], 2)
+            store = TaskStore(root / "tasks.db")
+            items = {item.url: item for item in store.items("row-final", "product")}
+            missing_name = items[f"{base}/p2.html"].result
+            self.assertEqual(missing_name["reason"], "validation_error")
+            self.assertIn("missing_name", missing_name["reasons"])
+            self.assertNotIn("product_record", missing_name)
+            failed_fetch = items[f"{base}/p404.html"].result
+            self.assertEqual(failed_fetch["reason"], "http_404")
+            self.assertNotIn("product_record", failed_fetch)
 
     def test_cli_run_command(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, fixture_server() as base:

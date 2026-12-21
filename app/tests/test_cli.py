@@ -229,6 +229,184 @@ class EmbeddedJsonRuleTrialCliTests(unittest.TestCase):
         self.assertIn("missing_name", report["validation_reasons"])
 
 
+class ListingRowRuleTrialCliTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(directory)
+        ref = (
+            Path(__file__).resolve().parents[1]
+            / "src/ecom_crawler/harness/resources/reference-rule.yaml"
+        )
+        rule = yaml.safe_load(ref.read_text(encoding="utf-8"))
+        rule["schema_version"] = "1.8"
+        rule["discovery"] = {
+            "sources": [
+                {
+                    "type": "listing",
+                    "url": "https://example.com/list",
+                    "product_link_selector": "a.product-link",
+                    "row": {
+                        "selector": "div.row",
+                        "id": {
+                            "fallbacks": [
+                                {
+                                    "type": "css_text",
+                                    "selector": ".sku",
+                                    "label": "row_sku",
+                                }
+                            ]
+                        },
+                        "fields": {
+                            "name": {
+                                "fallbacks": [
+                                    {
+                                        "type": "css_text",
+                                        "selector": ".name",
+                                        "label": "card_name",
+                                    }
+                                ]
+                            },
+                            "price.amount": {
+                                "fallbacks": [
+                                    {
+                                        "type": "css_text",
+                                        "selector": ".price",
+                                        "label": "card_price",
+                                    }
+                                ]
+                            },
+                            "price.currency": {
+                                "fallbacks": [
+                                    {
+                                        "type": "css_text",
+                                        "selector": ".currency",
+                                        "label": "card_currency",
+                                    }
+                                ]
+                            },
+                            "primary_image_url": {
+                                "fallbacks": [
+                                    {
+                                        "type": "css_attr",
+                                        "selector": "img",
+                                        "attr": "src",
+                                        "label": "card_image",
+                                    }
+                                ]
+                            },
+                        },
+                    },
+                }
+            ],
+            "product_url_patterns": ["/products/[^/]+$"],
+            "url_identity": "canonical",
+        }
+        self.rule = self.root / "rule.yaml"
+        self.rule.write_text(
+            yaml.safe_dump(rule, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
+        self.html = self.root / "listing.html"
+        self.html.write_text(
+            '<html><body>'
+            '<div class="row"><span class="sku">SKU-A</span>'
+            '<a class="product-link" href="/products/a?ref=private-value">'
+            '<span class="name">Alpha Secret</span></a>'
+            '<span class="price">12.50</span><span class="currency">USD</span>'
+            '<img src="/img/a.jpg"></div>'
+            '<div class="row"><span class="sku">SKU-DUP</span>'
+            '<a class="product-link" href="/products/a?ref=private-value">'
+            '<span class="name">Duplicate Secret</span></a>'
+            '<span class="price">99.00</span><span class="currency">USD</span></div>'
+            '<div class="row"><span class="sku">SKU-NOLINK</span>'
+            '<span class="name">No Link</span></div>'
+            '</body></html>',
+            encoding="utf-8",
+        )
+
+    def _run(self, *options: str):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = main(
+                [
+                    "rule-test",
+                    "--rule",
+                    str(self.rule),
+                    "--html",
+                    str(self.html),
+                    "--url",
+                    "https://example.com/list",
+                    *options,
+                ]
+            )
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_rows_scope_reports_diagnostics_and_hides_values_by_default(self) -> None:
+        with (
+            mock.patch("socket.getaddrinfo", side_effect=AssertionError("no network")),
+            mock.patch("ecom_crawler.cli.TaskStore", side_effect=AssertionError("no ledger")),
+        ):
+            code, output, error = self._run("--scope", "rows")
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(
+            {path.name for path in self.root.iterdir()},
+            {"rule.yaml", "listing.html"},
+        )
+        report = json.loads(output)
+        self.assertTrue(report["ok"])
+        self.assertEqual(report["scope"], "rows")
+        rows = report["rows"]
+        self.assertEqual(rows["matched"], 3)
+        self.assertEqual(rows["candidates"], 1)
+        self.assertEqual(rows["stats"]["duplicate_link"], 1)
+        self.assertEqual(rows["stats"]["missing_link"], 1)
+        self.assertEqual(
+            [(item["row_index"], item["status"]) for item in rows["items"]],
+            [(0, "candidate"), (1, "duplicate_link"), (2, "missing_link")],
+        )
+        first = rows["items"][0]["fields"]
+        self.assertEqual(first["name"]["source"], "card_name")
+        self.assertEqual(first["name"]["candidates"][0]["status"], "selected")
+        self.assertEqual(first["price.amount"]["candidates"][0]["status"], "selected")
+        self.assertEqual(first["id"]["source"], "row_sku")
+        self.assertNotIn("value", first["name"])
+        for secret in ("Alpha Secret", "Duplicate Secret", "SKU-A", "private-value", "12.5"):
+            self.assertNotIn(secret, output)
+
+    def test_rows_scope_show_values_previews_and_sanitizes_urls(self) -> None:
+        code, output, error = self._run("--scope", "rows", "--show-values")
+        self.assertEqual((code, error), (0, ""))
+        report = json.loads(output)
+        item = report["rows"]["items"][0]
+        fields = item["fields"]
+        self.assertEqual(fields["name"]["value"], "Alpha Secret")
+        self.assertEqual(fields["price.amount"]["value"], 12.5)
+        self.assertEqual(fields["price.currency"]["value"], "USD")
+        self.assertEqual(fields["id"]["value"], "SKU-A")
+        self.assertEqual(fields["primary_image_url"]["value"], "https://example.com/img/a.jpg")
+        self.assertEqual(item["url"], "https://example.com/products/a")
+        self.assertEqual(item["id"], "SKU-A")
+        self.assertNotIn("private-value", output)
+        duplicate = report["rows"]["items"][1]
+        self.assertEqual(duplicate["status"], "duplicate_link")
+        self.assertEqual(duplicate["id"], "SKU-DUP")
+
+    def test_rows_scope_requires_row_configuration(self) -> None:
+        rule = yaml.safe_load(self.rule.read_text(encoding="utf-8"))
+        rule["discovery"].pop("sources")
+        rule["discovery"]["strategies"] = ["entry_links"]
+        rule["discovery"]["entry_url"] = "https://example.com/"
+        rule["discovery"]["link_selector"] = "a.product-link"
+        self.rule.write_text(
+            yaml.safe_dump(rule, allow_unicode=True, sort_keys=False),
+            encoding="utf-8",
+        )
+        code, output, error = self._run("--scope", "rows")
+        self.assertEqual((code, output), (2, ""))
+        self.assertIn("no listing row extraction", error)
+
+
 class CliTests(unittest.TestCase):
     def test_export_validate_and_force(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

@@ -6,7 +6,14 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "../../components/ui/Button";
 import { DataTable, type DataTableColumn } from "../../components/ui/DataTable";
 import { LoadingState } from "../../components/ui/LoadingState";
-import { ApiError, testTaskRule, type RuleTrialCandidate } from "../../lib/api";
+import { Tabs } from "../../components/ui/Tabs";
+import {
+  ApiError,
+  testTaskRule,
+  type RuleTrialCandidate,
+  type RuleTrialResult,
+  type RuleTrialScope,
+} from "../../lib/api";
 import { formatTime } from "../../lib/format";
 
 const fields: Record<string, string> = {
@@ -19,6 +26,7 @@ const fields: Record<string, string> = {
   brand: "品牌",
   category: "分类",
   options: "选项",
+  id: "行编号",
 };
 
 const states: Record<string, string> = {
@@ -49,7 +57,22 @@ const validationLabels: Record<string, string> = {
   challenge_page: "归档内容是访问验证页",
   zero_or_missing_price: "价格为空或不是正数",
   invalid_currency: "币种代码无效",
+  no_rows_matched: "未匹配到任何行",
+  no_row_candidates: "没有可用的商品候选",
 };
+
+const rowStates: Record<string, string> = {
+  candidate: "候选",
+  duplicate_link: "重复链接",
+  missing_link: "缺少链接",
+  out_of_scope_link: "链接超出范围",
+  invalid_link: "链接无效",
+};
+
+const scopeItems = [
+  { key: "product", label: "商品页字段" },
+  { key: "rows", label: "列表行" },
+] as const;
 
 function validationLabel(code: string): string {
   const field = Object.keys(fields).find(
@@ -71,45 +94,74 @@ interface ArchiveSample {
 
 interface CandidateRow {
   id: string;
+  rowLabel?: string;
+  rowStatus?: string;
   field: string;
   candidate?: RuleTrialCandidate;
   quotePath?: string;
   value?: string | number | null;
 }
 
-const columns: DataTableColumn<CandidateRow>[] = [
+const fieldColumn: DataTableColumn<CandidateRow> = {
+  key: "field",
+  header: "字段",
+  width: 115,
+  cell: (row) => fields[row.field] ?? row.field,
+};
+
+const sourceColumn: DataTableColumn<CandidateRow> = {
+  key: "source",
+  header: "候选来源",
+  width: 225,
+  cell: (row) => (
+    <span className="break-all">
+      {row.candidate?.source ?? row.candidate?.extractor ?? "无候选"}
+      {row.quotePath ? (
+        <span className="block font-mono text-xs text-ink-2">{row.quotePath}</span>
+      ) : null}
+    </span>
+  ),
+};
+
+const matchesColumn: DataTableColumn<CandidateRow> = {
+  key: "matches",
+  header: "命中数",
+  width: 75,
+  cell: (row) => row.candidate?.matches ?? "—",
+};
+
+const statusColumn: DataTableColumn<CandidateRow> = {
+  key: "status",
+  header: "结果",
+  width: 155,
+  cell: (row) =>
+    row.candidate ? (states[row.candidate.status] ?? row.candidate.status) : "无取值",
+};
+
+const productColumns: DataTableColumn<CandidateRow>[] = [
+  fieldColumn,
+  sourceColumn,
+  matchesColumn,
+  statusColumn,
+];
+
+const rowColumns: DataTableColumn<CandidateRow>[] = [
   {
-    key: "field",
-    header: "字段",
-    width: 115,
-    cell: (row) => fields[row.field] ?? row.field,
+    key: "row",
+    header: "行",
+    width: 70,
+    cell: (row) => row.rowLabel ?? "—",
   },
   {
-    key: "source",
-    header: "候选来源",
-    width: 225,
-    cell: (row) => (
-      <span className="break-all">
-        {row.candidate?.source ?? row.candidate?.extractor ?? "无候选"}
-        {row.quotePath ? (
-          <span className="block font-mono text-xs text-ink-2">{row.quotePath}</span>
-        ) : null}
-      </span>
-    ),
+    key: "rowStatus",
+    header: "行状态",
+    width: 100,
+    cell: (row) => row.rowStatus ?? "—",
   },
-  {
-    key: "matches",
-    header: "命中数",
-    width: 75,
-    cell: (row) => row.candidate?.matches ?? "—",
-  },
-  {
-    key: "status",
-    header: "结果",
-    width: 155,
-    cell: (row) =>
-      row.candidate ? (states[row.candidate.status] ?? row.candidate.status) : "无取值",
-  },
+  fieldColumn,
+  sourceColumn,
+  matchesColumn,
+  statusColumn,
 ];
 
 const previewColumn: DataTableColumn<CandidateRow> = {
@@ -128,7 +180,90 @@ const previewColumn: DataTableColumn<CandidateRow> = {
   },
 };
 
-function RuleTrialReport({ sample }: { sample: ArchiveSample }) {
+function productRowsFrom(data: RuleTrialResult | undefined): CandidateRow[] {
+  return Object.entries(data?.fields ?? {}).flatMap(
+    ([field, report]): CandidateRow[] =>
+      report.candidates.length > 0
+        ? report.candidates.map((candidate, index) => {
+            const selected = ["selected", "selected_without_currency"].includes(
+              candidate.status,
+            );
+            return {
+              id: `${field}-${index}`,
+              field,
+              candidate,
+              quotePath: selected ? report.quote_path?.join(".") : undefined,
+              value: selected ? report.value : undefined,
+            };
+          })
+        : [{ id: field, field }],
+  );
+}
+
+function rowRowsFrom(data: RuleTrialResult | undefined): CandidateRow[] {
+  return (data?.rows?.items ?? []).flatMap((item): CandidateRow[] => {
+    const rowLabel = `#${item.row_index + 1}`;
+    const rowStatus = rowStates[item.status] ?? item.status;
+    const reports = Object.entries(item.fields);
+    if (reports.length === 0) {
+      return [
+        {
+          id: `row-${item.row_index}`,
+          rowLabel,
+          rowStatus,
+          field: "—",
+        },
+      ];
+    }
+    return reports.flatMap(([field, report]) =>
+      report.candidates.length > 0
+        ? report.candidates.map((candidate, index) => {
+            const selected = ["selected", "selected_without_currency"].includes(
+              candidate.status,
+            );
+            return {
+              id: `${item.row_index}-${field}-${index}`,
+              rowLabel,
+              rowStatus,
+              field,
+              candidate,
+              quotePath: selected ? report.quote_path?.join(".") : undefined,
+              value: selected ? report.value : undefined,
+            };
+          })
+        : [
+            {
+              id: `${item.row_index}-${field}`,
+              rowLabel,
+              rowStatus,
+              field,
+            },
+          ],
+    );
+  });
+}
+
+function rowSummary(data: RuleTrialResult): string | null {
+  const rows = data.rows;
+  if (!rows) return null;
+  const parts = [`匹配 ${rows.matched} 行，候选 ${rows.candidates} 个`];
+  for (const [key, value] of Object.entries(rows.stats)) {
+    if (key === "candidates" || !value) continue;
+    parts.push(`${rowStates[key] ?? key} ${value}`);
+  }
+  if (rows.truncated) parts.push(`仅显示前 ${rows.shown} 行`);
+  return parts.join("；");
+}
+
+function RuleTrialReport({
+  sample,
+  scope,
+  onScopeChange,
+}: {
+  sample: ArchiveSample;
+  scope: RuleTrialScope;
+  onScopeChange: (scope: RuleTrialScope) => void;
+}) {
   const [showValues, setShowValues] = useState(false);
   const result = useQuery({
     queryKey: [
@@ -138,60 +273,33 @@ function RuleTrialReport({ sample }: { sample: ArchiveSample }) {
       sample.archiveSha256,
       sample.fetchedAt,
       showValues,
+      scope,
     ],
-    queryFn: () => testTaskRule({ ...sample, showValues }),
+    queryFn: () => testTaskRule({ ...sample, showValues, scope }),
     retry: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     gcTime: 0,
-    placeholderData: (previous) => previous,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey.at(-1) === scope ? previousData : undefined,
   });
-  if (result.isPending) return <LoadingState label="正在试跑归档页面…" />;
-  if (result.isError) {
-    return (
-      <div className="space-y-2">
-        <p role="alert">
-          {result.error instanceof ApiError
-            ? result.error.message
-            : "暂时无法试跑该归档。"}
-        </p>
-        <Button variant="secondary" size="sm" onClick={() => void result.refetch()}>
-          重试
-        </Button>
-      </div>
-    );
-  }
-
+  const isRows = scope === "rows";
   const data = result.data;
-  const rows = Object.entries(data.fields).flatMap(([field, report]): CandidateRow[] =>
-    report.candidates.length > 0
-      ? report.candidates.map((candidate, index) => {
-          const selected = ["selected", "selected_without_currency"].includes(
-            candidate.status,
-          );
-          return {
-            id: `${field}-${index}`,
-            field,
-            candidate,
-            quotePath: selected ? report.quote_path?.join(".") : undefined,
-            value: selected ? report.value : undefined,
-          };
-        })
-      : [{ id: field, field }],
-  );
+  const rows = isRows ? rowRowsFrom(data) : productRowsFrom(data);
+  const summary = isRows && data ? rowSummary(data) : null;
+  const tableColumns = isRows ? rowColumns : productColumns;
+
   return (
     <div className="space-y-3" aria-busy={result.isFetching}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p role="status">
-          <strong>{data.ok ? "校验通过" : "校验未通过"}</strong>
-          <span className="ml-2 break-all text-ink-2">
-            {data.rule_id}@{data.rule_version}
-          </span>
-          <span className="ml-2 whitespace-nowrap text-ink-2">
-            {formatTime(data.fetched_at)}
-          </span>
-        </p>
-        {rows.length > 0 && (
+        <Tabs
+          items={scopeItems}
+          value={scope}
+          onChange={onScopeChange}
+          ariaLabel="试跑范围"
+          size="sm"
+        />
+        {data && rows.length > 0 && (
           <Button
             variant="secondary"
             size="sm"
@@ -202,24 +310,59 @@ function RuleTrialReport({ sample }: { sample: ArchiveSample }) {
           </Button>
         )}
       </div>
-      {data.validation_reasons.length > 0 && (
-        <ul className="list-disc space-y-0.5 pl-5 text-danger">
-          {data.validation_reasons.map((reason) => (
-            <li key={reason}>{validationLabel(reason)}</li>
-          ))}
-        </ul>
-      )}
-      {rows.length > 0 && (
-        <DataTable
-          caption="规则试跑字段明细"
-          rows={rows}
-          columns={showValues ? [...columns, previewColumn] : columns}
-          rowKey={(row) => row.id}
-          mobileCards
-          cardTitleKey="field"
-          headerTopClassName="top-0"
-        />
-      )}
+      {result.isPending ? (
+        <LoadingState label="正在试跑归档页面…" />
+      ) : result.isError ? (
+        <div className="space-y-2">
+          <p role="alert">
+            {result.error instanceof ApiError
+              ? result.error.message
+              : "暂时无法试跑该归档。"}
+          </p>
+          <Button variant="secondary" size="sm" onClick={() => void result.refetch()}>
+            重试
+          </Button>
+        </div>
+      ) : data ? (
+        <>
+          <p role="status">
+            <strong>
+              {isRows
+                ? data.ok
+                  ? "行提取通过"
+                  : "行提取未通过"
+                : data.ok
+                  ? "校验通过"
+                  : "校验未通过"}
+            </strong>
+            <span className="ml-2 break-all text-ink-2">
+              {data.rule_id}@{data.rule_version}
+            </span>
+            <span className="ml-2 whitespace-nowrap text-ink-2">
+              {formatTime(data.fetched_at)}
+            </span>
+          </p>
+          {summary ? <p className="text-xs text-ink-2">{summary}</p> : null}
+          {data.validation_reasons.length > 0 && (
+            <ul className="list-disc space-y-0.5 pl-5 text-danger">
+              {data.validation_reasons.map((reason) => (
+                <li key={reason}>{validationLabel(reason)}</li>
+              ))}
+            </ul>
+          )}
+          {rows.length > 0 && (
+            <DataTable
+              caption={isRows ? "规则试跑列表行明细" : "规则试跑字段明细"}
+              rows={rows}
+              columns={showValues ? [...tableColumns, previewColumn] : tableColumns}
+              rowKey={(row) => row.id}
+              mobileCards
+              cardTitleKey={isRows ? "rowLabel" : "field"}
+              headerTopClassName="top-0"
+            />
+          )}
+        </>
+      ) : null}
     </div>
   );
 }
@@ -231,6 +374,7 @@ export function RuleTrialDialog({
   sample: ArchiveSample | null;
   loading: boolean;
 }) {
+  const [scope, setScope] = useState<RuleTrialScope>("product");
   return (
     <Dialog.Root>
       <Dialog.Trigger asChild>
@@ -261,6 +405,8 @@ export function RuleTrialDialog({
               <RuleTrialReport
                 key={`${sample.archiveSha256}:${sample.fetchedAt}`}
                 sample={sample}
+                scope={scope}
+                onScopeChange={setScope}
               />
             ) : (
               <p>

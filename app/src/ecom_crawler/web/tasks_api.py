@@ -993,7 +993,9 @@ def register_task_routes(
             rule = load_rule(rule_path, expected_manifest_sha256=expected_digest)
         except (RuleError, OSError, UnicodeError) as exc:
             raise _error("RULE_UNAVAILABLE", "运行绑定的规则文件已变更或无法读取。", 409) from exc
-        if rule.kind != "declarative" or rule.product_source:
+        if rule.kind != "declarative" or (
+            payload.scope == "product" and rule.product_source
+        ):
             raise _error("RULE_TEST_UNSUPPORTED", "此入口适用于使用 HTML 字段提取的声明式商品规则。", 422)
         if (rule.rule_id, rule.rule_version) != (task.plan_id, task.plan_version) or (
             task.rule_package_sha256 and task.rule_package_sha256 != expected_digest
@@ -1019,7 +1021,13 @@ def register_task_routes(
         except ContractError as exc:
             raise _error("RULE_TEST_SCOPE", "归档的最终地址超出了规则范围。", 400) from exc
         try:
-            report = inspect_rule_html(rule, archive.body, archive.final_url, show_values=payload.show_values)
+            report = inspect_rule_html(
+                rule,
+                archive.body,
+                archive.final_url,
+                show_values=payload.show_values,
+                scope=payload.scope,
+            )
         except (ContractError, RuleError) as exc:
             raise _error("RULE_TEST_FAILED", "该归档无法按绑定规则试跑，请检查规则包和样本。", 422) from exc
         response.headers["Cache-Control"] = "no-store"

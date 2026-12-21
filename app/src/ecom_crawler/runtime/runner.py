@@ -24,7 +24,12 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 from ecom_crawler.bridge import export_description_status
-from ecom_crawler.executor.extract import HtmlPage, extract_product
+from ecom_crawler.executor.extract import (
+    HtmlPage,
+    apply_row_candidate,
+    extract_product,
+    extract_rows,
+)
 from ecom_crawler.executor.normalize import csv_safe, format_price
 from ecom_crawler.executor.runner import (
     CSV_COLUMNS,
@@ -529,7 +534,7 @@ class TaskRunner:
                 result = get_listing(
                     item.url,
                     advance=advance,
-                    item_selector=self._listing_selector(item),
+                    item_selector=self._listing_item_selector(item, advance),
                     item_type=item.item_type,
                 )
             else:
@@ -627,6 +632,11 @@ class TaskRunner:
         if prefetch is not None:
             try:
                 html_product = extract_product(page, plan)
+                row_candidate = item.result.get("row_candidate")
+                if isinstance(row_candidate, dict):
+                    html_product, _ = apply_row_candidate(
+                        html_product, row_candidate
+                    )
             except Exception as exc:  # noqa: BLE001 - JSON product remains usable
                 return self._finish_shopify_prefetch(
                     item,
@@ -637,6 +647,10 @@ class TaskRunner:
                 item, prefetch, html_product=html_product
             )
         product = extract_product(page, plan)
+        row_candidate = item.result.get("row_candidate")
+        row_used: list[str] = []
+        if isinstance(row_candidate, dict):
+            product, row_used = apply_row_candidate(product, row_candidate)
         reasons = validate_product(product, plan)
         if reasons:
             business_reasons = [reason for reason in reasons if reason == "zero_or_missing_price"]
@@ -658,13 +672,18 @@ class TaskRunner:
         product.values["source_url"] = canonical
         record = build_record(product)
         payload = _record_payload(record)
-        return "DONE", {
+        result_payload: dict[str, Any] = {
             "status": "valid",
             "name": record.name,
             "price_amount": record.price_amount,
             "price_currency": record.price_currency,
             "product": payload,
         }
+        if isinstance(row_candidate, dict):
+            result_payload["row_candidate"] = _row_candidate_summary(
+                row_candidate, row_used
+            )
+        return "DONE", result_payload
 
     def _process_public_json(
         self, item: WorkItem, result: Any
@@ -1101,6 +1120,28 @@ class TaskRunner:
                     return selector
         return self.rule.discovery.get("link_selector") or ""
 
+    def _listing_row_config(self, item: WorkItem) -> dict[str, Any] | None:
+        row = item.result.get("row_extract")
+        if isinstance(row, dict) and row:
+            return row
+        for source in self.rule.sources:
+            if str(source.get("type")) != "listing":
+                continue
+            source_url = str(source.get("url") or source.get("seed") or "")
+            if source_url and _normalize_url(source_url) == item.normalized_url:
+                source_row = source.get("row")
+                if isinstance(source_row, dict):
+                    return dict(source_row)
+        return None
+
+    def _listing_item_selector(
+        self, item: WorkItem, advance: dict[str, Any]
+    ) -> Any:
+        row_config = self._listing_row_config(item)
+        if row_config:
+            return advance.get("item_selector") or row_config.get("selector") or ""
+        return self._listing_selector(item)
+
     def _process_listing(
         self, item: WorkItem, result: Any
     ) -> tuple[str, dict[str, Any]]:
@@ -1109,16 +1150,38 @@ class TaskRunner:
         if remaining <= 0:
             return "DONE", {"links": 0, "added": 0, "limit_reached": True}
         selector = self._listing_selector(item)
-        urls = discover_urls(
-            page,
-            self.rule.raw,
-            limit=remaining,
-            selector=selector or None,
-        )
-        added = 0
-        for url in urls:
-            if self._add_product_item(url, parent=item.url, source="listing"):
-                added += 1
+        row_config = self._listing_row_config(item)
+        rows_stats: dict[str, int] | None = None
+        if row_config:
+            extracted = extract_rows(
+                page,
+                row_config,
+                self.rule.product_plan(),
+                link_selector=selector,
+                limit=remaining,
+            )
+            rows_stats = dict(extracted.stats)
+            urls = [candidate.source_url for candidate in extracted.candidates]
+            added = 0
+            for candidate in extracted.candidates:
+                if self._add_product_item(
+                    candidate.source_url,
+                    parent=item.url,
+                    source="listing",
+                    result={"row_candidate": candidate.to_result()},
+                ):
+                    added += 1
+        else:
+            urls = discover_urls(
+                page,
+                self.rule.raw,
+                limit=remaining,
+                selector=selector or None,
+            )
+            added = 0
+            for url in urls:
+                if self._add_product_item(url, parent=item.url, source="listing"):
+                    added += 1
         advance = self._listing_advance(item) or {"type": "none"}
         advance_type = advance.get("type")
         current = int(item.result.get("page", 1))
@@ -1144,6 +1207,8 @@ class TaskRunner:
             "stop": stop,
             "advance": advance,
         }
+        if rows_stats is not None:
+            payload["rows"] = rows_stats
         advance_stats = result.meta.get("advance")
         if advance_stats:
             payload["advance"] = advance_stats
@@ -1413,15 +1478,18 @@ class TaskRunner:
                     value = query.get(param, "")
                     if re.fullmatch(r"[0-9]{1,9}", value) and int(value) > 0:
                         page = int(value)
+                listing_result: dict[str, Any] = {
+                    "advance": advance,
+                    "page": page,
+                    "link_selector": source.get("product_link_selector")
+                    or self.rule.discovery.get("link_selector", ""),
+                }
+                if isinstance(source.get("row"), dict):
+                    listing_result["row_extract"] = dict(source["row"])
                 self._add_navigation(
                     url,
                     source="listing",
-                    result={
-                        "advance": advance,
-                        "page": page,
-                        "link_selector": source.get("product_link_selector")
-                        or self.rule.discovery.get("link_selector", ""),
-                    },
+                    result=listing_result,
                 )
             elif source_type == "html_index":
                 url = str(source.get("url") or source.get("seed") or "")
@@ -2669,6 +2737,18 @@ class TaskRunner:
 
     def _append_jsonl(self, path: Path, payload: dict[str, Any]) -> None:
         append_jsonl(path, payload, lock=self._write_lock)
+
+
+def _row_candidate_summary(
+    candidate: dict[str, Any], used_fields: list[str]
+) -> dict[str, Any]:
+    summary: dict[str, Any] = {"used_fields": list(used_fields)}
+    if "row_index" in candidate:
+        summary["row_index"] = candidate["row_index"]
+    if candidate.get("id"):
+        summary["id"] = candidate["id"]
+        summary["id_source"] = candidate.get("id_source") or ""
+    return summary
 
 
 def recovery_takeover(task: Task) -> dict[str, int]:

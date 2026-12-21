@@ -19,6 +19,7 @@ import type {
   PreferencesValidation,
   PreviewSettings,
   RuleTrialResult,
+  RuleTrialScope,
   SystemAccessResponse,
   SystemCollectionSlots,
   SystemInfo,
@@ -108,6 +109,7 @@ export function testTaskRule(input: {
   fetchedAt: string;
   archiveSha256: string;
   showValues: boolean;
+  scope?: RuleTrialScope;
 }): Promise<RuleTrialResult> {
   return sendJson<RuleTrialResult>(
     `/api/tasks/${encodeURIComponent(input.taskId)}/rule-test`,
@@ -117,6 +119,7 @@ export function testTaskRule(input: {
       fetched_at: input.fetchedAt,
       archive_sha256: input.archiveSha256,
       show_values: input.showValues,
+      scope: input.scope ?? "product",
     },
   );
 }

@@ -451,6 +451,282 @@ class XPathPreflightReportTest(PreflightTestCase):
         )
 
 
+class ListingRowRuleReportTest(PreflightTestCase):
+    def _payload(self) -> dict:
+        payload = yaml.safe_load(DECLARATIVE_RULE)
+        payload["schema_version"] = "1.8"
+        payload["discovery"] = {
+            "sources": [
+                {
+                    "type": "listing",
+                    "url": "http://example.test/list",
+                    "product_link_selector": "a.product",
+                    "row": {
+                        "selector": "tr.product",
+                        "id": {
+                            "fallbacks": [
+                                {
+                                    "type": "css_text",
+                                    "selector": ".sku",
+                                    "label": "row_sku",
+                                }
+                            ],
+                            "transforms": [
+                                {"op": "strip_prefix", "value": "Ref: "}
+                            ],
+                        },
+                        "fields": {
+                            "name": {
+                                "fallbacks": [
+                                    {
+                                        "type": "css_text",
+                                        "selector": ".name",
+                                        "label": "card_name",
+                                    }
+                                ]
+                            },
+                            "price.amount": {
+                                "fallbacks": [
+                                    {
+                                        "type": "css_text",
+                                        "selector": ".price",
+                                        "label": "card_price",
+                                    }
+                                ]
+                            },
+                            "price.currency": {
+                                "fallbacks": [
+                                    {
+                                        "type": "css_text",
+                                        "selector": ".currency",
+                                        "label": "card_currency",
+                                    }
+                                ]
+                            },
+                            "primary_image_url": {
+                                "fallbacks": [
+                                    {
+                                        "type": "css_attr",
+                                        "selector": "img",
+                                        "attr": "src",
+                                        "label": "card_image",
+                                    }
+                                ]
+                            },
+                        },
+                    },
+                }
+            ],
+            "product_url_patterns": [r"^/product/[^/]+\.html$"],
+            "url_identity": "canonical",
+        }
+        return payload
+
+    def _validator(self):
+        schema_path = (
+            Path(__file__).resolve().parents[2] / "docs/schema/manifest.schema.json"
+        )
+        schema = yaml.safe_load(schema_path.read_text(encoding="utf-8"))
+        return jsonschema.Draft202012Validator(
+            {"$ref": "#/$defs/rulePackage", "$defs": schema["$defs"]}
+        )
+
+    def test_accepts_listing_row_with_schema_18(self) -> None:
+        payload = self._payload()
+        payload["discovery"]["sources"][0]["product_link_selector"] = {
+            "xpath": ".//a[@class='product']"
+        }
+        rule_path = self.write_rule(
+            "listing-row",
+            yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
+        )
+        self.assertEqual(
+            list(self._validator().iter_errors(payload)),
+            [],
+            [error.message for error in self._validator().iter_errors(payload)],
+        )
+        report = preflight_rule(rule_path)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertEqual(report["schema_version"], "1.8")
+        self.assertEqual(report["selectors"]["errors"], [])
+
+    def test_rejects_listing_row_under_schema_17(self) -> None:
+        payload = self._payload()
+        payload["schema_version"] = "1.7"
+        rule_path = self.write_rule(
+            "listing-row-old",
+            yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
+        )
+        with self.assertRaisesRegex(RuleError, "listing row extraction"):
+            load_rule(rule_path)
+        report = preflight_rule(rule_path)
+        self.assertFalse(report["ok"])
+        self.assertTrue(
+            any(
+                "listing row extraction" in (item.get("message") or "")
+                for item in report["errors"]
+            ),
+            report["errors"],
+        )
+        errors = list(self._validator().iter_errors(payload))
+        self.assertTrue(errors, "schema 1.7 must reject listing row extraction")
+
+    def test_rejects_invalid_row_fields_extractors_and_selectors(self) -> None:
+        cases: list[tuple[str, dict]] = []
+
+        def mutated(mutate) -> dict:
+            payload = self._payload()
+            mutate(payload)
+            return payload
+
+        cases.append(
+            (
+                "empty fields",
+                mutated(
+                    lambda p: p["discovery"]["sources"][0]["row"].update(
+                        {"fields": {}}
+                    )
+                ),
+            )
+        )
+        cases.append(
+            (
+                "unsupported field",
+                mutated(
+                    lambda p: p["discovery"]["sources"][0]["row"]["fields"].update(
+                        {
+                            "description_html": {
+                                "fallbacks": [
+                                    {"type": "css_text", "selector": ".desc"}
+                                ]
+                            }
+                        }
+                    )
+                ),
+            )
+        )
+        cases.append(
+            (
+                "page-level extractor",
+                mutated(
+                    lambda p: p["discovery"]["sources"][0]["row"]["fields"]["name"].update(
+                        {
+                            "fallbacks": [
+                                {
+                                    "type": "embedded_json",
+                                    "selector": "script",
+                                    "path": "product.name",
+                                }
+                            ]
+                        }
+                    )
+                ),
+            )
+        )
+        cases.append(
+            (
+                "preset",
+                mutated(
+                    lambda p: p["discovery"]["sources"][0]["row"]["fields"][
+                        "primary_image_url"
+                    ].update({"fallbacks": [{"preset": "product_image"}]})
+                ),
+            )
+        )
+        cases.append(
+            (
+                "absolute row xpath",
+                mutated(
+                    lambda p: p["discovery"]["sources"][0]["row"]["fields"]["name"].update(
+                        {
+                            "fallbacks": [
+                                {
+                                    "type": "xpath_text",
+                                    "xpath": "//span[@class='name']/text()",
+                                }
+                            ]
+                        }
+                    )
+                ),
+            )
+        )
+        cases.append(
+            (
+                "absolute link xpath",
+                mutated(
+                    lambda p: p["discovery"]["sources"][0].update(
+                        {"product_link_selector": {"xpath": "//a[@class='product']"}}
+                    )
+                ),
+            )
+        )
+        cases.append(
+            (
+                "unknown row key",
+                mutated(
+                    lambda p: p["discovery"]["sources"][0]["row"].update(
+                        {"unexpected": True}
+                    )
+                ),
+            )
+        )
+        cases.append(
+            (
+                "row on entry links",
+                mutated(
+                    lambda p: p["discovery"].update(
+                        {
+                            "sources": [
+                                {
+                                    "type": "entry_links",
+                                    "url": "http://example.test/",
+                                    "link_selector": "a.product",
+                                    "row": {"selector": "div.product", "fields": {"name": {"fallbacks": [{"type": "css_text", "selector": ".name"}]}}},
+                                }
+                            ]
+                        }
+                    )
+                ),
+            )
+        )
+        for index, (label, payload) in enumerate(cases):
+            with self.subTest(label=label):
+                rule_path = self.write_rule(
+                    f"listing-row-bad-{index}",
+                    yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
+                )
+                with self.assertRaises(RuleError):
+                    load_rule(rule_path)
+
+    def test_preflight_reports_invalid_row_field_selector(self) -> None:
+        payload = self._payload()
+        payload["discovery"]["sources"][0]["row"]["fields"]["name"]["fallbacks"][0][
+            "selector"
+        ] = "span["
+        rule_path = self.write_rule(
+            "listing-row-bad-selector",
+            yaml.safe_dump(payload, allow_unicode=True, sort_keys=False),
+        )
+        report = preflight_rule(rule_path)
+        self.assertFalse(report["ok"])
+        self.assertTrue(
+            any(
+                item["code"] == "SELECTOR_INVALID"
+                and "row.fields.name" in item.get("path", "")
+                for item in report["errors"]
+            ),
+            report["errors"],
+        )
+
+    def test_schema_rejects_unknown_row_field(self) -> None:
+        payload = self._payload()
+        payload["discovery"]["sources"][0]["row"]["fields"]["description_html"] = {
+            "fallbacks": [{"type": "css_text", "selector": ".desc"}]
+        }
+        errors = list(self._validator().iter_errors(payload))
+        self.assertTrue(errors)
+
+
 class EmbeddedJsonRuleReportTest(PreflightTestCase):
     def _payload(self) -> dict:
         payload = yaml.safe_load(DECLARATIVE_RULE)

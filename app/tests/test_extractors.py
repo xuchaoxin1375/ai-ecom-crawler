@@ -4,7 +4,15 @@ import json
 import unittest
 from unittest import mock
 
-from ecom_crawler.executor.extract import FieldDiagnostics, HtmlPage, extract_field, extract_product
+from ecom_crawler.executor.extract import (
+    ExtractedProduct,
+    FieldDiagnostics,
+    HtmlPage,
+    apply_row_candidate,
+    extract_field,
+    extract_product,
+    extract_rows,
+)
 
 
 def _page(offers: list[float]) -> HtmlPage:
@@ -1482,6 +1490,372 @@ class EmbeddedJsonExtractionTests(unittest.TestCase):
             [item.status for item in diagnostics.candidates["name"]],
             ["transform_rejected", "selected"],
         )
+
+
+class RowExtractionTests(unittest.TestCase):
+    BASE = "https://example.test"
+
+    def _plan(self, *, currency: str = "EUR") -> dict:
+        return {
+            "site": {
+                "name": "Shop",
+                "locale": "en-US",
+                "currency": currency,
+                "allowed_origins": [self.BASE],
+                "allowed_path_prefixes": ["/"],
+            },
+            "scope": {"include": [], "exclude": []},
+            "discovery": {
+                "product_url_patterns": [r"^/products/[^/]+\.html$"],
+            },
+            "extract": {"fields": {}},
+        }
+
+    def _row_config(self) -> dict:
+        return {
+            "selector": "table.products tbody tr.item",
+            "id": {
+                "fallbacks": [
+                    {"type": "css_text", "selector": ".sku", "label": "row_sku"}
+                ]
+            },
+            "fields": {
+                "name": {
+                    "fallbacks": [
+                        {"type": "css_text", "selector": ".name", "label": "card_name"}
+                    ]
+                },
+                "price.amount": {
+                    "fallbacks": [
+                        {
+                            "type": "css_text",
+                            "selector": ".price",
+                            "label": "card_price",
+                        }
+                    ]
+                },
+                "price.currency": {
+                    "fallbacks": [
+                        {
+                            "type": "css_text",
+                            "selector": ".currency",
+                            "label": "card_currency",
+                        }
+                    ]
+                },
+                "primary_image_url": {
+                    "fallbacks": [
+                        {
+                            "type": "css_attr",
+                            "selector": "img",
+                            "attr": "src",
+                            "label": "card_image",
+                        }
+                    ]
+                },
+            },
+        }
+
+    def test_rows_keep_identity_link_and_quote_bound_to_each_row(self) -> None:
+        html = """
+        <table class="products"><tbody>
+          <tr class="item"><td class="sku">SKU-A</td>
+            <td><a class="product" href="/products/a.html"><span class="name">Alpha</span></a></td>
+            <td class="price">10,50</td><td class="currency">EUR</td>
+            <td><img src="/img/a.jpg"></td></tr>
+          <tr class="item"><td class="sku">SKU-B</td>
+            <td><a class="product" href="/products/b.html"><span class="name">Beta</span></a></td>
+            <td></td><td></td><td><img src="/img/b.jpg"></td></tr>
+          <tr class="item"><td class="currency">USD</td><td class="sku">SKU-C</td>
+            <td class="price">30.00</td>
+            <td><a class="product" href="/products/c.html"><span class="name">Gamma</span></a></td>
+            <td><img src="/img/c.jpg"></td></tr>
+          <tr class="item"><td class="sku">SKU-A2</td>
+            <td><a class="product" href="/products/a.html"><span class="name">Alpha again</span></a></td>
+            <td class="price">99</td><td class="currency">EUR</td></tr>
+          <tr class="item"><td class="sku">SKU-N</td><td class="name">No link</td></tr>
+          <tr class="item"><td class="sku">SKU-X</td>
+            <td><a class="product" href="/category/other.html"><span class="name">Outside</span></a></td></tr>
+        </tbody></table>
+        """
+        page = HtmlPage(html, f"{self.BASE}/list")
+        result = extract_rows(
+            page,
+            self._row_config(),
+            self._plan(),
+            link_selector="a.product",
+            collect_diagnostics=True,
+        )
+        self.assertEqual(result.matched, 6)
+        self.assertEqual(result.stats["candidates"], 3)
+        self.assertEqual(result.stats["duplicate_link"], 1)
+        self.assertEqual(result.stats["missing_link"], 1)
+        self.assertEqual(result.stats["out_of_scope_link"], 1)
+        self.assertEqual(
+            [(item.source_url, item.identity) for item in result.candidates],
+            [
+                (f"{self.BASE}/products/a.html", "SKU-A"),
+                (f"{self.BASE}/products/b.html", "SKU-B"),
+                (f"{self.BASE}/products/c.html", "SKU-C"),
+            ],
+        )
+        first, second, third = result.candidates
+        self.assertEqual(
+            first.values,
+            {
+                "name": "Alpha",
+                "price.amount": 10.5,
+                "price.currency": "EUR",
+                "primary_image_url": f"{self.BASE}/img/a.jpg",
+            },
+        )
+        self.assertEqual(second.values.get("name"), "Beta")
+        self.assertNotIn("price.amount", second.values)
+        self.assertNotIn("price.currency", second.values)
+        self.assertEqual(
+            third.values,
+            {
+                "name": "Gamma",
+                "price.amount": 30.0,
+                "price.currency": "USD",
+                "primary_image_url": f"{self.BASE}/img/c.jpg",
+            },
+        )
+        self.assertEqual(
+            [(item.row_index, item.status) for item in result.diagnostics],
+            [
+                (0, "candidate"),
+                (1, "candidate"),
+                (2, "candidate"),
+                (3, "duplicate_link"),
+                (4, "missing_link"),
+                (5, "out_of_scope_link"),
+            ],
+        )
+        self.assertEqual(
+            [
+                item.status
+                for item in result.diagnostics[0].field_diagnostics.candidates["name"]
+            ],
+            ["selected"],
+        )
+        self.assertEqual(
+            result.diagnostics[1].field_diagnostics.candidates["price.amount"][0].status,
+            "no_match",
+        )
+
+    def test_xpath_row_fields_are_relative_and_transforms_apply(self) -> None:
+        html = """
+        <div class="row"><span class="sku">Ref: A-1</span>
+          <span class="name">Row One</span>
+          <a class="product" href="/products/one.html">open</a></div>
+        <div class="row"><span class="sku">Ref: B-2</span>
+          <span class="name">Row Two</span>
+          <a class="product" href="/products/two.html">open</a></div>
+        """
+        page = HtmlPage(html, f"{self.BASE}/list")
+        row_config = {
+            "selector": "div.row",
+            "id": {
+                "fallbacks": [
+                    {
+                        "type": "xpath_text",
+                        "xpath": ".//span[@class='sku']/text()",
+                        "label": "row_sku",
+                    }
+                ],
+                "transforms": [{"op": "strip_prefix", "value": "Ref: "}],
+            },
+            "fields": {
+                "name": {
+                    "fallbacks": [
+                        {
+                            "type": "xpath_text",
+                            "xpath": ".//span[@class='name']/text()",
+                            "label": "card_name",
+                        }
+                    ]
+                }
+            },
+        }
+        result = extract_rows(
+            page,
+            row_config,
+            self._plan(),
+            link_selector="a.product",
+        )
+        self.assertEqual(
+            [(item.identity, item.values.get("name")) for item in result.candidates],
+            [("A-1", "Row One"), ("B-2", "Row Two")],
+        )
+
+    def test_incomplete_or_invalid_row_quote_is_not_kept(self) -> None:
+        html = """
+        <div class="row"><a class="product" href="/products/a.html">A</a>
+          <span class="price">12.00</span></div>
+        <div class="row"><a class="product" href="/products/b.html">B</a>
+          <span class="currency">EUR</span></div>
+        <div class="row"><a class="product" href="/products/c.html">C</a>
+          <span class="price">0</span><span class="currency">EUR</span></div>
+        <div class="row"><a class="product" href="/products/d.html">D</a>
+          <span class="price">8.00</span><span class="currency">EURO</span></div>
+        """
+        page = HtmlPage(html, f"{self.BASE}/list")
+        row_config = {
+            "selector": "div.row",
+            "fields": {
+                "price.amount": {
+                    "fallbacks": [
+                        {"type": "css_text", "selector": ".price", "label": "price"}
+                    ]
+                },
+                "price.currency": {
+                    "fallbacks": [
+                        {
+                            "type": "css_text",
+                            "selector": ".currency",
+                            "label": "currency",
+                        }
+                    ]
+                },
+            },
+        }
+        result = extract_rows(
+            page,
+            row_config,
+            self._plan(),
+            link_selector="a.product",
+            collect_diagnostics=True,
+        )
+        self.assertEqual(len(result.candidates), 4)
+        for candidate in result.candidates:
+            self.assertNotIn("price.amount", candidate.values)
+            self.assertNotIn("price.currency", candidate.values)
+        statuses = [
+            item.field_diagnostics.candidates.get("price.amount", [None])[0].status
+            if item.field_diagnostics.candidates.get("price.amount")
+            else None
+            for item in result.diagnostics[:2]
+        ]
+        self.assertEqual(statuses[0], "selected_without_currency")
+        self.assertEqual(statuses[1], "no_match")
+        self.assertEqual(
+            result.diagnostics[2].field_diagnostics.candidates["price.amount"][0].status,
+            "invalid_value",
+        )
+        self.assertEqual(
+            result.diagnostics[3].field_diagnostics.candidates["price.currency"][0].status,
+            "invalid_value",
+        )
+
+    def test_limit_stops_after_available_candidates(self) -> None:
+        html = """
+        <div class="row"><a class="product" href="/products/a.html">A</a></div>
+        <div class="row"><a class="product" href="/products/b.html">B</a></div>
+        <div class="row"><a class="product" href="/products/c.html">C</a></div>
+        """
+        page = HtmlPage(html, f"{self.BASE}/list")
+        result = extract_rows(
+            page,
+            {"selector": "div.row", "fields": {
+                "name": {"fallbacks": [{"type": "css_text", "selector": "a"}]},
+            }},
+            self._plan(),
+            link_selector="a.product",
+            limit=2,
+        )
+        self.assertEqual(result.matched, 3)
+        self.assertEqual(
+            [item.source_url for item in result.candidates],
+            [f"{self.BASE}/products/a.html", f"{self.BASE}/products/b.html"],
+        )
+
+
+class RowCandidateMergeTests(unittest.TestCase):
+    def _product(self, **values: object) -> ExtractedProduct:
+        base: dict[str, object] = {
+            "name": "",
+            "price.amount": None,
+            "price.currency": "",
+            "primary_image_url": "",
+            "description_html": "",
+            "category": "",
+            "brand": "",
+            "options": "",
+            "source_url": "https://example.test/products/a.html",
+        }
+        base.update(values)
+        return ExtractedProduct(
+            values=base,
+            sources={key: "css_text" for key, value in base.items() if value},
+            extras={"price.amount": {"basis": "inclusive"}},
+            description_status="not_provided",
+            partial_reason=None,
+            missing_reasons={"category": "NOT_FOUND"},
+        )
+
+    def _candidate(self, **values: object) -> dict:
+        base = {
+            "name": "Row Name",
+            "price.amount": 12.5,
+            "price.currency": "EUR",
+            "primary_image_url": "https://example.test/row.jpg",
+        }
+        base.update(values)
+        return {
+            "row_index": 3,
+            "id": "SKU-3",
+            "values": {key: value for key, value in base.items() if value is not None},
+            "sources": {
+                "name": "card_name",
+                "price.amount": "card_price",
+                "price.currency": "card_currency",
+                "primary_image_url": "card_image",
+            },
+            "extras": {"price.amount": {"basis": "unspecified", "machine": False}},
+        }
+
+    def test_detail_values_win_and_row_fills_missing_core_fields(self) -> None:
+        product = self._product(
+            name="Detail Name", **{"price.amount": 99.0, "price.currency": "USD"}
+        )
+        merged, used = apply_row_candidate(product, self._candidate())
+        self.assertEqual(merged.values["name"], "Detail Name")
+        self.assertEqual(merged.values["price.amount"], 99.0)
+        self.assertEqual(merged.values["price.currency"], "USD")
+        self.assertEqual(merged.values["primary_image_url"], "https://example.test/row.jpg")
+        self.assertEqual(merged.sources["primary_image_url"], "row:card_image")
+        self.assertEqual(used, ["primary_image_url"])
+        self.assertEqual(merged.missing_reasons, {"category": "NOT_FOUND"})
+
+    def test_missing_detail_quote_uses_complete_row_quote_atomically(self) -> None:
+        product = self._product(
+            name="Detail Name",
+            primary_image_url="https://example.test/detail.jpg",
+            **{"price.amount": 50.0, "price.currency": ""},
+        )
+        merged, used = apply_row_candidate(product, self._candidate())
+        self.assertEqual(merged.values["price.amount"], 12.5)
+        self.assertEqual(merged.values["price.currency"], "EUR")
+        self.assertEqual(merged.sources["price.amount"], "row:card_price")
+        self.assertEqual(merged.sources["price.currency"], "row:card_currency")
+        self.assertEqual(merged.extras["price.amount"]["basis"], "unspecified")
+        self.assertEqual(used, ["price.amount", "price.currency"])
+
+    def test_invalid_detail_quote_is_not_replaced_and_incomplete_row_quote_is_ignored(self) -> None:
+        product = self._product(
+            name="Detail Name", **{"price.amount": 0.0, "price.currency": "USD"}
+        )
+        merged, _ = apply_row_candidate(product, self._candidate())
+        self.assertEqual((merged.values["price.amount"], merged.values["price.currency"]), (0.0, "USD"))
+        product = self._product(name="Detail Name")
+        merged, _ = apply_row_candidate(
+            product,
+            self._candidate(**{"price.amount": None, "price.currency": None}),
+        )
+        self.assertIsNone(merged.values["price.amount"])
+        self.assertEqual(merged.values["price.currency"], "")
+        self.assertEqual(merged.values["name"], "Detail Name")
 
 
 if __name__ == "__main__":

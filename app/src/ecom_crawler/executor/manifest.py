@@ -12,7 +12,7 @@ import yaml
 from .errors import PlanError
 from .presets import FALLBACK_PRESETS
 from .selector import parse_selector
-from .transforms import validate_field_transforms
+from .transforms import validate_field_transforms, validate_transforms
 
 SCHEMA_VERSIONS = {"1.0"}
 SUPPORTED_KINDS = {"declarative"}
@@ -52,6 +52,18 @@ COMPOSE_PART_TYPES = {
 }
 PLAN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,80}$")
 EMBEDDED_JSON_PATH_RE = re.compile(r"^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$")
+ROW_FIELDS = {"name", "price.amount", "price.currency", "primary_image_url"}
+ROW_EXTRACTORS = {
+    "css_text",
+    "css_attr",
+    "css_html",
+    "xpath_text",
+    "xpath_attr",
+    "xpath_html",
+    "constant",
+    "price_pair",
+}
+ROW_FIELD_SPEC_KEYS = {"fallbacks", "transforms"}
 
 REQUIRED_TOP_LEVEL = {
     "schema_version",
@@ -296,10 +308,69 @@ def _validate_description_audit(value: Any) -> None:
         )
 
 
-def _validate_fallback(field_name: str, index: int, fallback: Any) -> None:
-    path = f"extract.fields.{field_name}.fallbacks[{index}]"
+def validate_row_field_spec(
+    field_name: str, spec: Any, path: str, *, allow_unrestricted_transforms: bool = False
+) -> None:
+    """Validate one row-scoped field (or the optional row id) specification."""
+    if field_name != "id" and field_name not in ROW_FIELDS:
+        raise PlanError(
+            f"{path}: unsupported row field {field_name!r}; "
+            f"supported: {sorted(ROW_FIELDS | {'id'})}"
+        )
+    spec = _require_mapping(spec, path)
+    unknown = set(spec) - ROW_FIELD_SPEC_KEYS
+    if unknown:
+        raise PlanError(
+            f"unknown {path} keys: {', '.join(sorted(unknown))}; "
+            "supported: fallbacks, transforms"
+        )
+    fallbacks = _require_list(spec.get("fallbacks"), f"{path}.fallbacks")
+    if not fallbacks:
+        raise PlanError(f"{path}.fallbacks must not be empty")
+    unrestricted = allow_unrestricted_transforms or field_name == "id"
+    for index, fallback in enumerate(fallbacks):
+        _validate_fallback(
+            field_name,
+            index,
+            fallback,
+            path=f"{path}.fallbacks[{index}]",
+            allowed_extractors=ROW_EXTRACTORS,
+            row_scoped=True,
+            allow_presets=False,
+            allow_unrestricted_transforms=unrestricted,
+        )
+    if unrestricted:
+        validate_transforms(spec.get("transforms"), f"{path}.transforms")
+    else:
+        validate_field_transforms(
+            field_name, spec.get("transforms"), f"{path}.transforms"
+        )
+
+
+def _require_relative_selector(value: Any, name: str) -> Any:
+    syntax, expression = parse_selector(value, name)
+    if syntax == "xpath" and not expression.startswith("."):
+        raise PlanError(f"{name} must be relative to the row and start with '.'")
+    return value
+
+
+def _validate_fallback(
+    field_name: str,
+    index: int,
+    fallback: Any,
+    *,
+    path: str | None = None,
+    allowed_extractors: set[str] | None = None,
+    row_scoped: bool = False,
+    allow_presets: bool = True,
+    allow_unrestricted_transforms: bool = False,
+) -> None:
+    path = path or f"extract.fields.{field_name}.fallbacks[{index}]"
+    allowed = SUPPORTED_EXTRACTORS if allowed_extractors is None else allowed_extractors
     fallback = _require_mapping(fallback, path)
     if "preset" in fallback:
+        if not allow_presets:
+            raise PlanError(f"{path} preset is not supported for row extraction")
         preset_name = _require_string(fallback.get("preset"), f"{path}.preset")
         preset = FALLBACK_PRESETS.get(preset_name)
         if preset is None:
@@ -325,7 +396,7 @@ def _validate_fallback(field_name: str, index: int, fallback: Any) -> None:
         )
         return
     extractor_type = _require_string(fallback.get("type"), f"{path}.type")
-    if extractor_type not in SUPPORTED_EXTRACTORS:
+    if extractor_type not in allowed:
         raise PlanError(f"unsupported extractor type {extractor_type!r} at {path}")
     required_keys = {
         "json_ld": ("path",),
@@ -350,7 +421,11 @@ def _validate_fallback(field_name: str, index: int, fallback: Any) -> None:
     if extractor_type in {"css_text", "css_attr", "css_html"}:
         _require_string(fallback.get("selector"), f"{path}.selector")
     if extractor_type in {"xpath_text", "xpath_attr", "xpath_html"}:
-        _require_string(fallback.get("xpath"), f"{path}.xpath")
+        expression = _require_string(fallback.get("xpath"), f"{path}.xpath")
+        if row_scoped and not expression.startswith("."):
+            raise PlanError(
+                f"{path}.xpath must be relative to the row and start with '.'"
+            )
     if extractor_type == "embedded_json":
         _require_selector(fallback.get("selector"), f"{path}.selector")
         raw_path = fallback.get("path")
@@ -398,7 +473,11 @@ def _validate_fallback(field_name: str, index: int, fallback: Any) -> None:
     if extractor_type == "price_pair":
         for side in ("gross", "pretax"):
             side_spec = _require_mapping(fallback.get(side), f"{path}.{side}")
-            _require_selector(side_spec.get("selector"), f"{path}.{side}.selector")
+            selector = side_spec.get("selector")
+            if row_scoped:
+                _require_relative_selector(selector, f"{path}.{side}.selector")
+            else:
+                _require_selector(selector, f"{path}.{side}.selector")
             _require_string(side_spec.get("attr"), f"{path}.{side}.attr")
     take = fallback.get("take", "first")
     if take not in TAKE_VALUES:
@@ -406,11 +485,14 @@ def _validate_fallback(field_name: str, index: int, fallback: Any) -> None:
     status = fallback.get("description_status")
     if status is not None and status not in DESCRIPTION_STATUSES:
         raise PlanError(f"unsupported description_status={status!r} at {path}")
-    validate_field_transforms(
-        field_name,
-        fallback.get("transforms"),
-        f"{path}.transforms",
-    )
+    if allow_unrestricted_transforms:
+        validate_transforms(fallback.get("transforms"), f"{path}.transforms")
+    else:
+        validate_field_transforms(
+            field_name,
+            fallback.get("transforms"),
+            f"{path}.transforms",
+        )
 
 
 def _validate_compose_parts(value: Any, parent_path: str) -> None:

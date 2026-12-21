@@ -1,6 +1,6 @@
 ---
 title: 引擎能力卡
-version: 2026.12.21-1
+version: 2026.12.21-2
 updated: 2026-12-21
 applies_to: app/src/ecom_crawler/runtime
 ---
@@ -15,7 +15,7 @@ applies_to: app/src/ecom_crawler/runtime
 | --- | --- | --- |
 | `entry_links` | 从入口页按选择器取链接 | 最小来源；相对链接以实际获取页为基准 |
 | `sitemap` | `urlset`、`sitemapindex`、gzip、robots `Sitemap:` 行 | 索引子图可用 `sitemap_patterns` 筛选；不解析 robots 的其他规则 |
-| `listing` | 单列表种子；`page_param`、`next_link`、浏览器 `load_more`／`infinite_scroll` | 先验证页码或 `rel=next` 是否可直接取页，再考虑点击／滚动 |
+| `listing` | 单列表种子；`page_param`、`next_link`、浏览器 `load_more`／`infinite_scroll`；`schema_version: "1.8"` 可用 `row` 按商品卡片／表格行提取行内候选 | 先验证页码或 `rel=next` 是否可直接取页，再考虑点击／滚动；`row` 的行内链接与字段必须使用行内相对选择器 |
 | `html_index` | 按选择器和分类正则做有限深度递归 | 深度、链接数和新增量都受任务预算约束 |
 | `public_json` | GET JSON；`page`、`offset`、`cursor` 分页 | cursor 的真实站点证据仍少；POST／GraphQL 未实现 |
 | `shopify_json` | 从 `/products.json` 映射商品，描述不足时可回退商品页 | 需要 `schema_version: "1.3"` 及以上；单商品 `.js`／`.json` 未实现 |
@@ -49,6 +49,7 @@ applies_to: app/src/ecom_crawler/runtime
 
 - 字段回退支持 CSS 和 XPath（`css_text`／`css_attr`／`css_html`、`xpath_text`／`xpath_attr`／`xpath_html`）；XPath 不支持命名空间、扩展函数或变量。
 - 字段回退支持 `embedded_json`（`schema_version: "1.7"`）：用 `selector` 选择 `<script>` 节点、`index` 在多个匹配块中选择、`path` 读取严格合法 JSON；只解析纯 JSON，不执行 JavaScript，载荷上限 1 MiB。`price.amount` 可配 `take: min_positive`，并与同对象上下文或 `site.currency` 绑定币种；解析失败、超限、缺路径、类型不符等状态可在试跑诊断中查看。
+- listing 来源支持 `schema_version: "1.8"` 的 `row`（`selector`、可选 `id`、`fields` 仅限 `name`／`price.amount`／`price.currency`／`primary_image_url`）。行内链接与字段在匹配行上求值，XPath 必须相对（以 `.` 开头），行字段仅允许 `css_*`、`xpath_*`、`constant` 和 `price_pair`；不完整报价不进入候选。行候选只在详情页抓取后补全缺失核心字段，不直接产出商品；`rule-test --scope rows` 与工作台试跑「列表行」可查看行诊断。
 - 字段级 `transforms`、`preset`、选项组、描述状态和 `audit.blocks` 按规则 schema 执行。
 - `category`／`breadcrumb` 不是必填字段；不要加入 `required_fields` 或字段级 `required`。
 - 输出分 discovery 的 URL 清单和 product 的 9 列 CSV；`task-result.json` 是机器合同，不手写业务状态。
@@ -57,6 +58,7 @@ applies_to: app/src/ecom_crawler/runtime
 ## 已知缺口
 
 - `embedded_json` 发现来源、站内搜索、POST／GraphQL、认证接口未实现；发现侧 `embedded_json` 与商品字段的 `embedded_json` 提取器不是同一能力。
+- listing `row` 仅用于声明式商品规则的候选补全；仅凭行数据直接产出商品、adapter／sitemap／public_json 行取数、行编号进入商品记录或 CSV 未实现，真实站点证据待补。
 - 声明式层不支持替换式虚拟列表、任意点击序列和复杂表单；虚拟列表按 hybrid adapter 处理。
 - `cursor` 分页主要是 fixture／有界验证，真实站点证据不足。
 - 跨机租约、跨机浏览器配额和分布式 worker 不在当前范围。

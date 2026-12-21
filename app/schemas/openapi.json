@@ -3934,6 +3934,15 @@
             "title": "Fetched At",
             "type": "string"
           },
+          "scope": {
+            "default": "product",
+            "enum": [
+              "product",
+              "rows"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
           "show_values": {
             "default": false,
             "title": "Show Values",

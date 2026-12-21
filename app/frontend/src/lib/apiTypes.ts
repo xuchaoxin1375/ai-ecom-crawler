@@ -423,21 +423,41 @@ export interface RuleTrialCandidate {
   after?: string | number | null;
 }
 
+export interface RuleTrialFieldReport {
+  source: string | null;
+  candidates: RuleTrialCandidate[];
+  quote_path?: Array<string | number>;
+  value?: string | number | null;
+}
+
+export interface RuleTrialRowItem {
+  row_index: number;
+  status: string;
+  url?: string | null;
+  id?: string | null;
+  fields: Record<string, RuleTrialFieldReport>;
+}
+
+export interface RuleTrialRowsReport {
+  matched: number;
+  shown: number;
+  truncated: boolean;
+  candidates: number;
+  stats: Record<string, number>;
+  items: RuleTrialRowItem[];
+}
+
+export type RuleTrialScope = "product" | "rows";
+
 export interface RuleTrialResult {
   ok: boolean;
   rule_id: string;
   rule_version: string;
   fetched_at: string;
   validation_reasons: string[];
-  fields: Record<
-    string,
-    {
-      source: string | null;
-      candidates: RuleTrialCandidate[];
-      quote_path?: Array<string | number>;
-      value?: string | number | null;
-    }
-  >;
+  scope?: RuleTrialScope;
+  fields?: Record<string, RuleTrialFieldReport>;
+  rows?: RuleTrialRowsReport;
 }
 
 export interface SystemAccessResponse {
