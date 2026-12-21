@@ -2,7 +2,7 @@
 title: JSON-LD 商品主体与报价绑定
 spec_id: SPEC-174
 document_type: spec
-status: implemented
+status: verified
 design: ../19-采集规则与任务运行时.md
 updated: 2026-12-21
 ---
@@ -62,7 +62,7 @@ python -m uv run --project app --extra dev --frozen --no-sync python app/tests/r
 python -m uv run --project app --extra dev --frozen --no-sync ruff check app
 ```
 
-2026-12-21 验收复跑以 `fa54f0a` 为基线。`rules` 149 项与 `runtime` 184 项通过，覆盖同页主商品与推荐商品、跨币种报价、市场适用性、计价单位与现有回退。现有证据来自合成页面和本地夹具，真实站点验收仍待补。
+2026-12-21 验收复跑以 `fa54f0a` 为基线。`rules` 149 项与 `runtime` 184 项通过，覆盖同页主商品与推荐商品、跨币种报价、市场适用性、计价单位与现有回退。该轮证据来自合成页面和本地夹具，真实站点结果见下节。
 
 ### 真实站点验证（2026-12-21）
 
@@ -83,7 +83,7 @@ python -m uv run --project app --extra dev --frozen --no-sync ruff check app
 
 与修复前 `cae0879` 对照相同 19 个场景：旧实现复现关联商品抢占（取 11.10 USD）、多币种拼接（17.95 配 USD）、忽略市场区域取 102.90、取划线价 50.00；新实现均按对应报价与市场取值。旧规则结果变化样本与理由：`sixmoons` 旧构建规则在 `swift-x` 两个真实页的 `name` 由首变体名变为 ProductGroup 名（CNY 页在 USD 规则下价格/币种数值仍 2585 CNY，来源由 JSON-LD 改为 meta；USD 页 375.00 USD 不变，固定下标 `hasVariant.0` 路径保留）；`javaestate-r05` 在 Torani 与 Java Jacket 真实 ProductGroup 页的 `name` 由首变体名变为组名、币种由 USD 变为空（该规则未声明 `hasVariant.offers.*`，旧/新均缺金额并报 `zero_or_missing_price`）；`decohappy-fr-a08` 在真实 ProductGroup 页仍得 102.90 EUR，来源由 JSON-LD 改为 DOM（同样未声明 `hasVariant`）；`sixmoons` 旧规则在 cnoc EUR/CNY 页（规则币种 USD 与页面市场不一致）数值不变、来源由 JSON-LD 改为页面 meta。结果未变化样本：`javaestate-r05` 在粉末与酱泵页、`sixmoons` 旧规则在 cnoc USD 页、`skatepro` 现行激活规则。
 
-本地回归以 `957c5ebb` 复跑：`rules` 149 项通过，`runtime -k test_execution -k test_shopify` 31 项通过，Ruff 通过。限制：只覆盖 5 个公开站点的单页样本，不代表全站或长期稳定；未找到自然同页多币种的真实商品页，多币种、区域与税价/单位组合由真实页面记录受控改写验证；未运行真实模型构建，未改动 8765 账本。真实站点验证通过，待项目方验收。
+本地回归以 `957c5ebb` 复跑：`rules` 149 项通过，`runtime -k test_execution -k test_shopify` 31 项通过，Ruff 通过。限制：只覆盖 5 个公开站点的单页样本，不代表全站或长期稳定；未找到自然同页多币种的真实商品页，多币种、区域与税价/单位组合由真实页面记录受控改写验证；未运行真实模型构建，未改动 8765 账本。2026-12-21 项目方验收通过。
 
 ## 交付与回退
 
