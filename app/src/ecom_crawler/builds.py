@@ -6310,7 +6310,7 @@ correct the rule; a currency or market mismatch fails host validation.
                             "rule_version": rule_version,
                             "market": snapshot_market,
                             "locale": snapshot_locale,
-                            "limits": limits,
+                            "limits": task.limits,
                             "rate_policy": rate_policy,
                             "browser_assist": run_config.browser_assist,
                             "collection_mode": run_config.collection_mode,

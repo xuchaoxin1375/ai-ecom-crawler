@@ -97,6 +97,8 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 安装版本机实测（2026-12-04）：检查页手动选择 `app\.venv` 后显示“环境已就绪”，重启后仍保留；`desktop-config.json` 写入 `pythonPath`／`venvRoot`；启动工作台使用随机端口，`/api/health` 和 `/api/system/metrics` 返回 200，控制台无项目错误；关闭窗口后 Electron 与 sidecar 退出。
 - 未覆盖：通过代理真实下载、系统 Chrome／Edge 的真实页面采集、已有 Playwright／Patchright 缓存与 Patchright revision 的实际兼容性。未写入正式账本，未调用真实模型。
 
+2026-12-21 在 `fa54f0a` 复核。桌面类型检查与单测 15 项、浏览器配置 9 项通过。首次复跑时，“无 Python 阻止启动”读到了开发机保存的解释器位置，未能模拟缺失环境。两个相关用例改用临时配置文件，缺失场景还隔离自动探测路径并直接断言 Python 缺失。源码版 E2E 3 项通过，托管环境启动、技能同步和打包版启动因未配置对应验收输入而跳过，AC-11 仍待补证。
+
 ## 风险与回滚
 
 - 外部 venv 可能与 `uv.lock` 漂移；用导入检查和“未记录锁文件哈希”提示暴露，不冒充已验证。

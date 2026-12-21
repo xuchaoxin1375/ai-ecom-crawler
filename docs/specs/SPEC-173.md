@@ -2,7 +2,7 @@
 title: 有下一页的重复商品页继续发现
 spec_id: SPEC-173
 document_type: spec
-status: implemented
+status: verified
 design: ../22-网址发现与分页策略.md
 updated: 2026-12-21
 ---
@@ -26,8 +26,8 @@ updated: 2026-12-21
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 分离去重与分页推进，补回归 | Codex | IMPLEMENTED | `app/src/ecom_crawler/runtime/runner.py`、`app/tests/test_execution.py` |
-| T2 核对停止记录与兼容性 | Codex | IMPLEMENTED | 本页、`docs/22-网址发现与分页策略.md`、`app/tests/test_stop_evidence.py` |
+| T1 分离去重与分页推进，补回归 | Codex | VERIFIED | `app/src/ecom_crawler/runtime/runner.py`、`app/tests/test_execution.py` |
+| T2 核对停止记录与兼容性 | Codex | VERIFIED | 本页、`docs/22-网址发现与分页策略.md`、`app/tests/test_stop_evidence.py` |
 
 沿用现有导航项、URL 范围、限速与预算。明确的下一链接或游标与推算页码分别处理。对推算页码保留有界空页或重复页终止，避免一直探测同一目录。状态及外部任务结果结构沿用现有契约。在已有导航项结果里记录具体的分页停止依据，任务终态沿用既有采集模式与预算语义。若必须新增对外停止枚举、历史数据结构或规则配置，先说明兼容影响并补规格。浏览器滚动、站点适配器和工作台规则激活另有边界。
 
@@ -58,6 +58,8 @@ python -m uv run --project app --extra dev --frozen --no-sync python app/tests/r
 ```
 
 运行时 69 项（含五个定向测试），投影 5 项，工作台 API 1 项。复用既有暂停与接管回归。本轮验证范围是合成页面、现有控制和同域范围，没有真实站点复采证据。
+
+2026-12-21 验收复跑以 `fa54f0a` 为基线。`runtime` 184 项、发现投影 5 项、`api` 539 项通过。回环 HTTP 夹具核对 HTML 与 JSON 的请求顺序、唯一商品集合、末页和循环诊断，并覆盖旧式分页及现有暂停恢复路径。
 
 ## 交付与回退
 

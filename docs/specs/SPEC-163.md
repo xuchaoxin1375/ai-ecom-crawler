@@ -2,7 +2,7 @@
 title: P1 无人操作时的采集进度与 CPU 对照
 spec_id: SPEC-163
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../137-工作台采集进度与操作反馈改进计划.md
 updated: 2026-12-20
@@ -16,8 +16,8 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 持续采集对照 | Codex | IMPLEMENTED | `experiments/perf/p1_steady.py`、`experiments/perf/README.md` |
-| T2 数据与验收记录核对 | Codex | IMPLEMENTED | 本页、`docs/specs/README.md`、`SPEC-159A.md` 至 `SPEC-159E.md`、`SPEC-160.md`、`SPEC-161.md`，`docs/15-交接.md`、`docs/136-生产性能改进计划.md`、`docs/137-工作台采集进度与操作反馈改进计划.md` |
+| T1 持续采集对照 | Codex | VERIFIED | `experiments/perf/p1_steady.py`、`experiments/perf/README.md` |
+| T2 数据与验收记录核对 | Codex | VERIFIED | 本页、`docs/specs/README.md`、`SPEC-159A.md` 至 `SPEC-159E.md`、`SPEC-160.md`、`SPEC-161.md`，`docs/15-交接.md`、`docs/136-生产性能改进计划.md`、`docs/137-工作台采集进度与操作反馈改进计划.md` |
 
 ## 验收
 
@@ -27,6 +27,8 @@ updated: 2026-12-20
 4. 核对已有验收记录和指标定义，保持未获验收的项目原状态。运行脚本静态检查和文档检查。回退可撤销本次实验与文档变动。
 
 ## 验证记录
+
+2026-12-21 从 `steady-r1.json` 的各轮 DOM 样本复算 P95。选中与其他可见各 225 件，分别为 973.8 和 2365.9 毫秒，均在目标内。九个窗口中三种页面状态各三轮；取消后两任务各提交 875 个唯一商品，账本、JSONL 与 ZIP 核对通过。
 
 2026-12-20，Windows、Python 3.13.13、Chromium 156.0.8078.4、1280×900，前端构建与 [161](SPEC-161.md) 同一 SHA-256（`87a0d2e9827f67f3…`）。从仓库根执行，证据文件必须是仓库外的新路径。
 

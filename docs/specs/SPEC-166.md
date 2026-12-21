@@ -2,7 +2,7 @@
 title: P2 浏览器冷启动与退出成本拆分
 spec_id: SPEC-166
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../136-生产性能改进计划.md
 updated: 2026-12-21
@@ -16,8 +16,8 @@ updated: 2026-12-21
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 生命周期测量脚本 | OpenCode | IMPLEMENTED | `experiments/perf/p2_lifecycle.py`、`experiments/perf/README.md` |
-| T2 证据、结论与交接 | OpenCode | IMPLEMENTED | 本页、`docs/specs/README.md`、`docs/136-生产性能改进计划.md`、`docs/15-交接.md` |
+| T1 生命周期测量脚本 | OpenCode | VERIFIED | `experiments/perf/p2_lifecycle.py`、`experiments/perf/README.md` |
+| T2 证据、结论与交接 | OpenCode | VERIFIED | 本页、`docs/specs/README.md`、`docs/136-生产性能改进计划.md`、`docs/15-交接.md` |
 
 ## 验收
 
@@ -26,6 +26,8 @@ updated: 2026-12-21
 - 只做进程内隔离候选（按 stderr 就绪信号提前连接、跳过多余 CDP 关闭及两者组合），不改生产默认值、不引入新依赖。
 
 ## 验证记录
+
+2026-12-21 原始证据复核。复核 `baseline-r1.ndjson` 5 轮与 `candidates-r2.ndjson` 20 轮。各策略交错记录数量一致，商品集合均符合预期，所有轮次 `cleanup=true`。
 
 2026-12-21，Windows 11、Python 3.13.13、Chrome/156.0.8078.4 无头、基线 `c678fd1`。规则为同步点击夹具，`settle_ms: 0`，六个商品，单次任务、`max_attempts=1`、`per_domain_rps=50`（运行时夹到 10 rps）。正式证据为仓库外 `experiments/perf/p2-lifecycle-20261221/baseline-r1.ndjson`（基线 5 轮）与 `candidates-r2.ndjson`（基线、`stderr_ready`、`fast_shutdown`、`combined` 各 5 轮交错）；`candidates-r1.ndjson` 有一次任务总耗时 22 秒的宿主异常离群值，不参与结论。各策略 5/5 商品正确且 `cleanup=true`；阶段和与总耗时残差不超过 0.6 ms。
 

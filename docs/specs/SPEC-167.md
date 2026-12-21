@@ -2,7 +2,7 @@
 title: P2 异步浏览器 actor 复用与隔离回收
 spec_id: SPEC-167
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../136-生产性能改进计划.md
 updated: 2026-12-21
@@ -16,8 +16,8 @@ updated: 2026-12-21
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 异步 actor 复用实验 | OpenCode | IMPLEMENTED | `experiments/perf/p2_reuse.py`、`experiments/perf/README.md` |
-| T2 证据、结论与交接 | OpenCode | IMPLEMENTED | 本页、`docs/specs/README.md`、`docs/136-生产性能改进计划.md`、`docs/15-交接.md` |
+| T1 异步 actor 复用实验 | OpenCode | VERIFIED | `experiments/perf/p2_reuse.py`、`experiments/perf/README.md` |
+| T2 证据、结论与交接 | OpenCode | VERIFIED | 本页、`docs/specs/README.md`、`docs/136-生产性能改进计划.md`、`docs/15-交接.md` |
 
 ## 验收
 
@@ -27,6 +27,8 @@ updated: 2026-12-21
 - 候选只在实验进程内替换 fetcher factory；不改生产契约/默认值，不访问真实站点。
 
 ## 验证记录
+
+2026-12-21 原始证据复核。复核 `async-final-r1.ndjson` 两种策略各三轮。三任务均取得预期六个商品，隔离和资源检查通过。缓存隔离、泄漏页面实际关闭与收益归因按 [SPEC-168](SPEC-168.md#验证记录) 的补证验收。
 
 > 2026-12-21 复核见 [SPEC-168](SPEC-168.md#验证记录)。下表保留原始两组对照。两组同时变更启动方式、浏览器程序、适配层和资源登记，42% 是组合差异。原脚本在池启动后才开始计算任务首件，池关闭前另造一个未关闭的页面。若要复跑原口径，请使用 `8511460` 的脚本。
 

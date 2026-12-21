@@ -2,7 +2,7 @@
 title: 工作台采集进度与操作反馈派发准备
 spec_id: SPEC-159
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../137-工作台采集进度与操作反馈改进计划.md
 updated: 2026-12-20
@@ -16,8 +16,8 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 计划与任务分解 | Codex | IMPLEMENTED | `docs/137-工作台采集进度与操作反馈改进计划.md`、`docs/specs/SPEC-159A.md`、`docs/specs/SPEC-159B.md`、`docs/specs/SPEC-159C.md`、`docs/specs/SPEC-159D.md`、`docs/specs/SPEC-159E.md` |
-| T2 入口与证据 | Codex | IMPLEMENTED | `docs/specs/SPEC-159.md`、`docs/specs/README.md`、`docs/README.md`、`docs/10-实施路线与交接.md`、`docs/15-交接.md`、`docs/116-实时状态刷新与轮询分层设计.md`、`docs/136-生产性能改进计划.md` |
+| T1 计划与任务分解 | Codex | VERIFIED | `docs/137-工作台采集进度与操作反馈改进计划.md`、`docs/specs/SPEC-159A.md`、`docs/specs/SPEC-159B.md`、`docs/specs/SPEC-159C.md`、`docs/specs/SPEC-159D.md`、`docs/specs/SPEC-159E.md` |
+| T2 入口与证据 | Codex | VERIFIED | `docs/specs/SPEC-159.md`、`docs/specs/README.md`、`docs/README.md`、`docs/10-实施路线与交接.md`、`docs/15-交接.md`、`docs/116-实时状态刷新与轮询分层设计.md`、`docs/136-生产性能改进计划.md` |
 
 ## 验收
 
@@ -26,6 +26,8 @@ updated: 2026-12-20
 - 按仓库约定检查定向命令、跟踪链接、示例、导出及包内容。
 
 ## 验证记录
+
+2026-12-21 验收复核。从交接页、性能计划和规格索引复核 A–E 的入口、各片边界、触发条件和回退。现行实现和后续评估分别见 [137](../137-工作台采集进度与操作反馈改进计划.md) 与 [SPEC-160](SPEC-160.md)。现行前端 verify 874 项通过，包含计划列出的六个测试文件。
 
 2026-12-20，基线 `bf58b7b`，仅交付文档。已核对暂停、恢复、取消的回执和状态转换、工作台读接口范围、前端刷新与合并逻辑以及 Worker 领取周期。前期隔离观察及限制见[问题复现](../137-工作台采集进度与操作反馈改进计划.md#为什么先改反馈)。
 

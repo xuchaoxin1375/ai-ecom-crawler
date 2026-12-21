@@ -2,7 +2,7 @@
 title: P2 浏览器列表固定等待对照
 spec_id: SPEC-164
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../136-生产性能改进计划.md
 updated: 2026-12-20
@@ -16,8 +16,8 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 列表动作实验 | Codex | IMPLEMENTED | `experiments/perf/p2_listing.py`、`experiments/perf/README.md` |
-| T2 证据与交接 | Codex | IMPLEMENTED | 本页、`docs/specs/README.md`、`docs/136-生产性能改进计划.md`、`docs/15-交接.md` |
+| T1 列表动作实验 | Codex | VERIFIED | `experiments/perf/p2_listing.py`、`experiments/perf/README.md` |
+| T2 证据与交接 | Codex | VERIFIED | 本页、`docs/specs/README.md`、`docs/136-生产性能改进计划.md`、`docs/15-交接.md` |
 
 ## 验收
 
@@ -26,6 +26,8 @@ updated: 2026-12-20
 3. 运行现有浏览器动作组、脚本静态和文档检查。回退仅撤回实验与文档。任何生产改动另立规格。
 
 ## 验证记录
+
+2026-12-21 原始证据复核。复核 `pair-r1.ndjson` 的 26 条原始记录。唯一集合差异是分批追加的候选只取得 3/4 件，所有轮次 `cleanup=true`。拒绝候选的结论与记录一致。
 
 **决定：拒绝按首次新增提前结束等待。** 分批渲染时，第一条链接出现与按钮消失可以同时发生，后续商品仍在路上。错误结果与正确结果都显示 `COMPLETED`。仅看任务成败、停止原因、动作次数或去重后的唯一性会漏掉这个问题。
 

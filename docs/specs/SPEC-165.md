@@ -2,7 +2,7 @@
 title: P2 可判定完成页面的等待对照
 spec_id: SPEC-165
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../136-生产性能改进计划.md
 updated: 2026-12-21
@@ -16,8 +16,8 @@ updated: 2026-12-21
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 隔离实验脚本 | OpenCode | IMPLEMENTED | `experiments/perf/p2_completion.py`、`experiments/perf/README.md` |
-| T2 证据、结论与交接 | OpenCode | IMPLEMENTED | 本页、`docs/specs/README.md`、`docs/136-生产性能改进计划.md`、`docs/15-交接.md` |
+| T1 隔离实验脚本 | OpenCode | VERIFIED | `experiments/perf/p2_completion.py`、`experiments/perf/README.md` |
+| T2 证据、结论与交接 | OpenCode | VERIFIED | 本页、`docs/specs/README.md`、`docs/136-生产性能改进计划.md`、`docs/15-交接.md` |
 
 ## 验收
 
@@ -27,6 +27,8 @@ updated: 2026-12-21
 - 运行浏览器动作组、`ruff check` 和文档检查。证据只写仓库外证据目录；需要新增规则字段或改变生产默认值时另立规格。
 
 ## 验证记录
+
+2026-12-21 原始证据复核。复核 `final-r2.ndjson` 的 55 条原始记录。8 次集合缺项分别来自零等待的滚动（6 次）和朴素匹配旧标志（2 次），关联快照各场景通过，所有轮次 `cleanup=true`。
 
 2026-12-21，Windows 11、Python 3.13.13、Chrome/156.0.8078.4 无头、基线 `c678fd1`。入口为 `tests.test_browser_actions` 的 `fixture_server`、`RULE_TEMPLATE` 与 `run_and_export`，真实 `BrowserFetcher`、临时 SQLite 账本和导出流程；每次独立启动 Chromium，`max_products=10`、`max_seconds=60`、`max_attempts=1`、并发 1、`per_domain_rps=50`（运行时夹到 10 rps）。同步场景三轮交错；异步常规三轮，四类反例和请求失败/无标志各两轮。原始证据为仓库外 `experiments/perf/p2-completion-20261221/final-r2.ndjson`，共 55 次运行，全部 `cleanup=true`。旧的 `final-r1.ndjson` 因脚本夹具 bug 中止，不计入结论。
 

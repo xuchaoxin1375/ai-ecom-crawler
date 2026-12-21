@@ -2,7 +2,7 @@
 title: P2 单次 Chromium 启动就绪探测
 spec_id: SPEC-170
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../136-生产性能改进计划.md
 updated: 2026-12-21
@@ -16,8 +16,8 @@ updated: 2026-12-21
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 独立启动实验 | Codex | IMPLEMENTED | `experiments/perf/p2_lifecycle.py`、`experiments/perf/README.md` |
-| T2 结论与后续安排 | Codex | IMPLEMENTED | 本页、`docs/136-生产性能改进计划.md`、`docs/15-交接.md`、`docs/specs/README.md` |
+| T1 独立启动实验 | Codex | VERIFIED | `experiments/perf/p2_lifecycle.py`、`experiments/perf/README.md` |
+| T2 结论与后续安排 | Codex | VERIFIED | 本页、`docs/136-生产性能改进计划.md`、`docs/15-交接.md`、`docs/specs/README.md` |
 
 ## 验收
 
@@ -26,6 +26,8 @@ updated: 2026-12-21
 - 经验按 Windows 本机解释。生产代码变更使用独立规格，补齐受支持平台回归和回退。脚本 Ruff、文档检查及必要的浏览器用例通过。
 
 ## 验证记录
+
+2026-12-21 原始证据复核。复核 `paired-r1.ndjson` 的七组配对及 `faults-r1.ndjson` 的延迟监听、进程早退两条记录。14 个任务均取得相同的六个预期商品，全部完成并回收。
 
 ### 2026-12-21 对照
 

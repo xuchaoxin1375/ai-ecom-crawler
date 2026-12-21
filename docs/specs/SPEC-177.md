@@ -2,7 +2,7 @@
 title: 首次接入自动采集沿用任务限额与浏览器许可
 spec_id: SPEC-177
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../93-接入构建可见浏览器协助设计.md
 updated: 2026-12-21
@@ -27,9 +27,9 @@ updated: 2026-12-21
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 抽取共享的任务运行配置解析 | OpenCode | IMPLEMENTED | `app/src/ecom_crawler/web/workbench_api.py`、`app/src/ecom_crawler/web/workbench_views.py`、`app/src/ecom_crawler/builds.py`、必要时新增 `app/src/ecom_crawler/workbench_run_config.py`、`app/tests/test_workbench.py` |
-| T2 自动采集使用同一解析结果和权限门禁 | OpenCode | IMPLEMENTED | `app/src/ecom_crawler/builds.py`、`app/src/ecom_crawler/execution.py`、`app/tests/test_builds.py` |
-| T3 回归、文档与索引 | OpenCode | IMPLEMENTED | 本页、`docs/93-接入构建可见浏览器协助设计.md`（仅补自动采集段）、`docs/19-采集规则与任务运行时.md`、后端相关测试 |
+| T1 抽取共享的任务运行配置解析 | OpenCode | VERIFIED | `app/src/ecom_crawler/web/workbench_api.py`、`app/src/ecom_crawler/web/workbench_views.py`、`app/src/ecom_crawler/builds.py`、必要时新增 `app/src/ecom_crawler/workbench_run_config.py`、`app/tests/test_workbench.py` |
+| T2 自动采集使用同一解析结果和权限门禁 | OpenCode | VERIFIED | `app/src/ecom_crawler/builds.py`、`app/src/ecom_crawler/execution.py`、`app/tests/test_builds.py` |
+| T3 回归、文档与索引 | OpenCode | VERIFIED | 本页、`docs/93-接入构建可见浏览器协助设计.md`（仅补自动采集段）、`docs/19-采集规则与任务运行时.md`、后端相关测试 |
 
 现有 `_workbench_effective_limits` 只服务启动预览；实现时以一个共享解析入口返回有效限额、速率配置、`max_attempts` 与 `browser_assist`，供预览、普通启动和自动采集共用，避免继续保留第二套合并规则。允许修改路径不含采集执行器、规则校验、构建队列、`site_rules` 兼容路径或任务导出。
 
@@ -87,6 +87,8 @@ flowchart LR
 | 文档检查 | 链接、示例与导出复核见提交前记录；新增规格与索引链接可解析 | 通过 |
 | 范围边界 | 未改前端、数据库结构、构建队列、规则验证与普通启动对外错误码；未调用真实模型或站点 | 符合 AC-05 |
 
+2026-12-21 验收复核以 `fa54f0a` 为基线。定向用例核对自动采集请求和运行记录的完整 `limits` 与 `rate_policy`，复现请求只保留三个采集上限，遗漏重试次数 `3`、导航上限 `5`、并发和延迟字段。改用入队任务的限额快照后定向用例通过。`api` 539 项、`build` 234 项、`runtime` 184 项和 Ruff 通过，未调用真实站点或模型。
+
 ### 边界与回退
 
-自动采集仍按既有触发条件在构建验证通过并激活后创建运行；本切片只改变配置来源与跳过前置，不改变采集状态机或运行器。旧任务缺少 `limits` 或 `browser_assist` 字段时按共享解析默认值兼容。回退撤回共享解析模块与三处调用改动即可，无数据库迁移，历史运行、构建与规则保留。验收前状态为 `implemented`。
+自动采集仍按既有触发条件在构建验证通过并激活后创建运行；本切片只改变配置来源与跳过前置，不改变采集状态机或运行器。旧任务缺少 `limits` 或 `browser_assist` 字段时按共享解析默认值兼容。回退撤回共享解析模块与三处调用改动即可，无数据库迁移，历史运行、构建与规则保留。

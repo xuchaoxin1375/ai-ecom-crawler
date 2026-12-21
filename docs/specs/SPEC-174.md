@@ -62,6 +62,8 @@ python -m uv run --project app --extra dev --frozen --no-sync python app/tests/r
 python -m uv run --project app --extra dev --frozen --no-sync ruff check app
 ```
 
+2026-12-21 验收复跑以 `fa54f0a` 为基线。`rules` 149 项与 `runtime` 184 项通过，覆盖同页主商品与推荐商品、跨币种报价、市场适用性、计价单位与现有回退。现有证据来自合成页面和本地夹具，真实站点验收仍待补。
+
 ## 交付与回退
 
 旧规则文件无需迁移。同页多个商品缺少关联、混合币种缺少目标、报价单位不可比时，既有规则可能改用后备来源或产生现行校验结果。报价细节保留在提取结果的 `extras` 中，账本和 CSV 沿用原有字段。回退以还原修复提交为主，规则版本仍按既有激活流程处理。

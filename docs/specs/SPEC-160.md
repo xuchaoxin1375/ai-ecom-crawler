@@ -2,7 +2,7 @@
 title: 工作台操作与进度复核返工
 spec_id: SPEC-160
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../137-工作台采集进度与操作反馈改进计划.md
 updated: 2026-12-20
@@ -18,9 +18,9 @@ W 为 `app/frontend/src/features/workbench/`，L 为 `app/frontend/src/lib/`。�
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 运行、回执和快照 | Codex | IMPLEMENTED | W 下 WorkbenchPage.tsx、WorkbenchRunTabPanels.tsx、workbenchLive.ts、workbenchPageModel.ts、useWorkbenchState.ts、useWorkbenchControl.ts、useWorkbenchProgress.ts 及其测试（含 WorkbenchPage.*.test.tsx），L 下 apiTasks.ts、api.test.ts |
-| T2 退避和批量结果 | Codex | IMPLEMENTED | T1 前端范围及 W 下 WorkbenchTaskDetailPage.tsx、workbenchPolling.ts、WorkbenchControlResults.tsx 与对应测试，L 下 apiWorkbench.ts |
-| T3 证据与交接 | Codex | IMPLEMENTED | experiments/perf 下 p1_control.py、p1_workbench.py，docs/specs 下本页、README.md、SPEC-159C.md，docs 下 15、116、137 |
+| T1 运行、回执和快照 | Codex | VERIFIED | W 下 WorkbenchPage.tsx、WorkbenchRunTabPanels.tsx、workbenchLive.ts、workbenchPageModel.ts、useWorkbenchState.ts、useWorkbenchControl.ts、useWorkbenchProgress.ts 及其测试（含 WorkbenchPage.*.test.tsx），L 下 apiTasks.ts、api.test.ts |
+| T2 退避和批量结果 | Codex | VERIFIED | T1 前端范围及 W 下 WorkbenchTaskDetailPage.tsx、workbenchPolling.ts、WorkbenchControlResults.tsx 与对应测试，L 下 apiWorkbench.ts |
+| T3 证据与交接 | Codex | VERIFIED | experiments/perf 下 p1_control.py、p1_workbench.py，docs/specs 下本页、README.md、SPEC-159C.md，docs 下 15、116、137 |
 
 ## 验收
 
@@ -32,7 +32,9 @@ W 为 `app/frontend/src/features/workbench/`，L 为 `app/frontend/src/lib/`。�
 
 ## 验证记录
 
-2026-12-20，Windows、Python 3.13、Node 24、Chromium。基线 `d97932b`，最终构建 `dist/index.html` 的 SHA-256 为 `87a0d2e9827f67f315bc35a75d771c2304d725ed9b40befcc585e81f08328a55`。以下功能复测通过，后续性能补证见 [161](SPEC-161.md) 和 [163](SPEC-163.md)。本切片仍待项目方验收。私有证据根目录为同级 `ai-ecom-crawler-evidence/experiments/perf/p1-160/`，原始复核见同级 `p1-review-d97932b/review.md`。
+2026-12-21 验收复核原始浏览器场景、三种视口的回执弹窗记录与 `final-r1` 六个性能场景。当前前端 verify 874 项和 8765 工作台 1280×900 几何检查通过。托管长任务与时延补证见 [SPEC-161](SPEC-161.md#验证记录)。
+
+2026-12-20，Windows、Python 3.13、Node 24、Chromium。基线 `d97932b`，最终构建 `dist/index.html` 的 SHA-256 为 `87a0d2e9827f67f315bc35a75d771c2304d725ed9b40befcc585e81f08328a55`。以下功能复测通过，后续性能补证见 [161](SPEC-161.md) 和 [163](SPEC-163.md)。私有证据根目录为同级 `ai-ecom-crawler-evidence/experiments/perf/p1-160/`，原始复核见同级 `p1-review-d97932b/review.md`。
 
 ### 功能复测
 

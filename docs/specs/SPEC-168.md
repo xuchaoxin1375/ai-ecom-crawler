@@ -2,7 +2,7 @@
 title: P2 浏览器复用收益归因与隔离复核
 spec_id: SPEC-168
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../136-生产性能改进计划.md
 updated: 2026-12-21
@@ -16,8 +16,8 @@ updated: 2026-12-21
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 逐任务启动对照、缓存与实际关闭验证 | Codex | IMPLEMENTED | `experiments/perf/p2_reuse.py`、`experiments/perf/README.md` |
-| T2 证据、决策和前次结论口径 | Codex | IMPLEMENTED | 本页、`docs/specs/SPEC-167.md`、`docs/specs/README.md`、`docs/136-生产性能改进计划.md`、`docs/15-交接.md` |
+| T1 逐任务启动对照、缓存与实际关闭验证 | Codex | VERIFIED | `experiments/perf/p2_reuse.py`、`experiments/perf/README.md` |
+| T2 证据、决策和前次结论口径 | Codex | VERIFIED | 本页、`docs/specs/SPEC-167.md`、`docs/specs/README.md`、`docs/136-生产性能改进计划.md`、`docs/15-交接.md` |
 
 ## 验收
 
@@ -26,6 +26,8 @@ updated: 2026-12-21
 - 检查进程、线程、端口和目录回收。原始数据只存仓库外。运行浏览器动作组、脚本静态检查和文档检查。明确收益适用范围、未覆盖风险和下一步。
 
 ## 验证记录
+
+2026-12-21 原始证据复核。复核 `rotation-r1.ndjson` 五种策略各五轮及 `probe-r1.ndjson` 两条探针记录。三任务均取得预期六个商品，资源检查通过。同一 context 缓存重用，另一 context 重新请求，两个泄漏页面均实际关闭。
 
 ### 复核前次提交
 

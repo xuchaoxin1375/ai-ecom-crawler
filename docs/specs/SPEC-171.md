@@ -2,7 +2,7 @@
 title: P2 从浏览器启动到首件入账的耗时拆分
 spec_id: SPEC-171
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../136-生产性能改进计划.md
 updated: 2026-12-21
@@ -16,8 +16,8 @@ updated: 2026-12-21
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 首件分段计时及结果核对 | Codex | IMPLEMENTED | `experiments/perf/p2_lifecycle.py`、`experiments/perf/README.md` |
-| T2 记录结果与后续优先级 | Codex | IMPLEMENTED | 本页、`docs/specs/README.md`、`docs/136-生产性能改进计划.md`、`docs/15-交接.md` |
+| T1 首件分段计时及结果核对 | Codex | VERIFIED | `experiments/perf/p2_lifecycle.py`、`experiments/perf/README.md` |
+| T2 记录结果与后续优先级 | Codex | VERIFIED | 本页、`docs/specs/README.md`、`docs/136-生产性能改进计划.md`、`docs/15-交接.md` |
 
 ## 验收
 
@@ -26,6 +26,8 @@ updated: 2026-12-21
 - 按配对结果判断时间转移是否复现，区分已观测的阶段和仍待验证的原因。只改独立实验与文档。运行脚本静态检查、定向浏览器测试和文档检查。
 
 ## 验证记录
+
+2026-12-21 原始证据复核。复核 `paired-r1.ndjson` 的八组配对。16 个任务均取得相同的六个预期商品，全部完成并回收。时间线保留首件提交和嵌套阶段，仓库内性能脚本 Ruff 通过。
 
 ### 方法
 

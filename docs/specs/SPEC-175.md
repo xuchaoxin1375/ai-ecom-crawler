@@ -2,7 +2,7 @@
 title: 单页商品规则试跑与字段诊断
 spec_id: SPEC-175
 document_type: spec
-status: implemented
+status: verified
 design: ../19-采集规则与任务运行时.md
 updated: 2026-12-21
 ---
@@ -15,8 +15,8 @@ updated: 2026-12-21
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 正式提取器的可选字段诊断 | Codex | IMPLEMENTED | `app/src/ecom_crawler/executor/extract.py`、`app/tests/test_extractors.py` |
-| T2 单页命令、输入边界及结果说明 | Codex | IMPLEMENTED | `app/src/ecom_crawler/cli.py`、`app/src/ecom_crawler/rule_trial.py`、`app/tests/test_cli.py`、本页、`docs/19-采集规则与任务运行时.md` |
+| T1 正式提取器的可选字段诊断 | Codex | VERIFIED | `app/src/ecom_crawler/executor/extract.py`、`app/tests/test_extractors.py` |
+| T2 单页命令、输入边界及结果说明 | Codex | VERIFIED | `app/src/ecom_crawler/cli.py`、`app/src/ecom_crawler/rule_trial.py`、`app/tests/test_cli.py`、本页、`docs/19-采集规则与任务运行时.md` |
 
 首版沿用项目现有 Python、CLI、商品规则加载和 lxml 提取路径。命令只读取本地规则与页面，复用正式商品校验。工作台入口、manual-v0 草稿发布门、元素清单、实时抓取和多页对照另行交付。混合适配器及配置了专用商品源的规则由各自正式路径验证。
 
@@ -38,7 +38,7 @@ updated: 2026-12-21
 | 同一 HTML 的原文与 gzip 归档 | 输出一致，解压后的大小上限生效 |
 | 默认报告与值预览 | 默认报告省略样本值。打开预览可看到 `Product: Sample Pack` 经处理得到 `Sample Pack`，样本与图片 URL 的查询值均未进入报告 |
 
-规则组 149 项、CLI／采集执行／Shopify 定向合跑 58 项通过。增加 gzip 读取后，单页试跑 5 项和 Ruff 通过。单页用例还覆盖站点范围、挑战页与退出码、无 DNS 调用和无账本初始化。工作台实测及项目方验收待后续接入。
+规则组 149 项、CLI／采集执行／Shopify 定向合跑 58 项通过。增加 gzip 读取后，单页试跑 5 项和 Ruff 通过。单页用例还覆盖站点范围、挑战页与退出码、无 DNS 调用和无账本初始化。
 
 ```powershell
 python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py rules -q
@@ -46,6 +46,8 @@ python -m uv run --project app --extra dev --frozen --no-sync python app/tests/r
 python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py runtime -k RuleTrialCliTests -q
 python -m uv run --project app --extra dev --frozen --no-sync ruff check app
 ```
+
+2026-12-21 验收复跑以 `fa54f0a` 为基线。规则组 149 项、`runtime` 184 项和 Ruff 通过。验收范围为 CLI 的离线单页诊断，覆盖原文与 gzip 一致性、值预览、URL 范围、退出码及只读边界。工作台归档入口的验收见 [SPEC-176](SPEC-176.md#验证记录)。
 
 ## 回退
 

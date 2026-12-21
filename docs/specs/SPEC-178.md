@@ -2,7 +2,7 @@
 title: 任务默认导出遵守当前数据契约
 spec_id: SPEC-178
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../117-任务即规则与任务数据简化设计.md
 updated: 2026-12-21
@@ -27,10 +27,10 @@ updated: 2026-12-21
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 默认导出复用当前数据选择 | OpenCode | IMPLEMENTED | `app/src/ecom_crawler/web/workbench_api.py`、`app/src/ecom_crawler/web/workbench_views.py`、`app/tests/test_workbench.py` |
-| T2 导出元数据与警告区分当前部分／旧规则 | OpenCode | IMPLEMENTED | `app/src/ecom_crawler/web/tasks_api.py`、`app/src/ecom_crawler/web/workbench_api.py`、`app/tests/test_workbench.py`、必要时 `app/tests/test_api.py` |
-| T3 前端默认导出入口与数据页签口径一致 | OpenCode | IMPLEMENTED | `app/frontend/src/features/workbench/WorkbenchPage.tsx`、`WorkbenchTaskDetailPage.tsx`、`workbenchMenus.tsx`、对应测试与 fixtures、`app/frontend/src/lib/apiTasks.ts` |
-| T4 文档与验证记录 | OpenCode | IMPLEMENTED | 本页、`docs/117-任务即规则与任务数据简化设计.md`（仅澄清默认导出口径）、`docs/49-任务树与最近任务工作台设计.md`、规格索引与交接 |
+| T1 默认导出复用当前数据选择 | OpenCode | VERIFIED | `app/src/ecom_crawler/web/workbench_api.py`、`app/src/ecom_crawler/web/workbench_views.py`、`app/tests/test_workbench.py` |
+| T2 导出元数据与警告区分当前部分／旧规则 | OpenCode | VERIFIED | `app/src/ecom_crawler/web/tasks_api.py`、`app/src/ecom_crawler/web/workbench_api.py`、`app/tests/test_workbench.py`、必要时 `app/tests/test_api.py` |
+| T3 前端默认导出入口与数据页签口径一致 | OpenCode | VERIFIED | `app/frontend/src/features/workbench/WorkbenchPage.tsx`、`WorkbenchTaskDetailPage.tsx`、`workbenchMenus.tsx`、对应测试与 fixtures、`app/frontend/src/lib/apiTasks.ts` |
+| T4 文档与验证记录 | OpenCode | VERIFIED | 本页、`docs/117-任务即规则与任务数据简化设计.md`（仅澄清默认导出口径）、`docs/49-任务树与最近任务工作台设计.md`、规格索引与交接 |
 
 实现只复用 `_task_data_selection`／`_task_data_payload` 的判定，不得在导出路由复制第二套筛选条件，也不得回退到 `site_rules` 旧指针。允许修改路径不含运行状态机、CSV 解析、清理套餐与任务数据清空。
 
@@ -86,6 +86,8 @@ flowchart LR
 | 文档检查 | 链接、示例与导出复核见提交前记录；本 spec 与索引链接可解析 | 通过 |
 | 范围边界 | 未改运行状态机、CSV 解析、清理套餐、任务数据清空与单运行导出接口；未调用真实模型或站点 | 符合 AC-06 |
 
+2026-12-21 验收复核以 `fa54f0a` 为基线。`api` 539 项与前端 verify 125 文件 874 项通过，覆盖任务树菜单的禁用和默认请求。隔离只读服务中用 Chromium 156 走查 1280×900、390×620、320×480。页头可导出 `CURRENT` 与 `PARTIAL`，在 `STALE_RULE` 与 `EMPTY` 下禁用。数据页签可按指定运行导出部分数据和旧规则数据。核对了 ZIP 的来源运行、警告类型及 CSV 数据行。三个视口均无页面横向溢出及浏览器错误。证据位于仓库外 `workbench/spec-178-acceptance-20261221/`，临时服务和账本已清理。
+
 ### 边界与回退
 
-默认导出不再识别“没有当前数据时按 `partial=true` 导出活动运行”；需要导出未结束运行必须显式传 `run_id` 与 `partial=true`。历史运行与辅助运行继续可通过显式 `run_id` 导出，旧规则 `PARTIAL` 等组合以 `result_validity` 表达结果结论并以 `warning_type` 表达历史对照提示。回退只需撤回导出选择、元数据与前端入口改动，无数据库迁移，历史运行与文件保留。验收前状态为 `implemented`。
+默认导出不再识别“没有当前数据时按 `partial=true` 导出活动运行”；需要导出未结束运行必须显式传 `run_id` 与 `partial=true`。历史运行与辅助运行继续可通过显式 `run_id` 导出，旧规则 `PARTIAL` 等组合以 `result_validity` 表达结果结论并以 `warning_type` 表达历史对照提示。回退只需撤回导出选择、元数据与前端入口改动，无数据库迁移，历史运行与文件保留。

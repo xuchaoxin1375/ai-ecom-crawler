@@ -3094,8 +3094,8 @@ class BuildWorkflowTests(unittest.TestCase):
             request_payload = json.loads(str(row[0]))
             self.assertEqual(request_payload["market"], "FR")
             self.assertEqual(request_payload["locale"], "fr-FR")
-            self.assertEqual(request_payload["limits"]["max_products"], 4)
-            self.assertEqual(request_payload["rate_policy"]["concurrency"], 2)
+            self.assertEqual(request_payload["limits"], task.limits)
+            self.assertEqual(request_payload["rate_policy"], task.input["rate_policy"])
             self.assertIs(request_payload["browser_assist"], True)
             self.assertEqual(request_payload["collection_mode"], "sample")
 

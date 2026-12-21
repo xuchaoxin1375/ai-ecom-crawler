@@ -48,6 +48,7 @@ test("setup page reuses app/.venv without installing the managed runtime", async
       ...process.env,
       ECOM_DESKTOP_HOME: emptyHome,
       ECOM_DESKTOP_DATA: path.join(emptyHome, "data"),
+      ECOM_DESKTOP_CONFIG: path.join(emptyHome, "desktop-config.json"),
       ECOM_DESKTOP_BACKEND: repoApp,
     },
   });
@@ -161,12 +162,16 @@ test("blocks startup when no Python environment is available", async () => {
       ...process.env,
       ECOM_DESKTOP_HOME: emptyHome,
       ECOM_DESKTOP_DATA: path.join(emptyHome, "data"),
+      ECOM_DESKTOP_CONFIG: path.join(emptyHome, "desktop-config.json"),
       ECOM_DESKTOP_BACKEND: emptyBackend,
+      LOCALAPPDATA: emptyHome,
+      PATH: path.join(process.env.SystemRoot ?? "C:\\Windows", "System32"),
     },
   });
   try {
     const page = await app.firstWindow();
     await expect(page.getByRole("heading", { name: "运行环境检查" })).toBeVisible();
+    await expect(page.getByText(/未找到可用的 Python/)).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText("还有必需项未通过")).toBeVisible({ timeout: 60_000 });
     await expect(page.getByRole("button", { name: "启动工作台" })).toBeDisabled();
   } finally {

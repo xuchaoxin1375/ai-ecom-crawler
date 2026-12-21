@@ -2,7 +2,7 @@
 title: 代理健康检查测试隔离连接等待
 spec_id: SPEC-145
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../23-测试策略.md
 updated: 2026-12-20
@@ -16,14 +16,16 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 隔离连接失败与复核真实回环 | Codex | IMPLEMENTED | `app/tests/test_proxy_health.py` |
-| T2 证据与交接 | Codex | IMPLEMENTED | `docs/specs/SPEC-145.md`、`docs/specs/README.md`、`docs/15-交接.md` |
+| T1 隔离连接失败与复核真实回环 | Codex | VERIFIED | `app/tests/test_proxy_health.py` |
+| T2 证据与交接 | Codex | VERIFIED | `docs/specs/SPEC-145.md`、`docs/specs/README.md`、`docs/15-交接.md` |
 
 ## 验收
 
 保留所有用例 ID、真实回环成功和失败探测、错误转换、实例匹配、启动条件及 Webshare 恢复断言。非回环地址不发起实际连接。仅在业务分支模拟 socket 失败，生产超时、测试选择及调度不变。比较模块耗时与真实连接数，运行定向测试、Ruff 和文档检查。
 
 ## 验证记录
+
+2026-12-21 验收复核。定向测试 34 项通过。测试文件仍为原实现 `9d21149` 的版本，包含真实回环的成功与拒连，实例匹配继续使用本地连接失败模拟。
 
 2026-12-20，Windows。对照 `3ae891c` 的测试类和方法，14 项 ID 一致。基线的非回环探测由计数包装器直接返回超时，避免发出外部连接。其余连接转调真实 socket。
 
