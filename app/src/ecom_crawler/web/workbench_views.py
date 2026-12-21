@@ -21,7 +21,6 @@ from fastapi import HTTPException
 from ..builds import ACTIVE_BUILD_STATES, MARKET_CURRENCY, BuildManager
 from ..collection_policy import (
     default_rate_overrides,
-    formal_collection_limits,
     load_collection_policy,
 )
 from ..model import ContractError
@@ -43,6 +42,7 @@ from ..runtime.store import (
     TaskStore,
 )
 from ..runtime.target import target_entry, target_entry_mode
+from ..workbench_run_config import START_LIMIT_KEYS, resolve_workbench_run_config
 from .task_views import (
     _counts,
     _current_task_result,
@@ -68,7 +68,7 @@ def _error(
     )
 
 
-_START_LIMIT_KEYS = ("max_urls", "max_products", "max_seconds")
+_START_LIMIT_KEYS = START_LIMIT_KEYS
 
 
 MAX_RULE_SOURCE_BYTES = 512 * 1024
@@ -1282,39 +1282,6 @@ def _normalize_market_value(value: Any) -> str:
     return str(value or "").strip().upper()
 
 
-def _workbench_effective_limits(
-    store: TaskStore,
-    definition: WorkbenchTaskDef,
-    *,
-    sample_entry: str | None = None,
-) -> tuple[dict[str, Any], dict[str, str]]:
-    """Resolve the limits a workbench start would use.
-
-    Task values win even when they are ``None`` (unlimited).  Missing keys fall
-    back to the mode default so the preview shows what the run will actually
-    use instead of only echoing the task row.
-    """
-
-    definition_limits = dict(definition.limits or {})
-    if sample_entry:
-        definition_limits["max_products"] = 1
-    policy = load_collection_policy(store)
-    if definition.collection_mode == "formal":
-        base_limits = formal_collection_limits(policy)
-    else:
-        base_limits = {"max_urls": 100, "max_products": 20, "max_seconds": 180}
-    limits: dict[str, Any] = {}
-    sources: dict[str, str] = {}
-    for key in _START_LIMIT_KEYS:
-        if key in definition_limits:
-            limits[key] = definition_limits[key]
-            sources[key] = "sample" if sample_entry and key == "max_products" else "task"
-        else:
-            limits[key] = base_limits[key]
-            sources[key] = "default"
-    return limits, sources
-
-
 def _rule_browser_preview(
     package: RulePackage | None, *, assist_allowed: bool
 ) -> dict[str, Any] | None:
@@ -1563,9 +1530,10 @@ def _workbench_start_preview_payload(
             "HEADFUL_FORBIDDEN",
             "规则要求有头浏览器；请先在任务设置中开启“允许有头浏览器”，或改用无头规则。",
         )
-    limits, limit_sources = _workbench_effective_limits(
+    limits_config = resolve_workbench_run_config(
         store, definition, sample_entry=sample_entry
     )
+    limits, limit_sources = limits_config.limits, limits_config.limit_sources
     selected_build = (
         store.get_build(version.source_build_id)
         if version is not None and version.source_build_id
@@ -1674,7 +1642,7 @@ def _workbench_start_preview_payload(
         "collection_mode": definition.collection_mode,
         "browser_assist": bool(definition.browser_assist),
         "browser": browser,
-        "limits": {**limits, "max_attempts": (definition.limits or {}).get("max_attempts", 2)},
+        "limits": {**limits, "max_attempts": limits_config.max_attempts},
         "limits_source": limit_sources,
         "scope": {
             "entry_url": definition.input_url,

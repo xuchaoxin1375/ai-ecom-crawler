@@ -17,15 +17,9 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import Field
 
 from ..builds import ACTIVE_BUILD_STATES, BuildError
-from ..collection_policy import (
-    default_rate_overrides,
-    formal_collection_limits,
-    load_collection_policy,
-)
 from ..execution import build_task, new_web_task_id
 from ..image_proxy import ImageProxyConfigError, validate_proxy_url
 from ..model import ContractError
-from ..rate_policy import load_policies, normalize_domain
 from ..runtime.models import (
     SAMPLE_COLLECTION_LIMITS,
     TERMINAL_TASK_STATES,
@@ -46,6 +40,7 @@ from ..runtime.store import (
     TaskTransitionError,
 )
 from ..runtime.target import normalize_site, target_entry, target_entry_mode
+from ..workbench_run_config import resolve_workbench_run_config
 from .proxy_api import fallback_proxy
 from .schemas import (
     TaskDataClearRequest,
@@ -1986,63 +1981,15 @@ def register_workbench_routes(
         if missing_acks:
             code, message = missing_acks[0]
             raise _error(code, message, 409, {"preview": preview})
-        definition_limits = dict(definition.limits or {})
-        if sample_entry:
-            # A sample run deliberately tests one concrete product page.
-            definition_limits["max_products"] = 1
-        if seed_entries:
-            # A targeted retry only crawls the supplied product URLs.
-            definition_limits["max_products"] = max(
-                int(definition_limits.get("max_products") or 0),
-                len(seed_entries),
-            )
-            definition_limits["max_urls"] = max(
-                int(definition_limits.get("max_urls") or 0),
-                len(seed_entries),
-            )
-            definition_limits["max_seconds"] = max(
-                int(definition_limits.get("max_seconds") or 0),
-                min(3600, max(600, len(seed_entries) * 15)),
-            )
-        policy = load_collection_policy(store)
-        if definition.collection_mode == "formal":
-            base_limits = formal_collection_limits(policy)
-        else:
-            base_limits = {
-                "max_urls": 100,
-                "max_products": 20,
-                "max_seconds": 180,
-            }
-        effective_limits = {
-            key: (
-                definition_limits[key]
-                if key in definition_limits
-                else base_limits[key]
-            )
-            for key in ("max_urls", "max_products", "max_seconds")
-        }
-        rate_policy = {
-            **default_rate_overrides(policy),
-            **load_policies(store).get(
-                normalize_domain(definition.domain), {}
-            ),
-        }
-        raw_concurrency = definition_limits.get("concurrency")
-        if isinstance(raw_concurrency, dict):
-            raw_concurrency = raw_concurrency.get(
-                "product", raw_concurrency.get("navigation")
-            )
-        if raw_concurrency is not None:
-            rate_policy["concurrency"] = int(raw_concurrency)
-        if definition_limits.get("per_domain_rps") is not None:
-            rate_policy["per_domain_rps"] = float(
-                definition_limits["per_domain_rps"]
-            )
-        if definition_limits.get("delay_ms") is not None:
-            rate_policy["delay_ms"] = int(definition_limits["delay_ms"])
-        max_attempts = definition_limits.get("max_attempts")
-        if max_attempts is None:
-            max_attempts = rate_policy.get("max_attempts", 2)
+        run_config = resolve_workbench_run_config(
+            store,
+            definition,
+            sample_entry=sample_entry,
+            seed_entries=seed_entries,
+        )
+        effective_limits = run_config.limits
+        rate_policy = run_config.rate_policy
+        max_attempts = run_config.max_attempts
         _proxy_gate(definition.proxy)
         try:
             task = build_task(
@@ -2061,8 +2008,8 @@ def register_workbench_routes(
                 delay_ms=rate_policy.get("delay_ms"),
                 retry_backoff_ms=rate_policy.get("backoff_ms"),
                 rate_policy=rate_policy,
-                max_navigation=definition_limits.get("max_navigation"),
-                browser_assist=definition.browser_assist,
+                max_navigation=run_config.max_navigation,
+                browser_assist=run_config.browser_assist,
             )
         except (RuleError, ContractError) as exc:
             raise _error("INVALID_RULE", str(exc), 400) from exc
@@ -2099,7 +2046,7 @@ def register_workbench_routes(
                 "current_rule_version": current_version,
                 "limits": effective_limits,
                 "rate_policy": rate_policy,
-                "browser_assist": bool(definition.browser_assist),
+                "browser_assist": bool(run_config.browser_assist),
                 **({"sample_url": sample_url} if sample_url else {}),
                 **({"seed_urls": seed_entries} if seed_entries else {}),
             },

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import queue
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -196,6 +197,13 @@ def listing_rule_payload(site_key: str = "example.fr") -> dict[str, Any]:
         "product_url_patterns": ["/products/[^/]+$"],
         "url_identity": "canonical",
     }
+    return payload
+
+
+def headful_listing_rule_payload(site_key: str = "example.fr") -> dict[str, Any]:
+    payload = listing_rule_payload(site_key)
+    payload["fetch"]["default_engine"] = "stealth"
+    payload["fetch"]["browser"] = {"headless": False}
     return payload
 
 
@@ -800,6 +808,7 @@ class BuildWorkflowTests(unittest.TestCase):
         input_url: str = "https://example.fr/",
         collection_mode: str = "sample",
         market: str = "FR",
+        browser_assist: bool = False,
         limits: dict[str, Any] | None = None,
     ) -> str:
         created = client.post(
@@ -809,6 +818,7 @@ class BuildWorkflowTests(unittest.TestCase):
                 "input_url": input_url,
                 "task_type": "product",
                 "collection_mode": collection_mode,
+                "browser_assist": browser_assist,
                 "market": market,
                 "limits": limits or {},
             },
@@ -2823,6 +2833,174 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertTrue(definition.rule_id)
             self.assertTrue(definition.rule_version)
             self.assertTrue(definition.rule_path)
+
+    def test_onboarding_auto_collect_uses_task_limits_and_browser_assist(self) -> None:
+        adapter = FakeBuildAdapter(self.root, rule_payloads=[listing_rule_payload()])
+        manager = self._manager(adapter, activation_mode="manual")
+        with self._client(manager) as client:
+            node_id = self._create_task(
+                client,
+                collection_mode="sample",
+                browser_assist=True,
+                limits={
+                    "max_urls": 7,
+                    "max_products": 4,
+                    "max_seconds": 33,
+                    "max_attempts": 3,
+                    "concurrency": 2,
+                    "per_domain_rps": 0.5,
+                    "delay_ms": 250,
+                    "max_navigation": 5,
+                },
+            )
+            started = self._start_task(client, node_id)
+            self.assertEqual(started.status_code, 202, started.text)
+            build_id = started.json()["build"]["build_id"]
+            result = self._wait_ready(client, build_id)
+            self.assertEqual(result["outcome"], "succeeded", result.get("error"))
+
+            build = self.store.get_build(build_id)
+            self.assertIsNotNone(build)
+            assert build is not None
+            self.assertEqual(build.validation["auto_collect"]["status"], "created")
+            runs = [
+                run
+                for run in self.store.list_workbench_task_runs()
+                if run.node_id == node_id
+            ]
+            self.assertEqual(len(runs), 1)
+            task = self.store.get_task(runs[0].task_id)
+            self.assertIsNotNone(task)
+            assert task is not None
+            self.assertEqual(task.limits["max_urls"], 7)
+            self.assertEqual(task.limits["max_products"], 4)
+            self.assertEqual(task.limits["max_seconds"], 33)
+            self.assertEqual(task.limits["max_attempts"], 3)
+            self.assertEqual(task.limits["max_navigation"], 5)
+            self.assertEqual(
+                task.limits["concurrency"],
+                {"navigation": 2, "product": 2},
+            )
+            self.assertEqual(task.limits["fetch_delay_ms"], 250)
+            self.assertEqual(task.input["rate_policy"]["concurrency"], 2)
+            self.assertEqual(task.input["rate_policy"]["per_domain_rps"], 0.5)
+            self.assertEqual(task.input["rate_policy"]["delay_ms"], 250)
+            self.assertIs(task.input["browser_assist"], True)
+            connection = sqlite3.connect(self.root / "tasks.db")
+            try:
+                row = connection.execute(
+                    "SELECT request_json FROM task_requests WHERE request_id = ?",
+                    (f"auto-{build_id}",),
+                ).fetchone()
+            finally:
+                connection.close()
+            self.assertIsNotNone(row)
+            request_payload = json.loads(str(row[0]))
+            self.assertEqual(request_payload["limits"]["max_products"], 4)
+            self.assertEqual(request_payload["rate_policy"]["concurrency"], 2)
+            self.assertIs(request_payload["browser_assist"], True)
+            self.assertEqual(request_payload["collection_mode"], "sample")
+
+    def test_formal_onboarding_auto_collect_uses_confirmable_limits(self) -> None:
+        adapter = FakeBuildAdapter(self.root, rule_payloads=[listing_rule_payload()])
+        manager = self._manager(adapter, activation_mode="manual")
+        with self._client(manager) as client:
+            node_id = self._create_task(
+                client,
+                collection_mode="formal",
+                limits={
+                    "max_urls": 12,
+                    "max_products": 5,
+                    "max_seconds": 90,
+                },
+            )
+            started = self._start_task(client, node_id)
+            self.assertEqual(started.status_code, 202, started.text)
+            build_id = started.json()["build"]["build_id"]
+            result = self._wait_ready(client, build_id)
+            self.assertEqual(result["outcome"], "succeeded", result.get("error"))
+            build = self.store.get_build(build_id)
+            self.assertIsNotNone(build)
+            assert build is not None
+            self.assertEqual(build.validation["auto_collect"]["status"], "created")
+            runs = [
+                run
+                for run in self.store.list_workbench_task_runs()
+                if run.node_id == node_id
+            ]
+            self.assertEqual(len(runs), 1)
+            task = self.store.get_task(runs[0].task_id)
+            self.assertIsNotNone(task)
+            assert task is not None
+            self.assertEqual(task.limits["max_urls"], 12)
+            self.assertEqual(task.limits["max_products"], 5)
+            self.assertEqual(task.limits["max_seconds"], 90)
+            self.assertEqual(task.input["collection_mode"], "formal")
+            self.assertIs(task.input["browser_assist"], False)
+
+    def test_formal_onboarding_auto_collect_skips_unset_limits(self) -> None:
+        adapter = FakeBuildAdapter(self.root, rule_payloads=[listing_rule_payload()])
+        manager = self._manager(adapter, activation_mode="manual")
+        with self._client(manager) as client:
+            node_id = self._create_task(client, collection_mode="formal")
+            started = self._start_task(client, node_id)
+            self.assertEqual(started.status_code, 202, started.text)
+            build_id = started.json()["build"]["build_id"]
+            result = self._wait_ready(client, build_id)
+            self.assertEqual(result["outcome"], "succeeded", result.get("error"))
+            build = self.store.get_build(build_id)
+            self.assertIsNotNone(build)
+            assert build is not None
+            auto_collect = build.validation["auto_collect"]
+            self.assertEqual(auto_collect["status"], "skipped")
+            self.assertIn("unset limits", auto_collect["reason"])
+            runs = [
+                run
+                for run in self.store.list_workbench_task_runs()
+                if run.node_id == node_id
+            ]
+            self.assertEqual(runs, [])
+
+    def test_onboarding_auto_collect_skips_headful_rule_without_current_permission(
+        self,
+    ) -> None:
+        gate = threading.Event()
+        adapter = FakeBuildAdapter(
+            self.root,
+            gate=gate,
+            rule_payloads=[headful_listing_rule_payload()],
+        )
+        manager = self._manager(adapter, activation_mode="manual")
+        with self._client(manager) as client:
+            node_id = self._create_task(
+                client,
+                collection_mode="sample",
+                browser_assist=True,
+            )
+            started = self._start_task(client, node_id)
+            self.assertEqual(started.status_code, 202, started.text)
+            build_id = started.json()["build"]["build_id"]
+            self.store.update_workbench_task(
+                node_id,
+                utc_now(),
+                browser_assist=False,
+            )
+            gate.set()
+            result = self._wait_ready(client, build_id)
+            self.assertEqual(result["outcome"], "succeeded", result.get("error"))
+            build = self.store.get_build(build_id)
+            self.assertIsNotNone(build)
+            assert build is not None
+            self.assertTrue(build.request.get("build_assist"))
+            auto_collect = build.validation["auto_collect"]
+            self.assertEqual(auto_collect["status"], "skipped")
+            self.assertIn("headful", auto_collect["reason"])
+            runs = [
+                run
+                for run in self.store.list_workbench_task_runs()
+                if run.node_id == node_id
+            ]
+            self.assertEqual(runs, [])
 
     def test_formal_onboarding_rejects_sample_only_rule(self) -> None:
         manager = self._manager(FakeBuildAdapter(self.root))

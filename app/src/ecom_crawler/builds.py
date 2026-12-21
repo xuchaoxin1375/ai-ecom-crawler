@@ -42,11 +42,6 @@ from .build_check import attribute_evidence_status as _attribute_evidence_status
 from .build_check import visual_evidence_status as _visual_evidence_status
 from .build_models import BuildModelPool, ModelPoolError, model_metadata
 from .build_trace_settings import load_build_trace_settings
-from .collection_policy import (
-    default_rate_overrides,
-    formal_collection_limits,
-    load_collection_policy,
-)
 from .execution import build_task, new_web_task_id, run_task
 from .executor.preflight import format_preflight_errors, preflight_rule
 from .harness import (
@@ -91,7 +86,6 @@ from .harness.trace import (
     sanitize_visible_text,
     strip_ansi,
 )
-from .rate_policy import load_policies, normalize_domain
 from .robots import extract_sitemaps, robots_url_for
 from .rule_diff import (
     build_change_summary,
@@ -110,13 +104,13 @@ from .runtime.models import (
 from .runtime.rule import RuleError, load_rule
 from .runtime.store import RequestConflictError, RuleVersionError, TaskStore
 from .runtime.target import (
-    TARGET_COLLECTION_LIMITS,
     normalize_site,
     rule_domains,
     rule_has_catalog_discovery,
     target_entry,
     target_entry_mode,
 )
+from .workbench_run_config import resolve_workbench_run_config
 
 ACTIVE_TASK_STATES = {"DRAFT", "QUEUED", "RUNNING", "PAUSING", "PAUSED"}
 
@@ -6005,8 +5999,10 @@ correct the rule; a currency or market mismatch fails host validation.
         except OSError:
             file_hash = None
         try:
-            package_hash = load_rule(rule_path).package_sha256
+            installed_rule = load_rule(rule_path)
+            package_hash = installed_rule.package_sha256
         except (OSError, RuleError):
+            installed_rule = None
             package_hash = None
         if (
             installed is None or installed.source_build_id != build_id
@@ -6132,109 +6128,136 @@ correct the rule; a currency or market mismatch fails host validation.
                         repair_build_id=build_id,
                     )
         if record.request.get("auto_collect"):
-            mode = target.collection_mode
             workbench_node_id = (
                 str(record.request.get("workbench_node_id") or "")
                 or record.origin_task_id
                 or ""
             ).strip()
             current_rule = self.store.get_rule_version(rule_id, rule_version)
+            definition = (
+                task_definition
+                if task_definition is not None
+                and task_definition.node_id == workbench_node_id
+                else (
+                    self.store.get_workbench_task_def(workbench_node_id)
+                    if workbench_node_id
+                    else None
+                )
+            )
+
+            def skip_auto_collect(reason: str) -> None:
+                logger.info(
+                    "skipping automatic collection for %s: %s",
+                    record.site_key,
+                    reason,
+                )
+                validation["auto_collect"] = {
+                    "status": "skipped",
+                    "reason": reason,
+                    "node_id": workbench_node_id,
+                }
+
             if (
                 not workbench_node_id
                 or current_rule is None
                 or getattr(current_rule, "retired_at", None) is not None
+                or definition is None
             ):
-                logger.info(
-                    "skipping automatic collection for %s",
-                    record.site_key,
-                )
-            elif mode in TARGET_COLLECTION_LIMITS:
-                collection_policy = load_collection_policy(self.store)
-                limits = (
-                    formal_collection_limits(collection_policy)
-                    if mode == "formal"
-                    else TARGET_COLLECTION_LIMITS[mode]
-                )
-                rate_policy = {
-                    **default_rate_overrides(collection_policy),
-                    **load_policies(self.store).get(
-                        normalize_domain(target.domain),
-                        {},
-                    ),
-                }
-                task = build_task(
-                    rule_path=self.rules_dir / rule_name,
-                    task_id=new_web_task_id(target.domain),
-                    task_type="product",
-                    max_attempts=(
-                        rate_policy["max_attempts"]
-                        if rate_policy.get("max_attempts") is not None
-                        else 2
-                    ),
-                    proxy=record.proxy,
-                    target_entry=target_entry(target.input_value),
-                    concurrency=rate_policy.get("concurrency"),
-                    delay_ms=rate_policy.get("delay_ms"),
-                    retry_backoff_ms=rate_policy.get("backoff_ms"),
-                    rate_policy=rate_policy,
-                    **limits,
-                )
-                task.site_key = target.site_key
-                task.domain_key = normalize_site(target.input_value).site_key or target.domain
-                task.market = target.market or task.market
-                task.rule_sha256 = rule_sha256
-                task.rule_package_sha256 = rule_package_sha256
-                task.input["collection_mode"] = mode
-                task.input["workbench_node_id"] = workbench_node_id
-                task.state = "QUEUED"
-                request_id = f"auto-{build_id}"
-                request_json = json.dumps(
-                    {
-                        "node_id": workbench_node_id,
-                        "rule_id": rule_id,
-                        "rule_version": rule_version,
-                        "limits": limits,
-                        "auto_collect": True,
-                    },
-                    ensure_ascii=False,
-                    sort_keys=True,
-                    separators=(",", ":"),
-                )
-                try:
-                    _, created = self.store.create_workbench_run(
-                        task,
-                        node_id=workbench_node_id,
-                        request_id=request_id,
-                        request_json=request_json,
+                skip_auto_collect("task target unavailable")
+            else:
+                run_config = resolve_workbench_run_config(self.store, definition)
+                if run_config.collection_mode not in {"sample", "formal"}:
+                    skip_auto_collect("task collection mode is unavailable")
+                elif (
+                    _rule_requires_headful(installed_rule)
+                    and not run_config.browser_assist
+                ):
+                    skip_auto_collect(
+                        "rule requires headful browser but task browser_assist is disabled"
                     )
-                except (ValueError, RequestConflictError) as exc:
-                    logger.info(
-                        "skipping automatic collection for %s: %s",
-                        target.site_key,
-                        exc,
+                elif run_config.formal_unlimited:
+                    skip_auto_collect(
+                        "formal collection has unset limits; start manually to confirm"
                     )
-                    validation["auto_collect"] = {
-                        "status": "skipped",
-                        "reason": "task target unavailable",
-                        "node_id": workbench_node_id,
-                    }
                 else:
-                    if created:
-                        validation["auto_collect"] = {
-                            "status": "created",
-                            "task_id": task.task_id,
+                    limits = run_config.limits
+                    rate_policy = run_config.rate_policy
+                    task = build_task(
+                        rule_path=self.rules_dir / rule_name,
+                        task_id=new_web_task_id(target.domain),
+                        task_type="product",
+                        max_urls=limits["max_urls"],
+                        max_products=limits["max_products"],
+                        max_seconds=limits["max_seconds"],
+                        max_attempts=run_config.max_attempts,
+                        proxy=record.proxy,
+                        target_entry=target_entry(target.input_value),
+                        concurrency=rate_policy.get("concurrency"),
+                        delay_ms=rate_policy.get("delay_ms"),
+                        retry_backoff_ms=rate_policy.get("backoff_ms"),
+                        rate_policy=rate_policy,
+                        max_navigation=run_config.max_navigation,
+                        browser_assist=run_config.browser_assist,
+                    )
+                    task.site_key = target.site_key
+                    task.domain_key = normalize_site(target.input_value).site_key or target.domain
+                    task.market = target.market or task.market
+                    task.rule_sha256 = rule_sha256
+                    task.rule_package_sha256 = rule_package_sha256
+                    task.input["collection_mode"] = run_config.collection_mode
+                    task.input["workbench_node_id"] = workbench_node_id
+                    task.state = "QUEUED"
+                    request_id = f"auto-{build_id}"
+                    request_json = json.dumps(
+                        {
                             "node_id": workbench_node_id,
-                        }
-                    else:
+                            "rule_id": rule_id,
+                            "rule_version": rule_version,
+                            "limits": limits,
+                            "rate_policy": rate_policy,
+                            "browser_assist": run_config.browser_assist,
+                            "collection_mode": run_config.collection_mode,
+                            "auto_collect": True,
+                        },
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    )
+                    try:
+                        _, created = self.store.create_workbench_run(
+                            task,
+                            node_id=workbench_node_id,
+                            request_id=request_id,
+                            request_json=request_json,
+                        )
+                    except (ValueError, RequestConflictError) as exc:
                         logger.info(
-                            "skipping automatic collection for %s: task target is busy",
+                            "skipping automatic collection for %s: %s",
                             target.site_key,
+                            exc,
                         )
                         validation["auto_collect"] = {
                             "status": "skipped",
-                            "reason": "task target is busy",
+                            "reason": "task target unavailable",
                             "node_id": workbench_node_id,
                         }
+                    else:
+                        if created:
+                            validation["auto_collect"] = {
+                                "status": "created",
+                                "task_id": task.task_id,
+                                "node_id": workbench_node_id,
+                            }
+                        else:
+                            logger.info(
+                                "skipping automatic collection for %s: task target is busy",
+                                target.site_key,
+                            )
+                            validation["auto_collect"] = {
+                                "status": "skipped",
+                                "reason": "task target is busy",
+                                "node_id": workbench_node_id,
+                            }
         if not auto_activate and (record.feedback_id or record.feedback_ids):
             for feedback in self._linked_feedbacks(record):
                 if validation_status == "PASSED":

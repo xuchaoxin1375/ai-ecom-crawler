@@ -2,7 +2,7 @@
 title: 首次接入自动采集沿用任务限额与浏览器许可
 spec_id: SPEC-177
 document_type: spec
-status: in-progress
+status: implemented
 owner: OpenCode
 design: ../93-接入构建可见浏览器协助设计.md
 updated: 2026-12-21
@@ -27,9 +27,9 @@ updated: 2026-12-21
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 抽取共享的任务运行配置解析 | OpenCode | IN_PROGRESS | `app/src/ecom_crawler/web/workbench_api.py`、`app/src/ecom_crawler/web/workbench_views.py`、`app/src/ecom_crawler/builds.py`、必要时新增 `app/src/ecom_crawler/workbench_run_config.py`、`app/tests/test_workbench.py` |
-| T2 自动采集使用同一解析结果和权限门禁 | OpenCode | PLANNED | `app/src/ecom_crawler/builds.py`、`app/src/ecom_crawler/execution.py`、`app/tests/test_builds.py` |
-| T3 回归、文档与索引 | OpenCode | PLANNED | 本页、`docs/93-接入构建可见浏览器协助设计.md`（仅补自动采集段）、`docs/19-采集规则与任务运行时.md`、后端相关测试 |
+| T1 抽取共享的任务运行配置解析 | OpenCode | IMPLEMENTED | `app/src/ecom_crawler/web/workbench_api.py`、`app/src/ecom_crawler/web/workbench_views.py`、`app/src/ecom_crawler/builds.py`、必要时新增 `app/src/ecom_crawler/workbench_run_config.py`、`app/tests/test_workbench.py` |
+| T2 自动采集使用同一解析结果和权限门禁 | OpenCode | IMPLEMENTED | `app/src/ecom_crawler/builds.py`、`app/src/ecom_crawler/execution.py`、`app/tests/test_builds.py` |
+| T3 回归、文档与索引 | OpenCode | IMPLEMENTED | 本页、`docs/93-接入构建可见浏览器协助设计.md`（仅补自动采集段）、`docs/19-采集规则与任务运行时.md`、后端相关测试 |
 
 现有 `_workbench_effective_limits` 只服务启动预览；实现时以一个共享解析入口返回有效限额、速率配置、`max_attempts` 与 `browser_assist`，供预览、普通启动和自动采集共用，避免继续保留第二套合并规则。允许修改路径不含采集执行器、规则校验、构建队列、`site_rules` 兼容路径或任务导出。
 
@@ -67,4 +67,26 @@ flowchart LR
 
 ## 验证记录
 
-待实现后填写。
+2026-12-21，Windows、Python 3.13，基线 `1ae11dc`，本地临时账本、回环夹具与 `FakeBuildAdapter`；未调用模型或真实站点。
+
+实现落点：
+
+- 新增 `app/src/ecom_crawler/workbench_run_config.py` 的 `resolve_workbench_run_config`，统一解析任务限额（任务显式值优先、模式回退、定向与样本调整）、速率策略、`max_attempts`、`max_navigation` 与 `browser_assist`；启动预览、普通启动和首次接入自动采集共用该入口。
+- 自动采集按当前任务定义解析并写入运行快照：`task.limits`、`task.input["rate_policy"]`、`task.input["browser_assist"]` 与 `request_json` 中的 `limits`、`rate_policy`、`browser_assist`、`collection_mode` 一致。
+- 规则要求有头而当前任务未开启 `browser_assist` 时跳过自动采集，记录 `validation.auto_collect.status=skipped` 与原因，不创建运行和任务映射；正式采集解析结果存在未设置上限时同样跳过并记录原因。
+- 文档补充 [93](../93-接入构建可见浏览器协助设计.md) 与 [19](../19-采集规则与任务运行时.md)。
+
+| 项目 | 观察 | 判定 |
+| --- | --- | --- |
+| 修复前定向回归 | 新增 4 项选题全部失败：样本自动采集限额为 100 而非任务 7、正式自动采集忽略显式 12 而非无限额跳过、无许可的有头规则仍创建运行 | 已复现 |
+| 修复后定向回归 | 上表 4 项通过：样本自定义限额、速率、`browser_assist` 快照与 `request_json`；正式显式限额自动采集；正式无限额跳过；任务许可中途关闭时有头规则跳过且无运行映射 | 通过 |
+| 后端 `build` 分组 | 228 项通过，含 `test_builds` 88 项，耗时 27.497 秒 | 通过 |
+| 后端 `api` 分组 | 527 项通过，耗时 74.749 秒；含 `test_workbench` 113 项 | 通过 |
+| 后端 `runtime` 定向 | `test_execution`、`test_control_flow`、`test_stealth` 共 64 项通过，耗时 21.403 秒 | 通过 |
+| 静态检查 | `ruff check app` 全部通过 | 通过 |
+| 文档检查 | 链接、示例与导出复核见提交前记录；新增规格与索引链接可解析 | 通过 |
+| 范围边界 | 未改前端、数据库结构、构建队列、规则验证与普通启动对外错误码；未调用真实模型或站点 | 符合 AC-05 |
+
+### 边界与回退
+
+自动采集仍按既有触发条件在构建验证通过并激活后创建运行；本切片只改变配置来源与跳过前置，不改变采集状态机或运行器。旧任务缺少 `limits` 或 `browser_assist` 字段时按共享解析默认值兼容。回退撤回共享解析模块与三处调用改动即可，无数据库迁移，历史运行、构建与规则保留。验收前状态为 `implemented`。
