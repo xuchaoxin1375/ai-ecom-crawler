@@ -440,12 +440,15 @@ class RulePackage:
         return digest.hexdigest()
 
 
-def load_rule(path: str | Path) -> RulePackage:
+def load_rule(path: str | Path, *, expected_manifest_sha256: str | None = None) -> RulePackage:
     rule_path = Path(path)
     if not rule_path.is_file():
         raise RuleError(f"rule not found: {rule_path}")
     try:
-        data = yaml.safe_load(rule_path.read_text(encoding="utf-8"))
+        manifest = rule_path.read_bytes()
+        if expected_manifest_sha256 and hashlib.sha256(manifest).hexdigest() != expected_manifest_sha256:
+            raise RuleError("rule manifest digest does not match")
+        data = yaml.safe_load(manifest.decode("utf-8"))
     except yaml.YAMLError as exc:
         raise RuleError(f"invalid YAML: {exc}") from exc
     if not isinstance(data, dict):

@@ -18,6 +18,7 @@ import type {
   PreferencesSnapshot,
   PreferencesValidation,
   PreviewSettings,
+  RuleTrialResult,
   SystemAccessResponse,
   SystemCollectionSlots,
   SystemInfo,
@@ -98,6 +99,25 @@ export function getPagePreview(
       source: input.source ?? "auto",
     })}`,
     signal,
+  );
+}
+
+export function testTaskRule(input: {
+  taskId: string;
+  url: string;
+  fetchedAt: string;
+  archiveSha256: string;
+  showValues: boolean;
+}): Promise<RuleTrialResult> {
+  return sendJson<RuleTrialResult>(
+    `/api/tasks/${encodeURIComponent(input.taskId)}/rule-test`,
+    "POST",
+    {
+      url: input.url,
+      fetched_at: input.fetchedAt,
+      archive_sha256: input.archiveSha256,
+      show_values: input.showValues,
+    },
   );
 }
 

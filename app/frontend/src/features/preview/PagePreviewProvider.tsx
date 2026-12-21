@@ -16,6 +16,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Check, ExternalLink, Image as ImageIcon, Monitor } from "lucide-react";
+import { Button } from "../../components/ui/Button";
 import { usePreviewDisplaySettings } from "../../lib/previewSettings";
 import { PagePreviewWindow } from "./PagePreviewWindow";
 import type { PagePreviewTarget } from "./types";
@@ -84,6 +85,31 @@ const MENU_CLOSE_DELAY = 160;
 
 export function usePagePreviewMenu(): PagePreviewContextValue | null {
   return useContext(PagePreviewContext);
+}
+
+export function TaskPagePreviewButton({
+  url,
+  taskId,
+}: {
+  url: string;
+  taskId: string;
+}) {
+  const preview = usePagePreviewMenu();
+  if (!preview) return null;
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="size-9 shrink-0 px-0 lg:size-7"
+      aria-label="内部预览商品页"
+      title="内部预览商品页"
+      onClick={(event) =>
+        preview.openPagePreview(url, { taskId, returnFocus: event.currentTarget })
+      }
+    >
+      <Monitor size={14} aria-hidden="true" />
+    </Button>
+  );
 }
 
 function menuLayout(

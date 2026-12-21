@@ -10,7 +10,11 @@ import {
 import { cn } from "../../lib/cn";
 import { Badge } from "../../components/ui/Badge";
 import { DataTable, type DataTableColumn } from "../../components/ui/DataTable";
-import { ImagePreviewButton, PagePreviewLink } from "../preview/PagePreviewProvider";
+import {
+  ImagePreviewButton,
+  PagePreviewLink,
+  TaskPagePreviewButton,
+} from "../preview/PagePreviewProvider";
 import { ProductThumb } from "../sites/ProductThumb";
 import type { DescriptionMode } from "../sites/descriptionMode";
 import {
@@ -278,15 +282,20 @@ export function RealtimeProductTable({
       width: 320,
       minWidth: 200,
       cell: (item) => (
-        <PagePreviewLink
-          className="block break-all text-[10px] leading-4 text-accent hover:underline"
-          href={item.url}
-          taskId={taskId}
-          title={item.url}
-          plain={sourceLinkMode === "tab"}
-        >
-          {item.url}
-        </PagePreviewLink>
+        <div className="flex min-w-0 items-center gap-1">
+          <PagePreviewLink
+            className="block min-w-0 break-all text-[10px] leading-4 text-accent hover:underline"
+            href={item.url}
+            taskId={taskId}
+            title={item.url}
+            plain={sourceLinkMode === "tab"}
+          >
+            {item.url}
+          </PagePreviewLink>
+          {sourceLinkMode === "tab" && taskId && (
+            <TaskPagePreviewButton url={item.url} taskId={taskId} />
+          )}
+        </div>
       ),
     },
   ];

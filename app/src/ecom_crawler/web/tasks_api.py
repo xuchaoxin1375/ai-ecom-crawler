@@ -43,6 +43,7 @@ from ..page_preview import (
 )
 from ..proxy.models import ProxyError
 from ..rate_policy import load_policies, normalize_domain
+from ..rule_trial import inspect_rule_html, validate_rule_sample_url
 from ..runtime.analysis import (
     analysis_etag,
     analysis_fingerprint,
@@ -66,7 +67,7 @@ from ..runtime.store import (
     TaskStore,
     TaskTransitionError,
 )
-from .schemas import BulkTaskControlRequest, CreateTaskRequest
+from .schemas import BulkTaskControlRequest, CreateTaskRequest, TaskRuleTestRequest
 from .task_views import (
     _compact_csv_match,
     _compact_item_match,
@@ -903,6 +904,7 @@ def register_task_routes(
                         "fetched_at": archived.fetched_at,
                         "status": archived.status,
                         "task_id": archived.task_id,
+                        "sha256": archived.sha256,
                     }
                 ),
             }
@@ -959,6 +961,55 @@ def register_task_routes(
             "archive_available": archive_meta is not None,
             "archive": archive_payload(archive_meta),
         }
+
+    @app.post("/api/tasks/{task_id}/rule-test")
+    def test_task_rule(
+        task_id: str, payload: TaskRuleTestRequest, response: Response,
+    ) -> dict[str, Any]:
+        task = require_task(task_id)
+        if task.task_type != "product":
+            raise _error("RULE_TEST_UNSUPPORTED", "请选择商品采集运行的原页归档。", 422)
+        rule_path = task.input.get("rule_path") or task.rule_path
+        expected_digest = task.rule_sha256 or task.rule_package_sha256
+        if not isinstance(rule_path, str) or not rule_path or not expected_digest:
+            raise _error("RULE_UNAVAILABLE", "这条运行记录缺少可核对的规则版本。", 409)
+        # The manifest digest is checked while loading the exact bytes used by
+        # the evaluator. Hybrid package digests are separate from manifest digests.
+        try:
+            rule = load_rule(rule_path, expected_manifest_sha256=expected_digest)
+        except (RuleError, OSError, UnicodeError) as exc:
+            raise _error("RULE_UNAVAILABLE", "运行绑定的规则文件已变更或无法读取。", 409) from exc
+        if rule.kind != "declarative" or rule.product_source:
+            raise _error("RULE_TEST_UNSUPPORTED", "此入口适用于使用 HTML 字段提取的声明式商品规则。", 422)
+        if (rule.rule_id, rule.rule_version) != (task.plan_id, task.plan_version) or (
+            task.rule_package_sha256 and task.rule_package_sha256 != expected_digest
+        ):
+            raise _error("RULE_UNAVAILABLE", "规则版本或摘要与该运行记录不一致。", 409)
+        try:
+            validate_rule_sample_url(rule, payload.url)
+            archive = load_archived_page(
+                resolve_archive_root(task, root), payload.url, expected_task_id=task_id,
+            )
+        except ContractError as exc:
+            raise _error("RULE_TEST_SCOPE", "样本地址须位于规则允许的来源和路径内。", 400) from exc
+        except PagePreviewTooLargeError as exc:
+            raise _error("PAGE_TOO_LARGE", "归档页面超过试跑大小上限。", 413) from exc
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise _error("ARCHIVE_UNAVAILABLE", "归档元数据无法读取。", 409) from exc
+        if archive is None or (archive.fetched_at, archive.sha256) != (payload.fetched_at, payload.archive_sha256):
+            raise _error("ARCHIVE_UNAVAILABLE", "当前运行的归档已失效，请刷新原页预览。", 409)
+        if not 200 <= archive.status < 300:
+            raise _error("ARCHIVE_HTTP_ERROR", f"归档的原页响应为 HTTP {archive.status}。", 422)
+        try:
+            validate_rule_sample_url(rule, archive.final_url)
+        except ContractError as exc:
+            raise _error("RULE_TEST_SCOPE", "归档的最终地址超出了规则范围。", 400) from exc
+        try:
+            report = inspect_rule_html(rule, archive.body, archive.final_url, show_values=payload.show_values)
+        except (ContractError, RuleError) as exc:
+            raise _error("RULE_TEST_FAILED", "该归档无法按绑定规则试跑，请检查规则包和样本。", 422) from exc
+        response.headers["Cache-Control"] = "no-store"
+        return {**report, "fetched_at": archive.fetched_at}
 
     @app.post("/api/tasks/{task_id}/start", status_code=202)
     def start_task(task_id: str) -> dict[str, Any]:

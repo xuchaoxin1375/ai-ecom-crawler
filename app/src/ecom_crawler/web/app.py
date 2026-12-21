@@ -1187,6 +1187,10 @@ def create_app(
             read_only
             and request.method.upper() in WRITE_METHODS
             and not _is_auth_path(request.url.path)
+            and not (
+                request.method.upper() == "POST"
+                and re.fullmatch(r"/api/tasks/[^/]+/rule-test", request.url.path)
+            )
         ):
             return JSONResponse(
                 status_code=403,

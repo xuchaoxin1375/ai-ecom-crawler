@@ -57,6 +57,13 @@ class CreateTaskRequest(BaseModel):
     proxy: str | None = Field(default=None, max_length=500)
 
 
+class TaskRuleTestRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=2048)
+    fetched_at: str = Field(min_length=1, max_length=64)
+    archive_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    show_values: bool = False
+
+
 class WorkbenchGroupCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     parent_id: str | None = Field(default=None, max_length=40)

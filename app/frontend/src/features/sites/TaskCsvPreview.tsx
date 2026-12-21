@@ -29,7 +29,11 @@ import { DescriptionModeToggle } from "./DescriptionModeToggle";
 import { ProductThumb } from "./ProductThumb";
 import { AttributePreviewDialog } from "./AttributePreviewDialog";
 import { ProductPreviewDialog } from "./ProductPreviewDialog";
-import { PagePreviewLink, ImagePreviewButton } from "../preview/PagePreviewProvider";
+import {
+  PagePreviewLink,
+  ImagePreviewButton,
+  TaskPagePreviewButton,
+} from "../preview/PagePreviewProvider";
 import { PreviewSettingsButton } from "./PreviewSettingsButton";
 import { UrlStatusStrip } from "./UrlStatusStrip";
 import { useDescriptionMode, type DescriptionMode } from "./descriptionMode";
@@ -301,15 +305,20 @@ function CsvPreviewTable({
       const url = httpUrl(row[column]);
       if (!url) return displayValue(row[column]);
       return (
-        <PagePreviewLink
-          href={url}
-          taskId={taskId}
-          className="block break-all text-[10px] leading-4 text-accent hover:underline"
-          title={url}
-          plain={sourceLinkMode === "tab"}
-        >
-          {url}
-        </PagePreviewLink>
+        <div className="flex min-w-0 items-center gap-1">
+          <PagePreviewLink
+            href={url}
+            taskId={taskId}
+            className="block min-w-0 break-all text-[10px] leading-4 text-accent hover:underline"
+            title={url}
+            plain={sourceLinkMode === "tab"}
+          >
+            {url}
+          </PagePreviewLink>
+          {sourceLinkMode === "tab" && taskId && (
+            <TaskPagePreviewButton url={url} taskId={taskId} />
+          )}
+        </div>
       );
     }
 

@@ -14,7 +14,7 @@ from .executor.extract import FieldDiagnostics, HtmlPage, extract_product
 from .executor.runner import normalize_origin, validate_product
 from .model import ContractError
 from .runtime.browser import is_challenge_title
-from .runtime.rule import load_rule
+from .runtime.rule import RulePackage, load_rule
 
 MAX_SAMPLE_BYTES = 4 * 1024 * 1024
 MAX_PREVIEW_CHARS = 160
@@ -51,16 +51,7 @@ def _preview(field_name: str, value: Any) -> str | int | float | None:
     return value[:MAX_PREVIEW_CHARS] + ("…" if len(value) > MAX_PREVIEW_CHARS else "")
 
 
-def inspect_rule_sample(
-    rule_file: Path, html_file: Path, url: str, *, show_values: bool = False,
-) -> dict[str, Any]:
-    try:
-        rule = load_rule(rule_file)
-    except (OSError, UnicodeError) as exc:
-        raise ContractError("could not read the rule as UTF-8 YAML") from exc
-    if rule.kind != "declarative" or rule.product_source:
-        raise ContractError("rule-test requires a declarative product rule with HTML field extraction")
-    rule.validate_task_type("product")
+def validate_rule_sample_url(rule: RulePackage, url: str) -> None:
     try:
         parsed = urlsplit(url)
         _ = parsed.port
@@ -78,6 +69,15 @@ def inspect_rule_sample(
     ):
         raise ContractError("sample URL is outside the rule's allowed origins or paths")
 
+
+def inspect_rule_sample(
+    rule_file: Path, html_file: Path, url: str, *, show_values: bool = False,
+) -> dict[str, Any]:
+    try:
+        rule = load_rule(rule_file)
+    except (OSError, UnicodeError) as exc:
+        raise ContractError("could not read the rule as UTF-8 YAML") from exc
+    validate_rule_sample_url(rule, url)
     try:
         if not html_file.is_file():
             raise ContractError("HTML sample must be a local file")
@@ -89,6 +89,16 @@ def inspect_rule_sample(
                 body = raw.read(MAX_SAMPLE_BYTES + 1)
     except (OSError, EOFError) as exc:
         raise ContractError("could not read the HTML sample") from exc
+    return inspect_rule_html(rule, body, url, show_values=show_values)
+
+
+def inspect_rule_html(
+    rule: RulePackage, body: bytes, url: str, *, show_values: bool = False,
+) -> dict[str, Any]:
+    if rule.kind != "declarative" or rule.product_source:
+        raise ContractError("rule-test requires a declarative product rule with HTML field extraction")
+    rule.validate_task_type("product")
+    validate_rule_sample_url(rule, url)
     if not body.strip():
         raise ContractError("HTML sample is empty")
     if len(body) > MAX_SAMPLE_BYTES:

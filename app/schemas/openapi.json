@@ -3921,6 +3921,39 @@
         "title": "TaskRuleSwitchRequest",
         "type": "object"
       },
+      "TaskRuleTestRequest": {
+        "properties": {
+          "archive_sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Archive Sha256",
+            "type": "string"
+          },
+          "fetched_at": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Fetched At",
+            "type": "string"
+          },
+          "show_values": {
+            "default": false,
+            "title": "Show Values",
+            "type": "boolean"
+          },
+          "url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "fetched_at",
+          "archive_sha256"
+        ],
+        "title": "TaskRuleTestRequest",
+        "type": "object"
+      },
       "TrashEmptyRequest": {
         "properties": {
           "confirm": {
@@ -12497,6 +12530,57 @@
           }
         },
         "summary": "Resume Task"
+      }
+    },
+    "/api/tasks/{task_id}/rule-test": {
+      "post": {
+        "operationId": "test_task_rule_api_tasks__task_id__rule_test_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskRuleTestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Test Task Rule Api Tasks  Task Id  Rule Test Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Task Rule"
       }
     },
     "/api/tasks/{task_id}/start": {

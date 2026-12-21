@@ -37,6 +37,7 @@ import {
   type PreviewViewport,
 } from "./geometry";
 import type { PagePreviewTarget } from "./types";
+import { RuleTrialDialog } from "./RuleTrialDialog";
 
 const iconButton =
   "flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-ink-3 transition-colors hover:bg-surface-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:pointer-events-none disabled:opacity-50";
@@ -608,6 +609,23 @@ export function PagePreviewWindow({ target, onClose }: PagePreviewWindowProps) {
           </>
         ) : (
           <span>{loading ? "正在读取…" : "未加载"}</span>
+        )}
+        {target.taskId && (
+          <RuleTrialDialog
+            loading={loading && !data}
+            sample={
+              data?.archive?.task_id === target.taskId &&
+              data.archive.fetched_at &&
+              data.archive.sha256
+                ? {
+                    taskId: target.taskId,
+                    url: target.url,
+                    fetchedAt: data.archive.fetched_at,
+                    archiveSha256: data.archive.sha256,
+                  }
+                : null
+            }
+          />
         )}
       </footer>
 

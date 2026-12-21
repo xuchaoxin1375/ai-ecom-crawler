@@ -393,6 +393,7 @@ export interface PagePreviewArchive {
   fetched_at: string | null;
   status: number;
   task_id: string | null;
+  sha256?: string | null;
 }
 
 export interface PagePreviewResult {
@@ -411,6 +412,32 @@ export interface PagePreviewResult {
   html: string;
   archive_available: boolean;
   archive: PagePreviewArchive | null;
+}
+
+export interface RuleTrialCandidate {
+  extractor: string;
+  source: string | null;
+  matches: number | null;
+  status: string;
+  before?: string | number | null;
+  after?: string | number | null;
+}
+
+export interface RuleTrialResult {
+  ok: boolean;
+  rule_id: string;
+  rule_version: string;
+  fetched_at: string;
+  validation_reasons: string[];
+  fields: Record<
+    string,
+    {
+      source: string | null;
+      candidates: RuleTrialCandidate[];
+      quote_path?: Array<string | number>;
+      value?: string | number | null;
+    }
+  >;
 }
 
 export interface SystemAccessResponse {

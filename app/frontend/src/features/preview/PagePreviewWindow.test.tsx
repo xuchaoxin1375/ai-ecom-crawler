@@ -8,18 +8,41 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, getPagePreview, type PagePreviewResult } from "../../lib/api";
+import {
+  ApiError,
+  getPagePreview,
+  testTaskRule,
+  type PagePreviewResult,
+} from "../../lib/api";
 import { PreviewSettingsContext } from "../../lib/previewSettings";
 import { PagePreviewLink, PagePreviewProvider } from "./PagePreviewProvider";
 import { PagePreviewWindow } from "./PagePreviewWindow";
 
 vi.mock("../../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/api")>();
-  return { ...actual, getPagePreview: vi.fn() };
+  return { ...actual, getPagePreview: vi.fn(), testTaskRule: vi.fn() };
 });
 
 const mockGetPagePreview = vi.mocked(getPagePreview);
+const mockTestTaskRule = vi.mocked(testTaskRule);
 const TARGET = { url: "https://1.1.1.1/item", taskId: "task-1" };
+const SAMPLE_TIME = "2026-11-29T10:32:00Z";
+const SAMPLE_HASH = "a".repeat(64);
+
+function archivedPreview(taskId = TARGET.taskId) {
+  return preview({
+    strategy: "source",
+    origin: "archive",
+    frame_allowed: false,
+    archive_available: true,
+    archive: {
+      fetched_at: SAMPLE_TIME,
+      status: 200,
+      task_id: taskId,
+      sha256: SAMPLE_HASH,
+    },
+  });
+}
 
 function preview(overrides: Partial<PagePreviewResult> = {}): PagePreviewResult {
   return {
@@ -60,6 +83,7 @@ function renderWindow(target = TARGET, onClose = vi.fn()) {
 
 beforeEach(() => {
   mockGetPagePreview.mockReset();
+  mockTestTaskRule.mockReset();
   window.sessionStorage.clear();
   Object.defineProperty(window, "innerWidth", {
     configurable: true,
@@ -85,6 +109,113 @@ afterEach(() => {
 });
 
 describe("PagePreviewWindow", () => {
+  it("waits for the preview before deciding whether the archive is available", async () => {
+    mockGetPagePreview.mockReturnValue(new Promise(() => {}));
+    renderWindow();
+    fireEvent.click(screen.getByRole("button", { name: "规则试跑" }));
+    const report = await screen.findByRole("dialog", { name: "规则试跑" });
+    expect(within(report).getByRole("status")).toHaveTextContent(
+      "正在读取原页归档信息",
+    );
+    expect(within(report).queryByText(/当前运行没有可用的网页归档/)).toBeNull();
+    expect(mockTestTaskRule).not.toHaveBeenCalled();
+  });
+
+  it("tests the current task archive, shows values on request, and restores focus", async () => {
+    mockGetPagePreview.mockResolvedValue(archivedPreview());
+    mockTestTaskRule.mockImplementation(async (input) => ({
+      ok: true,
+      rule_id: "shop",
+      rule_version: "1.0.0",
+      fetched_at: SAMPLE_TIME,
+      validation_reasons: [],
+      fields: {
+        name: {
+          source: "headline",
+          candidates: [
+            {
+              extractor: "json_ld",
+              source: "metadata",
+              matches: 0,
+              status: "no_match",
+            },
+            {
+              extractor: "css_text",
+              source: "headline",
+              matches: 2,
+              status: "selected",
+              ...(input.showValues ? { before: "Sample Pack", after: "Pack" } : {}),
+            },
+          ],
+          ...(input.showValues ? { value: "Pack" } : {}),
+        },
+      },
+    }));
+    renderWindow();
+    await screen.findByTitle("原网页源码渲染");
+    const trigger = screen.getByRole("button", { name: "规则试跑" });
+    expect(mockTestTaskRule).not.toHaveBeenCalled();
+    fireEvent.click(trigger);
+    const report = await screen.findByRole("dialog", { name: "规则试跑" });
+    expect(await within(report).findByText("校验通过")).toBeInTheDocument();
+    expect(mockTestTaskRule).toHaveBeenCalledWith({
+      ...TARGET,
+      fetchedAt: SAMPLE_TIME,
+      archiveSha256: SAMPLE_HASH,
+      showValues: false,
+    });
+    expect(within(report).getByText("未命中")).toBeInTheDocument();
+    expect(within(report).getByText("2")).toBeInTheDocument();
+    expect(within(report).queryByText("处理前 Sample Pack")).not.toBeInTheDocument();
+    fireEvent.click(within(report).getByRole("button", { name: "显示取值预览" }));
+    expect(await within(report).findByText("最终值 Pack")).toBeInTheDocument();
+    expect(mockTestTaskRule).toHaveBeenLastCalledWith({
+      ...TARGET,
+      fetchedAt: SAMPLE_TIME,
+      archiveSha256: SAMPLE_HASH,
+      showValues: true,
+    });
+    fireEvent.click(within(report).getByRole("button", { name: "关闭试跑" }));
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(screen.queryByRole("dialog", { name: "规则试跑" })).not.toBeInTheDocument();
+    expect(screen.getByTitle("原网页源码渲染")).toBeInTheDocument();
+  });
+
+  it("explains another task's archive without issuing a trial request", async () => {
+    mockGetPagePreview.mockResolvedValue(archivedPreview("another-task"));
+    renderWindow();
+    await screen.findByTitle("原网页源码渲染");
+    fireEvent.click(screen.getByRole("button", { name: "规则试跑" }));
+    const report = await screen.findByRole("dialog", { name: "规则试跑" });
+    expect(within(report).getByText(/当前运行没有可用的网页归档/)).toBeInTheDocument();
+    expect(mockTestTaskRule).not.toHaveBeenCalled();
+  });
+
+  it("shows an archive conflict and supports retry in the trial dialog", async () => {
+    mockGetPagePreview.mockResolvedValue(archivedPreview());
+    mockTestTaskRule
+      .mockRejectedValueOnce(
+        new ApiError("请刷新原页预览。", 409, { code: "ARCHIVE_UNAVAILABLE" }),
+      )
+      .mockResolvedValueOnce({
+        ok: false,
+        rule_id: "shop",
+        rule_version: "1.0.0",
+        fetched_at: SAMPLE_TIME,
+        validation_reasons: ["challenge_page"],
+        fields: {},
+      });
+    renderWindow();
+    await screen.findByTitle("原网页源码渲染");
+    fireEvent.click(screen.getByRole("button", { name: "规则试跑" }));
+    const report = await screen.findByRole("dialog", { name: "规则试跑" });
+    expect(await within(report).findByRole("alert")).toHaveTextContent(
+      "请刷新原页预览。",
+    );
+    fireEvent.click(within(report).getByRole("button", { name: "重试" }));
+    expect(await within(report).findByText("归档内容是访问验证页")).toBeInTheDocument();
+  });
+
   it("renders the live frame when the site allows embedding", async () => {
     mockGetPagePreview.mockResolvedValue(preview());
     renderWindow();

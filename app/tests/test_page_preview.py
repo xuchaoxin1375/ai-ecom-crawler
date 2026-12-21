@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import tempfile
 import unittest
@@ -27,6 +28,7 @@ from ecom_crawler.page_preview import (
     sanitize_page_html,
     validate_page_url,
 )
+from ecom_crawler.rule_trial import inspect_rule_sample
 from ecom_crawler.runtime.archive import archive_host, archive_url_key
 from ecom_crawler.runtime.models import Task
 from ecom_crawler.runtime.store import TaskStore
@@ -120,6 +122,7 @@ def _write_archive(
         "content_type": "text/html; charset=utf-8",
         "fetched_at": "2026-11-27T10:32:00Z",
         "task_id": "task-archive",
+        "sha256": hashlib.sha256(body).hexdigest(),
     }
     payload.update(meta)
     meta_path.write_text(json.dumps(payload), encoding="utf-8")
@@ -481,6 +484,149 @@ class ArchiveTests(unittest.TestCase):
                 self.assertRaises(PagePreviewTooLargeError),
             ):
                 load_archived_page(root, URL)
+
+
+class TaskRuleTrialApiTests(unittest.TestCase):
+    url = "https://example.com/products/pack?variant=private-value"
+    fetched_at = "2026-11-27T10:32:00Z"
+    sample = (
+        b'<html><head><script type="application/ld+json">'
+        b'{"@type":"Product","name":"Archive Pack","sku":"MAIN",'
+        b'"offers":[{"price":25,"priceCurrency":"USD"},{"price":19,"priceCurrency":"EUR"}],'
+        b'"image":"https://example.com/pack.jpg"}</script></head><body>Pack</body></html>'
+    )
+
+    def setUp(self) -> None:
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.db_path = self.root / "tasks.db"
+        self.out = self.root / "out"
+        self.archive_root = self.out / "archive"
+        self.rules = self.root / "rules"
+        self.rules.mkdir()
+        reference = Path(__file__).resolve().parents[1] / "src/ecom_crawler/harness/resources/reference-rule.yaml"
+        self.rule = self.rules / "run.yaml"
+        self.rule.write_bytes(reference.read_bytes())
+        digest = hashlib.sha256(self.rule.read_bytes()).hexdigest()
+        self.store = TaskStore(self.db_path)
+        self.store.create_task(Task(
+            task_id="trial",
+            plan_id="example-shop-build",
+            plan_version="2026.11.23-1",
+            task_type="product",
+            state="FINISHED",
+            input={"rule_path": str(self.rule)},
+            rule_sha256=digest,
+            rule_package_sha256=digest,
+        ))
+        self.client = TestClient(create_app(self.db_path, self.out, self.rules), headers=HEADERS)
+
+    def _archive(self, body: bytes | None = None, **overrides: object) -> None:
+        meta = {
+            "task_id": "trial",
+            "final_url": self.url,
+            "fetched_at": self.fetched_at,
+            **overrides,
+        }
+        _write_archive(self.archive_root, self.url, body=self.sample if body is None else body, **meta)
+
+    def _trial(self, **overrides: object):
+        return self.client.post(
+            "/api/tasks/trial/rule-test",
+            json={
+                "url": self.url,
+                "fetched_at": self.fetched_at,
+                "archive_sha256": hashlib.sha256(self.sample).hexdigest(),
+                **overrides,
+            },
+        )
+
+    def test_owned_archive_matches_cli_without_writing_or_fetching(self) -> None:
+        self._archive()
+        body_path, meta_path = archive_paths(self.archive_root, self.url)
+        before = (self.store.get_task("trial"), body_path.read_bytes(), meta_path.read_bytes())
+        with mock.patch("socket.getaddrinfo", side_effect=AssertionError("no DNS")):
+            response = self._trial(show_values=True)
+            default = self._trial()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(default.status_code, 200, default.text)
+        self.assertNotIn("Archive Pack", default.text)
+        self.assertNotIn("private-value", response.text)
+        report = response.json()
+        self.assertEqual(report.pop("fetched_at"), self.fetched_at)
+        expected = inspect_rule_sample(self.rule, body_path, self.url, show_values=True)
+        self.assertEqual(report, json.loads(json.dumps(expected)))
+        self.assertEqual(report["fields"]["price.amount"]["value"], 25)
+        self.assertEqual(report["fields"]["price.currency"]["value"], "USD")
+        after = (self.store.get_task("trial"), body_path.read_bytes(), meta_path.read_bytes())
+        self.assertEqual(after, before)
+
+    def test_missing_replaced_corrupt_and_stale_archives_are_rejected(self) -> None:
+        for meta in (None, {"task_id": "another"}, {"sha256": "stale"}, {"fetched_at": "other"}):
+            with self.subTest(meta=meta):
+                if meta is not None:
+                    self._archive(**meta)
+                response = self._trial()
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertEqual(response.json()["error"]["code"], "ARCHIVE_UNAVAILABLE")
+        self._archive(body=self.sample.replace(b"Archive Pack", b"New Pack"))
+        response = self._trial()
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["error"]["code"], "ARCHIVE_UNAVAILABLE")
+
+    def test_rule_drift_and_unscoped_addresses_are_rejected(self) -> None:
+        response = self._trial(url="https://other.example/products/pack")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"]["code"], "RULE_TEST_SCOPE")
+        self._archive(final_url="https://other.example/products/pack")
+        response = self._trial()
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"]["code"], "RULE_TEST_SCOPE")
+        self.rule.write_bytes(self.rule.read_bytes() + b"\n# changed\n")
+        response = self._trial()
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["error"]["code"], "RULE_UNAVAILABLE")
+
+    def test_preview_does_not_offer_a_mismatched_archive_digest(self) -> None:
+        self._archive(sha256="0" * 64)
+        response = self.client.get(
+            "/api/page-preview", params={"url": self.url, "task_id": "trial", "source": "archive"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["origin"], "archive")
+        self.assertIsNone(response.json()["archive"]["sha256"])
+
+    def test_oversized_archive_and_challenge_pages_are_reported(self) -> None:
+        challenge = b"<html><title>Just a moment...</title></html>"
+        self._archive(body=challenge)
+        response = self._trial(archive_sha256=hashlib.sha256(challenge).hexdigest())
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()["ok"])
+        self.assertEqual(response.json()["validation_reasons"], ["challenge_page"])
+        self.assertEqual(response.json()["fields"], {})
+
+        with mock.patch("ecom_crawler.page_preview.MAX_ARCHIVE_BYTES", len(challenge) - 1):
+            response = self._trial(archive_sha256=hashlib.sha256(challenge).hexdigest())
+        self.assertEqual(response.status_code, 413, response.text)
+        self.assertEqual(response.json()["error"]["code"], "PAGE_TOO_LARGE")
+
+    def test_read_only_deployment_allows_trial_and_preserves_write_guards(self) -> None:
+        self._archive()
+        self.client = TestClient(
+            create_app(self.db_path, self.out, self.rules, read_only=True), headers=HEADERS,
+        )
+        self.assertEqual(self._trial().status_code, 200)
+        self.assertEqual(self.client.post("/api/tasks/trial/start").status_code, 403)
+        cross_origin = self.client.post(
+            "/api/tasks/trial/rule-test",
+            headers={"Origin": "https://other.example"},
+            json={
+                "url": self.url,
+                "fetched_at": self.fetched_at,
+                "archive_sha256": hashlib.sha256(self.sample).hexdigest(),
+            },
+        )
+        self.assertEqual(cross_origin.status_code, 403)
 
 
 class PagePreviewApiTests(unittest.TestCase):

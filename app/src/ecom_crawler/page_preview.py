@@ -10,10 +10,12 @@ in a sandboxed iframe.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import html
 import json
 import logging
 import re
+import zlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -97,6 +99,7 @@ class ArchivedPage:
     fetched_at: str
     task_id: str | None
     path: str
+    sha256: str | None = None
 
 
 def validate_page_url(value: str) -> str:
@@ -521,7 +524,7 @@ def read_archive_meta(root: str | Path, url: str) -> dict[str, Any] | None:
         return None
     try:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeError, json.JSONDecodeError):
         return None
     if not isinstance(meta, dict):
         return None
@@ -531,21 +534,34 @@ def read_archive_meta(root: str | Path, url: str) -> dict[str, Any] | None:
     return meta
 
 
-def load_archived_page(root: str | Path, url: str) -> ArchivedPage | None:
+def load_archived_page(
+    root: str | Path, url: str, *, expected_task_id: str | None = None,
+) -> ArchivedPage | None:
     """Load one HTML snapshot, returning None for a missing or broken entry."""
 
     meta = read_archive_meta(root, url)
     if meta is None:
         return None
+    recorded_digest = meta.get("sha256")
+    if expected_task_id is not None and (
+        meta.get("task_id") != expected_task_id
+        or not isinstance(meta.get("url"), str)
+        or archive_url_key(meta["url"]) != archive_url_key(url)
+        or not recorded_digest
+    ):
+        return None
     body_path, _ = archive_paths(root, url)
     try:
         with gzip.open(body_path, "rb") as handle:
             body = handle.read(MAX_ARCHIVE_BYTES + 1)
-    except (OSError, EOFError, gzip.BadGzipFile):
+    except (OSError, EOFError, zlib.error):
         return None
     if len(body) > MAX_ARCHIVE_BYTES:
         raise PagePreviewTooLargeError("存档网页超过预览大小上限")
     if not body:
+        return None
+    digest = recorded_digest if recorded_digest and hashlib.sha256(body).hexdigest() == recorded_digest else None
+    if expected_task_id is not None and digest is None:
         return None
     content_type = str(meta.get("content_type") or "")
     if not _is_html(content_type, body):
@@ -558,6 +574,7 @@ def load_archived_page(root: str | Path, url: str) -> ArchivedPage | None:
         fetched_at=str(meta.get("fetched_at") or ""),
         task_id=str(meta["task_id"]) if meta.get("task_id") else None,
         path=str(body_path),
+        sha256=digest,
     )
 
 
@@ -579,6 +596,7 @@ def archive_payload(meta: dict[str, Any] | None) -> dict[str, Any] | None:
         "fetched_at": meta.get("fetched_at"),
         "status": int(meta.get("status") or 0),
         "task_id": meta.get("task_id"),
+        "sha256": meta.get("sha256"),
     }
 
 
