@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import gzip
 import io
 import json
 import os
@@ -10,6 +11,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
+
+import yaml
 
 from ecom_crawler.cli import _resolve_serve_access, _serve_urls, main
 from ecom_crawler.model import ContractError
@@ -32,6 +35,110 @@ from ecom_crawler.web.access import (
     verify_token,
 )
 from tests.support import base_task, candidate
+
+
+class RuleTrialCliTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(directory)
+        ref = (
+            Path(__file__).resolve().parents[1]
+            / "src/ecom_crawler/harness/resources/reference-rule.yaml"
+        )
+        rule = yaml.safe_load(ref.read_text(encoding="utf-8"))
+        rule["schema_version"] = "1.6"
+        rule["extract"]["fields"]["name"]["fallbacks"] = [
+            {"type": "css_text", "selector": ".missing"},
+            {"type": "css_text", "selector": ".unusable"},
+            {"type": "css_text", "selector": ".related", "label": "related", "transforms": [
+                {"op": "reject_if", "pattern": "^Related"},
+            ]},
+            {"type": "xpath_text", "xpath": "//h1/text()", "label": "title", "transforms": [
+                {"op": "strip_prefix", "value": "Product: "},
+            ]},
+        ]
+        self.rule = self.root / "rule.yaml"
+        self.rule.write_text(yaml.safe_dump(rule), encoding="utf-8")
+        self.html = self.root / "sample.html"
+        self.html.write_text(
+            '<html><head><script type="application/ld+json">'
+            '{"@type":"Product","sku":"TEST",'
+            '"offers":[{"price":25,"priceCurrency":"USD"},{"price":19,"priceCurrency":"EUR"}],'
+            '"image":"https://example.com/image.jpg?trace=private-value"}</script></head>'
+            '<body><p class="unusable"> </p><p class="related">Related product</p>'
+            '<p class="related">Another product</p>'
+            '<h1>Product: Sample Pack</h1></body></html>',
+            encoding="utf-8",
+        )
+
+    def _run(self, url: str = "https://example.com/products/pack", *options: str):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = main(["rule-test", "--rule", str(self.rule), "--html", str(self.html),
+                         "--url", url, *options])
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def test_default_diagnosis_is_read_only_and_omits_sample_values(self) -> None:
+        with (
+            mock.patch("socket.getaddrinfo", side_effect=AssertionError("no network")),
+            mock.patch("ecom_crawler.cli.TaskStore", side_effect=AssertionError("no ledger")),
+        ):
+            code, output, error = self._run("https://example.com/products/pack?ref=private-value")
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual({path.name for path in self.root.iterdir()}, {"rule.yaml", "sample.html"})
+        report = json.loads(output)
+        self.assertEqual(report["url"], "https://example.com/products/pack")
+        self.assertNotIn("private-value", output)
+        self.assertNotIn("Sample Pack", output)
+        field = report["fields"]["name"]
+        self.assertEqual(field["source"], "title")
+        self.assertEqual(
+            [(item["matches"], item["status"]) for item in field["candidates"]],
+            [(0, "no_match"), (1, "no_value"), (2, "transform_rejected"), (1, "selected")],
+        )
+        self.assertEqual(report["fields"]["price.amount"]["quote_path"], ["offers", 0, "price"])
+
+    def test_opt_in_previews_show_transforms_and_strip_url_query(self) -> None:
+        code, output, error = self._run("https://example.com/products/pack", "--show-values")
+        self.assertEqual((code, error), (0, ""))
+        fields = json.loads(output)["fields"]
+        self.assertEqual(fields["name"]["candidates"][-1]["before"], "Product: Sample Pack")
+        self.assertEqual(fields["name"]["candidates"][-1]["after"], "Sample Pack")
+        self.assertEqual(fields["name"]["value"], "Sample Pack")
+        self.assertEqual(fields["primary_image_url"]["value"], "https://example.com/image.jpg")
+        self.assertNotIn("private-value", output)
+
+    def test_out_of_scope_url_and_large_sample_return_input_error(self) -> None:
+        code, output, error = self._run("https://other.example/products/pack")
+        self.assertEqual((code, output), (2, ""))
+        self.assertIn("outside the rule", error)
+        with mock.patch("ecom_crawler.rule_trial.MAX_SAMPLE_BYTES", 8):
+            code, output, error = self._run()
+        self.assertEqual((code, output), (2, ""))
+        self.assertIn("exceeds 8 bytes", error)
+
+    def test_gzip_archive_has_the_same_result_and_decoded_limit(self) -> None:
+        code, plain, error = self._run()
+        self.assertEqual((code, error), (0, ""))
+        body = self.html.read_bytes()
+        self.html = self.root / "sample.html.gz"
+        self.html.write_bytes(gzip.compress(body))
+        self.assertEqual(self._run(), (0, plain, ""))
+        with mock.patch("ecom_crawler.rule_trial.MAX_SAMPLE_BYTES", len(body) - 1):
+            code, output, error = self._run()
+        self.assertEqual((code, output), (2, ""))
+        self.assertIn("exceeds", error)
+
+    def test_missing_fields_and_challenge_return_nonzero_report(self) -> None:
+        self.html.write_text("<html><body>Empty product</body></html>", encoding="utf-8")
+        code, output, error = self._run()
+        self.assertEqual((code, error), (1, ""))
+        self.assertIn("missing_name", json.loads(output)["validation_reasons"])
+        self.html.write_text("<html><title>Just a moment...</title></html>", encoding="utf-8")
+        code, output, error = self._run()
+        self.assertEqual((code, error), (1, ""))
+        self.assertEqual(json.loads(output)["validation_reasons"], ["challenge_page"])
 
 
 class CliTests(unittest.TestCase):

@@ -139,6 +139,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="print the full report as JSON",
     )
 
+    rule_test = subparsers.add_parser(
+        "rule-test",
+        help="diagnose one saved HTML sample with the product rule without network access",
+    )
+    rule_test.add_argument("--rule", required=True, type=Path, help="declarative product rule YAML")
+    rule_test.add_argument(
+        "--html", required=True, type=Path, help="original HTML or .html.gz sample, up to 4 MiB decoded",
+    )
+    rule_test.add_argument("--url", required=True, help="final URL of the saved response")
+    rule_test.add_argument(
+        "--show-values", action="store_true", help="include bounded previews for reviewed sample values",
+    )
+
     run = subparsers.add_parser(
         "run",
         help="run a declarative rule package and export its D02 outputs",
@@ -1080,6 +1093,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _print_status(TaskStore(args.db), args.task_id, as_json=args.json)
         if args.command == "list":
             return _print_task_list(TaskStore(args.db), args.state, as_json=args.json)
+        if args.command == "rule-test":
+            from .rule_trial import inspect_rule_sample
+
+            report = inspect_rule_sample(args.rule, args.html, args.url, show_values=args.show_values)
+            print(json.dumps(report, ensure_ascii=False, indent=2))
+            return 0 if report["ok"] else 1
         if args.command == "preflight":
             report = (
                 check_workspace(

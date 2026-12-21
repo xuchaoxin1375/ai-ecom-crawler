@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import unittest
 
-from ecom_crawler.executor.extract import HtmlPage, extract_field, extract_product
+from ecom_crawler.executor.extract import FieldDiagnostics, HtmlPage, extract_field, extract_product
 
 
 def _page(offers: list[float]) -> HtmlPage:
@@ -432,6 +432,29 @@ class JsonLdOfferBindingTests(unittest.TestCase):
         product = extract_product(page, plan)
         self.assertEqual((product.price_amount, product.price_currency), (17, "EUR"))
         self.assertEqual(product.sources, {"price.amount": "css_text", "price.currency": "css_text"})
+
+    def test_trace_explains_quote_fallback_without_changing_product(self) -> None:
+        page = HtmlPage(
+            '<script type="application/ld+json">'
+            '{"@type":"Product","offers":[{"price":25,"priceCurrency":"USD"},'
+            '{"price":19,"priceCurrency":"EUR"}]}</script>'
+            '<p class="price">17</p><p class="currency">EUR</p>',
+            "https://example.test/products/pack",
+        )
+        plan = self._plan()
+        fields = plan["extract"]["fields"]
+        fields["price.amount"]["fallbacks"].append({"type": "css_text", "selector": ".price"})
+        fields["price.currency"]["fallbacks"].append({"type": "css_text", "selector": ".currency"})
+        traced = FieldDiagnostics(show_values=True)
+        self.assertEqual(extract_product(page, plan, diagnostics=traced), extract_product(page, plan))
+        self.assertEqual(
+            [(item.matches, item.status) for item in traced.candidates["price.amount"]],
+            [(2, "ambiguous_offer_currency"), (1, "selected")],
+        )
+        self.assertEqual(
+            [item.status for item in traced.candidates["price.currency"]],
+            ["ambiguous_offer_currency", "selected"],
+        )
 
     def test_currency_fallback_cannot_override_a_bound_quote(self) -> None:
         page = self._page({"price": 25, "priceCurrency": "USD"})

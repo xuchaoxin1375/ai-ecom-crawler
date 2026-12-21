@@ -50,10 +50,35 @@ PRODUCT_IDENTITY_KEYS = (
 
 
 @dataclass
+class CandidateTrace:
+    fallback_index: int
+    candidate_index: int
+    extractor: str
+    source: str
+    matches: int | None = None
+    status: str = "no_value"
+    before: Any = None
+    after: Any = None
+
+
+@dataclass
+class FieldDiagnostics:
+    show_values: bool = False
+    candidates: dict[str, list[CandidateTrace]] = field(default_factory=dict)
+
+
+@dataclass
 class FieldHit:
     value: Any
     source: str
     extra: dict[str, Any] = field(default_factory=dict)
+    trace: CandidateTrace | None = field(default=None, repr=False, compare=False)
+
+    def mark_selected(self) -> None:
+        if self.trace is not None:
+            self.trace.status = (
+                "selected_without_currency" if self.trace.status == "no_compatible_currency" else "selected"
+            )
 
 
 @dataclass
@@ -477,12 +502,16 @@ def _quote_unit(context: list[dict[str, Any]]) -> dict[str, str]:
 
 def _json_ld_quote(
     node: dict[str, Any], path: str, fallback: dict[str, Any], site: dict[str, Any],
+    trace: CandidateTrace | None = None,
 ) -> _JsonLdQuote | None:
     market = clean_text(site.get("market")).upper()
     target = normalize_currency(site.get("currency"))
     options: list[_JsonLdQuote] = []
     currencies: set[str] = set()
     entries = list(_json_path_entries(node, path.split(".")))
+    eligible_entries = 0
+    if trace is not None:
+        trace.matches = len(entries)
     for value, actual_path in entries:
         context = list(_quote_context(node, actual_path))
         if not all(
@@ -490,6 +519,8 @@ def _json_ld_quote(
             for entry in context
         ):
             continue
+        if trace is not None:
+            eligible_entries += 1
         currency = next(
             (normalize_currency(entry["priceCurrency"]) for entry in context if entry.get("priceCurrency")),
             "",
@@ -517,18 +548,30 @@ def _json_ld_quote(
                 basis = "inclusive" if included else "exclusive"
         options.append(_JsonLdQuote(number, currency, actual_path, _quote_unit(context), basis))
 
+    if trace is not None and entries and not eligible_entries:
+        trace.status = "no_eligible_offer"
     if not target and len(currencies) > 1:
+        if trace is not None:
+            trace.status = "ambiguous_offer_currency"
         return None
     if currencies:
         currency = target or next(iter(currencies))
         options = [quote for quote in options if quote.currency == currency]
-    elif len(entries) != 1:
+        if not options and target and target not in currencies and trace is not None:
+            trace.status = "offer_currency_mismatch"
+    elif len(entries) > 1:
+        if trace is not None and eligible_entries:
+            trace.status = "unbound_offer_currency"
         return None
     if not options:
+        if trace is not None and eligible_entries and trace.status == "no_value":
+            trace.status = "no_positive_offer"
         return None
     if fallback.get("take") == "first_positive":
         return options[0]
     if any(quote.unit != options[0].unit for quote in options[1:]):
+        if trace is not None:
+            trace.status = "incomparable_offer_units"
         return None
     return min(options, key=lambda quote: quote.amount)
 
@@ -547,11 +590,19 @@ def extract_field(
     field_name: str,
     spec: dict[str, Any],
     plan: dict[str, Any],
+    *,
+    diagnostics: FieldDiagnostics | None = None,
 ) -> FieldHit | None:
     if field_name in {"price.amount", "price.currency"}:
         fields = {**plan.get("extract", {}).get("fields", {}), field_name: spec}
-        return _extract_price_fields(page, fields, plan).get(field_name)
-    return next(_field_hits(page, field_name, spec, plan), None)
+        prices = _extract_price_fields(page, fields, plan, diagnostics)
+        for hit in prices.values():
+            hit.mark_selected()
+        return prices.get(field_name)
+    hit = next(_field_hits(page, field_name, spec, plan, diagnostics=diagnostics), None)
+    if hit is not None:
+        hit.mark_selected()
+    return hit
 
 
 def _field_hits(
@@ -560,13 +611,24 @@ def _field_hits(
     spec: dict[str, Any],
     plan: dict[str, Any],
     amount_hit: FieldHit | None = None,
+    diagnostics: FieldDiagnostics | None = None,
 ) -> Iterator[FieldHit]:
     field_transforms = spec.get("transforms") or []
-    for fallback in spec["fallbacks"]:
-        for candidate in expand_fallback(fallback):
-            hit = _run_extractor(page, field_name, candidate, plan, amount_hit)
+    capture_values = diagnostics is not None and diagnostics.show_values
+    for fallback_index, fallback in enumerate(spec["fallbacks"]):
+        for candidate_index, candidate in enumerate(expand_fallback(fallback)):
+            trace = None
+            if diagnostics is not None:
+                kind = candidate["type"]
+                trace = CandidateTrace(fallback_index, candidate_index, kind, _source_label(candidate))
+                diagnostics.candidates.setdefault(field_name, []).append(trace)
+            hit = _run_extractor(page, field_name, candidate, plan, amount_hit, trace)
             if hit is None:
+                if trace is not None and trace.matches == 0 and trace.status == "no_value":
+                    trace.status = "no_match"
                 continue
+            if trace is not None and capture_values:
+                trace.before = hit.value
             transforms = [*(candidate.get("transforms") or []), *field_transforms]
             if transforms:
                 result = apply_transforms(
@@ -575,21 +637,30 @@ def _field_hits(
                     path=f"extract.fields.{field_name}.transforms",
                 )
                 if result is None:
+                    if trace is not None:
+                        trace.status = "transform_rejected"
                     continue
                 extra = dict(hit.extra)
                 extra["transforms"] = list(result.applied)
                 hit = FieldHit(result.value, hit.source, extra)
+            if trace is not None:
+                if capture_values:
+                    trace.after = hit.value
+                hit.trace = trace
             if _has_value(hit.value):
+                if trace is not None:
+                    trace.status = "not_selected"
                 yield hit
 
 
 def _extract_price_fields(
     page: HtmlPage, fields: dict[str, Any], plan: dict[str, Any],
+    diagnostics: FieldDiagnostics | None = None,
 ) -> dict[str, FieldHit]:
     amount = fields.get("price.amount", {"fallbacks": []})
     currency = fields.get("price.currency", {"fallbacks": []})
     first_amount = None
-    for amount_hit in _field_hits(page, "price.amount", amount, plan):
+    for amount_hit in _field_hits(page, "price.amount", amount, plan, diagnostics=diagnostics):
         if "price.currency" not in fields:
             return {"price.amount": amount_hit}
         first_amount = first_amount or amount_hit
@@ -597,14 +668,18 @@ def _extract_price_fields(
         expected = ""
         if quote:
             expected = quote["currency"] or normalize_currency(plan["site"].get("currency"))
-        for currency_hit in _field_hits(page, "price.currency", currency, plan, amount_hit):
+        for currency_hit in _field_hits(page, "price.currency", currency, plan, amount_hit, diagnostics):
             if not expected or normalize_currency(currency_hit.value) == expected:
                 return {"price.amount": amount_hit, "price.currency": currency_hit}
+            if currency_hit.trace is not None:
+                currency_hit.trace.status = "offer_currency_mismatch"
         if quote is None:
             return {"price.amount": amount_hit}
+        if amount_hit.trace is not None:
+            amount_hit.trace.status = "no_compatible_currency"
     if first_amount is not None:
         return {"price.amount": first_amount}
-    currency_hit = next(_field_hits(page, "price.currency", currency, plan), None)
+    currency_hit = next(_field_hits(page, "price.currency", currency, plan, diagnostics=diagnostics), None)
     return {"price.currency": currency_hit} if currency_hit is not None else {}
 
 
@@ -618,29 +693,34 @@ def _has_value(value: Any) -> bool:
     return True
 
 
+def _source_label(fallback: dict[str, Any]) -> str:
+    return str(fallback.get("label") or fallback["type"])
+
+
 def _run_extractor(
     page: HtmlPage,
     field_name: str,
     fallback: dict[str, Any],
     plan: dict[str, Any],
     amount_hit: FieldHit | None = None,
+    trace: CandidateTrace | None = None,
 ) -> FieldHit | None:
     extractor_type = fallback["type"]
-    label = str(fallback.get("label") or extractor_type)
+    label = _source_label(fallback)
     if extractor_type == "json_ld":
-        return _extract_json_ld(page, field_name, fallback, plan, label, amount_hit)
+        return _extract_json_ld(page, field_name, fallback, plan, label, amount_hit, trace)
     if extractor_type == "css_text":
-        return _extract_css_text(page, field_name, fallback, plan, label)
+        return _extract_css_text(page, field_name, fallback, plan, label, trace)
     if extractor_type == "css_attr":
-        return _extract_css_attr(page, fallback, label)
+        return _extract_css_attr(page, fallback, label, trace)
     if extractor_type == "css_html":
-        return _extract_css_html(page, fallback, label)
+        return _extract_css_html(page, fallback, label, trace)
     if extractor_type == "xpath_text":
-        return _extract_xpath_text(page, field_name, fallback, plan, label)
+        return _extract_xpath_text(page, field_name, fallback, plan, label, trace)
     if extractor_type == "xpath_attr":
-        return _extract_xpath_attr(page, fallback, label)
+        return _extract_xpath_attr(page, fallback, label, trace)
     if extractor_type == "xpath_html":
-        return _extract_xpath_html(page, fallback, label)
+        return _extract_xpath_html(page, fallback, label, trace)
     if extractor_type == "compose":
         return _extract_compose(page, field_name, fallback, plan, label)
     if extractor_type == "title":
@@ -672,10 +752,13 @@ def _extract_json_ld(
     plan: dict[str, Any],
     label: str,
     amount_hit: FieldHit | None,
+    trace: CandidateTrace | None,
 ) -> FieldHit | None:
     prefixes = tuple(plan["site"].get("allowed_path_prefixes", []))
     product = page.json_ld_product(prefixes)
     if product is None:
+        if trace is not None:
+            trace.status = "json_ld_subject_unresolved"
         return None
     path = str(fallback["path"])
     parts = path.split(".")
@@ -685,7 +768,7 @@ def _extract_json_ld(
         if group is not None:
             node = group
     if field_name == "price.amount":
-        quote = _json_ld_quote(node, path, fallback, plan["site"])
+        quote = _json_ld_quote(node, path, fallback, plan["site"], trace)
         if quote is None:
             return None
         return FieldHit(quote.amount, label, {
@@ -697,8 +780,10 @@ def _extract_json_ld(
             },
         })
     if field_name == "price.currency":
-        return _extract_json_ld_currency(node, product, parts, plan, label, amount_hit)
+        return _extract_json_ld_currency(node, product, parts, plan, label, amount_hit, trace)
     values = _resolve_json_path(node, parts)
+    if trace is not None:
+        trace.matches = len(values)
     if not values:
         return None
     take = fallback.get("take")
@@ -740,8 +825,11 @@ def _extract_json_ld_currency(
     plan: dict[str, Any],
     label: str,
     amount_hit: FieldHit | None,
+    trace: CandidateTrace | None,
 ) -> FieldHit | None:
     values = _resolve_json_path(node, parts)
+    if trace is not None:
+        trace.matches = len(values)
     currencies = {normalize_currency(_json_text(value)) for value in values} - {""}
     quote = amount_hit.extra.get("json_ld_quote") if amount_hit else None
     if quote is not None:
@@ -772,10 +860,25 @@ def _extract_json_ld_currency(
         for value in _resolve_json_path(subject, f"{prefix}.{suffix}".split("."))
     } - {""}
     if len(currencies) != 1 or len(offered_currencies | currencies) != 1:
+        if trace is not None and len(offered_currencies | currencies) > 1:
+            trace.status = "ambiguous_offer_currency"
         return None
     currency = next(iter(currencies))
     target = normalize_currency(plan["site"].get("currency"))
-    return FieldHit(currency, label) if not target or currency == target else None
+    if target and currency != target:
+        if trace is not None:
+            trace.status = "offer_currency_mismatch"
+        return None
+    return FieldHit(currency, label)
+
+
+def _first_match(
+    page: HtmlPage, selector: Any, trace: CandidateTrace | None,
+) -> etree._Element | None:
+    elements = page.select(selector)
+    if trace is not None:
+        trace.matches = len(elements)
+    return elements[0] if elements else None
 
 
 def _extract_css_text(
@@ -784,8 +887,9 @@ def _extract_css_text(
     fallback: dict[str, Any],
     plan: dict[str, Any],
     label: str,
+    trace: CandidateTrace | None,
 ) -> FieldHit | None:
-    element = page.first(fallback["selector"])
+    element = _first_match(page, fallback["selector"], trace)
     if element is None:
         return None
     text = clean_text(element.text_content())
@@ -803,8 +907,9 @@ def _extract_css_attr(
     page: HtmlPage,
     fallback: dict[str, Any],
     label: str,
+    trace: CandidateTrace | None,
 ) -> FieldHit | None:
-    element = page.first(fallback["selector"])
+    element = _first_match(page, fallback["selector"], trace)
     if element is None:
         return None
     value = clean_text(element.get(fallback["attr"]))
@@ -823,8 +928,9 @@ def _extract_css_html(
     page: HtmlPage,
     fallback: dict[str, Any],
     label: str,
+    trace: CandidateTrace | None,
 ) -> FieldHit | None:
-    element = page.first(fallback["selector"])
+    element = _first_match(page, fallback["selector"], trace)
     if element is None:
         return None
     excluded = fallback.get("exclude_selectors") or []
@@ -851,11 +957,14 @@ def _extract_xpath_text(
     fallback: dict[str, Any],
     plan: dict[str, Any],
     label: str,
+    trace: CandidateTrace | None,
 ) -> FieldHit | None:
     expression = str(fallback["xpath"])
     values = page.xpath_values(
         expression, f"extract.fields.{field_name}.fallbacks.xpath"
     )
+    if trace is not None:
+        trace.matches = len(values)
     for item in values:
         if isinstance(item, etree._Element):
             text = clean_text(item.text_content())
@@ -884,10 +993,13 @@ def _extract_xpath_attr(
     page: HtmlPage,
     fallback: dict[str, Any],
     label: str,
+    trace: CandidateTrace | None,
 ) -> FieldHit | None:
     expression = str(fallback["xpath"])
     attr = str(fallback["attr"])
     values = page.xpath_values(expression, "extract.fields.xpath_attr")
+    if trace is not None:
+        trace.matches = len(values)
     for item in values:
         if isinstance(item, etree._Element):
             value = item.get(attr)
@@ -917,10 +1029,13 @@ def _extract_xpath_html(
     page: HtmlPage,
     fallback: dict[str, Any],
     label: str,
+    trace: CandidateTrace | None,
 ) -> FieldHit | None:
     elements = page.select(
         {"xpath": str(fallback["xpath"])}, "extract.fields.xpath_html"
     )
+    if trace is not None:
+        trace.matches = len(elements)
     if not elements:
         return None
     element = deepcopy(elements[0])
@@ -1291,17 +1406,21 @@ def _extract_price_pair(
     )
 
 
-def extract_product(page: HtmlPage, plan: dict[str, Any]) -> ExtractedProduct:
+def extract_product(
+    page: HtmlPage, plan: dict[str, Any], *, diagnostics: FieldDiagnostics | None = None,
+) -> ExtractedProduct:
     fields = plan["extract"]["fields"]
     values: dict[str, Any] = {}
     sources: dict[str, str] = {}
     extras: dict[str, dict[str, Any]] = {}
-    prices = _extract_price_fields(page, fields, plan)
+    prices = _extract_price_fields(page, fields, plan, diagnostics)
     for field_name, spec in fields.items():
         if field_name in {"price.amount", "price.currency"}:
             hit = prices.get(field_name)
+            if hit is not None:
+                hit.mark_selected()
         else:
-            hit = extract_field(page, field_name, spec, plan)
+            hit = extract_field(page, field_name, spec, plan, diagnostics=diagnostics)
         if hit is None:
             continue
         values[field_name] = hit.value
