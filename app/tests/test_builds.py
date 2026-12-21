@@ -47,6 +47,7 @@ from ecom_crawler.harness.workspace import BuildWorkspace
 from ecom_crawler.runtime.models import (
     BuildRecord,
     BuildTarget,
+    RuleVersion,
     WorkbenchNode,
     WorkbenchTaskDef,
 )
@@ -3087,6 +3088,142 @@ class BuildWorkflowTests(unittest.TestCase):
             self.assertIsNotNone(candidate)
             assert candidate is not None
             self.assertEqual(candidate.status, "candidate")
+
+    def test_repair_candidate_preserves_feedback_and_activation_lineage(
+        self,
+    ) -> None:
+        adapter = FakeBuildAdapter(
+            self.root,
+            rule_payloads=[
+                rule_payload(version="2026.11.23-1"),
+                rule_payload(version="2026.11.23-3"),
+            ],
+        )
+        manager = self._manager(adapter, max_repair_rounds=0)
+        with self._client(manager) as client:
+            record = manager.start(self.target, origin_task_id=self.node_id)
+            first = self._wait_ready(client, record.build_id)
+            self.assertEqual(first["outcome"], "succeeded", first.get("error"))
+            definition = self.store.get_workbench_task_def(self.node_id)
+            assert definition is not None
+            original_version = definition.rule_version
+            self.assertTrue(original_version)
+
+            started = client.post(
+                f"/api/workbench/tasks/{self.node_id}/start",
+                json={"acknowledge_unlimited": True},
+            )
+            self.assertEqual(started.status_code, 202, started.text)
+            run_id = started.json()["task"]["task_id"]
+            self.store.update_task(run_id, state="FINISHED", outcome="COMPLETED")
+            created = client.post(
+                f"/api/tasks/{run_id}/feedback",
+                json={
+                    "request_id": "candidate-continuation-feedback",
+                    "category": "OTHER",
+                    "expectation": "continue from the failed candidate",
+                },
+            )
+            self.assertEqual(created.status_code, 201, created.text)
+            feedback_id = created.json()["feedback"]["feedback_id"]
+
+            failed_version = "2026.11.23-2"
+            failed_payload = rule_payload(
+                rule_id=definition.rule_id, version=failed_version
+            )
+            failed_rule = (
+                self.rules / "tasks" / self.node_id / f"{failed_version}.yaml"
+            )
+            failed_rule.parent.mkdir(parents=True, exist_ok=True)
+            failed_rule.write_text(
+                yaml.safe_dump(failed_payload, allow_unicode=True, sort_keys=False),
+                encoding="utf-8",
+            )
+            failed_sha = hashlib.sha256(failed_rule.read_bytes()).hexdigest()
+            failed_build_id = "build-failed-candidate"
+            self.store.create_rule_version(
+                RuleVersion(
+                    rule_id=definition.rule_id,
+                    rule_version=failed_version,
+                    sha256=failed_sha,
+                    path=failed_rule.relative_to(self.rules).as_posix(),
+                    status="candidate",
+                    parent_version=original_version,
+                    source_build_id=failed_build_id,
+                )
+            )
+            self.store.create_build(
+                BuildRecord(
+                    build_id=failed_build_id,
+                    site_key=definition.site_key,
+                    origin_task_id=self.node_id,
+                    state="FINISHED",
+                    outcome="succeeded",
+                    rule_id=definition.rule_id,
+                    rule_version=failed_version,
+                    target_rule_version=failed_version,
+                    target_rule_sha256=failed_sha,
+                    feedback_id=feedback_id,
+                    feedback_ids=[feedback_id],
+                    validation={"status": "FAILED"},
+                )
+            )
+            self.store.update_feedback(
+                feedback_id,
+                status="TRIAGED",
+                triage="RULE_REPAIR",
+                repair_build_id=failed_build_id,
+            )
+
+            continued = client.post(
+                f"/api/builds/{failed_build_id}/repair-candidate",
+                json={"request_id": "continue-failed-candidate"},
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(continued.status_code, 202, continued.text)
+            continued_id = continued.json()["build"]["build_id"]
+            continued_record = self.store.get_build(continued_id)
+            assert continued_record is not None
+            self.assertEqual(continued_record.feedback_id, feedback_id)
+            self.assertIn(feedback_id, continued_record.feedback_ids or [])
+            self.assertEqual(
+                continued_record.request.get("base_rule_version"), failed_version
+            )
+            self.assertEqual(
+                continued_record.request.get("regression_rule_version"),
+                original_version,
+            )
+            self.assertEqual(
+                self.store.get_feedback(feedback_id).status, "REPAIRING"
+            )
+
+            result = self._wait_ready(client, continued_id)
+            self.assertEqual(result["outcome"], "succeeded", result.get("error"))
+            continuation = self.store.get_rule_version(
+                definition.rule_id, "2026.11.23-3"
+            )
+            assert continuation is not None
+            self.assertEqual(continuation.parent_version, failed_version)
+            self.assertEqual(
+                self.store.get_feedback(feedback_id).status,
+                "AWAITING_ACTIVATION",
+            )
+            activated = client.post(
+                f"/api/workbench/tasks/{self.node_id}/rule/activate",
+                json={
+                    "request_id": "activate-continuation",
+                    "rule_version": "2026.11.23-3",
+                    "expected_current_version": original_version,
+                },
+                headers=CLIENT_HEADERS,
+            )
+            self.assertEqual(activated.status_code, 200, activated.text)
+            self.assertEqual(
+                self.store.get_feedback(feedback_id).status, "AWAITING_RERUN"
+            )
+            updated = self.store.get_workbench_task_def(self.node_id)
+            assert updated is not None
+            self.assertEqual(updated.rule_version, "2026.11.23-3")
 
     def test_running_build_can_be_cancelled_from_api(self) -> None:
         adapter = FakeBuildAdapter(self.root, hang=True)

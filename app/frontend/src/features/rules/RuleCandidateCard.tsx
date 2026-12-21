@@ -232,6 +232,8 @@ export function RuleCandidateCard({
       if (originTaskId) await taskRulesQuery.refetch();
       void versionQuery.refetch();
       void queryClient.invalidateQueries({ queryKey: ["builds"] });
+      void queryClient.invalidateQueries({ queryKey: ["task-feedback"] });
+      void queryClient.invalidateQueries({ queryKey: ["site-feedback"] });
       onChanged?.();
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));

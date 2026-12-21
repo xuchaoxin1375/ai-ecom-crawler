@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import uuid
 from typing import Any
@@ -28,6 +29,104 @@ from .store_base import (
     _task_rule_activation_from_row,
     _workbench_task_def_from_row,
 )
+
+
+def _activation_baseline(
+    connection: sqlite3.Connection, target: RuleVersion
+) -> tuple[str | None, str | None]:
+    """Return the active rule version/hash a candidate was validated against."""
+    regression_version: str | None = None
+    regression_sha256: str | None = None
+    if target.source_build_id:
+        row = connection.execute(
+            "SELECT request_json FROM builds WHERE build_id = ?",
+            (target.source_build_id,),
+        ).fetchone()
+        if row is not None:
+            try:
+                request = json.loads(str(row["request_json"] or "{}"))
+            except (TypeError, ValueError):
+                request = {}
+            if isinstance(request, dict):
+                regression_version = (
+                    str(request.get("regression_rule_version") or "").strip()
+                    or None
+                )
+                regression_sha256 = (
+                    str(request.get("regression_rule_sha256") or "").strip()
+                    or None
+                )
+    return regression_version or target.parent_version, regression_sha256
+
+
+def _advance_task_activation_feedback(
+    connection: sqlite3.Connection,
+    *,
+    node_id: str,
+    site_key: str,
+    target: RuleVersion,
+    feedback_id: str | None,
+    feedback_ids: list[str] | None,
+    now: str,
+) -> None:
+    """Move linked feedback awaiting activation to awaiting rerun in-transaction."""
+    linked: list[str] = []
+    for candidate in [
+        feedback_id,
+        *(feedback_ids or []),
+        target.source_feedback_id,
+    ]:
+        if candidate and candidate not in linked:
+            linked.append(candidate)
+    if target.source_build_id:
+        build_row = connection.execute(
+            "SELECT feedback_id, feedback_ids_json FROM builds WHERE build_id = ?",
+            (target.source_build_id,),
+        ).fetchone()
+        if build_row is not None:
+            build_links: list[str] = []
+            if build_row["feedback_id"]:
+                build_links.append(str(build_row["feedback_id"]))
+            try:
+                stored_ids = json.loads(str(build_row["feedback_ids_json"] or "[]"))
+            except (TypeError, ValueError):
+                stored_ids = []
+            if isinstance(stored_ids, list):
+                build_links.extend(str(item) for item in stored_ids if item)
+            for candidate in build_links:
+                if candidate not in linked:
+                    linked.append(candidate)
+    for linked_id in linked:
+        row = connection.execute(
+            "SELECT feedback_id, site_key, status, task_id, repair_build_id "
+            "FROM quality_feedback WHERE feedback_id = ?",
+            (linked_id,),
+        ).fetchone()
+        if row is None:
+            continue
+        if str(row["site_key"] or "") != site_key:
+            raise RuleVersionError("feedback does not belong to the activated task")
+        mapped = connection.execute(
+            "SELECT node_id FROM workbench_task_runs WHERE task_id = ?",
+            (row["task_id"],),
+        ).fetchone()
+        if mapped is not None and str(mapped["node_id"]) != node_id:
+            raise RuleVersionError("feedback belongs to another workbench task")
+        if (
+            linked_id == feedback_id
+            and target.source_build_id
+            and row["repair_build_id"]
+            and str(row["repair_build_id"]) != target.source_build_id
+        ):
+            raise RuleVersionError(
+                "feedback does not belong to this candidate build"
+            )
+        if row["status"] == "AWAITING_ACTIVATION":
+            connection.execute(
+                "UPDATE quality_feedback SET status = 'AWAITING_RERUN', updated_at = ? "
+                "WHERE feedback_id = ? AND status = 'AWAITING_ACTIVATION'",
+                (now, linked_id),
+            )
 
 
 class RuleStoreMixin:
@@ -251,6 +350,8 @@ class RuleStoreMixin:
         package_sha256: str | None = None,
         expected_current_version: str | None = None,
         expected_current_sha256: str | None = None,
+        feedback_id: str | None = None,
+        feedback_ids: list[str] | None = None,
         request_id: str,
         reason: str | None = None,
         actor: str = "local-user",
@@ -339,14 +440,26 @@ class RuleStoreMixin:
                     raise RuleActivationConflictError(
                         "expected task rule hash does not match current pointer"
                     )
+                baseline_version, baseline_sha256 = _activation_baseline(
+                    connection, target
+                )
                 if (
-                    target.parent_version
+                    action == "activate"
+                    and baseline_version
                     and current_version
-                    and target.parent_version != current_version
-                    and action == "activate"
+                    and baseline_version != current_version
                 ):
                     raise RuleActivationConflictError(
                         "candidate was validated against a different task rule version"
+                    )
+                if (
+                    action == "activate"
+                    and baseline_sha256
+                    and current_sha256
+                    and baseline_sha256 != current_sha256
+                ):
+                    raise RuleActivationConflictError(
+                        "candidate was validated against a different task rule hash"
                     )
                 if current_version == rule_version:
                     definition = _workbench_task_def_from_row(definition_row)
@@ -356,6 +469,16 @@ class RuleStoreMixin:
                     ).fetchone()
                     if existing is not None:
                         return definition, _task_rule_activation_from_row(existing)
+                    if action == "activate":
+                        _advance_task_activation_feedback(
+                            connection,
+                            node_id=node_id,
+                            site_key=str(definition_row["site_key"] or ""),
+                            target=target,
+                            feedback_id=feedback_id,
+                            feedback_ids=feedback_ids,
+                            now=now,
+                        )
                     activation = TaskRuleActivation(
                         activation_id=f"tra-{uuid.uuid4().hex[:12]}",
                         request_id=request_id,
@@ -431,6 +554,16 @@ class RuleStoreMixin:
                     """,
                     (rule_version, target.path, now, node_id),
                 )
+                if action == "activate":
+                    _advance_task_activation_feedback(
+                        connection,
+                        node_id=node_id,
+                        site_key=str(definition_row["site_key"] or ""),
+                        target=target,
+                        feedback_id=feedback_id,
+                        feedback_ids=feedback_ids,
+                        now=now,
+                    )
                 activation = TaskRuleActivation(
                     activation_id=f"tra-{uuid.uuid4().hex[:12]}",
                     request_id=request_id,
@@ -597,11 +730,23 @@ class RuleStoreMixin:
                         (target.source_build_id, site_key),
                     ).fetchone() is None:
                         raise RuleVersionError("candidate belongs to another site")
-                    if target.parent_version and (
-                        current is None or current.rule_version != target.parent_version
+                    baseline_version, baseline_sha256 = _activation_baseline(
+                        connection, target
+                    )
+                    if baseline_version and (
+                        current is None or current.rule_version != baseline_version
                     ):
                         raise RuleActivationConflictError(
                             "candidate was validated against a different active version"
+                        )
+                    if (
+                        baseline_sha256
+                        and current is not None
+                        and current.sha256
+                        and baseline_sha256 != current.sha256
+                    ):
+                        raise RuleActivationConflictError(
+                            "candidate was validated against a different active rule hash"
                         )
                 if current is not None:
                     connection.execute(

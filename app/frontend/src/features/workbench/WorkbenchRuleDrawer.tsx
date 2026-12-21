@@ -155,6 +155,8 @@ export function WorkbenchRuleDrawer({
         taskRulesQuery.refetch(),
         buildQuery.refetch(),
         queryClient.invalidateQueries({ queryKey: ["workbench-tree"] }),
+        queryClient.invalidateQueries({ queryKey: ["task-feedback"] }),
+        queryClient.invalidateQueries({ queryKey: ["site-feedback"] }),
       ]);
       onChanged();
       setPending(null);

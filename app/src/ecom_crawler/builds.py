@@ -2884,6 +2884,8 @@ class BuildManager:
         request_id: str | None = None,
         model_ref: str | None = None,
         origin_task_id: str | None = None,
+        feedback_id: str | None = None,
+        feedback_ids: list[str] | None = None,
     ) -> BuildRecord:
         """Continue from a failed candidate instead of the active rule."""
         return self.start(
@@ -2911,6 +2913,8 @@ class BuildManager:
             request_id=request_id,
             model_ref=model_ref,
             origin_task_id=origin_task_id,
+            feedback_id=feedback_id,
+            feedback_ids=feedback_ids,
         )
 
     def rebuild(

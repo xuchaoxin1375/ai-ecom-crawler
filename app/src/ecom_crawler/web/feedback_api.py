@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Query, Response
 
 from ..builds import BuildError, BuildManager
 from ..execution import build_task, new_web_task_id
-from ..runtime.models import QualityFeedback, SiteRule, Task, utc_now
+from ..runtime.models import QualityFeedback, SiteRule, Task, WorkbenchTaskDef, utc_now
 from ..runtime.rule import load_rule
 from ..runtime.store import (
     FeedbackNotFoundError,
@@ -53,6 +53,98 @@ def _error(
     return HTTPException(
         status_code=status_code,
         detail={"code": code, "message": message, "details": details or {}},
+    )
+
+
+_RERUN_SCOPE_KEYS = (
+    "seed_urls",
+    "discover",
+    "run_scope",
+    "sample_url",
+    "sample_baseline_task_id",
+    "targeted_retry",
+)
+
+
+def _copy_rerun_scope(task: Task, source: Task) -> None:
+    """Keep targeted/sample run markers when a feedback rerun is created."""
+    source_input = source.input if isinstance(source.input, dict) else {}
+    for key in _RERUN_SCOPE_KEYS:
+        value = source_input.get(key)
+        if value is None:
+            continue
+        if key == "seed_urls" and isinstance(value, list):
+            task.input[key] = list(value)
+        else:
+            task.input[key] = value
+
+
+def _resolved_rerun_rule(
+    store: TaskStore,
+    rules: Path,
+    *,
+    feedback: QualityFeedback,
+    definition: WorkbenchTaskDef | None,
+    ensure_site_rule: Callable[[str], SiteRule | None],
+) -> tuple[str, str, Path, str, str | None]:
+    """Resolve the rule snapshot a feedback rerun must use.
+
+    Returns ``(rule_id, rule_version, absolute_path, sha256, package_sha256)``.
+    Task-owned feedback uses the task's current rule; only legacy feedback
+    without a workbench task falls back to ``site_rules``.
+    """
+    if definition is not None:
+        if not definition.rule_version or not definition.rule_path:
+            raise _error(
+                "TASK_RULE_MISSING",
+                "任务还没有当前规则；请先完成接入或激活候选",
+                409,
+            )
+        active_version = store.get_rule_version(
+            definition.rule_id, definition.rule_version
+        )
+        if active_version is None or active_version.status not in {
+            "active",
+            "superseded",
+        }:
+            raise _error(
+                "RULE_NOT_ACTIVE",
+                f"任务当前规则不可用：{definition.rule_id}@{definition.rule_version}",
+                409,
+            )
+        rule_path = (rules / active_version.path).resolve()
+        if not rule_path.is_relative_to(rules.resolve()) or not rule_path.is_file():
+            raise _error("RULE_HASH_MISMATCH", "任务当前规则文件缺失", 409)
+        if _rule_sha256(rules, active_version.path) != active_version.sha256:
+            raise _error(
+                "RULE_HASH_MISMATCH", "任务当前规则文件哈希与账本不一致", 409
+            )
+        return (
+            active_version.rule_id,
+            active_version.rule_version,
+            rule_path,
+            active_version.sha256,
+            active_version.package_sha256,
+        )
+    active = ensure_site_rule(feedback.site_key or "")
+    if active is None:
+        raise _error("RULE_NOT_ACTIVE", "site has no active rule", 409)
+    if active.retired_at:
+        raise _error(
+            "SITE_RULE_RETIRED",
+            f"站点规则已停用：{active.rule_id}@{active.rule_version}",
+            409,
+        )
+    rule_path = rules / active.path
+    if not rule_path.is_file():
+        raise _error("RULE_HASH_MISMATCH", "active rule file is missing", 409)
+    active_version = store.get_rule_version(active.rule_id, active.rule_version)
+    return (
+        active.rule_id,
+        active.rule_version,
+        rule_path,
+        active.sha256,
+        active_version.package_sha256 if active_version is not None else None,
     )
 
 
@@ -407,13 +499,14 @@ def register_feedback_routes(
             raise _error("FEEDBACK_NOT_FOUND", f"unknown feedback: {feedback_id}", 404)
         mapped_run = store.get_workbench_run(feedback.task_id)
         node_id = mapped_run.node_id if mapped_run is not None else None
-        if node_id:
-            definition = store.get_workbench_task_def(node_id)
-            if (
-                definition is None
-                or definition.site_key != feedback.site_key
-            ):
-                node_id = None
+        definition = (
+            store.get_workbench_task_def(node_id) if node_id is not None else None
+        )
+        if node_id is not None and (
+            definition is None or definition.site_key != feedback.site_key
+        ):
+            node_id = None
+            definition = None
         linked_ids = [feedback_id]
         if feedback.repair_build_id:
             repair_build = store.get_build(feedback.repair_build_id)
@@ -520,21 +613,22 @@ def register_feedback_routes(
             target = _feedback_target(store, feedback)
         except ValueError as exc:
             raise _error("INVALID_STATE", str(exc), 409) from exc
-        active = ensure_site_rule(feedback.site_key)
-        if active is None:
-            raise _error("RULE_NOT_ACTIVE", "site has no active rule", 409)
-        if active.retired_at:
-            raise _error(
-                "SITE_RULE_RETIRED",
-                f"站点规则已停用：{active.rule_id}@{active.rule_version}",
-                409,
-            )
+        (
+            rule_id,
+            rule_version,
+            rule_path,
+            rule_sha256,
+            rule_package_sha256,
+        ) = _resolved_rerun_rule(
+            store,
+            rules,
+            feedback=feedback,
+            definition=definition,
+            ensure_site_rule=ensure_site_rule,
+        )
         busy = site_busy(feedback.site_key)
         if busy:
             raise _error("SITE_BUSY", "site has active work", 409, busy)
-        rule_path = rules / active.path
-        if not rule_path.is_file():
-            raise _error("RULE_HASH_MISMATCH", "active rule file is missing", 409)
         task_id = new_web_task_id(target.domain)
         source = store.get_task(feedback.task_id)
         limits = payload.limits.model_dump()
@@ -563,25 +657,46 @@ def register_feedback_routes(
             proxy=source.input.get("proxy") if source is not None else None,
             archive_mode=payload.archive_mode,
             archive_root=root / "archive",
+            browser_assist=(
+                definition.browser_assist if definition is not None else None
+            ),
         )
-        task.site_key = feedback.site_key
-        task.rule_sha256 = active.sha256
-        active_version = store.get_rule_version(active.rule_id, active.rule_version)
+        if task.plan_id != rule_id or task.plan_version != rule_version:
+            raise _error(
+                "RULE_VERSION_MISMATCH",
+                "规则文件为 "
+                f"{task.plan_id}@{task.plan_version}，"
+                f"本次复跑绑定 {rule_id}@{rule_version}",
+                409,
+            )
+        if definition is not None:
+            task.site_key = definition.site_key
+            task.domain_key = definition.domain
+            task.market = definition.market or task.market
+            task.input["workbench_node_id"] = node_id
+            mode = definition.collection_mode or (
+                source.input.get("collection_mode") if source is not None else None
+            )
+            if mode:
+                task.input["collection_mode"] = mode
+        else:
+            task.site_key = feedback.site_key
+            if source is not None:
+                task.domain_key = source.domain_key
+                task.market = source.market or task.market
+                if mode := source.input.get("collection_mode"):
+                    task.input["collection_mode"] = mode
+                if entry := source.input.get("target_entry"):
+                    task.input["target_entry"] = entry
+        task.rule_sha256 = rule_sha256
         task.rule_package_sha256 = (
-            active_version.package_sha256
-            if active_version is not None and active_version.package_sha256
-            else task.rule_package_sha256
+            rule_package_sha256 or task.rule_package_sha256
         )
         task.input["feedback_id"] = feedback_id
         task.input["feedback_ids"] = rerun_ids
-        task.state = "QUEUED"
         if source is not None:
-            task.domain_key = source.domain_key
-            task.market = source.market or task.market
-            if mode := source.input.get("collection_mode"):
-                task.input["collection_mode"] = mode
-            if entry := source.input.get("target_entry"):
-                task.input["target_entry"] = entry
+            _copy_rerun_scope(task, source)
+        task.state = "QUEUED"
         try:
             task, created = store.create_task_idempotent(
                 task,

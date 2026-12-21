@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   BuildStatus,
@@ -9,7 +10,10 @@ import type {
 import { renderPage } from "../../test/renderPage";
 import { WorkbenchRuleDrawer } from "./WorkbenchRuleDrawer";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 const SITE_KEY = "example.com--abc123";
 const RULE_ID = "example-com--abc123-build";
@@ -382,6 +386,7 @@ function renderDrawer(
 
 describe("WorkbenchRuleDrawer", () => {
   it("updates the task rule from a pending update", async () => {
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
     const { fetchMock, onChanged } = renderDrawer(taskRules(), build());
 
     expect(await screen.findByText("规则更新待确认")).toBeInTheDocument();
@@ -399,6 +404,8 @@ describe("WorkbenchRuleDrawer", () => {
       );
     });
     expect(await screen.findByText(/任务规则已更新；/)).toBeInTheDocument();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["task-feedback"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["site-feedback"] });
     expect(onChanged).toHaveBeenCalled();
   });
 

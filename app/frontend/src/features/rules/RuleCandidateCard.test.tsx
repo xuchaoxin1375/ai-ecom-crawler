@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
   RuleCleanupResult,
@@ -10,7 +11,10 @@ import type {
 import { renderPage } from "../../test/renderPage";
 import { RuleCandidateCard } from "./RuleCandidateCard";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 const RULE_ID = "familidoo-fr-d03";
 const SITE_KEY = "familidoo.fr";
@@ -467,4 +471,97 @@ it("blocks cleanup when the version is still referenced", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "清理版本…" }));
   expect(await screen.findByText("仍有 2 个任务引用")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "移入回收站" })).toBeDisabled();
+});
+
+it("invalidates feedback caches after updating a task rule", async () => {
+  const taskNode = "n-task";
+  const createdAt = "2026-11-21T00:00:00Z";
+  const candidate = {
+    ...version("2026.11.24-2", "candidate"),
+    parent_version: "2026.11.21-1",
+    source_build_id: "build-1",
+    source_feedback_id: "fb-1",
+    validation: validValidation(),
+    is_current: false,
+    validation_status: "PASSED",
+    origin_task_id: taskNode,
+  };
+  const current = {
+    ...version("2026.11.21-1", "active"),
+    activated_at: createdAt,
+    is_current: true,
+    validation_status: "PASSED",
+    origin_task_id: taskNode,
+  };
+  const rulesPayload = {
+    node_id: taskNode,
+    rule_id: RULE_ID,
+    current: {
+      rule_id: RULE_ID,
+      rule_version: "2026.11.21-1",
+      sha256: "sha-2026.11.21-1",
+      path: "familidoo-2026.11.21-1.yaml",
+      activated_at: createdAt,
+      created_at: createdAt,
+      source_build_id: null,
+    },
+    pending_update: candidate,
+    latest_candidate: candidate,
+    previous: null,
+    can_restore: false,
+    versions: [current, candidate],
+    version_total: 2,
+    candidates: [candidate],
+    activations: [],
+    needs_update: true,
+    result_stale: false,
+  };
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if (path === `/api/workbench/tasks/${taskNode}/rules`) {
+      return Response.json(rulesPayload);
+    }
+    if (path === `/api/rules/${RULE_ID}/versions/2026.11.24-2`) {
+      return Response.json({
+        ...candidate,
+        change_summary: null,
+        validation: validValidation(),
+      });
+    }
+    if (
+      path === `/api/workbench/tasks/${taskNode}/rule/activate` &&
+      init?.method === "POST"
+    ) {
+      return Response.json({ activated: true });
+    }
+    throw new Error(`Unexpected request: ${init?.method ?? "GET"} ${url}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+
+  renderPage(
+    "*",
+    "/",
+    <RuleCandidateCard
+      siteKey={SITE_KEY}
+      ruleId={RULE_ID}
+      ruleVersion="2026.11.24-2"
+      originTaskId={taskNode}
+      originTaskName="Example"
+      validation={validValidation()}
+      feedbackId="fb-1"
+    />,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "更新任务规则" }));
+  const dialog = await screen.findByRole("dialog", { name: "更新任务规则？" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "更新任务规则" }));
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining(`/api/workbench/tasks/${taskNode}/rule/activate`),
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["task-feedback"] });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["site-feedback"] });
 });

@@ -235,23 +235,84 @@ class FeedbackStoreMixin:
         now = utc_now()
         with self._connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            task = connection.execute(
-                "SELECT state, outcome FROM tasks t WHERE task_id = ? AND site_key = ? "
-                "AND NOT EXISTS (SELECT 1 FROM site_rules s WHERE s.site_key = t.site_key "
-                "AND (s.rule_id != t.plan_id OR s.rule_version != t.plan_version OR s.sha256 != t.rule_sha256))",
-                (feedback.rerun_task_id, feedback.site_key),
-            ).fetchone()
-            if task is None or task["state"] != "FINISHED" or task["outcome"] != "COMPLETED":
-                raise FeedbackTransitionError("rerun must complete successfully before adoption")
-            closed = connection.execute(
-                "UPDATE quality_feedback SET status = 'RESOLVED', resolution = 'RESOLVED', "
-                "resolution_note = ?, resolved_by = ?, closed_at = ?, updated_at = ? "
-                "WHERE feedback_id = ? AND status = 'RERUN_PENDING' AND rerun_task_id = ?",
-                (note, actor, now, now, feedback.feedback_id, feedback.rerun_task_id),
-            )
-            if closed.rowcount != 1:
-                raise FeedbackTransitionError("feedback no longer awaits review")
-            connection.commit()
+            try:
+                original_map = connection.execute(
+                    "SELECT node_id FROM workbench_task_runs WHERE task_id = ?",
+                    (feedback.task_id,),
+                ).fetchone()
+                if original_map is not None:
+                    node_id = str(original_map["node_id"])
+                    rerun_map = connection.execute(
+                        "SELECT node_id FROM workbench_task_runs WHERE task_id = ?",
+                        (feedback.rerun_task_id,),
+                    ).fetchone()
+                    definition = connection.execute(
+                        "SELECT site_key, rule_id, rule_version "
+                        "FROM workbench_task_defs WHERE node_id = ?",
+                        (node_id,),
+                    ).fetchone()
+                    current_rule = (
+                        connection.execute(
+                            "SELECT sha256 FROM rule_versions "
+                            "WHERE rule_id = ? AND rule_version = ?",
+                            (definition["rule_id"], definition["rule_version"]),
+                        ).fetchone()
+                        if definition is not None
+                        and definition["rule_id"]
+                        and definition["rule_version"]
+                        else None
+                    )
+                    task = connection.execute(
+                        "SELECT state, outcome, plan_id, plan_version, rule_sha256, "
+                        "site_key FROM tasks WHERE task_id = ? AND site_key = ?",
+                        (feedback.rerun_task_id, feedback.site_key),
+                    ).fetchone()
+                    if (
+                        task is None
+                        or task["state"] != "FINISHED"
+                        or task["outcome"] != "COMPLETED"
+                        or rerun_map is None
+                        or str(rerun_map["node_id"]) != node_id
+                        or definition is None
+                        or str(definition["site_key"] or "")
+                        != str(feedback.site_key or "")
+                        or current_rule is None
+                        or task["plan_id"] != definition["rule_id"]
+                        or task["plan_version"] != definition["rule_version"]
+                        or task["rule_sha256"] != current_rule["sha256"]
+                    ):
+                        raise FeedbackTransitionError(
+                            "rerun must complete under the task's current rule "
+                            "before adoption"
+                        )
+                else:
+                    task = connection.execute(
+                        "SELECT state, outcome FROM tasks t WHERE task_id = ? AND site_key = ? "
+                        "AND NOT EXISTS (SELECT 1 FROM site_rules s WHERE s.site_key = t.site_key "
+                        "AND (s.rule_id != t.plan_id OR s.rule_version != t.plan_version "
+                        "OR s.sha256 != t.rule_sha256))",
+                        (feedback.rerun_task_id, feedback.site_key),
+                    ).fetchone()
+                    if (
+                        task is None
+                        or task["state"] != "FINISHED"
+                        or task["outcome"] != "COMPLETED"
+                    ):
+                        raise FeedbackTransitionError(
+                            "rerun must complete successfully before adoption"
+                        )
+                closed = connection.execute(
+                    "UPDATE quality_feedback SET status = 'RESOLVED', resolution = 'RESOLVED', "
+                    "resolution_note = ?, resolved_by = ?, closed_at = ?, updated_at = ? "
+                    "WHERE feedback_id = ? AND status = 'RERUN_PENDING' AND rerun_task_id = ?",
+                    (note, actor, now, now, feedback.feedback_id, feedback.rerun_task_id),
+                )
+                if closed.rowcount != 1:
+                    raise FeedbackTransitionError("feedback no longer awaits review")
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
         updated = self.get_feedback(feedback.feedback_id)
         assert updated is not None
         return updated

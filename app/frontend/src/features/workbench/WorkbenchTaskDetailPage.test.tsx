@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { focusManager } from "@tanstack/react-query";
+import { QueryClient, focusManager } from "@tanstack/react-query";
 import { Route } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
@@ -567,6 +567,12 @@ function stubFetch(
     if (url.includes(`/api/workbench/tasks/${value.node.node_id}/rules`)) {
       return json(options.rulesPayload ?? taskRules(value));
     }
+    if (
+      url.includes(`/api/workbench/tasks/${value.node.node_id}/rule/activate`) &&
+      init?.method === "POST"
+    ) {
+      return json({ activated: true });
+    }
     if (url.includes(`/api/workbench/tasks/${value.node.node_id}/rule-source`)) {
       return json(
         options.ruleSource ?? {
@@ -611,6 +617,7 @@ function stubFetch(
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 it("shows task current data and auxiliary data", async () => {
@@ -692,6 +699,52 @@ it("opens the rules tab in place instead of navigating to the workbench", async 
     "aria-selected",
     "true",
   );
+});
+
+it("invalidates task feedback after applying a pending rule update", async () => {
+  const base = detail();
+  const rules = taskRules(base);
+  const pending = {
+    ...rules.versions[0]!,
+    rule_version: "2026.11.22-2",
+    sha256: "d".repeat(64),
+    path: "fixture-2026.11.22-2.yaml",
+    created_at: date,
+    activated_at: null,
+    status: "candidate" as const,
+    source_build_id: "build-1",
+    is_current: false,
+    validation_status: "PASSED",
+    origin_task_id: base.node.node_id,
+  };
+  const rulesPayload: WorkbenchTaskRulesResponse = {
+    ...rules,
+    pending_update: pending,
+    latest_candidate: pending,
+    candidates: [pending],
+    versions: [...rules.versions, pending],
+    version_total: rules.versions.length + 1,
+    needs_update: true,
+  };
+  const fetchMock = stubFetch(base, { rulesPayload });
+  const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1" },
+    <WorkbenchTaskDetailPage />,
+    <Route path="/tasks/:taskId" element={<div>运行详情页</div>} />,
+  );
+
+  fireEvent.click(await screen.findByRole("button", { name: "规则与修复" }));
+  fireEvent.click(await screen.findByRole("button", { name: "更新任务规则" }));
+  await waitFor(() => {
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/workbench/tasks/n-1/rule/activate"),
+      expect.objectContaining({ method: "POST" }),
+    );
+  });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["task-feedback"] });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ["site-feedback"] });
 });
 
 it("edits task basics from the detail header", async () => {

@@ -862,6 +862,20 @@ def register_build_routes(
         archive_mode = str(archive.get("mode") or "off").lower()
         if archive_mode not in {"off", "sample", "full"}:
             archive_mode = "off"
+        linked_feedback_ids = list(record.feedback_ids or [])
+        if record.feedback_id and record.feedback_id not in linked_feedback_ids:
+            linked_feedback_ids.insert(0, record.feedback_id)
+        repairable_feedback = []
+        for feedback_id in linked_feedback_ids:
+            feedback = store.get_feedback(feedback_id)
+            if (
+                feedback is not None
+                and feedback.status == "TRIAGED"
+                and feedback.site_key == record.site_key
+            ):
+                repairable_feedback.append(feedback)
+        for feedback in repairable_feedback:
+            store.update_feedback(feedback.feedback_id, status="REPAIRING")
         try:
             continued = build_manager.repair_candidate(
                 target,
@@ -886,9 +900,25 @@ def register_build_routes(
                 archive_max_bytes=archive.get("max_bytes"),
                 request_id=request.request_id,
                 origin_task_id=record.origin_task_id,
+                feedback_id=(
+                    repairable_feedback[0].feedback_id
+                    if repairable_feedback
+                    else None
+                ),
+                feedback_ids=[item.feedback_id for item in repairable_feedback],
             )
         except BuildError as exc:
+            for feedback in repairable_feedback:
+                store.update_feedback(feedback.feedback_id, status="TRIAGED")
             raise _error("BUILD_CONFLICT", str(exc), 409) from exc
+        except Exception:
+            for feedback in repairable_feedback:
+                store.update_feedback(feedback.feedback_id, status="TRIAGED")
+            raise
+        for feedback in repairable_feedback:
+            store.update_feedback(
+                feedback.feedback_id, repair_build_id=continued.build_id
+            )
         return {
             "accepted": True,
             "build": build_manager.describe(continued.build_id),

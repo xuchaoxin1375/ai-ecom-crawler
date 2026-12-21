@@ -361,6 +361,10 @@ class WorkbenchApiTests(unittest.TestCase):
         version: str,
         build_id: str,
         parent_version: str | None = None,
+        feedback_id: str | None = None,
+        feedback_ids: list[str] | None = None,
+        request: dict[str, object] | None = None,
+        validation: dict[str, object] | None = None,
     ) -> RuleVersion:
         definition = self.store.get_workbench_task_def(node_id)
         assert definition is not None
@@ -375,6 +379,23 @@ class WorkbenchApiTests(unittest.TestCase):
         target = self.store.get_rule_version(definition.rule_id, version)
         assert target is not None
         evidence = "e" * 64
+        validation_payload = validation or {
+            "status": "PASSED",
+            "candidate_smoke": {
+                "executed": True,
+                "valid_products": 1,
+                "failed_products": 0,
+            },
+            "regression": {
+                "required": False,
+                "executed": False,
+                "checked": 0,
+                "regressions": [],
+            },
+        }
+        validation_payload = dict(validation_payload)
+        validation_payload.setdefault("evidence_sha256", evidence)
+        evidence = str(validation_payload["evidence_sha256"])
         self.store.create_build(
             BuildRecord(
                 build_id=build_id,
@@ -387,21 +408,10 @@ class WorkbenchApiTests(unittest.TestCase):
                 target_rule_version=version,
                 target_rule_sha256=target.sha256,
                 evidence_sha256=evidence,
-                validation={
-                    "status": "PASSED",
-                    "evidence_sha256": evidence,
-                    "candidate_smoke": {
-                        "executed": True,
-                        "valid_products": 1,
-                        "failed_products": 0,
-                    },
-                    "regression": {
-                        "required": False,
-                        "executed": False,
-                        "checked": 0,
-                        "regressions": [],
-                    },
-                },
+                request=dict(request or {}),
+                feedback_id=feedback_id,
+                feedback_ids=list(feedback_ids or []),
+                validation=validation_payload,
             )
         )
         return target
@@ -1124,6 +1134,197 @@ class WorkbenchApiTests(unittest.TestCase):
             any(item["rule_version"] == version for item in rules_body["versions"])
         )
 
+    def test_task_rule_activation_advances_only_linked_feedback(self) -> None:
+        _, node_id = self.create_task_node()
+        run_id = self.start_finished_run(node_id)
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        feedback_ids = []
+        for suffix in ("linked", "other"):
+            created = self.client.post(
+                f"/api/tasks/{run_id}/feedback",
+                json={
+                    "request_id": f"task-activation-feedback-{suffix}",
+                    "category": "OTHER",
+                    "expectation": f"activation feedback {suffix}",
+                },
+            )
+            self.assertEqual(created.status_code, 201, created.text)
+            feedback_ids.append(created.json()["feedback"]["feedback_id"])
+        linked_id, other_id = feedback_ids
+        version = "2026.11.29-linked"
+        self.attach_passed_candidate(
+            node_id,
+            version=version,
+            build_id="build-linked-candidate",
+            parent_version=definition.rule_version,
+            feedback_id=linked_id,
+            feedback_ids=[linked_id],
+        )
+        self.store.update_feedback(
+            linked_id,
+            status="AWAITING_ACTIVATION",
+            repair_build_id="build-linked-candidate",
+        )
+        self.store.update_feedback(other_id, status="AWAITING_ACTIVATION")
+
+        payload = {
+            "request_id": "task-activate-linked-feedback",
+            "rule_version": version,
+            "expected_current_version": definition.rule_version,
+        }
+        activated = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/activate",
+            json=payload,
+        )
+        self.assertEqual(activated.status_code, 200, activated.text)
+        linked = self.store.get_feedback(linked_id)
+        other = self.store.get_feedback(other_id)
+        assert linked is not None and other is not None
+        self.assertEqual(linked.status, "AWAITING_RERUN")
+        self.assertEqual(other.status, "AWAITING_ACTIVATION")
+
+        replay = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/activate",
+            json=payload,
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(
+            len(self.store.list_task_rule_activations(node_id)), 1
+        )
+        self.assertEqual(
+            self.store.get_feedback(linked_id).status, "AWAITING_RERUN"
+        )
+
+    def test_task_rule_activation_rejects_foreign_feedback(self) -> None:
+        _, node_id = self.create_task_node()
+        _, other_node = self.create_task_node()
+        other_run = self.start_finished_run(other_node)
+        created = self.client.post(
+            f"/api/tasks/{other_run}/feedback",
+            json={
+                "request_id": "foreign-feedback",
+                "category": "OTHER",
+                "expectation": "foreign task feedback",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        foreign_id = created.json()["feedback"]["feedback_id"]
+        self.store.update_feedback(foreign_id, status="AWAITING_ACTIVATION")
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        version = "2026.11.29-foreign"
+        self.attach_passed_candidate(
+            node_id,
+            version=version,
+            build_id="build-foreign-feedback",
+            parent_version=definition.rule_version,
+        )
+        rejected = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/activate",
+            json={
+                "request_id": "task-activate-foreign-feedback",
+                "rule_version": version,
+                "expected_current_version": definition.rule_version,
+                "feedback_id": foreign_id,
+            },
+        )
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        self.assertEqual(
+            self.store.get_workbench_task_def(node_id).rule_version,
+            definition.rule_version,
+        )
+        self.assertEqual(
+            self.store.get_feedback(foreign_id).status, "AWAITING_ACTIVATION"
+        )
+
+    def test_task_rule_activation_uses_candidate_regression_baseline(self) -> None:
+        _, node_id = self.create_task_node()
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        active_version = self.store.get_rule_version(
+            definition.rule_id, definition.rule_version
+        )
+        assert active_version is not None
+        passed_validation = {
+            "status": "PASSED",
+            "candidate_smoke": {
+                "executed": True,
+                "valid_products": 1,
+                "failed_products": 0,
+            },
+            "regression": {
+                "required": True,
+                "executed": True,
+                "checked": 3,
+                "required_checked": 3,
+                "regressions": [],
+            },
+        }
+        failed_version = "2026.11.29-failed"
+        self.attach_fixture_rule(
+            node_id,
+            version=failed_version,
+            status="candidate",
+            activate=False,
+            source_build_id="build-failed-candidate",
+            parent_version=definition.rule_version,
+        )
+        continuation_version = "2026.11.29-continuation"
+        self.attach_passed_candidate(
+            node_id,
+            version=continuation_version,
+            build_id="build-continuation-candidate",
+            parent_version=failed_version,
+            validation=passed_validation,
+            request={
+                "regression_rule_version": definition.rule_version,
+                "regression_rule_sha256": active_version.sha256,
+            },
+        )
+        activated = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/activate",
+            json={
+                "request_id": "task-activate-continuation",
+                "rule_version": continuation_version,
+                "expected_current_version": definition.rule_version,
+            },
+        )
+        self.assertEqual(activated.status_code, 200, activated.text)
+        self.assertEqual(
+            self.store.get_workbench_task_def(node_id).rule_version,
+            continuation_version,
+        )
+
+        stale_version = "2026.11.29-stale-baseline"
+        self.attach_passed_candidate(
+            node_id,
+            version=stale_version,
+            build_id="build-stale-baseline-candidate",
+            parent_version=continuation_version,
+            validation=passed_validation,
+            request={
+                "regression_rule_version": definition.rule_version,
+                "regression_rule_sha256": active_version.sha256,
+            },
+        )
+        rejected = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/activate",
+            json={
+                "request_id": "task-activate-stale-baseline",
+                "rule_version": stale_version,
+                "expected_current_version": continuation_version,
+            },
+        )
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        self.assertEqual(
+            rejected.json()["error"]["code"], "TASK_RULE_CONFLICT"
+        )
+        self.assertEqual(
+            self.store.get_workbench_task_def(node_id).rule_version,
+            continuation_version,
+        )
+
     def test_task_rules_reports_pending_update(self) -> None:
         _, node_id = self.create_task_node()
         definition = self.store.get_workbench_task_def(node_id)
@@ -1776,6 +1977,174 @@ class WorkbenchApiTests(unittest.TestCase):
         self.assertEqual(
             self.store.get_feedback(feedback_id).rerun_task_id, rerun_id
         )
+
+    def test_feedback_rerun_and_adoption_use_task_rule_without_site_rules(
+        self,
+    ) -> None:
+        origin = "http://fixture.example"
+        (self.rules_dir / "fixture.yaml").write_text(
+            RULE_TEMPLATE.replace("__BASE__", origin), encoding="utf-8"
+        )
+        _, node_id = self.create_task_node(input_url=f"{origin}/")
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        active_rule = self.store.get_rule_version(
+            definition.rule_id, definition.rule_version
+        )
+        assert active_rule is not None
+        self.assertEqual(self.store.list_site_rules(), [])
+
+        full_id = self.start_finished_run(node_id)
+        targeted = self.client.post(
+            f"/api/workbench/tasks/{node_id}/start",
+            json={
+                "seed_urls": [f"{origin}/p1.html", f"{origin}/p2.html"],
+                "acknowledge_unlimited": True,
+            },
+        )
+        self.assertEqual(targeted.status_code, 202, targeted.text)
+        targeted_id = targeted.json()["task"]["task_id"]
+        self.store.update_task(
+            targeted_id,
+            state="FINISHED",
+            outcome="COMPLETED",
+            started_at="2026-12-01T00:00:00Z",
+            finished_at="2026-12-01T00:01:00Z",
+        )
+        self.write_cleanup_files(targeted_id)
+        created = self.client.post(
+            f"/api/tasks/{targeted_id}/feedback",
+            json={
+                "request_id": "targeted-feedback-rerun",
+                "category": "OTHER",
+                "expectation": "targeted rerun stays targeted",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        feedback_id = created.json()["feedback"]["feedback_id"]
+        self.store.update_feedback(feedback_id, status="AWAITING_RERUN")
+
+        rerun = self.client.post(
+            f"/api/feedback/{feedback_id}/rerun",
+            json={"request_id": "task-rule-rerun"},
+        )
+        self.assertEqual(rerun.status_code, 202, rerun.text)
+        rerun_id = rerun.json()["task"]["task_id"]
+        task = self.store.get_task(rerun_id)
+        assert task is not None
+        self.assertEqual(task.plan_id, definition.rule_id)
+        self.assertEqual(task.plan_version, definition.rule_version)
+        self.assertEqual(task.rule_sha256, active_rule.sha256)
+        self.assertEqual(task.input.get("workbench_node_id"), node_id)
+        self.assertEqual(task.input.get("run_scope"), "targeted")
+        self.assertEqual(
+            task.input.get("seed_urls"),
+            [f"{origin}/p1.html", f"{origin}/p2.html"],
+        )
+        self.assertIs(task.input.get("discover"), False)
+        self.assertEqual(task.input.get("collection_mode"), "formal")
+        mapped = self.store.get_workbench_run(rerun_id)
+        assert mapped is not None
+        self.assertEqual(mapped.node_id, node_id)
+        self.assertEqual(self.store.list_site_rules(), [])
+        pending = self.store.get_feedback(feedback_id)
+        assert pending is not None
+        self.assertEqual(pending.status, "RERUN_PENDING")
+        self.assertEqual(pending.rerun_task_id, rerun_id)
+
+        self.store.update_task(
+            rerun_id,
+            state="FINISHED",
+            outcome="COMPLETED",
+            started_at="2026-12-01T00:02:00Z",
+            finished_at="2026-12-01T00:03:00Z",
+        )
+        self.write_cleanup_files(rerun_id)
+        data = self.client.get(f"/api/workbench/tasks/{node_id}").json()["data"]
+        self.assertEqual(data["current"]["task_id"], full_id)
+        self.assertEqual(data["auxiliary"]["targeted"]["task_id"], rerun_id)
+
+        stale_version = "2026.12.01-stale-rerun-rule"
+        self.attach_passed_candidate(
+            node_id,
+            version=stale_version,
+            build_id="build-stale-rerun-rule",
+            parent_version=definition.rule_version,
+        )
+        activated_stale = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/activate",
+            json={
+                "request_id": "activate-stale-rerun-rule",
+                "rule_version": stale_version,
+                "expected_current_version": definition.rule_version,
+            },
+        )
+        self.assertEqual(activated_stale.status_code, 200, activated_stale.text)
+        rejected = self.client.post(
+            f"/api/feedback/{feedback_id}/resolve",
+            json={
+                "request_id": "adopt-stale-rerun",
+                "resolution": "RESOLVED",
+                "note": "must reject stale rule",
+            },
+        )
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        self.assertEqual(
+            rejected.json()["error"]["code"], "INVALID_FEEDBACK_STATE"
+        )
+        self.assertEqual(self.store.get_feedback(feedback_id).status, "RERUN_PENDING")
+
+        restored = self.client.post(
+            f"/api/workbench/tasks/{node_id}/rule/restore-previous",
+            json={
+                "request_id": "restore-before-adopt-rerun",
+                "expected_current_version": stale_version,
+            },
+        )
+        self.assertEqual(restored.status_code, 200, restored.text)
+        adopted = self.client.post(
+            f"/api/feedback/{feedback_id}/resolve",
+            json={
+                "request_id": "adopt-current-rerun",
+                "resolution": "RESOLVED",
+                "note": "task-owned rerun adopted",
+            },
+        )
+        self.assertEqual(adopted.status_code, 200, adopted.text)
+        self.assertEqual(adopted.json()["feedback"]["status"], "RESOLVED")
+        self.assertEqual(self.store.list_site_rules(), [])
+
+    def test_feedback_rerun_rejects_changed_task_rule_file(self) -> None:
+        _, node_id = self.create_task_node()
+        definition = self.store.get_workbench_task_def(node_id)
+        assert definition is not None
+        run_id = self.start_finished_run(node_id)
+        created = self.client.post(
+            f"/api/tasks/{run_id}/feedback",
+            json={
+                "request_id": "hash-feedback-rerun",
+                "category": "OTHER",
+                "expectation": "rule file changed before rerun",
+            },
+        )
+        self.assertEqual(created.status_code, 201, created.text)
+        feedback_id = created.json()["feedback"]["feedback_id"]
+        self.store.update_feedback(feedback_id, status="AWAITING_RERUN")
+        rule_file = self.rules_dir / definition.rule_path
+        rule_file.write_text(
+            rule_file.read_text(encoding="utf-8") + "\n# changed after activation\n",
+            encoding="utf-8",
+        )
+        rejected = self.client.post(
+            f"/api/feedback/{feedback_id}/rerun",
+            json={"request_id": "rerun-hash-mismatch"},
+        )
+        self.assertEqual(rejected.status_code, 409, rejected.text)
+        self.assertEqual(
+            rejected.json()["error"]["code"], "RULE_HASH_MISMATCH"
+        )
+        self.assertEqual(self.store.get_feedback(feedback_id).status, "AWAITING_RERUN")
+        self.assertEqual(len(self.store.list_workbench_task_runs()), 1)
 
     def test_task_runs_include_production_and_sample_runs(self) -> None:
         node_id = self.create_task_node()[1]

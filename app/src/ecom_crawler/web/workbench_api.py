@@ -465,6 +465,7 @@ def register_workbench_routes(
                 package_sha256=package_digest,
                 expected_current_version=payload.expected_current_version,
                 expected_current_sha256=payload.expected_current_sha256,
+                feedback_id=payload.feedback_id,
                 request_id=payload.request_id,
                 reason=payload.reason,
                 actor=payload.actor or "local-user",
