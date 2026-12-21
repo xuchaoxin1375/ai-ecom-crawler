@@ -2,7 +2,7 @@
 title: 构建与运行的目标市场与语言快照
 spec_id: SPEC-179
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../33-用户工作流与前端信息架构.md
 updated: 2026-12-21
@@ -96,4 +96,6 @@ flowchart LR
 
 ### 边界与回退
 
-旧构建记录没有 `target_snapshot` 时继续按原查找顺序读取当前任务定义或请求目标，并在读取时解析有效目标；旧运行缺少 `task.input.locale` 或 `Task.market` 时，结果与 `language_check` 回退规则 `site` 值，不改写历史。多语言市场与未登记国家在任务只填国家时不会猜测语言，构建由规则声明并经主机验证记录。回退撤回目标解析、构建／运行快照与校验改动即可，旧记录按回退兼容读取，无历史数据变化。验收前状态为 `implemented`。
+旧构建记录没有 `target_snapshot` 时继续按原查找顺序读取当前任务定义或请求目标，并在读取时解析有效目标；旧运行缺少 `task.input.locale` 或 `Task.market` 时，结果与 `language_check` 回退规则 `site` 值，不改写历史。多语言市场与未登记国家在任务只填国家时不会猜测语言，构建由规则声明并经主机验证记录。回退撤回目标解析、构建／运行快照与校验改动即可，旧记录按回退兼容读取，无历史数据变化。
+
+2026-12-21 项目方验收通过。
