@@ -3,9 +3,44 @@ from __future__ import annotations
 import unittest
 from decimal import Decimal
 
+from ecom_crawler.executor.extract import HtmlPage, extract_product
+from ecom_crawler.executor.runner import build_record, validate_product
 from ecom_crawler.model import ContractError
 from ecom_crawler.pipeline import export_candidates
 from tests.support import base_task, candidate
+
+
+class JsonLdPriceValidationTests(unittest.TestCase):
+    def test_mixed_market_quotes_keep_existing_validation_and_record_contract(self) -> None:
+        page = HtmlPage(
+            '<script type="application/ld+json">'
+            '{"@type":"Product","sku":"MAIN","url":"/p/main",'
+            '"offers":[{"price":25,"priceCurrency":"USD"},{"price":19,"priceCurrency":"EUR"}]}'
+            '</script>',
+            "https://shop.example/p/main",
+        )
+        plan = {
+            "site": {"currency": "USD"},
+            "extract": {"fields": {
+                "price.amount": {"fallbacks": [
+                    {"type": "json_ld", "path": "offers.price", "label": "offer_price"},
+                ]},
+                "price.currency": {"fallbacks": [
+                    {"type": "json_ld", "path": "offers.priceCurrency", "label": "offer_currency"},
+                ]},
+            }},
+            "validate": {"required_fields": ["price.amount", "price.currency"]},
+        }
+        product = extract_product(page, plan)
+        self.assertEqual(validate_product(product, plan), [])
+        record = build_record(product)
+        self.assertEqual((record.price_amount, record.price_currency), (25, "USD"))
+        self.assertEqual(record.field_sources, {
+            "price.amount": "offer_price", "price.currency": "offer_currency",
+        })
+        plan["site"]["currency"] = "GBP"
+        product = extract_product(page, plan)
+        self.assertEqual(validate_product(product, plan), ["zero_or_missing_price", "missing_price_currency"])
 
 
 class CandidateClassificationTests(unittest.TestCase):

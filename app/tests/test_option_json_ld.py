@@ -83,6 +83,23 @@ def _variant(size: str, top: str, frame: str) -> dict:
 
 
 class JsonLdOptionExtractionTests(unittest.TestCase):
+    def test_unrelated_group_cannot_supply_options_for_page_product(self) -> None:
+        nodes = [
+            {
+                "@type": "ProductGroup",
+                "hasVariant": [_variant("Small", "Unrelated", "Unrelated")],
+            },
+            {"@type": "Product", "url": "/p/1.html", "sku": "MAIN"},
+        ]
+        html = (
+            '<script type="application/ld+json">' + json.dumps(nodes) + '</script>'
+            '<div id="options">' + _group("Top", [("main", "Main")]) + '</div>'
+        )
+        page = HtmlPage(html, "https://example.test/p/1.html")
+        hit = _hit(page, _spec(json_ld=True))
+        assert hit is not None
+        self.assertEqual(hit.value, "Top#Main")
+
     def test_dependent_group_is_filled_from_product_group(self) -> None:
         page = _page(
             [

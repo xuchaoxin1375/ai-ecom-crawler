@@ -221,9 +221,73 @@ class JsonLdProductSelectionTests(unittest.TestCase):
             for node in nodes
         )
         return HtmlPage(
-            f"<html><head>{scripts}</head><body></body></html>",
+            "<html><head><link rel='canonical' href='/products/pack'>"
+            f"{scripts}</head><body><h1>DOM Pack</h1></body></html>",
             "https://example.test/products/pack",
         )
+
+    def test_page_product_wins_in_either_order(self) -> None:
+        pack = {
+            "@type": "Product", "name": "Pack", "sku": "PACK",
+            "url": "/products/pack", "offers": {"price": 25, "priceCurrency": "USD"},
+        }
+        related = {
+            "@type": "Product", "name": "Related", "sku": "RELATED",
+            "url": "/products/related", "offers": {"price": 12, "priceCurrency": "USD"},
+        }
+        for nodes in ((related, pack), (pack, related)):
+            with self.subTest(first=nodes[0]["sku"]):
+                self.assertEqual(self._page(*nodes).json_ld_product(), pack)
+
+    def test_ambiguous_products_use_dom_fallback(self) -> None:
+        nodes = [
+            {"@type": "Product", "name": sku, "sku": sku, "offers": {"price": 25}}
+            for sku in ("PACK", "RELATED")
+        ]
+        hit = extract_field(
+            self._page(*nodes), "name",
+            {"fallbacks": [
+                {"type": "json_ld", "path": "name"},
+                {"type": "css_text", "selector": "h1"},
+            ]},
+            {"site": {}},
+        )
+        assert hit is not None
+        self.assertEqual((hit.value, hit.source), ("DOM Pack", "css_text"))
+
+    def test_main_entity_reference_links_a_variant_to_its_group(self) -> None:
+        related = {
+            "@type": "ProductGroup", "@id": "#related-group",
+            "hasVariant": [{"@type": "Product", "sku": "UNRELATED"}],
+        }
+        variant = {"@type": "Product", "@id": "#pack", "sku": "PACK"}
+        group = {
+            "@type": "ProductGroup", "@id": "#pack-group",
+            "hasVariant": [{"@id": "#pack"}],
+        }
+        page_node = {
+            "@type": "WebPage", "@id": "/products/pack#page",
+            "mainEntity": {"@id": "#pack"},
+        }
+        page = self._page({"@graph": [related, page_node, group, variant]})
+        self.assertEqual(page.json_ld_product(), variant)
+        self.assertEqual(page.json_ld_group(), {**group, "hasVariant": [variant]})
+
+    def test_out_of_scope_canonical_cannot_select_a_foreign_market_product(self) -> None:
+        node = {"@type": "Product", "sku": "DE-PACK", "url": "/de/pack"}
+        body = (
+            '<link rel="canonical" href="/de/pack">'
+            '<script type="application/ld+json">' + json.dumps(node) + '</script>'
+            '<h1>French Pack</h1>'
+        )
+        page = HtmlPage(body, "https://example.test/fr/pack")
+        plan = {"site": {"allowed_path_prefixes": ["/fr/"]}}
+        hit = extract_field(page, "name", {"fallbacks": [
+            {"type": "json_ld", "path": "sku"},
+            {"type": "css_text", "selector": "h1"},
+        ]}, plan)
+        assert hit is not None
+        self.assertEqual((hit.value, hit.source), ("French Pack", "css_text"))
 
     def test_offer_product_wins_over_name_only_widget(self) -> None:
         widget = {
@@ -259,6 +323,125 @@ class JsonLdProductSelectionTests(unittest.TestCase):
         chosen = self._page(widget, product).json_ld_product()
         assert chosen is not None
         self.assertEqual(chosen["name"], "Example Pack")
+
+
+class JsonLdOfferBindingTests(unittest.TestCase):
+    @staticmethod
+    def _plan(currency: str = "") -> dict:
+        return {
+            "site": {"currency": currency},
+            "extract": {"fields": {
+                "price.currency": {"fallbacks": [
+                    {"type": "json_ld", "path": "offers.priceCurrency"},
+                ]},
+                "price.amount": {"fallbacks": [
+                    {"type": "json_ld", "path": "offers.price", "take": "min_positive"},
+                ]},
+            }},
+        }
+
+    @staticmethod
+    def _page(*offers: dict) -> HtmlPage:
+        return JsonLdProductSelectionTests._page({"@type": "Product", "offers": list(offers)})
+
+    def test_multiple_currencies_choose_one_offer_in_target_market(self) -> None:
+        page = self._page(
+            {"price": "25", "priceCurrency": "USD"},
+            {"price": "19", "priceCurrency": "EUR"},
+        )
+        for currency, amount in (("USD", 25), ("EUR", 19)):
+            with self.subTest(currency=currency):
+                plan = self._plan(currency)
+                product = extract_product(page, plan)
+                self.assertEqual((product.price_amount, product.price_currency), (amount, currency))
+                hit = extract_field(page, "price.currency", plan["extract"]["fields"]["price.currency"], plan)
+                assert hit is not None
+                self.assertEqual(hit.value, currency)
+
+    def test_multiple_currencies_without_matching_market_have_no_price(self) -> None:
+        page = self._page(
+            {"price": "25", "priceCurrency": "USD"},
+            {"price": "19", "priceCurrency": "EUR"},
+        )
+        for currency in ("", "GBP"):
+            with self.subTest(currency=currency):
+                product = extract_product(page, self._plan(currency))
+                self.assertIsNone(product.price_amount)
+                self.assertEqual(product.price_currency, "")
+
+    def test_explicit_region_selects_between_offers_in_the_same_currency(self) -> None:
+        page = self._page(
+            {"price": 19, "priceCurrency": "EUR", "eligibleRegion": "DE"},
+            {"price": 25, "priceCurrency": "EUR", "eligibleRegion": {"addressCountry": "FR"}},
+            {"price": 15, "priceCurrency": "EUR", "ineligibleRegion": ["FR"]},
+        )
+        plan = self._plan("EUR")
+        plan["site"]["market"] = "FR"
+        product = extract_product(page, plan)
+        self.assertEqual((product.price_amount, product.price_currency), (25, "EUR"))
+
+    def test_nested_price_specification_binds_currency_unit_and_tax_basis(self) -> None:
+        page = self._page({
+            "priceCurrency": "USD",
+            "priceSpecification": [
+                {"price": 10, "priceCurrency": "EUR", "priceType": "https://schema.org/StrikethroughPrice"},
+                {
+                    "price": 19, "priceCurrency": "EUR", "valueAddedTaxIncluded": False,
+                    "referenceQuantity": {"value": 2, "unitCode": "KGM"},
+                },
+            ],
+        })
+        plan = self._plan("EUR")
+        amount = plan["extract"]["fields"]["price.amount"]["fallbacks"][0]
+        amount["path"] = "offers.priceSpecification.price"
+        product = extract_product(page, plan)
+        self.assertEqual((product.price_amount, product.price_currency), (19, "EUR"))
+        quote = product.extras["price.amount"]["json_ld_quote"]
+        self.assertEqual(quote["path"], ("offers", 0, "priceSpecification", 1, "price"))
+        self.assertEqual(quote["unit"], {"value": "2", "unitCode": "KGM"})
+        self.assertEqual(product.extras["price.amount"]["basis"], "exclusive")
+
+    def test_zero_quote_in_another_currency_still_requires_market_evidence(self) -> None:
+        page = self._page(
+            {"price": 25, "priceCurrency": "USD"},
+            {"price": 0, "priceCurrency": "EUR"},
+        )
+        self.assertIsNone(extract_product(page, self._plan()).price_amount)
+        self.assertEqual(extract_product(page, self._plan("USD")).price_amount, 25)
+
+    def test_minimum_does_not_compare_incompatible_units(self) -> None:
+        page = self._page(
+            {"price": 25, "priceCurrency": "USD", "unitText": "lb"},
+            {"price": 19, "priceCurrency": "USD", "unitText": "box"},
+        )
+        product = extract_product(page, self._plan("USD"))
+        self.assertIsNone(product.price_amount)
+
+    def test_unknown_currency_with_multiple_offers_uses_dom_pair(self) -> None:
+        body = """
+        <script type="application/ld+json">
+        {"@type":"Product","offers":[{"price":9},{"price":25,"priceCurrency":"USD"}]}
+        </script>
+        <p class="price">17</p><p class="currency">EUR</p>
+        """
+        page = HtmlPage(body, "https://example.test/products/pack")
+        plan = self._plan("EUR")
+        fields = plan["extract"]["fields"]
+        fields["price.amount"]["fallbacks"].append({"type": "css_text", "selector": ".price"})
+        fields["price.currency"]["fallbacks"].append({"type": "css_text", "selector": ".currency"})
+        product = extract_product(page, plan)
+        self.assertEqual((product.price_amount, product.price_currency), (17, "EUR"))
+        self.assertEqual(product.sources, {"price.amount": "css_text", "price.currency": "css_text"})
+
+    def test_currency_fallback_cannot_override_a_bound_quote(self) -> None:
+        page = self._page({"price": 25, "priceCurrency": "USD"})
+        plan = self._plan("USD")
+        plan["extract"]["fields"]["price.currency"]["fallbacks"].insert(
+            0, {"type": "constant", "value": "EUR"},
+        )
+        product = extract_product(page, plan)
+        self.assertEqual((product.price_amount, product.price_currency), (25, "USD"))
+        self.assertEqual(product.sources["price.currency"], "json_ld")
 
 
 class ProductGroupJsonLdTests(unittest.TestCase):
@@ -336,6 +519,19 @@ class ProductGroupJsonLdTests(unittest.TestCase):
         self.assertEqual(product.values["name"], "Brandon Sofa")
         self.assertEqual(product.values["price.amount"], 858)
         self.assertEqual(product.values["price.currency"], "GBP")
+
+    def test_group_currency_path_follows_the_selected_variant(self) -> None:
+        group = {
+            "@type": "ProductGroup", "name": "Sofa",
+            "hasVariant": [
+                {"@type": "Product", "offers": {"price": 25, "priceCurrency": "USD"}},
+                {"@type": "Product", "offers": {"price": 19, "priceCurrency": "EUR"}},
+            ],
+        }
+        plan = self._plan()
+        plan["site"]["currency"] = "EUR"
+        product = extract_product(JsonLdProductSelectionTests._page(group), plan)
+        self.assertEqual((product.price_amount, product.price_currency), (19, "EUR"))
 
     def test_iso_8859_1_json_ld_script_is_readable(self) -> None:
         name = "Café" + "\x92" + "s Chair"

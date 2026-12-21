@@ -2,7 +2,7 @@
 title: JSON-LD 商品主体与报价绑定
 spec_id: SPEC-174
 document_type: spec
-status: draft
+status: implemented
 design: ../19-采集规则与任务运行时.md
 updated: 2026-12-21
 ---
@@ -26,8 +26,8 @@ updated: 2026-12-21
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 主体选择和报价绑定 | 待认领 | PLANNED | `app/src/ecom_crawler/executor/extract.py`、`app/tests/test_extractors.py` |
-| T2 已有规则回归与验证口径说明 | 待认领 | PLANNED | 本页、`docs/19-采集规则与任务运行时.md`、`app/tests/test_option_json_ld.py`、`app/tests/test_pipeline.py` |
+| T1 主体选择和报价绑定 | Codex | IMPLEMENTED | `app/src/ecom_crawler/executor/extract.py`、`app/tests/test_extractors.py` |
+| T2 已有规则回归与验证口径说明 | Codex | IMPLEMENTED | 本页、`docs/19-采集规则与任务运行时.md`、`app/tests/test_option_json_ld.py`、`app/tests/test_pipeline.py` |
 
 保留统一字段提取器、有序回退、现行 CSV 形状和已生效规则版本。优先采用明确的同页关系和现存访问范围内可核对的 URL、canonical 或标识。遇到 ProductGroup，先确认和目标主体的关系。随后按任务市场筛选报价，再按业务价型、单位和正价口径选择。既有市场级币种配置只在来源确属同一店面及市场时适用。若修复必须引入新规则键、扩大到 Shopify 专用通道或修改通用价格校验，先单独说明影响和迁移安排。
 
@@ -42,6 +42,26 @@ updated: 2026-12-21
 python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py rules -q
 ```
 
+## 验证记录
+
+2026-12-21，Python 3.13.13。先在旧实现复现主体误选、歧义候选静默取首项和多币种拼接，再执行同一批合成页面回归。
+
+| 页面与候选 | 修复后的取值与原因 |
+| --- | --- |
+| `https://example.test/products/pack`，`PACK` 与 `RELATED` | 两种顺序均选中 URL 匹配的 `PACK`。两组同页候选缺少可区分的链接时，名称由 `h1` 回退取得 |
+| 同页 `#pack`、`#pack-group`、`#related-group` | `WebPage.mainEntity` 指向 `#pack`，变体列表绑定 `#pack-group`。目标商品无关联组时，DOM 选项保留 |
+| 同页 `25 USD` 与 `19 EUR` | USD 规则选 `offers.0.price`，EUR 规则选 `offers.1.price`。未声明币种或目标为 GBP 时，两条报价均不能供最终取价；生产校验可报告缺价和缺币种 |
+| 同页 `19 EUR` 仅适用 DE、`25 EUR` 仅适用 FR、`15 EUR` 排除 FR | FR 规则取 `25 EUR`。报价含 `eligibleRegion`／`ineligibleRegion` 时按可识别的国家代码判断 |
+| 同页 `offers.0.priceSpecification.1.price` | 取 `19 EUR`，保留计价数量 `2 KGM` 与未税口径。声明为划线价的候选被排除；不同计价单位的可用报价无法直接取最小值时走回退 |
+
+规则组 148 项通过，含旧规则的单报价、最低变体正价、`first_positive`、DOM 回退和 CSV 示例。运行时定向 30 项通过，覆盖本地执行、离线重放和 Shopify 相关路径。Ruff 通过。证据来自合成页面与本地 fixture，真实站点待验收。
+
+```powershell
+python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py rules -q
+python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py runtime -k test_execution -k test_shopify -q
+python -m uv run --project app --extra dev --frozen --no-sync ruff check app
+```
+
 ## 交付与回退
 
-使用同一批页面做新旧提取对照。保留输入、选中来源和输出字段，确认历史产物可追溯。回退以还原修复提交为主，涉及规则版本的取舍按现有激活流程处理。当前证据仅覆盖修复前的两个本地反例，修复与回归待执行。
+旧规则文件无需迁移。同页多个商品缺少关联、混合币种缺少目标、报价单位不可比时，既有规则可能改用后备来源或产生现行校验结果。报价细节保留在提取结果的 `extras` 中，账本和 CSV 沿用原有字段。回退以还原修复提交为主，规则版本仍按既有激活流程处理。

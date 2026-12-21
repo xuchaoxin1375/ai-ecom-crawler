@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from collections.abc import Iterator
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import ParseResult, urljoin, urlparse
 
 from lxml import etree
 from lxml import html as lxml_html
@@ -36,9 +37,6 @@ JSON_LD_TYPE_XPATH = (
     '"abcdefghijklmnopqrstuvwxyz")="application/ld+json"]'
 )
 
-# A page can contain more than one Product JSON-LD block (for example a review
-# widget that names the shop).  Prefer the block that looks like the real
-# product offer; a bare name-only block is usually a widget or organisation.
 PRODUCT_IDENTITY_KEYS = (
     "sku",
     "mpn",
@@ -91,9 +89,10 @@ class HtmlPage:
             self.tree = lxml_html.document_fromstring(payload, parser=parser)
         except (etree.ParserError, ValueError):
             self.tree = lxml_html.document_fromstring("<html></html>", parser=parser)
-        self._json_ld_product: dict[str, Any] | None | bool = False
-        self._json_ld_group: dict[str, Any] | None | bool = False
         self.base_url = self._document_base_url()
+        self._json_ld_cache: dict[
+            tuple[str, ...], tuple[dict[str, Any] | None, dict[str, Any] | None]
+        ] = {}
 
     def _document_base_url(self) -> str:
         """Effective base for relative URL resolution, honouring ``<base href>``."""
@@ -129,46 +128,163 @@ class HtmlPage:
         """Evaluate one XPath expression against the document."""
         return xpath_values(self.tree, expression, path)
 
-    def json_ld_product(self) -> dict[str, Any] | None:
-        if self._json_ld_product is not False:
-            return self._json_ld_product  # type: ignore[return-value]
-        candidates: list[dict[str, Any]] = []
-        for node in _iter_json_ld(self.tree):
-            node_type = node.get("@type")
-            types = [node_type] if isinstance(node_type, str) else node_type
-            if isinstance(types, list) and "Product" in types:
-                candidates.append(node)
+    def json_ld_product(self, prefixes: tuple[str, ...] = ()) -> dict[str, Any] | None:
+        return self._json_ld_subjects(prefixes)[0]
 
-        def product_rank(candidate: dict[str, Any]) -> tuple[int, int, int]:
-            return (
-                0 if "offers" in candidate else 1,
-                0
-                if any(key in candidate for key in PRODUCT_IDENTITY_KEYS)
-                else 1,
-                0 if "name" in candidate else 1,
-            )
+    def json_ld_group(self, prefixes: tuple[str, ...] = ()) -> dict[str, Any] | None:
+        return self._json_ld_subjects(prefixes)[1]
 
-        product = min(candidates, key=product_rank, default=None)
-        self._json_ld_product = product
-        return product
+    def _json_ld_subjects(
+        self, prefixes: tuple[str, ...],
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        if prefixes not in self._json_ld_cache:
+            self._json_ld_cache[prefixes] = self._select_json_ld_subjects(prefixes)
+        return self._json_ld_cache[prefixes]
 
-    def json_ld_group(self) -> dict[str, Any] | None:
-        """Return the ProductGroup node when it carries variant offers."""
-        if self._json_ld_group is not False:
-            return self._json_ld_group  # type: ignore[return-value]
-        group: dict[str, Any] | None = None
-        for node in _iter_json_ld(self.tree):
-            node_type = node.get("@type")
-            types = [node_type] if isinstance(node_type, str) else node_type
-            if (
-                isinstance(types, list)
-                and "ProductGroup" in types
-                and isinstance(node.get("hasVariant"), list)
+    def _select_json_ld_subjects(
+        self, prefixes: tuple[str, ...],
+    ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        nodes = _iter_json_ld(self.tree)
+        groups = [node for node in nodes if _json_ld_has_type(node, "ProductGroup")]
+        products = [
+            node for node in nodes if _json_ld_has_type(node, "Product")
+            and not _json_ld_has_type(node, "ProductGroup")
+            and bool(node.keys() - {"@id", "@type"})
+        ]
+        subjects = [*products, *groups]
+        containers = [node for node in subjects if node.get("hasVariant")]
+        canonical = self.first('link[rel~="canonical"]')
+        page_url = self._json_ld_url(self.url)
+        canonical_url = self._json_ld_url(canonical.get("href")) if canonical is not None else None
+        if canonical_url is not None and (
+            page_url is None
+            or (canonical_url.scheme, canonical_url.netloc) != (page_url.scheme, page_url.netloc)
+            or (prefixes and not canonical_url.path.startswith(prefixes))
+        ):
+            canonical_url = None
+        page_urls = {url for url in (page_url, canonical_url) if url is not None}
+        main_entities = [
+            node.get("mainEntity")
+            for node in nodes
+            if node.get("mainEntity")
+            and any(self._json_ld_url(node.get(key)) in page_urls for key in ("url", "@id"))
+        ]
+
+        ranked = []
+        for node in subjects:
+            association = self._json_ld_url(node.get("mainEntityOfPage"))
+            url = self._json_ld_url(node.get("url"))
+            identifier = self._json_ld_url(node.get("@id"))
+            if association in page_urls or any(
+                self._json_ld_refers_to(entity, node) for entity in main_entities
             ):
-                group = node
-                break
-        self._json_ld_group = group
-        return group
+                rank = 4
+            elif page_url is not None and url == page_url:
+                rank = 3
+            elif url in page_urls:
+                rank = 2
+            elif url is not None or association is not None:
+                continue
+            elif identifier is not None:
+                if identifier not in page_urls:
+                    continue
+                rank = 1
+            elif any(
+                self._json_ld_related(container, node) for container in containers if container is not node
+            ):
+                continue
+            else:
+                rank = 0
+            ranked.append((rank, node))
+
+        best = max((rank for rank, _ in ranked), default=0)
+        candidates = [node for rank, node in ranked if rank == best]
+        if best == 0 and len(subjects) > 1:
+            candidates = [
+                node for node in candidates
+                if node.get("offers") or node.get("hasVariant")
+                or any(node.get(key) for key in PRODUCT_IDENTITY_KEYS)
+            ]
+        if len(candidates) != 1:
+            # A group and its variants can legitimately share a page URL.
+            candidates = [
+                group for group in candidates
+                if _json_ld_has_type(group, "ProductGroup")
+                and all(
+                    self._json_ld_related(group, node) for node in candidates if node is not group
+                )
+            ]
+        if len(candidates) != 1:
+            return None, None
+        subject = candidates[0]
+        if _json_ld_has_type(subject, "ProductGroup"):
+            group = self._json_ld_group_with_variants(subject, products)
+            return group, group
+        related = [group for group in groups if self._json_ld_related(group, subject)]
+        group = self._json_ld_group_with_variants(related[0], products) if len(related) == 1 else None
+        return subject, group
+
+    def _json_ld_url(self, value: Any, *, keep_fragment: bool = False) -> ParseResult | None:
+        if isinstance(value, dict):
+            value = value.get("@id") or value.get("url")
+        if not isinstance(value, str) or not value.strip():
+            return None
+        try:
+            parsed = urlparse(urljoin(self.base_url, value.strip()))
+        except ValueError:
+            return None
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            return None
+        return parsed._replace(
+            netloc=parsed.netloc.lower(),
+            path=parsed.path or "/",
+            fragment=parsed.fragment if keep_fragment else "",
+        )
+
+    def _json_ld_refers_to(self, reference: Any, node: dict[str, Any]) -> bool:
+        if reference is node:
+            return True
+        target_id = self._json_ld_url(node.get("@id"), keep_fragment=True)
+        return target_id is not None and self._json_ld_url(
+            reference, keep_fragment=True,
+        ) == target_id
+
+    def _json_ld_related(self, group: dict[str, Any], product: dict[str, Any]) -> bool:
+        variants = group.get("hasVariant")
+        if not isinstance(variants, list):
+            variants = [variants]
+        group_id = group.get("productGroupID")
+        return (
+            any(self._json_ld_refers_to(variant, product) for variant in variants)
+            or self._json_ld_refers_to(product.get("isVariantOf"), group)
+            or bool(group_id and group_id == product.get("inProductGroupWithID"))
+        )
+
+    def _json_ld_group_with_variants(
+        self, group: dict[str, Any], products: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        raw = group.get("hasVariant", [])
+        variants = raw if isinstance(raw, list) else [raw]
+        expanded = []
+        for variant in variants:
+            # Resolve direct graph references. Keep inline data and unresolved
+            # list positions so that indexed paths retain their meaning.
+            if isinstance(variant, dict) and set(variant) <= {"@id", "@type"}:
+                matches = [product for product in products if self._json_ld_refers_to(variant, product)]
+                if len(matches) == 1:
+                    variant = matches[0]
+            expanded.append(variant)
+        for product in products:
+            if self._json_ld_related(group, product) and all(
+                not self._json_ld_refers_to(variant, product) for variant in expanded
+            ):
+                expanded.append(product)
+        return {**group, "hasVariant": expanded}
+
+
+def _json_ld_has_type(node: dict[str, Any], expected: str) -> bool:
+    types = node.get("@type")
+    return expected == types if isinstance(types, str) else isinstance(types, list) and expected in types
 
 
 def _iter_json_ld(tree: etree._Element) -> list[dict[str, Any]]:
@@ -196,30 +312,26 @@ def _walk_json(node: Any, out: list[dict[str, Any]]) -> None:
             _walk_json(item, out)
 
 
-def _resolve_json_path(node: Any, parts: list[str]) -> list[Any]:
-    if not parts:
-        if isinstance(node, list):
-            resolved: list[Any] = []
-            for item in node:
-                resolved.extend(_resolve_json_path(item, []))
-            return resolved
-        return [node]
-    key = parts[0]
-    if isinstance(node, dict):
-        if key not in node:
-            return []
-        return _resolve_json_path(node[key], parts[1:])
+def _json_path_entries(
+    node: Any, parts: list[str], path: tuple[str | int, ...] = (),
+) -> Iterator[tuple[Any, tuple[str | int, ...]]]:
     if isinstance(node, list):
-        if key.isdigit():
-            index = int(key)
+        if parts and parts[0].isascii() and parts[0].isdigit() and len(parts[0]) < 20:
+            index = int(parts[0])
             if index < len(node):
-                return _resolve_json_path(node[index], parts[1:])
-            return []
-        resolved = []
-        for item in node:
-            resolved.extend(_resolve_json_path(item, parts))
-        return resolved
-    return []
+                yield from _json_path_entries(node[index], parts[1:], (*path, index))
+        else:
+            for index, item in enumerate(node):
+                yield from _json_path_entries(item, parts, (*path, index))
+    elif not parts:
+        yield node, path
+    elif isinstance(node, dict) and parts[0] in node:
+        key = parts[0]
+        yield from _json_path_entries(node[key], parts[1:], (*path, key))
+
+
+def _resolve_json_path(node: Any, parts: list[str]) -> list[Any]:
+    return [value for value, _ in _json_path_entries(node, parts)]
 
 
 def _json_text(value: Any) -> str:
@@ -243,9 +355,11 @@ def _json_text(value: Any) -> str:
     return ""
 
 
-def _json_ld_option_values(page: HtmlPage, group_name: str) -> list[str]:
+def _json_ld_option_values(
+    page: HtmlPage, group_name: str, prefixes: tuple[str, ...],
+) -> list[str]:
     """Collect one option group's values from ProductGroup variants."""
-    group = page.json_ld_group()
+    group = page.json_ld_group(prefixes)
     if group is None:
         return []
     variants = group.get("hasVariant")
@@ -293,6 +407,132 @@ def _json_numbers(values: list[Any], locale: str) -> list[float]:
     return numbers
 
 
+@dataclass
+class _JsonLdQuote:
+    amount: float
+    currency: str
+    path: tuple[str | int, ...]
+    unit: dict[str, str]
+    basis: str
+
+
+def _quote_context(
+    subject: dict[str, Any], path: tuple[str | int, ...],
+) -> Iterator[dict[str, Any]]:
+    above: list[dict[str, Any]] = []
+    node: Any = subject
+    for key in path:
+        if isinstance(node, dict):
+            above.append(node)
+        node = node[key]
+    if isinstance(node, dict):
+        above.append(node)
+    yield from reversed(above)
+
+
+def _quote_regions(value: Any) -> set[str]:
+    regions = value if isinstance(value, list) else [value]
+    return {
+        clean_text(region.get("addressCountry") or region.get("identifier")).upper()
+        if isinstance(region, dict) else clean_text(region).upper()
+        for region in regions
+    }
+
+
+def _quote_allows_market(entry: dict[str, Any], market: str) -> bool:
+    if entry.get("eligibleRegion") and market not in _quote_regions(entry["eligibleRegion"]):
+        return False
+    if entry.get("ineligibleRegion"):
+        excluded = _quote_regions(entry["ineligibleRegion"])
+        return bool(market and market not in excluded and all(
+            re.fullmatch(r"[A-Z]{2}", code) for code in excluded
+        ))
+    return True
+
+
+def _quote_is_current_price(entry: dict[str, Any]) -> bool:
+    price_type = _json_text(entry.get("priceType")).rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+    return price_type not in {
+        "ListPrice", "MSRP", "MinimumAdvertisedPrice", "SRP", "StrikethroughPrice",
+    } and not any(
+        _json_ld_has_type(entry, kind)
+        for kind in ("DeliveryChargeSpecification", "PaymentChargeSpecification")
+    )
+
+
+def _quote_unit(context: list[dict[str, Any]]) -> dict[str, str]:
+    for entry in context:
+        quantity = entry.get("referenceQuantity")
+        unit = {
+            key: _json_text(entry[key]) for key in ("unitText", "unitCode") if entry.get(key)
+        }
+        if isinstance(quantity, dict):
+            for key in ("value", "unitText", "unitCode"):
+                if key in quantity:
+                    unit[key] = _json_text(quantity[key])
+        if unit:
+            return unit
+    return {}
+
+
+def _json_ld_quote(
+    node: dict[str, Any], path: str, fallback: dict[str, Any], site: dict[str, Any],
+) -> _JsonLdQuote | None:
+    market = clean_text(site.get("market")).upper()
+    target = normalize_currency(site.get("currency"))
+    options: list[_JsonLdQuote] = []
+    currencies: set[str] = set()
+    entries = list(_json_path_entries(node, path.split(".")))
+    for value, actual_path in entries:
+        context = list(_quote_context(node, actual_path))
+        if not all(
+            _quote_allows_market(entry, market) and _quote_is_current_price(entry)
+            for entry in context
+        ):
+            continue
+        currency = next(
+            (normalize_currency(entry["priceCurrency"]) for entry in context if entry.get("priceCurrency")),
+            "",
+        )
+        if not currency and "hasVariant" in actual_path:
+            parent_offer = node.get("offers")
+            if isinstance(parent_offer, dict) and not (
+                {"price", "lowPrice", "highPrice", "priceSpecification", "offers"} & parent_offer.keys()
+            ) and not ({"eligibleRegion", "ineligibleRegion"} & parent_offer.keys()):
+                currency = normalize_currency(parent_offer.get("priceCurrency"))
+        if currency:
+            currencies.add(currency)
+        if not isinstance(value, (str, int, float)):
+            continue
+        number = parse_number(value, locale=site.get("locale", ""), machine=True)
+        if number is None:
+            continue
+        basis = fallback.get("tax_basis", "unspecified")
+        if basis == "unspecified":
+            included = next(
+                (entry["valueAddedTaxIncluded"] for entry in context if "valueAddedTaxIncluded" in entry),
+                None,
+            )
+            if isinstance(included, bool):
+                basis = "inclusive" if included else "exclusive"
+        options.append(_JsonLdQuote(number, currency, actual_path, _quote_unit(context), basis))
+
+    if not target and len(currencies) > 1:
+        return None
+    if currencies:
+        currency = target or next(iter(currencies))
+        options = [quote for quote in options if quote.currency == currency]
+    elif len(entries) != 1:
+        return None
+    if not options:
+        return None
+    if fallback.get("take") == "first_positive":
+        return options[0]
+    if any(quote.unit != options[0].unit for quote in options[1:]):
+        return None
+    return min(options, key=lambda quote: quote.amount)
+
+
 def _site_names(page: HtmlPage, plan: dict[str, Any]) -> list[str]:
     names: list[str] = []
     element = page.first('meta[property="og:site_name"]')
@@ -308,10 +548,23 @@ def extract_field(
     spec: dict[str, Any],
     plan: dict[str, Any],
 ) -> FieldHit | None:
+    if field_name in {"price.amount", "price.currency"}:
+        fields = {**plan.get("extract", {}).get("fields", {}), field_name: spec}
+        return _extract_price_fields(page, fields, plan).get(field_name)
+    return next(_field_hits(page, field_name, spec, plan), None)
+
+
+def _field_hits(
+    page: HtmlPage,
+    field_name: str,
+    spec: dict[str, Any],
+    plan: dict[str, Any],
+    amount_hit: FieldHit | None = None,
+) -> Iterator[FieldHit]:
     field_transforms = spec.get("transforms") or []
     for fallback in spec["fallbacks"]:
         for candidate in expand_fallback(fallback):
-            hit = _run_extractor(page, field_name, candidate, plan)
+            hit = _run_extractor(page, field_name, candidate, plan, amount_hit)
             if hit is None:
                 continue
             transforms = [*(candidate.get("transforms") or []), *field_transforms]
@@ -327,8 +580,32 @@ def extract_field(
                 extra["transforms"] = list(result.applied)
                 hit = FieldHit(result.value, hit.source, extra)
             if _has_value(hit.value):
-                return hit
-    return None
+                yield hit
+
+
+def _extract_price_fields(
+    page: HtmlPage, fields: dict[str, Any], plan: dict[str, Any],
+) -> dict[str, FieldHit]:
+    amount = fields.get("price.amount", {"fallbacks": []})
+    currency = fields.get("price.currency", {"fallbacks": []})
+    first_amount = None
+    for amount_hit in _field_hits(page, "price.amount", amount, plan):
+        if "price.currency" not in fields:
+            return {"price.amount": amount_hit}
+        first_amount = first_amount or amount_hit
+        quote = amount_hit.extra.get("json_ld_quote")
+        expected = ""
+        if quote:
+            expected = quote["currency"] or normalize_currency(plan["site"].get("currency"))
+        for currency_hit in _field_hits(page, "price.currency", currency, plan, amount_hit):
+            if not expected or normalize_currency(currency_hit.value) == expected:
+                return {"price.amount": amount_hit, "price.currency": currency_hit}
+        if quote is None:
+            return {"price.amount": amount_hit}
+    if first_amount is not None:
+        return {"price.amount": first_amount}
+    currency_hit = next(_field_hits(page, "price.currency", currency, plan), None)
+    return {"price.currency": currency_hit} if currency_hit is not None else {}
 
 
 def _has_value(value: Any) -> bool:
@@ -346,11 +623,12 @@ def _run_extractor(
     field_name: str,
     fallback: dict[str, Any],
     plan: dict[str, Any],
+    amount_hit: FieldHit | None = None,
 ) -> FieldHit | None:
     extractor_type = fallback["type"]
     label = str(fallback.get("label") or extractor_type)
     if extractor_type == "json_ld":
-        return _extract_json_ld(page, field_name, fallback, plan, label)
+        return _extract_json_ld(page, field_name, fallback, plan, label, amount_hit)
     if extractor_type == "css_text":
         return _extract_css_text(page, field_name, fallback, plan, label)
     if extractor_type == "css_attr":
@@ -393,21 +671,38 @@ def _extract_json_ld(
     fallback: dict[str, Any],
     plan: dict[str, Any],
     label: str,
+    amount_hit: FieldHit | None,
 ) -> FieldHit | None:
-    product = page.json_ld_product()
+    prefixes = tuple(plan["site"].get("allowed_path_prefixes", []))
+    product = page.json_ld_product(prefixes)
     if product is None:
         return None
     path = str(fallback["path"])
+    parts = path.split(".")
     node = product
-    if path.startswith("hasVariant"):
-        group = page.json_ld_group()
+    if parts[0] == "hasVariant":
+        group = page.json_ld_group(prefixes)
         if group is not None:
             node = group
-    values = _resolve_json_path(node, path.split("."))
+    if field_name == "price.amount":
+        quote = _json_ld_quote(node, path, fallback, plan["site"])
+        if quote is None:
+            return None
+        return FieldHit(quote.amount, label, {
+            "basis": quote.basis,
+            "machine": True,
+            "json_ld_quote": {
+                **asdict(quote),
+                "subject": _json_text(node.get("@id") or node.get("sku") or node.get("url")),
+            },
+        })
+    if field_name == "price.currency":
+        return _extract_json_ld_currency(node, product, parts, plan, label, amount_hit)
+    values = _resolve_json_path(node, parts)
     if not values:
         return None
     take = fallback.get("take")
-    if field_name == "price.amount" or take in {"min_positive", "first_positive"}:
+    if take in {"min_positive", "first_positive"}:
         numbers = _json_numbers(values, plan["site"].get("locale", ""))
         if not numbers:
             return None
@@ -436,6 +731,51 @@ def _extract_json_ld(
         return None
     text = _json_text(values)
     return FieldHit(text, label) if text else None
+
+
+def _extract_json_ld_currency(
+    node: dict[str, Any],
+    product: dict[str, Any],
+    parts: list[str],
+    plan: dict[str, Any],
+    label: str,
+    amount_hit: FieldHit | None,
+) -> FieldHit | None:
+    values = _resolve_json_path(node, parts)
+    currencies = {normalize_currency(_json_text(value)) for value in values} - {""}
+    quote = amount_hit.extra.get("json_ld_quote") if amount_hit else None
+    if quote is not None:
+        currency = quote["currency"]
+        if not currency:
+            return None
+        # The amount path determines the offer (and variant) index. An old
+        # currency path may contain a fixed index that served as a default.
+        def branch(path: list[str] | tuple[str | int, ...]) -> list[str]:
+            return [
+                key for key in path[:-1]
+                if isinstance(key, str) and not key.isdigit() and key != "priceSpecification"
+            ]
+
+        if (parts[-1] == "priceCurrency" and branch(parts) == branch(quote["path"])) or (
+            currencies == {currency}
+        ):
+            return FieldHit(currency, label)
+        return None
+
+    # When a DOM amount wins, JSON-LD can still supply a store-wide currency
+    # if the product's advertised offers agree. Do not guess from a first row.
+    offered_currencies = {
+        normalize_currency(_json_text(value))
+        for subject in (node, product)
+        for prefix in ("offers", "hasVariant.offers")
+        for suffix in ("priceCurrency", "priceSpecification.priceCurrency")
+        for value in _resolve_json_path(subject, f"{prefix}.{suffix}".split("."))
+    } - {""}
+    if len(currencies) != 1 or len(offered_currencies | currencies) != 1:
+        return None
+    currency = next(iter(currencies))
+    target = normalize_currency(plan["site"].get("currency"))
+    return FieldHit(currency, label) if not target or currency == target else None
 
 
 def _extract_css_text(
@@ -905,7 +1245,8 @@ def _extract_option_groups(
                     values.append(value)
         if fallback.get("json_ld"):
             seen_values = {value.casefold() for value in values}
-            for value in _json_ld_option_values(page, name):
+            prefixes = tuple(plan["site"].get("allowed_path_prefixes", []))
+            for value in _json_ld_option_values(page, name, prefixes):
                 if value.casefold() not in seen_values:
                     seen_values.add(value.casefold())
                     values.append(value)
@@ -955,8 +1296,12 @@ def extract_product(page: HtmlPage, plan: dict[str, Any]) -> ExtractedProduct:
     values: dict[str, Any] = {}
     sources: dict[str, str] = {}
     extras: dict[str, dict[str, Any]] = {}
+    prices = _extract_price_fields(page, fields, plan)
     for field_name, spec in fields.items():
-        hit = extract_field(page, field_name, spec, plan)
+        if field_name in {"price.amount", "price.currency"}:
+            hit = prices.get(field_name)
+        else:
+            hit = extract_field(page, field_name, spec, plan)
         if hit is None:
             continue
         values[field_name] = hit.value
