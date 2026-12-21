@@ -9,6 +9,7 @@ function select(contentWidth: number) {
     contentWidth,
     brandWidth: 200,
     commandWidth: 40,
+    themeWidth: 36,
     serviceWidth: 60,
     moreWidth: 36,
     itemWidths: WIDTHS,
@@ -32,9 +33,23 @@ describe("selectHeaderItems", () => {
   });
 
   it("keeps the visible set as a high-priority prefix", () => {
-    const result = select(520);
+    const result = select(540);
     expect(result.shown).toEqual(["agent"]);
     expect(result.collapsed).toEqual(["uptime", "dev", "build", "resources"]);
+  });
+
+  it("reserves the persistent theme control when budgeting", () => {
+    const base = {
+      contentWidth: 520,
+      brandWidth: 200,
+      commandWidth: 40,
+      serviceWidth: 60,
+      moreWidth: 36,
+      itemWidths: WIDTHS,
+    };
+    // 同一宽度下，主题入口占用的宽度会让原本次重要的 Agent 项也必须收起。
+    expect(selectHeaderItems({ ...base, themeWidth: 0 }).shown).toEqual(["agent"]);
+    expect(selectHeaderItems({ ...base, themeWidth: 36 }).shown).toEqual([]);
   });
 
   it("collapses everything when even one item plus the menu does not fit", () => {
@@ -50,6 +65,7 @@ describe("selectHeaderItems", () => {
       contentWidth: 200 + 40 + 100 + 8 + 8 + 4 + 120 + 12 - 20,
       brandWidth: 200,
       commandWidth: 40,
+      themeWidth: 36,
       serviceWidth: 0,
       moreWidth: 36,
       itemWidths: WIDTHS,
@@ -62,6 +78,7 @@ describe("selectHeaderItems", () => {
       contentWidth: 1200,
       brandWidth: 200,
       commandWidth: 40,
+      themeWidth: 36,
       serviceWidth: 60,
       moreWidth: 36,
       itemWidths: { agent: 100, resources: 0 },

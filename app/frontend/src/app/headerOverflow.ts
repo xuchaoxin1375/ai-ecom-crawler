@@ -45,8 +45,9 @@ export interface HeaderLayoutInput {
   contentWidth: number;
   /** 品牌区宽度（桌面侧栏槽位或移动端菜单加标识）。 */
   brandWidth: number;
-  /** 常驻项：命令入口与服务状态的宽度。 */
+  /** 常驻项：命令入口、主题入口与服务状态的宽度。 */
   commandWidth: number;
+  themeWidth: number;
   serviceWidth: number;
   /** “更多”按钮宽度，用于收起时预留位置。 */
   moreWidth: number;
@@ -107,6 +108,7 @@ export function selectHeaderItems(input: HeaderLayoutInput): HeaderLayoutResult 
       input.commandWidth,
       ...right.map((key) => naturalWidth(input.itemWidths, key)),
       ...(includeMore ? [input.moreWidth] : []),
+      input.themeWidth,
       input.serviceWidth,
     ].filter((width) => width > 0);
     const rightWidth =

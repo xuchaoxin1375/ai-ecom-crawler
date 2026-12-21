@@ -80,6 +80,7 @@ export function ThemeMenu() {
         <button
           ref={triggerRef}
           type="button"
+          data-header-theme=""
           className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-control text-ink-2 transition-colors hover:bg-surface-muted hover:text-ink data-[state=open]:bg-surface-muted data-[state=open]:text-ink"
           aria-label={triggerLabel}
           title={`${triggerLabel}（菜单内切换）`}

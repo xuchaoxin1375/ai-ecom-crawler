@@ -558,7 +558,7 @@ export function AppShell() {
           </Link>
         </div>
 
-        <div className="ml-1 flex min-w-0 shrink items-center lg:ml-2">
+        <div className="ml-1 flex shrink-0 items-center lg:ml-2">
           {shownItems.includes("uptime") ? <HeaderUptimeStatus /> : null}
         </div>
 
@@ -590,6 +590,7 @@ export function AppShell() {
           <Suspense
             fallback={
               <span
+                data-header-theme=""
                 aria-hidden="true"
                 className="flex h-9 w-9 shrink-0 items-center justify-center"
               />

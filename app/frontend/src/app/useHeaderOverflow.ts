@@ -10,6 +10,7 @@ import {
 
 const ALL_ITEMS: HeaderItemKey[] = HEADER_ITEMS;
 const FALLBACK_MORE_WIDTH = 36;
+const FALLBACK_THEME_WIDTH = 36;
 const RESIZE_DEBOUNCE_MS = 80;
 const ITEM_GAP = 8;
 /** 页眉宽度变化超过该值时，视为换了布局场景，重新做完整判断。 */
@@ -97,6 +98,8 @@ export function useHeaderOverflow(
           headerWidth - padding(style, "paddingLeft") - padding(style, "paddingRight"),
         brandWidth: widest(header, "[data-header-brand]"),
         commandWidth: widthOf(header.querySelector("[data-header-command]")),
+        themeWidth:
+          widthOf(header.querySelector("[data-header-theme]")) || FALLBACK_THEME_WIDTH,
         serviceWidth: widthOf(header.querySelector("[data-header-service]")),
         moreWidth:
           widthOf(header.querySelector("[data-header-more]")) ||
