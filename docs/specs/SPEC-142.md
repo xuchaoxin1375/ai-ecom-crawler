@@ -2,10 +2,10 @@
 title: SQLite 账本初始化单事务与工作台测试提速
 spec_id: SPEC-142
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../adr/0003-任务运行时与并行模型.md
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # SPEC-142 SQLite 账本初始化单事务与工作台测试提速
@@ -16,9 +16,9 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 失败与兼容性回归 | Codex | IMPLEMENTED | `app/tests/test_store_migrations.py` |
-| T2 事务边界与实测 | Codex | IMPLEMENTED | `app/src/ecom_crawler/runtime/store.py` |
-| T3 验证记录 | Codex | IMPLEMENTED | `docs/specs/SPEC-142.md`、`docs/specs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md` |
+| T1 失败与兼容性回归 | Codex | VERIFIED | `app/tests/test_store_migrations.py` |
+| T2 事务边界与实测 | Codex | VERIFIED | `app/src/ecom_crawler/runtime/store.py` |
+| T3 验证记录 | Codex | VERIFIED | `docs/specs/SPEC-142.md`、`docs/specs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md` |
 
 ## 验收
 
@@ -54,3 +54,9 @@ SQLite 的 `executescript` 在现有连接模式下会先提交已有事务。�
 工作台全模块各执行一轮，分片均为 26／27／27／28 项，108 项全过。新建账本的速度变化不能外推到已有账本重开。
 
 后端 `all -q` 1,213 项全部通过，无跳过或回收错误，四片 239／332／300／342 项，耗时 66.24／67.55／64.27／63.01 秒，含启动 68.98 秒。Ruff 通过。与[上一轮](SPEC-141.md#验证记录)的 1,209 项相比，测试集合、分片和运行轮数有变化，未做整套配对对照。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`，Windows、Python 3.13.13。在临时账本复跑 `test_store_migrations` 12 项，覆盖新建失败回滚、旧库备份、版本冲突、已迁移重开及已有写事务时重开。`runtime` 184 项和后端全量 1,289 项通过。
+
+仓库外复跑日志见 `workbench/spec-followup-acceptance-20261221/`。

@@ -2,10 +2,10 @@
 title: CSV 预览搜索与 URL 采集核查
 spec_id: SPEC-112
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../112-CSV预览搜索与URL采集核查设计.md
-updated: 2026-12-05
+updated: 2026-12-21
 ---
 
 # SPEC-112：CSV 预览搜索与 URL 采集核查
@@ -150,3 +150,9 @@ q=robe&field=all&missing=image,price&sort=price_amount&order=desc
 - 证据目录：仓库外 `workbench/spec-112-csv-search-20261205/`（截图 `01`～`11`，其中全屏使用 `06-fullscreen-1280.png`；`08`～`11` 为 kdocs 在线表格筛选面板与 390 视图）。
 - 表格形态指导：`admin-console-design/references/table-operation-styles.md` 增加 Cloudflare／NewAPI／Excel 对照；`adaptive-responsive-guide/references/table-to-card.md` 记录自动响应式卡片、共享视图切换与电子表格保留网格的区别。2026-12-05 通过 Browse MCP 在用户 Edge 登录态实测 Cloudflare DNS records、NewAPI channels 和用户提供的 WPS 在线表格（kdocs）桌面、390 视图；kdocs 的在线协作附加项（筛选对所有人可见、导出等）只记录，不作为通用规范。
 - 未覆盖：真实触屏、Firefox／WebKit、读屏、跨运行 URL 查询；默认并行全量测试的 2 个无关异步用例失败已单文件复跑通过，完整验证使用 2 worker。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`。正式开发入口 8765 用运行 `web-78d8e8aa7d71` 核对 6,512 行 CSV 的精确 URL、命中记录和已采集状态。隔离服务复验 1280／390 的重音无关搜索、范围、缺价筛选、空态、全屏共享状态、URL 归一化与失败工作项跳转，桌面另验证价格升降序及键盘复制后的实际剪贴板值。API 分组 539 项及 OpenAPI 快照回归通过，未调用模型或访问真实站点。
+
+浏览器截图与复跑日志见仓库外 `workbench/spec-workbench-acceptance-20261221/`。

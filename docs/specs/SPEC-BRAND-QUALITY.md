@@ -2,9 +2,9 @@
 title: 品牌值质量检查
 spec_id: SPEC-BRAND-QUALITY
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
-updated: 2026-11-29
+updated: 2026-12-21
 design_doc: ../02-数据标准与导出.md
 ---
 
@@ -46,10 +46,10 @@ design_doc: ../02-数据标准与导出.md
 
 | 任务 | 负责人 | 允许修改 | 只读／禁止 | 依赖 | 完成判据 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| T-01 后端质量字段 | OpenCode | `app/src/ecom_crawler/model.py`、`app/src/ecom_crawler/validate.py`、`app/src/ecom_crawler/runtime/runner.py`、`app/tests/test_validate.py`、`app/tests/test_execution.py` | 规则文件、任务状态机、`web/app.py`、请求日志切片 | 无 | AC-01～03、05 通过 | `python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py all --jobs 1 -k brand -q`、`ruff check app` | 仓库外 `workbench/brand-quality-20261129/` | IMPLEMENTED |
-| T-02 前端质量展示 | OpenCode | `app/frontend/src/features/sites/site.ts`、`site.test.ts`、`app/frontend/src/features/tasks/QualityExceptionsSection.tsx` | 任务详情结构、共享表格组件、请求日志切片 | T-01 | AC-04、05 通过 | `npm run lint`、`npm run typecheck`、`npm test`、`npm run format:check`、`npm run build` | 同上 | IMPLEMENTED |
-| T-03 文档与探测输出 | OpenCode | `docs/02-数据标准与导出.md`、`docs/09-任务状态与计数契约.md`、`docs/18-通用采集模板.md`、`scripts/live_probe.py`、`app/tests/test_live_probe.py` | 共享文档、其他设计文档 | T-01 | 字段名、值域和“不猜品牌”口径一致；探测摘要能显示字段问题样例 | 文档检查、`python -m unittest` 定向测试 | 同上 | IMPLEMENTED |
-| T-04 真实入口验证 | OpenCode | 仅证据目录 | 业务代码 | T-01、T-02 | 8765 加载新构建；用小范围真实运行或现有结果走查质量视图，1280／390 无页面级横向溢出、控制台 0 错误 | 浏览器走查 + `scripts/live_probe.py` | 同上 | PLANNED |
+| T-01 后端质量字段 | OpenCode | `app/src/ecom_crawler/model.py`、`app/src/ecom_crawler/validate.py`、`app/src/ecom_crawler/runtime/runner.py`、`app/tests/test_validate.py`、`app/tests/test_execution.py` | 规则文件、任务状态机、`web/app.py`、请求日志切片 | 无 | AC-01～03、05 通过 | `python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py all --jobs 1 -k brand -q`、`ruff check app` | 仓库外 `workbench/brand-quality-20261129/` | VERIFIED |
+| T-02 前端质量展示 | OpenCode | `app/frontend/src/features/sites/site.ts`、`site.test.ts`、`app/frontend/src/features/tasks/QualityExceptionsSection.tsx` | 任务详情结构、共享表格组件、请求日志切片 | T-01 | AC-04、05 通过 | `npm run lint`、`npm run typecheck`、`npm test`、`npm run format:check`、`npm run build` | 同上 | VERIFIED |
+| T-03 文档与探测输出 | OpenCode | `docs/02-数据标准与导出.md`、`docs/09-任务状态与计数契约.md`、`docs/18-通用采集模板.md`、`scripts/live_probe.py`、`app/tests/test_live_probe.py` | 共享文档、其他设计文档 | T-01 | 字段名、值域和“不猜品牌”口径一致；探测摘要能显示字段问题样例 | 文档检查、`python -m unittest` 定向测试 | 同上 | VERIFIED |
+| T-04 真实入口验证 | OpenCode | 仅证据目录 | 业务代码 | T-01、T-02 | 8765 加载新构建；用小范围真实运行或现有结果走查质量视图，1280／390 无页面级横向溢出、控制台 0 错误 | 浏览器走查 + `scripts/live_probe.py` | 同上 | VERIFIED |
 
 ## 共享文件
 
@@ -62,7 +62,7 @@ design_doc: ../02-数据标准与导出.md
 | AC-01 | `02` 品牌口径；`09` 质量异常结构 | `model.py`、`runtime/runner.py` | T-01 回归 | 定向 7 项通过 | PASS |
 | AC-02 | `02` 可空字段；`18` 不猜品牌 | `model.py`、`runtime/runner.py` | T-01 回归 | 定向 7 项通过 | PASS |
 | AC-03 | `09` 导出与记录一致性 | `validate.py`、`to_record` | T-01 回归 | 定向 7 项通过 | PASS |
-| AC-04 | 任务详情质量视图 | `site.ts`、`QualityExceptionsSection.tsx` | T-02 测试；真实入口待走查 | 组件测试通过，8765 质量视图待补 | PARTIAL |
+| AC-04 | 任务详情质量视图 | `site.ts`、`QualityExceptionsSection.tsx` | T-02 测试、实际入口和隔离账本 | 组件测试、8765 入口、1280／390 品牌正例均通过 | PASS |
 | AC-05 | 跨层字段契约 | 后端、前端、文档 | 对照检查 | 字段名与值域一致 | PASS |
 | AC-06 | 质量门禁 | 测试与 lint | T-01／T-02 | 后端定向 7 项、`ruff`、前端全量 288 项、lint／typecheck／format／build 通过 | PASS |
 
@@ -77,3 +77,9 @@ design_doc: ../02-数据标准与导出.md
 
 - 2026-11-29：创建草稿，待协调者确认 AC、修改边界和负责人后转 `approved`。本地已有未提交原型，批准后按本 spec 复核并补证据。
 - 2026-11-29：项目方要求一并提交；本地原型标记 `implemented`，后端定向与前端全量自动验证通过。AC-04 的真实 8765 质量视图走查待补，共享文件由协调者更新。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`。在回环商品夹具走真实采集、导出与 `validate_run`，质量异常含 `looks_like_availability_text`，有效数为 1，CSV 仍为九列且品牌保留 `X Display 3 Weeks`。1280／390 隔离服务显示来源和品牌字段问题，异常数为 1。8765 既有运行的验收页也通过走查，实际三条质量异常中没有品牌类，品牌正例来自隔离账本。无页面级横向溢出和控制台错误。
+
+浏览器截图与复跑日志见仓库外 `workbench/spec-workbench-acceptance-20261221/`。

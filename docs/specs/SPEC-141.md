@@ -2,10 +2,10 @@
 title: 后端分片缺失耗时估算与配平实测
 spec_id: SPEC-141
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../23-测试策略.md
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # SPEC-141 后端分片缺失耗时估算与配平实测
@@ -16,9 +16,9 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 缺失耗时估算 | Codex | IMPLEMENTED | `app/tests/run.py`、`app/tests/test_test_runner.py` |
-| T2 录制与对照 | Codex | IMPLEMENTED | `app/tests/test-timings.json` |
-| T3 使用说明与证据 | Codex | IMPLEMENTED | `docs/specs/SPEC-141.md`、`docs/specs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md`、`app/README.md` |
+| T1 缺失耗时估算 | Codex | VERIFIED | `app/tests/run.py`、`app/tests/test_test_runner.py` |
+| T2 录制与对照 | Codex | VERIFIED | `app/tests/test-timings.json` |
+| T3 使用说明与证据 | Codex | VERIFIED | `docs/specs/SPEC-141.md`、`docs/specs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md`、`app/README.md` |
 
 ## 验收
 
@@ -52,3 +52,9 @@ updated: 2026-12-20
 每轮 1,209 项全部执行通过。A 各片 308／299／306／296 项，B 为 285／313／317／294 项。两种方案在 2、3、4 进程下均核对分片 ID 并集和完整发现一致。六次实跑均为四进程，完整回执、跳过及进程和临时目录回收检查通过。
 
 本轮同时换了算法和耗时表。新表覆盖全部当前用例，缺失值策略的效果由模拟增删和回归测试验证。实跑差异主要反映逐例数据刷新后的分配结果。三轮本机对照不能推断托管 CI 或其他机器上的收益。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`，Windows、Python 3.13.13。运行器 24 项通过，覆盖缺失与无效耗时、筛选和零权重分片。当前 `all -q` 1,289 项无跳过，四片 279／308／287／415 项，通过父进程收口。历史三轮配对只用于核对原表切换决策，本次未重录权重，也未将单轮时长用作性能结论。
+
+仓库外复跑日志见 `workbench/spec-followup-acceptance-20261221/`。

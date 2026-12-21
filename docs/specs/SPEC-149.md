@@ -2,10 +2,10 @@
 title: 适配器超时、构建预算和租约测试提速
 spec_id: SPEC-149
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../23-测试策略.md
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # SPEC-149 适配器超时、构建预算和租约测试提速
@@ -16,9 +16,9 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 适配器退出宽限期和真实回收 | Codex | IMPLEMENTED | `app/src/ecom_crawler/runtime/runner.py` 仅提取现有 5 秒宽限常量、`app/tests/test_hybrid.py` |
-| T2 构建时限、心跳续租与接管 | Codex | IMPLEMENTED | `app/tests/test_builds.py`、`app/tests/test_control_flow.py` |
-| T3 验证与交接 | Codex | IMPLEMENTED | `docs/specs/SPEC-149.md`、`docs/specs/README.md`、`docs/15-交接.md` |
+| T1 适配器退出宽限期和真实回收 | Codex | VERIFIED | `app/src/ecom_crawler/runtime/runner.py` 仅提取现有 5 秒宽限常量、`app/tests/test_hybrid.py` |
+| T2 构建时限、心跳续租与接管 | Codex | VERIFIED | `app/tests/test_builds.py`、`app/tests/test_control_flow.py` |
+| T3 验证与交接 | Codex | VERIFIED | `docs/specs/SPEC-149.md`、`docs/specs/README.md`、`docs/15-交接.md` |
 
 ## 验收
 
@@ -48,3 +48,9 @@ updated: 2026-12-20
 - **回归**。前后测试类与方法集合一致。运行 `all -k test_hybrid. -k test_builds. -k test_control_flow. --jobs 4 -q`，三模块分别 8、83、23 项，Python 3.13 用时 13.11 秒。Python 3.11 同范围 13.89 秒通过，随后将临时目录预期路径改用绝对解析以兼容符号链接。未改选择范围。Ruff 通过。
 
 上述节省是定向串行观察。全量并行收益另看最慢分片，不能直接减去六项合计差值。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`，Windows、Python 3.13.13。六个指定用例全部通过，覆盖真子进程超时清理、构建自身期限、单轮与总时限、心跳续租及过期接管。使用原记录中的前后用时和反向验证复核取舍，当前代码与测试范围另经全量 1,289 项回归。
+
+仓库外复跑日志见 `workbench/spec-followup-acceptance-20261221/`。

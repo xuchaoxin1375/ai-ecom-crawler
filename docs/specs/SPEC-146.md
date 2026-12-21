@@ -2,10 +2,10 @@
 title: 无状态路由对照与 Web 测试初始化优化
 spec_id: SPEC-146
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../23-测试策略.md
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # SPEC-146 无状态路由对照与 Web 测试初始化优化
@@ -16,8 +16,8 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 路由原型与 Web 夹具 | Codex | IMPLEMENTED | `app/tests/test_web.py`，路由仅进程内原型 |
-| T2 验证与交接 | Codex | IMPLEMENTED | `docs/specs/SPEC-146.md`、`docs/specs/README.md`、`docs/15-交接.md` |
+| T1 路由原型与 Web 夹具 | Codex | VERIFIED | `app/tests/test_web.py`，路由仅进程内原型 |
+| T2 验证与交接 | Codex | VERIFIED | `docs/specs/SPEC-146.md`、`docs/specs/README.md`、`docs/15-交接.md` |
 
 ## 验收
 
@@ -54,3 +54,9 @@ updated: 2026-12-20
 - 串行由 `unittest.defaultTestLoader.loadTestsFromTestCase(WebApiTests)` 加载，包装 `setUp` 和 `create_app` 记录时间与次数。两次独立进程各运行一次，无跳过。类级准备开销已计入模块时间。单例筛选仍需准备一次模板，收益主要在多用例运行。
 - 新旧 70 个用例名一致。针对原夹具和两个新实例，比较版本、WAL、完整性、去掉生成时间后的 SQLite 逻辑导出，结果一致。在一个实例写任务并设置 Cookie 后，两端健康接口分别返回 2 和 1 条任务，另一端的数据库和 Cookie 未变。三个临时目录清理成功。
 - Python 3.11.18 运行 `api -k test_web. --jobs 4 -q`，四片 15、18、18、19 项全部通过，无跳过，runner 并行耗时 6.78 秒。Ruff 通过。仅调整 Web 测试模块，未重复跑后端全量。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`，Windows、Python 3.13.13。复核 `WebApiTests` 只在类级保留不可变备份字节，每例分别恢复到账本文件，默认应用保持实例内惰性创建。默认客户端、只读、重启与生命周期回归均通过，OpenAPI 与已跟踪快照一致。按原始对照保留生产订阅路由，未把首次请求的开销转移计为收益。
+
+仓库外复跑日志见 `workbench/spec-followup-acceptance-20261221/`。

@@ -2,10 +2,10 @@
 title: 工作台测试拆分与夹具精简
 spec_id: SPEC-137
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../23-测试策略.md
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # SPEC-137 工作台测试拆分与夹具精简
@@ -29,9 +29,9 @@ updated: 2026-12-20
 
 | 任务 | AC | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- | --- |
-| T1 前端分组 | 01、02 | Codex | IMPLEMENTED | `app/frontend/src/features/workbench/WorkbenchPage.test.tsx`、同目录 `WorkbenchPage.*.test.tsx`、`workbenchPageFixtures.ts` |
-| T2 后端夹具 | 03 | Codex | IMPLEMENTED | `app/tests/test_workbench.py` |
-| T3 验证与交接 | 04 | Codex | IMPLEMENTED | `docs/specs/SPEC-137.md`、`docs/specs/README.md`、`docs/23-测试策略.md`、`docs/15-交接.md` |
+| T1 前端分组 | 01、02 | Codex | VERIFIED | `app/frontend/src/features/workbench/WorkbenchPage.test.tsx`、同目录 `WorkbenchPage.*.test.tsx`、`workbenchPageFixtures.ts` |
+| T2 后端夹具 | 03 | Codex | VERIFIED | `app/tests/test_workbench.py` |
+| T3 验证与交接 | 04 | Codex | VERIFIED | `docs/specs/SPEC-137.md`、`docs/specs/README.md`、`docs/23-测试策略.md`、`docs/15-交接.md` |
 
 ## 验证记录
 
@@ -49,3 +49,9 @@ updated: 2026-12-20
 | 04 | [工作台测试入口](../23-测试策略.md#前端测试怎么跑)已更新。树文件按 `-t "opens rename and dissolve dialogs"` 选中 1 项并通过，另 21 项未选中。 |
 
 本轮仅对照同一组工作台场景。前端总测试数保持不变，后端保留全部原用例 ID。工作台单模块串行仍需约 50 秒，日常编辑先按行为筛选。全量分片校准与 CI 分流仍按 [SPEC-136](SPEC-136.md#后续计划) 单独评估。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`，Windows、Python 3.13.13。按现行文件前缀执行工作台前端测试，6 文件 99 项通过。工作台后端 `api -k test_workbench. --jobs 4 -q` 125 项、前端全量 874 项与后端全量 1,289 项通过。保留原 71 项拆分时的同用例对照，当前增长后的测试数不用于计算拆分收益。
+
+仓库外复跑日志见 `workbench/spec-followup-acceptance-20261221/`。

@@ -2,10 +2,10 @@
 title: 构建工作区站点地图探测工具
 spec_id: SPEC-110
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../110-构建工作区站点地图探测工具设计.md
-updated: 2026-12-04
+updated: 2026-12-21
 ---
 
 # SPEC-110：构建工作区站点地图探测工具
@@ -77,3 +77,9 @@ python probe.py sitemap --url https://modellbahn-breiter.de/sitemap.xml --limit 
 - 大 XML 解析仍会占用内存；50 MiB 上限只保证不会先完整解压再判断，不替代流式 XML。
 - `requests` 会自动解掉 HTTP `Content-Encoding: gzip`；文件级 gzip 仍由魔数识别，两个概念在输出里分开记录。
 - 回滚：删除 `sitemap` 子命令、helper、测试和工作区提示；不迁移账本、规则或运行数据。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`，Windows、Python 3.13.13。在现有构建 Python 上通过真实回环 HTTP 复跑 `sitemap`，核对 gzip urlset 和 index、完整 URL 匹配、语言前缀、摘要、输出限额和结构化错误。核对新建与修复工作区的 `AGENTS.md` 说明，`build` 234 项和前端 874 项通过，无跳过。2026-12-04 已保存的 Modellbahn index 和子图原始 JSON 仍可核对。
+
+仓库外复跑日志见 `workbench/spec-followup-acceptance-20261221/`。

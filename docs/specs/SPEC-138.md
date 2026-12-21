@@ -2,10 +2,10 @@
 title: 后端分片成本复核与测试等待优化
 spec_id: SPEC-138
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../23-测试策略.md
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # SPEC-138 后端分片成本复核与测试等待优化
@@ -16,9 +16,9 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 串行采样与分片评估 | Codex | IMPLEMENTED | `app/tests/test-timings.json`（仅在对照通过后保留） |
-| T2 本地 HTTP 夹具回收 | Codex | IMPLEMENTED | `app/tests/test_proxy_mihomo.py`、`app/tests/test_proxy_webshare.py`、`app/tests/test_proxy_metacubexd.py` |
-| T3 证据与交接 | Codex | IMPLEMENTED | `docs/specs/SPEC-138.md`、`docs/specs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md` |
+| T1 串行采样与分片评估 | Codex | VERIFIED | `app/tests/test-timings.json`（仅在对照通过后保留） |
+| T2 本地 HTTP 夹具回收 | Codex | VERIFIED | `app/tests/test_proxy_mihomo.py`、`app/tests/test_proxy_webshare.py`、`app/tests/test_proxy_metacubexd.py` |
+| T3 证据与交接 | Codex | VERIFIED | `docs/specs/SPEC-138.md`、`docs/specs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md` |
 
 ## 验收
 
@@ -48,3 +48,9 @@ updated: 2026-12-20
 **本轮保留原表。** 表格为同一串行样本上的回算，未计并发争用。直接用新表存在可复现的问题。构建模块 83 项实测累计 34.23 秒，`_MODULE_SECONDS` 的旧总额为 163 秒。把一个没有记录的新 ID 加入该模块，`_module_estimates` 会分给它全部余额 128.77 秒。新增两项时每项仍为 64.38 秒。这样会让一次普通加测破坏配平。
 
 下一轮先为缺失用例设计稳健的模块内估时，覆盖零样本、少量样本和用例增删，再交错实跑基线与候选至少三轮。本次没有改变调度权重，未启动六轮对照，不能将 12.87 秒差值计为全量提速。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`，Windows、Python 3.13.13。三个代理模块的 34 项回环夹具回归无跳过，工作台并行 125 项和后端全量 1,289 项通过。保留旧权重是原实验批次的结论，后续配平由 [SPEC-141](SPEC-141.md) 验收。本次未重新采样或改写耗时表。
+
+仓库外复跑日志见 `workbench/spec-followup-acceptance-20261221/`。

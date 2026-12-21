@@ -2,10 +2,10 @@
 title: 后端 CI 并行准备 Chromium
 spec_id: SPEC-150
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../23-测试策略.md
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # SPEC-150 后端 CI 并行准备 Chromium
@@ -16,8 +16,8 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 安装与错误传递 | Codex | IMPLEMENTED | `.github/workflows/app.yml` |
-| T2 运行说明与证据 | Codex | IMPLEMENTED | `docs/specs/SPEC-150.md`、`docs/specs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md` |
+| T1 安装与错误传递 | Codex | VERIFIED | `.github/workflows/app.yml` |
+| T2 运行说明与证据 | Codex | VERIFIED | `docs/specs/SPEC-150.md`、`docs/specs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md` |
 
 ## 验收
 
@@ -46,3 +46,9 @@ updated: 2026-12-20
 | #384 并行安装 | 3.13 | 3 | 13 | 90 | 7 | 122 |
 
 此次两项安装均低于历史中位数。未改的依赖同步也明显变快，后端测试本身则变慢。托管机器、网络及同批任务不同，暂时保留并行安装，利用后续正常推送继续观察。不要将任务总耗时的差值归因于安装改动。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`。从当前应用工作流和提交 `50754d4` 提取 Chromium 安装步骤，脚本文本一致。再次运行 16 种本地模拟，覆盖两种完成顺序和三处命令的成功／失败组合，全部验证两个安装进程收尾及宿主校验门禁。托管证据沿用原始验证记录中的 app #384，Python 版本数按 SPEC-153 的现行配置，本轮未触发新的远端 CI。
+
+浏览器截图与复跑日志见仓库外 `workbench/spec-workbench-acceptance-20261221/`。

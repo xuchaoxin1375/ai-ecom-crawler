@@ -2,11 +2,11 @@
 title: 监视模块（占用与运行开销）
 spec_id: SPEC-130
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../130-监视模块设计.md
 visual_review: 8765 实际入口走查（2026-12-09，浏览器窗口 1704px）：页头与主机仪表/曲线、进程表（服务自身行）、工作负载统计格、存储表格与 Top 目录链接、孤儿预览区均已逐项查看；几何检查 1280x900 PASS（修复面板内表格粘性表头偏移后复跑通过），控制台 0 错误；2026-12-16 深度重构后 8765 三页签几何复跑 PASS 并实际点击清理预览
-updated: 2026-12-16
+updated: 2026-12-21
 ---
 
 # SPEC-130：监视模块（占用与运行开销）
@@ -41,9 +41,9 @@ updated: 2026-12-16
 
 | 任务 | 负责人 | 允许修改 | 不可修改 | 依赖 | AC | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| T-01 后端采样与接口 | OpenCode | `runtime/process_metrics.py`、`runtime/storage_scan.py`、`runtime/system_metrics.py`、`runtime/resources.py` 候选查找段、`runtime/store.py` 聚合计数段、`web/monitor.py`、`web/app.py` 依赖装配段、`schemas/openapi.json`、`tests/test_monitor.py`、`tests/test_web.py` 引用、`tests/run.py` 分组行 | 任务状态机、worker 清扫行为语义、登记表结构 | 既有采样器与 `cleanup_orphan_profiles` 判据 | AC-02～AC-06 | `test_monitor`、`test_web`、`test_feedback`、`ruff` | 见验证记录 | IMPLEMENTED |
-| T-02 前端监视页与入口 | OpenCode | `features/monitor/`、`lib/api.ts` 类型与请求段、`app/router.tsx`、`app/SidebarNav.tsx`、`app/AppShell.tsx` 标题段、`app/pageTitle.ts`、`app/commands.tsx`、`features/settings/RuntimeSettingsPage.tsx` 链接段 | 共享组件外观、既有页面布局、页眉收纳规则 | T-01 接口契约、`docs/120` 契约 | AC-01、AC-07 | 前端 verify、8765 走查、几何脚本 | 见验证记录 | IMPLEMENTED |
-| T-03 文档收口 | OpenCode | `docs/130-*.md`、本 spec、`docs/specs/README.md`、`docs/15-交接.md`、`docs/30-经验教训.md`、`docs/README.md`、`app/README.md` 接口与模块段 | 业务口径文档 | T-01/T-02 完成 | 全部 | 文档链接检查与导出复核 | 见验证记录 | IMPLEMENTED |
+| T-01 后端采样与接口 | OpenCode | `runtime/process_metrics.py`、`runtime/storage_scan.py`、`runtime/system_metrics.py`、`runtime/resources.py` 候选查找段、`runtime/store.py` 聚合计数段、`web/monitor.py`、`web/app.py` 依赖装配段、`schemas/openapi.json`、`tests/test_monitor.py`、`tests/test_web.py` 引用、`tests/run.py` 分组行 | 任务状态机、worker 清扫行为语义、登记表结构 | 既有采样器与 `cleanup_orphan_profiles` 判据 | AC-02～AC-06 | `test_monitor`、`test_web`、`test_feedback`、`ruff` | 见验证记录 | VERIFIED |
+| T-02 前端监视页与入口 | OpenCode | `features/monitor/`、`lib/api.ts` 类型与请求段、`app/router.tsx`、`app/SidebarNav.tsx`、`app/AppShell.tsx` 标题段、`app/pageTitle.ts`、`app/commands.tsx`、`features/settings/RuntimeSettingsPage.tsx` 链接段 | 共享组件外观、既有页面布局、页眉收纳规则 | T-01 接口契约、`docs/120` 契约 | AC-01、AC-07 | 前端 verify、8765 走查、几何脚本 | 见验证记录 | VERIFIED |
+| T-03 文档收口 | OpenCode | `docs/130-*.md`、本 spec、`docs/specs/README.md`、`docs/15-交接.md`、`docs/30-经验教训.md`、`docs/README.md`、`app/README.md` 接口与模块段 | 业务口径文档 | T-01/T-02 完成 | 全部 | 文档链接检查与导出复核 | 见验证记录 | VERIFIED |
 
 ## 验证记录
 
@@ -54,3 +54,9 @@ updated: 2026-12-16
 - 几何与控制台：`check_ui_geometry.py --path /monitor --require-tables` 首跑 FAIL（面板内表格粘性表头偏移 56px），四张表迁 `ListTable` 并重建后复跑 PASS（1280x900，overflow=-15px，tables=2），截图可见列表工具栏与排序图标，控制台 0 错误。证据在仓库外 `workbench/monitor-20261209/geometry-listtable/`。验收反馈后继续对齐表头解剖：四表补数字列宽基线（半宽面板身份列约占四成，`fillWidth` 等比缩放、拖动持久化，截图确认分隔符线可见且不裁切）、孤儿表加首列选择并按所选子集清理（前端测试走勾选→确认→`targets` 全链路，后端测试覆盖跳过已不符合判据的目标）；进程区增加逐进程明细只读表（登记归属反查、树外登记行），几何复跑 PASS 并截图确认明细渲染，证据在 `geometry-detail/`。最终结构按验收反馈改为三页签（总览／存储占用／清理维护，`?tab=` 写 URL）：组表与逐进程明细改全宽容器并按全宽重定基线、组表不切卡片，列对齐与基线规则同步写入 [120](../120-前端开发契约.md) 表格节；三路由几何复跑 PASS（清理页签预览前无表，按无表口径复跑通过），截图在仓库外 `workbench/monitor-20261209/geometry-tabs3/`。
 - 深度重构复验（2026-12-16）：后端 `test_monitor` 17 项（新增 `describe_pids` RSS-only／孤儿 truncated／工作负载聚合与陈旧租约提示）、`test_web` 68 项、`test_feedback` 7 项（含 OpenAPI 快照）、`runtime` 孤儿既有 4 项、`ruff check app` 均通过；`api` 全组 484 项中 6 项失败均在既有 `test_subscriptions`（夹具时间 2026-12-08 超过 7 天保留期），与监视改动无关。前端 `npm run verify` 全门通过：117 文件 778 项（`MonitorPage.test.tsx` 7 项、`pageTitle.test.ts` 2 项），`lint`／`typecheck`／`design:check`／`format:check`／`build` 通过，主包 459.69 kB、`MonitorPage` 独立 chunk 21.47 kB。8765 实际入口：`/monitor` 与 `/monitor?tab=storage` 几何 PASS（1280x900，overflow=-15px，各 2 张表），`/monitor?tab=cleanup` PASS（无表口径）；实际点击「预览候选」返回空态「没有可清理的残留」，三页签可达，控制台 0 错误；截图与报告在仓库外 `workbench/monitor-20261216/`。
 - 未测：真实浏览器进程组行（当前账本无运行中任务、登记表为空，浏览器组采样由单测假进程树与真实服务自身行覆盖，未在真实采集时看浏览器组数值）；孤儿清理在真实根上的删除路径（真实根候选为 0，由单测与接口测试覆盖，页面确认链路由前端测试覆盖）；只读实例的浏览器端写动作隐藏由前端测试覆盖，未另启只读实例走查。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`。8765 监视 API 返回 200。隔离的可写与只读服务用 Chromium 复测三页签，核对账本排队计数、自动单次扫描和品类总量。可写实例确认后仅清理选中的过期目录，返回释放 128 B 并写入 `DONE` 审计，新目录保留。只读实例可以预览，扫描和清理控件禁用，未发写请求。1280 无横向溢出、控制台无错误，监视后端 17 项和 API 539 项通过。
+
+浏览器截图与复跑日志见仓库外 `workbench/spec-workbench-acceptance-20261221/`。

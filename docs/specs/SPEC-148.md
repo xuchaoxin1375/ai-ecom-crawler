@@ -2,13 +2,15 @@
 title: 应用 CI 按变更分流与跨目录输入覆盖
 spec_id: SPEC-148
 document_type: spec
-status: implemented
+status: archived
 owner: Codex
 design: ../23-测试策略.md
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # SPEC-148 应用 CI 按变更分流与跨目录输入覆盖
+
+> 2026-12-21 归档。按 [SPEC-169](SPEC-169.md)，`4d117f5` 退役自动分流并删除选择脚本。复核退役前脚本对纯文档差异返回 `none`，现行应用、文档和桌面工作流仅保留 `workflow_dispatch`。下方历史证据对应启用自动分流的版本。
 
 承接 [SPEC-147](SPEC-147.md)。让单层变更只等待相关检查，补齐后端样例与探测脚本、共享 Node 版本的触发缺口。沿用 GitHub Actions、Git 和 Python 标准库。完整历史配合稀疏检出可在本地计算累计差异，避免事件路径列表截断。代价是多一次范围判定和一次汇总。保留手动全量入口。不新增依赖、写权限或分支保护，不修改应用、测试分组及其他工作流。
 

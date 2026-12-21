@@ -2,10 +2,10 @@
 title: 测试反馈提速与构建技能扫描优化
 spec_id: SPEC-136
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../23-测试策略.md
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # SPEC-136 测试反馈提速与构建技能扫描优化
@@ -34,10 +34,10 @@ Windows、Python 3.13、Node 24、提交 `331b07b` 的单轮基线为后端 1,19
 
 | 任务 | 优先级及 AC | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- | --- |
-| T1 计划与验证策略 | P0 AC-05 | Codex | IMPLEMENTED | `docs/specs/SPEC-136.md`、`docs/specs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md`、`docs/35-前端设计系统与视觉方向.md`、`AGENTS.md`、`app/README.md` |
-| T2 前端检查去重 | P0 AC-04 | Codex | IMPLEMENTED | `app/frontend/package.json`、`app/frontend/README.md`、`.github/workflows/app.yml` |
-| T3 构建隔离与生产扫描 | P0 AC-02 | Codex | IMPLEMENTED | `app/src/ecom_crawler/builds.py`、`app/tests/test_builds.py` |
-| T4 测试选取与按需初始化 | P1 AC-01、03 | Codex | IMPLEMENTED | `app/tests/run.py`、`app/tests/test_test_runner.py`、`app/tests/test_web.py` |
+| T1 计划与验证策略 | P0 AC-05 | Codex | VERIFIED | `docs/specs/SPEC-136.md`、`docs/specs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md`、`docs/35-前端设计系统与视觉方向.md`、`AGENTS.md`、`app/README.md` |
+| T2 前端检查去重 | P0 AC-04 | Codex | VERIFIED | `app/frontend/package.json`、`app/frontend/README.md`、`.github/workflows/app.yml` |
+| T3 构建隔离与生产扫描 | P0 AC-02 | Codex | VERIFIED | `app/src/ecom_crawler/builds.py`、`app/tests/test_builds.py` |
+| T4 测试选取与按需初始化 | P1 AC-01、03 | Codex | VERIFIED | `app/tests/run.py`、`app/tests/test_test_runner.py`、`app/tests/test_web.py` |
 
 ## 后续计划
 
@@ -60,4 +60,10 @@ Windows、Python 3.13、Node 24、提交 `331b07b` 的单轮基线为后端 1,19
 | AC-04 | `npm run verify` 通过（104.67 秒，含全部静态检查与打包），其中 Vitest 118 文件 792 项全过（41.91 秒）。独立 `npm run build` 通过。解析工作流核对六个校验步骤与 verify 一致，均只执行一次 typecheck。未运行托管 CI。 |
 | AC-05 | 修复后 `python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py all -q` 1,201 项全部通过，无跳过。四分片 319／285／271／326 项，耗时 129.82／115.19／108.49／118.58 秒，命令墙钟 131.20 秒。Ruff 通过。文档按[仓库命令](../23-测试策略.md#环境与命令)检查。 |
 
-**结论**。首批已实现，待项目方验收。两次快照的测试集合、运行时负载和启动条件未做配对控制。构建模块累计用时从 113.39 秒变为 55.91 秒，工作台从 46.19 秒变为 108.49 秒，Web 从 34.58 秒变为 66.82 秒。前端测试耗时也高于基线。可以确认消除了重复工作，尚无整套提速证据。下阶段先复测工作台初始化和分片差异。
+**结论**。首批在该快照实现。两次快照的测试集合、运行时负载和启动条件未做配对控制。构建模块累计用时从 113.39 秒变为 55.91 秒，工作台从 46.19 秒变为 108.49 秒，Web 从 34.58 秒变为 66.82 秒。前端测试耗时也高于基线。可以确认消除了重复工作，尚无整套提速证据。下阶段先复测工作台初始化和分片差异。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`，Windows、Python 3.13.13。后端完整发现 1,289 项，构建 234 项，前端 verify 874 项和独立 `build` 通过。分组覆盖和空筛选拒绝通过复核。Web 默认客户端按需创建，构建使用隔离技能目录。核对本地 `verify`、独立 `build` 与应用工作流的类型检查各执行一次。原有耗时只用于首批历史对照。
+
+仓库外复跑日志见 `workbench/spec-followup-acceptance-20261221/`。

@@ -2,10 +2,10 @@
 title: 站点地图压缩与浏览器文档读取加固
 spec_id: SPEC-109
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
 design: ../109-站点地图压缩与浏览器文档读取加固设计.md
-updated: 2026-12-04
+updated: 2026-12-21
 ---
 
 # SPEC-109：站点地图压缩与浏览器文档读取加固
@@ -82,3 +82,9 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 文档 URL 改走上下文 request 后不执行 JavaScript；仅限无 advance 的文档后缀，HTML 页面和 listing 不受影响。
 - 50 MiB 上限可能拒绝极端大的合法 sitemap；先记录站点和实际大小，再决定是否改为规则级配置。
 - 回滚：恢复 browser 的 `page.goto`、删除共享文档判断、恢复 `gzip.decompress` 与 `OSError` 捕获，移除常量、失败标签和新增测试；不迁移账本或规则。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`，Windows、Python 3.13.13。本机 Chromium 通过回环 HTTP 读取 `.xml.gz`，核对原始 gzip 字节、状态、URL、类型与引擎，随后验证 HTML 仍执行 JavaScript。`runtime` 184 项、`browser` 26 项和前端 874 项通过，无跳过。复用 2026-12-04 Modellbahn 的原始任务结果和请求记录，未重新访问站点。
+
+仓库外复跑日志见 `workbench/spec-followup-acceptance-20261221/`。

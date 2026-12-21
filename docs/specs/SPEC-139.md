@@ -2,10 +2,10 @@
 title: 后端分组和筛选结果按需并行
 spec_id: SPEC-139
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../23-测试策略.md
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # SPEC-139 后端分组和筛选结果按需并行
@@ -16,8 +16,8 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 按选择范围分片 | Codex | IMPLEMENTED | `app/tests/run.py`、`app/tests/test_test_runner.py` |
-| T2 使用说明与实测 | Codex | IMPLEMENTED | `app/README.md`、`docs/23-测试策略.md`、`docs/specs/SPEC-139.md`、`docs/specs/README.md`、`docs/15-交接.md` |
+| T1 按选择范围分片 | Codex | VERIFIED | `app/tests/run.py`、`app/tests/test_test_runner.py` |
+| T2 使用说明与实测 | Codex | VERIFIED | `app/README.md`、`docs/23-测试策略.md`、`docs/specs/SPEC-139.md`、`docs/specs/README.md`、`docs/15-交接.md` |
 
 ## 验收
 
@@ -35,3 +35,9 @@ updated: 2026-12-20
 | 实际进程 | `api -k test_workbench. --jobs 4 -q` 选中 108 项，每片 27 项，分别为 21.99、20.34、22.35、20.84 秒。全部通过，含启动 23.32 秒。[上一轮](SPEC-137.md#验证记录)相同模块串行 51.48 秒。两次负载未配对。最终串行采样中工作台本身累计 51.00 秒，该次完整串行另有 [harness 错误](SPEC-138.md#验证记录)。 |
 | 其他入口 | `all -k test_schema. -k test_normalize. -j 2 -q` 33 项、`quick --jobs 2 -q` 49 项均以真实子进程通过。短用例优先串行。用 mock 替代进程启动、启动门和执行器，核对固定 `parallel` 的父子参数、选取与回执，仍是 `build` 223 项、`runtime` 160 项。该检查未单独重跑两组业务测试。 |
 | 完整发现 | 默认 `all -q` 1,204 项全过，无跳过或回收错误。四片 319／285／271／329 项，分别 102.86、88.92、86.80、94.59 秒。含启动 104.24 秒。Ruff 通过。单轮结果不代表整套提速。 |
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`，Windows、Python 3.13.13。按 `api -k test_workbench. --jobs 4 -q` 实际运行 4 个子进程，125 项分为 32／31／32／30 项，全部通过。运行器 24 项与默认全量 1,289 项通过。另指定不存在的筛选词，命令拒绝空运行并退出 2。
+
+仓库外复跑日志见 `workbench/spec-followup-acceptance-20261221/`。

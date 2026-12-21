@@ -2,9 +2,9 @@
 title: 规则源码与空采集任务模板可见
 spec_id: SPEC-81
 document_type: spec
-status: implemented
+status: verified
 owner: OpenCode
-updated: 2026-12-01
+updated: 2026-12-21
 design_doc: ../80-任务即规则与运行工作流重设计.md
 ---
 
@@ -106,3 +106,9 @@ python scripts/export_docs.py --check dist/ai-ecom-crawler-docs.zip
 - 需要改规则路径、归属或构建记录：先回到 P1a。
 - 读取规则文件需要越出 rules 目录、放宽大小限制或返回整页内容：停止并报告。
 - 同一失败重复两次或并行改动冲突：停下报告。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`。复用原 8765 运行的源码截图，在隔离服务以 1280／390 复验任务当前 YAML、空任务模板、构建候选 YAML、版本和哈希。按现行 CodeMirror 6 规则验证只读标记和键盘不能修改源码。API 补测文件哈希不一致、超出 512 KiB、非 UTF-8 和文件缺失，分别得到当前源码哈希告警、413、422、404。未执行真实构建。
+
+浏览器截图与复跑日志见仓库外 `workbench/spec-workbench-acceptance-20261221/`。

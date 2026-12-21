@@ -2,13 +2,15 @@
 title: 结果有效性与默认导出白名单
 spec_id: SPEC-65E
 document_type: spec
-status: implemented
+status: archived
 owner: OpenCode
-updated: 2026-11-29
+updated: 2026-12-21
 design_doc: ../55-数据清理与规则变更设计.md
 ---
 
 # SPEC-65E 结果有效性与默认导出白名单
+
+> 2026-12-21 归档。批次核心由 `1078c71` 移除。现行 OpenAPI 无 `/api/batches/*` 或批次导出入口，原批次 ZIP 和 manifest 验收保留为历史。单次运行和任务导出入口仍存在，任务默认下载口径按 [SPEC-178](SPEC-178.md)。
 
 ## 用户结果
 

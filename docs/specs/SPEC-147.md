@@ -2,10 +2,10 @@
 title: 测试反馈成本与性能优化治理
 spec_id: SPEC-147
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../23-测试策略.md
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # SPEC-147 测试反馈成本与性能优化治理
@@ -16,8 +16,8 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 项目指导与交接 | Codex | IMPLEMENTED | `AGENTS.md`、`docs/21-开工前检查清单.md`、`docs/23-测试策略.md`、`docs/15-交接.md`、`docs/specs/README.md`、`docs/specs/SPEC-147.md` |
-| T2 通用指导 | Codex | IMPLEMENTED | 独立 skills 真源的 `skills/web-app-testing/SKILL.md`、`skills/web-app-testing/references/environment-and-maintenance.md`、`skills/swe-gov/SKILL.md`、`skills/swe-gov/references/maintenance-and-feedback.md`、`skills/repo-gov/SKILL.md` |
+| T1 项目指导与交接 | Codex | VERIFIED | `AGENTS.md`、`docs/21-开工前检查清单.md`、`docs/23-测试策略.md`、`docs/15-交接.md`、`docs/specs/README.md`、`docs/specs/SPEC-147.md` |
+| T2 通用指导 | Codex | VERIFIED | 独立 skills 真源的 `skills/web-app-testing/SKILL.md`、`skills/web-app-testing/references/environment-and-maintenance.md`、`skills/swe-gov/SKILL.md`、`skills/swe-gov/references/maintenance-and-feedback.md`、`skills/repo-gov/SKILL.md` |
 
 ## 验收
 
@@ -38,3 +38,9 @@ updated: 2026-12-20
 | 通用指导 | skills 真源提交 `3226602`。测试设计、治理取舍和 CI 去重分别落在三个 skill 中。核对触发描述未变，55 个 skill 结构、1,572 条链接及全量本机链接复核通过。未独立评测新会话的执行效果。 |
 
 文档按[仓库校验命令](../23-测试策略.md#环境与命令)检查。仅变更指导，不重跑应用测试。下一步建议先按实际依赖补齐应用 CI 触发范围，再验证前后端分流能否缩短等待并保留必需结果。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`，Windows、Python 3.13.13。按当前测试策略核对局部筛选、共享变更和重复检查取舍。空筛选命令退出 2，工作台隔离与前端单次类型检查均有实际复验。独立 skills 真源提交 `3226602` 可查，三个 skill 的结构与本机安装链接通过，真源仓库内部链接 1,586 条通过。当前远端触发按 [SPEC-169](SPEC-169.md) 的手动策略。
+
+仓库外复跑日志见 `workbench/spec-followup-acceptance-20261221/`。

@@ -2,10 +2,10 @@
 title: Web、构建与运行配置的账本夹具提速
 spec_id: SPEC-155
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../23-测试策略.md
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # SPEC-155 Web、构建与运行配置的账本夹具提速
@@ -16,8 +16,8 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 夹具与隔离 | Codex | IMPLEMENTED | `app/tests/ledger_fixture.py`、`app/tests/test_workbench.py`、`app/tests/test_builds.py`、`app/tests/test_run_config.py`、`app/tests/test_web.py` |
-| T2 证据与交接 | Codex | IMPLEMENTED | `docs/specs/SPEC-155.md`、`docs/specs/README.md`、`docs/15-交接.md` |
+| T1 夹具与隔离 | Codex | VERIFIED | `app/tests/ledger_fixture.py`、`app/tests/test_workbench.py`、`app/tests/test_builds.py`、`app/tests/test_run_config.py`、`app/tests/test_web.py` |
+| T2 证据与交接 | Codex | VERIFIED | `docs/specs/SPEC-155.md`、`docs/specs/README.md`、`docs/15-交接.md` |
 
 ## 验收
 
@@ -37,3 +37,9 @@ Web 只在默认应用首次创建时试加空闲连接。筛出直接使用默�
 
 - 工作台、构建、运行配置使用同一个惰性空库模板。三个用例同时打开，模板一次生成、两次命中。三个目录独立，同名设置值不同，构建独有任务节点。重复准备不会覆盖现有文件。只读配置测试在禁止使用空闲连接时仍通过。故意让构建测试抛出异常后只有预期错误，目录清理成功。清理顺序为停止管理器、等待线程、关闭连接、删除目录。
 - 四模块 284 项测试方法名称及语法树一致。共享测试辅助函数变更后，执行 `all -q` 共 1,218 项全过，无跳过和资源残留。四片 47.05／48.56／46.99／49.91 秒，含启动 51.08 秒。Ruff 通过。整套数据为一次回归，不作配对提速结论。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`，Windows、Python 3.13.13。复跑后端全量 1,289 项，无跳过。用两个独立模板副本写入同名设置的不同值，重开均正确，重复准备保留已有数据。两库允许写锁和截断检查点，结束时 WAL 均已回收。核对构建夹具的清理顺序和只读路径，原分模块计时保留为历史记录。
+
+仓库外复跑日志见 `workbench/spec-followup-acceptance-20261221/`。

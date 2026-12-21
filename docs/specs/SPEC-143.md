@@ -2,10 +2,10 @@
 title: 浏览器测试按需探测与列表交互等待优化
 spec_id: SPEC-143
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../23-测试策略.md
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # SPEC-143 浏览器测试按需探测与列表交互等待优化
@@ -16,8 +16,8 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 浏览器探测与列表夹具 | Codex | IMPLEMENTED | `app/tests/support.py`、`app/tests/test_browser.py`、`app/tests/test_browser_actions.py` |
-| T2 对照与交接 | Codex | IMPLEMENTED | `docs/specs/SPEC-143.md`、`docs/specs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md` |
+| T1 浏览器探测与列表夹具 | Codex | VERIFIED | `app/tests/support.py`、`app/tests/test_browser.py`、`app/tests/test_browser_actions.py` |
+| T2 对照与交接 | Codex | VERIFIED | `docs/specs/SPEC-143.md`、`docs/specs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md` |
 
 ## 验收
 
@@ -44,3 +44,9 @@ updated: 2026-12-20
 - 拦截两版测试生成的五种清单，解析后逐字段比较。差异仅为监听器就绪选择器，以及同步点击的 `settle_ms` 从 500 改为 0。滚动仍等待 500 ms，所有场景仍要求连续两步无新增才判停滞。
 - 另测预热后连续创建 6 个独立 FastAPI 应用，合计 0.91 秒，其中 1,290 次路由注册累计 0.71 秒。单次剖析主要涉及依赖分析和 Pydantic 字段构造。应用绑定各自的账本和处理函数，暂不复用路由对象或共享应用。
 - 默认 `all -q` 1,213 项全部通过，无跳过及资源回收错误。四片仍为 239／332／300／342 项，耗时 60.49／65.02／63.81／61.49 秒。含启动 65.98 秒，[上轮](SPEC-142.md#本机耗时)为 68.98 秒。两次全量均是单轮记录，机器负载有波动。Ruff 通过。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`，Windows、Python 3.13.13。使用本机 Chromium 复跑 `browser` 26 项，无跳过。真实浏览器覆盖同步点击、异步滚动与容器滚动、CSS／XPath 选择器、商品集合和退出回收。保留原快照的启动次数与等待对照，当前一轮未作耗时比较。
+
+仓库外复跑日志见 `workbench/spec-followup-acceptance-20261221/`。

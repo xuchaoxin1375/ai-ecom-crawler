@@ -2,10 +2,10 @@
 title: 生产性能计划与开发经验整理
 spec_id: SPEC-157
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../23-测试策略.md
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # SPEC-157 生产性能计划与开发经验整理
@@ -16,8 +16,8 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 计划、开发指导与索引 | Codex | IMPLEMENTED | `docs/136-生产性能改进计划.md`、`docs/README.md`、`docs/10-实施路线与交接.md`、`docs/23-测试策略.md`、`docs/30-经验教训.md` |
-| T2 证据与交接 | Codex | IMPLEMENTED | `docs/specs/SPEC-157.md`、`docs/specs/README.md`、`docs/15-交接.md` |
+| T1 计划、开发指导与索引 | Codex | VERIFIED | `docs/136-生产性能改进计划.md`、`docs/README.md`、`docs/10-实施路线与交接.md`、`docs/23-测试策略.md`、`docs/30-经验教训.md` |
+| T2 证据与交接 | Codex | VERIFIED | `docs/specs/SPEC-157.md`、`docs/specs/README.md`、`docs/15-交接.md` |
 
 ## 验收
 
@@ -32,3 +32,9 @@ updated: 2026-12-20
 - **命令验证**。从[定向验证入口](../136-生产性能改进计划.md#定向验证入口)提取四条命令，先通过 `load_suite` 核对每个筛选词都有命中，再按原命令运行。采集与导出 2 项、控制与恢复 3 项、工作台状态 4 项、浏览器动作 7 项全部通过，无跳过。后两组分别验证接口和本地 Chromium 夹具，不含页面体验验收或真实站点测速。
 - **开发指导**。[测试策略](../23-测试策略.md#怎样判断测试优化值得做)记录局部和整组冲突时的取舍。[经验教训](../30-经验教训.md#从测试瓶颈追到生产账本)记录如何识别 WAL 文件开销、核对实际强杀对象和解释 CI 耗时。
 - **技能同步**。通用环境维护参考的两处补丁已在 skills 真源提交 `81a2f4d`，对应项目证据为 [SPEC-155](SPEC-155.md) 和 [SPEC-156](SPEC-156.md#故障与回收)。结构、内部链接、本机链接和远端检查通过。未单独评估新会话采用补丁的效果。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`，Windows、Python 3.13.13。从项目目录、实施路线和交接可达现行计划。对照各阶段基线、正确性约束、验证入口与停止条件。复跑采集与导出 2 项、控制与恢复 3 项、工作台状态 4 项和浏览器动作 7 项，均无跳过。复现旧分流脚本对纯文档变更输出 `none`，现行应用、文档和桌面工作流均为手动触发。技能补丁 `81a2f4d` 及结构、链接检查通过。
+
+仓库外复跑日志见 `workbench/spec-followup-acceptance-20261221/`。

@@ -55,42 +55,21 @@ updated: 2026-12-21
 | [SPEC-174](SPEC-174.md) | JSON-LD 商品主体与报价绑定 | implemented | Codex | [规则运行时](../19-采集规则与任务运行时.md) | 见任务与边界 | 规则和运行时本地回归已复跑，待真实站点验收 | [验证记录](SPEC-174.md#验证记录) |
 | [SPEC-169](SPEC-169.md) | GitHub Actions 改为按需运行 | implemented | Codex | [测试策略](../23-测试策略.md#ci-与失败政策) | 见任务与边界 | 本地验证已完成，待按推送 SHA 核对远端触发记录 | [验证记录](SPEC-169.md#验证记录) |
 | [SPEC-158](SPEC-158.md) | P0 采集执行与写入基线测量 | implemented | OpenCode | [136](../136-生产性能改进计划.md) | 见任务与边界 | 7 场景自检通过，`pause100` 距验收要求尚缺两轮 | [执行记录](SPEC-158.md#验证记录) |
-| [SPEC-157](SPEC-157.md) | 生产性能计划与开发经验整理 | implemented | Codex | [性能计划](../136-生产性能改进计划.md) | 见任务与边界 | 四条入口已验证，文档待验收 | [执行记录](SPEC-157.md#验证记录) |
-| [SPEC-156](SPEC-156.md) | 可写 Web 服务的 SQLite WAL 连接生命周期 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 5 项新回归和全量通过，待验收 | [执行记录](SPEC-156.md#验证记录) |
-| [SPEC-155](SPEC-155.md) | Web、构建与运行配置的账本夹具提速 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 构建和运行配置采用新夹具，Web 保留原状，待验收 | [执行记录](SPEC-155.md#验证记录) |
-| [SPEC-154](SPEC-154.md) | 生产账本连接生命周期对照 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 串行与并发对照、备份和强杀恢复通过，待验收 | [执行记录](SPEC-154.md#验证记录) |
+| [SPEC-156](SPEC-156.md) | 可写 Web 服务的 SQLite WAL 连接生命周期 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | WAL 复验及真实写入进程强杀恢复通过，待核对远端 CI | [本地验收复核](SPEC-156.md#本地验收复核) |
 | [SPEC-153](SPEC-153.md) | 日常开发和 CI 统一使用 Python 3.13 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 单版本配置与定向检查完成，待验收 | [执行记录](SPEC-153.md#验证记录) |
-| [SPEC-152](SPEC-152.md) | 工作台 API 测试的账本初始化与连接开销 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 108 项通过，已核对隔离和异常回收，待验收 | [执行记录](SPEC-152.md#验证记录) |
+| [SPEC-152](SPEC-152.md) | 工作台 API 测试的账本初始化与连接开销 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 工作台并行 125 项和隔离复验通过，待核对远端 CI | [本地验收复核](SPEC-152.md#本地验收复核) |
 | [SPEC-151](SPEC-151.md) | 后端分片耗时表复测与取舍 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 三轮对照后采用新表，待验收 | [执行记录](SPEC-151.md#验证记录) |
-| [SPEC-150](SPEC-150.md) | 后端 CI 并行准备 Chromium | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 16 组失败与顺序模拟、app #384 通过，待验收 | [执行记录](SPEC-150.md#验证记录) |
-| [SPEC-149](SPEC-149.md) | 适配器超时、构建预算和租约测试提速 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 定向 114 项与两项反向验证完成，待验收 | [执行记录](SPEC-149.md#验证记录) |
-| [SPEC-148](SPEC-148.md) | 应用 CI 按变更分流与跨目录输入覆盖 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 分流回归与汇总状态组合通过，待验收 | [执行记录](SPEC-148.md#验证记录) |
-| [SPEC-147](SPEC-147.md) | 测试反馈成本与性能优化治理 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 项目与三个 skill 已更新，待验收 | [执行记录](SPEC-147.md#验证记录) |
-| [SPEC-146](SPEC-146.md) | 无状态路由对照与 Web 测试初始化优化 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | Web 70 项串行和并行通过，待验收 | [执行记录](SPEC-146.md#验证记录) |
-| [SPEC-144](SPEC-144.md) | 降低单次 FastAPI 应用创建耗时 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 两版 Python 契约一致，后端 1,218 项通过，待验收 | [执行记录](SPEC-144.md#验证记录) |
-| [SPEC-143](SPEC-143.md) | 浏览器测试按需探测与列表交互等待优化 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 浏览器 26 项、后端 1,213 项通过，待验收 | [执行记录](SPEC-143.md#验证记录) |
-| [SPEC-142](SPEC-142.md) | SQLite 账本初始化单事务与工作台测试提速 | implemented | Codex | [ADR 0003](../adr/0003-任务运行时与并行模型.md) | 见任务与边界 | 回滚、兼容性与后端 1,213 项通过，待验收 | [执行记录](SPEC-142.md#验证记录) |
-| [SPEC-141](SPEC-141.md) | 后端分片缺失耗时估算与配平实测 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 1,209 项三轮对照通过，待验收 | [执行记录](SPEC-141.md#验证记录) |
-| [SPEC-140](SPEC-140.md) | 本地 fork 测试夹具完整读取请求体 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 分段请求及串行 1,204 项通过，待验收 | [执行记录](SPEC-140.md#验证记录) |
-| [SPEC-139](SPEC-139.md) | 后端分组和筛选结果按需并行 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 工作台 108 项和并行全量 1,204 项通过，待验收 | [执行记录](SPEC-139.md#验证记录) |
-| [SPEC-138](SPEC-138.md) | 后端分片成本复核与测试等待优化 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 代理夹具通过，分片已回算，保留原权重，待验收 | [执行记录](SPEC-138.md#验证记录) |
-| [SPEC-137](SPEC-137.md) | 工作台测试拆分与夹具精简 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 71 项页面场景、108 项后端模块回归通过，待验收 | [执行记录](SPEC-137.md#验证记录) |
-| [SPEC-136](SPEC-136.md) | 测试反馈提速与构建技能扫描优化 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 首批本地回归通过，待验收。全量提速待复测 | [执行记录](SPEC-136.md#回退与证据) |
-| [SPEC-130](SPEC-130.md) | 监视模块（占用与运行开销） | implemented | OpenCode | [130](../130-监视模块设计.md) | 按本 spec 任务表；待项目方验收 | 监视后端抽离至 `web/monitor.py`、前端三页签组件拆分与口径／失败态收口完成（2026-12-16）；待项目方验收 | 后端 `test_monitor` 17 项、`test_web` 68 项、`test_feedback` 7 项、`runtime` 孤儿 4 项与 ruff 通过（`api` 全组仅既有订阅夹具时间失败）；前端 verify 117 文件 778 项；8765 三页签几何 PASS 与清理预览走查，证据在仓库外 `workbench/monitor-20261216/` |
 | [SPEC-127](SPEC-127.md) | 通用人工采集 P0：字段蓝图、草稿试跑与候选版本 | in-progress | OpenCode | [127](../127-人工采集规则编辑器设计.md) | 按本 spec 任务表；v2 原型已验收（2026-12-09） | T-01、T-02 已实现（schema 校验 + 草稿存储/API/发布）；下一步 T-03 试跑生产实现，T-04/T-05 后续 | `test_manual_schema` 18 项、`test_manual_drafts` 10 项、后端 `api` 451 项、ruff 通过，OpenAPI 快照已更新；探针结论见 `experiments/manual-engine-probes/` |
 | [SPEC-126](SPEC-126.md) | 构建 Agent 集中控制 | implemented | OpenCode | [126](../126-构建Agent集中控制设计.md) | 按本 spec 任务表；待项目方验收 | 行内暂停／继续／取消、批量控制、`/api/builds/bulk/control` 与页眉构建胶囊已完成 | 后端 `build` 200 项（含 3 项新增）、ruff；前端 110 文件 711 项、verify；8765 走查待补 |
 | [SPEC-125](SPEC-125.md) | 构建记录列表与批量删除 | implemented | OpenCode | [125](../125-构建记录列表与批量删除设计.md) | 按本 spec 任务表；待项目方验收 | 选择列、批量条中的删除、预检与批量删除、`data_cleanups` 审计已完成；与 SPEC-126 共用选择列 | 后端 `api` 442 项、删除专项 11 项、ruff／OpenAPI；前端删除相关 8 项、verify；8765 预检与临时 8898 删除 |
 | [SPEC-123](SPEC-123.md) | 规则版本删除与批量删除 | implemented | OpenCode | [123](../123-规则版本删除与批量管理设计.md) | 按本 spec 任务表；待项目方验收 | 单版本删除、表格／卡片多选、批量预检与清理、可选关联运行彻底删除、子版本血缘降为警告已完成 | 后端 `api` 278 项、ruff／OpenAPI；前端 93 文件 620 项、lint／typecheck／design:check／format:check／build；8765 `n-ff444e03c9a6` 1280／390 走查 |
-| [SPEC-122](SPEC-122.md) | 页眉状态按空间收纳 | implemented | OpenCode | [122](../122-页眉状态按空间收纳设计.md) | 按本 spec 任务表；待项目方验收 | 动态收纳、更多菜单、移除面包屑、39 宽度走查已完成 | 前端 93 文件 618 项、verify；8765 320–1600 走查 |
+| [SPEC-122](SPEC-122.md) | 页眉状态按空间收纳 | implemented | OpenCode | [122](../122-页眉状态按空间收纳设计.md) | 按本 spec 任务表；待项目方验收 | 8765 的 620 像素视口中运行时长与命令按钮重叠，两次复现，AC-03／06 未通过 | [本地验收复核](SPEC-122.md#本地验收复核) |
 | [SPEC-121](SPEC-121.md) | 工作台任务树 A 稿落地 | implemented | OpenCode | [121](../121-工作台任务树A稿落地设计.md) | 按本 spec 任务表；待项目方验收 | 状态优先行、标准／紧凑视图、目录聚合、右键分组和 320px 默认宽度已完成 | 前端 91 文件 601 项、lint／typecheck／design:check／format／build；8765 1440／390／320 走查；证据在仓库外 `workbench/tree-a-20261206/` |
 | [SPEC-116F](SPEC-116F.md) | 工作台首屏与大任务树加载 | implemented | Codex | [116](../116-实时状态刷新与轮询分层设计.md) | 本地实现与自验完成 | 实际并发写入下的加载与刷新延迟待测 | 前端 608、后端 `api` 273、`runtime` 131、Chromium、8765 和同账本对照 |
 | [SPEC-116E](SPEC-116E.md) | 工作台按可见任务更新进度 | implemented | Codex | [116](../116-实时状态刷新与轮询分层设计.md) | 本地实现与自验完成 | 树加载随后由 SPEC-116F 优化 | 前端 608、后端 `api` 272、Chromium、8765 和 300 节点复测 |
 | [SPEC-116D](SPEC-116D.md) | 工作台批量读模型与规模复测 | implemented | Codex | [116](../116-实时状态刷新与轮询分层设计.md) | 本地实现与自验完成 | 数百节点优先限制可见读范围 | 后端 `api` 272、`runtime` 131、Chromium、8765 和 60／300 节点对照 |
 | [SPEC-116C](SPEC-116C.md) | 工作台状态与数据刷新一致性 | implemented | Codex | [116](../116-实时状态刷新与轮询分层设计.md) | 本地实现与自验完成 | 工作台级 SSE 按需复评 | 前端 606、后端 `api` 270、`build` 197、Chromium 外部启动和 8765 走查 |
-| [SPEC-112](SPEC-112.md) | CSV 预览搜索与 URL 采集核查 | implemented | OpenCode | [112](../112-CSV预览搜索与URL采集核查设计.md) | 按 spec 任务表；待项目方验收 | 后端 `api` 251 项、前端 513 项（2 worker）、8765 `web-5cc7728f2978` 搜索／URL 核查／390 走查 | 仓库外 `workbench/spec-112-csv-search-20261205/` |
 | [SPEC-BUILD-TOOLS](SPEC-BUILD-TOOLS.md) | 构建工作区 probe 工具与时间线即时高亮 | implemented | OpenCode | [108](../108-构建工作区常用动作与时间线即时高亮设计.md) | 按 spec 任务表 | 已合入主工作区；真实构建 `build-15f4fec19f1f` 通过，待 8765 验收 | 后端 `build` 168 项、前端 502 项、真实构建 437 秒、本机 HTTP fixture 和组件测试 |
-| [SPEC-109](SPEC-109.md) | 站点地图压缩与浏览器文档读取加固 | implemented | OpenCode | [109](../109-站点地图压缩与浏览器文档读取加固设计.md) | 按 spec 任务表 | 已实现；待项目方验收 | 后端 `all` 835 项、`runtime` 131 项、`browser` 26 项、前端 503 项、`ruff`；新增截断／超大 gzip 和 browser 文档 request 用例 |
-| [SPEC-110](SPEC-110.md) | 构建工作区站点地图探测工具 | implemented | OpenCode | [110](../110-构建工作区站点地图探测工具设计.md) | 按 spec 任务表 | 已实现；待项目方验收 | 后端 `all` 838 项、`build` 171 项、前端 503 项、`ruff`；Modellbahn gzip 子图 28,070 loc、pattern 16,170 匹配 |
 | [SPEC-97](SPEC-97.md) | 构建运行时基线与缺包信号 | implemented | OpenCode | [20](../20-构建环境与依赖基线.md)、[96](../96-Agent活动效率与引擎能力卡设计.md) | 按 spec 任务表 | 待用户验收；构建 Python 接线、`runtime.json`、缺包信号已完成 | 后端 `build` 148 项、临时工作区重入验证；真实构建待补 |
 | [SPEC-98](SPEC-98.md) | Agent 时间线视觉证据与累计耗时 | implemented | OpenCode | [98](../98-Agent时间线视觉证据与累计耗时设计.md) | 按 spec 任务表 | 视觉证据“对话卡片下方 + 默认展开”已验收（2026-12-04）；其余 AC 待整体验收 | 后端 `build` 150 项、`api` 226 项、前端 503 项、8765 `build-6da867b17452` 走查 |
 | [SPEC-102](SPEC-102.md) | Electron 核心壳与环境自检 | implemented | OpenCode | [102](../102-Electron核心打包与环境部署设计.md) | 按 spec 任务表 | 待用户验收；P1 便携版壳、环境检查、runtime／browser 部署脚本和 sidecar 启动链已完成 | 桌面 5 项单测、3 项 Electron E2E、打包版与真实 runtime／browser 安装冒烟 |
@@ -99,11 +78,7 @@ updated: 2026-12-21
 | [SPEC-106](SPEC-106.md) | Electron 依赖扫描与位置选择 | implemented | OpenCode | [105](../105-依赖扫描与位置选择设计.md) | 按 spec 任务表 | 本轮桌面单测 15 项、浏览器配置 9 项和源码版 E2E 3 项通过；托管启动、技能同步和打包版 E2E 待补 | [证据](SPEC-106.md#证据) |
 | [SPEC-83](SPEC-83.md) | Agent 对话时间线与输入提示词 | implemented | OpenCode | [83](../83-Agent对话时间线与输入提示词设计.md) | 按 spec 任务表 | 待用户验收；提示词、ANSI 清理、全部展开、Streamdown、继续先 202、当前轮计时和经典/新版切换已实现 | `workbench/agent-conversation-20261202/` |
 | [SPEC-HARNESS-01](SPEC-HARNESS-01.md) | Harness 中立层 P0：descriptor、capabilities 与会话链接 | implemented | OpenCode | [ADR 0037](../adr/0037-构建Harness中立层与CLI接入.md) | 按 spec 任务表 | 待用户验收；OpenCode 仍为默认，pi／CLI 未接入 | `workbench/harness-p0-20261202/` |
-| [SPEC-81](SPEC-81.md) | 规则源码与空采集任务模板可见 | implemented | OpenCode | [80](../80-任务即规则与运行工作流重设计.md) | 按 spec 任务表 | 待用户验收；当前／候选规则源码、空模板和 CodeViewer 复用已实现；查看器内核已由 SPEC-82 替换 | `workbench/spec-81-rule-source-20261201/` |
-| [SPEC-65E](SPEC-65E.md) | 结果有效性与默认导出白名单 | implemented | OpenCode | [55](../55-数据清理与规则变更设计.md) | 按 spec 任务表 | 待用户验收；T-01～T-04 已实现 | `workbench/spec-65e-result-validity-20261129/` |
 | [SPEC-69](SPEC-69.md) | 构建期资源直读与出口选择 | implemented | OpenCode | [69](../69-构建期资源直读与出口选择设计.md) | 按 spec 任务表 | 待用户验收；T3 真实出口验证待授权 | `workbench/spec-69-egress-20261130/` |
-| [SPEC-71](SPEC-71.md) | 运行详情信息架构重组 | implemented | OpenCode | [71](../71-详情页信息架构重设计.md) | 按 spec 任务表；已实现待用户验收 | 待用户验收；规则版本入口已在运行页内打开抽屉 | 前端 353 项、lint／typecheck／format／build；8765 只读走查 `web-882df4d8a213`；证据见 spec 变更记录（仓库外 `workbench/spec-71-run-detail-20261130/`） |
-| [SPEC-BRAND-QUALITY](SPEC-BRAND-QUALITY.md) | 品牌值质量检查 | implemented | OpenCode | [02](../02-数据标准与导出.md) | 按 spec 任务表；待真实入口验证 | AC-04 真实 8765 质量视图走查待补 | 后端定向 7 项、前端全量 288 项与 lint／typecheck／format／build 通过；见 spec 验证记录 |
 
 ## 已完成规格
 
@@ -111,6 +86,29 @@ updated: 2026-12-21
 
 | 规格 | 标题 | 状态 | 验收日期 | 设计文档 | 证据 |
 | --- | --- | --- | --- | --- | --- |
+| [SPEC-71](SPEC-71.md) | 运行详情信息架构重组 | verified | 2026-12-21 | [71](../71-详情页信息架构重设计.md) | 实际运行详情、深链接、键盘操作和页内抽屉通过。[本地验收复核](SPEC-71.md#本地验收复核) |
+| [SPEC-81](SPEC-81.md) | 规则源码与空采集任务模板可见 | verified | 2026-12-21 | [80](../80-任务即规则与运行工作流重设计.md) | 当前规则、空模板、候选源码和文件边界通过。[本地验收复核](SPEC-81.md#本地验收复核) |
+| [SPEC-112](SPEC-112.md) | CSV 预览搜索与 URL 采集核查 | verified | 2026-12-21 | [112](../112-CSV预览搜索与URL采集核查设计.md) | 实有 6,512 行 CSV 核查、失败跳转和浏览器交互通过。[本地验收复核](SPEC-112.md#本地验收复核) |
+| [SPEC-130](SPEC-130.md) | 监视模块（占用与运行开销） | verified | 2026-12-21 | [130](../130-监视模块设计.md) | 读写实例、存储扫描、选择性清理及账本审计通过。[本地验收复核](SPEC-130.md#本地验收复核) |
+| [SPEC-150](SPEC-150.md) | 后端 CI 并行准备 Chromium | verified | 2026-12-21 | [23](../23-测试策略.md) | 16 种顺序与错误收尾通过，原提交托管通过记录可追踪。[本地验收复核](SPEC-150.md#本地验收复核) |
+| [SPEC-BRAND-QUALITY](SPEC-BRAND-QUALITY.md) | 品牌值质量检查 | verified | 2026-12-21 | [02](../02-数据标准与导出.md) | 实际导出的原品牌值、计数和页面质量提示一致。[本地验收复核](SPEC-BRAND-QUALITY.md#本地验收复核) |
+| [SPEC-157](SPEC-157.md) | 生产性能计划与开发经验整理 | verified | 2026-12-21 | [性能计划](../136-生产性能改进计划.md) | 三个计划的验证入口通过，旧分流与现行手动触发已核对。[本地验收复核](SPEC-157.md#本地验收复核) |
+| [SPEC-155](SPEC-155.md) | Web、构建与运行配置的账本夹具提速 | verified | 2026-12-21 | [23](../23-测试策略.md) | 账本模板隔离、写锁、检查点与后端全量通过。[本地验收复核](SPEC-155.md#本地验收复核) |
+| [SPEC-154](SPEC-154.md) | 生产账本连接生命周期对照 | verified | 2026-12-21 | [23](../23-测试策略.md) | 账本 A/B、实际写入进程强杀与备份恢复复验通过。[本地验收复核](SPEC-154.md#本地验收复核) |
+| [SPEC-149](SPEC-149.md) | 适配器超时、构建预算和租约测试提速 | verified | 2026-12-21 | [23](../23-测试策略.md) | 六项适配器时限、构建预算与租约回归通过。[本地验收复核](SPEC-149.md#本地验收复核) |
+| [SPEC-147](SPEC-147.md) | 测试反馈成本与性能优化治理 | verified | 2026-12-21 | [23](../23-测试策略.md) | 项目测试入口、空筛选与三个 skill 的结构和链接通过。[本地验收复核](SPEC-147.md#本地验收复核) |
+| [SPEC-146](SPEC-146.md) | 无状态路由对照与 Web 测试初始化优化 | verified | 2026-12-21 | [23](../23-测试策略.md) | Web 夹具隔离和惰性初始化复核通过。[本地验收复核](SPEC-146.md#本地验收复核) |
+| [SPEC-144](SPEC-144.md) | 降低单次 FastAPI 应用创建耗时 | verified | 2026-12-21 | [23](../23-测试策略.md) | 189 路径 OpenAPI 完整一致，启动设置和 Git 回归通过。[本地验收复核](SPEC-144.md#本地验收复核) |
+| [SPEC-143](SPEC-143.md) | 浏览器测试按需探测与列表交互等待优化 | verified | 2026-12-21 | [23](../23-测试策略.md) | Chromium 浏览器分组 26 项及回收回归通过。[本地验收复核](SPEC-143.md#本地验收复核) |
+| [SPEC-142](SPEC-142.md) | SQLite 账本初始化单事务与工作台测试提速 | verified | 2026-12-21 | [ADR 0003](../adr/0003-任务运行时与并行模型.md) | 迁移 12 项通过，确认失败回滚、备份和并发重开。[本地验收复核](SPEC-142.md#本地验收复核) |
+| [SPEC-141](SPEC-141.md) | 后端分片缺失耗时估算与配平实测 | verified | 2026-12-21 | [23](../23-测试策略.md) | 缺失估时与分片回归通过，三轮切换证据按原快照复核。[本地验收复核](SPEC-141.md#本地验收复核) |
+| [SPEC-140](SPEC-140.md) | 本地 fork 测试夹具完整读取请求体 | verified | 2026-12-21 | [23](../23-测试策略.md) | 分段 HTTP 明确等到完整 JSON，harness 23 项通过。[本地验收复核](SPEC-140.md#本地验收复核) |
+| [SPEC-139](SPEC-139.md) | 后端分组和筛选结果按需并行 | verified | 2026-12-21 | [23](../23-测试策略.md) | 工作台四分片 125 项通过，空筛选明确失败。[本地验收复核](SPEC-139.md#本地验收复核) |
+| [SPEC-138](SPEC-138.md) | 后端分片成本复核与测试等待优化 | verified | 2026-12-21 | [23](../23-测试策略.md) | 34 项代理夹具通过，原分片实验取舍已复核。[本地验收复核](SPEC-138.md#本地验收复核) |
+| [SPEC-137](SPEC-137.md) | 工作台测试拆分与夹具精简 | verified | 2026-12-21 | [23](../23-测试策略.md) | 工作台前端 99 项与后端 125 项复跑通过。[本地验收复核](SPEC-137.md#本地验收复核) |
+| [SPEC-136](SPEC-136.md) | 测试反馈提速与构建技能扫描优化 | verified | 2026-12-21 | [23](../23-测试策略.md) | 后端分组、技能隔离和前端类型检查入口复核通过。[本地验收复核](SPEC-136.md#本地验收复核) |
+| [SPEC-110](SPEC-110.md) | 构建工作区站点地图探测工具 | verified | 2026-12-21 | [110](../110-构建工作区站点地图探测工具设计.md) | 回环 HTTP 复跑 gzip index、urlset、筛选和失败边界。[本地验收复核](SPEC-110.md#本地验收复核) |
+| [SPEC-109](SPEC-109.md) | 站点地图压缩与浏览器文档读取加固 | verified | 2026-12-21 | [109](../109-站点地图压缩与浏览器文档读取加固设计.md) | 浏览器 gzip 文档读取与运行时大小、错误边界通过复验。[本地验收复核](SPEC-109.md#本地验收复核) |
 | [SPEC-179](SPEC-179.md) | 构建与运行的目标市场与语言快照 | verified | 2026-12-21 | [33](../33-用户工作流与前端信息架构.md) | 有效目标解析、构建目标快照冻结、启动／激活／复跑市场币种语言校验、运行结果与 `language_check` 快照一致；基线定向复现后全部通过；`api` 539 项、`build` 234 项、`runtime` 184 项、前端 verify 125 文件 874 项、ruff、文档与 8765 走查通过；项目方验收通过。见[验证记录](SPEC-179.md#验证记录) |
 | [SPEC-171](SPEC-171.md) | P2 从浏览器启动到首件入账的耗时拆分 | verified | 2026-12-21 | [136](../136-生产性能改进计划.md) | 八组首件耗时对照复核通过，静态探测保留为后续候选。见[验证记录](SPEC-171.md#验证记录) |
 | [SPEC-170](SPEC-170.md) | P2 单次 Chromium 启动就绪探测 | verified | 2026-12-21 | [136](../136-生产性能改进计划.md) | 七组对照及两条故障记录复核通过，保留生产探测。见[验证记录](SPEC-170.md#验证记录) |
@@ -195,6 +193,13 @@ updated: 2026-12-21
 | [SPEC-65A](SPEC-65A.md) | 基于失败候选继续修复 | verified | 2026-11-29 | [65](../65-采集中规则失效与重写链路设计.md) | `workbench/spec-65a-candidate-repair-20261129/` |
 | [SPEC-65B](SPEC-65B.md) | 旧构建上下文回放 | verified | 2026-11-29 | [65](../65-采集中规则失效与重写链路设计.md) | `workbench/spec-65b-session-reuse-20261129/` |
 | [SPEC-64-FILTER](SPEC-64-FILTER.md) | 请求日志高级筛选 | verified | 2026-11-29 | [64](../64-请求日志与任务明细收敛设计.md) | 后端定向 19 项、前端回归与 8765 筛选走查；见 spec 变更记录（2026-11-29 用户验收） |
+
+## 已归档规格
+
+| 规格 | 标题 | 状态 | 归档日期 | 现行入口 |
+| --- | --- | --- | --- | --- |
+| [SPEC-148](SPEC-148.md) | 应用 CI 按变更分流与跨目录输入覆盖 | archived | 2026-12-21 | [手动触发策略](SPEC-169.md) |
+| [SPEC-65E](SPEC-65E.md) | 结果有效性与默认导出白名单 | archived | 2026-12-21 | [任务默认导出](SPEC-178.md) |
 
 ## 编号与放置
 

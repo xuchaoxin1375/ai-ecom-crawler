@@ -2,10 +2,10 @@
 title: 降低单次 FastAPI 应用创建耗时
 spec_id: SPEC-144
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../23-测试策略.md
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # SPEC-144 降低单次 FastAPI 应用创建耗时
@@ -16,9 +16,9 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 路由签名、启动设置和 Git 快照 | Codex | IMPLEMENTED | `app/src/ecom_crawler/web/app.py`、`app/src/ecom_crawler/web/*_api.py`、`app/src/ecom_crawler/runtime/store.py`、`app/src/ecom_crawler/runtime/identity.py` |
-| T2 兼容性回归 | Codex | IMPLEMENTED | `app/tests/test_identity.py`、`app/tests/test_store_migrations.py`、`app/tests/test_web.py` |
-| T3 对照与交接 | Codex | IMPLEMENTED | `docs/specs/SPEC-144.md`、`docs/specs/README.md`、`docs/15-交接.md` |
+| T1 路由签名、启动设置和 Git 快照 | Codex | VERIFIED | `app/src/ecom_crawler/web/app.py`、`app/src/ecom_crawler/web/*_api.py`、`app/src/ecom_crawler/runtime/store.py`、`app/src/ecom_crawler/runtime/identity.py` |
+| T2 兼容性回归 | Codex | VERIFIED | `app/tests/test_identity.py`、`app/tests/test_store_migrations.py`、`app/tests/test_web.py` |
+| T3 对照与交接 | Codex | VERIFIED | `docs/specs/SPEC-144.md`、`docs/specs/README.md`、`docs/15-交接.md` |
 
 ## 验收
 
@@ -46,3 +46,9 @@ updated: 2026-12-20
 - Git 快照用 `status --porcelain=v2 --branch --no-ahead-behind`，正常检出仅一次调用。临时仓库分别核对无提交、未跟踪、已暂存、干净、游离 HEAD、文件已修改六种状态，与原两条命令结果一致。状态命令失败仍尝试读取提交号。
 - 五个启动设置从五次读连接减到一次。保留按键查询、缺表旧库、CLI 覆盖和设置接口的即时查询。新增双应用回归，核对每个实例只读一次启动配置、开发免认证设置及任务计数彼此隔离。
 - Python 3.11 定向执行 `runtime -k test_identity. -k test_store_migrations. -q` 17 项，API 启动、并发配置与访问控制筛选 7 项通过。Python 3.13 默认 `all -q` 共 1,218 项通过，无跳过。四片 61.06、63.27、62.51、61.96 秒，含启动 64.34 秒。Ruff 通过。本轮新增五项测试，全量是单次回归，不能据此推算长期提速幅度。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`，Windows、Python 3.13.13。从临时账本创建应用并生成 OpenAPI，与已跟踪快照完整相等，共 189 个路径。启动设置快照和 Git 单次状态读取的回归随 `all -q` 1,289 项通过。性能和 3.11 兼容记录保留为原快照实测，现行日常验收使用 3.13。
+
+仓库外复跑日志见 `workbench/spec-followup-acceptance-20261221/`。

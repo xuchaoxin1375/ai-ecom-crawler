@@ -2,10 +2,10 @@
 title: 生产账本连接生命周期对照
 spec_id: SPEC-154
 document_type: spec
-status: implemented
+status: verified
 owner: Codex
 design: ../23-测试策略.md
-updated: 2026-12-20
+updated: 2026-12-21
 ---
 
 # SPEC-154 生产账本连接生命周期对照
@@ -16,8 +16,8 @@ updated: 2026-12-20
 
 | 任务 | 负责人 | 状态 | 允许修改 |
 | --- | --- | --- | --- |
-| T1 临时账本实验 | Codex | IMPLEMENTED | 进程内实验，结果写入本规格 |
-| T2 证据与交接 | Codex | IMPLEMENTED | `docs/specs/SPEC-154.md`、`docs/specs/README.md`、`docs/15-交接.md` |
+| T1 临时账本实验 | Codex | VERIFIED | 进程内实验，结果写入本规格 |
+| T2 证据与交接 | Codex | VERIFIED | `docs/specs/SPEC-154.md`、`docs/specs/README.md`、`docs/15-交接.md` |
 
 ## 验收
 
@@ -37,3 +37,9 @@ updated: 2026-12-20
 B 关闭前 WAL 文件为 1,932,312 字节，关闭后均已回收。另用子进程提交一项设置，再持有未提交的任务更新事务。此时经 SQLite Backup API 备份，再终止写库进程。首次仅终止 Windows 虚拟环境启动器，未确认实际写库进程退出，该次不计恢复证据。按[修正后的强杀方法](SPEC-156.md#故障与回收)复测原型，核对写库进程和启动器均退出且 WAL 非空后再重开。备份和重开的源库均保留已提交设置，任务仍在排队，完整性均为 `ok`。空闲连接存续时独立连接执行截断检查点返回 `(0,0,0)`。自动检查点 1,000 页，`synchronous=2`，未调整持久化。
 
 **结论**。优先在可写 Web 服务生命周期内使用一个空闲连接。继续由各线程独立打开业务连接，保持事务、租约和备份边界。只读和短命令维持现状。避免全局连接池与线程间共享。长期运行会保留 WAL 文件，迁移、替换主库前仍需停服，在线备份必须使用 SQLite Backup API。上述数据只反映本机账本路径，不含网络、浏览器或解析时间。
+
+## 本地验收复核
+
+2026-12-21，基线 `2000207`，Windows、Python 3.13.13。用同一 4 任务、每任务 10 件的受控负载交错复跑 A、B 各三轮。串行用时中位数 2.686 → 0.734 秒，四线程 1.238 → 0.884 秒。每轮复核计数、租约清理、完整性和 WAL 回收。另终止实际写入进程，源库与在线备份均保留已提交设置、维持排队状态且 `integrity_check` 为 `ok`。数据只代表本机合成负载。
+
+仓库外复跑日志见 `workbench/spec-followup-acceptance-20261221/`。
