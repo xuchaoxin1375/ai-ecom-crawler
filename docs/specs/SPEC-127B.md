@@ -84,7 +84,7 @@ flowchart LR
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | T-00 设计收口与规格确认 | 协调者 | `docs/127-人工采集规则编辑器设计.md`、`docs/144-通用人工采集前端交互审查与推进计划.md`、本页及索引与交接页 | 实现代码与运行数据；不把用户未确认的设计写成已实现 | 无 | 2026-12-29 补充翻页配置、新建草稿／空状态、保存试跑、点选来源语义与 AC-10；用户确认四项推荐取舍，规格转 `approved` | 文档链接、示例与导出检查 | [审查与推进计划](../144-通用人工采集前端交互审查与推进计划.md) | VERIFIED（2026-12-29 用户确认） |
 | T-01 manual-v1 schema、编译与求值 | OpenCode | `app/src/ecom_crawler/manual/schema.py`、新增 `manual/plan.py`／`manual/evaluate.py`、`app/tests/test_manual_schema.py`、`test_manual_evaluate.py`、`app/tests/run.py`（manual 分组登记） | 商品 schema 与 `validate_product`、商品运行路径；只复用 `executor/extract.py`／`executor/transforms.py` 既有语义，必要薄封装仅新增不改变旧行为 | T-00 | AC-02、AC-03、AC-05 服务端口径 | 新增 schema／求值测试与 `ruff` | [T-01 验证记录](#t-01-manual-v1-schema编译与求值) | VERIFIED（2026-12-29 用户验收） |
-| T-02 样本、预览点选与选择器校验 | OpenCode | 新增 `manual/sampling.py`（或并入 `manual/service.py`）、`manual/service.py`（草稿迁移与样本入口）、`runtime/store_base.py`／`runtime/store.py`、`web/manual_api.py`、`web/schemas.py`、`app/schemas/openapi.json`、相关测试 | 不改现有抓取策略语义、出口与范围规则、任务归档；不保存 Cookie／凭据；不写商品运行结果 | T-01 | AC-04 | 样本范围／失败／清理、沙箱净化、选择器校验与不写任务测试 | 测试记录 | IN_PROGRESS |
+| T-02 样本、预览点选与选择器校验 | OpenCode | 新增 `manual/sampling.py`（或并入 `manual/service.py`）、`manual/service.py`（草稿迁移与样本入口）、`runtime/store_base.py`／`runtime/store.py`、`web/manual_api.py`、`web/schemas.py`、`app/schemas/openapi.json`、相关测试 | 不改现有抓取策略语义、出口与范围规则、任务归档；不保存 Cookie／凭据；不写商品运行结果 | T-01 | AC-04 | 样本范围／失败／清理、沙箱净化、选择器校验与不写任务测试 | [T-02 验证记录](#t-02-样本预览点选与选择器校验) | IMPLEMENTED（待项目方验收） |
 | T-03 试跑、证据、发布与激活接入 | 待认领 | 新增 `manual/trials.py`（或并入 service）、`manual/service.py`、`runtime/store*.py` 相关方法、`web/manual_api.py`、`web/workbench_api.py` 的激活校验接入、`app/tests/test_manual_drafts.py`、`test_manual_trials.py` | 商品候选发布与激活语义、构建记录、任务版本审计结构；不新增独立激活 API | T-01、T-02 | AC-05、AC-06 | 试跑／证据失效／发布阻断与去重／激活门禁测试，既有激活回归 | 测试记录 | PLANNED |
 | T-04 manual 运行、通用记录与导出 | 待认领 | `runtime/models.py`、新增 `runtime/manual_runner.py` 或运行时分流点、`runtime/runner.py`／`worker.py` 分流薄入口、`runtime/store*.py`、`web/tasks_api.py`、`web/task_views.py`、相关导出与清理代码、`app/tests/test_manual_runtime.py` 等 | 商品运行管线既有语义、商品任务读模型与 CSV 列；不复制第二套任务状态机；不改变现有默认导出与清理语义 | T-01、T-03 | AC-07 | 运行与导出测试、暂停／恢复／崩溃重算、商品回归 | 测试记录 | PLANNED |
 | T-05 前端编辑器与 8765 走查 | 待认领 | 新增 `app/frontend/src/features/manual/`、`src/lib/api*.ts` 类型与调用、路由入口、任务详情规则页签入口、设置开关入口、对应测试 | 共享组件契约（复用 `components/ui`，不手写第二套表格／选择器／按钮）；商品页面与任务树行为 | T-02、T-03 契约冻结后联调；可用 mock 先行，但交付前去 mock | AC-08 | `npm run verify`；8765 实际入口多状态与滚动走查 | 截图与走查记录放仓库外证据目录 | PLANNED |
@@ -125,6 +125,25 @@ flowchart LR
 | 静态检查 | `python -m uv run --project app --extra dev --frozen --no-sync ruff check app`：通过 |
 | 范围边界 | 仅新增／演进 manual schema、编译与求值及测试；未改商品 schema、`validate_product`、`executor/extract.py` 或 `executor/transforms.py`。既有 `manual-v0` 草稿服务、API 与 `manual-` 命名空间尚未切换为 `manual-v1`（按任务表归 T-02／T-03），因此 AC-02 的草稿 CRUD 切换与 AC-05 的证据持久化不在本次声明通过范围 |
 | 后续动作 | 待用户验收 T-01；T-02（样本抓取、净化预览与选择器校验）尚未开始 |
+
+### T-02 样本、预览点选与选择器校验
+
+2026-12-29，Windows，Python 3.13；未访问真实站点、未调用模型。实现落点：
+
+- `app/src/ecom_crawler/manual/sampling.py`：复用 `net_guard` 做公开 HTTP(S) 与任务站点范围校验（请求地址与重定向最终地址），经现有 `FetcherSession`／`ScraplingFetcher`（static）与 `BrowserFetcher`（browser）抓取样页并传递代理、限速、延迟与超时；挑战页、登录页、非 HTML、空响应、超大响应与传输异常映射为结构化 `SampleError`。样本文件写入数据目录 `manual_samples/` 私有相对路径（原子写、权限 0600、路径逃逸校验），不返回原始响应头、Cookie、内部路径或凭据。净化预览移除站点脚本、内嵌框架、表单动作、事件属性、危险 URL 与不安全 `data:` 内容，保留安全链接与图片，并注入 CSP、`base` 与 `no-referrer`。选择器校验复用 `parse_selector`／`select_elements`／`ScopedHtmlPage` 与真实提取器，支持行／字段、CSS／XPath（字段 XPath 必须相对）、属性、命中数与样例预览，返回 `NO_ROWS`／`NO_MATCH`／`ATTRIBUTE_MISSING`／`EMPTY_VALUE`／`MULTI_MATCH` 诊断及截断标记；目标指纹对代理地址只保存哈希。
+- `app/src/ecom_crawler/manual/service.py`：新草稿使用 `manual-v1` 空结构与任务现有 `rule_id`；旧 `manual-v0` 草稿只读标注 `legacy`／`read_only`，更新与发布返回 `LEGACY_DRAFT_READ_ONLY`；删除草稿清理样本记录与私有文件。样本入口支持创建、列表、预览与失败保留旧样本（失败详情附 `previous_sample` 并标 `stale`）；任务目标变化使旧样本过期；每草稿仅保留最近 5 个样本并删除淘汰文件；样本并发用信号量限制（默认 2，超限 `SAMPLE_BUSY` 429）；任务节点的代理、限速和延迟配置传入抓取。发布仍只做 `manual-v1` schema 级候选检查，试跑证据、阻断／警告与激活接入归 T-03。
+- `app/src/ecom_crawler/runtime/store_base.py`／`runtime/store.py`：新增 `manual_samples` 表与创建、读取、列表、陈旧标记、保留裁剪、随草稿删除方法；`delete_manual_draft` 同事务删除该草稿样本行。
+- `app/src/ecom_crawler/web/manual_api.py`、`web/schemas.py`、`web/app.py`、`app/schemas/openapi.json`：新增样本列表／创建／读取与选择器校验路由和请求模型；只读客户端可调用不写账本的 `selector-check`（全局只读守卫放行），样本创建仍返回 `READ_ONLY`；功能开关关闭时所有人工采集接口返回 404；OpenAPI 快照已重新生成。
+- `app/tests/test_manual_samples.py`（20 项）与 `app/tests/test_manual_drafts.py`（11 项）：覆盖范围拒绝、重定向越界、挑战／登录／非 HTML／超大／空响应／传输失败、旧样本保留与失效、私有文件与删除清理、保留 5 个裁剪、目标变化过期、行／字段／XPath／属性选择器校验与截断、只读与关闭开关、并发忙、legacy 草稿只读、草稿 v1 绑定任务 `rule_id`、revision 冲突与发布去重，以及只读不写任务／结果／样本。
+
+| 范围 | 实测结果 |
+| --- | --- |
+| `manual` 分组 | `python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py manual -q`：92 项通过（schema／plan 35、evaluate 26、drafts 11、samples 20） |
+| 相关 API 回归 | `... python app/tests/run.py api -k test_web -q`：96 项通过（含 `test_web` 与相关代理路由测试） |
+| 账本迁移回归 | `... python app/tests/run.py runtime -k test_store_migrations -q`：12 项通过 |
+| 静态检查与快照 | `ruff check app` 通过；`python -m uv run --project app --extra dev --frozen --no-sync python app/tools/export_openapi.py` 已更新 `app/schemas/openapi.json`，`test_openapi_exposes_feedback_contract` 通过 |
+| 范围边界 | 未执行真实站点抓取（浏览器／静态引擎均以本地替身或单测验证）；试跑证据、发布阻断／警告与激活接入尚未实现（T-03）；未改商品运行路径、任务状态机或结果导出 |
+| 后续动作 | 待项目方验收 T-02；通过后认领 T-03（试跑、证据、发布与激活接入） |
 
 ## 停止条件
 
