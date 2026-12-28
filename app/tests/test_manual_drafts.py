@@ -5,11 +5,12 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
 from ecom_crawler.manual.schema import empty_document as legacy_empty_document
-from ecom_crawler.runtime.models import Task
+from ecom_crawler.runtime.models import FetchResult, WorkbenchNode, WorkbenchTaskDef
 from ecom_crawler.runtime.store import TaskStore
 from ecom_crawler.web.app import create_app
 
@@ -18,6 +19,12 @@ CLIENT_HEADERS = {
     "Origin": "http://127.0.0.1:8765",
     "X-Requested-With": "XMLHttpRequest",
 }
+
+SAMPLE_HTML = b"""<!doctype html><html><head><title>Shop</title></head><body>
+<ul class="products">
+  <li class="card"><h2 class="title">Alpha</h2><a href="/p/alpha">Voir</a></li>
+  <li class="card"><h2 class="title">Beta</h2><a href="/p/beta">Voir</a></li>
+</ul></body></html>"""
 
 
 def publishable_document(rule_id: str, title_label: str = "标题") -> dict:
@@ -61,14 +68,36 @@ class ManualDraftApiTests(unittest.TestCase):
         self.out_root = self.root / "out"
         self.rules_dir = self.root / "rules"
         self.store = TaskStore(self.db_path)
-        self.store.create_task(
-            Task(
-                task_id="task-1",
-                plan_id="task-task-1",
-                plan_version="2026.12.01-3",
-                task_type="product",
-                state="DRAFT",
-            )
+        self.store.create_workbench_task(
+            WorkbenchNode(node_id="task-1", node_type="task", name="Sample Shop"),
+            WorkbenchTaskDef(
+                node_id="task-1",
+                input_url="https://shop.example/catalog",
+                domain="shop.example",
+                site_key="shop.example",
+                rule_id="task-task-1",
+                rule_version="2026.12.01-3",
+                rule_path="",
+                country="FR",
+                language="fr",
+                market="FR",
+                proxy=None,
+            ),
+        )
+        self.guard = mock.patch(
+            "ecom_crawler.manual.sampling.validate_public_http_url",
+            side_effect=lambda value, **kwargs: value,
+        )
+        self.guard.start()
+        self.addCleanup(self.guard.stop)
+        self.fetch_patch = mock.patch("ecom_crawler.manual.service.fetch_sample_page")
+        self.fetch_mock = self.fetch_patch.start()
+        self.addCleanup(self.fetch_patch.stop)
+        self.fetch_mock.side_effect = lambda url, **kwargs: FetchResult(
+            status=200,
+            url=url,
+            body=SAMPLE_HTML,
+            meta={"content_type": "text/html"},
         )
         self.client = TestClient(
             create_app(self.db_path, self.out_root, self.rules_dir),
@@ -87,6 +116,33 @@ class ManualDraftApiTests(unittest.TestCase):
 
     def _create(self) -> dict:
         response = self.client.post("/api/tasks/task-1/manual-drafts", json={})
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()
+
+    def _update(self, draft_id: str, document: dict, revision: int) -> dict:
+        response = self.client.put(
+            f"/api/manual-drafts/{draft_id}",
+            json={"document": document, "revision": revision},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def _sample(self, draft_id: str) -> str:
+        response = self.client.post(
+            f"/api/manual-drafts/{draft_id}/samples", json={}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()["sample"]["sample_id"]
+
+    def _trial(self, draft_id: str, revision: int, sample_id: str) -> dict:
+        response = self.client.post(
+            f"/api/manual-drafts/{draft_id}/trials",
+            json={
+                "revision": revision,
+                "sample_id": sample_id,
+                "verify_advance": False,
+            },
+        )
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()
 
@@ -187,6 +243,9 @@ class ManualDraftApiTests(unittest.TestCase):
             json={"document": document, "revision": 1},
         )
         self.assertEqual(put.status_code, 200, put.text)
+        sample_id = self._sample(draft["draft_id"])
+        trial = self._trial(draft["draft_id"], 2, sample_id)
+        self.assertTrue(trial["passed"], trial)
 
         published = self.client.post(
             f"/api/manual-drafts/{draft['draft_id']}/publish", json={"note": "v1"}
@@ -194,6 +253,7 @@ class ManualDraftApiTests(unittest.TestCase):
         self.assertEqual(published.status_code, 200, published.text)
         body = published.json()
         self.assertFalse(body["deduped"])
+        self.assertEqual(body["trial_id"], trial["trial_id"])
         self.assertRegex(body["rule_version"], r"^\d{4}\.\d{2}\.\d{2}-\d+$")
         rule_file = self.rules_dir / f"{draft['rule_id']}-{body['rule_version']}.yaml"
         self.assertTrue(rule_file.is_file(), rule_file)
@@ -218,20 +278,20 @@ class ManualDraftApiTests(unittest.TestCase):
         self._enable()
         draft = self._create()
         document = publishable_document(draft["rule_id"])
-        self.client.put(
-            f"/api/manual-drafts/{draft['draft_id']}",
-            json={"document": document, "revision": 1},
-        )
+        self._update(draft["draft_id"], document, 1)
+        sample_id = self._sample(draft["draft_id"])
+        first_trial = self._trial(draft["draft_id"], 2, sample_id)
         first = self.client.post(
             f"/api/manual-drafts/{draft['draft_id']}/publish", json={}
         ).json()
+        self.assertFalse(first["deduped"])
+        self.assertEqual(first["trial_id"], first_trial["trial_id"])
 
         changed = publishable_document(draft["rule_id"], title_label="标题（修订）")
         revision = self.client.get(f"/api/manual-drafts/{draft['draft_id']}").json()["revision"]
-        self.client.put(
-            f"/api/manual-drafts/{draft['draft_id']}",
-            json={"document": changed, "revision": revision},
-        )
+        updated = self._update(draft["draft_id"], changed, revision)
+        second_trial = self._trial(draft["draft_id"], updated["revision"], sample_id)
+        self.assertTrue(second_trial["passed"], second_trial)
         second = self.client.post(
             f"/api/manual-drafts/{draft['draft_id']}/publish", json={}
         ).json()

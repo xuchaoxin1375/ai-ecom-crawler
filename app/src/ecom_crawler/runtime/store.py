@@ -1844,6 +1844,14 @@ class TaskStore(
                     connection.execute(
                         "DELETE FROM manual_samples WHERE draft_id = ?", (draft_id,)
                     )
+                    # Unpublished evidence belongs to the draft; published
+                    # evidence stays for candidate audit until the candidate
+                    # itself is cleaned up.
+                    connection.execute(
+                        "DELETE FROM manual_trials WHERE draft_id = ?"
+                        " AND published_rule_version IS NULL",
+                        (draft_id,),
+                    )
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -1985,3 +1993,156 @@ class TaskStore(
                 connection.rollback()
                 raise
         return [self._manual_sample_from_row(row) for row in excess]
+
+    # -- manual trials (SPEC-127B T-03) --------------------------------------
+    @staticmethod
+    def _manual_trial_from_row(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "trial_id": row["trial_id"],
+            "draft_id": row["draft_id"],
+            "node_id": row["node_id"],
+            "rule_id": row["rule_id"],
+            "revision": int(row["revision"]),
+            "document_sha256": row["document_sha256"],
+            "compiler_version": row["compiler_version"],
+            "target_fingerprint": row["target_fingerprint"],
+            "sample_id": row["sample_id"],
+            "sample_sha256": row["sample_sha256"],
+            "engine": row["engine"],
+            "verify_advance": bool(row["verify_advance"]),
+            "passed": bool(row["passed"]),
+            "summary": json.loads(row["summary_json"]),
+            "created_at": row["created_at"],
+            "published_rule_version": row["published_rule_version"],
+            "published_rule_sha256": row["published_rule_sha256"],
+            "published_at": row["published_at"],
+        }
+
+    def create_manual_trial(
+        self,
+        *,
+        trial_id: str,
+        draft_id: str,
+        node_id: str,
+        rule_id: str,
+        revision: int,
+        document_sha256: str,
+        compiler_version: str,
+        target_fingerprint: str,
+        sample_id: str,
+        sample_sha256: str,
+        engine: str,
+        verify_advance: bool,
+        passed: bool,
+        summary: dict[str, Any],
+    ) -> dict[str, Any]:
+        if self.read_only:
+            raise RuntimeError("task ledger is read-only")
+        now = utc_now()
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO manual_trials ("
+                " trial_id, draft_id, node_id, rule_id, revision,"
+                " document_sha256, compiler_version, target_fingerprint,"
+                " sample_id, sample_sha256, engine, verify_advance, passed,"
+                " summary_json, created_at"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    trial_id,
+                    draft_id,
+                    node_id,
+                    rule_id,
+                    int(revision),
+                    document_sha256,
+                    compiler_version,
+                    target_fingerprint,
+                    sample_id,
+                    sample_sha256,
+                    engine,
+                    1 if verify_advance else 0,
+                    1 if passed else 0,
+                    json.dumps(summary, ensure_ascii=False),
+                    now,
+                ),
+            )
+        created = self.get_manual_trial(trial_id)
+        if created is None:
+            raise RuntimeError("manual trial insert was not visible")
+        return created
+
+    def get_manual_trial(self, trial_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM manual_trials WHERE trial_id = ?",
+                (trial_id,),
+            ).fetchone()
+        return self._manual_trial_from_row(row) if row else None
+
+    def list_manual_trials(
+        self, draft_id: str, *, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM manual_trials WHERE draft_id = ?"
+                " ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                (draft_id, max(1, int(limit))),
+            ).fetchall()
+        return [self._manual_trial_from_row(row) for row in rows]
+
+    def get_latest_manual_trial(self, draft_id: str) -> dict[str, Any] | None:
+        trials = self.list_manual_trials(draft_id, limit=1)
+        return trials[0] if trials else None
+
+    def find_published_manual_trial(
+        self,
+        rule_id: str,
+        rule_version: str,
+        sha256: str | None = None,
+    ) -> dict[str, Any] | None:
+        query = (
+            "SELECT * FROM manual_trials WHERE rule_id = ?"
+            " AND published_rule_version = ?"
+        )
+        values: list[Any] = [rule_id, rule_version]
+        if sha256 is not None:
+            query += " AND published_rule_sha256 = ?"
+            values.append(sha256)
+        query += " ORDER BY created_at DESC, rowid DESC LIMIT 1"
+        with self._connect() as connection:
+            row = connection.execute(query, values).fetchone()
+        return self._manual_trial_from_row(row) if row else None
+
+    def has_manual_rule_trials(self, rule_id: str, rule_version: str) -> bool:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT 1 FROM manual_trials WHERE rule_id = ?"
+                " AND published_rule_version = ? LIMIT 1",
+                (rule_id, rule_version),
+            ).fetchone()
+        return row is not None
+
+    def bind_manual_trial_to_rule(
+        self,
+        trial_id: str,
+        *,
+        rule_id: str,
+        rule_version: str,
+        sha256: str,
+        published_at: str | None = None,
+    ) -> dict[str, Any]:
+        if self.read_only:
+            raise RuntimeError("task ledger is read-only")
+        now = published_at or utc_now()
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE manual_trials SET published_rule_version = ?,"
+                " published_rule_sha256 = ?, published_at = ?"
+                " WHERE trial_id = ? AND rule_id = ?",
+                (rule_version, sha256, now, trial_id, rule_id),
+            )
+            if cursor.rowcount != 1:
+                raise RuntimeError(f"manual trial was not bound: {trial_id}")
+        updated = self.get_manual_trial(trial_id)
+        if updated is None:
+            raise RuntimeError("manual trial disappeared after binding")
+        return updated

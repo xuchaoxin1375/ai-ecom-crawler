@@ -128,6 +128,9 @@ def register_workbench_routes(
     per_domain_rps: float,
     builds_disabled: bool,
     activation_validation_error: Callable[..., Any],
+    manual_activation_validation: (
+        Callable[[str, RuleVersion], tuple[bool, tuple[str, str] | None]] | None
+    ) = None,
     build_summary: Callable[[str | None], dict[str, Any] | None],
     require_file_hash: Callable[[RuleVersion], str | None],
     require_task: Callable[[str], Task],
@@ -454,9 +457,16 @@ def register_workbench_routes(
                 f"任务规则版本不存在：{definition.rule_id}@{payload.rule_version}",
                 404,
             )
-        gate_error = activation_validation_error(
-            target, payload.feedback_id or target.source_feedback_id
-        )
+        gate_error: tuple[str, str] | None = None
+        manual_handled = False
+        if manual_activation_validation is not None:
+            manual_handled, gate_error = manual_activation_validation(
+                node_id, target
+            )
+        if not manual_handled:
+            gate_error = activation_validation_error(
+                target, payload.feedback_id or target.source_feedback_id
+            )
         if gate_error is not None:
             code, message = gate_error
             raise _error(

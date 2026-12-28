@@ -689,6 +689,14 @@ class ManualSelectorCheckRequest(BaseModel):
     attr: str | None = Field(default=None, max_length=100)
 
 
+class ManualTrialCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: StrictInt = Field(ge=1)
+    sample_id: str = Field(min_length=1, max_length=80)
+    verify_advance: StrictBool = False
+
+
 class SubscriptionAccountCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

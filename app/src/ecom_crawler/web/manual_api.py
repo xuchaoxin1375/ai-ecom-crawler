@@ -16,6 +16,7 @@ from ..manual.service import (
     ManualPublishBlocked,
     ManualRevisionConflict,
     ManualRulesUnavailable,
+    ManualTrialStale,
     ManualValidationError,
     issues_payload,
     manual_enabled,
@@ -30,6 +31,7 @@ from .schemas import (
     ManualSampleCreateRequest,
     ManualSelectorCheckRequest,
     ManualSettingsRequest,
+    ManualTrialCreateRequest,
 )
 
 
@@ -55,7 +57,7 @@ def register_manual_routes(
     rules: Path | None,
     read_only: bool,
     per_domain_rps: float = 1.0,
-) -> None:
+) -> ManualDraftService:
     service = ManualDraftService(
         store,
         rules,
@@ -185,7 +187,11 @@ def register_manual_routes(
                 "PUBLISH_BLOCKED",
                 str(exc),
                 422,
-                {"issues": issues_payload(exc.issues)},
+                {
+                    "issues": issues_payload(exc.issues),
+                    "blockers": issues_payload(exc.blockers),
+                    "warnings": issues_payload(exc.warnings),
+                },
             ) from exc
         except ManualRulesUnavailable as exc:
             raise _error("RULES_DIR_UNAVAILABLE", str(exc), 409) from exc
@@ -256,3 +262,33 @@ def register_manual_routes(
             ) from exc
         except SampleError as exc:
             raise _sample_error(exc) from exc
+
+    @app.post("/api/manual-drafts/{draft_id}/trials", status_code=201)
+    def create_manual_trial(
+        draft_id: str, payload: ManualTrialCreateRequest
+    ) -> dict[str, Any]:
+        _require_manual_writable()
+        try:
+            return _manual_service().create_trial(
+                draft_id,
+                revision=payload.revision,
+                sample_id=payload.sample_id,
+                verify_advance=payload.verify_advance,
+            )
+        except ManualNotFound as exc:
+            raise _error("NOT_FOUND", str(exc), 404) from exc
+        except ManualDraftLegacy as exc:
+            raise _legacy_error(exc) from exc
+        except ManualTrialStale as exc:
+            raise _error("TRIAL_STALE", str(exc), 409, exc.details) from exc
+        except ManualValidationError as exc:
+            raise _error(
+                "VALIDATION_ERROR",
+                str(exc),
+                422,
+                {"issues": issues_payload(exc.issues)},
+            ) from exc
+        except SampleError as exc:
+            raise _sample_error(exc) from exc
+
+    return service

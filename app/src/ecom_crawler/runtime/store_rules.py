@@ -1437,6 +1437,11 @@ class RuleStoreMixin:
                     "DELETE FROM rule_versions WHERE rule_id = ? AND rule_version = ?",
                     (rule_id, rule_version),
                 )
+                connection.execute(
+                    "DELETE FROM manual_trials WHERE rule_id = ?"
+                    " AND published_rule_version = ?",
+                    (rule_id, rule_version),
+                )
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -1552,6 +1557,11 @@ class RuleStoreMixin:
                     )
                     connection.execute(
                         "DELETE FROM rule_versions WHERE rule_id = ? AND rule_version = ?",
+                        (rule_id, rule_version),
+                    )
+                    connection.execute(
+                        "DELETE FROM manual_trials WHERE rule_id = ?"
+                        " AND published_rule_version = ?",
                         (rule_id, rule_version),
                     )
                     cleanups.append(cleanup)

@@ -449,6 +449,144 @@ def login_suspected(result: FetchResult) -> bool:
     return any(marker in title for marker in _LOGIN_TITLE_MARKERS)
 
 
+@dataclass(frozen=True)
+class ValidatedFetchPage:
+    """A fetched page that passed scope, status, size and HTML checks."""
+
+    requested_url: str
+    final_url: str
+    status: int
+    content_type_header: str
+    content_type: str
+    body: bytes
+    meta: dict[str, Any]
+    engine: str
+
+    def as_fetch_result(self) -> FetchResult:
+        return FetchResult(
+            status=self.status,
+            url=self.final_url,
+            body=self.body,
+            meta=dict(self.meta),
+        )
+
+
+def validate_fetched_page(
+    result: Any,
+    *,
+    requested_url: str,
+    scope: TaskScope,
+    engine: str,
+) -> ValidatedFetchPage:
+    """Apply the shared sample/next-page checks to one fetch result.
+
+    Error codes and details are intentionally limited to safe metadata; raw
+    headers, cookies and transport exception text never leave this boundary.
+    """
+    final_url = str(getattr(result, "url", "") or requested_url).strip()
+    try:
+        final_url = validate_sample_url(final_url, scope)
+    except SampleError as exc:
+        exc.details.setdefault("stage", "final_url")
+        raise
+    status = int(getattr(result, "status", 0) or 0)
+    meta = result.meta if isinstance(result.meta, dict) else {}
+    content_type_header = str(meta.get("content_type") or "")
+    content_type = content_type_header.split(";")[0].strip().lower()
+    body = bytes(getattr(result, "body", b"") or b"")
+    error_text = str(getattr(result, "error", "") or "")
+    if error_text or status == 0:
+        lowered_error = error_text.lower()
+        if "timeout" in lowered_error or "timed out" in lowered_error:
+            reason = "timeout"
+        elif status == 0:
+            reason = "network_error"
+        else:
+            reason = "fetch_error"
+        raise SampleError(
+            "SAMPLE_FETCH_FAILED",
+            "样本抓取失败",
+            status_code=502,
+            details={
+                "reason": reason,
+                "http_status": status,
+                "engine": engine,
+            },
+        )
+    if challenge_suspected(result):
+        raise SampleError(
+            "SAMPLE_BLOCKED",
+            "样本页面需要人工验证或属于挑战页",
+            status_code=409,
+            details={
+                "reason": "challenge",
+                "http_status": status,
+                "engine": engine,
+            },
+        )
+    if login_suspected(result):
+        raise SampleError(
+            "SAMPLE_BLOCKED",
+            "样本页面要求登录，无法作为公开样本",
+            status_code=409,
+            details={
+                "reason": "login",
+                "http_status": status,
+                "engine": engine,
+            },
+        )
+    if status < 200 or status >= 300:
+        raise SampleError(
+            "SAMPLE_FETCH_FAILED",
+            "样本抓取失败",
+            status_code=502,
+            details={
+                "reason": "http_status",
+                "http_status": status,
+                "engine": engine,
+            },
+        )
+    if not body:
+        raise SampleError(
+            "SAMPLE_FETCH_FAILED",
+            "样本抓取失败",
+            status_code=502,
+            details={"reason": "empty_body", "http_status": status, "engine": engine},
+        )
+    if len(body) > MAX_SAMPLE_BYTES:
+        raise SampleError(
+            "SAMPLE_TOO_LARGE",
+            "样本页面超过大小上限",
+            status_code=413,
+            details={
+                "reason": "response_too_large",
+                "bytes": len(body),
+                "max_bytes": MAX_SAMPLE_BYTES,
+            },
+        )
+    if not is_html_response(content_type_header, body):
+        raise SampleError(
+            "SAMPLE_UNSUPPORTED_TYPE",
+            "样本页面不是 HTML",
+            status_code=415,
+            details={
+                "reason": "unsupported_content_type",
+                "content_type": content_type or "unknown",
+                "engine": engine,
+            },
+        )
+    return ValidatedFetchPage(
+        requested_url=requested_url,
+        final_url=final_url,
+        status=status,
+        content_type_header=content_type_header,
+        content_type=content_type,
+        body=body,
+        meta=dict(meta),
+        engine=engine,
+    )
+
+
 def _safe_url(value: str) -> bool:
     text = str(value or "").strip()
     if not text:

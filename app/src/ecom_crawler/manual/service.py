@@ -25,25 +25,23 @@ from ecom_crawler.runtime.models import RuleVersion, utc_now
 from ecom_crawler.runtime.store import RuleVersionError, TaskStore
 from ecom_crawler.workbench_run_config import resolve_workbench_run_config
 
+from .plan import COMPILER_VERSION, compile_plan
 from .sampling import (
-    MAX_SAMPLE_BYTES,
     MAX_SAMPLES_PER_DRAFT,
     PREVIEW_VIEWPORT_WIDTH,
     SAMPLE_ENGINES,
     SampleError,
     SelectorValidationError,
-    challenge_suspected,
     check_selector,
     compute_target_fingerprint,
     delete_sample_file,
     fetch_sample_page,
-    is_html_response,
-    login_suspected,
     read_sample_file,
     sample_relative_path,
     sample_storage_root,
     sanitize_sample_html,
     scope_from_target,
+    validate_fetched_page,
     validate_sample_url,
     write_sample_file,
 )
@@ -55,6 +53,7 @@ from .schema import (
     load_document,
     validate_document,
 )
+from .trials import manual_rule_schema_version, run_trial
 
 logger = logging.getLogger(__name__)
 
@@ -89,10 +88,29 @@ class ManualRevisionConflict(RuntimeError):
         super().__init__(f"draft revision conflict; current revision is {current_revision}")
 
 
+class ManualTrialStale(RuntimeError):
+    def __init__(
+        self, message: str, *, details: dict[str, Any] | None = None
+    ) -> None:
+        self.details = dict(details or {})
+        super().__init__(message)
+
+
 class ManualPublishBlocked(ValueError):
-    def __init__(self, issues: list[SchemaIssue]) -> None:
-        self.issues: tuple[SchemaIssue, ...] = tuple(issues)
-        super().__init__("; ".join(str(i) for i in self.issues[:5]))
+    def __init__(
+        self,
+        issues: list[Any],
+        *,
+        blockers: list[Any] | None = None,
+        warnings: list[Any] | None = None,
+    ) -> None:
+        self.issues: tuple[Any, ...] = tuple(issues)
+        self.blockers: tuple[Any, ...] = tuple(
+            blockers if blockers is not None else issues
+        )
+        self.warnings: tuple[Any, ...] = tuple(warnings or ())
+        preview = "; ".join(_issue_text(issue) for issue in self.issues[:5])
+        super().__init__(preview)
 
 
 class ManualRulesUnavailable(RuntimeError):
@@ -357,25 +375,260 @@ class ManualDraftService:
         for sample in samples:
             delete_sample_file(self.sample_root, str(sample.get("file_path") or ""))
 
+    def _trial_stale_reasons(
+        self, draft: dict[str, Any] | None, trial: dict[str, Any]
+    ) -> list[dict[str, str]]:
+        reasons: list[dict[str, str]] = []
+        seen: set[str] = set()
+
+        def add(code: str, message: str) -> None:
+            if code not in seen:
+                seen.add(code)
+                reasons.append({"code": code, "message": message})
+
+        if draft is None:
+            add("DRAFT_MISSING", "草稿已删除")
+            return reasons
+        if draft.get("draft_id") != trial.get("draft_id"):
+            add("DRAFT_MISMATCH", "试跑证据不属于当前草稿")
+        if int(draft.get("revision") or 0) != int(trial.get("revision") or 0):
+            add("REVISION_CHANGED", "草稿修订已变化，请重新试跑")
+        document = draft.get("document")
+        if (
+            not isinstance(document, dict)
+            or document.get("schema_version") != SCHEMA_VERSION
+        ):
+            add("DRAFT_LEGACY", "草稿不是 manual-v1")
+            return reasons
+        try:
+            loaded = load_document(document)
+        except ManualSchemaError:
+            add("DOCUMENT_INVALID", "草稿文档无法解析")
+            return reasons
+        if loaded.sha256 != str(trial.get("document_sha256") or ""):
+            add("DOCUMENT_CHANGED", "草稿文档已修改，请重新试跑")
+        if str(trial.get("compiler_version") or "") != COMPILER_VERSION:
+            add("COMPILER_CHANGED", "编译或提取器版本已变化")
+        target = self._safe_target(str(draft.get("node_id") or ""))
+        if target is None:
+            add("TARGET_MISSING", "任务目标不存在")
+        else:
+            engine = str(
+                (loaded.document.get("fetch") or {}).get("engine") or "static"
+            )
+            expected = compute_target_fingerprint(target, engine=engine)
+            if expected != trial.get("target_fingerprint"):
+                add("TARGET_CHANGED", "任务入口、站点范围、市场或出口配置已变化")
+        sample = self.store.get_manual_sample(str(trial.get("sample_id") or ""))
+        if sample is None or sample.get("draft_id") != draft.get("draft_id"):
+            add("SAMPLE_MISSING", "试跑使用的样本已不存在")
+            return reasons
+        if bool(sample.get("stale")):
+            add("SAMPLE_STALE", "试跑使用的样本已过期")
+        if str(sample.get("sha256") or "") != str(
+            trial.get("sample_sha256") or ""
+        ):
+            add("SAMPLE_CHANGED", "样本内容摘要已变化")
+        if target is not None:
+            sample_expected = compute_target_fingerprint(
+                target, engine=str(sample.get("engine") or "static")
+            )
+            if sample_expected != sample.get("target_fingerprint"):
+                add("SAMPLE_TARGET_CHANGED", "样本绑定的任务目标已变化")
+        try:
+            body = read_sample_file(
+                self.sample_root, str(sample.get("file_path") or "")
+            )
+        except (FileNotFoundError, ValueError):
+            add("SAMPLE_FILE_MISSING", "样本文件已过期或丢失")
+        else:
+            if hashlib.sha256(body).hexdigest() != str(sample.get("sha256") or ""):
+                add("SAMPLE_FILE_CHANGED", "样本文件内容与记录不一致")
+        return reasons
+
+    @staticmethod
+    def _dedupe_issues(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        seen: set[tuple[Any, ...]] = set()
+        result: list[dict[str, Any]] = []
+        for issue in issues:
+            key = (
+                issue.get("path"),
+                issue.get("code"),
+                issue.get("page_index"),
+                issue.get("row_index"),
+                issue.get("field"),
+                issue.get("message"),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append(dict(issue))
+        return result
+
+    @staticmethod
+    def _warning_summary(warnings: list[dict[str, Any]]) -> str:
+        counts: dict[str, int] = {}
+        messages: dict[str, str] = {}
+        for issue in warnings:
+            code = str(issue.get("code") or "WARNING")
+            counts[code] = counts.get(code, 0) + 1
+            messages.setdefault(code, str(issue.get("message") or code))
+        return "; ".join(
+            f"{code} x{count} ({messages.get(code, code)})"
+            for code, count in counts.items()
+        )
+
+    @staticmethod
+    def _trial_payload(trial: dict[str, Any]) -> dict[str, Any]:
+        summary = (
+            dict(trial.get("summary"))
+            if isinstance(trial.get("summary"), dict)
+            else {}
+        )
+        checks = summary.get("checks")
+        if not isinstance(checks, dict):
+            checks = {
+                "blockers": list(summary.get("blockers") or []),
+                "warnings": list(summary.get("warnings") or []),
+                "passed": bool(summary.get("passed")),
+                "matched": summary.get("matched", 0),
+                "row_count": summary.get("row_count", 0),
+            }
+        payload: dict[str, Any] = {
+            **summary,
+            "trial_id": trial["trial_id"],
+            "draft_id": trial["draft_id"],
+            "node_id": trial["node_id"],
+            "rule_id": trial["rule_id"],
+            "revision": trial["revision"],
+            "document_sha256": trial["document_sha256"],
+            "compiler_version": trial["compiler_version"],
+            "target_fingerprint": trial["target_fingerprint"],
+            "sample_id": trial["sample_id"],
+            "sample_sha256": trial["sample_sha256"],
+            "engine": trial["engine"],
+            "verify_advance": trial["verify_advance"],
+            "passed": trial["passed"],
+            "created_at": trial["created_at"],
+            "published_rule_version": trial.get("published_rule_version"),
+            "published_rule_sha256": trial.get("published_rule_sha256"),
+            "stale": False,
+            "checks": checks,
+        }
+        return payload
+
+    def _trial_evidence_issues(
+        self, draft: dict[str, Any], trial: dict[str, Any] | None, digest: str
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        blockers: list[dict[str, Any]] = []
+        warnings: list[dict[str, Any]] = []
+        if trial is None:
+            blockers.append(
+                _publish_issue(
+                    "trial",
+                    "TRIAL_REQUIRED",
+                    "发布候选需要当前保存修订的可用试跑证据",
+                )
+            )
+            return blockers, warnings
+        reasons = self._trial_stale_reasons(draft, trial)
+        if reasons:
+            blockers.append(
+                _publish_issue(
+                    "trial",
+                    "TRIAL_STALE",
+                    "试跑证据已过期，请重新试跑并发布候选",
+                    details={"reasons": reasons},
+                )
+            )
+            return blockers, warnings
+        summary = (
+            trial.get("summary") if isinstance(trial.get("summary"), dict) else {}
+        )
+        evidence_issues = [
+            dict(issue)
+            for issue in (summary.get("issues") or [])
+            if isinstance(issue, dict)
+        ]
+        for issue in evidence_issues:
+            severity = issue.get("severity")
+            if severity == "blocker":
+                blockers.append(issue)
+            elif severity == "warning":
+                warnings.append(issue)
+        if not summary.get("passed") and not any(
+            issue.get("severity") == "blocker" for issue in evidence_issues
+        ):
+            blockers.append(
+                _publish_issue("trial", "TRIAL_FAILED", "试跑未通过")
+            )
+        if int(summary.get("row_count") or 0) < 1 and not any(
+            issue.get("code") == "NO_ROWS" for issue in blockers
+        ):
+            blockers.append(
+                _publish_issue("rows", "ZERO_ROWS", "试跑没有产生任何行")
+            )
+        if str(trial.get("document_sha256") or "") != digest and not any(
+            issue.get("code") == "TRIAL_STALE" for issue in blockers
+        ):
+            blockers.append(
+                _publish_issue(
+                    "trial",
+                    "TRIAL_STALE",
+                    "试跑文档摘要与当前候选不一致",
+                    details={
+                        "reasons": [
+                            {
+                                "code": "DOCUMENT_CHANGED",
+                                "message": "试跑文档摘要与当前候选不一致",
+                            }
+                        ]
+                    },
+                )
+            )
+        advance = (
+            summary.get("advance")
+            if isinstance(summary.get("advance"), dict)
+            else {}
+        )
+        if (
+            advance.get("type") not in {None, "none"}
+            and not advance.get("verified")
+            and not any(
+                str(issue.get("code") or "").startswith("ADVANCE_")
+                for issue in blockers
+            )
+        ):
+            blockers.append(
+                _publish_issue("advance", "ADVANCE_FAILED", "翻页试跑未通过")
+            )
+        return self._dedupe_issues(blockers), self._dedupe_issues(warnings)
+
     # -- publish -------------------------------------------------------------
     def publish_draft(self, draft_id: str, *, note: str = "") -> dict[str, Any]:
-        """Create a candidate rule version from the draft (never activates it).
-
-        Blockers are publish-level schema issues. Trial-evidence blockers
-        (required field missed in the latest sample trial) arrive with T-03 and
-        are merged into the same issue list then.
-        """
+        """Create a candidate rule version from the draft (never activates it)."""
         draft = self._require_raw_draft(draft_id)
         self._reject_legacy(draft)
         try:
             loaded = load_document(draft["document"], for_publish=True)
         except ManualSchemaError as exc:
-            raise ManualPublishBlocked(list(exc.issues)) from exc
+            blockers = [_schema_publish_issue(issue) for issue in exc.issues]
+            raise ManualPublishBlocked(
+                blockers, blockers=blockers, warnings=[]
+            ) from exc
         if self.rules_dir is None:
             raise ManualRulesUnavailable("rules directory is not configured")
         canonical = loaded.to_canonical_yaml()
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         rule_id = draft["rule_id"]
+
+        trial = self.store.get_latest_manual_trial(draft_id)
+        blockers, warnings = self._trial_evidence_issues(draft, trial, digest)
+        if blockers:
+            raise ManualPublishBlocked(
+                [*blockers, *warnings], blockers=blockers, warnings=warnings
+            )
+        assert trial is not None
 
         existing_versions, _ = self.store.list_rule_versions(rule_id, limit=1000)
         for existing in existing_versions:
@@ -384,11 +637,18 @@ class ManualDraftService:
                 "active",
                 "superseded",
             }:
+                self.store.bind_manual_trial_to_rule(
+                    trial["trial_id"],
+                    rule_id=rule_id,
+                    rule_version=existing.rule_version,
+                    sha256=digest,
+                )
                 return {
                     "rule_version": existing.rule_version,
                     "sha256": digest,
                     "deduped": True,
-                    "warnings": [],
+                    "warnings": warnings,
+                    "trial_id": trial["trial_id"],
                 }
 
         rule_version = self._next_version_name([v.rule_version for v in existing_versions])
@@ -396,11 +656,17 @@ class ManualDraftService:
         filename = f"{rule_id}-{rule_version}.yaml"
         target = self.rules_dir / filename
         temporary = target.with_name(target.name + ".tmp")
-        temporary.write_text(canonical, encoding="utf-8")
+        temporary.write_text(canonical, encoding="utf-8", newline="\n")
         os.replace(temporary, target)
 
         notes = note.strip()
-        provenance = f"manual draft {draft_id}"
+        if warnings:
+            warning_text = self._warning_summary(warnings)
+            notes = f"{notes}\nwarnings: {warning_text}".strip()
+        provenance = (
+            f"manual draft {draft_id} revision {draft['revision']} "
+            f"trial {trial['trial_id']}"
+        )
         if draft.get("base_version"):
             provenance += f" forked from {draft['base_version']}"
         notes = f"{notes}\n{provenance}".strip() if notes else provenance
@@ -421,18 +687,32 @@ class ManualDraftService:
         except RuleVersionError:
             existing = self.store.get_rule_version(rule_id, rule_version)
             if existing is not None and existing.sha256 == digest:
+                self.store.bind_manual_trial_to_rule(
+                    trial["trial_id"],
+                    rule_id=rule_id,
+                    rule_version=existing.rule_version,
+                    sha256=digest,
+                )
                 return {
                     "rule_version": existing.rule_version,
                     "sha256": digest,
                     "deduped": True,
-                    "warnings": [],
+                    "warnings": warnings,
+                    "trial_id": trial["trial_id"],
                 }
             raise
+        self.store.bind_manual_trial_to_rule(
+            trial["trial_id"],
+            rule_id=rule_id,
+            rule_version=created.rule_version,
+            sha256=created.sha256,
+        )
         return {
             "rule_version": created.rule_version,
             "sha256": created.sha256,
             "deduped": False,
-            "warnings": [],
+            "warnings": warnings,
+            "trial_id": trial["trial_id"],
         }
 
     @staticmethod
@@ -582,99 +862,13 @@ class ManualDraftService:
         result: Any,
         engine: str,
     ) -> dict[str, Any]:
-        final_url = str(getattr(result, "url", "") or requested_url).strip()
-        try:
-            final_url = validate_sample_url(final_url, scope)
-        except SampleError as exc:
-            exc.details.setdefault("stage", "final_url")
-            raise
-        status = int(getattr(result, "status", 0) or 0)
-        meta = result.meta if isinstance(result.meta, dict) else {}
-        content_type_header = str(meta.get("content_type") or "")
-        content_type = content_type_header.split(";")[0].strip().lower()
-        body = bytes(getattr(result, "body", b"") or b"")
-        error_text = str(getattr(result, "error", "") or "")
-
-        if error_text or status == 0:
-            lowered_error = error_text.lower()
-            if "timeout" in lowered_error or "timed out" in lowered_error:
-                reason = "timeout"
-            elif status == 0:
-                reason = "network_error"
-            else:
-                reason = "fetch_error"
-            raise SampleError(
-                "SAMPLE_FETCH_FAILED",
-                "样本抓取失败",
-                status_code=502,
-                details={
-                    "reason": reason,
-                    "http_status": status,
-                    "engine": engine,
-                },
-            )
-        if challenge_suspected(result):
-            raise SampleError(
-                "SAMPLE_BLOCKED",
-                "样本页面需要人工验证或属于挑战页",
-                status_code=409,
-                details={
-                    "reason": "challenge",
-                    "http_status": status,
-                    "engine": engine,
-                },
-            )
-        if login_suspected(result):
-            raise SampleError(
-                "SAMPLE_BLOCKED",
-                "样本页面要求登录，无法作为公开样本",
-                status_code=409,
-                details={
-                    "reason": "login",
-                    "http_status": status,
-                    "engine": engine,
-                },
-            )
-        if status < 200 or status >= 300:
-            raise SampleError(
-                "SAMPLE_FETCH_FAILED",
-                "样本抓取失败",
-                status_code=502,
-                details={
-                    "reason": "http_status",
-                    "http_status": status,
-                    "engine": engine,
-                },
-            )
-        if not body:
-            raise SampleError(
-                "SAMPLE_FETCH_FAILED",
-                "样本抓取失败",
-                status_code=502,
-                details={"reason": "empty_body", "http_status": status, "engine": engine},
-            )
-        if len(body) > MAX_SAMPLE_BYTES:
-            raise SampleError(
-                "SAMPLE_TOO_LARGE",
-                "样本页面超过大小上限",
-                status_code=413,
-                details={
-                    "reason": "response_too_large",
-                    "bytes": len(body),
-                    "max_bytes": MAX_SAMPLE_BYTES,
-                },
-            )
-        if not is_html_response(content_type_header, body):
-            raise SampleError(
-                "SAMPLE_UNSUPPORTED_TYPE",
-                "样本页面不是 HTML",
-                status_code=415,
-                details={
-                    "reason": "unsupported_content_type",
-                    "content_type": content_type or "unknown",
-                    "engine": engine,
-                },
-            )
+        validated = validate_fetched_page(
+            result, requested_url=requested_url, scope=scope, engine=engine
+        )
+        final_url = validated.final_url
+        status = validated.status
+        content_type = validated.content_type
+        body = validated.body
         preview_html, title = sanitize_sample_html(body, base_url=final_url)
         if self.sample_root is None:
             raise SampleError(
@@ -885,6 +1079,230 @@ class ManualDraftService:
         result["sample_stale"] = payload["stale"]
         return result
 
+    # -- trials --------------------------------------------------------------
+    def create_trial(
+        self,
+        draft_id: str,
+        *,
+        revision: int,
+        sample_id: str,
+        verify_advance: bool = False,
+    ) -> dict[str, Any]:
+        draft = self._require_raw_draft(draft_id)
+        self._reject_legacy(draft)
+        if int(revision) != int(draft["revision"]):
+            raise ManualTrialStale(
+                "草稿修订已变化，请刷新草稿后重试",
+                details={
+                    "current_revision": draft["revision"],
+                    "requested_revision": revision,
+                },
+            )
+        target, scope = self._sample_target(draft["node_id"])
+        sample = self.store.get_manual_sample(sample_id)
+        if sample is None or sample.get("draft_id") != draft_id:
+            raise ManualNotFound(f"unknown manual sample: {sample_id}")
+        sample_payload = self._public_sample(sample, target=target)
+        if sample_payload["stale"]:
+            raise ManualTrialStale(
+                "样本已过期，请重新抓取样本后再试跑",
+                details={
+                    "reason": "sample_stale",
+                    "sample_id": sample_id,
+                    "sample_stale": True,
+                },
+            )
+        body = self._require_sample_body(sample)
+        if hashlib.sha256(body).hexdigest() != str(sample.get("sha256") or ""):
+            raise SampleError(
+                "SAMPLE_EXPIRED",
+                "样本文件已损坏，请重新抓取样本",
+                status_code=410,
+                details={
+                    "reason": "sample_checksum_mismatch",
+                    "sample_id": sample_id,
+                },
+            )
+        try:
+            loaded = load_document(draft["document"])
+            plan = compile_plan(loaded)
+        except ManualSchemaError as exc:
+            raise ManualValidationError(list(exc.issues)) from exc
+
+        def validate_next(url: str) -> str:
+            return validate_sample_url(url, scope)
+
+        def fetch_page(url: str, timeout_seconds: float) -> Any:
+            delay_ms = self._configure_sample_rate(url, target)
+            result = fetch_sample_page(
+                url,
+                engine=plan.fetch_engine,
+                proxy=target.get("proxy"),
+                limiter=self.limiter,
+                delay_ms=delay_ms,
+                timeout_seconds=timeout_seconds,
+                store=self.store,
+                out_root=None,
+            )
+            return validate_fetched_page(
+                result,
+                requested_url=url,
+                scope=scope,
+                engine=plan.fetch_engine,
+            )
+
+        summary = run_trial(
+            plan,
+            initial_html=body,
+            initial_url=str(sample.get("final_url") or ""),
+            fetch_page=fetch_page,
+            verify_advance=bool(verify_advance),
+            validate_next_url=validate_next,
+        )
+        summary["checks"] = {
+            "blockers": list(summary.get("blockers") or []),
+            "warnings": list(summary.get("warnings") or []),
+            "passed": bool(summary.get("passed")),
+            "matched": summary.get("matched", 0),
+            "row_count": summary.get("row_count", 0),
+        }
+        target_fingerprint = compute_target_fingerprint(
+            target, engine=plan.fetch_engine
+        )
+        trial = self.store.create_manual_trial(
+            trial_id="mt-" + uuid.uuid4().hex[:16],
+            draft_id=draft_id,
+            node_id=draft["node_id"],
+            rule_id=draft["rule_id"],
+            revision=int(draft["revision"]),
+            document_sha256=plan.document_sha256,
+            compiler_version=plan.compiler_version,
+            target_fingerprint=target_fingerprint,
+            sample_id=sample_id,
+            sample_sha256=str(sample.get("sha256") or ""),
+            engine=plan.fetch_engine,
+            verify_advance=bool(verify_advance),
+            passed=bool(summary.get("passed")),
+            summary=summary,
+        )
+        return self._trial_payload(trial)
+
+    # -- manual candidate activation support ---------------------------------
+    def is_manual_rule_version(self, target: RuleVersion) -> bool:
+        if self.rules_dir is not None:
+            path = (self.rules_dir / str(target.path)).resolve()
+            if path.is_relative_to(self.rules_dir):
+                try:
+                    raw = path.read_bytes()
+                except OSError:
+                    raw = None
+                if raw is not None:
+                    schema = manual_rule_schema_version(raw)
+                    if schema == SCHEMA_VERSION:
+                        return True
+                    if schema is not None:
+                        return False
+        return self.store.has_manual_rule_trials(
+            target.rule_id, target.rule_version
+        )
+
+    def manual_activation_error(
+        self, node_id: str, target: RuleVersion
+    ) -> tuple[str, str] | None:
+        trial = self.store.find_published_manual_trial(
+            target.rule_id, target.rule_version, target.sha256
+        )
+        if trial is None:
+            return (
+                "EVIDENCE_STALE",
+                "候选没有关联的试跑证据，请重新试跑并发布候选",
+            )
+        reasons: list[dict[str, str]] = []
+        seen: set[str] = set()
+
+        def add(code: str, message: str) -> None:
+            if code not in seen:
+                seen.add(code)
+                reasons.append({"code": code, "message": message})
+
+        if trial.get("node_id") != node_id:
+            add("TASK_CHANGED", "试跑证据不属于当前任务节点")
+        if str(trial.get("document_sha256") or "") != target.sha256:
+            add("RULE_HASH_MISMATCH", "候选规则哈希与试跑证据不一致")
+        draft = self.store.get_manual_draft(str(trial.get("draft_id") or ""))
+        for reason in self._trial_stale_reasons(draft, trial):
+            add(str(reason["code"]), str(reason["message"]))
+        if draft is not None:
+            if draft.get("node_id") != node_id:
+                add("TASK_CHANGED", "试跑证据不属于当前任务节点")
+            if draft.get("rule_id") != target.rule_id:
+                add("RULE_ID_MISMATCH", "试跑证据不属于当前任务规则")
+        summary = (
+            trial.get("summary") if isinstance(trial.get("summary"), dict) else {}
+        )
+        if not trial.get("passed"):
+            add("TRIAL_FAILED", "试跑未通过")
+        blocker_codes = [
+            str(issue.get("code") or "")
+            for issue in (summary.get("issues") or [])
+            if isinstance(issue, dict) and issue.get("severity") == "blocker"
+        ]
+        if blocker_codes:
+            add("TRIAL_BLOCKED", "试跑证据存在阻断项：" + ", ".join(blocker_codes))
+        advance = (
+            summary.get("advance")
+            if isinstance(summary.get("advance"), dict)
+            else {}
+        )
+        if advance.get("type") not in {None, "none"} and not advance.get(
+            "verified"
+        ):
+            add("ADVANCE_NOT_VERIFIED", "翻页试跑尚未验证通过")
+        if reasons:
+            return (
+                "EVIDENCE_STALE",
+                "试跑证据已过期或不满足激活条件："
+                + "；".join(reason["message"] for reason in reasons),
+            )
+        return None
+
+    def activation_check(
+        self, node_id: str, target: RuleVersion
+    ) -> tuple[bool, tuple[str, str] | None]:
+        if not self.is_manual_rule_version(target):
+            return False, None
+        return True, self.manual_activation_error(node_id, target)
+
+
+def _issue_text(issue: Any) -> str:
+    if isinstance(issue, dict):
+        path = str(issue.get("path") or "")
+        code = str(issue.get("code") or "")
+        message = str(issue.get("message") or "")
+        return f"{path} [{code}] {message}" if path else f"[{code}] {message}"
+    return str(issue)
+
+
+def _publish_issue(
+    path: str,
+    code: str,
+    message: str,
+    *,
+    severity: str = "blocker",
+    details: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    return {
+        "path": path,
+        "code": code,
+        "message": message,
+        "severity": severity,
+        "details": dict(details or {}),
+    }
+
+
+def _schema_publish_issue(issue: SchemaIssue) -> dict[str, Any]:
+    return _publish_issue(issue.path, issue.code, issue.message, severity="blocker")
+
 
 def public_draft(draft: dict[str, Any]) -> dict[str, Any]:
     """JSON-safe copy (issues tuples etc. never leak into draft payloads)."""
@@ -892,4 +1310,4 @@ def public_draft(draft: dict[str, Any]) -> dict[str, Any]:
 
 
 def issues_payload(issues: Any) -> list[dict[str, Any]]:
-    return [asdict(issue) for issue in issues]
+    return [dict(issue) if isinstance(issue, dict) else asdict(issue) for issue in issues]

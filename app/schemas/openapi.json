@@ -1706,6 +1706,33 @@
         "title": "ManualSettingsRequest",
         "type": "object"
       },
+      "ManualTrialCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "sample_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Sample Id",
+            "type": "string"
+          },
+          "verify_advance": {
+            "default": false,
+            "title": "Verify Advance",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "revision",
+          "sample_id"
+        ],
+        "title": "ManualTrialCreateRequest",
+        "type": "object"
+      },
       "OnboardingBudgetRequest": {
         "properties": {
           "max_input_tokens": {
@@ -7545,6 +7572,57 @@
           }
         },
         "summary": "Check Manual Selector"
+      }
+    },
+    "/api/manual-drafts/{draft_id}/trials": {
+      "post": {
+        "operationId": "create_manual_trial_api_manual_drafts__draft_id__trials_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualTrialCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Manual Trial Api Manual Drafts  Draft Id  Trials Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Manual Trial"
       }
     },
     "/api/media/image": {

@@ -38,6 +38,11 @@ from ..builds import (
     BuildManager,
 )
 from ..harness.dependencies import DependencyPolicy
+from ..manual.trials import (
+    ManualRulePackageError,
+    manual_rule_schema_version,
+    validate_manual_rule_package,
+)
 from ..proxy.models import ProxyError
 from ..proxy.service import ProxyMonitor
 from ..runtime.identity import code_fingerprint, frontend_info, git_info
@@ -1016,13 +1021,23 @@ def create_app(
                 f"rule file is missing: {version.path}",
                 409,
             )
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        raw = path.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
         if digest != version.sha256:
             raise _error(
                 "RULE_HASH_MISMATCH",
                 f"rule file hash does not match ledger: {version.path}",
                 409,
             )
+        if manual_rule_schema_version(raw) == "manual-v1":
+            try:
+                return validate_manual_rule_package(
+                    raw,
+                    expected_sha256=version.sha256,
+                    expected_package_sha256=version.package_sha256,
+                )
+            except ManualRulePackageError as exc:
+                raise _error("RULE_HASH_MISMATCH", str(exc), 409) from exc
         if version.package_sha256:
             try:
                 actual = load_rule(path).package_sha256
@@ -1630,13 +1645,18 @@ def create_app(
         build_trace_settings_lock=build_trace_settings_lock,
     )
 
-    register_manual_routes(
+    manual_service = register_manual_routes(
         app,
         store=store,
         rules=rules,
         read_only=read_only,
         per_domain_rps=per_domain_rps,
     )
+
+    def manual_activation_validation(
+        node_id: str, target: RuleVersion
+    ) -> tuple[bool, tuple[str, str] | None]:
+        return manual_service.activation_check(node_id, target)
 
     register_preferences_routes(
         app,
@@ -1849,6 +1869,7 @@ def create_app(
         per_domain_rps=per_domain_rps,
         builds_disabled=builds_disabled,
         activation_validation_error=activation_validation_error,
+        manual_activation_validation=manual_activation_validation,
         build_summary=build_summary,
         require_file_hash=require_file_hash,
         require_task=require_task,
