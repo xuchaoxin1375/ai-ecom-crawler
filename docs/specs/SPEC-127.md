@@ -2,16 +2,16 @@
 title: 通用人工采集 P0：通用详情页字段蓝图、草稿试跑与候选版本
 spec_id: SPEC-127
 document_type: spec
-status: in-progress
+status: archived
 owner: OpenCode
 design: ../127-人工采集规则编辑器设计.md
-visual_review: experiments/ui-manual-rule-editor/（v2 原型，2026-12-09 用户验收通过）
-updated: 2026-12-09
+visual_review: experiments/ui-manual-rule-editor/（旧 v2 原型，已被 2026-12-22 重新设计取代）
+updated: 2026-12-22
 ---
 
 # SPEC-127：通用人工采集 P0（通用详情页 + 自定义字段）
 
-> **状态（2026-12-09，in-progress）**：用户已验收 v2 静态原型（`experiments/ui-manual-rule-editor/`，含滚动可达探针）并确认本切片范围。T-01（manual-v0 schema 与通用校验）与 T-02（草稿存储与 API，含发布候选）已实现，T-03/T-04 引擎前置探针已完成（结论见 `experiments/manual-engine-probes/README.md`）；T-05 及 T-03/T-04 生产实现未开工。没有实际证据不得把状态写成 `verified`。
+> **状态（2026-12-22，archived）**：本切片已由 [SPEC-127B](SPEC-127B.md) 取代。通用人工采集重新设计为“列表行 → 直接翻页 → 试跑 → 候选版本 → 运行导出”，见[设计文档](../127-人工采集规则编辑器设计.md)与 [ADR 0049](../adr/0049-通用人工采集采用行规则与静态样本选取.md)。下文与验证记录仅作历史保留：T-01／T-02 的草稿表、开关与 revision 思路沿用，详情页字段蓝图、`manual-v0` 与 v2 原型不再作为现行范围；T-03～T-06 未开工取消。
 
 ## 用户结果
 

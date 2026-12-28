@@ -2,7 +2,7 @@
 title: 规格索引与并行边界
 document_type: spec-index
 status: active
-updated: 2026-12-21
+updated: 2026-12-29
 ---
 
 # 规格索引与并行边界
@@ -52,13 +52,13 @@ updated: 2026-12-21
 
 | 规格 | 标题 | 状态 | 负责人 | 设计文档 | 允许修改 | 下一动作 | 证据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| [SPEC-182](SPEC-182.md) | 构建期接口候选探针与选路证据 | implemented | OpenCode | [143](../143-构建期接口候选探针设计.md) | 按本 spec 任务表 | 本地构建、探针、运行器、静态检查和回环 HTTP 冒烟通过，待用户验收 | [验证记录](SPEC-182.md#验证记录) |
 | [SPEC-169](SPEC-169.md) | GitHub Actions 改为按需运行 | implemented | Codex | [测试策略](../23-测试策略.md#ci-与失败政策) | 见任务与边界 | 本地验证已完成，待按推送 SHA 核对远端触发记录 | [验证记录](SPEC-169.md#验证记录) |
 | [SPEC-158](SPEC-158.md) | P0 采集执行与写入基线测量 | implemented | OpenCode | [136](../136-生产性能改进计划.md) | 见任务与边界 | 7 场景自检通过，`pause100` 距验收要求尚缺两轮 | [执行记录](SPEC-158.md#验证记录) |
 | [SPEC-156](SPEC-156.md) | 可写 Web 服务的 SQLite WAL 连接生命周期 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | WAL 复验及真实写入进程强杀恢复通过，待核对远端 CI | [本地验收复核](SPEC-156.md#本地验收复核) |
 | [SPEC-153](SPEC-153.md) | 日常开发和 CI 统一使用 Python 3.13 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 单版本配置与定向检查完成，待验收 | [执行记录](SPEC-153.md#验证记录) |
 | [SPEC-152](SPEC-152.md) | 工作台 API 测试的账本初始化与连接开销 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 工作台并行 125 项和隔离复验通过，待核对远端 CI | [本地验收复核](SPEC-152.md#本地验收复核) |
 | [SPEC-151](SPEC-151.md) | 后端分片耗时表复测与取舍 | implemented | Codex | [23](../23-测试策略.md) | 见任务与边界 | 三轮对照后采用新表，待验收 | [执行记录](SPEC-151.md#验证记录) |
-| [SPEC-127](SPEC-127.md) | 通用人工采集 P0：字段蓝图、草稿试跑与候选版本 | in-progress | OpenCode | [127](../127-人工采集规则编辑器设计.md) | 按本 spec 任务表；v2 原型已验收（2026-12-09） | T-01、T-02 已实现（schema 校验 + 草稿存储/API/发布）；下一步 T-03 试跑生产实现，T-04/T-05 后续 | `test_manual_schema` 18 项、`test_manual_drafts` 10 项、后端 `api` 451 项、ruff 通过，OpenAPI 快照已更新；探针结论见 `experiments/manual-engine-probes/` |
 | [SPEC-126](SPEC-126.md) | 构建 Agent 集中控制 | implemented | OpenCode | [126](../126-构建Agent集中控制设计.md) | 按本 spec 任务表；待项目方验收 | 行内暂停／继续／取消、批量控制、`/api/builds/bulk/control` 与页眉构建胶囊已完成 | 后端 `build` 200 项（含 3 项新增）、ruff；前端 110 文件 711 项、verify；8765 走查待补 |
 | [SPEC-125](SPEC-125.md) | 构建记录列表与批量删除 | implemented | OpenCode | [125](../125-构建记录列表与批量删除设计.md) | 按本 spec 任务表；待项目方验收 | 选择列、批量条中的删除、预检与批量删除、`data_cleanups` 审计已完成；与 SPEC-126 共用选择列 | 后端 `api` 442 项、删除专项 11 项、ruff／OpenAPI；前端删除相关 8 项、verify；8765 预检与临时 8898 删除 |
 | [SPEC-123](SPEC-123.md) | 规则版本删除与批量删除 | implemented | OpenCode | [123](../123-规则版本删除与批量管理设计.md) | 按本 spec 任务表；待项目方验收 | 单版本删除、表格／卡片多选、批量预检与清理、可选关联运行彻底删除、子版本血缘降为警告已完成 | 后端 `api` 278 项、ruff／OpenAPI；前端 93 文件 620 项、lint／typecheck／design:check／format:check／build；8765 `n-ff444e03c9a6` 1280／390 走查 |
@@ -200,8 +200,11 @@ updated: 2026-12-21
 
 | 规格 | 标题 | 状态 | 归档日期 | 现行入口 |
 | --- | --- | --- | --- | --- |
+| [SPEC-127](SPEC-127.md) | 通用人工采集 P0：字段蓝图、草稿试跑与候选版本 | archived | 2026-12-22 | [SPEC-127B](SPEC-127B.md) · [127 设计](../127-人工采集规则编辑器设计.md) · [ADR 0049](../adr/0049-通用人工采集采用行规则与静态样本选取.md) |
 | [SPEC-148](SPEC-148.md) | 应用 CI 按变更分流与跨目录输入覆盖 | archived | 2026-12-21 | [手动触发策略](SPEC-169.md) |
 | [SPEC-65E](SPEC-65E.md) | 结果有效性与默认导出白名单 | archived | 2026-12-21 | [任务默认导出](SPEC-178.md) |
+
+待确认草案：[SPEC-127B](SPEC-127B.md)（draft，未获实现授权，不在活跃规格内）。2026-12-29 前端工作流审查与推进计划见 [144](../144-通用人工采集前端交互审查与推进计划.md)；确认阶段零设计与规格后再转 `approved` 并进入实现。
 
 ## 编号与放置
 
