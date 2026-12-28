@@ -83,8 +83,8 @@ flowchart LR
 | 任务 | 负责人 | 允许修改 | 只读／禁止 | 依赖 | 完成判据 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | T-00 设计收口与规格确认 | 协调者 | `docs/127-人工采集规则编辑器设计.md`、`docs/144-通用人工采集前端交互审查与推进计划.md`、本页及索引与交接页 | 实现代码与运行数据；不把用户未确认的设计写成已实现 | 无 | 2026-12-29 补充翻页配置、新建草稿／空状态、保存试跑、点选来源语义与 AC-10；用户确认四项推荐取舍，规格转 `approved` | 文档链接、示例与导出检查 | [审查与推进计划](../144-通用人工采集前端交互审查与推进计划.md) | VERIFIED（2026-12-29 用户确认） |
-| T-01 manual-v1 schema、编译与求值 | OpenCode | `app/src/ecom_crawler/manual/schema.py`、新增 `manual/plan.py`／`manual/evaluate.py`、`app/tests/test_manual_schema.py`、`test_manual_evaluate.py`、`app/tests/run.py`（manual 分组登记） | 商品 schema 与 `validate_product`、商品运行路径；只复用 `executor/extract.py`／`executor/transforms.py` 既有语义，必要薄封装仅新增不改变旧行为 | T-00 | AC-02、AC-03、AC-05 服务端口径 | 新增 schema／求值测试与 `ruff` | [T-01 验证记录](#t-01-manual-v1-schema编译与求值) | IMPLEMENTED（待验收） |
-| T-02 样本、预览点选与选择器校验 | 待认领 | 新增 `manual/sampling.py`（或并入 service）、`runtime/store_base.py`／`runtime/store.py`、`web/manual_api.py`、`web/schemas.py`、`app/schemas/openapi.json`、相关测试 | 不改现有抓取策略语义、出口与范围规则、任务归档；不保存 Cookie／凭据；不写商品运行结果 | T-01 | AC-04 | 样本范围／失败／清理、沙箱净化、选择器校验与不写任务测试 | 测试记录 | PLANNED |
+| T-01 manual-v1 schema、编译与求值 | OpenCode | `app/src/ecom_crawler/manual/schema.py`、新增 `manual/plan.py`／`manual/evaluate.py`、`app/tests/test_manual_schema.py`、`test_manual_evaluate.py`、`app/tests/run.py`（manual 分组登记） | 商品 schema 与 `validate_product`、商品运行路径；只复用 `executor/extract.py`／`executor/transforms.py` 既有语义，必要薄封装仅新增不改变旧行为 | T-00 | AC-02、AC-03、AC-05 服务端口径 | 新增 schema／求值测试与 `ruff` | [T-01 验证记录](#t-01-manual-v1-schema编译与求值) | VERIFIED（2026-12-29 用户验收） |
+| T-02 样本、预览点选与选择器校验 | OpenCode | 新增 `manual/sampling.py`（或并入 `manual/service.py`）、`manual/service.py`（草稿迁移与样本入口）、`runtime/store_base.py`／`runtime/store.py`、`web/manual_api.py`、`web/schemas.py`、`app/schemas/openapi.json`、相关测试 | 不改现有抓取策略语义、出口与范围规则、任务归档；不保存 Cookie／凭据；不写商品运行结果 | T-01 | AC-04 | 样本范围／失败／清理、沙箱净化、选择器校验与不写任务测试 | 测试记录 | IN_PROGRESS |
 | T-03 试跑、证据、发布与激活接入 | 待认领 | 新增 `manual/trials.py`（或并入 service）、`manual/service.py`、`runtime/store*.py` 相关方法、`web/manual_api.py`、`web/workbench_api.py` 的激活校验接入、`app/tests/test_manual_drafts.py`、`test_manual_trials.py` | 商品候选发布与激活语义、构建记录、任务版本审计结构；不新增独立激活 API | T-01、T-02 | AC-05、AC-06 | 试跑／证据失效／发布阻断与去重／激活门禁测试，既有激活回归 | 测试记录 | PLANNED |
 | T-04 manual 运行、通用记录与导出 | 待认领 | `runtime/models.py`、新增 `runtime/manual_runner.py` 或运行时分流点、`runtime/runner.py`／`worker.py` 分流薄入口、`runtime/store*.py`、`web/tasks_api.py`、`web/task_views.py`、相关导出与清理代码、`app/tests/test_manual_runtime.py` 等 | 商品运行管线既有语义、商品任务读模型与 CSV 列；不复制第二套任务状态机；不改变现有默认导出与清理语义 | T-01、T-03 | AC-07 | 运行与导出测试、暂停／恢复／崩溃重算、商品回归 | 测试记录 | PLANNED |
 | T-05 前端编辑器与 8765 走查 | 待认领 | 新增 `app/frontend/src/features/manual/`、`src/lib/api*.ts` 类型与调用、路由入口、任务详情规则页签入口、设置开关入口、对应测试 | 共享组件契约（复用 `components/ui`，不手写第二套表格／选择器／按钮）；商品页面与任务树行为 | T-02、T-03 契约冻结后联调；可用 mock 先行，但交付前去 mock | AC-08 | `npm run verify`；8765 实际入口多状态与滚动走查 | 截图与走查记录放仓库外证据目录 | PLANNED |
@@ -115,6 +115,8 @@ flowchart LR
 - 新增 `app/src/ecom_crawler/manual/plan.py`：`compile_plan`／`compile_plan_yaml` 生成不可变 `ManualPlan`（字段与来源顺序、有效去重键默认取首个 `url` 字段否则全部字段、规范化 YAML 与 SHA-256、`COMPILER_VERSION`），提供 `page_param` 下一页 URL 改写。
 - 新增 `app/src/ecom_crawler/manual/evaluate.py`：单一求值器复用 `HtmlPage`／`ScopedHtmlPage`／`scoped` 选择器语义与 `apply_transforms`，覆盖按行隔离、七种来源类型、来源回退、处理链拒绝／清空后回退、多匹配计数与 `MULTI_MATCH`、类型解析（text／number／date／url／html）与 `TYPE_MISMATCH` 原值证据、输出列顺序、键缺失 `KEY_MISSING`、同键异值 `KEY_CONFLICT` 保留、完全重复合并、必填字段全行缺失阻断／部分缺失警告、零行阻断、行数上限截断，以及 `none`／`next_link`／`page_param` 下一页解析。
 - `app/tests/test_manual_schema.py`（35 项，含 schema、限额、非法选择器、发布级检查、旧 v0 兼容与计划编译）与新增 `app/tests/test_manual_evaluate.py`（26 项）；`app/tests/run.py` 将新模块登记进 `manual` 分组。
+
+2026-12-29 用户确认验收 T-01，并确认继续 T-02。
 
 | 范围 | 实测结果 |
 | --- | --- |
