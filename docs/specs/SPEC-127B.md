@@ -2,8 +2,8 @@
 title: 通用人工采集 P0：列表行规则、静态样本点选、翻页试跑与导出
 spec_id: SPEC-127B
 document_type: spec
-status: draft
-owner: 待认领
+status: in-progress
+owner: OpenCode
 design: ../127-人工采集规则编辑器设计.md
 adr: ../adr/0049-通用人工采集采用行规则与静态样本选取.md
 updated: 2026-12-29
@@ -12,9 +12,9 @@ visual_review: 未实现；实现后必须按前端契约在 8765 实际入口�
 
 # SPEC-127B：通用人工采集 P0（列表行规则与闭环）
 
-> **状态（2026-12-29，draft）**：用户前提与技能边界已按[通用人工采集用户前提与技能边界](../141-通用人工采集用户前提与技能边界.md)确认；设计已重新对齐，实现推进暂缓，恢复时间另行决定。P0 取代 [SPEC-127](SPEC-127.md) 的详情页切片范围；既有 `manual-v0` 的草稿表、开关、revision 冲突与候选发布思路沿用并演进为 `manual-v1`，旧详情页试跑／页面点选范围作废。没有实际证据不得写成 `implemented` 或 `verified`。
+> **状态（2026-12-29，in-progress）**：用户前提与技能边界已按[通用人工采集用户前提与技能边界](../141-通用人工采集用户前提与技能边界.md)确认；阶段零四项推荐取舍已由用户确认，规格转入 `approved` 并认领 T-01。P0 取代 [SPEC-127](SPEC-127.md) 的详情页切片范围；既有 `manual-v0` 的草稿表、开关、revision 冲突与候选发布思路沿用并演进为 `manual-v1`，旧详情页试跑／页面点选范围作废。没有实际证据不得写成 `implemented` 或 `verified`。
 >
-> **2026-12-29 审查补充**：当前工作区仍只有 `manual-v0` 草稿后端，没有生产前端与 `manual-v1` 闭环；评审用静态原型 64 项探针只覆盖预置草稿上的局部交互，未覆盖翻页配置、空白草稿、激活、启动和导出，该原型已按审查结论移除、不纳入实现基线。审查结论与推进计划见[通用人工采集前端工作流审查与推进计划](../144-通用人工采集前端交互审查与推进计划.md)；本页补充 AC-08 与 AC-10 作为后续实现和端到端走查门槛，状态仍为 `draft`，待用户确认阶段零取舍后才能转 `approved`。
+> **2026-12-29 审查补充**：当前工作区仍只有 `manual-v0` 草稿后端，没有生产前端与 `manual-v1` 闭环；评审用静态原型 64 项探针只覆盖预置草稿上的局部交互，未覆盖翻页配置、空白草稿、激活、启动和导出，该原型已按审查结论移除、不纳入实现基线。审查结论与推进计划见[通用人工采集前端工作流审查与推进计划](../144-通用人工采集前端交互审查与推进计划.md)；本页补充 AC-08 与 AC-10 作为后续实现和端到端走查门槛。
 
 ## 用户结果
 
@@ -82,8 +82,8 @@ flowchart LR
 
 | 任务 | 负责人 | 允许修改 | 只读／禁止 | 依赖 | 完成判据 | 验证 | 证据 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| T-00 设计收口与规格确认 | 协调者 | `docs/127-人工采集规则编辑器设计.md`、`docs/144-通用人工采集前端交互审查与推进计划.md`、本页及索引与交接页 | 实现代码与运行数据；不把用户未确认的设计写成已实现 | 无 | 2026-12-29 补充翻页配置、新建草稿／空状态、保存试跑、点选来源语义与 AC-10；用户确认范围与取舍后可转 `approved` | 文档链接、示例与导出检查 | [审查与推进计划](../144-通用人工采集前端交互审查与推进计划.md) | IN_PROGRESS（设计修订已落盘，待确认） |
-| T-01 manual-v1 schema、编译与求值 | 待认领 | `app/src/ecom_crawler/manual/schema.py`、新增 `manual/plan.py`／`manual/evaluate.py`、`app/tests/test_manual_schema.py`、`test_manual_evaluate.py` | 商品 schema 与 `validate_product`、商品运行路径；只复用 `executor/extract.py`／`executor/transforms.py` 既有语义，必要薄封装仅新增不改变旧行为 | T-00 | AC-02、AC-03、AC-05 服务端口径 | 新增 schema／求值测试与 `ruff` | 测试记录 | PLANNED |
+| T-00 设计收口与规格确认 | 协调者 | `docs/127-人工采集规则编辑器设计.md`、`docs/144-通用人工采集前端交互审查与推进计划.md`、本页及索引与交接页 | 实现代码与运行数据；不把用户未确认的设计写成已实现 | 无 | 2026-12-29 补充翻页配置、新建草稿／空状态、保存试跑、点选来源语义与 AC-10；用户确认四项推荐取舍，规格转 `approved` | 文档链接、示例与导出检查 | [审查与推进计划](../144-通用人工采集前端交互审查与推进计划.md) | VERIFIED（2026-12-29 用户确认） |
+| T-01 manual-v1 schema、编译与求值 | OpenCode | `app/src/ecom_crawler/manual/schema.py`、新增 `manual/plan.py`／`manual/evaluate.py`、`app/tests/test_manual_schema.py`、`test_manual_evaluate.py`、`app/tests/run.py`（manual 分组登记） | 商品 schema 与 `validate_product`、商品运行路径；只复用 `executor/extract.py`／`executor/transforms.py` 既有语义，必要薄封装仅新增不改变旧行为 | T-00 | AC-02、AC-03、AC-05 服务端口径 | 新增 schema／求值测试与 `ruff` | [T-01 验证记录](#t-01-manual-v1-schema编译与求值) | IMPLEMENTED（待验收） |
 | T-02 样本、预览点选与选择器校验 | 待认领 | 新增 `manual/sampling.py`（或并入 service）、`runtime/store_base.py`／`runtime/store.py`、`web/manual_api.py`、`web/schemas.py`、`app/schemas/openapi.json`、相关测试 | 不改现有抓取策略语义、出口与范围规则、任务归档；不保存 Cookie／凭据；不写商品运行结果 | T-01 | AC-04 | 样本范围／失败／清理、沙箱净化、选择器校验与不写任务测试 | 测试记录 | PLANNED |
 | T-03 试跑、证据、发布与激活接入 | 待认领 | 新增 `manual/trials.py`（或并入 service）、`manual/service.py`、`runtime/store*.py` 相关方法、`web/manual_api.py`、`web/workbench_api.py` 的激活校验接入、`app/tests/test_manual_drafts.py`、`test_manual_trials.py` | 商品候选发布与激活语义、构建记录、任务版本审计结构；不新增独立激活 API | T-01、T-02 | AC-05、AC-06 | 试跑／证据失效／发布阻断与去重／激活门禁测试，既有激活回归 | 测试记录 | PLANNED |
 | T-04 manual 运行、通用记录与导出 | 待认领 | `runtime/models.py`、新增 `runtime/manual_runner.py` 或运行时分流点、`runtime/runner.py`／`worker.py` 分流薄入口、`runtime/store*.py`、`web/tasks_api.py`、`web/task_views.py`、相关导出与清理代码、`app/tests/test_manual_runtime.py` 等 | 商品运行管线既有语义、商品任务读模型与 CSV 列；不复制第二套任务状态机；不改变现有默认导出与清理语义 | T-01、T-03 | AC-07 | 运行与导出测试、暂停／恢复／崩溃重算、商品回归 | 测试记录 | PLANNED |
@@ -104,6 +104,25 @@ flowchart LR
 - **后端**：为例行结构、行作用域提取、来源回退、处理链参数与拒绝行为、类型与 URL 补全、键去重／冲突、样本范围与净化、证据绑定与失效、发布阻断／去重、激活与回退、分页自然结束／循环／无进展／上限、任务暂停／恢复／取消／强杀重算、通用记录读写与 CSV／JSON 导出编写可独立运行的测试；受影响分组、`ruff check app`、OpenAPI 快照并列记录。真实站点与模型请求不在默认自动化内。
 - **前端**：组件与交互测试覆盖点选上报、手工编辑等价路径、结果表状态、冲突与发布弹窗、旧结果标记、只读与关闭开关；`npm run verify` 通过；8765 实际入口按 1280×800、窄屏、滚动可达与状态矩阵留走查记录，截图放仓库外证据目录；只跑单测或静态截图不记验收通过。
 - **文档**：链接、示例与导出校验；将新增文件纳入 git 后再跑 `--require-tracked`，避免未跟踪文件导致本地通过、CI 断链。
+
+## 验证记录
+
+### T-01 manual-v1 schema、编译与求值
+
+2026-12-29，Windows，Python 3.13；未访问真实站点、未调用模型。实现落点：
+
+- `app/src/ecom_crawler/manual/schema.py`：新增 `manual-v1` 校验与规范化（全部顶层／内部控制键、字段与来源类型、输出列唯一与长度、`key_fields`、`fetch`、`advance`、`output`、256 KiB 文档上限、发布级必填检查），保留 `manual-v0` 既有校验与加载分发以兼容已存旧草稿；新增 `empty_v1_document` 与 `load_yaml_document`。
+- 新增 `app/src/ecom_crawler/manual/plan.py`：`compile_plan`／`compile_plan_yaml` 生成不可变 `ManualPlan`（字段与来源顺序、有效去重键默认取首个 `url` 字段否则全部字段、规范化 YAML 与 SHA-256、`COMPILER_VERSION`），提供 `page_param` 下一页 URL 改写。
+- 新增 `app/src/ecom_crawler/manual/evaluate.py`：单一求值器复用 `HtmlPage`／`ScopedHtmlPage`／`scoped` 选择器语义与 `apply_transforms`，覆盖按行隔离、七种来源类型、来源回退、处理链拒绝／清空后回退、多匹配计数与 `MULTI_MATCH`、类型解析（text／number／date／url／html）与 `TYPE_MISMATCH` 原值证据、输出列顺序、键缺失 `KEY_MISSING`、同键异值 `KEY_CONFLICT` 保留、完全重复合并、必填字段全行缺失阻断／部分缺失警告、零行阻断、行数上限截断，以及 `none`／`next_link`／`page_param` 下一页解析。
+- `app/tests/test_manual_schema.py`（35 项，含 schema、限额、非法选择器、发布级检查、旧 v0 兼容与计划编译）与新增 `app/tests/test_manual_evaluate.py`（26 项）；`app/tests/run.py` 将新模块登记进 `manual` 分组。
+
+| 范围 | 实测结果 |
+| --- | --- |
+| `manual` 分组 | `python -m uv run --project app --extra dev --frozen --no-sync python app/tests/run.py manual -q`：71 项通过（schema／plan 35、evaluate 26、既有 manual-v0 草稿 API 10） |
+| 商品规则回归（复用提取器与 transforms） | `... python app/tests/run.py rules -q`：174 项通过 |
+| 静态检查 | `python -m uv run --project app --extra dev --frozen --no-sync ruff check app`：通过 |
+| 范围边界 | 仅新增／演进 manual schema、编译与求值及测试；未改商品 schema、`validate_product`、`executor/extract.py` 或 `executor/transforms.py`。既有 `manual-v0` 草稿服务、API 与 `manual-` 命名空间尚未切换为 `manual-v1`（按任务表归 T-02／T-03），因此 AC-02 的草稿 CRUD 切换与 AC-05 的证据持久化不在本次声明通过范围 |
+| 后续动作 | 待用户验收 T-01；T-02（样本抓取、净化预览与选择器校验）尚未开始 |
 
 ## 停止条件
 
