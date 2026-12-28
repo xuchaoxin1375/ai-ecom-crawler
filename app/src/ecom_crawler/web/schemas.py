@@ -657,8 +657,6 @@ class ManualSettingsRequest(BaseModel):
 class ManualDraftCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    preset: Literal["custom", "article", "product"] = "custom"
-
 
 class ManualDraftUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -671,6 +669,24 @@ class ManualPublishRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     note: str = Field(default="", max_length=2000)
+
+
+class ManualSampleCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str | None = Field(default=None, max_length=8192)
+    engine: str | None = Field(default=None, max_length=32)
+
+
+class ManualSelectorCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sample_id: str = Field(min_length=1, max_length=80)
+    scope: Literal["row", "field"]
+    selector: str | dict[str, Any]
+    selector_type: Literal["css", "xpath"] | None = None
+    row_selector: str | dict[str, Any] | None = None
+    attr: str | None = Field(default=None, max_length=100)
 
 
 class SubscriptionAccountCreateRequest(BaseModel):

@@ -102,7 +102,12 @@ GROUPS = {
         "test_url_resolution",
         "test_validate",
     ),
-    "manual": ("test_manual_schema", "test_manual_drafts", "test_manual_evaluate"),
+    "manual": (
+        "test_manual_schema",
+        "test_manual_drafts",
+        "test_manual_evaluate",
+        "test_manual_samples",
+    ),
     "telemetry": (
         "test_analysis",
         "test_request_log",

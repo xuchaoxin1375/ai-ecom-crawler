@@ -1189,7 +1189,13 @@ def create_app(
             and not _is_auth_path(request.url.path)
             and not (
                 request.method.upper() == "POST"
-                and re.fullmatch(r"/api/tasks/[^/]+/rule-test", request.url.path)
+                and (
+                    re.fullmatch(r"/api/tasks/[^/]+/rule-test", request.url.path)
+                    or re.fullmatch(
+                        r"/api/manual-drafts/[^/]+/selector-check",
+                        request.url.path,
+                    )
+                )
             )
         ):
             return JSONResponse(
@@ -1629,6 +1635,7 @@ def create_app(
         store=store,
         rules=rules,
         read_only=read_only,
+        per_domain_rps=per_domain_rps,
     )
 
     register_preferences_routes(

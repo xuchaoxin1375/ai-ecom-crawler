@@ -1835,7 +1835,153 @@ class TaskStore(
         if self.read_only:
             raise RuntimeError("task ledger is read-only")
         with self._connect() as connection:
-            cursor = connection.execute(
-                "DELETE FROM manual_drafts WHERE draft_id = ?", (draft_id,)
-            )
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = connection.execute(
+                    "DELETE FROM manual_drafts WHERE draft_id = ?", (draft_id,)
+                )
+                if cursor.rowcount > 0:
+                    connection.execute(
+                        "DELETE FROM manual_samples WHERE draft_id = ?", (draft_id,)
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
         return cursor.rowcount > 0
+
+    # -- manual samples (SPEC-127B T-02) -------------------------------------
+    @staticmethod
+    def _manual_sample_from_row(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "sample_id": row["sample_id"],
+            "draft_id": row["draft_id"],
+            "node_id": row["node_id"],
+            "requested_url": row["requested_url"],
+            "final_url": row["final_url"],
+            "status": int(row["status"]),
+            "engine": row["engine"],
+            "content_type": row["content_type"],
+            "byte_size": int(row["byte_size"]),
+            "sha256": row["sha256"],
+            "file_path": row["file_path"],
+            "target_fingerprint": row["target_fingerprint"],
+            "stale": bool(row["stale"]),
+            "fetched_at": row["fetched_at"],
+            "created_at": row["created_at"],
+        }
+
+    def create_manual_sample(
+        self,
+        *,
+        sample_id: str,
+        draft_id: str,
+        node_id: str,
+        requested_url: str,
+        final_url: str,
+        status: int,
+        engine: str,
+        content_type: str,
+        byte_size: int,
+        sha256: str,
+        file_path: str,
+        target_fingerprint: str,
+        fetched_at: str,
+    ) -> dict[str, Any]:
+        if self.read_only:
+            raise RuntimeError("task ledger is read-only")
+        now = utc_now()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute(
+                    "UPDATE manual_samples SET stale = 1 WHERE draft_id = ?",
+                    (draft_id,),
+                )
+                connection.execute(
+                    "INSERT INTO manual_samples ("
+                    " sample_id, draft_id, node_id, requested_url, final_url,"
+                    " status, engine, content_type, byte_size, sha256, file_path,"
+                    " target_fingerprint, stale, fetched_at, created_at"
+                    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+                    (
+                        sample_id,
+                        draft_id,
+                        node_id,
+                        requested_url,
+                        final_url,
+                        int(status),
+                        engine,
+                        content_type,
+                        int(byte_size),
+                        sha256,
+                        file_path,
+                        target_fingerprint,
+                        fetched_at,
+                        now,
+                    ),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        created = self.get_manual_sample(sample_id)
+        if created is None:
+            raise RuntimeError("manual sample insert was not visible")
+        return created
+
+    def get_manual_sample(self, sample_id: str) -> dict[str, Any] | None:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM manual_samples WHERE sample_id = ?", (sample_id,)
+            ).fetchone()
+        return self._manual_sample_from_row(row) if row else None
+
+    def list_manual_samples(self, draft_id: str) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM manual_samples WHERE draft_id = ?"
+                " ORDER BY created_at DESC, rowid DESC",
+                (draft_id,),
+            ).fetchall()
+        return [self._manual_sample_from_row(row) for row in rows]
+
+    def get_latest_manual_sample(self, draft_id: str) -> dict[str, Any] | None:
+        samples = self.list_manual_samples(draft_id)
+        return samples[0] if samples else None
+
+    def mark_manual_samples_stale(self, draft_id: str) -> int:
+        if self.read_only:
+            raise RuntimeError("task ledger is read-only")
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE manual_samples SET stale = 1"
+                " WHERE draft_id = ? AND stale = 0",
+                (draft_id,),
+            )
+        return int(cursor.rowcount)
+
+    def prune_manual_samples(self, draft_id: str, *, keep: int) -> list[dict[str, Any]]:
+        if self.read_only:
+            raise RuntimeError("task ledger is read-only")
+        if keep < 1:
+            raise ValueError("keep must be at least 1")
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                rows = connection.execute(
+                    "SELECT * FROM manual_samples WHERE draft_id = ?"
+                    " ORDER BY created_at DESC, rowid DESC",
+                    (draft_id,),
+                ).fetchall()
+                excess = rows[keep:]
+                for row in excess:
+                    connection.execute(
+                        "DELETE FROM manual_samples WHERE sample_id = ?",
+                        (row["sample_id"],),
+                    )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        return [self._manual_sample_from_row(row) for row in excess]

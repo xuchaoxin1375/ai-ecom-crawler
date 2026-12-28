@@ -1543,18 +1543,7 @@
       },
       "ManualDraftCreateRequest": {
         "additionalProperties": false,
-        "properties": {
-          "preset": {
-            "default": "custom",
-            "enum": [
-              "custom",
-              "article",
-              "product"
-            ],
-            "title": "Preset",
-            "type": "string"
-          }
-        },
+        "properties": {},
         "title": "ManualDraftCreateRequest",
         "type": "object"
       },
@@ -1590,6 +1579,117 @@
           }
         },
         "title": "ManualPublishRequest",
+        "type": "object"
+      },
+      "ManualSampleCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "engine": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "maxLength": 8192,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "title": "ManualSampleCreateRequest",
+        "type": "object"
+      },
+      "ManualSelectorCheckRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "attr": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attr"
+          },
+          "row_selector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Selector"
+          },
+          "sample_id": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Sample Id",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "row",
+              "field"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "selector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              }
+            ],
+            "title": "Selector"
+          },
+          "selector_type": {
+            "anyOf": [
+              {
+                "enum": [
+                  "css",
+                  "xpath"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selector Type"
+          }
+        },
+        "required": [
+          "sample_id",
+          "scope",
+          "selector"
+        ],
+        "title": "ManualSelectorCheckRequest",
         "type": "object"
       },
       "ManualSettingsRequest": {
@@ -7249,6 +7349,204 @@
         "summary": "Publish Manual Draft"
       }
     },
+    "/api/manual-drafts/{draft_id}/samples": {
+      "get": {
+        "operationId": "list_manual_samples_api_manual_drafts__draft_id__samples_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Manual Samples Api Manual Drafts  Draft Id  Samples Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Manual Samples"
+      },
+      "post": {
+        "operationId": "create_manual_sample_api_manual_drafts__draft_id__samples_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ManualSampleCreateRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Manual Sample Api Manual Drafts  Draft Id  Samples Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Manual Sample"
+      }
+    },
+    "/api/manual-drafts/{draft_id}/samples/{sample_id}": {
+      "get": {
+        "operationId": "get_manual_sample_api_manual_drafts__draft_id__samples__sample_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "sample_id",
+            "required": true,
+            "schema": {
+              "title": "Sample Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Manual Sample Api Manual Drafts  Draft Id  Samples  Sample Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Manual Sample"
+      }
+    },
+    "/api/manual-drafts/{draft_id}/selector-check": {
+      "post": {
+        "operationId": "check_manual_selector_api_manual_drafts__draft_id__selector_check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "draft_id",
+            "required": true,
+            "schema": {
+              "title": "Draft Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualSelectorCheckRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Check Manual Selector Api Manual Drafts  Draft Id  Selector Check Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Manual Selector"
+      }
+    },
     "/api/media/image": {
       "get": {
         "operationId": "media_image_api_media_image_get",
@@ -11060,11 +11358,18 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ManualDraftCreateRequest"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ManualDraftCreateRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {

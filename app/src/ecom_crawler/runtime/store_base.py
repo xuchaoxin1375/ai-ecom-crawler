@@ -428,6 +428,27 @@ CREATE TABLE IF NOT EXISTS manual_drafts (
 CREATE INDEX IF NOT EXISTS idx_manual_drafts_node
     ON manual_drafts(node_id, updated_at DESC);
 
+CREATE TABLE IF NOT EXISTS manual_samples (
+    sample_id TEXT PRIMARY KEY,
+    draft_id TEXT NOT NULL,
+    node_id TEXT NOT NULL,
+    requested_url TEXT NOT NULL,
+    final_url TEXT NOT NULL,
+    status INTEGER NOT NULL,
+    engine TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    byte_size INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    target_fingerprint TEXT NOT NULL,
+    stale INTEGER NOT NULL DEFAULT 0,
+    fetched_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_manual_samples_draft
+    ON manual_samples(draft_id, created_at DESC);
+
 CREATE INDEX IF NOT EXISTS idx_task_resources_task
     ON task_resources(task_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_task_resources_browser_slot

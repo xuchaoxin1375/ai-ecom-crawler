@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from ecom_crawler.manual.schema import empty_document as legacy_empty_document
 from ecom_crawler.runtime.models import Task
 from ecom_crawler.runtime.store import TaskStore
 from ecom_crawler.web.app import create_app
@@ -19,22 +20,36 @@ CLIENT_HEADERS = {
 }
 
 
-def publishable_fields(title_label: str = "标题") -> dict:
+def publishable_document(rule_id: str, title_label: str = "标题") -> dict:
     return {
-        "title": {
-            "label": title_label,
-            "type": "text",
-            "required": True,
-            "output": "title",
-            "sources": [{"type": "css_text", "selector": "h1.entry-title"}],
-            "transforms": [{"op": "trim"}],
+        "schema_version": "manual-v1",
+        "kind": "manual-experiment",
+        "rule_id": rule_id,
+        "fetch": {"engine": "static"},
+        "record": {
+            "mode": "rows",
+            "selector": "ul.products > li.card",
+            "key_fields": ["title"],
         },
-        "source_url": {
-            "label": "来源链接",
-            "type": "url",
-            "required": True,
-            "sources": [{"type": "canonical"}],
+        "fields": {
+            "title": {
+                "label": title_label,
+                "type": "text",
+                "required": True,
+                "output": "title",
+                "sources": [{"type": "css_text", "selector": "h2.title"}],
+                "transforms": [{"op": "trim"}],
+            },
+            "source_url": {
+                "label": "来源链接",
+                "type": "url",
+                "required": True,
+                "output": "source_url",
+                "sources": [{"type": "css_attr", "selector": "a", "attr": "href"}],
+            },
         },
+        "advance": {"type": "none"},
+        "output": {"format": "csv"},
     }
 
 
@@ -49,7 +64,7 @@ class ManualDraftApiTests(unittest.TestCase):
         self.store.create_task(
             Task(
                 task_id="task-1",
-                plan_id="fixture-plan",
+                plan_id="task-task-1",
                 plan_version="2026.12.01-3",
                 task_type="product",
                 state="DRAFT",
@@ -83,19 +98,25 @@ class ManualDraftApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json()["error"]["code"], "MANUAL_DISABLED")
 
-    def test_create_binds_server_rule_id_and_base_version(self) -> None:
+    def test_create_binds_task_rule_id_and_empty_v1_document(self) -> None:
         self._enable()
         draft = self._create()
         self.assertEqual(draft["revision"], 1)
         self.assertEqual(draft["base_version"], "2026.12.01-3")
-        self.assertTrue(draft["rule_id"].startswith("manual-"))
-        self.assertEqual(draft["document"]["rule_id"], draft["rule_id"])
+        self.assertEqual(draft["rule_id"], "task-task-1")
+        self.assertEqual(draft["document"]["rule_id"], "task-task-1")
+        self.assertEqual(draft["document"]["schema_version"], "manual-v1")
         self.assertEqual(draft["document"]["fields"], {})
+        self.assertEqual(draft["document"]["advance"], {"type": "none"})
+        self.assertFalse(draft["legacy"])
 
         listing = self.client.get("/api/tasks/task-1/manual-drafts")
         self.assertEqual(listing.status_code, 200)
-        self.assertEqual([i["draft_id"] for i in listing.json()["items"]], [draft["draft_id"]])
-        self.assertNotIn("document", listing.json()["items"][0])
+        items = listing.json()["items"]
+        self.assertEqual([i["draft_id"] for i in items], [draft["draft_id"]])
+        self.assertNotIn("document", items[0])
+        self.assertFalse(items[0]["legacy"])
+        self.assertEqual(items[0]["schema_version"], "manual-v1")
 
     def test_create_for_unknown_node_is_404(self) -> None:
         self._enable()
@@ -105,8 +126,7 @@ class ManualDraftApiTests(unittest.TestCase):
     def test_update_revision_conflict_and_validation(self) -> None:
         self._enable()
         draft = self._create()
-        document = copy.deepcopy(draft["document"])
-        document["fields"] = publishable_fields()
+        document = publishable_document(draft["rule_id"])
 
         updated = self.client.put(
             f"/api/manual-drafts/{draft['draft_id']}",
@@ -134,12 +154,18 @@ class ManualDraftApiTests(unittest.TestCase):
         issues = response.json()["error"]["details"]["issues"]
         self.assertIn("DUPLICATE_OUTPUT", {i["code"] for i in issues})
 
+        legacy_doc = legacy_empty_document(preset="custom", rule_id="manual-abc")
+        rejected_legacy = self.client.put(
+            f"/api/manual-drafts/{draft['draft_id']}",
+            json={"document": legacy_doc, "revision": 2},
+        )
+        self.assertEqual(rejected_legacy.status_code, 422)
+
     def test_update_cannot_change_server_rule_id(self) -> None:
         self._enable()
         draft = self._create()
-        document = copy.deepcopy(draft["document"])
-        document["fields"] = publishable_fields()
-        document["rule_id"] = "manual-other"
+        document = publishable_document(draft["rule_id"])
+        document["rule_id"] = "task-other"
         response = self.client.put(
             f"/api/manual-drafts/{draft['draft_id']}",
             json={"document": document, "revision": 1},
@@ -155,8 +181,7 @@ class ManualDraftApiTests(unittest.TestCase):
         self.assertEqual(blocked.status_code, 422)
         self.assertEqual(blocked.json()["error"]["code"], "PUBLISH_BLOCKED")
 
-        document = copy.deepcopy(draft["document"])
-        document["fields"] = publishable_fields()
+        document = publishable_document(draft["rule_id"])
         put = self.client.put(
             f"/api/manual-drafts/{draft['draft_id']}",
             json={"document": document, "revision": 1},
@@ -172,7 +197,7 @@ class ManualDraftApiTests(unittest.TestCase):
         self.assertRegex(body["rule_version"], r"^\d{4}\.\d{2}\.\d{2}-\d+$")
         rule_file = self.rules_dir / f"{draft['rule_id']}-{body['rule_version']}.yaml"
         self.assertTrue(rule_file.is_file(), rule_file)
-        self.assertIn("manual-v0", rule_file.read_text(encoding="utf-8"))
+        self.assertIn("manual-v1", rule_file.read_text(encoding="utf-8"))
 
         record = self.store.get_rule_version(draft["rule_id"], body["rule_version"])
         self.assertIsNotNone(record)
@@ -192,8 +217,7 @@ class ManualDraftApiTests(unittest.TestCase):
     def test_publish_after_edit_creates_next_version(self) -> None:
         self._enable()
         draft = self._create()
-        document = copy.deepcopy(draft["document"])
-        document["fields"] = publishable_fields()
+        document = publishable_document(draft["rule_id"])
         self.client.put(
             f"/api/manual-drafts/{draft['draft_id']}",
             json={"document": document, "revision": 1},
@@ -202,8 +226,7 @@ class ManualDraftApiTests(unittest.TestCase):
             f"/api/manual-drafts/{draft['draft_id']}/publish", json={}
         ).json()
 
-        changed = copy.deepcopy(document)
-        changed["fields"] = publishable_fields(title_label="标题（修订）")
+        changed = publishable_document(draft["rule_id"], title_label="标题（修订）")
         revision = self.client.get(f"/api/manual-drafts/{draft['draft_id']}").json()["revision"]
         self.client.put(
             f"/api/manual-drafts/{draft['draft_id']}",
@@ -214,6 +237,42 @@ class ManualDraftApiTests(unittest.TestCase):
         ).json()
         self.assertFalse(second["deduped"])
         self.assertNotEqual(second["rule_version"], first["rule_version"])
+
+    def test_legacy_v0_draft_is_read_only(self) -> None:
+        self._enable()
+        legacy_document = legacy_empty_document(preset="custom", rule_id="manual-legacy123456")
+        self.store.create_manual_draft(
+            draft_id="md-legacy",
+            node_id="task-1",
+            rule_id="manual-legacy123456",
+            base_version="2026.12.01-3",
+            document=legacy_document,
+        )
+        fetched = self.client.get("/api/manual-drafts/md-legacy")
+        self.assertEqual(fetched.status_code, 200)
+        self.assertTrue(fetched.json()["legacy"])
+        self.assertTrue(fetched.json()["read_only"])
+        self.assertEqual(fetched.json()["schema_version"], "manual-v0")
+        self.assertEqual(fetched.json()["samples"], [])
+
+        listing = self.client.get("/api/tasks/task-1/manual-drafts")
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual(listing.json()["items"][0]["legacy"], True)
+        self.assertEqual(listing.json()["items"][0]["read_only"], True)
+
+        updated = self.client.put(
+            "/api/manual-drafts/md-legacy",
+            json={"document": legacy_document, "revision": 1},
+        )
+        self.assertEqual(updated.status_code, 409)
+        self.assertEqual(updated.json()["error"]["code"], "LEGACY_DRAFT_READ_ONLY")
+
+        published = self.client.post("/api/manual-drafts/md-legacy/publish", json={})
+        self.assertEqual(published.status_code, 409)
+        self.assertEqual(published.json()["error"]["code"], "LEGACY_DRAFT_READ_ONLY")
+
+        deleted = self.client.delete("/api/manual-drafts/md-legacy")
+        self.assertEqual(deleted.status_code, 200)
 
     def test_delete_draft(self) -> None:
         self._enable()
