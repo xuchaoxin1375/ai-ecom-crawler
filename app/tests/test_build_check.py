@@ -347,6 +347,7 @@ class BuildCheckTest(unittest.TestCase):
             )
             self.assertIn("capture", help_result.stdout)
             self.assertIn("inspect", help_result.stdout)
+            self.assertIn("sources", help_result.stdout)
             self.assertIn("sitemap", help_result.stdout)
 
             result = subprocess.run(

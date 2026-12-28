@@ -3794,7 +3794,7 @@ raise SystemExit(
         probe_script = f'''#!/usr/bin/env python3
 """Host-provided build workspace probe helpers.
 
-Run ``python probe.py --help`` for fetch, sitemap, inspect and capture.
+Run ``python probe.py --help`` for fetch, sitemap, inspect, attributes, capture and sources.
 """
 
 import os
@@ -4516,6 +4516,8 @@ expand engine capabilities.
   python probe.py sitemap --url <sitemap-url> --engine browser --limit 5
   python probe.py sitemap --url <sitemap-url> --pattern "/de/" --pattern "[?&]lang=de"
   python probe.py sitemap --url <sitemap-url> --engine stealth --warm-url <entry-url> --profile-dir work/stealth-profile
+  python probe.py sources --html samples/<slug>.html --url <page-url>
+  python probe.py sources --html samples/<slug>.html --probe --max-probes 3 --proxy <proxy> --out ../out/evidence/sources.json
   python probe.py inspect --html samples/<slug>.html --selector "h1.product_name"
   python probe.py capture --url <product-url> --wait-selector "h1.product_name" --image-url <image-url> --image-timeout-ms 30000
   ```
@@ -4533,6 +4535,18 @@ expand engine capabilities.
   URL language-prefix counts; `--pattern` matches the full loc URL, including
   query parameters. Use it before writing a sitemap parser or deciding
   `sitemap_patterns`／`scope` regexes.
+- When saved HTML looks like an app shell, fields or links are missing, or a
+  browser render looks expensive, run `probe.py sources --html samples/<slug>.html`
+  before switching engines. It reports JSON-LD, strict embedded JSON candidates,
+  inline endpoint/form hints, a possible client-rendered shell and a routing
+  conclusion (`use_existing_source`, `use_browser`, `use_adapter`, `stop`, or
+  `probe_needed` for unverified public GET candidates).
+- Add `--probe --max-probes 3` (and the recorded `--proxy`) to perform bounded
+  one-shot public GET checks on eligible candidates; it uses the runtime static
+  session family, sends no cookies or custom auth headers, and never sends POST
+  or GraphQL. It is evidence only: do not auto-convert hints into `public_json`
+  or `embedded_json` rules without checking items paths, URL fields/templates,
+  scope, market and pagination; never replay private APIs or derive signatures.
 - For a Cloudflare-style challenge, add `--engine stealth` and pass the entry
   page as `--warm-url`; the probe walks that page first, then reads the sitemap
   through the same browser context. Keep `--profile-dir work/stealth-profile`
@@ -4548,10 +4562,10 @@ expand engine capabilities.
   and `compare.md` from the captured values.
 - Pass `--locale` for a non-default market (for example `fr-FR`) so the
   rendered page matches the task language.
-- Do not write a new fetch, sitemap, inspect or capture script for each
-  selector, sitemap or screenshot question. Only write a one-off script when
-  the helper lacks a required capability, and record that gap in
-  `build-notes.md`.
+- Do not write a new fetch, sitemap, sources, inspect, attributes or capture
+  script for each selector, sitemap, endpoint or screenshot question. Only
+  write a one-off script when the helper lacks a required capability, and
+  record that gap in `build-notes.md`.
 
 ## Local files, network and tools
 
@@ -4815,7 +4829,7 @@ candidate; the host validates and installs it.
         return (
             "- Workspace tools: run `python probe.py --help`; prefer `fetch` "
             "(add `--engine browser` for rendered HTML), `sitemap` "
-            "(`--engine browser` or `--engine stealth`), `inspect` and "
+            "(`--engine browser` or `--engine stealth`), `sources`, `inspect` and "
             "`capture` over new one-off scripts. Keep image downloads bounded "
             "with `--image-timeout-ms`.\n"
         )

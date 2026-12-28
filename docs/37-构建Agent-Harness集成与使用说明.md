@@ -2,7 +2,7 @@
 title: 构建 Agent Harness 集成与使用说明
 document_type: technical-guide
 status: provisional
-updated: 2026-12-04
+updated: 2026-12-28
 ---
 
 ## 目的与范围
@@ -40,6 +40,7 @@ updated: 2026-12-04
 - `input/reference-rule.yaml`：通用规则示例；修复时还有 `existing-rule.yaml` 和 `repair-context.json`。
 - `input/build-task.json`：机器可读目标、预算、权限规则和 skills 清单。
 - `work/AGENTS.md`：构建工作区规则，自动作为项目指令加载。
+- `work/probe.py`：宿主工具，提供 `fetch`、`sitemap`、`sources`、`inspect`、`attributes`、`capture`；`sources` 只读检查保存 HTML 的 JSON-LD／内嵌 JSON／公开 GET 候选与表单线索，`--probe` 以与运行期静态会话同族的 `FetcherSession` 做有界只读 GET 校验并输出选路结论，设计见[构建期接口候选探针设计](143-构建期接口候选探针设计.md)和 [SPEC-182](specs/SPEC-182.md)。它不生成规则、不改变运行期能力，也不扩大构建权限。
 - `out/plan/rule.yaml`、`out/evidence/build-notes.md`：Agent 的交付物。
 - `out/evidence/agent-efficiency.json`、`agent-efficiency.md`：宿主从 trace 生成的确定性效率报告；不调用模型，不自动改 brief、skill、规则或代码。
 - `out/result.json`、`out/session.ndjson`、`out/trace.json`／`trace.md`：结果、事件和复盘材料。
@@ -80,7 +81,7 @@ updated: 2026-12-04
 | 要改的内容 | 维护入口 |
 | --- | --- |
 | 采集判型、字段选源和停止依据 | `product-crawl-workflow`，项目特有的字段与限额留在项目内 |
-| 工具、工作区权限、robots 分工、视觉证据格式 | 生成的 `work/AGENTS.md`，视觉证据格式变动同时核对主机记录 |
+| 工具、工作区权限、robots 分工、视觉证据格式、接口候选探针用法 | 生成的 `work/AGENTS.md`，视觉证据格式变动同时核对主机记录，探针主体见 [143](143-构建期接口候选探针设计.md)／[SPEC-182](specs/SPEC-182.md) |
 | 本次入口和范围、出口、市场、预算、修复证据 | 对应的构建或修复简报，依据入队记录生成 |
 | YAML 能力、校验、激活和自动入队 | [采集方案契约](08-采集方案与兼容契约.md)、参考规则与主机代码，简报只保留写出可执行规则需要的例子 |
 

@@ -1241,8 +1241,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="probe.py",
         description=(
             "Host-provided build workspace helper for fetching samples, "
-            "inspecting sitemaps and saved HTML, inventorying attributes, "
-            "and capturing visual evidence."
+            "inspecting sitemaps and saved HTML, probing source candidates, "
+            "inventorying attributes and capturing visual evidence."
         ),
     )
     parser.add_argument(
@@ -1402,6 +1402,10 @@ def build_parser() -> argparse.ArgumentParser:
     capture.add_argument("--screenshot-timeout-ms", type=int, default=15000)
     capture.add_argument("--settle-ms", type=int, default=1200)
     capture.set_defaults(handler=cmd_capture)
+
+    from .build_source_probe import add_sources_parser
+
+    add_sources_parser(subparsers)
     return parser
 
 

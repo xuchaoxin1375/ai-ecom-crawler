@@ -1,7 +1,7 @@
 ---
 title: 引擎能力卡
-version: 2026.12.21-2
-updated: 2026-12-21
+version: 2026.12.28-1
+updated: 2026-12-28
 applies_to: app/src/ecom_crawler/runtime
 ---
 
@@ -22,6 +22,8 @@ applies_to: app/src/ecom_crawler/runtime
 | `adapter` | `kind: hybrid` 的包内子进程发现 | 商品页仍走声明式 `fetch`／`extract`；虚拟列表走 adapter，不扩声明式 DSL |
 
 `embedded_json` 只作为商品字段提取器使用（见下）；它作为发现来源、站内搜索和通用 `program` 方案未接入运行时，不要把设计目标写成已支持能力。
+
+构建期 `probe.py sources` 只是只读观察与选路证据（见[构建期接口候选探针设计](../143-构建期接口候选探针设计.md)）：它不新增发现来源、不自动生成规则，也不代表 POST／GraphQL／会话能力可用。
 
 ## 推进方式
 
@@ -72,6 +74,7 @@ applies_to: app/src/ecom_crawler/runtime
 - [构建环境与依赖基线](../20-构建环境与依赖基线.md)
 - [Stealth 挑战引擎](../adr/0021-stealth挑战引擎.md)
 - [挑战页处理边界](../adr/0022-挑战页处理边界.md)
+- [构建期接口候选探针设计](../143-构建期接口候选探针设计.md)
 - `scrapling-official`：上游 Scrapling 官方 skill，按需读取框架能力和限制。
 
 ## 变更触发

@@ -1653,6 +1653,7 @@ class BuildWorkflowTests(unittest.TestCase):
         self.assertIn("## Workspace tools", agents)
         self.assertIn("probe.py capture", agents)
         self.assertIn("probe.py attributes", agents)
+        self.assertIn("probe.py sources", agents)
         self.assertIn("## Attribute audit", agents)
         self.assertIn("## Model modality", agents)
         self.assertIn("This build model accepts image input", agents)

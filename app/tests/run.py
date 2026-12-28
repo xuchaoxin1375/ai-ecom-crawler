@@ -56,6 +56,7 @@ GROUPS = {
     "build": (
         "test_builds",
         "test_build_check",
+        "test_build_source_probe",
         "test_build_tools",
         "test_dependencies",
         "test_dependency_bridge",
