@@ -11,6 +11,7 @@ import {
 } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { formatNumber, formatTime, taskStatusTone } from "../../lib/format";
+import { isManualRunType, manualRunStats } from "../../lib/runCounts";
 import { formatRate } from "../tasks/analysis/analysis";
 import { taskResultsUnavailable } from "../tasks/taskResults";
 import {
@@ -201,8 +202,42 @@ export function createWorkbenchRecentColumns({
       maxWidth: 280,
       hideable: true,
       sortable: true,
-      sortValue: (item) => progressFor(item).percent,
+      sortValue: (item) =>
+        isManualRunType(item.task_type)
+          ? manualRunStats(item.counts).records
+          : progressFor(item).percent,
       cell: (item, { compact }) => {
+        if (isManualRunType(item.task_type)) {
+          if (taskResultsUnavailable(item)) {
+            return (
+              <span className="text-xs text-ink-3" title="采集结果已清理">
+                已清理
+              </span>
+            );
+          }
+          const stats = manualRunStats(item.counts);
+          const label = `已扫描 ${formatNumber(stats.pages)} 页，${formatNumber(stats.records)} 条记录`;
+          if (compact) {
+            return (
+              <span
+                className="text-xs tabular whitespace-nowrap text-ink-2"
+                title={label}
+              >
+                {formatNumber(stats.records)} 条 · {formatNumber(stats.pages)} 页
+              </span>
+            );
+          }
+          return (
+            <div title={label}>
+              <p className="text-sm font-medium tabular text-ink">
+                {formatNumber(stats.records)} 条记录
+              </p>
+              <p className="mt-1 text-xs tabular text-ink-3">
+                已扫描 {formatNumber(stats.pages)} 页
+              </p>
+            </div>
+          );
+        }
         const progress = progressFor(item);
         const processed = formatNumber(progress.processed);
         const total = progress.total ? formatNumber(progress.total) : "—";
@@ -250,17 +285,62 @@ export function createWorkbenchRecentColumns({
     },
     {
       key: "results",
-      header: "有效 / 失败",
-      compactHeader: "有效/失败",
-      label: "有效 / 失败",
-      width: 104,
-      minWidth: 88,
-      maxWidth: 200,
+      header: "结果",
+      compactHeader: "结果",
+      label: "结果",
+      width: 124,
+      minWidth: 96,
+      maxWidth: 220,
       align: "right",
       hideable: true,
       sortable: true,
-      sortValue: (item) => Number(item.counts?.valid_products || 0),
+      sortValue: (item) =>
+        isManualRunType(item.task_type)
+          ? manualRunStats(item.counts).records
+          : Number(item.counts?.valid_products || 0),
       cell: (item, { compact }) => {
+        if (isManualRunType(item.task_type)) {
+          if (taskResultsUnavailable(item)) {
+            return (
+              <span className="text-sm text-ink-3" title="采集结果已清理">
+                已清理
+              </span>
+            );
+          }
+          const stats = manualRunStats(item.counts);
+          const label = `通用记录 ${formatNumber(stats.records)} 条、失败 ${formatNumber(
+            stats.failed,
+          )}、重复 ${formatNumber(stats.duplicates)}、冲突 ${formatNumber(
+            stats.conflicts,
+          )}`;
+          if (compact) {
+            return (
+              <span
+                className="text-xs tabular whitespace-nowrap"
+                title={label}
+                aria-label={label}
+              >
+                <span className="font-medium text-ink">
+                  {formatNumber(stats.records)}
+                </span>
+                <span className="text-ink-3"> 条记录</span>
+              </span>
+            );
+          }
+          return (
+            <div title={label} aria-label={label}>
+              <p className="text-sm font-medium tabular text-ink">
+                {formatNumber(stats.records)}{" "}
+                <span className="text-xs font-normal text-ink-3">条记录</span>
+              </p>
+              <p className="text-xs text-ink-3">
+                重复 {formatNumber(stats.duplicates)} · 冲突{" "}
+                {formatNumber(stats.conflicts)}
+                {stats.failed > 0 ? ` · 失败 ${formatNumber(stats.failed)}` : ""}
+              </p>
+            </div>
+          );
+        }
         const valid = Number(item.counts?.valid_products || 0);
         const failed = Number(item.counts?.failed_products || 0);
         const label = `有效 ${formatNumber(valid)}、失败 ${formatNumber(failed)}`;
@@ -277,7 +357,7 @@ export function createWorkbenchRecentColumns({
           );
         }
         return (
-          <div>
+          <div title={label} aria-label={label}>
             <p className="text-sm font-medium tabular text-ink">
               {formatNumber(valid)}
             </p>
@@ -607,12 +687,28 @@ export function createWorkbenchRecentColumns({
     align: "right",
     hideable: true,
     sortable: true,
-    sortValue: (item) => progressFor(item).processed,
-    cell: (item) => (
-      <span className="text-sm tabular text-ink">
-        {formatNumber(progressFor(item).processed)}
-      </span>
-    ),
+    sortValue: (item) =>
+      isManualRunType(item.task_type)
+        ? manualRunStats(item.counts).records
+        : progressFor(item).processed,
+    cell: (item) => {
+      if (isManualRunType(item.task_type)) {
+        const records = manualRunStats(item.counts).records;
+        return (
+          <span
+            className="text-sm tabular text-ink"
+            title={`通用记录 ${formatNumber(records)} 条`}
+          >
+            {formatNumber(records)} 条
+          </span>
+        );
+      }
+      return (
+        <span className="text-sm tabular text-ink">
+          {formatNumber(progressFor(item).processed)}
+        </span>
+      );
+    },
   };
   const fieldCandidatesColumn: DataTableColumn<WorkbenchRecentItem> = {
     key: "candidates",
@@ -624,8 +720,22 @@ export function createWorkbenchRecentColumns({
     align: "right",
     hideable: true,
     sortable: true,
-    sortValue: (item) => progressFor(item).total,
+    sortValue: (item) =>
+      isManualRunType(item.task_type)
+        ? manualRunStats(item.counts).pages
+        : progressFor(item).total,
     cell: (item) => {
+      if (isManualRunType(item.task_type)) {
+        const pages = manualRunStats(item.counts).pages;
+        return (
+          <span
+            className="text-sm tabular text-ink-2"
+            title={`已扫描 ${formatNumber(pages)} 页`}
+          >
+            {formatNumber(pages)} 页
+          </span>
+        );
+      }
       const total = progressFor(item).total;
       return (
         <span className="text-sm tabular text-ink-2">
@@ -644,20 +754,40 @@ export function createWorkbenchRecentColumns({
     align: "right",
     hideable: true,
     sortable: true,
-    sortValue: (item) => Number(item.counts?.valid_products || 0),
+    sortValue: (item) =>
+      isManualRunType(item.task_type)
+        ? manualRunStats(item.counts).records
+        : Number(item.counts?.valid_products || 0),
     cell: (item) => {
-      const valid = Number(item.counts?.valid_products || 0);
-      const failed = Number(item.counts?.failed_products || 0);
       if (taskResultsUnavailable(item)) {
+        const manual = isManualRunType(item.task_type);
+        const primary = manual
+          ? manualRunStats(item.counts).records
+          : Number(item.counts?.valid_products || 0);
+        const failed = manual
+          ? manualRunStats(item.counts).failed
+          : Number(item.counts?.failed_products || 0);
         return (
           <span
             className="text-sm text-ink-3"
-            title={`清理前：有效 ${formatNumber(valid)}，失败 ${formatNumber(failed)}`}
+            title={`清理前：${manual ? "记录" : "有效"} ${formatNumber(primary)}，失败 ${formatNumber(failed)}`}
           >
             已清理
           </span>
         );
       }
+      if (isManualRunType(item.task_type)) {
+        const records = manualRunStats(item.counts).records;
+        return (
+          <span
+            className="text-sm font-medium tabular text-ink"
+            title={`通用记录 ${formatNumber(records)} 条`}
+          >
+            {formatNumber(records)} 条
+          </span>
+        );
+      }
+      const valid = Number(item.counts?.valid_products || 0);
       return (
         <span className="text-sm font-medium tabular text-ink">
           {formatNumber(valid)}
@@ -675,12 +805,17 @@ export function createWorkbenchRecentColumns({
     align: "right",
     hideable: true,
     sortable: true,
-    sortValue: (item) => Number(item.counts?.failed_products || 0),
+    sortValue: (item) =>
+      isManualRunType(item.task_type)
+        ? manualRunStats(item.counts).failed
+        : Number(item.counts?.failed_products || 0),
     cell: (item) => {
       if (taskResultsUnavailable(item)) {
         return <span className="text-sm text-ink-3">—</span>;
       }
-      const failed = Number(item.counts?.failed_products || 0);
+      const failed = isManualRunType(item.task_type)
+        ? manualRunStats(item.counts).failed
+        : Number(item.counts?.failed_products || 0);
       return (
         <span
           className={cn(

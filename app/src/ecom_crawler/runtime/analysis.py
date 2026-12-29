@@ -231,6 +231,22 @@ def _summary_counts(
             "candidates": _as_int(counts.get("url_candidates")),
             "pending": _as_int(counts.get("pending_urls")),
         }
+    if task.task_type == "manual":
+        records = _as_int(counts.get("records"), item_totals["valid"])
+        duplicates = _as_int(counts.get("duplicates"), item_totals["excluded"])
+        return {
+            "processed": records,
+            "valid": records,
+            "excluded": duplicates,
+            "failed": _as_int(counts.get("failed")),
+            "discovered_urls": _as_int(counts.get("pages")),
+            "candidates": _as_int(counts.get("matched"), records + duplicates),
+            "pending": _as_int(counts.get("pending")),
+            "manual_records": records,
+            "manual_matched": _as_int(counts.get("matched"), records + duplicates),
+            "manual_duplicates": duplicates,
+            "manual_conflicts": _as_int(counts.get("conflicts")),
+        }
     processed = _as_int(counts.get("processed_products"))
     if processed == 0:
         processed = (
@@ -603,6 +619,7 @@ def build_analysis(
     requests_path = out_dir / "requests.ndjson"
     skipped_lines = 0
     item_events: list[tuple[datetime, str]] = []
+    manual_page_events: list[tuple[datetime, dict[str, Any]]] = []
     run_events: list[tuple[datetime, str]] = []
     first_event_ts: datetime | None = None
     last_event_ts: datetime | None = None
@@ -625,6 +642,8 @@ def build_analysis(
             if item_type is not None and item_type != expected_item_type:
                 continue
             item_events.append((timestamp, str(payload.get("state") or "").upper()))
+        elif event == "manual_page_committed" and task.task_type == "manual":
+            manual_page_events.append((timestamp, payload))
         elif event in {"task_started", "task_paused", "task_finished", "task_error"}:
             run_events.append((timestamp, str(event)))
 
@@ -667,6 +686,20 @@ def build_analysis(
         elif state == "FAILED":
             bucket["failed"] += 1
             item_totals["failed"] += 1
+    if task.task_type == "manual":
+        for timestamp, payload in manual_page_events:
+            key = _bucket_start(timestamp, resolved_bucket)
+            bucket = item_buckets.setdefault(
+                key,
+                {"processed": 0, "valid": 0, "excluded": 0, "failed": 0},
+            )
+            added = max(0, _as_int(payload.get("added")))
+            duplicates = max(0, _as_int(payload.get("duplicates")))
+            bucket["processed"] += added
+            bucket["valid"] += added
+            bucket["excluded"] += duplicates
+            item_totals["valid"] += added
+            item_totals["excluded"] += duplicates
 
     summary_counts = _summary_counts(task, counts, item_totals)
     requests_available = requests_path.is_file()
@@ -926,6 +959,18 @@ def build_analysis(
         "pending_products": summary_counts["pending"],
         "coverage": coverage,
     }
+    if task.task_type == "manual":
+        summary["manual"] = {
+            "records": summary_counts.get("manual_records", summary_counts["valid"]),
+            "pages": summary_counts["discovered_urls"],
+            "matched": summary_counts.get(
+                "manual_matched", summary_counts["candidates"]
+            ),
+            "duplicates": summary_counts.get(
+                "manual_duplicates", summary_counts["excluded"]
+            ),
+            "conflicts": summary_counts.get("manual_conflicts", 0),
+        }
     diagnostics = []
     diagnostic = _diagnostic(
         failures=failures,

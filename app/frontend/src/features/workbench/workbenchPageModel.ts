@@ -194,7 +194,11 @@ export function elapsedLabel(
 
 export function definitionTag(item: WorkbenchRecentItem): string {
   if (!item.task_id) return "待启动";
-  return item.definition?.collection_mode === "sample" ? "试采" : "产品 · 正式";
+  const sample = item.definition?.collection_mode === "sample";
+  if (item.task_type === "manual") {
+    return sample ? "通用采集 · 试采" : "通用采集 · 正式";
+  }
+  return sample ? "试采" : "产品 · 正式";
 }
 
 export function compactTime(value: string | null | undefined): string {

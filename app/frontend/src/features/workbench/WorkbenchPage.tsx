@@ -74,6 +74,8 @@ import {
 } from "../../lib/api";
 import { formatNumber, taskStatusLabel } from "../../lib/format";
 import { cn } from "../../lib/cn";
+import { isManualRunType, manualRunStats } from "../../lib/runCounts";
+import { ManualRecordsPreview } from "../manual/ManualRecordsPreview";
 import { taskResultsUnavailable } from "../tasks/taskResults";
 import { useManualRefresh } from "../../lib/liveRefresh";
 import { useMediaQuery } from "../../lib/useMediaQuery";
@@ -784,10 +786,22 @@ export function WorkbenchPage() {
     ? `/tasks/${encodeURIComponent(selectedTaskId)}`
     : null;
   const activeSelected = isActiveState(selectedState);
+  const selectedManual =
+    (selectedRun?.task_type ? isManualRunType(selectedRun.task_type) : false) ||
+    (!selectedRun?.task_type && selectedNode?.rule_kind === "manual");
+  const selectedManualStats = manualRunStats(selectedRun?.counts);
+  const selectedResultsCleared = Boolean(
+    selectedRecent?.cleanup?.results_cleared_at ||
+    detached.data?.cleanup?.results_cleared_at,
+  );
   const realtimeData = useRealtimeProductList({
     taskId: selectedTaskId,
     active: activeSelected,
-    enabled: bottomTab === "data" && !bottomCollapsed && previewSettingsReady,
+    enabled:
+      bottomTab === "data" &&
+      !bottomCollapsed &&
+      previewSettingsReady &&
+      !selectedManual,
     initialLimit: realtimeLimit,
     batchSize: realtimeBatchSize,
   });
@@ -808,12 +822,26 @@ export function WorkbenchPage() {
   const availableRecentItems = recentItems.filter(
     (item) => !taskResultsUnavailable(item),
   );
+  const hasManualRuns = availableRecentItems.some((item) =>
+    isManualRunType(item.task_type),
+  );
   const validCount = availableRecentItems.reduce(
-    (sum, item) => sum + Number(item.counts?.valid_products || 0),
+    (sum, item) =>
+      sum +
+      (isManualRunType(item.task_type) ? 0 : Number(item.counts?.valid_products || 0)),
+    0,
+  );
+  const manualRecordCount = availableRecentItems.reduce(
+    (sum, item) =>
+      sum + (isManualRunType(item.task_type) ? manualRunStats(item.counts).records : 0),
     0,
   );
   const failedCount = availableRecentItems.reduce(
-    (sum, item) => sum + Number(item.counts?.failed_products || 0),
+    (sum, item) =>
+      sum +
+      (isManualRunType(item.task_type)
+        ? manualRunStats(item.counts).failed
+        : Number(item.counts?.failed_products || 0)),
     0,
   );
   const startableNodes = nodes.filter(
@@ -964,6 +992,10 @@ export function WorkbenchPage() {
 
   function openRecentDetail(item: WorkbenchRecentItem) {
     selectRecent(item);
+    if (item.node_id) {
+      navigate(`/workbench/tasks/${encodeURIComponent(item.node_id)}?view=data`);
+      return;
+    }
     navigate(`/tasks/${encodeURIComponent(item.task_id)}`);
   }
 
@@ -2814,13 +2846,23 @@ export function WorkbenchPage() {
                         {formatNumber(recentCounts.queued)}
                       </b>
                     </span>
-                    <span title="当前列表有效商品合计；已清理结果不计入">
+                    <span title="当前列表商品任务有效商品合计；已清理结果不计入">
                       有效商品{" "}
                       <b className="font-semibold text-ink-2 tabular">
                         {recentQuery.isPending ? "—" : formatNumber(validCount)}
                       </b>
                     </span>
-                    <span title="当前列表失败商品合计；已清理结果不计入">
+                    {hasManualRuns ? (
+                      <span title="当前列表通用采集记录合计；人工运行按 records 计">
+                        通用记录{" "}
+                        <b className="font-semibold text-ink-2 tabular">
+                          {recentQuery.isPending
+                            ? "—"
+                            : formatNumber(manualRecordCount)}
+                        </b>
+                      </span>
+                    ) : null}
+                    <span title="当前列表失败合计；已清理结果不计入">
                       失败{" "}
                       <b
                         className={cn(
@@ -2926,7 +2968,7 @@ export function WorkbenchPage() {
                   ))}
                 </div>
                 <span className="hidden text-[10.5px] text-ink-3 sm:inline">
-                  双击打开运行详情 · 右键或 ⋯ 操作
+                  双击打开任务详情 · 右键或 ⋯ 操作
                 </span>
                 <div className="ml-auto flex flex-wrap items-center gap-1.5">
                   <TableViewToggle
@@ -3205,35 +3247,40 @@ export function WorkbenchPage() {
                       icon: Download,
                     },
                   ] as const
-                ).map(({ value, label, shortLabel, icon: Icon }) => (
-                  <button
-                    key={value}
-                    type="button"
-                    role="tab"
-                    aria-label={label}
-                    aria-selected={bottomTab === value}
-                    className={cn(
-                      "flex h-8 shrink-0 items-center gap-1.5 border-b-2 px-2 text-[11px] font-medium transition-colors",
-                      bottomTab === value
-                        ? "border-accent text-ink"
-                        : "border-transparent text-ink-3 hover:text-ink",
-                    )}
-                    onClick={() => {
-                      setBottomTab(value);
-                      setBottomCollapsed(false);
-                    }}
-                  >
-                    <Icon size={12} aria-hidden="true" className="shrink-0" />
-                    <span className="sm:hidden">{shortLabel}</span>
-                    <span className="hidden sm:inline">{label}</span>
-                    {value === "logs" && activeSelected ? (
-                      <span
-                        className="h-1.5 w-1.5 rounded-full bg-success"
-                        aria-hidden="true"
-                      />
-                    ) : null}
-                  </button>
-                ))}
+                ).map(({ value, label, shortLabel, icon: Icon }) => {
+                  const manualData = value === "data" && selectedManual;
+                  const resolvedLabel = manualData ? "通用记录" : label;
+                  const resolvedShortLabel = manualData ? "记录" : shortLabel;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      role="tab"
+                      aria-label={resolvedLabel}
+                      aria-selected={bottomTab === value}
+                      className={cn(
+                        "flex h-8 shrink-0 items-center gap-1.5 border-b-2 px-2 text-[11px] font-medium transition-colors",
+                        bottomTab === value
+                          ? "border-accent text-ink"
+                          : "border-transparent text-ink-3 hover:text-ink",
+                      )}
+                      onClick={() => {
+                        setBottomTab(value);
+                        setBottomCollapsed(false);
+                      }}
+                    >
+                      <Icon size={12} aria-hidden="true" className="shrink-0" />
+                      <span className="sm:hidden">{resolvedShortLabel}</span>
+                      <span className="hidden sm:inline">{resolvedLabel}</span>
+                      {value === "logs" && activeSelected ? (
+                        <span
+                          className="h-1.5 w-1.5 rounded-full bg-success"
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                    </button>
+                  );
+                })}
               </div>
               <div className="flex shrink-0 items-center gap-1.5 px-1.5">
                 <span className="hidden max-w-[220px] truncate text-[10.5px] text-ink-3 lg:inline">
@@ -3242,7 +3289,7 @@ export function WorkbenchPage() {
                     ? ` · ${taskStatusLabel(selectedState, selectedOutcome)}`
                     : ""}
                 </span>
-                {bottomTab === "data" ? (
+                {bottomTab === "data" && !selectedManual ? (
                   <>
                     <Button
                       size="sm"
@@ -3302,108 +3349,168 @@ export function WorkbenchPage() {
                 showToast={showToast}
               />
             ) : bottomTab === "data" ? (
-              <div
-                role="tabpanel"
-                aria-label="实时数据"
-                className="flex min-h-0 flex-1 flex-col"
-              >
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-2.5 py-1.5 text-[11px] text-ink-3">
-                  <span>
-                    {realtimeData.browsing ? (
-                      <>
-                        已加载{" "}
-                        <b className="text-ink-2 tabular">
-                          {formatNumber(taskDataItems.length)}
-                        </b>{" "}
-                        / {formatNumber(realtimeData.totalAtStart)} 条
-                      </>
-                    ) : (
-                      <>
-                        最近{" "}
-                        <b className="text-ink-2 tabular">
-                          {formatNumber(taskDataItems.length)}
-                        </b>{" "}
-                        条有效商品
-                      </>
-                    )}
-                  </span>
-                  <span>
-                    共{" "}
-                    <b className="text-ink-2 tabular">
-                      {formatNumber(realtimeData.total)}
-                    </b>{" "}
-                    条
-                  </span>
-                  <span>
-                    {activeSelected
-                      ? realtimeData.browsing
-                        ? "已暂停跟随"
-                        : "运行中每 3 秒刷新"
-                      : selectedTaskId
-                        ? "已停止刷新"
-                        : "未选择运行"}
-                  </span>
-                  {!realtimeData.browsing && realtimeData.hasMore ? (
-                    <span className="hidden sm:inline">向下滚动加载更早商品</span>
-                  ) : null}
-                  {realtimeData.browsing ? (
-                    <button
-                      type="button"
-                      className="rounded-control px-1 py-0.5 text-accent hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-                      onClick={showLatest}
-                    >
-                      {realtimeData.newCount
-                        ? `${formatNumber(realtimeData.newCount)} 条新商品 · 回到最新`
-                        : "回到最新"}
-                    </button>
-                  ) : null}
-                  {selectedTaskUrl ? (
-                    <Link
-                      className="inline-flex h-7 items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-xs font-medium text-ink transition-colors hover:bg-surface-muted"
-                      to={selectedTaskUrl}
-                    >
-                      <ExternalLink size={13} aria-hidden="true" />
-                      运行详情
-                    </Link>
-                  ) : null}
-                  <DescriptionModeToggle
-                    value={descriptionMode}
-                    onChange={setDescriptionMode}
-                  />
-                  <PreviewSettingsButton />
+              selectedManual ? (
+                <div
+                  role="tabpanel"
+                  aria-label="通用记录"
+                  className="flex min-h-0 flex-1 flex-col"
+                >
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-2.5 py-1.5 text-[11px] text-ink-3">
+                    <span>
+                      通用记录{" "}
+                      <b className="text-ink-2 tabular">
+                        {formatNumber(selectedManualStats.records)}
+                      </b>{" "}
+                      条
+                    </span>
+                    <span>
+                      已扫描页{" "}
+                      <b className="text-ink-2 tabular">
+                        {formatNumber(selectedManualStats.pages)}
+                      </b>
+                    </span>
+                    <span>
+                      匹配{" "}
+                      <b className="text-ink-2 tabular">
+                        {formatNumber(selectedManualStats.matched)}
+                      </b>{" "}
+                      · 重复{" "}
+                      <b className="text-ink-2 tabular">
+                        {formatNumber(selectedManualStats.duplicates)}
+                      </b>{" "}
+                      · 冲突{" "}
+                      <b className="text-ink-2 tabular">
+                        {formatNumber(selectedManualStats.conflicts)}
+                      </b>
+                    </span>
+                    {selectedTaskUrl ? (
+                      <Link
+                        className="inline-flex h-7 items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-xs font-medium text-ink transition-colors hover:bg-surface-muted"
+                        to={selectedTaskUrl}
+                      >
+                        <ExternalLink size={13} aria-hidden="true" />
+                        运行详情
+                      </Link>
+                    ) : null}
+                  </div>
+                  {selectedTaskId ? (
+                    <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
+                      <ManualRecordsPreview
+                        taskId={selectedTaskId}
+                        live={activeSelected}
+                        cleared={selectedResultsCleared}
+                      />
+                    </div>
+                  ) : (
+                    <p className="px-2.5 py-4 text-xs text-ink-3">
+                      从左侧或最近运行选择一条运行，查看通用记录。
+                    </p>
+                  )}
                 </div>
-                {!selectedTaskId ? (
-                  <p className="px-2.5 py-4 text-xs text-ink-3">
-                    从左侧或最近运行选择一条运行，查看已采集商品。
-                  </p>
-                ) : realtimeData.error && taskDataItems.length === 0 ? (
-                  <div className="p-2">
-                    <ErrorNotice
-                      title="读取实时数据失败"
-                      message={realtimeData.error}
-                      onRetry={() => void realtimeData.refetch()}
-                      compact
+              ) : (
+                <div
+                  role="tabpanel"
+                  aria-label="实时数据"
+                  className="flex min-h-0 flex-1 flex-col"
+                >
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line px-2.5 py-1.5 text-[11px] text-ink-3">
+                    <span>
+                      {realtimeData.browsing ? (
+                        <>
+                          已加载{" "}
+                          <b className="text-ink-2 tabular">
+                            {formatNumber(taskDataItems.length)}
+                          </b>{" "}
+                          / {formatNumber(realtimeData.totalAtStart)} 条
+                        </>
+                      ) : (
+                        <>
+                          最近{" "}
+                          <b className="text-ink-2 tabular">
+                            {formatNumber(taskDataItems.length)}
+                          </b>{" "}
+                          条有效商品
+                        </>
+                      )}
+                    </span>
+                    <span>
+                      共{" "}
+                      <b className="text-ink-2 tabular">
+                        {formatNumber(realtimeData.total)}
+                      </b>{" "}
+                      条
+                    </span>
+                    <span>
+                      {activeSelected
+                        ? realtimeData.browsing
+                          ? "已暂停跟随"
+                          : "运行中每 3 秒刷新"
+                        : selectedTaskId
+                          ? "已停止刷新"
+                          : "未选择运行"}
+                    </span>
+                    {!realtimeData.browsing && realtimeData.hasMore ? (
+                      <span className="hidden sm:inline">向下滚动加载更早商品</span>
+                    ) : null}
+                    {realtimeData.browsing ? (
+                      <button
+                        type="button"
+                        className="rounded-control px-1 py-0.5 text-accent hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                        onClick={showLatest}
+                      >
+                        {realtimeData.newCount
+                          ? `${formatNumber(realtimeData.newCount)} 条新商品 · 回到最新`
+                          : "回到最新"}
+                      </button>
+                    ) : null}
+                    {selectedTaskUrl ? (
+                      <Link
+                        className="inline-flex h-7 items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-xs font-medium text-ink transition-colors hover:bg-surface-muted"
+                        to={selectedTaskUrl}
+                      >
+                        <ExternalLink size={13} aria-hidden="true" />
+                        运行详情
+                      </Link>
+                    ) : null}
+                    <DescriptionModeToggle
+                      value={descriptionMode}
+                      onChange={setDescriptionMode}
                     />
+                    <PreviewSettingsButton />
                   </div>
-                ) : realtimeData.loading ? (
-                  <p className="px-2.5 py-4 text-xs text-ink-3" role="status">
-                    正在读取商品记录…
-                  </p>
-                ) : taskDataItems.length === 0 ? (
-                  <p className="px-2.5 py-4 text-xs text-ink-3">
-                    {activeSelected
-                      ? "还没有有效商品；运行中数据会自动刷新。"
-                      : "这次运行没有有效商品。"}
-                  </p>
-                ) : dataFullscreenOpen ? (
-                  <p className="px-2.5 py-4 text-xs text-ink-3">全屏查看中…</p>
-                ) : (
-                  <div className="flex min-h-0 flex-1 flex-col">
-                    {renderRealtimeTable()}
-                    {renderRealtimeFooter()}
-                  </div>
-                )}
-              </div>
+                  {!selectedTaskId ? (
+                    <p className="px-2.5 py-4 text-xs text-ink-3">
+                      从左侧或最近运行选择一条运行，查看已采集商品。
+                    </p>
+                  ) : realtimeData.error && taskDataItems.length === 0 ? (
+                    <div className="p-2">
+                      <ErrorNotice
+                        title="读取实时数据失败"
+                        message={realtimeData.error}
+                        onRetry={() => void realtimeData.refetch()}
+                        compact
+                      />
+                    </div>
+                  ) : realtimeData.loading ? (
+                    <p className="px-2.5 py-4 text-xs text-ink-3" role="status">
+                      正在读取商品记录…
+                    </p>
+                  ) : taskDataItems.length === 0 ? (
+                    <p className="px-2.5 py-4 text-xs text-ink-3">
+                      {activeSelected
+                        ? "还没有有效商品；运行中数据会自动刷新。"
+                        : "这次运行没有有效商品。"}
+                    </p>
+                  ) : dataFullscreenOpen ? (
+                    <p className="px-2.5 py-4 text-xs text-ink-3">全屏查看中…</p>
+                  ) : (
+                    <div className="flex min-h-0 flex-1 flex-col">
+                      {renderRealtimeTable()}
+                      {renderRealtimeFooter()}
+                    </div>
+                  )}
+                </div>
+              )
             ) : bottomTab === "detail" ? (
               <WorkbenchRunSummaryPanel
                 selectedTaskId={selectedTaskId}
@@ -3422,6 +3529,10 @@ export function WorkbenchPage() {
                 selectedOutcome={selectedOutcome}
                 selectedPath={selectedPath}
                 selectedProgress={selectedProgress}
+                selectedTaskType={
+                  selectedRun?.task_type ?? (selectedManual ? "manual" : null)
+                }
+                selectedCounts={detailCounts}
                 selectedValidity={selectedValidity}
                 selectedRequestTotal={selectedRequestTotal}
                 selectedRequestRate={selectedRequestRate}
@@ -3442,6 +3553,9 @@ export function WorkbenchPage() {
               <WorkbenchRunFilesPanel
                 selectedNode={selectedNode}
                 selectedTaskId={selectedTaskId}
+                selectedTaskType={
+                  selectedRun?.task_type ?? (selectedManual ? "manual" : null)
+                }
                 selectedTaskUrl={selectedTaskUrl}
                 onExportTaskResult={exportWorkbenchTaskResult}
               />

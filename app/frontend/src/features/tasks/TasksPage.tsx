@@ -39,6 +39,7 @@ import {
   taskStateTone,
 } from "../../lib/format";
 import { cn } from "../../lib/cn";
+import { isManualRunType, manualRunStats } from "../../lib/runCounts";
 import { useDelayedFlag } from "../../lib/liveRefresh";
 import { rememberListReturn, useListReturnRestore } from "../../lib/listReturn";
 import { taskResultsUnavailable } from "./taskResults";
@@ -668,19 +669,59 @@ export function TasksPage() {
     },
     {
       key: "results",
-      header: <span title="有效／发现 / 失败 / 排除">结果</span>,
+      header: (
+        <span title="有效／发现 / 失败 / 排除；通用采集为记录 / 失败 / 重复">结果</span>
+      ),
       label: "结果",
       hideable: true,
       sortable: true,
-      sortValue: (task) =>
-        task.task_type === "discovery"
+      sortValue: (task) => {
+        if (isManualRunType(task.task_type)) {
+          return manualRunStats(task.counts).records;
+        }
+        return task.task_type === "discovery"
           ? (task.counts.discovered_urls ?? 0)
-          : (task.counts.valid_products ?? 0),
-      width: 160,
-      minWidth: 120,
-      maxWidth: 260,
+          : (task.counts.valid_products ?? 0);
+      },
+      width: 196,
+      minWidth: 150,
+      maxWidth: 300,
       align: "right",
       cell: (task) => {
+        if (isManualRunType(task.task_type)) {
+          const stats = manualRunStats(task.counts);
+          const summary = `通用记录 ${formatNumber(stats.records)} 条，失败 ${formatNumber(
+            stats.failed,
+          )}，重复 ${formatNumber(stats.duplicates)}，冲突 ${formatNumber(
+            stats.conflicts,
+          )}`;
+          if (taskResultsUnavailable(task)) {
+            return (
+              <span
+                className="whitespace-nowrap text-sm text-ink-3"
+                title={`清理前：${summary}`}
+              >
+                已清理
+              </span>
+            );
+          }
+          return (
+            <span
+              className="whitespace-nowrap text-sm tabular"
+              title={summary}
+              aria-label={summary}
+            >
+              <span className="font-medium text-ink">
+                {formatNumber(stats.records)} 条记录
+              </span>
+              <span className="text-ink-3">
+                {" "}
+                · 失败 {formatNumber(stats.failed)} · 重复{" "}
+                {formatNumber(stats.duplicates)}
+              </span>
+            </span>
+          );
+        }
         const discovery = task.task_type === "discovery";
         const label = discovery ? "发现" : "有效";
         const primary = discovery
@@ -728,6 +769,16 @@ export function TasksPage() {
       minWidth: 100,
       maxWidth: 220,
       cell: (task) => {
+        if (isManualRunType(task.task_type)) {
+          return (
+            <span
+              className="whitespace-nowrap text-xs text-ink-3"
+              title="通用采集运行不计算商品覆盖"
+            >
+              不适用
+            </span>
+          );
+        }
         const coverage = coverageLabel(task.coverage?.status);
         const detail =
           task.coverage?.status !== "UNKNOWN" && task.coverage

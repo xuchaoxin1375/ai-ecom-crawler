@@ -670,6 +670,14 @@ export interface AnalysisScope {
   truncated: boolean;
 }
 
+export interface AnalysisManualSummary {
+  records: number;
+  pages: number;
+  matched: number;
+  duplicates: number;
+  conflicts: number;
+}
+
 export interface AnalysisSummary {
   processed: number;
   valid: number;
@@ -683,6 +691,7 @@ export interface AnalysisSummary {
   discovered_urls: number;
   product_candidates: number;
   pending_products: number;
+  manual?: AnalysisManualSummary;
   coverage: {
     status: string;
     label: string;
@@ -870,6 +879,7 @@ export interface WorkbenchDefinition {
 
 export interface WorkbenchRunBrief {
   task_id: string;
+  task_type?: string;
   state: string;
   outcome: string | null;
   stop_reason: string | null;

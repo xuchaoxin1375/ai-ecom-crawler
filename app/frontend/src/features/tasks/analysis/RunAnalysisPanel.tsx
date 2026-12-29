@@ -78,6 +78,7 @@ import {
 import { useRunAnalysis } from "./useRunAnalysis";
 import { RunAnalysisSkeleton } from "./RunAnalysisSkeleton";
 import { useDelayedFlag } from "../../../lib/liveRefresh";
+import { manualRunStats } from "../../../lib/runCounts";
 import { usePrefersReducedMotion } from "./useMediaQuery";
 
 interface RunAnalysisPanelProps {
@@ -557,6 +558,104 @@ export function RunAnalysisPanel({ task }: RunAnalysisPanelProps) {
         }
         onRetry={() => void analysisQuery.refetch()}
       />
+    );
+  }
+
+  if (task.task_type === "manual") {
+    const manual = analysis.summary.manual ?? manualRunStats(task.counts);
+    return (
+      <div className="space-y-5">
+        {analysisQuery.isError ? (
+          <ErrorNotice
+            title="更新运行分析失败"
+            message={
+              analysisQuery.error instanceof Error
+                ? `${analysisQuery.error.message} 当前显示上次读取的数据。`
+                : "当前显示上次读取的数据。"
+            }
+            compact
+            onRetry={() => void analysisQuery.refetch()}
+          />
+        ) : null}
+        <DiagnosticNotice analysis={analysis} />
+        <RequestNotice analysis={analysis} />
+        <section className="min-w-0 overflow-hidden rounded-panel border border-line bg-surface shadow-raised">
+          <header className="flex flex-wrap items-start gap-x-3 gap-y-3 px-4 pb-3.5 pt-4 sm:px-6 sm:pt-5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-panel bg-accent-soft text-accent ring-1 ring-accent/15">
+              <Activity size={20} aria-hidden="true" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-xl leading-7 font-semibold tracking-tight text-ink">
+                  通用记录产出
+                </h2>
+                <Badge tone={taskStateTone(task.state)}>
+                  {taskStateLabel(task.state)}
+                </Badge>
+              </div>
+              <p className="mt-0.5 text-sm leading-6 text-ink-2">
+                按页提交的通用记录与匹配统计；更新至{" "}
+                {formatClock(analysis.observed_at, true)}。
+              </p>
+              <p className="mt-0.5 text-xs leading-5 text-ink-3">
+                人工规则运行不产生商品级事件，不计算商品有效率、失败率或发现预算。
+              </p>
+            </div>
+            <div className="flex w-full justify-end sm:ml-auto sm:w-auto">
+              <Button
+                variant="secondary"
+                size="sm"
+                className="text-sm"
+                disabled={analysisQuery.isFetching}
+                onClick={() => void analysisQuery.refetch()}
+              >
+                <RefreshCw
+                  size={16}
+                  aria-hidden="true"
+                  className={analysisQuery.isFetching ? "animate-spin" : undefined}
+                />
+                刷新
+              </Button>
+            </div>
+          </header>
+          <div className="border-t border-line">
+            <div className="grid grid-cols-2 xl:grid-cols-4">
+              <KpiCell
+                icon={Timer}
+                tone="accent"
+                label="运行时长"
+                value={formatRunDuration(analysis.scope.run_seconds)}
+                hint="暂停不计入累计时长"
+              />
+              <KpiCell
+                icon={Table2}
+                tone="success"
+                label="通用记录"
+                value={formatNumber(manual.records)}
+                unit="条"
+                hint={`平均 ${formatRate(analysis.summary.average_throughput_per_minute)} 条/分钟`}
+              />
+              <KpiCell
+                icon={Activity}
+                tone="info"
+                label="已扫描页"
+                value={formatNumber(manual.pages)}
+                unit="页"
+                hint="每页提交后记录检查点"
+              />
+              <KpiCell
+                icon={CircleCheck}
+                tone="success"
+                label="匹配"
+                value={formatNumber(manual.matched)}
+                unit="条"
+                hint={`重复 ${formatNumber(manual.duplicates)} · 冲突 ${formatNumber(manual.conflicts)}`}
+              />
+            </div>
+          </div>
+        </section>
+        <TaskRuntimeFacts analysis={analysis} />
+      </div>
     );
   }
 

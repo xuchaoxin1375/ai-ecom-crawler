@@ -54,6 +54,7 @@ export function TaskRuntimeFacts({
     ? formatClock(requests.last_request_at, true)
     : null;
   const rate = runtime?.rate;
+  const itemUnit = analysis?.scope.task_type === "manual" ? "条" : "件";
   const rateText =
     rate?.per_domain_rps === null || rate?.per_domain_rps === undefined
       ? "默认"
@@ -106,7 +107,7 @@ export function TaskRuntimeFacts({
           available
             ? `${formatNumber(requests?.rate_limited ?? 0)} 次 429 · 平均吞吐 ${formatRate(
                 analysis?.summary.average_throughput_per_minute ?? 0,
-              )} 件/分钟`
+              )} ${itemUnit}/分钟`
             : "新运行才会记录请求日志",
         )}
       </dl>

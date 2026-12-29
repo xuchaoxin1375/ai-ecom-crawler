@@ -1189,6 +1189,56 @@ describe("task detail recovery", () => {
     }
   });
 
+  it("shows manual record analysis without product yield metrics", async () => {
+    const manualTask: TaskSummary = {
+      ...finishedTask,
+      task_type: "manual",
+      counts: { records: 59, pages: 3, matched: 59, duplicates: 0, conflicts: 0 },
+    };
+    const manualAnalysis: TaskAnalysis = {
+      ...analysisFixture,
+      scope: { ...analysisFixture.scope, task_type: "manual" },
+      summary: {
+        ...analysisFixture.summary,
+        processed: 59,
+        valid: 59,
+        excluded: 0,
+        failed: 0,
+        yield_rate: 1,
+        failure_rate: 0,
+        average_throughput_per_minute: 1180,
+        recent_throughput_per_minute: 1180,
+        discovered_urls: 3,
+        product_candidates: 59,
+        pending_products: 0,
+        manual: {
+          records: 59,
+          pages: 3,
+          matched: 59,
+          duplicates: 0,
+          conflicts: 0,
+        },
+      },
+    };
+    const { unmount } = openTaskPage(manualTask, "/tasks/web-1", manualAnalysis);
+    try {
+      fireEvent.click(await screen.findByRole("tab", { name: "运行分析" }));
+      const heading = await screen.findByRole("heading", { name: "通用记录产出" });
+      expect(heading).toBeVisible();
+      const panel = heading.closest("section")!;
+      expect(
+        within(panel).getByText("通用记录").closest("div.min-w-0"),
+      ).toHaveTextContent("59");
+      expect(
+        within(panel).getByText("已扫描页").closest("div.min-w-0"),
+      ).toHaveTextContent("3");
+      expect(screen.queryByText("产出与失败")).not.toBeInTheDocument();
+      expect(screen.queryByText("有效率")).not.toBeInTheDocument();
+    } finally {
+      unmount();
+    }
+  });
+
   it("keeps product data detail focused on live data", async () => {
     const { unmount } = openTaskPage(finishedTask);
     try {

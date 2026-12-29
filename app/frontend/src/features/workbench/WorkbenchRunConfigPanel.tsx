@@ -21,6 +21,7 @@ import {
   taskStatusLabel,
   taskStatusTone,
 } from "../../lib/format";
+import { isManualRunType, manualRunStats } from "../../lib/runCounts";
 
 interface RunConfigFormState {
   maxProducts: string;
@@ -255,6 +256,8 @@ function RunConfigForm({
   }
 
   const counts = config.counts ?? {};
+  const manual = isManualRunType(config.task_type);
+  const manualStats = manualRunStats(counts);
   const pendingProducts = Number(counts.pending_products ?? 0);
   const pendingUrls = Number(counts.pending_urls ?? 0);
   const pending = config.task_type === "discovery" ? pendingUrls : pendingProducts;
@@ -277,9 +280,11 @@ function RunConfigForm({
       ? Number(counts.failed_urls ?? 0)
       : Number(counts.failed_products ?? 0);
   const statusText = taskStatusLabel(config.state, config.outcome);
+  const budgetItem = manual ? "记录" : "商品";
+  const budgetUnit = manual ? "记录数" : "商品数";
   const currentBudgetParts = [
     config.limits.max_products !== null
-      ? `商品 ${formatNumber(config.limits.max_products)}`
+      ? `${budgetItem} ${formatNumber(config.limits.max_products)}`
       : null,
     config.limits.max_seconds !== null
       ? `时长 ${formatNumber(config.limits.max_seconds)} 秒`
@@ -473,24 +478,62 @@ function RunConfigForm({
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-ink-3">
-          <span>
-            已处理 <b className="tabular text-ink-2">{formatNumber(processed)}</b>
-            {candidates > 0 ? (
-              <>
-                {" / "}
-                <span className="tabular">{formatNumber(candidates)}</span>
-              </>
-            ) : null}
-          </span>
-          <span>
-            待采 <b className="tabular text-ink-2">{formatNumber(pending)}</b>
-          </span>
-          <span>
-            有效 <b className="tabular text-ink-2">{formatNumber(valid)}</b>
-          </span>
-          <span>
-            失败 <b className="tabular text-ink-2">{formatNumber(failed)}</b>
-          </span>
+          {manual ? (
+            <>
+              <span>
+                通用记录{" "}
+                <b className="tabular text-ink-2">
+                  {formatNumber(manualStats.records)}
+                </b>{" "}
+                条
+              </span>
+              <span>
+                已扫描页{" "}
+                <b className="tabular text-ink-2">{formatNumber(manualStats.pages)}</b>
+              </span>
+              <span>
+                匹配{" "}
+                <b className="tabular text-ink-2">
+                  {formatNumber(manualStats.matched)}
+                </b>
+              </span>
+              <span>
+                重复{" "}
+                <b className="tabular text-ink-2">
+                  {formatNumber(manualStats.duplicates)}
+                </b>{" "}
+                · 冲突{" "}
+                <b className="tabular text-ink-2">
+                  {formatNumber(manualStats.conflicts)}
+                </b>
+              </span>
+              <span>
+                失败{" "}
+                <b className="tabular text-ink-2">{formatNumber(manualStats.failed)}</b>
+              </span>
+            </>
+          ) : (
+            <>
+              <span>
+                已处理 <b className="tabular text-ink-2">{formatNumber(processed)}</b>
+                {candidates > 0 ? (
+                  <>
+                    {" / "}
+                    <span className="tabular">{formatNumber(candidates)}</span>
+                  </>
+                ) : null}
+              </span>
+              <span>
+                待采 <b className="tabular text-ink-2">{formatNumber(pending)}</b>
+              </span>
+              <span>
+                有效 <b className="tabular text-ink-2">{formatNumber(valid)}</b>
+              </span>
+              <span>
+                失败 <b className="tabular text-ink-2">{formatNumber(failed)}</b>
+              </span>
+            </>
+          )}
           <span>
             停止原因 <b className="text-ink-2">{stopReasonLabel(config.stop_reason)}</b>
           </span>
@@ -563,10 +606,10 @@ function RunConfigForm({
                     className="mt-0.5 text-[10.5px] leading-4 text-ink-3"
                   >
                     {budgetEnabled
-                      ? "开启后可填写商品数、时长和 URL；留空仍表示不限制。"
+                      ? `开启后可填写${budgetUnit}、时长和 URL；留空仍表示不限制。`
                       : currentBudgetText === "不限"
-                        ? "关闭时不限制商品数、时长和 URL；当前已无限制。"
-                        : `关闭时不限制商品数、时长和 URL；当前入队：${currentBudgetText}，保存后取消这些上限。`}
+                        ? `关闭时不限制${budgetUnit}、时长和 URL；当前已无限制。`
+                        : `关闭时不限制${budgetUnit}、时长和 URL；当前入队：${currentBudgetText}，保存后取消这些上限。`}
                   </p>
                 </div>
               </div>
@@ -575,7 +618,7 @@ function RunConfigForm({
               {budgetEnabled ? (
                 <>
                   <label className="text-[11px] text-ink-3" htmlFor="run-max-products">
-                    最大商品数
+                    最大{budgetUnit}
                     <Input
                       id="run-max-products"
                       className="mt-1 h-8"
@@ -639,10 +682,10 @@ function RunConfigForm({
               {isFormal
                 ? budgetEnabled
                   ? "填写后启用有限预算；留空仍表示不限制。"
-                  : "正式采集默认不设限；勾选“启用有限预算”后可填写商品数、时长和 URL。"
+                  : `正式采集默认不设限；勾选“启用有限预算”后可填写${budgetUnit}、时长和 URL。`
                 : "留空表示不限制；时长 3600 秒 = 1 小时。"}
               {budgetEnabled || !isFormal
-                ? "降低商品数或时长会在下一个工作项边界停止。"
+                ? `降低${budgetUnit}或时长会在下一个工作项边界停止。`
                 : null}
             </p>
           </fieldset>

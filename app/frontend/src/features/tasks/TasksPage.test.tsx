@@ -165,6 +165,29 @@ describe("Agent 运行记录", () => {
     expect(screen.getByText("web-2")).toBeInTheDocument();
   });
 
+  it("shows manual record counts instead of product counters", async () => {
+    installFetch([
+      makeTask("web-manual", "FINISHED", {
+        task_type: "manual",
+        counts: {
+          records: 59,
+          pages: 3,
+          matched: 59,
+          duplicates: 0,
+          conflicts: 0,
+        },
+        coverage: { status: "UNKNOWN" },
+      }),
+    ]);
+    renderPage("/tasks", "/tasks", <TasksPage />);
+
+    expect(
+      await screen.findByLabelText("通用记录 59 条，失败 0，重复 0，冲突 0"),
+    ).toHaveTextContent("59 条记录 · 失败 0 · 重复 0");
+    expect(screen.getByText("不适用")).toBeVisible();
+    expect(screen.queryByText("0 / 0 / 0")).not.toBeInTheDocument();
+  });
+
   it("marks cleared results instead of showing stale counts", async () => {
     installFetch([
       makeTask("web-1", "FINISHED", {

@@ -1,17 +1,25 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { Route } from "react-router-dom";
+import { Route, useLocation } from "react-router-dom";
 import { expect, it } from "vitest";
-import type { WorkbenchRecentPage } from "../../lib/api";
+import type { WorkbenchRecentItem, WorkbenchRecentPage } from "../../lib/api";
 import { renderPage } from "../../test/renderPage";
 import { WorkbenchPage } from "./WorkbenchPage";
 import {
   setupWorkbenchPage,
+  date,
   definition,
   recent,
   stubFetch,
 } from "./workbenchPageFixtures";
 
 setupWorkbenchPage();
+
+function LocationProbe() {
+  const location = useLocation();
+  return (
+    <div data-testid="location-probe">{`${location.pathname}${location.search}`}</div>
+  );
+}
 
 it("offers batch cleanup from the recent runs selection bar", async () => {
   stubFetch();
@@ -102,8 +110,38 @@ it("shows grouped request count, speed and egress in the run summary", async () 
   expect(within(summary).getByText("直连")).toBeInTheDocument();
 });
 
-it("opens the task detail page when a recent run is double-clicked", async () => {
+it("opens the task detail data tab when a recent run belonging to a task is double-clicked", async () => {
   stubFetch();
+  renderPage(
+    "/workbench",
+    { pathname: "/workbench" },
+    <WorkbenchPage />,
+    <Route
+      path="/workbench/tasks/:nodeId"
+      element={
+        <>
+          <div>任务详情页</div>
+          <LocationProbe />
+        </>
+      }
+    />,
+  );
+
+  const row = await screen.findByRole("row", { name: "运行 web-1，运行中" });
+  fireEvent.doubleClick(within(row).getByText(/web-1/));
+
+  expect(await screen.findByText("任务详情页")).toBeInTheDocument();
+  expect(screen.getByTestId("location-probe")).toHaveTextContent(
+    "/workbench/tasks/n-1?view=data",
+  );
+});
+
+it("opens run detail when an unassigned recent run is double-clicked", async () => {
+  const unassigned = {
+    ...recent,
+    items: [{ ...recent.items[0], node_id: null }],
+  };
+  stubFetch(false, unassigned);
   renderPage(
     "/workbench",
     { pathname: "/workbench" },
@@ -115,6 +153,100 @@ it("opens the task detail page when a recent run is double-clicked", async () =>
   fireEvent.doubleClick(within(row).getByText(/web-1/));
 
   expect(await screen.findByText("运行详情页")).toBeInTheDocument();
+});
+
+it("shows manual record counts and generic records preview instead of product metrics", async () => {
+  const manualItem: WorkbenchRecentItem = {
+    ...recent.items[0],
+    task_id: "web-manual",
+    task_type: "manual",
+    state: "FINISHED",
+    outcome: "COMPLETED",
+    stop_reason: "NATURAL_END",
+    stop_detail: "没有找到下一页链接",
+    can_dismiss: true,
+    definition_name: "manual.example",
+    definition: { ...definition, task_type: "manual" },
+    counts: {
+      records: 59,
+      pages: 3,
+      matched: 59,
+      duplicates: 0,
+      conflicts: 0,
+      failed: 0,
+      excluded: 0,
+      pending: 0,
+      in_flight: 0,
+    },
+    requests: {
+      available: true,
+      total: 3,
+      recent_per_minute: 0,
+      last_request_at: date,
+      window_seconds: 60,
+    },
+  };
+  const page: WorkbenchRecentPage = {
+    ...recent,
+    total: 1,
+    counts: { ...recent.counts, running: 0 },
+    items: [manualItem],
+  };
+  const fetchMock = stubFetch(false, page);
+  const fallback = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.split("?")[0] === "/api/tasks/web-manual/csv") {
+      return Response.json({
+        task_id: "web-manual",
+        state: "FINISHED",
+        live: false,
+        columns: ["名称", "链接", "现价"],
+        rows: [
+          {
+            名称: "Sofa A",
+            链接: "https://manual.example/sofa-a",
+            现价: 1232,
+          },
+        ],
+        total: 59,
+        matched_total: 59,
+        facets: { columns: {}, missing: {} },
+        source: "manual_records",
+      });
+    }
+    return fallback(input, init);
+  });
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const row = await screen.findByRole("row", { name: "运行 web-manual，完成" });
+  expect(row).toHaveTextContent("通用采集 · 正式");
+  expect(row).toHaveTextContent("59 条记录");
+  expect(row).toHaveTextContent("已扫描 3 页");
+  expect(row).not.toHaveTextContent("产品 · 正式");
+  expect(row).not.toHaveTextContent("0%");
+  expect(
+    screen.getByTitle("当前列表通用采集记录合计；人工运行按 records 计"),
+  ).toHaveTextContent("通用记录 59");
+
+  fireEvent.click(await screen.findByRole("tab", { name: "通用记录" }));
+  const panel = await screen.findByRole("tabpanel", { name: "通用记录" });
+  expect(panel).toHaveTextContent(/通用记录\s*59\s*条/);
+  expect(panel).toHaveTextContent(/已扫描页\s*3/);
+  expect(
+    await within(panel).findByRole("heading", { name: "通用记录预览" }),
+  ).toBeInTheDocument();
+  expect(await within(panel).findByText("Sofa A")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("tab", { name: "运行摘要" }));
+  const summary = await screen.findByRole("tabpanel", { name: "运行摘要" });
+  expect(summary).toHaveTextContent(/通用记录\s*59\s*条/);
+  expect(summary).toHaveTextContent(/已扫描页\s*3\s*页/);
+  expect(within(summary).queryByText("0 / —")).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("tab", { name: "文件与导出" }));
+  const files = await screen.findByRole("tabpanel", { name: "文件与导出" });
+  expect(files).toHaveTextContent("records.csv、records.json");
 });
 
 it("sorts recent runs from the table header and updates the sort badge", async () => {

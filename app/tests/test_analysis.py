@@ -405,6 +405,110 @@ class AnalysisTests(unittest.TestCase):
         self.assertTrue(payload["scope"]["truncated"])
         self.assertEqual(payload["scope"]["first_bucket_at"], "2026-11-26T00:01:00Z")
 
+    def test_manual_run_reports_records_pages_and_manual_progress(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            task_dir = Path(temporary)
+            write_jsonl(
+                task_dir / "events.ndjson",
+                [
+                    {
+                        "ts": "2026-11-26T22:07:09Z",
+                        "event": "task_started",
+                        "task_type": "manual",
+                    },
+                    {
+                        "ts": "2026-11-26T22:07:10Z",
+                        "event": "manual_page_committed",
+                        "page_index": 1,
+                        "matched": 2,
+                        "added": 2,
+                        "duplicates": 0,
+                        "records": 2,
+                        "pages": 1,
+                    },
+                    {
+                        "ts": "2026-11-26T22:07:40Z",
+                        "event": "manual_page_committed",
+                        "page_index": 2,
+                        "matched": 2,
+                        "added": 1,
+                        "duplicates": 1,
+                        "records": 3,
+                        "pages": 2,
+                    },
+                    {"ts": "2026-11-26T22:08:00Z", "event": "task_finished"},
+                ],
+            )
+            write_jsonl(
+                task_dir / "requests.ndjson",
+                [
+                    {
+                        "ts": "2026-11-26T22:07:10Z",
+                        "attempt": 1,
+                        "engine": "static",
+                        "status": 200,
+                        "item_type": "manual_page",
+                    },
+                    {
+                        "ts": "2026-11-26T22:07:40Z",
+                        "attempt": 1,
+                        "engine": "static",
+                        "status": 200,
+                        "item_type": "manual_page",
+                    },
+                ],
+            )
+            task = Task(
+                task_id="manual-1",
+                plan_id="manual-rule",
+                plan_version="2026.12.29-1",
+                task_type="manual",
+                state="FINISHED",
+                started_at="2026-11-26T22:07:09Z",
+                finished_at="2026-11-26T22:08:00Z",
+                counters={"run_seconds": 51},
+                limits={"max_products": None, "max_seconds": None, "max_urls": None},
+            )
+            payload = build_analysis(
+                task,
+                task_dir,
+                counts={
+                    "records": 3,
+                    "pages": 2,
+                    "matched": 4,
+                    "duplicates": 1,
+                    "conflicts": 0,
+                },
+                result={
+                    "task_type": "manual",
+                    "counts": {
+                        "records": 3,
+                        "pages": 2,
+                        "matched": 4,
+                        "duplicates": 1,
+                        "conflicts": 0,
+                    },
+                },
+                now=NOW,
+            )
+        summary = payload["summary"]
+        self.assertEqual(summary["processed"], 3)
+        self.assertEqual(summary["valid"], 3)
+        self.assertEqual(summary["excluded"], 1)
+        self.assertEqual(summary["failed"], 0)
+        self.assertEqual(summary["discovered_urls"], 2)
+        self.assertEqual(summary["product_candidates"], 4)
+        self.assertEqual(
+            summary["manual"],
+            {"records": 3, "pages": 2, "matched": 4, "duplicates": 1, "conflicts": 0},
+        )
+        self.assertEqual(payload["requests"]["total"], 2)
+        points = payload["series"]["points"]
+        self.assertEqual(sum(point["processed"] for point in points), 3)
+        self.assertEqual(sum(point["excluded"] for point in points), 1)
+        self.assertEqual(payload["budget"]["used_products"], 3)
+        self.assertEqual(payload["budget"]["used_urls"], 2)
+
     def test_queued_task_returns_empty_state(self) -> None:
         self.task.state = "QUEUED"
         self.task.started_at = None

@@ -182,6 +182,57 @@ describe("WorkbenchRunConfigPanel", () => {
     });
   });
 
+  it("shows manual records, pages and match counters for a manual run", async () => {
+    const manual: WorkbenchRunConfig = {
+      ...config,
+      task_id: "web-manual",
+      task_type: "manual",
+      state: "FINISHED",
+      outcome: "COMPLETED",
+      stop_reason: "NATURAL_END",
+      stop_detail: null,
+      counts: {
+        records: 59,
+        pages: 3,
+        matched: 59,
+        duplicates: 0,
+        conflicts: 0,
+        failed: 0,
+        pending: 0,
+        in_flight: 0,
+      },
+      can_continue: false,
+      continue_hint: null,
+      pending_products: 0,
+      pending_navigation: 0,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        if (String(url).includes("/api/workbench/runs/web-manual/config")) {
+          return Response.json(manual);
+        }
+        return Response.json({});
+      }),
+    );
+    renderWithQuery(
+      <WorkbenchRunConfigPanel
+        taskId="web-manual"
+        readOnly={false}
+        onSaved={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText(/通用记录/)).toHaveTextContent("59 条");
+    expect(screen.getByText(/已扫描页/)).toHaveTextContent("3");
+    expect(screen.getByText(/重复/)).toHaveTextContent("0 · 冲突 0");
+    expect(screen.queryByText(/已处理/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/待采/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "启用有限预算" }));
+    expect(screen.getByLabelText("最大记录数")).toBeInTheDocument();
+    expect(screen.queryByLabelText("最大商品数")).not.toBeInTheDocument();
+  });
+
   it("disables saving in read-only mode", async () => {
     vi.stubGlobal(
       "fetch",

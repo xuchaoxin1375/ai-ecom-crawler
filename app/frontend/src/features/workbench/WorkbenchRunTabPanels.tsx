@@ -26,6 +26,7 @@ import {
   type WorkbenchRecentItem,
 } from "../../lib/api";
 import { formatNumber, taskStatusLabel, taskStatusTone } from "../../lib/format";
+import { isManualRunType, manualRunStats } from "../../lib/runCounts";
 import { formatRate } from "../tasks/analysis/analysis";
 import {
   compactTime,
@@ -46,6 +47,8 @@ interface WorkbenchRunSummaryPanelProps {
   selectedOutcome: string | null;
   selectedPath: string;
   selectedProgress: WorkbenchProgressCounts;
+  selectedTaskType?: string | null;
+  selectedCounts?: Record<string, number | undefined>;
   selectedValidity: { label: string; tone: "success" | "warning" | "neutral" };
   selectedRequestTotal: number | null;
   selectedRequestRate: number | null;
@@ -59,6 +62,7 @@ interface WorkbenchRunSummaryPanelProps {
 interface WorkbenchRunFilesPanelProps {
   selectedNode: WorkbenchNode | null;
   selectedTaskId: string | null;
+  selectedTaskType?: string | null;
   selectedTaskUrl: string | null;
   onExportTaskResult: (nodeId: string) => Promise<void>;
 }
@@ -75,6 +79,8 @@ export function WorkbenchRunSummaryPanel({
   selectedOutcome,
   selectedPath,
   selectedProgress,
+  selectedTaskType,
+  selectedCounts,
   selectedValidity,
   selectedRequestTotal,
   selectedRequestRate,
@@ -159,73 +165,149 @@ export function WorkbenchRunSummaryPanel({
             </SummaryGroup>
 
             <SummaryGroup icon={<Database size={13} />} title="采集结果">
-              <div className="grid grid-cols-2 gap-2 px-3 pt-2.5">
-                <SummaryMetric
-                  label="有效"
-                  value={formatNumber(selectedProgress.valid)}
-                  unit="件"
-                  tone="success"
-                  icon={<PackageCheck size={11} />}
-                />
-                <SummaryMetric
-                  label="失败"
-                  value={formatNumber(selectedProgress.failed)}
-                  unit="件"
-                  tone={selectedProgress.failed ? "warning" : "neutral"}
-                  icon={<CircleAlert size={11} />}
-                />
-              </div>
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-2 px-3 py-2.5">
-                <SummaryFact
-                  label="进度"
-                  value={
-                    selectedProgress.total > 0
-                      ? `${formatNumber(selectedProgress.processed)} / ${formatNumber(selectedProgress.total)} · ${selectedProgress.percent}%`
-                      : `${formatNumber(selectedProgress.processed)} / —`
-                  }
-                />
-                <SummaryFact
-                  label="已排除"
-                  value={`${formatNumber(selectedProgress.excluded)} 件`}
-                />
-                <SummaryFact
-                  label="当前数据"
-                  icon={<Database size={11} />}
-                  value={`${formatNumber(Number(selectedNode?.data_count ?? 0))} 条`}
-                />
-                <SummaryFact
-                  label="数据状态"
-                  value={
-                    <Badge tone={selectedValidity.tone} dot={false}>
-                      {selectedValidity.label}
-                    </Badge>
-                  }
-                />
-                <SummaryFact
-                  label="模式"
-                  value={
-                    selectedDefinition
-                      ? selectedDefinition.collection_mode === "sample"
-                        ? "试采"
-                        : "正式"
-                      : "—"
-                  }
-                />
-                <SummaryFact
-                  label="市场 / 品类"
-                  value={
-                    selectedDefinition
-                      ? `${selectedDefinition.market || "—"} · ${selectedDefinition.category || "—"}`
-                      : "—"
-                  }
-                />
-                <SummaryFact
-                  label="最近样本"
-                  icon={<TestTube2 size={11} />}
-                  value={selectedNode?.latest_sample_run?.task_id ?? "—"}
-                  className="col-span-2"
-                />
-              </dl>
+              {isManualRunType(selectedTaskType) ? (
+                <>
+                  <div className="grid grid-cols-2 gap-2 px-3 pt-2.5">
+                    <SummaryMetric
+                      label="通用记录"
+                      value={formatNumber(manualRunStats(selectedCounts).records)}
+                      unit="条"
+                      tone="success"
+                      icon={<PackageCheck size={11} />}
+                    />
+                    <SummaryMetric
+                      label="已扫描页"
+                      value={formatNumber(manualRunStats(selectedCounts).pages)}
+                      unit="页"
+                      tone="info"
+                      icon={<FileText size={11} />}
+                    />
+                  </div>
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-2 px-3 py-2.5">
+                    <SummaryFact
+                      label="匹配"
+                      value={`${formatNumber(manualRunStats(selectedCounts).matched)} 条`}
+                    />
+                    <SummaryFact
+                      label="重复 / 冲突"
+                      value={`${formatNumber(
+                        manualRunStats(selectedCounts).duplicates,
+                      )} / ${formatNumber(manualRunStats(selectedCounts).conflicts)}`}
+                    />
+                    <SummaryFact
+                      label="失败"
+                      value={`${formatNumber(manualRunStats(selectedCounts).failed)} 条`}
+                    />
+                    <SummaryFact
+                      label="数据状态"
+                      value={
+                        <Badge tone={selectedValidity.tone} dot={false}>
+                          {selectedValidity.label}
+                        </Badge>
+                      }
+                    />
+                    <SummaryFact
+                      label="当前数据"
+                      icon={<Database size={11} />}
+                      value={`${formatNumber(Number(selectedNode?.data_count ?? 0))} 条`}
+                    />
+                    <SummaryFact
+                      label="模式"
+                      value={
+                        selectedDefinition
+                          ? selectedDefinition.collection_mode === "sample"
+                            ? "试采"
+                            : "正式"
+                          : "—"
+                      }
+                    />
+                    <SummaryFact
+                      label="市场 / 品类"
+                      value={
+                        selectedDefinition
+                          ? `${selectedDefinition.market || "—"} · ${selectedDefinition.category || "—"}`
+                          : "—"
+                      }
+                    />
+                    <SummaryFact
+                      label="最近样本"
+                      icon={<TestTube2 size={11} />}
+                      value={selectedNode?.latest_sample_run?.task_id ?? "—"}
+                      className="col-span-2"
+                    />
+                  </dl>
+                </>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-2 px-3 pt-2.5">
+                    <SummaryMetric
+                      label="有效"
+                      value={formatNumber(selectedProgress.valid)}
+                      unit="件"
+                      tone="success"
+                      icon={<PackageCheck size={11} />}
+                    />
+                    <SummaryMetric
+                      label="失败"
+                      value={formatNumber(selectedProgress.failed)}
+                      unit="件"
+                      tone={selectedProgress.failed ? "warning" : "neutral"}
+                      icon={<CircleAlert size={11} />}
+                    />
+                  </div>
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-2 px-3 py-2.5">
+                    <SummaryFact
+                      label="进度"
+                      value={
+                        selectedProgress.total > 0
+                          ? `${formatNumber(selectedProgress.processed)} / ${formatNumber(selectedProgress.total)} · ${selectedProgress.percent}%`
+                          : `${formatNumber(selectedProgress.processed)} / —`
+                      }
+                    />
+                    <SummaryFact
+                      label="已排除"
+                      value={`${formatNumber(selectedProgress.excluded)} 件`}
+                    />
+                    <SummaryFact
+                      label="当前数据"
+                      icon={<Database size={11} />}
+                      value={`${formatNumber(Number(selectedNode?.data_count ?? 0))} 条`}
+                    />
+                    <SummaryFact
+                      label="数据状态"
+                      value={
+                        <Badge tone={selectedValidity.tone} dot={false}>
+                          {selectedValidity.label}
+                        </Badge>
+                      }
+                    />
+                    <SummaryFact
+                      label="模式"
+                      value={
+                        selectedDefinition
+                          ? selectedDefinition.collection_mode === "sample"
+                            ? "试采"
+                            : "正式"
+                          : "—"
+                      }
+                    />
+                    <SummaryFact
+                      label="市场 / 品类"
+                      value={
+                        selectedDefinition
+                          ? `${selectedDefinition.market || "—"} · ${selectedDefinition.category || "—"}`
+                          : "—"
+                      }
+                    />
+                    <SummaryFact
+                      label="最近样本"
+                      icon={<TestTube2 size={11} />}
+                      value={selectedNode?.latest_sample_run?.task_id ?? "—"}
+                      className="col-span-2"
+                    />
+                  </dl>
+                </>
+              )}
             </SummaryGroup>
 
             <SummaryGroup icon={<Network size={13} />} title="请求与出口">
@@ -319,9 +401,11 @@ export function WorkbenchRunSummaryPanel({
 export function WorkbenchRunFilesPanel({
   selectedNode,
   selectedTaskId,
+  selectedTaskType,
   selectedTaskUrl,
   onExportTaskResult,
 }: WorkbenchRunFilesPanelProps) {
+  const manual = isManualRunType(selectedTaskType);
   return (
     <div
       role="tabpanel"
@@ -355,8 +439,9 @@ export function WorkbenchRunFilesPanel({
             下载当前运行导出包
           </a>
           <p className="text-[11px] leading-5 text-ink-3">
-            导出包包含 products.csv、task-result.json、records.jsonl 和
-            diagnostics；旧版批量 ZIP 导出已随对应页面退役。
+            {manual
+              ? "导出包包含 records.csv、records.json、task-result.json 和 export.json；列由运行开始时的输出列快照锁定。"
+              : "导出包包含 products.csv、task-result.json、records.jsonl 和 diagnostics；旧版批量 ZIP 导出已随对应页面退役。"}
           </p>
           {selectedTaskUrl ? (
             <Link
