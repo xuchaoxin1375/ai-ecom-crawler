@@ -7,7 +7,7 @@ owner: OpenCode
 design: ../127-人工采集规则编辑器设计.md
 adr: ../adr/0049-通用人工采集采用行规则与静态样本选取.md
 updated: 2026-12-29
-visual_review: 2026-12-29 已在 8765 实际入口完成 1280×800 与 390×844 走查；证据见仓库外 workbench/spec-127b-t05-ui-20261229/walkthrough-report.md
+visual_review: 2026-12-29 已在 8765 实际入口完成 T-05 1280×800／390×844 走查；AC-10 三案例真实站点走查证据见仓库外 workbench/spec-127b-t06-ac10-20261229/（待用户验收）
 ---
 
 # SPEC-127B：通用人工采集 P0（列表行规则与闭环）
@@ -16,7 +16,7 @@ visual_review: 2026-12-29 已在 8765 实际入口完成 1280×800 与 390×844 
 >
 > **2026-12-29 审查补充**：审查时的 `manual-v0` 草稿后端与静态原型已按后续实现和审查结论处理；审查结论与推进计划见[通用人工采集前端工作流审查与推进计划](../144-通用人工采集前端交互审查与推进计划.md)；本页补充 AC-08 与 AC-10 作为后续实现和端到端走查门槛。
 >
-> **2026-12-29 验收进展**：T-01～T-05 已验收；T-06 文档收口与 AC-10 三案例端到端走查尚未开始。
+> **2026-12-29 验收进展**：T-01～T-05 已验收；T-06 文档收口与 AC-10 三案例端到端走查证据已收集（三例均从 8765 新建空白草稿走完发布、深链激活、启动、部分结果查看与 CSV／JSON 导出，真实站点请求数 20／9／7、总计 37，符合每例≤20 与总计≤60 的授权预算）。case1 的 ScrapingCourse 页面所有商品卡均有价格，缺价警告由公开 Shopware 询价演示页补充验证；T-06 与 AC-10 待用户验收，验收前不写 `verified`。
 
 ## 用户结果
 
@@ -90,7 +90,7 @@ flowchart LR
 | T-03 试跑、证据、发布与激活接入 | OpenCode | 新增 `manual/trials.py`、`manual/service.py`、`manual/sampling.py`（`validate_fetched_page`）、`runtime/store_base.py`／`runtime/store.py`／`runtime/store_rules.py`、`web/manual_api.py`、`web/schemas.py`、`web/workbench_api.py`、`web/app.py`（manual-v1 规则包与激活门禁接入）、`app/schemas/openapi.json`、`app/tests/test_manual_drafts.py`、`test_manual_trials.py`、`app/tests/run.py` | 商品候选发布与激活语义、构建记录、任务版本审计结构；不新增独立激活 API | T-01、T-02 | AC-05、AC-06 | 试跑／证据失效／发布阻断与去重／激活门禁测试，既有激活回归 | [T-03 验证记录](#t-03-试跑证据发布与激活接入) | VERIFIED（2026-12-29 用户验收） |
 | T-04 manual 运行、通用记录与导出 | OpenCode | `runtime/models.py`、新增 `runtime/manual_runner.py`／`manual/export.py`、`runtime/worker.py` 分流入口、`runtime/store.py`／`store_base.py`／`store_cleanup.py`／`cleanup.py`、`web/tasks_api.py`、`web/task_views.py`、`web/workbench_api.py`／`workbench_views.py`（启动分流与预览）、`app/schemas/openapi.json`、`app/tests/test_manual_runtime.py`、`app/tests/run.py` | 商品运行管线既有语义、商品任务读模型与 CSV 列；不复制第二套任务状态机；不改变现有默认导出与清理语义 | T-01、T-03 | AC-07 | 运行与导出测试、暂停／恢复／崩溃重算、商品回归 | [T-04 验证记录](#t-04-manual-运行通用记录与导出) | VERIFIED（2026-12-29 用户验收） |
 | T-05 前端编辑器与 8765 走查 | OpenCode | 新增 `app/frontend/src/features/manual/`、`src/lib/apiManual.ts` 与类型／调用；路由、任务规则／详情、工作台数据页与设置页入口；共享 `components/ui/DropdownMenu.tsx` 菜单滚动修复；对应测试 | 共享组件契约（复用 `components/ui`，不手写第二套表格／选择器／按钮）；不新增设计系统或第三方依赖；商品页面与任务树行为 | T-02、T-03 契约冻结后联调；可用 mock 先行，但交付前去 mock | AC-08 | `npm run verify`（130 文件 906 项）；8765 实际入口 1280×800 与 390×844 状态矩阵及滚动走查 | `workbench/spec-127b-t05-ui-20261229/walkthrough-report.md`（仓库外证据目录） | VERIFIED（2026-12-29 用户验收） |
-| T-06 文档与索引收口 | 协调者 | `docs/127-人工采集规则编辑器设计.md`、`docs/adr/0049-…`、本 spec、`docs/specs/README.md`、`docs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md` 的测试分组说明（若切组分） | 不修改实现与商品文档正文；清理已废弃 139／140 及原型索引需保留变更记录 | T-01～T-05 实现记录 | 文档检查通过 | `python scripts/check_docs_links.py --require-tracked`、`python scripts/check_examples.py`、`python scripts/export_docs.py` 与导出校验 | 证据记录 | 进行中（设计稿） |
+| T-06 文档与索引收口 | 协调者 | `docs/127-人工采集规则编辑器设计.md`、`docs/adr/0049-…`、本 spec、`docs/specs/README.md`、`docs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md` 的测试分组说明（若切组分） | 不修改实现与商品文档正文；清理已废弃 139／140 及原型索引需保留变更记录 | T-01～T-05 实现记录 | 文档检查通过 | `python scripts/check_docs_links.py --require-tracked`、`python scripts/check_examples.py`、`python scripts/export_docs.py` 与导出校验 | [T-06 验证记录](#t-06-文档与索引收口及-ac-10-三案例端到端走查) | IMPLEMENTED（2026-12-29 证据已收集，待用户验收） |
 
 ## 接口与行为要点
 
@@ -218,7 +218,34 @@ flowchart LR
 | 范围边界 | 未访问真实站点、未调用模型；只读服务模式、旧 `manual-v0` 草稿页与冲突“另存为新草稿”等由前端自动化测试覆盖；8765 运行可写开发实例，未切换只读模式。T-06 文档收口与 AC-10 三案例端到端走查尚未开始（AC-10 后续需从空白草稿使用真实公开站点走完并附真实样本／运行证据） |
 | 后续动作 | 2026-12-29 用户确认验收 T-05；下一步为 T-06 文档收口与 AC-10 端到端案例走查（需另行确认站点与预算） |
 
-2026-12-29 用户确认验收 T-05（前端编辑器与 8765 走查）；T-06 文档收口与 AC-10 三案例端到端走查待开始。
+2026-12-29 用户确认验收 T-05（前端编辑器与 8765 走查）；T-06 端到端案例证据随后于 2026-12-29 收集，待用户验收。
+
+### T-06 文档与索引收口及 AC-10 三案例端到端走查
+
+2026-12-29，Windows；8765 开发实例与仓库外 dev 账本；未调用模型。真实站点访问经用户授权：由执行者按预算自选公开站点并留档，每案例 ≤20 次页面请求、总计 ≤60 次、单页超时 30 秒；浏览器渲染仅用于失败恢复案例且 ≤2 次渲染页面请求，直连优先、必要时使用本机 `127.0.0.1:7897` 代理。实际页面请求共 37 次（case1 20、case2 9、case3 7、补充真实缺价页 1），未超出总预算。三例任务节点、草稿、候选与运行均通过 8765 产品界面创建与操作，未直接改账本或手写规则 YAML。
+
+实现与文档落点：
+
+- 文档状态收口：`docs/127`、`docs/adr/0049`（Proposed → Accepted，记录实施状态）、`docs/144`、`docs/README.md`、`docs/specs/README.md`、`docs/15-交接.md` 与本页；`docs/23` 的 `manual` 分组说明已与 `app/tests/run.py` 对齐，无需切组；评审用静态原型路径从 `docs/README.md` 更新为生产实现位置并保留移除记录；历史 139／140 提案不作为实现依据的说明保留。
+- 证据目录（仓库外）：`workbench/spec-127b-t06-ac10-20261229/`，含 `walkthrough-report.md`、`requests.jsonl`（37 条请求预算台账）、三案例 `case*/steps.jsonl`／`run-log.json`、截图与 `downloads/`，以及补充真实验证 `case1-supplement/`。
+
+三案例与补充真实现场结果：
+
+| 案例 | 任务节点／草稿／候选／运行 | 实测结果 |
+| --- | --- | --- |
+| 案例一 商品卡片列表（`next_link`） | `n-2bd63d6c1655`／`md-3b5456c8d3ae4ddb`／`2026.12.29-1`／`web-scrapingcourse.com-20261229-014355-9599f5` | 入口 `https://www.scrapingcourse.com/ecommerce/`（US/en，静态演示商店，任务代理 `127.0.0.1:7897`）。从新建空白草稿抓取样本（直连首次 502 失败后经任务代理成功）；行选择器 `ul.products > li.product` 命中 16 行，改为 `ul.products > li.product:not([class*="promotions"])` 排除 3 张 promotions 推广分类卡后命中 13 行；名称／链接／现价三字段来源校验 13/13，现价用 `regex_replace [^0-9.] → 空` 转数字；`next_link` 选择器 `a.next.page-numbers`。页内试跑阻断 `ADVANCE_NOT_VERIFIED`、发布确认禁用；验证翻页请求第 2 页（+11）与第 3 页（+13）共 37 行，停止原因 `page_limit`，仅警告 `ADVANCE_SAMPLE_LIMIT`；发布候选、经深链激活、返回启动、正式运行（`max_urls=1`）采集 13 行，`FINISHED/PARTIAL`、停止原因 `BUDGET_EXHAUSTED`（`max_urls` 1/1）；通用记录预览、CSV（13 行，列 `名称/链接/现价`，现价数值 69.0 等）／JSON（数值类型）／运行摘要下载并核验。**边界**：该页 16 张卡片均有价格，真实数据未出现缺价行，案例一本身未产生 `REQUIRED_FIELD_MISSING` 部分缺价警告。 |
+| 案例一缺价警告补充真实验证（非独立案例） | `n-412162043d9f`／`md-89bcf8925c9f41ab`／未发布运行 | 公开 Shopware 询价演示页 `https://sw6plugindemo.bui-demo.com/en/Price-on-request/`（任务国家 DE、语言 en，任务代理 `127.0.0.1:7897`；仅 1 次样本抓取）。行选择器 `.product-box` 命中 5 行；名称／链接／现价来源 5/5，现价对 `Price on request` 使用 `reject_if` 后，试跑 5 行中 3 行缺价，产生 `REQUIRED_FIELD_MISSING` 警告 `missing=3/5`（与 3 条 `TRANSFORM_REJECTED`），无阻断，发布确认框可打开且确认按钮可用、警告写入版本说明。 |
+| 案例二 表格行列表（`page_param`） | `n-f7fefc957f09`／`md-39a71cfeb73b44fd`／`2026.12.29-1`／`web-scrapethissite.com-20261229-013643-9db6d5` | 入口 `https://www.scrapethissite.com/pages/forms/`（US/en，真实 `<table>`；直连探测超时后使用任务代理 `127.0.0.1:7897`）。`table.table tr.team` 命中 25 行/页；`page_param` 参数 `page_num`、起始页 1。r2（字段年份/胜场/负场，去重键年份）验证翻页 3 页 75 行，重复 5、键冲突 70、停止原因 `page_limit` 警告 `ADVANCE_SAMPLE_LIMIT`；r3 加入队伍并移至首列、去重键队伍，验证翻页 3 页 75 行、重复 0、键冲突 71、无阻断后发布。深链激活、返回启动、正式运行（`max_urls=2`）采集 2 页 50 行，`FINISHED/PARTIAL`、停止原因 `BUDGET_EXHAUSTED`（`max_urls` 2/2），摘要记录冲突 49；CSV（50 行，列 `队伍/年份/胜场/负场`）／JSON（年份等数值）／摘要／ZIP 下载核验。 |
+| 案例三 单页与失败恢复（`advance:none`） | `n-f6da4ce58530`／`md-fe9a9c8f2e214377`／`2026.12.29-1`／`web-atelier-leonie.fr-20261229-014048-c4c9ba` | 入口 `https://atelier-leonie.fr/product-category/tissus/les-tisses-legers/popeline/`（FR/fr，静态，直连）。`li.product` 命中 35 行；字段名称（正则去除标题内联 `€/m`）、链接（URL）、现价。先用错误现价选择器 `.product-price` 校验 0/35，试跑产生 `REQUIRED_FIELD_MISSING` 全 35 行阻断（`passed=false`），发布确认禁用；检查页“定位字段”选中现价后修正为 `.price`，校验 35/35，试跑通过。样本地址改为同域不存在路径触发 `SAMPLE_FETCH_FAILED`（HTTP 404），旧样本保留并标记“旧样本”；恢复原地址后静态重试成功，切换浏览器渲染再次成功（201，约 10.1 秒，记录浏览器页面渲染 1 次），再切回静态完成最终样本；试跑 `advance:none`、`natural_end=true`、`stop_reason=advance_none`。发布、深链激活、返回启动、正式运行（`max_urls=1`）完成 35 行，`FINISHED/COMPLETED`、`NATURAL_END`（`advance_none`）、非部分结果；CSV／JSON／摘要／ZIP 下载核验（标题去除 `€/m`、URL 与价格均保留）。 |
+
+| 范围 | 实测结果 |
+| --- | --- |
+| 请求预算 | `requests.jsonl` 记录 37 次真实站点页面请求：case1 探测 15 + 应用 5（含 1 次直连样本失败）；case2 探测 2 + 应用 7；case3 探测 1 + 应用 6（含 1 次浏览器渲染页面）；补充缺价页 1。每案例 ≤20、总计 ≤60 均满足；浏览器渲染仅 1 次页面请求（≤2） |
+| 导出与结果核验 | 三例均从通用记录预览读取并下载 CSV／JSON／运行摘要／ZIP；CSV UTF-8、列顺序与规则一致、数字 JSON 保持数值、缺失为空；case1 `BUDGET_EXHAUSTED`（`max_urls` 1/1）partial=true、case2 `BUDGET_EXHAUSTED`（`max_urls` 2/2）partial=true、case3 `NATURAL_END`（`advance_none`）partial=false |
+| 界面与操作约束 | 三例均从 8765 任务规则页“新建草稿”进入编辑器，样本抓取、选择器校验、字段/来源/处理链、翻页配置、保存、试跑/验证翻页、发布确认、深链激活、返回启动（不自动启动）、启动运行与导出均走真实入口；未离开编辑器配置翻页，无静默保存歧义；发布后激活与启动可定位；未调用模型，未访问真实站点以外的目标 |
+| 已知边界与缺口 | case1 真实页面缺价警告缺失，由补充真实验证覆盖（Shopware 演示页 5 张卡中 3 张 `Price on request` 触发部分缺价警告）；主案例一运行仅 1 页 13 行为预算内部分结果（`max_urls=1`），翻页证据由验证翻页覆盖 3 页；case1 直连样本首次失败（502，约 20 秒）后使用任务代理，case2 直连探测超时后使用代理；case1 预览 iframe 中外部字体加载产生 7 条浏览器控制台 CORS 资源错误（沙箱 `origin=null`，不影响页面与数据；应用自身无 page error） |
+| 文档门禁 | `python scripts/check_docs_links.py --require-tracked`：342 个文件、3,710 条链接通过；`python scripts/check_examples.py`：通过；`python scripts/export_docs.py` 导出 354 个文件并通过 `--check` 复核；`ruff check app` 通过；`manual` 分组 124 项通过；前端 `npm run verify`（130 文件 906 项）沿用 T-05 同代码通过记录，本轮仅文档变更 |
+| 后续动作 | T-06 文档收口与 AC-10 证据已收集，待用户验收；验收前不把 T-06、AC-10 或整体 SPEC-127B 写为 `verified`。真实站点结果只代表 2026-12-29 的页面状态与单次样本走查，不代表全站或长期成功率 |
 
 ## 停止条件
 
