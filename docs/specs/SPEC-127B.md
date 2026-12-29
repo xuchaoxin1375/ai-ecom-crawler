@@ -86,7 +86,7 @@ flowchart LR
 | T-01 manual-v1 schema、编译与求值 | OpenCode | `app/src/ecom_crawler/manual/schema.py`、新增 `manual/plan.py`／`manual/evaluate.py`、`app/tests/test_manual_schema.py`、`test_manual_evaluate.py`、`app/tests/run.py`（manual 分组登记） | 商品 schema 与 `validate_product`、商品运行路径；只复用 `executor/extract.py`／`executor/transforms.py` 既有语义，必要薄封装仅新增不改变旧行为 | T-00 | AC-02、AC-03、AC-05 服务端口径 | 新增 schema／求值测试与 `ruff` | [T-01 验证记录](#t-01-manual-v1-schema编译与求值) | VERIFIED（2026-12-29 用户验收） |
 | T-02 样本、预览点选与选择器校验 | OpenCode | 新增 `manual/sampling.py`（或并入 `manual/service.py`）、`manual/service.py`（草稿迁移与样本入口）、`runtime/store_base.py`／`runtime/store.py`、`web/manual_api.py`、`web/schemas.py`、`web/app.py`（只读守卫放行 `selector-check`）、`app/schemas/openapi.json`、相关测试 | 不改现有抓取策略语义、出口与范围规则、任务归档；不保存 Cookie／凭据；不写商品运行结果 | T-01 | AC-04 | 样本范围／失败／清理、沙箱净化、选择器校验与不写任务测试 | [T-02 验证记录](#t-02-样本预览点选与选择器校验) | VERIFIED（2026-12-29 用户验收） |
 | T-03 试跑、证据、发布与激活接入 | OpenCode | 新增 `manual/trials.py`、`manual/service.py`、`manual/sampling.py`（`validate_fetched_page`）、`runtime/store_base.py`／`runtime/store.py`／`runtime/store_rules.py`、`web/manual_api.py`、`web/schemas.py`、`web/workbench_api.py`、`web/app.py`（manual-v1 规则包与激活门禁接入）、`app/schemas/openapi.json`、`app/tests/test_manual_drafts.py`、`test_manual_trials.py`、`app/tests/run.py` | 商品候选发布与激活语义、构建记录、任务版本审计结构；不新增独立激活 API | T-01、T-02 | AC-05、AC-06 | 试跑／证据失效／发布阻断与去重／激活门禁测试，既有激活回归 | [T-03 验证记录](#t-03-试跑证据发布与激活接入) | VERIFIED（2026-12-29 用户验收） |
-| T-04 manual 运行、通用记录与导出 | OpenCode | `runtime/models.py`、新增 `runtime/manual_runner.py`／`manual/export.py`、`runtime/worker.py` 分流入口、`runtime/store.py`／`store_base.py`／`store_cleanup.py`／`cleanup.py`、`web/tasks_api.py`、`web/task_views.py`、`web/workbench_api.py`／`workbench_views.py`（启动分流与预览）、`app/schemas/openapi.json`、`app/tests/test_manual_runtime.py`、`app/tests/run.py` | 商品运行管线既有语义、商品任务读模型与 CSV 列；不复制第二套任务状态机；不改变现有默认导出与清理语义 | T-01、T-03 | AC-07 | 运行与导出测试、暂停／恢复／崩溃重算、商品回归 | [T-04 验证记录](#t-04-manual-运行通用记录与导出) | IMPLEMENTED（待项目方验收） |
+| T-04 manual 运行、通用记录与导出 | OpenCode | `runtime/models.py`、新增 `runtime/manual_runner.py`／`manual/export.py`、`runtime/worker.py` 分流入口、`runtime/store.py`／`store_base.py`／`store_cleanup.py`／`cleanup.py`、`web/tasks_api.py`、`web/task_views.py`、`web/workbench_api.py`／`workbench_views.py`（启动分流与预览）、`app/schemas/openapi.json`、`app/tests/test_manual_runtime.py`、`app/tests/run.py` | 商品运行管线既有语义、商品任务读模型与 CSV 列；不复制第二套任务状态机；不改变现有默认导出与清理语义 | T-01、T-03 | AC-07 | 运行与导出测试、暂停／恢复／崩溃重算、商品回归 | [T-04 验证记录](#t-04-manual-运行通用记录与导出) | VERIFIED（2026-12-29 用户验收） |
 | T-05 前端编辑器与 8765 走查 | 待认领 | 新增 `app/frontend/src/features/manual/`、`src/lib/api*.ts` 类型与调用、路由入口、任务详情规则页签入口、设置开关入口、对应测试 | 共享组件契约（复用 `components/ui`，不手写第二套表格／选择器／按钮）；商品页面与任务树行为 | T-02、T-03 契约冻结后联调；可用 mock 先行，但交付前去 mock | AC-08 | `npm run verify`；8765 实际入口多状态与滚动走查 | 截图与走查记录放仓库外证据目录 | PLANNED |
 | T-06 文档与索引收口 | 协调者 | `docs/127-人工采集规则编辑器设计.md`、`docs/adr/0049-…`、本 spec、`docs/specs/README.md`、`docs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md` 的测试分组说明（若切组分） | 不修改实现与商品文档正文；清理已废弃 139／140 及原型索引需保留变更记录 | T-01～T-05 实现记录 | 文档检查通过 | `python scripts/check_docs_links.py --require-tracked`、`python scripts/check_examples.py`、`python scripts/export_docs.py` 与导出校验 | 证据记录 | 进行中（设计稿） |
 
@@ -192,7 +192,9 @@ flowchart LR
 | 相关 API 回归 | `... python app/tests/run.py api -k test_web -k test_workbench. -k test_feedback. -k test_proxy_monitor. -k test_preferences. -q`：251 项通过；`... api -k test_openapi_exposes_feedback_contract -q`：1 项通过 |
 | 静态检查与快照 | `python -m uv run --project app --extra dev --frozen --no-sync ruff check app` 通过；`python app/tools/export_openapi.py` 已更新 `app/schemas/openapi.json`（下载类型新增 `json`） |
 | 范围边界 | 未执行真实站点抓取或真实浏览器验证（静态引擎与浏览器选择均以替身或单测验证）；T-05 生产前端／8765 走查、T-06 文档收口与 AC-10 三案例端到端走查尚未开始；本任务不改变商品运行与默认导出列 |
-| 后续动作 | 待项目方验收 T-04；通过后继续 T-05（生产前端编辑器与 8765 走查） |
+| 后续动作 | 2026-12-29 用户确认验收 T-04；T-05 按用户决定暂不继续 |
+
+2026-12-29 用户确认验收 T-04（`manual` 运行、通用记录与 CSV／JSON 导出）；T-05 生产前端与 8765 走查、T-06 文档收口暂不继续。
 
 ## 停止条件
 
