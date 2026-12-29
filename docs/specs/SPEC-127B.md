@@ -7,14 +7,16 @@ owner: OpenCode
 design: ../127-人工采集规则编辑器设计.md
 adr: ../adr/0049-通用人工采集采用行规则与静态样本选取.md
 updated: 2026-12-29
-visual_review: 未实现；实现后必须按前端契约在 8765 实际入口走查并记录，临时端口与纯 DOM 断言不计完成
+visual_review: 2026-12-29 已在 8765 实际入口完成 1280×800 与 390×844 走查；证据见仓库外 workbench/spec-127b-t05-ui-20261229/walkthrough-report.md
 ---
 
 # SPEC-127B：通用人工采集 P0（列表行规则与闭环）
 
 > **状态（2026-12-29，in-progress）**：用户前提与技能边界已按[通用人工采集用户前提与技能边界](../141-通用人工采集用户前提与技能边界.md)确认；阶段零四项推荐取舍已由用户确认，规格转入 `approved` 并认领 T-01。P0 取代 [SPEC-127](SPEC-127.md) 的详情页切片范围；既有 `manual-v0` 的草稿表、开关、revision 冲突与候选发布思路沿用并演进为 `manual-v1`，旧详情页试跑／页面点选范围作废。没有实际证据不得写成 `implemented` 或 `verified`。
 >
-> **2026-12-29 审查补充**：当前工作区仍只有 `manual-v0` 草稿后端，没有生产前端与 `manual-v1` 闭环；评审用静态原型 64 项探针只覆盖预置草稿上的局部交互，未覆盖翻页配置、空白草稿、激活、启动和导出，该原型已按审查结论移除、不纳入实现基线。审查结论与推进计划见[通用人工采集前端工作流审查与推进计划](../144-通用人工采集前端交互审查与推进计划.md)；本页补充 AC-08 与 AC-10 作为后续实现和端到端走查门槛。
+> **2026-12-29 审查补充**：审查时的 `manual-v0` 草稿后端与静态原型已按后续实现和审查结论处理；审查结论与推进计划见[通用人工采集前端工作流审查与推进计划](../144-通用人工采集前端交互审查与推进计划.md)；本页补充 AC-08 与 AC-10 作为后续实现和端到端走查门槛。
+>
+> **2026-12-29 验收进展**：T-01～T-05 已验收；T-06 文档收口与 AC-10 三案例端到端走查尚未开始。
 
 ## 用户结果
 
@@ -87,7 +89,7 @@ flowchart LR
 | T-02 样本、预览点选与选择器校验 | OpenCode | 新增 `manual/sampling.py`（或并入 `manual/service.py`）、`manual/service.py`（草稿迁移与样本入口）、`runtime/store_base.py`／`runtime/store.py`、`web/manual_api.py`、`web/schemas.py`、`web/app.py`（只读守卫放行 `selector-check`）、`app/schemas/openapi.json`、相关测试 | 不改现有抓取策略语义、出口与范围规则、任务归档；不保存 Cookie／凭据；不写商品运行结果 | T-01 | AC-04 | 样本范围／失败／清理、沙箱净化、选择器校验与不写任务测试 | [T-02 验证记录](#t-02-样本预览点选与选择器校验) | VERIFIED（2026-12-29 用户验收） |
 | T-03 试跑、证据、发布与激活接入 | OpenCode | 新增 `manual/trials.py`、`manual/service.py`、`manual/sampling.py`（`validate_fetched_page`）、`runtime/store_base.py`／`runtime/store.py`／`runtime/store_rules.py`、`web/manual_api.py`、`web/schemas.py`、`web/workbench_api.py`、`web/app.py`（manual-v1 规则包与激活门禁接入）、`app/schemas/openapi.json`、`app/tests/test_manual_drafts.py`、`test_manual_trials.py`、`app/tests/run.py` | 商品候选发布与激活语义、构建记录、任务版本审计结构；不新增独立激活 API | T-01、T-02 | AC-05、AC-06 | 试跑／证据失效／发布阻断与去重／激活门禁测试，既有激活回归 | [T-03 验证记录](#t-03-试跑证据发布与激活接入) | VERIFIED（2026-12-29 用户验收） |
 | T-04 manual 运行、通用记录与导出 | OpenCode | `runtime/models.py`、新增 `runtime/manual_runner.py`／`manual/export.py`、`runtime/worker.py` 分流入口、`runtime/store.py`／`store_base.py`／`store_cleanup.py`／`cleanup.py`、`web/tasks_api.py`、`web/task_views.py`、`web/workbench_api.py`／`workbench_views.py`（启动分流与预览）、`app/schemas/openapi.json`、`app/tests/test_manual_runtime.py`、`app/tests/run.py` | 商品运行管线既有语义、商品任务读模型与 CSV 列；不复制第二套任务状态机；不改变现有默认导出与清理语义 | T-01、T-03 | AC-07 | 运行与导出测试、暂停／恢复／崩溃重算、商品回归 | [T-04 验证记录](#t-04-manual-运行通用记录与导出) | VERIFIED（2026-12-29 用户验收） |
-| T-05 前端编辑器与 8765 走查 | 待认领 | 新增 `app/frontend/src/features/manual/`、`src/lib/api*.ts` 类型与调用、路由入口、任务详情规则页签入口、设置开关入口、对应测试 | 共享组件契约（复用 `components/ui`，不手写第二套表格／选择器／按钮）；商品页面与任务树行为 | T-02、T-03 契约冻结后联调；可用 mock 先行，但交付前去 mock | AC-08 | `npm run verify`；8765 实际入口多状态与滚动走查 | 截图与走查记录放仓库外证据目录 | PLANNED |
+| T-05 前端编辑器与 8765 走查 | OpenCode | 新增 `app/frontend/src/features/manual/`、`src/lib/apiManual.ts` 与类型／调用；路由、任务规则／详情、工作台数据页与设置页入口；共享 `components/ui/DropdownMenu.tsx` 菜单滚动修复；对应测试 | 共享组件契约（复用 `components/ui`，不手写第二套表格／选择器／按钮）；不新增设计系统或第三方依赖；商品页面与任务树行为 | T-02、T-03 契约冻结后联调；可用 mock 先行，但交付前去 mock | AC-08 | `npm run verify`（130 文件 906 项）；8765 实际入口 1280×800 与 390×844 状态矩阵及滚动走查 | `workbench/spec-127b-t05-ui-20261229/walkthrough-report.md`（仓库外证据目录） | VERIFIED（2026-12-29 用户验收） |
 | T-06 文档与索引收口 | 协调者 | `docs/127-人工采集规则编辑器设计.md`、`docs/adr/0049-…`、本 spec、`docs/specs/README.md`、`docs/README.md`、`docs/15-交接.md`、`docs/23-测试策略.md` 的测试分组说明（若切组分） | 不修改实现与商品文档正文；清理已废弃 139／140 及原型索引需保留变更记录 | T-01～T-05 实现记录 | 文档检查通过 | `python scripts/check_docs_links.py --require-tracked`、`python scripts/check_examples.py`、`python scripts/export_docs.py` 与导出校验 | 证据记录 | 进行中（设计稿） |
 
 ## 接口与行为要点
@@ -194,7 +196,29 @@ flowchart LR
 | 范围边界 | 未执行真实站点抓取或真实浏览器验证（静态引擎与浏览器选择均以替身或单测验证）；T-05 生产前端／8765 走查、T-06 文档收口与 AC-10 三案例端到端走查尚未开始；本任务不改变商品运行与默认导出列 |
 | 后续动作 | 2026-12-29 用户确认验收 T-04；T-05 按用户决定暂不继续 |
 
-2026-12-29 用户确认验收 T-04（`manual` 运行、通用记录与 CSV／JSON 导出）；T-05 生产前端与 8765 走查、T-06 文档收口暂不继续。
+2026-12-29 用户确认验收 T-04（`manual` 运行、通用记录与 CSV／JSON 导出）。
+
+### T-05 前端编辑器与 8765 走查
+
+2026-12-29，Windows，Node.js 24；未访问真实站点、未调用模型。实现落点：
+
+- `app/frontend/src/features/manual/`：新增编辑器页面与面板（`ManualEditorPage`、`ManualEditor`、`ManualBlueprint`、`ManualFieldPanel`、`ManualPreview`、`ManualPickMenu`、`ManualSampleBar`、`ManualResultsPanel`、`ManualPublishDialog`、`ManualConflictDialog`、`ManualDraftPanel`、`ManualCollectorSettingsCard`、`ManualRecordsPreview`）及 `manualDocument.ts`、`manualTransforms.ts`、`manualPicker.ts`、`manualUi.ts`；复用 `components/ui` 的 Button、Input、Select、DataTable、SplitPane、Tabs、Dialog 等原语，未新增原生 `<table>`／`<select>`、第二套表格或按钮外观、设计系统或第三方依赖。
+- `app/frontend/src/lib/apiManual.ts` 及 `api.ts` 导出：设置、草稿 CRUD、样本、选择器校验、试跑与发布客户端，覆盖功能关闭、旧草稿只读、修订冲突、只读服务与 blocked／warning 响应。
+- 路由与入口：`app/router.tsx` 注册 `/tasks/:nodeId/manual/:draftId`，`app/pageTitle.ts` 增加“通用采集”；`WorkbenchTaskRulesTab` 接入草稿面板、手工候选待确认卡片、候选源码查看、候选激活与“返回任务启动”链接；`WorkbenchTaskDetailPage` 支持 `?rule_version=...` 与 `?start=1`（启动弹窗由 URL 状态派生打开，点击链接就地打开且不自动启动）；`CollectionSettingsPage` 的“采集计划”页接入开关。
+- 运行结果支持：`TaskDetailPage`、`WorkbenchTaskDataTab` 对 `manual` 任务使用 `ManualRecordsPreview`（按运行锁定输出列显示通用记录，支持搜索与分页）；`RunDownloadActions` 为 manual 提供 CSV／JSON／摘要下载，不提供 JSONL；`task.ts`／`taskResults.ts` 增加 manual 类型标签与结果清理判定。
+- 走查中修复：`SplitPane` 主区固定高度下的三栏子项高度约束与字段面板内部滚动；`ManualBlueprint` 蓝图列自身纵向滚动与字段列表最小高度；共享 `components/ui/DropdownMenu.tsx` 菜单按可用高度限高并纵向滚动；`?start=1` 同路由搜索参数变化时就地打开启动弹窗。
+- 测试：新增／扩展 `ManualEditorPage.test.tsx`、`ManualDraftPanel.test.tsx`、`ManualCandidateActivation.test.tsx`、`manualDocument.test.ts`、`manualPicker.test.ts`，并补 `WorkbenchTaskDetailPage.test.tsx`、`TaskDetailPage.test.tsx`、`RunDownloadActions.test.tsx`、`SettingsPages.test.tsx`。
+
+| 范围 | 实测结果 |
+| --- | --- |
+| 前端全量门禁 | `cd app/frontend && npm run verify`：130 个测试文件、906 项测试通过；`eslint`、`tsc --noEmit`、`design:check`（10 处原生 table/select 均在基线内，无新增例外）、`format:check`、`vite build` 通过 |
+| 8765 状态矩阵与 1280×800 走查 | 开关关闭／开启与刷新持久化、规则页签入口隐藏与空状态、新建空白草稿、恢复已保存草稿、样本预览与 iframe 点选行／字段、来源替换与追加、处理链非法参数就地标红并阻止保存、`next_link` 未验证阻断、旧结果标记、发布阻断与警告、必填字段部分缺失警告与定位、规则 YAML、发布确认与去重、候选激活深链、返回启动弹窗（不自动启动）、样本失败保留旧样本、修订冲突重载均通过；主区三栏与结果面板滚动区末尾控件可达 |
+| 8765 窄屏走查 | 390×844 页内页签正常；样本预览、字段蓝图、当前字段与结果区无页面级横向溢出（实测 `docScrollWidth=375 ≤ docClientWidth=390`），可滚动至页面末尾与试跑控件 |
+| 仓库外走查证据 | `workbench/spec-127b-t05-ui-20261229/walkthrough-report.md`、各阶段 `phase*-log.json` 与 43 张 PNG 截图（含状态截图与布局探针）；样本为写入开发账本 `manual_samples/` 的本地合成 fixture，未请求真实站点 |
+| 范围边界 | 未访问真实站点、未调用模型；只读服务模式、旧 `manual-v0` 草稿页与冲突“另存为新草稿”等由前端自动化测试覆盖；8765 运行可写开发实例，未切换只读模式。T-06 文档收口与 AC-10 三案例端到端走查尚未开始（AC-10 后续需从空白草稿使用真实公开站点走完并附真实样本／运行证据） |
+| 后续动作 | 2026-12-29 用户确认验收 T-05；下一步为 T-06 文档收口与 AC-10 端到端案例走查（需另行确认站点与预算） |
+
+2026-12-29 用户确认验收 T-05（前端编辑器与 8765 走查）；T-06 文档收口与 AC-10 三案例端到端走查待开始。
 
 ## 停止条件
 
