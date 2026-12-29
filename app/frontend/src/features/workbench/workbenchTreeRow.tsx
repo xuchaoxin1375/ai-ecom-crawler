@@ -151,6 +151,7 @@ export function renderWorkbenchTreeNode(
   const showDomain =
     Boolean(domain) && !node.name.toLowerCase().includes(domain.toLowerCase());
   const modeLabel = definition?.collection_mode === "sample" ? "试采" : "正式";
+  const manualRule = node.rule_kind === "manual";
   const compact = treeDensity === "compact";
   const groupTaskCount = node.task_count ?? 0;
   const groupRunning = node.running_count ?? 0;
@@ -163,7 +164,7 @@ export function renderWorkbenchTreeNode(
         }${groupAttentionCount ? ` · ${groupAttentionCount} 个需关注` : ""}`
       : `${modeLabel} · ${node.run_count ?? 0} 次运行`,
     definition?.rule_version
-      ? `规则 v${definition.rule_version}`
+      ? `${manualRule ? "通用采集规则 " : "规则 "}v${definition.rule_version}`
       : isGroup
         ? ""
         : "无规则",
@@ -180,6 +181,19 @@ export function renderWorkbenchTreeNode(
             title={domain}
           >
             {domain}
+          </span>
+        ),
+      });
+    }
+    if (manualRule) {
+      metaEntries.push({
+        key: "manual",
+        content: (
+          <span
+            className="shrink-0 font-medium text-info"
+            title="当前规则由通用采集编辑器配置"
+          >
+            通用采集
           </span>
         ),
       });

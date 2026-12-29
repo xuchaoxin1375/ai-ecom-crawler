@@ -263,6 +263,7 @@ function stubFetch(
     startPreviewPayload?: WorkbenchStartPreview;
     buildPayload?: unknown;
     buildState?: string;
+    builds?: unknown[];
     ruleSource?: unknown;
     rulesPayload?: WorkbenchTaskRulesResponse;
     messagesPayload?: Record<string, unknown>;
@@ -318,6 +319,7 @@ function stubFetch(
       });
     }
     if (url.includes("/api/builds?") && init?.method !== "POST") {
+      if (options.builds) return json({ builds: options.builds });
       return json({
         builds: [
           {
@@ -1295,6 +1297,89 @@ it("does not render build Agent activity on task detail", async () => {
   expect(screen.queryByText("Agent 活动摘要")).not.toBeInTheDocument();
   expect(
     screen.queryByText("先检查首页和商品页，再选择 stealth 引擎。"),
+  ).not.toBeInTheDocument();
+});
+
+it("shows manual rule identity and draft entry on task overview", async () => {
+  const manual = detail({
+    rule: { ...detail().rule, rule_kind: "manual" },
+  });
+  stubFetch(manual);
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1" },
+    <WorkbenchTaskDetailPage />,
+  );
+
+  expect(await screen.findByText("通用采集规则")).toBeVisible();
+  expect(screen.getByRole("button", { name: "管理通用采集草稿" })).toBeVisible();
+});
+
+it("explains manual rules in the empty agent activity view", async () => {
+  const manual = detail({
+    rule: { ...detail().rule, rule_kind: "manual" },
+  });
+  stubFetch(manual, { builds: [] });
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1", search: "?view=agent" },
+    <WorkbenchTaskDetailPage />,
+  );
+
+  expect(
+    await screen.findByText(
+      "当前任务使用通用采集规则，由通用采集编辑器和 manual 运行产生结果，不经过构建 Agent。",
+    ),
+  ).toBeVisible();
+  expect(screen.getByRole("button", { name: "查看通用采集规则" })).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "接入并生成规则" }),
+  ).not.toBeInTheDocument();
+});
+
+it("does not offer onboarding when an existing rule has no build records", async () => {
+  stubFetch(detail(), { builds: [] });
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1", search: "?view=agent" },
+    <WorkbenchTaskDetailPage />,
+  );
+
+  expect(
+    await screen.findByText("任务已有生效规则，但没有可查看的构建记录。"),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "接入并生成规则" }),
+  ).not.toBeInTheDocument();
+});
+
+it("keeps onboarding for a task without a rule", async () => {
+  const base = detail();
+  const noRule = detail({
+    definition: { ...base.definition, rule_id: "", rule_version: "" },
+    rule: {
+      ...base.rule,
+      rule_id: "",
+      active_version: null,
+      task_version: null,
+      task_status: null,
+      rule_kind: null,
+      candidate_count: 0,
+      needs_update: false,
+      result_stale: false,
+    },
+    actions: { ...base.actions, can_start: true, needs_onboarding: true },
+  });
+  stubFetch(noRule, { builds: [] });
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1", search: "?view=agent" },
+    <WorkbenchTaskDetailPage />,
+  );
+
+  expect(await screen.findByRole("button", { name: "接入并生成规则" })).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "查看通用采集规则" }),
   ).not.toBeInTheDocument();
 });
 

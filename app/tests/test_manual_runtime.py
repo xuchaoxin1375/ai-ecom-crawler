@@ -1118,6 +1118,28 @@ class ManualRuntimeTests(ManualRuntimeTestBase):
                 activated_by="test",
             )
         )
+        self.store.create_manual_trial(
+            trial_id="trial-manual-workbench",
+            draft_id="md-manual-workbench",
+            node_id=node_id,
+            rule_id=rule_id,
+            revision=1,
+            document_sha256=digest,
+            compiler_version="test",
+            target_fingerprint="test",
+            sample_id="sample-manual-workbench",
+            sample_sha256="0" * 64,
+            engine="static",
+            verify_advance=False,
+            passed=True,
+            summary={},
+        )
+        self.store.bind_manual_trial_to_rule(
+            "trial-manual-workbench",
+            rule_id=rule_id,
+            rule_version=version,
+            sha256=digest,
+        )
         client = self._client()
         preview = client.get(f"/api/workbench/tasks/{node_id}/start-preview")
         self.assertEqual(preview.status_code, 200, preview.text)
@@ -1196,6 +1218,14 @@ class ManualRuntimeTests(ManualRuntimeTestBase):
         self.assertEqual(detail_data["current_result_run"]["task_type"], "manual")
         self.assertEqual(detail_data["data"]["validity"], "CURRENT")
         self.assertEqual(detail_data["data"]["current"]["counts"]["records"], 1)
+        self.assertEqual(detail_data["rule"]["rule_kind"], "manual")
+        tree = client.get("/api/workbench/tree")
+        self.assertEqual(tree.status_code, 200, tree.text)
+        node = next(
+            item for item in tree.json()["nodes"] if item["node_id"] == node_id
+        )
+        self.assertEqual(node["rule_kind"], "manual")
+        self.assertEqual(node["data_count"], 1)
 
 
 if __name__ == "__main__":

@@ -989,7 +989,7 @@ export function WorkbenchPage() {
       toggleGroupCollapsed(node.node_id);
       return;
     }
-    navigate(`/workbench/tasks/${encodeURIComponent(node.node_id)}?view=agent`);
+    navigate(`/workbench/tasks/${encodeURIComponent(node.node_id)}`);
   }
 
   function recentRowBusy(item: WorkbenchRecentItem): boolean {

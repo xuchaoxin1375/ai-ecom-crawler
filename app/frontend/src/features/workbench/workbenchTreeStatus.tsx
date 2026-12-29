@@ -286,6 +286,8 @@ export function workbenchTreeSummary(node: WorkbenchNode): WorkbenchTreeSummary 
   const actions = workbenchTreeActions(node);
   const { ruleReady, buildActive, buildCandidate, buildFailed } = actions;
   const currentData = amount(node.data_count);
+  const manual = node.rule_kind === "manual";
+  const manualRecords = amount(counts.records);
 
   let primary: WorkbenchTreeStatus;
   if (buildActive) {
@@ -315,24 +317,31 @@ export function workbenchTreeSummary(node: WorkbenchNode): WorkbenchTreeSummary 
     if (node.latest_sample_run) detail = "只有样本记录";
     else if (buildFailed) detail = "最近一次构建失败";
     else if (buildCandidate) detail = "有新规则等待确认";
-    else detail = `规则 v${node.definition?.rule_version ?? "—"}`;
+    else
+      detail = `${manual ? "通用采集 · " : ""}规则 v${node.definition?.rule_version ?? "—"}`;
   } else if (run.can_continue) {
     detail =
       total > 0
         ? `${formatNumber(processed)} / ${formatNumber(total)}`
         : "保留已采数据继续采集";
   } else if (RUN_ACTIVE_STATES.has(run.state) || run.state === "QUEUED") {
-    detail =
-      total > 0
+    detail = manual
+      ? manualRecords > 0
+        ? `已记录 ${formatNumber(manualRecords)}`
+        : ""
+      : total > 0
         ? `${formatNumber(processed)} / ${formatNumber(total)}`
         : processed > 0
           ? `已处理 ${formatNumber(processed)}`
           : "";
   } else if (run.state === "FINISHED") {
     if (run.outcome === "COMPLETED" || run.outcome === "PARTIAL") {
-      const valid = currentData || amount(counts.valid_products);
+      const valid =
+        currentData || (manual ? manualRecords : amount(counts.valid_products));
       const failed = amount(counts.failed_products);
-      detail = `数据 ${formatNumber(valid)}${failed ? ` · 失败 ${formatNumber(failed)}` : ""}`;
+      detail = manual
+        ? `记录 ${formatNumber(valid)}`
+        : `数据 ${formatNumber(valid)}${failed ? ` · 失败 ${formatNumber(failed)}` : ""}`;
     } else if (run.outcome === "FAILED") {
       detail =
         stopDetailCodeLabel(run.stop_detail_code) ||
@@ -378,7 +387,10 @@ export function workbenchTreeSummary(node: WorkbenchNode): WorkbenchTreeSummary 
   const hasValid = run ? counts.valid_products !== undefined : false;
   const hasFailed = run ? counts.failed_products !== undefined : false;
   if (run) {
-    if (run.can_continue) {
+    if (manual) {
+      volume = currentData > 0 ? currentData : manualRecords || null;
+      volumeTitle = run.state === "FINISHED" ? "任务当前记录" : "最近一次运行已记录";
+    } else if (run.can_continue) {
       volume = hasProcessed ? processed : null;
       volumeTitle = "最近一次运行已处理";
     } else if (run.state === "FINISHED") {
@@ -426,7 +438,7 @@ export function workbenchTreeSummary(node: WorkbenchNode): WorkbenchTreeSummary 
   ) {
     // Completed rows put the finished count where a live run shows its
     // percentage, matching the compact "word + number" status column.
-    sub = `${formatNumber(volume)} 件`;
+    sub = `${formatNumber(volume)} ${manual ? "条" : "件"}`;
   }
 
   return {

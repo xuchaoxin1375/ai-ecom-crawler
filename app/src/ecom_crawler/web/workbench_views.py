@@ -953,6 +953,7 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
     nodes_by_id = {node.node_id: node for node in nodes}
     definitions = {item.node_id: item for item in store.list_workbench_task_defs()}
     rule_facts = store.workbench_rule_facts()
+    manual_rule_keys = store.manual_published_rule_keys()
     builds_by_node: dict[str, list[BuildRecord]] = {}
     for build in store.list_workbench_tree_builds():
         if build.origin_task_id:
@@ -1015,7 +1016,30 @@ def _workbench_tree_payload(store: TaskStore, root: Path) -> dict[str, Any]:
                 if definition_for_data is not None
                 else (None, None, None)
             )
-            payload["data_count"] = _task_count(data_run, "valid_products") if data_run else 0
+            if (
+                definition_for_data is not None
+                and definition_for_data.rule_version
+                and (
+                    definition_for_data.rule_id,
+                    definition_for_data.rule_version,
+                )
+                in manual_rule_keys
+            ):
+                payload["rule_kind"] = "manual"
+            elif definition_for_data is not None and definition_for_data.rule_version:
+                payload["rule_kind"] = "build"
+            else:
+                payload["rule_kind"] = None
+            payload["data_count"] = (
+                _task_count(
+                    data_run,
+                    "records"
+                    if data_run.task_type == "manual"
+                    else "valid_products",
+                )
+                if data_run
+                else 0
+            )
             payload["data_validity"] = validity
             payload["data_exportable"] = bool(
                 validity in {"CURRENT", "PARTIAL"} and data_run is not None
@@ -1214,6 +1238,11 @@ def _workbench_task_detail_payload(
         if definition.rule_id and definition.rule_version
         else None
     )
+    is_manual_rule = bool(
+        definition.rule_id
+        and definition.rule_version
+        and store.has_manual_rule_trials(definition.rule_id, definition.rule_version)
+    )
     task_versions, _ = store.list_task_rule_versions(node_id)
     candidate_versions = [
         item.rule_version for item in task_versions if item.status == "candidate"
@@ -1281,6 +1310,11 @@ def _workbench_task_detail_payload(
             "active_version": active_version,
             "task_version": definition.rule_version or None,
             "task_status": version.status if version is not None else None,
+            "rule_kind": (
+                "manual"
+                if is_manual_rule
+                else ("build" if definition.rule_version else None)
+            ),
             "candidate_count": len(candidate_versions),
             "needs_update": needs_update,
             "result_stale": result_stale,

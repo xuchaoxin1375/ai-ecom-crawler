@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { Route } from "react-router-dom";
+import { Route, useLocation } from "react-router-dom";
 import { expect, it } from "vitest";
 import type { WorkbenchRecentPage, WorkbenchTreePayload } from "../../lib/api";
 import { renderPage } from "../../test/renderPage";
@@ -15,6 +15,13 @@ import {
 } from "./workbenchPageFixtures";
 
 setupWorkbenchPage();
+
+function LocationProbe() {
+  const location = useLocation();
+  return (
+    <div data-testid="task-location">{`${location.pathname}${location.search}`}</div>
+  );
+}
 
 it("selects tasks in the tree for batch actions", async () => {
   stubFetch();
@@ -217,12 +224,14 @@ it("opens task details by double-clicking a started tree task", async () => {
     "/workbench",
     { pathname: "/workbench" },
     <WorkbenchPage />,
-    <Route path="/workbench/tasks/:nodeId" element={<div>任务详情页</div>} />,
+    <Route path="/workbench/tasks/:nodeId" element={<LocationProbe />} />,
   );
 
   const treePanel = await screen.findByLabelText("任务目录");
   fireEvent.doubleClick(await within(treePanel).findByText("fixture.example"));
-  expect(await screen.findByText("任务详情页")).toBeInTheDocument();
+  expect(await screen.findByTestId("task-location")).toHaveTextContent(
+    "/workbench/tasks/n-1",
+  );
 });
 
 it("opens task details for an unstarted tree task", async () => {
@@ -231,12 +240,46 @@ it("opens task details for an unstarted tree task", async () => {
     "/workbench",
     { pathname: "/workbench" },
     <WorkbenchPage />,
-    <Route path="/workbench/tasks/:nodeId" element={<div>任务详情页</div>} />,
+    <Route path="/workbench/tasks/:nodeId" element={<LocationProbe />} />,
   );
 
   const treePanel = await screen.findByLabelText("任务目录");
   fireEvent.doubleClick(await within(treePanel).findByText("fixture.example"));
-  expect(await screen.findByText("任务详情页")).toBeInTheDocument();
+  expect(await screen.findByTestId("task-location")).toHaveTextContent(
+    "/workbench/tasks/n-1",
+  );
+  expect(screen.getByTestId("task-location")).not.toHaveTextContent("view=agent");
+});
+
+it("shows the manual collector identity and record count in the tree", async () => {
+  const manualTree: WorkbenchTreePayload = {
+    nodes: nodes.map((node) =>
+      node.node_id === "n-1"
+        ? {
+            ...node,
+            rule_kind: "manual",
+            data_count: 13,
+            current_run: {
+              ...task,
+              state: "FINISHED",
+              outcome: "COMPLETED",
+              counts: { records: 13, pages: 1 },
+            },
+          }
+        : node,
+    ),
+  };
+  stubFetch(false, recent, manualTree);
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const treePanel = await screen.findByLabelText("任务目录");
+  const label = await within(treePanel).findByText("fixture.example");
+  expect(within(treePanel).getByText("通用采集")).toBeVisible();
+  expect(within(treePanel).getByText("记录 13")).toBeVisible();
+  expect(label.closest("button")).toHaveAttribute(
+    "title",
+    expect.stringContaining("通用采集规则 v2026.11.21-1"),
+  );
 });
 
 it("attaches an unlinked run to the task tree", async () => {

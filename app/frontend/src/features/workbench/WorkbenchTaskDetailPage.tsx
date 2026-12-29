@@ -260,15 +260,21 @@ function buildRuleLabel(build: BuildListItem): string {
 function BuildActivityTab({
   siteKey,
   canStart,
+  hasRule,
+  ruleKind,
   busy,
   readOnly,
   onStart,
+  onOpenRules,
 }: {
   siteKey: string;
   canStart: boolean;
+  hasRule: boolean;
+  ruleKind?: "manual" | "build" | null;
   busy: boolean;
   readOnly: boolean;
   onStart: () => void;
+  onOpenRules: () => void;
 }) {
   const buildsQuery = useQuery({
     queryKey: ["workbench-task-builds", siteKey],
@@ -409,24 +415,47 @@ function BuildActivityTab({
   }
 
   if (builds.length === 0) {
+    const manualRule = ruleKind === "manual";
     return (
       <Section
         title="Agent 活动"
-        description="任务还没有构建记录；接入后会在这里显示模型思考、工具调用和输出。"
+        description={
+          manualRule
+            ? "当前任务使用通用采集规则，由通用采集编辑器和 manual 运行产生结果，不经过构建 Agent。"
+            : hasRule
+              ? "任务已有生效规则，但没有可查看的构建记录。"
+              : "任务还没有构建记录；接入后会在这里显示模型思考、工具调用和输出。"
+        }
       >
-        <div className="flex flex-wrap items-center gap-3 px-4 py-5">
-          <p className="text-xs leading-5 text-ink-3">
-            {canStart
-              ? "点击“接入并生成规则”开始第一次构建。"
-              : "当前没有可启动的构建。"}
-          </p>
-          {canStart ? (
-            <Button onClick={onStart} disabled={busy || readOnly}>
-              <GitBranchPlus size={14} aria-hidden="true" />
-              {busy ? "处理中…" : "接入并生成规则"}
+        {manualRule ? (
+          <div className="flex flex-wrap items-center gap-3 px-4 py-5">
+            <p className="text-xs leading-5 text-ink-3">
+              通用采集规则没有构建 Agent
+              活动；可在「规则」页签查看草稿与规则版本，在「数据」页签查看采集结果。
+            </p>
+            <Button variant="secondary" onClick={onOpenRules}>
+              查看通用采集规则
             </Button>
-          ) : null}
-        </div>
+          </div>
+        ) : hasRule ? (
+          <p className="px-4 py-5 text-xs leading-5 text-ink-3">
+            当前规则不是由本任务的构建记录生成，或构建记录已清理；可在「规则」页签查看当前规则。
+          </p>
+        ) : (
+          <div className="flex flex-wrap items-center gap-3 px-4 py-5">
+            <p className="text-xs leading-5 text-ink-3">
+              {canStart
+                ? "点击“接入并生成规则”开始第一次构建。"
+                : "当前没有可启动的构建。"}
+            </p>
+            {canStart ? (
+              <Button onClick={onStart} disabled={busy || readOnly}>
+                <GitBranchPlus size={14} aria-hidden="true" />
+                {busy ? "处理中…" : "接入并生成规则"}
+              </Button>
+            ) : null}
+          </div>
+        )}
       </Section>
     );
   }
@@ -898,6 +927,11 @@ export function WorkbenchTaskDetailPage() {
         <Badge tone="neutral" dot={false}>
           当前规则 {detail.rule.active_version || "待接入"}
         </Badge>
+        {detail.rule.rule_kind === "manual" ? (
+          <Badge tone="info" dot={false}>
+            通用采集规则
+          </Badge>
+        ) : null}
         {detail.rule.needs_update ? <Badge tone="warning">规则更新待确认</Badge> : null}
         {detail.rule.result_stale ? (
           <Badge tone="warning">当前数据基于旧规则</Badge>
@@ -1004,12 +1038,15 @@ export function WorkbenchTaskDetailPage() {
         <BuildActivityTab
           siteKey={definition?.site_key ?? ""}
           canStart={detail.actions.can_start}
+          hasRule={hasRule}
+          ruleKind={detail.rule.rule_kind}
           busy={busy}
           readOnly={readOnly}
           onStart={() => {
             setStartRuleVersion(null);
             setStartOpen(true);
           }}
+          onOpenRules={() => selectView("rules")}
         />
       ) : activeView === "rules" ? (
         <WorkbenchTaskRulesTab
@@ -1094,6 +1131,16 @@ export function WorkbenchTaskDetailPage() {
                 <FileCode2 size={13} aria-hidden="true" />
                 {hasRule ? "查看当前规则源码" : "查看空模板"}
               </Button>
+              {detail.rule.rule_kind === "manual" ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => selectView("rules")}
+                >
+                  <ShieldCheck size={13} aria-hidden="true" />
+                  管理通用采集草稿
+                </Button>
+              ) : null}
               {definition?.rule_id ? (
                 <span className="font-mono text-[11px] text-ink-3">
                   {definition.rule_id}
@@ -1223,8 +1270,8 @@ export function WorkbenchTaskDetailPage() {
           </Section>
 
           <p className="text-xs text-ink-3">
-            任务配置可在页头「编辑任务」修改；双击任务树仍进入 Agent
-            活动，运行行进入运行详情。
+            任务配置可在页头「编辑任务」修改；双击任务树打开任务概览，Agent
+            活动可在页签中查看，运行行进入运行详情。
           </p>
         </>
       )}

@@ -191,6 +191,35 @@ describe("workbenchTreeSummary", () => {
     expect(idle.volume).toBeNull();
   });
 
+  it("uses record counts and manual wording for manual rules", () => {
+    const manual = node({
+      rule_kind: "manual",
+      data_count: 7,
+      current_run: {
+        task_id: "web-manual",
+        state: "FINISHED",
+        outcome: "COMPLETED",
+        stop_reason: "NATURAL_END",
+        counts: { records: 7, pages: 1 },
+        started_at: date,
+        updated_at: date,
+      },
+    });
+    const summary = workbenchTreeSummary(manual);
+    expect(summary.detail).toBe("记录 7");
+    expect(summary.volume).toBe(7);
+    expect(summary.volumeTitle).toBe("任务当前记录");
+    expect(summary.sub).toBe("7 条");
+
+    const idle = workbenchTreeSummary(
+      node({
+        rule_kind: "manual",
+        definition: { ...node().definition!, rule_version: "2026.12.29-1" },
+      }),
+    );
+    expect(idle.detail).toBe("通用采集 · 规则 v2026.12.29-1");
+  });
+
   it("keeps a repair build secondary when a run is active", () => {
     const target = node({
       active_rule_version: "2026.12.05-5",

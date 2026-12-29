@@ -939,6 +939,7 @@ export interface WorkbenchNode {
   current_run?: WorkbenchRunBrief | null;
   latest_sample_run?: WorkbenchRunBrief | null;
   active_rule_version?: string | null;
+  rule_kind?: "manual" | "build" | null;
   needs_update?: boolean;
   result_stale?: boolean;
   data_count?: number;
@@ -1055,6 +1056,7 @@ export interface WorkbenchTaskDetail {
     active_version: string | null;
     task_version: string | null;
     task_status: string | null;
+    rule_kind?: "manual" | "build" | null;
     candidate_count: number;
     needs_update: boolean;
     result_stale: boolean;

@@ -4872,6 +4872,7 @@ class WorkbenchApiTests(unittest.TestCase):
             item for item in tree.json()["nodes"] if item["node_id"] == node_id
         )
         self.assertEqual(node["active_rule_version"], "2026.11.21-1")
+        self.assertEqual(node["rule_kind"], "build")
         self.assertFalse(node["needs_update"])
         self.assertFalse(node["result_stale"])
 

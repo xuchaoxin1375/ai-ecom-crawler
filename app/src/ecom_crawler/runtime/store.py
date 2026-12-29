@@ -2121,6 +2121,18 @@ class TaskStore(
             ).fetchone()
         return row is not None
 
+    def manual_published_rule_keys(self) -> set[tuple[str, str]]:
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT DISTINCT rule_id, published_rule_version FROM manual_trials"
+                " WHERE published_rule_version IS NOT NULL"
+                " AND published_rule_version != ''"
+            ).fetchall()
+        return {
+            (str(row["rule_id"]), str(row["published_rule_version"]))
+            for row in rows
+        }
+
     def bind_manual_trial_to_rule(
         self,
         trial_id: str,
