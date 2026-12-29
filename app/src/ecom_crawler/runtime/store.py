@@ -2146,3 +2146,143 @@ class TaskStore(
         if updated is None:
             raise RuntimeError("manual trial disappeared after binding")
         return updated
+
+    # -- manual formal-run records (SPEC-127B T-04) ---------------------------
+    @staticmethod
+    def _manual_record_from_row(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "record_id": int(row["id"]),
+            "task_id": row["task_id"],
+            "page_index": int(row["page_index"]),
+            "page_url": row["page_url"],
+            "requested_url": row["requested_url"],
+            "http_status": row["http_status"],
+            "row_index": int(row["row_index"]),
+            "key": json.loads(row["row_key_json"] or "{}"),
+            "values": json.loads(row["values_json"] or "{}"),
+            "issues": json.loads(row["issues_json"] or "[]"),
+            "key_hash": row["key_hash"],
+            "output_hash": row["output_hash"],
+            "created_at": row["created_at"],
+        }
+
+    def list_manual_records(
+        self,
+        task_id: str,
+        *,
+        page_index: int | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
+        query = "SELECT * FROM manual_records WHERE task_id = ?"
+        params: list[Any] = [task_id]
+        if page_index is not None:
+            query += " AND page_index = ?"
+            params.append(int(page_index))
+        query += " ORDER BY page_index, row_index, id"
+        if limit is not None:
+            query += " LIMIT ? OFFSET ?"
+            params.extend([max(1, int(limit)), max(0, int(offset))])
+        elif offset:
+            query += " LIMIT -1 OFFSET ?"
+            params.append(max(0, int(offset)))
+        with self._connect() as connection:
+            rows = connection.execute(query, params).fetchall()
+        return [self._manual_record_from_row(row) for row in rows]
+
+    def count_manual_records(self, task_id: str) -> int:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) AS count FROM manual_records WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+        return int(row["count"] or 0) if row is not None else 0
+
+    def commit_manual_page(
+        self,
+        task_id: str,
+        *,
+        lease: Lease,
+        page_index: int,
+        page_url: str,
+        requested_url: str,
+        http_status: int | None,
+        records: list[dict[str, Any]],
+        counters: dict[str, Any],
+        update_records: list[dict[str, Any]] | None = None,
+    ) -> int:
+        """Persist one page's records, conflict updates and checkpoint atomically.
+
+        A repeated commit for the same ``(task_id, page_index)`` replaces that
+        page's rows, so a crash replay after a failed transaction cannot create
+        duplicate records.  The lease and task state are checked in the same
+        transaction as the writes.
+        """
+        if self.read_only:
+            raise RuntimeError("task ledger is read-only")
+        now = utc_now()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                _require_lease(connection, lease)
+                state = _task_state(connection, task_id)
+                if state not in {"RUNNING", "PAUSING"}:
+                    raise TaskTransitionError(
+                        f"task {task_id} is {state}; manual page was not committed"
+                    )
+                connection.execute(
+                    "DELETE FROM manual_records WHERE task_id = ? AND page_index = ?",
+                    (task_id, int(page_index)),
+                )
+                for record in records:
+                    connection.execute(
+                        """
+                        INSERT INTO manual_records (
+                            task_id, page_index, page_url, requested_url,
+                            http_status, row_index, row_key_json, values_json,
+                            issues_json, key_hash, output_hash, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            task_id,
+                            int(page_index),
+                            str(page_url),
+                            str(requested_url or ""),
+                            int(http_status) if http_status is not None else None,
+                            int(record.get("row_index") or 0),
+                            json.dumps(
+                                record.get("key") or {},
+                                ensure_ascii=False,
+                                sort_keys=True,
+                            ),
+                            json.dumps(record.get("values") or {}, ensure_ascii=False),
+                            json.dumps(record.get("issues") or [], ensure_ascii=False),
+                            record.get("key_hash"),
+                            record.get("output_hash"),
+                            now,
+                        ),
+                    )
+                for update in update_records or []:
+                    connection.execute(
+                        "UPDATE manual_records SET issues_json = ?"
+                        " WHERE task_id = ? AND page_index = ? AND row_index = ?",
+                        (
+                            json.dumps(
+                                update.get("issues") or [],
+                                ensure_ascii=False,
+                            ),
+                            task_id,
+                            int(update.get("page_index") or 0),
+                            int(update.get("row_index") or 0),
+                        ),
+                    )
+                connection.execute(
+                    "UPDATE tasks SET counters_json = ?, updated_at = ?"
+                    " WHERE task_id = ?",
+                    (json_dumps(counters), now, task_id),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+        return len(records)

@@ -34,7 +34,9 @@ SUMMARY_FILES = frozenset(
         "run-summary.json",
     }
 )
-RESULT_FILES = frozenset({"products.csv", "records.jsonl", "urls.csv"})
+RESULT_FILES = frozenset(
+    {"products.csv", "records.csv", "records.json", "records.jsonl", "urls.csv"}
+)
 RESULT_DIRS = frozenset({"diagnostics", "export"})
 # ``products.jsonl`` is the runtime product stream; the final CSV and result
 # summary are enough for a terminal run, so it belongs to process data.
@@ -297,8 +299,8 @@ COMPONENT_FILE_TARGETS: dict[str, frozenset[str]] = {
     "process.progress": frozenset(
         {"task-progress.json", "adapter-context.json", "adapter.ndjson"}
     ),
-    "results.csv": frozenset({"products.csv"}),
-    "results.records": frozenset({"records.jsonl", "urls.csv"}),
+    "results.csv": frozenset({"products.csv", "records.csv"}),
+    "results.records": frozenset({"records.json", "records.jsonl", "urls.csv"}),
     "summary.current": frozenset({"task-result.json"}),
     "summary.previous": frozenset({"task-result.previous.json"}),
     "summary.run": frozenset({"run-summary.json"}),

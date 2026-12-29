@@ -18,10 +18,18 @@ from typing import Any
 from scrapling.fetchers import FetcherSession
 
 from ..executor.preflight import format_preflight_errors, preflight_rule
+from ..manual.trials import manual_rule_schema_version
 from .archive import ArchiveFetcher, ArchiveStore, normalize_archive_mode
 from .atomic import write_json
 from .browser import BrowserConfig, BrowserFetcher
 from .fetcher import DomainLimiter, HybridFetcher, ScraplingFetcher, normalize_engine
+from .manual_runner import (
+    ManualFetchRule,
+    ManualRuleError,
+    ManualTaskRunner,
+    publish_stopped_manual_task,
+    validate_manual_task_rule,
+)
 from .models import Lease, Task, utc_now
 from .resources import cleanup_orphan_profiles, cleanup_task_resources
 from .rule import RuleError, RulePackage, load_rule
@@ -537,6 +545,95 @@ class Worker:
                 self._fail(task, lease, "PLAN_ERROR", "task input has no rule_path")
                 return
             try:
+                raw_rule = Path(rule_path).read_bytes()
+            except OSError as exc:
+                self._fail(
+                    task,
+                    lease,
+                    "PLAN_ERROR",
+                    f"rule file is unreadable: {type(exc).__name__}: {exc}",
+                )
+                return
+            if (
+                task.task_type == "manual"
+                or manual_rule_schema_version(raw_rule) == "manual-v1"
+            ):
+                if task.task_type != "manual":
+                    self._fail(
+                        task,
+                        lease,
+                        "PLAN_ERROR",
+                        "manual-v1 rule requires task_type=manual",
+                    )
+                    return
+                if manual_rule_schema_version(raw_rule) != "manual-v1":
+                    self._fail(
+                        task,
+                        lease,
+                        "PLAN_ERROR",
+                        "manual task requires a manual-v1 rule file",
+                    )
+                    return
+                try:
+                    plan, snapshot = validate_manual_task_rule(
+                        task, rule_path, raw_rule
+                    )
+                except (ManualRuleError, OSError) as exc:
+                    self._fail(task, lease, "PLAN_ERROR", str(exc))
+                    return
+                fetch_rule = ManualFetchRule.from_task(plan, task)
+                if self._browser_semaphore is not None and self._needs_browser(
+                    fetch_rule
+                ):
+                    while not self._browser_semaphore.acquire(timeout=0.2):
+                        if not self._ready_to_run(task.task_id, lease):
+                            self._fail(
+                                task,
+                                lease,
+                                "ENVIRONMENT_ERROR",
+                                "execution stopped while waiting for a browser",
+                            )
+                            return
+                    browser_slot = True
+                    self._acquire_browser_slot(task.task_id, lease)
+                if not self._ready_to_run(task.task_id, lease):
+                    self._fail(
+                        task,
+                        lease,
+                        "ENVIRONMENT_ERROR",
+                        "execution stopped before startup",
+                    )
+                    return
+                if "rate_policy" in task.input and task.domain_key:
+                    policy = task.input.get("rate_policy")
+                    policy = policy if isinstance(policy, dict) else {}
+                    self.limiter.configure(
+                        task.domain_key,
+                        policy.get("per_domain_rps"),
+                    )
+                task_proxy = task.input.get("proxy")
+                context = FetcherContext(
+                    rule=fetch_rule,
+                    limiter=self.limiter,
+                    store=self.store,
+                    task=task,
+                    lease=lease,
+                    out_root=self.out_root,
+                    proxy=str(task_proxy) if task_proxy else self.proxy,
+                )
+                with self.fetcher_factory(context) as fetcher:
+                    runner = ManualTaskRunner(
+                        self.store,
+                        plan,
+                        task,
+                        snapshot=snapshot,
+                        fetcher=fetcher,
+                        out_root=self.out_root,
+                        lease=lease,
+                    )
+                    runner.run()
+                return
+            try:
                 rule = load_rule(rule_path)
                 rule.validate_task_type(task.task_type)
                 if target_entry_mode(rule, task.input.get("target_entry")) is None:
@@ -729,6 +826,15 @@ class Worker:
     def _publish_stopped_task(
         self, task: Task, reason: str, detail: str, *, lease: Lease | None = None,
     ) -> bool:
+        if task.task_type == "manual":
+            return publish_stopped_manual_task(
+                self.store,
+                task,
+                out_root=self.out_root,
+                reason=reason,
+                detail=detail,
+                lease=lease,
+            )
         cancelled = reason == "USER_CANCELLED"
         state = "CANCELLED" if cancelled else "FINISHED"
         finished_at = task.finished_at or utc_now()

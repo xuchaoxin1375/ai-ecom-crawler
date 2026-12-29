@@ -108,6 +108,7 @@ GROUPS = {
         "test_manual_evaluate",
         "test_manual_samples",
         "test_manual_trials",
+        "test_manual_runtime",
     ),
     "telemetry": (
         "test_analysis",

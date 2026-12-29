@@ -25,6 +25,13 @@ from ..image_proxy import (
     image_proxy_attempts,
     load_image_proxy,
 )
+from ..manual.export import (
+    manual_snapshot,
+    output_row,
+    render_manual_csv,
+    render_manual_json,
+    snapshot_columns,
+)
 from ..model import ContractError
 from ..page_preview import (
     PagePreviewError,
@@ -138,6 +145,98 @@ def _task_export_files(root: Path, task_id: str) -> list[tuple[str, Path]]:
     return files
 
 
+def _manual_csv_preview(
+    store: TaskStore,
+    task: Task,
+    *,
+    q: str | None,
+    sort: str,
+    order: str,
+    limit: int,
+    offset: int,
+) -> dict[str, Any]:
+    snapshot = manual_snapshot(task)
+    columns = snapshot_columns(snapshot)
+    rows: list[dict[str, Any]] = []
+    if not task.results_cleared_at and snapshot:
+        for record in store.list_manual_records(task.task_id):
+            mapped = output_row(snapshot, record)
+            rows.append(
+                {
+                    column: ("" if mapped.get(column) is None else mapped.get(column))
+                    for column in columns
+                }
+            )
+    needle = _search_text((q or "").strip())
+    filtered = rows
+    if needle:
+        filtered = [
+            row
+            for row in rows
+            if needle
+            in _search_text(" \n ".join(str(row.get(column) or "") for column in columns))
+        ]
+    if sort in columns:
+        def sort_key(row: dict[str, Any]) -> tuple[bool, str]:
+            value = row.get(sort)
+            text = "" if value is None else str(value)
+            return (text == "", _search_text(text))
+
+        filtered = sorted(
+            filtered,
+            key=sort_key,
+            reverse=order == "desc",
+        )
+    return {
+        "task_id": task.task_id,
+        "state": task.state,
+        "live": task.state not in {"FINISHED", "CANCELLED"},
+        "columns": columns,
+        "rows": filtered[offset : offset + limit],
+        "total": len(rows),
+        "matched_total": len(filtered),
+        "source": None if task.results_cleared_at else "manual_records",
+        "facets": {
+            "missing_image": 0,
+            "missing_price": 0,
+            "missing_description": 0,
+        },
+    }
+
+
+def _manual_download_response(
+    store: TaskStore,
+    task: Task,
+    kind: str,
+) -> Response:
+    if kind == "jsonl":
+        raise _error(
+            "DATA_NOT_AVAILABLE",
+            "通用采集结果不提供 JSONL 原始数据；请使用 CSV 或 JSON 导出",
+            409,
+        )
+    snapshot = manual_snapshot(task)
+    if not snapshot or not snapshot_columns(snapshot):
+        raise _error("DATA_NOT_AVAILABLE", "通用采集运行没有输出列快照", 409)
+    records = store.list_manual_records(task.task_id)
+    if kind == "json":
+        content = render_manual_json(snapshot, records)
+        media_type = "application/json"
+        filename = _safe_artifact_name(task, "records", ".json")
+    else:
+        content = render_manual_csv(snapshot, records)
+        media_type = "text/csv"
+        filename = _safe_artifact_name(task, "records", ".csv")
+    return Response(
+        content=content.encode("utf-8"),
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 def task_export_response(
     store: TaskStore,
     root: Path,
@@ -176,6 +275,24 @@ def task_export_response(
             f"结果有效性为 {validity}：{reason}；"
             "此包仅用于历史对照，不代表站点当前生效规则下的结果。"
         )
+    snapshot = manual_snapshot(task) if task.task_type == "manual" else {}
+    if task.task_type == "manual":
+        if validity == "CURRENT":
+            pass
+        elif validity in {"PARTIAL", "CANCELLED"}:
+            warning_type = "PARTIAL_DATA"
+            detail = str(summary.get("stop_detail") or "")
+            if validity == "CANCELLED":
+                reason = (
+                    "运行已取消，仅包含已提交的部分记录；"
+                    f"停止原因：{task.stop_reason or 'USER_CANCELLED'}"
+                )
+            else:
+                reason = (
+                    f"运行部分完成（{task.stop_reason or 'PARTIAL'}）："
+                    f"{detail or summary['result_validity_reason']}"
+                )
+            warning = f"结果有效性为 {validity}（部分数据）：{reason}；此包仅包含部分记录。"
     export_payload: dict[str, Any] = {
         "exported_at": utc_now(),
         "task_id": task.task_id,
@@ -188,6 +305,20 @@ def task_export_response(
         "warning_type": warning_type,
         "warning": warning,
     }
+    if task.task_type == "manual":
+        export_payload.update(
+            {
+                "task_type": "manual",
+                "outcome": task.outcome,
+                "stop_reason": task.stop_reason,
+                "stop_detail": summary.get("stop_detail"),
+                "partial_scope": (
+                    validity in {"PARTIAL", "CANCELLED", "PURGED"}
+                    or task.state not in {"FINISHED", "CANCELLED"}
+                ),
+                "columns": snapshot_columns(snapshot),
+            }
+        )
     if extra:
         export_payload.update(extra)
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -206,6 +337,15 @@ def task_export_response(
             else:
                 archive.write(path, arcname=name)
             written += 1
+        if (
+            task.task_type == "manual"
+            and snapshot
+            and not task.results_cleared_at
+        ):
+            records = store.list_manual_records(task.task_id)
+            archive.writestr("records.csv", render_manual_csv(snapshot, records))
+            archive.writestr("records.json", render_manual_json(snapshot, records))
+            written += 2
         archive.writestr(
             "export.json",
             json.dumps(export_payload, ensure_ascii=False, indent=2),
@@ -529,6 +669,16 @@ def register_task_routes(
         order: Annotated[Literal["asc", "desc"], Query()] = "asc",
     ) -> dict[str, Any]:
         task = require_task(task_id)
+        if task.task_type == "manual":
+            return _manual_csv_preview(
+                store,
+                task,
+                q=q,
+                sort=sort,
+                order=order,
+                limit=limit,
+                offset=offset,
+            )
         columns, rows, source = _read_task_products(task, root)
         facets = _csv_facets(rows)
         try:
@@ -642,17 +792,17 @@ def register_task_routes(
     @app.get("/api/tasks/{task_id}/download/{kind}")
     def download_task_data(
         task_id: str,
-        kind: Literal["csv", "jsonl", "summary"],
+        kind: Literal["csv", "json", "jsonl", "summary"],
     ) -> Response:
         task = require_task(task_id)
         task_dir = _task_output_dir(root, task_id)
-        if task.results_cleared_at and kind in {"csv", "jsonl"}:
+        if task.results_cleared_at and kind in {"csv", "json", "jsonl"}:
             raise _error(
                 "RESULTS_CLEARED",
                 "采集结果已清理，CSV 和原始数据不可用；运行摘要仍可下载",
                 409,
             )
-        if task.output.get("recovery_export_pending") and kind in {"csv", "jsonl"}:
+        if task.output.get("recovery_export_pending") and kind in {"csv", "json", "jsonl"}:
             raise _error(
                 "EXPORT_NOT_READY",
                 "正在恢复已采数据，恢复完成后可下载",
@@ -669,6 +819,16 @@ def register_task_routes(
                 media_type="application/json",
                 filename=_safe_artifact_name(task, "summary", ".json"),
                 headers={"Cache-Control": "no-store"},
+            )
+        if task.task_type == "manual":
+            if kind == "summary":
+                raise _error("NOT_FOUND", "运行摘要不存在", 404)
+            return _manual_download_response(store, task, kind)
+        if kind == "json":
+            raise _error(
+                "DATA_NOT_AVAILABLE",
+                "商品运行不提供 JSON 导出",
+                409,
             )
         if kind == "jsonl":
             if task.task_type == "discovery":

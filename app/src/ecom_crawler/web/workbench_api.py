@@ -7,7 +7,7 @@ import shutil
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
@@ -19,7 +19,15 @@ from pydantic import Field
 from ..builds import ACTIVE_BUILD_STATES, BuildError
 from ..execution import build_task, new_web_task_id
 from ..image_proxy import ImageProxyConfigError, validate_proxy_url
+from ..manual.plan import compile_plan_yaml
+from ..manual.schema import ManualSchemaError
+from ..manual.trials import (
+    ManualRulePackageError,
+    manual_rule_schema_version,
+    validate_manual_rule_package,
+)
 from ..model import ContractError
+from ..runtime.manual_runner import build_manual_task
 from ..runtime.models import (
     SAMPLE_COLLECTION_LIMITS,
     TERMINAL_TASK_STATES,
@@ -1875,6 +1883,188 @@ def register_workbench_routes(
         rule_path = (rules / str(selected_rule_path)).resolve()
         if not rule_path.is_file():
             raise _error("INVALID_RULE", "rule package file is missing", 409)
+        raw_rule = rule_path.read_bytes()
+        if manual_rule_schema_version(raw_rule) == "manual-v1":
+            if payload is not None and (
+                (payload.sample_url or "").strip() or payload.seed_urls
+            ):
+                raise _error(
+                    "INVALID_START_REQUEST",
+                    "通用采集任务从任务入口运行，不支持 sample_url 或 seed_urls",
+                    400,
+                )
+            try:
+                plan = compile_plan_yaml(
+                    raw_rule.decode("utf-8"), for_publish=True
+                )
+            except (UnicodeDecodeError, ManualSchemaError) as exc:
+                raise _error(
+                    "INVALID_RULE", f"manual rule file is invalid: {exc}", 409
+                ) from exc
+            if plan.rule_id != definition.rule_id:
+                raise _error(
+                    "RULE_VERSION_MISMATCH",
+                    "规则文件为 "
+                    f"{plan.rule_id}@manual-v1，"
+                    f"本次运行绑定 {definition.rule_id}@{selected_version}",
+                    409,
+                )
+            actual_sha256 = hashlib.sha256(raw_rule).hexdigest()
+            if selected_record is not None and actual_sha256 != selected_record.sha256:
+                raise _error(
+                    "RULE_HASH_MISMATCH",
+                    f"规则文件哈希与账本不一致：{definition.rule_id}@"
+                    f"{selected_version}",
+                    409,
+                )
+            try:
+                validate_manual_rule_package(
+                    raw_rule,
+                    expected_sha256=(
+                        selected_record.sha256
+                        if selected_record is not None
+                        else actual_sha256
+                    ),
+                    expected_package_sha256=(
+                        selected_record.package_sha256
+                        if selected_record is not None
+                        else None
+                    ),
+                )
+            except ManualRulePackageError as exc:
+                raise _error("RULE_HASH_MISMATCH", str(exc), 409) from exc
+            preview = _workbench_start_preview_payload(
+                store,
+                node_id,
+                rules_dir=rules,
+                rule_version=requested_version,
+                proxy_monitor=app.state.proxy_monitor,
+                fallback_proxy=fallback_proxy(proxy),
+            )
+            missing_acks: list[tuple[str, str]] = []
+            if preview["acknowledge"]["historical_rule"] and not (
+                payload is not None and payload.acknowledge_historical
+            ):
+                missing_acks.append(
+                    (
+                        "HISTORICAL_RULE_ACK_REQUIRED",
+                        (
+                            f"本次运行使用历史规则 {definition.rule_id}@"
+                            f"{selected_version}，不是任务当前规则 "
+                            f"{current_version or '未绑定'}；确认后结果会标记 STALE_RULE。"
+                        ),
+                    )
+                )
+            if preview["acknowledge"]["stale_rule"] and not (
+                payload is not None and payload.acknowledge_stale
+            ):
+                missing_acks.append(
+                    (
+                        "STALE_RULE_ACK_REQUIRED",
+                        (
+                            "任务绑定旧规则，请确认后以 "
+                            f"{definition.rule_version} 启动；结果会标记 STALE_RULE。"
+                        ),
+                    )
+                )
+            if preview["acknowledge"]["unlimited_limits"] and not (
+                payload is not None and payload.acknowledge_unlimited
+            ):
+                missing_acks.append(
+                    (
+                        "FORMAL_LIMITS_ACK_REQUIRED",
+                        "正式采集存在未设置的上限，请确认后启动。",
+                    )
+                )
+            if missing_acks:
+                code, message = missing_acks[0]
+                raise _error(code, message, 409, {"preview": preview})
+            effective_definition = replace(definition, collection_mode="formal")
+            run_config = resolve_workbench_run_config(store, effective_definition)
+            effective_limits = run_config.limits
+            rate_policy = run_config.rate_policy
+            max_attempts = run_config.max_attempts
+            _proxy_gate(definition.proxy)
+            effective_target = resolve_effective_target(
+                country=definition.country,
+                language=definition.language,
+                market=definition.market,
+            )
+            snapshot_market = (
+                effective_target.market
+                or str(definition.market or "").strip()
+                or None
+            )
+            snapshot_locale = (
+                effective_target.locale
+                or str(definition.language or "").strip()
+                or None
+            )
+            task = build_manual_task(
+                rule_path=rule_path,
+                rule_version=str(selected_version or definition.rule_version),
+                task_id=new_web_task_id(definition.domain),
+                plan=plan,
+                entry_url=definition.input_url,
+                max_urls=effective_limits["max_urls"],
+                max_products=effective_limits["max_products"],
+                max_seconds=effective_limits["max_seconds"],
+                max_attempts=int(max_attempts),
+                proxy=definition.proxy,
+                concurrency=rate_policy.get("concurrency"),
+                delay_ms=rate_policy.get("delay_ms"),
+                retry_backoff_ms=rate_policy.get("backoff_ms"),
+                rate_policy=rate_policy,
+                browser_assist=run_config.browser_assist,
+                market=snapshot_market,
+                locale=snapshot_locale,
+                site_key=definition.site_key,
+                domain_key=definition.domain,
+                collection_mode="formal",
+                rule_bytes=raw_rule,
+            )
+            task.market = snapshot_market or task.market
+            task.input["workbench_node_id"] = node_id
+            if requested_version and not is_current_rule:
+                task.input["rule_version_override"] = selected_version
+                task.input["rule_version_override_reason"] = "historical_rule_run"
+            task.state = "QUEUED"
+            request_id = (
+                payload.request_id
+                if payload is not None and payload.request_id
+                else f"wb-{uuid.uuid4().hex[:16]}"
+            )
+            request_json = json.dumps(
+                {
+                    "node_id": node_id,
+                    "rule_id": definition.rule_id,
+                    "rule_version": selected_version,
+                    "current_rule_version": current_version,
+                    "market": snapshot_market,
+                    "locale": snapshot_locale,
+                    "limits": effective_limits,
+                    "rate_policy": rate_policy,
+                    "browser_assist": bool(run_config.browser_assist),
+                    "task_type": "manual",
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            try:
+                created_task, created = store.create_workbench_run(
+                    task,
+                    node_id=node_id,
+                    request_id=request_id,
+                    request_json=request_json,
+                )
+            except (ValueError, RequestConflictError) as exc:
+                raise _error("CONFLICT", str(exc), 409) from exc
+            return {
+                "created": created,
+                "task": _summary(store, created_task, root),
+                "node_id": node_id,
+            }
         try:
             package = load_rule(rule_path)
         except (RuleError, ContractError) as exc:

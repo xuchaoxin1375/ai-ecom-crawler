@@ -128,7 +128,13 @@ def _counts(
     item_counts: dict[str, dict[str, int]] | None = None,
 ) -> dict[str, int]:
     raw = result.get("counts")
-    if isinstance(raw, dict) and raw:
+    if task.task_type == "manual" and not (isinstance(raw, dict) and raw):
+        counters = task.counters if isinstance(task.counters, dict) else {}
+        counts = {
+            key: int(counters.get(key) or 0)
+            for key in ("records", "pages", "matched", "duplicates", "conflicts")
+        }
+    elif isinstance(raw, dict) and raw:
         counts = {
             str(key): int(value)
             for key, value in raw.items()

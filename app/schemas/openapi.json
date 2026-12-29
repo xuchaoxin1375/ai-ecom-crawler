@@ -12055,6 +12055,7 @@
             "schema": {
               "enum": [
                 "csv",
+                "json",
                 "jsonl",
                 "summary"
               ],

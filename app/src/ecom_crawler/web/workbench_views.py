@@ -23,6 +23,13 @@ from ..collection_policy import (
     default_rate_overrides,
     load_collection_policy,
 )
+from ..manual.plan import ManualPlan, compile_plan_yaml
+from ..manual.schema import ManualSchemaError
+from ..manual.trials import (
+    ManualRulePackageError,
+    manual_rule_schema_version,
+    validate_manual_rule_package,
+)
 from ..model import ContractError
 from ..proxy.service import ProxyMonitor
 from ..rate_policy import effective_policy, load_policies, normalize_domain
@@ -446,6 +453,8 @@ def _task_data_summary(task: Task | None) -> dict[str, Any] | None:
         "counts": {
             "valid_products": _task_count(task, "valid_products"),
             "failed_products": _task_count(task, "failed_products"),
+            "records": _task_count(task, "records"),
+            "pages": _task_count(task, "pages"),
         },
     }
 
@@ -1116,6 +1125,7 @@ def _workbench_task_run_payload(
     market, locale = _workbench_task_target(task)
     return {
         "task_id": task.task_id,
+        "task_type": task.task_type,
         "run_kind": _workbench_run_kind(task) or "production",
         "run_scope": _task_run_scope(task),
         "market": market,
@@ -1429,6 +1439,7 @@ def _workbench_start_preview_payload(
         market=definition.market,
     )
     package: RulePackage | None = None
+    manual_plan: ManualPlan | None = None
     has_rule = bool(
         selected_version
         and definition.rule_id
@@ -1491,9 +1502,50 @@ def _workbench_start_preview_payload(
             block("INVALID_RULE", "规则包文件缺失，请先修复规则版本。")
         else:
             try:
-                package = load_rule(rule_path)
-            except (RuleError, ContractError) as exc:
+                raw_rule = rule_path.read_bytes()
+            except OSError as exc:
+                raw_rule = None
                 block("INVALID_RULE", f"规则无法读取：{exc}")
+            if (
+                raw_rule is not None
+                and manual_rule_schema_version(raw_rule) == "manual-v1"
+            ):
+                try:
+                    manual_plan = compile_plan_yaml(
+                        raw_rule.decode("utf-8"), for_publish=True
+                    )
+                except (UnicodeDecodeError, ManualSchemaError) as exc:
+                    block("INVALID_RULE", f"规则无法读取：{exc}")
+                else:
+                    if manual_plan.rule_id != definition.rule_id:
+                        block(
+                            "RULE_VERSION_MISMATCH",
+                            "规则文件为 "
+                            f"{manual_plan.rule_id}@manual-v1，"
+                            f"本次运行绑定 {definition.rule_id}@{selected_version}",
+                        )
+                    else:
+                        try:
+                            validate_manual_rule_package(
+                                raw_rule,
+                                expected_sha256=(
+                                    version.sha256
+                                    if version is not None
+                                    else hashlib.sha256(raw_rule).hexdigest()
+                                ),
+                                expected_package_sha256=(
+                                    version.package_sha256
+                                    if version is not None
+                                    else None
+                                ),
+                            )
+                        except ManualRulePackageError as exc:
+                            block("RULE_HASH_MISMATCH", str(exc))
+            elif raw_rule is not None:
+                try:
+                    package = load_rule(rule_path)
+                except (RuleError, ContractError) as exc:
+                    block("INVALID_RULE", f"规则无法读取：{exc}")
             if package is not None:
                 if (
                     package.rule_id != definition.rule_id
@@ -1525,6 +1577,11 @@ def _workbench_start_preview_payload(
                 or not parsed_sample.netloc
             ):
                 block("INVALID_SAMPLE_URL", "样本 URL 必须是绝对 http(s) 地址。")
+            elif manual_plan is not None:
+                block(
+                    "INVALID_START_REQUEST",
+                    "通用采集任务从任务入口运行，不支持样本 URL 运行。",
+                )
             elif package is not None:
                 allowed_hosts = {
                     (urlsplit(str(origin)).hostname or "").lower()
@@ -1547,6 +1604,15 @@ def _workbench_start_preview_payload(
     browser = _rule_browser_preview(
         package, assist_allowed=bool(definition.browser_assist)
     )
+    if manual_plan is not None:
+        engine = manual_plan.fetch_engine
+        browser = {
+            "required": engine == "browser",
+            "engines": [engine],
+            "headless": True if engine == "browser" else None,
+            "assist_allowed": bool(definition.browser_assist),
+            "rule_headless": True,
+        }
     if (
         package is not None
         and _rule_requires_headful(package)
@@ -1556,8 +1622,13 @@ def _workbench_start_preview_payload(
             "HEADFUL_FORBIDDEN",
             "规则要求有头浏览器；请先在任务设置中开启“允许有头浏览器”，或改用无头规则。",
         )
+    effective_definition = (
+        replace(definition, collection_mode="formal")
+        if manual_plan is not None
+        else definition
+    )
     limits_config = resolve_workbench_run_config(
-        store, definition, sample_entry=sample_entry
+        store, effective_definition, sample_entry=sample_entry
     )
     limits, limit_sources = limits_config.limits, limits_config.limit_sources
     selected_build = (
@@ -1594,7 +1665,7 @@ def _workbench_start_preview_payload(
         )
     formal_unlimited = bool(
         has_rule
-        and definition.collection_mode == "formal"
+        and effective_definition.collection_mode == "formal"
         and not sample_url
         and any(limits.get(key) is None for key in _START_LIMIT_KEYS)
     )
@@ -1661,13 +1732,15 @@ def _workbench_start_preview_payload(
             "candidate_count": len(candidate_versions),
             "needs_update": needs_update,
             "task_status": version.status if version is not None else None,
+            "manual": manual_plan is not None,
+            "columns": list(manual_plan.columns) if manual_plan is not None else None,
         },
         "market": market,
         "language": language,
         "currency": effective.currency,
         "effective_target": effective.to_payload(),
-        "task_type": definition.task_type,
-        "collection_mode": definition.collection_mode,
+        "task_type": "manual" if manual_plan is not None else definition.task_type,
+        "collection_mode": effective_definition.collection_mode,
         "browser_assist": bool(definition.browser_assist),
         "browser": browser,
         "limits": {**limits, "max_attempts": limits_config.max_attempts},

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-TASK_TYPES = {"discovery", "product"}
+TASK_TYPES = {"discovery", "product", "manual"}
 TASK_STATES = {
     "DRAFT",
     "QUEUED",

@@ -440,6 +440,9 @@ class CleanupStoreMixin:
         )
         connection.execute("DELETE FROM task_requests WHERE task_id = ?", (task_id,))
         connection.execute("DELETE FROM task_items WHERE task_id = ?", (task_id,))
+        connection.execute(
+            "DELETE FROM manual_records WHERE task_id = ?", (task_id,)
+        )
         connection.execute("DELETE FROM task_resources WHERE task_id = ?", (task_id,))
         connection.execute("DELETE FROM tasks WHERE task_id = ?", (task_id,))
         return {
@@ -718,6 +721,11 @@ class CleanupStoreMixin:
                     results_cleared_at = row["results_cleared_at"] or (
                         now if results_touched else None
                     )
+                    if results_touched:
+                        connection.execute(
+                            "DELETE FROM manual_records WHERE task_id = ?",
+                            (task_id,),
+                        )
                     connection.execute(
                         "UPDATE tasks SET cleared_components_json = ?, "
                         "details_cleared_at = ?, results_cleared_at = ?, "

@@ -47,6 +47,10 @@ CONTENT_RESET_TABLES = (
     "site_rules",
     "data_cleanups",
     "trash_items",
+    "manual_records",
+    "manual_trials",
+    "manual_samples",
+    "manual_drafts",
 )
 
 SCHEMA = """
@@ -475,6 +479,26 @@ CREATE INDEX IF NOT EXISTS idx_manual_trials_draft
 
 CREATE INDEX IF NOT EXISTS idx_manual_trials_rule
     ON manual_trials(rule_id, published_rule_version);
+
+CREATE TABLE IF NOT EXISTS manual_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id TEXT NOT NULL,
+    page_index INTEGER NOT NULL,
+    page_url TEXT NOT NULL,
+    requested_url TEXT NOT NULL DEFAULT '',
+    http_status INTEGER,
+    row_index INTEGER NOT NULL,
+    row_key_json TEXT NOT NULL DEFAULT '{}',
+    values_json TEXT NOT NULL DEFAULT '{}',
+    issues_json TEXT NOT NULL DEFAULT '[]',
+    key_hash TEXT,
+    output_hash TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (task_id, page_index, row_index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_manual_records_task
+    ON manual_records(task_id, page_index, row_index);
 
 CREATE INDEX IF NOT EXISTS idx_task_resources_task
     ON task_resources(task_id);
