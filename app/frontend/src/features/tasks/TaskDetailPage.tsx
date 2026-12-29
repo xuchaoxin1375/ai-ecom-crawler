@@ -73,6 +73,7 @@ import {
 import { WorkbenchRuleDrawer } from "../workbench/WorkbenchRuleDrawer";
 import { WorkbenchStartDialog } from "../workbench/WorkbenchStartDialogs";
 import { TaskCsvPreview } from "../sites/TaskCsvPreview";
+import { ManualRecordsPreview } from "../manual/ManualRecordsPreview";
 import { PagePreviewLink } from "../preview/PagePreviewProvider";
 import { taskResultsUnavailable } from "./taskResults";
 import { taskIsActive } from "../sites/site";
@@ -714,10 +715,13 @@ export function TaskDetailPage() {
   }
 
   const isDiscovery = task.task_type === "discovery";
-  const resultCount = isDiscovery
-    ? (task.counts.discovered_urls ?? 0)
-    : (task.counts.valid_products ?? 0);
-  const summaryLabel = isDiscovery ? "发现网址" : "有效商品";
+  const isManual = task.task_type === "manual";
+  const resultCount = isManual
+    ? (task.counts.records ?? 0)
+    : isDiscovery
+      ? (task.counts.discovered_urls ?? 0)
+      : (task.counts.valid_products ?? 0);
+  const summaryLabel = isManual ? "通用记录" : isDiscovery ? "发现网址" : "有效商品";
   const resultsDataUnavailable = taskResultsUnavailable(task);
   const terminal = task.state === "FINISHED" || task.state === "CANCELLED";
   const canStartNewRun = Boolean(task.workbench?.can_start) && !task.can_continue;
@@ -725,7 +729,41 @@ export function TaskDetailPage() {
   const preferNewRun =
     terminal && canStartNewRun && (task.outcome === "FAILED" || zeroResult);
 
-  const summary = (
+  const summary = isManual ? (
+    <section
+      aria-label="运行概览"
+      className="rounded-panel border border-line bg-surface px-4 py-3"
+    >
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-sm leading-5 xl:grid-cols-4">
+        <div className="flex min-w-0 flex-wrap gap-x-2">
+          <dt className="font-semibold text-ink">{summaryLabel}</dt>
+          <dd className="min-w-0 text-ink-2">
+            {formatNumber(resultCount)}
+            {resultsDataUnavailable ? (
+              <span className="ml-1 text-ink-3">（历史）</span>
+            ) : null}
+          </dd>
+        </div>
+        <div className="flex min-w-0 flex-wrap gap-x-2">
+          <dt className="font-semibold text-ink">已扫描页</dt>
+          <dd className="min-w-0 text-ink-2">{formatNumber(task.counts.pages ?? 0)}</dd>
+        </div>
+        <div className="flex min-w-0 flex-wrap gap-x-2">
+          <dt className="font-semibold text-ink">匹配</dt>
+          <dd className="min-w-0 text-ink-2">
+            {formatNumber(task.counts.matched ?? 0)}
+          </dd>
+        </div>
+        <div className="flex min-w-0 flex-wrap gap-x-2">
+          <dt className="font-semibold text-ink">重复／冲突</dt>
+          <dd className="min-w-0 text-ink-2">
+            {formatNumber(task.counts.duplicates ?? 0)} /{" "}
+            {formatNumber(task.counts.conflicts ?? 0)}
+          </dd>
+        </div>
+      </dl>
+    </section>
+  ) : (
     <section
       aria-label="运行概览"
       className="rounded-panel border border-line bg-surface px-4 py-3"
@@ -857,9 +895,11 @@ export function TaskDetailPage() {
 
   // The result tab previews the valid product rows; failed items have their
   // own counters and entry, so they must not inflate the tab badge.
-  const dataTabCount = isDiscovery
-    ? formatNumber(resultCount)
-    : formatNumber(task.counts.valid_products ?? 0);
+  const dataTabCount = isManual
+    ? formatNumber(task.counts.records ?? 0)
+    : isDiscovery
+      ? formatNumber(resultCount)
+      : formatNumber(task.counts.valid_products ?? 0);
   const tabCounts: Record<TaskView, string> = {
     data: resultsDataUnavailable ? "" : dataTabCount,
     quality: formatNumber(quality.length + (task.feedback?.open ?? 0)),
@@ -956,10 +996,12 @@ export function TaskDetailPage() {
         deliveryTaskId={task.result_exportable ? task.task_id : null}
         initialOpen={newFeedback}
       />
-      {isDiscovery ? (
+      {isDiscovery || isManual ? (
         <section className="rounded-panel border border-line bg-surface px-4 py-4 sm:px-5">
           <p className="text-xs leading-5 text-ink-3">
-            网址发现运行不产生商品质量异常；如果发现问题，请在结果验收中记录访问或范围问题。
+            {isManual
+              ? "通用采集运行不产生商品质量异常；行级缺失、类型不符与键冲突保留在运行结果的问题记录中。"
+              : "网址发现运行不产生商品质量异常；如果发现问题，请在结果验收中记录访问或范围问题。"}
           </p>
         </section>
       ) : (
@@ -968,7 +1010,13 @@ export function TaskDetailPage() {
     </>
   );
 
-  const dataContent = (
+  const dataContent = isManual ? (
+    <ManualRecordsPreview
+      taskId={task.task_id}
+      live={active}
+      cleared={resultsDataUnavailable}
+    />
+  ) : (
     <>
       {!isDiscovery && !failedOnly ? (
         <TaskCsvPreview
@@ -1121,7 +1169,7 @@ export function TaskDetailPage() {
         </section>
       ) : null}
 
-      {!isDiscovery ? (
+      {!isDiscovery && !isManual ? (
         <TaskItemsSection taskId={task.task_id} taskActive={active} defaultTab="url" />
       ) : null}
     </>

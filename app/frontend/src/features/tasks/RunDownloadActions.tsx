@@ -96,8 +96,12 @@ function filenameStem(task: TaskSummary): string {
 
 function fallbackFilename(task: TaskSummary, kind: TaskDownloadKind): string {
   const stem = filenameStem(task);
+  const manual = task.task_type === "manual";
   if (kind === "csv") {
-    return `${stem}-${task.task_type === "discovery" ? "urls" : "products"}.csv`;
+    return `${stem}-${task.task_type === "discovery" ? "urls" : manual ? "records" : "products"}.csv`;
+  }
+  if (kind === "json") {
+    return `${stem}-records.json`;
   }
   if (kind === "jsonl") {
     return `${stem}-products.jsonl`;
@@ -113,6 +117,7 @@ export function RunDownloadActions({
 }: RunDownloadActionsProps) {
   const [busy, setBusy] = useState(false);
   const discovery = task.task_type === "discovery";
+  const manual = task.task_type === "manual";
   const terminal = task.state === "FINISHED" || task.state === "CANCELLED";
   const buttonVariant =
     task.can_continue || task.outcome === "PARTIAL" ? "secondary" : "primary";
@@ -227,7 +232,20 @@ export function RunDownloadActions({
       onSelect: () => void downloadZip(),
     },
   ];
-  if (!discovery) {
+  if (manual) {
+    downloadItems.push({
+      key: "json",
+      label: "下载 JSON（通用记录）",
+      icon: <FileJson size={14} />,
+      disabled: resultsCleared || recoveryPending,
+      hint: resultsCleared
+        ? "采集结果已清理"
+        : recoveryPending
+          ? recoveryHint
+          : undefined,
+      onSelect: () => void download("json", "JSON"),
+    });
+  } else if (!discovery) {
     downloadItems.push({
       key: "raw",
       label: "下载原始采集数据（JSONL）",

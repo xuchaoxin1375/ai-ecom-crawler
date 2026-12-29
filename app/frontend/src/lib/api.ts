@@ -2,6 +2,7 @@ export { ApiError, PROXY_UNHEALTHY_EVENT } from "./apiCore";
 export * from "./apiTypes";
 export * from "./apiSystem";
 export * from "./apiTasks";
+export * from "./apiManual";
 export * from "./apiWorkbench";
 export * from "./apiFeedback";
 export * from "./apiRules";

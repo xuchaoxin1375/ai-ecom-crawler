@@ -1012,6 +1012,7 @@ export type WorkbenchRunKind = "production" | "sample" | "rerun";
 
 export interface WorkbenchTaskRun {
   task_id: string;
+  task_type?: string;
   node_id?: string;
   run_kind: WorkbenchRunKind;
   run_scope?: "full" | "targeted" | "sample" | string;
@@ -3140,6 +3141,8 @@ export interface WorkbenchStartPreview {
     validation_status: string | null;
     needs_update: boolean;
     task_status: string | null;
+    manual?: boolean;
+    columns?: string[] | null;
   };
   market: string | null;
   language: string | null;
@@ -3238,7 +3241,7 @@ export interface FeedbackRerunResponse {
   feedbacks?: FeedbackRecord[];
 }
 
-export type TaskDownloadKind = "csv" | "jsonl" | "summary";
+export type TaskDownloadKind = "csv" | "json" | "jsonl" | "summary";
 
 export interface TaskDataDirectory {
   task_id: string;

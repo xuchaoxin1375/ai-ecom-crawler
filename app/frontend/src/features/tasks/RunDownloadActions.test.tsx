@@ -236,6 +236,39 @@ describe("RunDownloadActions", () => {
     );
   });
 
+  it("offers manual record downloads without raw JSONL", async () => {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response("[]", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { showToast } = renderActions({ task_type: "manual" });
+
+    expect(screen.getByRole("button", { name: "下载 CSV" })).toBeVisible();
+    openDownloadMenu();
+    expect(
+      await screen.findByRole("menuitem", { name: "下载 JSON（通用记录）" }),
+    ).toBeVisible();
+    expect(
+      screen.queryByRole("menuitem", { name: /原始采集数据/ }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("menuitem", { name: "下载 JSON（通用记录）" }));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/tasks/web-1/download/json",
+        expect.objectContaining({ credentials: "same-origin" }),
+      ),
+    );
+    expect(showToast).toHaveBeenCalledWith(
+      "success",
+      expect.stringContaining("fixture.test-20261203-100000Z-records.json"),
+    );
+  });
+
   it("uses the URL CSV label for discovery runs", async () => {
     const fetchMock = vi.fn(async () => Response.json({ items: [], total: 0 }));
     vi.stubGlobal("fetch", fetchMock);

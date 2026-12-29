@@ -173,6 +173,7 @@ function RunRow({
 }) {
   const delivery = runDeliveryLabel(run, exportSource);
   const counts = run.counts || {};
+  const manualRun = run.task_type === "manual";
   return (
     <li className="border-t border-line first:border-t-0">
       <Link
@@ -206,10 +207,17 @@ function RunRow({
           <span className="truncate" title={run.rule_id}>
             规则 {run.rule_version || "—"}
           </span>
-          <span>
-            有效 {formatNumber(Number(counts.valid_products || 0))} · 失败{" "}
-            {formatNumber(Number(counts.failed_products || 0))}
-          </span>
+          {manualRun ? (
+            <span>
+              记录 {formatNumber(Number(counts.records || 0))} · 页{" "}
+              {formatNumber(Number(counts.pages || 0))}
+            </span>
+          ) : (
+            <span>
+              有效 {formatNumber(Number(counts.valid_products || 0))} · 失败{" "}
+              {formatNumber(Number(counts.failed_products || 0))}
+            </span>
+          )}
           <span>开始 {formatTime(run.started_at)}</span>
           <span>结束 {formatTime(run.finished_at)}</span>
         </div>
@@ -549,6 +557,8 @@ export function WorkbenchTaskDetailPage() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const viewParam = searchParams.get("view");
+  const focusRuleVersion = searchParams.get("rule_version");
+  const startRequested = searchParams.get("start") === "1";
   const activeView: "overview" | "rules" | "data" | "agent" =
     viewParam === "agent" || viewParam === "data" || viewParam === "rules"
       ? viewParam
@@ -567,6 +577,7 @@ export function WorkbenchTaskDetailPage() {
     if (view === "overview") next.delete("view");
     else next.set("view", view);
     next.delete("focus");
+    if (view !== "rules") next.delete("rule_version");
     setSearchParams(next, { replace: true });
   }
   const liveStateQuery = useWorkbenchState(nodeId, Boolean(nodeId));
@@ -1004,6 +1015,7 @@ export function WorkbenchTaskDetailPage() {
         <WorkbenchTaskRulesTab
           nodeId={nodeId}
           readOnly={readOnly}
+          focusVersion={focusRuleVersion}
           blockedReason={
             detail.actions.can_start ? null : detail.actions.blocked_reason
           }
@@ -1250,13 +1262,20 @@ export function WorkbenchTaskDetailPage() {
       />
 
       <WorkbenchStartDialog
-        open={startOpen}
+        open={(startOpen || startRequested) && !readOnly}
         nodeId={nodeId || null}
         ruleVersion={startRuleVersion}
         readOnly={readOnly}
         onOpenChange={(open) => {
           setStartOpen(open);
-          if (!open) setStartRuleVersion(null);
+          if (!open) {
+            setStartRuleVersion(null);
+            if (searchParams.get("start")) {
+              const next = new URLSearchParams(searchParams);
+              next.delete("start");
+              setSearchParams(next, { replace: true });
+            }
+          }
         }}
         onStarted={handleStarted}
       />

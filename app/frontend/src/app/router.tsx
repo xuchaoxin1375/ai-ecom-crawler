@@ -89,6 +89,16 @@ export const router = createBrowserRouter([
         ),
       },
       {
+        path: "tasks/:nodeId/manual/:draftId",
+        element: lazyPage(() =>
+          import("../features/manual/ManualEditorPage").then(
+            ({ ManualEditorPage }) => ({
+              default: ManualEditorPage,
+            }),
+          ),
+        ),
+      },
+      {
         path: "tasks",
         element: lazyPage(() =>
           import("../features/tasks/TasksPage").then(({ TasksPage }) => ({

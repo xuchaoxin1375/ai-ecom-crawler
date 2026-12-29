@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -43,6 +43,7 @@ import { cn } from "../../lib/cn";
 import { RuleVersionBatchCleanupDialog } from "../rules/RuleVersionBatchCleanupDialog";
 import { RuleVersionCleanupDialog } from "../rules/RuleVersionCleanupDialog";
 import { RuleSourceDialog } from "../rules/RuleSourceDialog";
+import { ManualDraftPanel } from "../manual/ManualDraftPanel";
 import {
   switchBlockedReason,
   runBlockedReason,
@@ -55,6 +56,7 @@ import {
 interface WorkbenchTaskRulesTabProps {
   nodeId: string;
   readOnly: boolean;
+  focusVersion?: string | null;
   blockedReason?: string | null;
   onChanged: () => void;
   onRunVersion: (ruleVersion: string) => void;
@@ -126,6 +128,7 @@ function requestId(prefix: string): string {
 export function WorkbenchTaskRulesTab({
   nodeId,
   readOnly,
+  focusVersion = null,
   blockedReason = null,
   onChanged,
   onRunVersion,
@@ -143,6 +146,10 @@ export function WorkbenchTaskRulesTab({
   );
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchVersions, setBatchVersions] = useState<string[]>([]);
+  const [activatedManualVersion, setActivatedManualVersion] = useState<string | null>(
+    null,
+  );
+  const pendingSectionRef = useRef<HTMLElement | null>(null);
   const [view, setView] = useState<RuleView>(readRuleView);
   const [sortKey, setSortKey] = useState<RuleSortKey>("version");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
@@ -154,12 +161,25 @@ export function WorkbenchTaskRulesTab({
   });
   const rules: WorkbenchTaskRulesResponse | null = rulesQuery.data ?? null;
   const currentVersion = rules?.current?.rule_version ?? null;
+  const manualCandidate = useMemo(
+    () =>
+      (rules?.candidates ?? []).find(
+        (item) => !item.source_build_id && !item.validation_status,
+      ) ?? null,
+    [rules?.candidates],
+  );
   const pendingUpdate = useMemo(
     () =>
       rules?.pending_update ??
       (rules?.candidates ?? []).find((item) => item.validation_status === "PASSED") ??
-      null,
-    [rules?.pending_update, rules?.candidates],
+      manualCandidate,
+    [rules?.pending_update, rules?.candidates, manualCandidate],
+  );
+  const pendingIsManual = Boolean(
+    pendingUpdate && !pendingUpdate.source_build_id && !pendingUpdate.validation_status,
+  );
+  const focusMatchesPending = Boolean(
+    focusVersion && pendingUpdate?.rule_version === focusVersion,
   );
   const versions = useMemo(() => rules?.versions ?? [], [rules?.versions]);
   const activated = versions.filter(
@@ -209,6 +229,11 @@ export function WorkbenchTaskRulesTab({
     }
   }
 
+  useEffect(() => {
+    if (!focusMatchesPending) return;
+    pendingSectionRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [focusMatchesPending]);
+
   function toggleSort(key: RuleSortKey) {
     if (sortKey === key) {
       setSortDirection((current) => (current === "asc" ? "desc" : "asc"));
@@ -242,7 +267,12 @@ export function WorkbenchTaskRulesTab({
         reason: "从任务详情规则页签更新任务规则",
       });
       await refresh();
-      setNotice(`任务规则已更新为 ${pendingUpdate.rule_version}；历史运行和结果保留。`);
+      setActivatedManualVersion(pendingIsManual ? pendingUpdate.rule_version : null);
+      setNotice(
+        pendingIsManual
+          ? `通用采集候选 ${pendingUpdate.rule_version} 已激活；历史运行和结果保留。`
+          : `任务规则已更新为 ${pendingUpdate.rule_version}；历史运行和结果保留。`,
+      );
     } catch (exc) {
       setError(exc instanceof Error ? exc.message : String(exc));
     } finally {
@@ -255,6 +285,7 @@ export function WorkbenchTaskRulesTab({
     setBusy(true);
     setError("");
     setNotice("");
+    setActivatedManualVersion(null);
     try {
       await switchWorkbenchTaskRule(nodeId, {
         request_id: requestId("task-rule-switch"),
@@ -510,28 +541,52 @@ export function WorkbenchTaskRulesTab({
         )}
       </section>
 
+      {focusMatchesPending ? (
+        <p className="rounded-control border border-accent/25 bg-accent-soft px-4 py-2 text-xs leading-5 text-accent">
+          已从发布页定位候选版本 <code className="font-mono">{focusVersion}</code>
+          ：核对下方试跑证据后点击「更新任务规则」激活；激活不会自动启动运行。
+        </p>
+      ) : null}
+
       {pendingUpdate ? (
-        <section className="rounded-control border border-warning/25 bg-warning-soft px-4 py-3 text-xs leading-5">
+        <section
+          ref={pendingSectionRef}
+          className={cn(
+            "rounded-control border border-warning/25 bg-warning-soft px-4 py-3 text-xs leading-5",
+            focusMatchesPending && "ring-2 ring-accent/40",
+          )}
+        >
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-ink">{pendingUpdate.rule_version}</span>
-            <Badge tone={validationTone(pendingUpdate.validation_status)} dot={false}>
-              {validationLabel(pendingUpdate.validation_status)}
-            </Badge>
+            {pendingIsManual ? (
+              <Badge tone="warning" dot={false}>
+                通用采集候选
+              </Badge>
+            ) : (
+              <Badge tone={validationTone(pendingUpdate.validation_status)} dot={false}>
+                {validationLabel(pendingUpdate.validation_status)}
+              </Badge>
+            )}
             {pendingUpdate.created_at ? (
               <span className="text-ink-3">
-                构建于 {formatTime(pendingUpdate.created_at)}
+                {pendingIsManual ? "发布于" : "构建于"}{" "}
+                {formatTime(pendingUpdate.created_at)}
               </span>
             ) : null}
           </div>
           <p className="mt-1 text-ink-3">
-            确认后替换当前规则；旧当前规则保留为历史版本，历史运行不会改写。
+            {pendingIsManual
+              ? "来自通用采集发布的候选版本；激活前会再次校验试跑证据、规则哈希与任务目标是否仍一致，失败会返回可操作原因。"
+              : "确认后替换当前规则；旧当前规则保留为历史版本，历史运行不会改写。"}
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <Button
               size="sm"
               variant="primary"
               disabled={
-                readOnly || busy || pendingUpdate.validation_status !== "PASSED"
+                readOnly ||
+                busy ||
+                (!pendingIsManual && pendingUpdate.validation_status !== "PASSED")
               }
               onClick={() => void applyPendingUpdate()}
             >
@@ -545,10 +600,20 @@ export function WorkbenchTaskRulesTab({
                 查看构建
                 <ArrowUpRight size={12} aria-hidden="true" />
               </Link>
-            ) : null}
+            ) : (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setSourceVersion(pendingUpdate.rule_version)}
+              >
+                查看候选源码
+              </Button>
+            )}
           </div>
         </section>
       ) : null}
+
+      <ManualDraftPanel nodeId={nodeId} readOnly={readOnly} versions={rules.versions} />
 
       <section className="rounded-panel border border-line bg-surface">
         <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-3">
@@ -574,7 +639,12 @@ export function WorkbenchTaskRulesTab({
             rows={sortedVersions}
             rowKey={(version) => `${version.rule_id}@${version.rule_version}`}
             selection={showSelection ? tableSelection : undefined}
-            rowClassName={(version) => (version.is_current ? "bg-accent-soft/25" : "")}
+            rowClassName={(version) =>
+              cn(
+                version.is_current && "bg-accent-soft/25",
+                focusVersion === version.rule_version && "bg-accent-soft/60",
+              )
+            }
             sort={{ key: sortKey, direction: sortDirection }}
             onSort={(key) => toggleSort(key as RuleSortKey)}
             resizeKey="workbench-rule-versions"
@@ -651,6 +721,7 @@ export function WorkbenchTaskRulesTab({
                     className={cn(
                       "min-w-0 rounded-panel border border-line px-4 py-3",
                       version.is_current ? "border-accent/30 bg-accent-soft/25" : "",
+                      focusVersion === version.rule_version && "ring-2 ring-accent/40",
                     )}
                   >
                     <div className="flex flex-wrap items-center gap-2">
@@ -807,7 +878,16 @@ export function WorkbenchTaskRulesTab({
       {error ? <ErrorNotice title="规则操作失败" message={error} compact /> : null}
       {notice ? (
         <InlineNotice tone="success" title="已完成">
-          {notice}
+          <p>{notice}</p>
+          {activatedManualVersion ? (
+            <div className="mt-2">
+              <Button asChild size="sm" variant="secondary">
+                <Link to={`/workbench/tasks/${encodeURIComponent(nodeId)}?start=1`}>
+                  返回任务启动
+                </Link>
+              </Button>
+            </div>
+          ) : null}
         </InlineNotice>
       ) : null}
 

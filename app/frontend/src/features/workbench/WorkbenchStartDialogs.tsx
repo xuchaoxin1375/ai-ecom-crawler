@@ -289,9 +289,21 @@ export function WorkbenchStartDialog({
                   <div>
                     <dt className="text-ink-3">类型</dt>
                     <dd className="mt-0.5 text-ink">
-                      {preview.task_type === "discovery" ? "发现" : "商品"}
+                      {preview.task_type === "manual"
+                        ? "通用采集"
+                        : preview.task_type === "discovery"
+                          ? "发现"
+                          : "商品"}
                     </dd>
                   </div>
+                  {preview.rule.manual && preview.rule.columns?.length ? (
+                    <div className="sm:col-span-2">
+                      <dt className="text-ink-3">锁定输出列</dt>
+                      <dd className="mt-0.5 break-words text-ink">
+                        {preview.rule.columns.join("、")}
+                      </dd>
+                    </div>
+                  ) : null}
                 </dl>
 
                 <div className="rounded-panel border border-line px-3 py-3">

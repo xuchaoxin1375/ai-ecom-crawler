@@ -17,6 +17,13 @@ export function taskResultsUnavailable(task: TaskSummary): boolean {
   const productsStreamCleared =
     Boolean(components["process.products"]) ||
     (!hasComponentDetail && Boolean(cleanup?.details_cleared_at));
+  if (task.task_type === "manual") {
+    return (
+      csvCleared ||
+      Boolean(components["results.records"]) ||
+      (!hasComponentDetail && Boolean(cleanup?.results_cleared_at))
+    );
+  }
   return task.task_type === "discovery"
     ? productsStreamCleared
     : csvCleared && productsStreamCleared;

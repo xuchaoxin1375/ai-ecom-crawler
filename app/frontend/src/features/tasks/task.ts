@@ -34,11 +34,13 @@ export const TASK_TYPE_OPTIONS = [
   { value: "", label: "全部类型" },
   { value: "product", label: "商品采集" },
   { value: "discovery", label: "网址发现" },
+  { value: "manual", label: "通用采集" },
 ] as const;
 
 export const TASK_TYPE_LABELS: Record<string, string> = {
   product: "商品采集",
   discovery: "网址发现",
+  manual: "通用采集",
 };
 
 export const FEEDBACK_CATEGORY_LABELS: Record<FeedbackCategory, string> = {

@@ -146,6 +146,7 @@ export function stubFetch(
   let previewSourceLinkMode: "window" | "tab" = "tab";
   let buildTraceReasoningLimit = 12000;
   let buildTraceReasoningTotal = 100000;
+  let manualCollectorEnabled = false;
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split("?")[0];
     if (path === "/api/system/diagnostics") {
@@ -280,6 +281,15 @@ export function stubFetch(
         proxy: null,
         service_proxy_configured: false,
       });
+    }
+    if (path === "/api/system/manual-settings") {
+      if (init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as {
+          manual_collector_enabled: boolean;
+        };
+        manualCollectorEnabled = Boolean(body.manual_collector_enabled);
+      }
+      return Response.json({ enabled: manualCollectorEnabled });
     }
     if (path === "/api/system/collection-policy" && init?.method === "PUT") {
       const body = JSON.parse(String(init.body)) as CollectionPolicy;

@@ -1157,6 +1157,38 @@ describe("task detail recovery", () => {
     }
   });
 
+  it("shows manual run summary and generic records preview", async () => {
+    const { unmount } = openTaskPage({
+      ...finishedTask,
+      task_type: "manual",
+      counts: { records: 3, pages: 2, matched: 2, duplicates: 1, conflicts: 0 },
+    });
+    try {
+      const overview = await screen.findByRole("region", { name: "运行概览" });
+      expect(within(overview).getByText("通用记录").parentElement).toHaveTextContent(
+        "3",
+      );
+      expect(within(overview).getByText("已扫描页").parentElement).toHaveTextContent(
+        "2",
+      );
+      expect(within(overview).getByText("匹配").parentElement).toHaveTextContent("2");
+      expect(
+        await screen.findByRole("heading", { name: "通用记录预览" }),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole("heading", { name: "CSV 表格预览" }),
+      ).not.toBeInTheDocument();
+      fireEvent.pointerDown(screen.getByRole("button", { name: "更多下载选项" }), {
+        button: 0,
+      });
+      expect(
+        await screen.findByRole("menuitem", { name: "下载 JSON（通用记录）" }),
+      ).toBeVisible();
+    } finally {
+      unmount();
+    }
+  });
+
   it("keeps product data detail focused on live data", async () => {
     const { unmount } = openTaskPage(finishedTask);
     try {

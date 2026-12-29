@@ -402,6 +402,27 @@ describe("collection settings", () => {
       default_concurrency: null,
     } satisfies CollectionPolicy);
   });
+
+  it("toggles the manual collector switch without a restart", async () => {
+    const fetchMock = stubFetch(systemInfo());
+    renderSettings("/settings/collection");
+    const toggle = await screen.findByRole("switch", {
+      name: "启用通用人工采集",
+    });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+    const put = fetchMock.mock.calls.find(
+      ([url, init]) => url === "/api/system/manual-settings" && init?.method === "PUT",
+    );
+    expect(JSON.parse(String(put?.[1]?.body))).toEqual({
+      manual_collector_enabled: true,
+    });
+    expect(
+      await screen.findByText(/通用人工采集已开启：任务详情「规则」页签显示入口/),
+    ).toBeVisible();
+  });
 });
 
 describe("display settings", () => {

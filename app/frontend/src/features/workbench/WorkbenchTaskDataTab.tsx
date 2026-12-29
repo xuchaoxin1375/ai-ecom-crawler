@@ -14,6 +14,7 @@ import { Button } from "../../components/ui/Button";
 import { ConfirmActionDialog } from "../../components/ui/ConfirmActionDialog";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InlineNotice } from "../../components/ui/InlineNotice";
+import { ManualRecordsPreview } from "../manual/ManualRecordsPreview";
 import { TaskCsvPreview } from "../sites/TaskCsvPreview";
 import { WorkbenchCleanupDialog } from "./WorkbenchCleanupDialog";
 
@@ -47,8 +48,16 @@ function validityTone(
   return "neutral";
 }
 
-function summaryCount(summary: WorkbenchTaskDataSummary | null): string {
+function summaryCount(
+  summary: WorkbenchTaskDataSummary | null,
+  manual = false,
+): string {
   if (!summary) return "—";
+  if (manual) {
+    return `${formatNumber(Number(summary.counts.records || 0))} 条记录 · ${formatNumber(
+      Number(summary.counts.pages || 0),
+    )} 页`;
+  }
   return `${formatNumber(Number(summary.counts.valid_products || 0))} 有效 · ${formatNumber(
     Number(summary.counts.failed_products || 0),
   )} 失败`;
@@ -57,9 +66,11 @@ function summaryCount(summary: WorkbenchTaskDataSummary | null): string {
 function SummaryRow({
   label,
   summary,
+  manual = false,
 }: {
   label: string;
   summary: WorkbenchTaskDataSummary | null;
+  manual?: boolean;
 }) {
   if (!summary) {
     return (
@@ -78,7 +89,7 @@ function SummaryRow({
       >
         {summary.task_id}
       </Link>
-      <span>{summaryCount(summary)}</span>
+      <span>{summaryCount(summary, manual)}</span>
       <span className="ml-auto">
         {summary.finished_at ? formatTime(summary.finished_at) : summary.state}
       </span>
@@ -98,6 +109,10 @@ export function WorkbenchTaskDataTab({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const data = detail.data;
+  const manualTask =
+    detail.current_run?.task_type === "manual" ||
+    detail.latest_production_run?.task_type === "manual" ||
+    detail.definition.task_type === "manual";
 
   if (!data) {
     return (
@@ -194,7 +209,7 @@ export function WorkbenchTaskDataTab({
             </div>
             <div>
               <dt className="text-[11px] text-ink-3">数据量</dt>
-              <dd className="mt-0.5 text-ink">{summaryCount(current)}</dd>
+              <dd className="mt-0.5 text-ink">{summaryCount(current, manualTask)}</dd>
             </div>
             <div>
               <dt className="text-[11px] text-ink-3">运行规则</dt>
@@ -316,11 +331,17 @@ export function WorkbenchTaskDataTab({
           <header className="border-b border-line px-4 py-3">
             <h2 className="text-sm font-semibold text-ink">数据预览</h2>
             <p className="mt-0.5 text-[11px] text-ink-3">
-              来源运行 {current.task_id} 的原始 CSV，可按字段搜索和筛选。
+              {manualTask
+                ? `来源运行 ${current.task_id} 的通用记录，按锁定输出列显示并支持关键词搜索。`
+                : `来源运行 ${current.task_id} 的原始 CSV，可按字段搜索和筛选。`}
             </p>
           </header>
-          <div className="px-4 py-4">
-            <TaskCsvPreview taskId={current.task_id} live={false} />
+          <div className={manualTask ? "" : "px-4 py-4"}>
+            {manualTask ? (
+              <ManualRecordsPreview taskId={current.task_id} live={false} />
+            ) : (
+              <TaskCsvPreview taskId={current.task_id} live={false} />
+            )}
           </div>
         </section>
       ) : null}
@@ -333,11 +354,27 @@ export function WorkbenchTaskDataTab({
           </p>
         </header>
         <div>
-          <SummaryRow label="最近试采" summary={data.auxiliary.trial} />
-          <SummaryRow label="定向补采" summary={data.auxiliary.targeted} />
-          <SummaryRow label="单商品样本" summary={data.auxiliary.sample} />
+          <SummaryRow
+            label="最近试采"
+            summary={data.auxiliary.trial}
+            manual={manualTask}
+          />
+          <SummaryRow
+            label="定向补采"
+            summary={data.auxiliary.targeted}
+            manual={manualTask}
+          />
+          <SummaryRow
+            label="单商品样本"
+            summary={data.auxiliary.sample}
+            manual={manualTask}
+          />
           {data.validity === "PARTIAL" ? (
-            <SummaryRow label="最近不完整运行" summary={data.latest_run ?? null} />
+            <SummaryRow
+              label="最近不完整运行"
+              summary={data.latest_run ?? null}
+              manual={manualTask}
+            />
           ) : null}
         </div>
       </section>

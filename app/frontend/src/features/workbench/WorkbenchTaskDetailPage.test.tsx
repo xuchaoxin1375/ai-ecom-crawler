@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, focusManager } from "@tanstack/react-query";
-import { Route } from "react-router-dom";
+import { Link, Route } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import type {
   BuildAttributeAudit as AttributeAudit,
@@ -1707,4 +1707,45 @@ it("disables start in read-only mode", async () => {
 
   expect(await screen.findByText(/当前是只读服务/)).toBeVisible();
   expect(screen.getByRole("button", { name: "新建运行" })).toBeDisabled();
+});
+
+it("opens the start dialog from the activation return context without starting", async () => {
+  const fetchMock = stubFetch(detail());
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1", search: "?start=1" },
+    <WorkbenchTaskDetailPage />,
+  );
+
+  expect(await screen.findByRole("dialog", { name: "开始采集？" })).toBeVisible();
+  expect(
+    fetchMock.mock.calls.some(
+      ([url, init]) =>
+        String(url).endsWith("/api/workbench/tasks/n-1/start") &&
+        init?.method === "POST",
+    ),
+  ).toBe(false);
+});
+
+it("opens the start dialog when in-place navigation adds start=1", async () => {
+  const fetchMock = stubFetch(detail());
+  renderPage(
+    "/workbench/tasks/:nodeId",
+    { pathname: "/workbench/tasks/n-1", search: "?view=rules" },
+    <>
+      <WorkbenchTaskDetailPage />
+      <Link to="/workbench/tasks/n-1?start=1">返回任务启动</Link>
+    </>,
+  );
+
+  expect(await screen.findByRole("heading", { name: "当前规则" })).toBeVisible();
+  fireEvent.click(screen.getByRole("link", { name: "返回任务启动" }));
+  expect(await screen.findByRole("dialog", { name: "开始采集？" })).toBeVisible();
+  expect(
+    fetchMock.mock.calls.some(
+      ([url, init]) =>
+        String(url).endsWith("/api/workbench/tasks/n-1/start") &&
+        init?.method === "POST",
+    ),
+  ).toBe(false);
 });
