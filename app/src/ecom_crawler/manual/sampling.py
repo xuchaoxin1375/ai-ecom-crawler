@@ -48,6 +48,10 @@ PREVIEW_VIEWPORT_WIDTH = 1280
 MAX_SAMPLES_PER_DRAFT = 5
 MAX_SELECTOR_ROWS = 10
 MAX_SAMPLE_VALUE_CHARS = 1000
+MAX_INLINE_STYLESHEETS = 3
+MAX_STYLESHEET_BYTES = 512 * 1024
+MAX_STYLESHEET_TOTAL_BYTES = 1024 * 1024
+STYLESHEET_TIMEOUT_SECONDS = 10.0
 SAMPLE_ENGINES = frozenset({"static", "browser"})
 HTML_CONTENT_TYPES = {"text/html", "application/xhtml+xml"}
 logger = logging.getLogger(__name__)
@@ -102,6 +106,16 @@ _LOGIN_TITLE_MARKERS = (
     "connexion",
     "anmelden",
     "iniciar sesión",
+)
+_STYLE_IMPORT_RE = re.compile(r"@import\b[^;]*;?", re.IGNORECASE)
+_STYLE_FONT_FACE_RE = re.compile(r"@font-face\s*\{[^}]*\}", re.IGNORECASE | re.DOTALL)
+_PREVIEW_BASE_STYLE = (
+    "html{background:#fff;}"
+    "body{margin:12px;font-family:system-ui,-apple-system,'Segoe UI',sans-serif;"
+    "font-size:14px;line-height:1.5;color:#1f2933;}"
+    "img{max-width:100%;height:auto;}"
+    "table{border-collapse:collapse;}"
+    "th,td{padding:4px 8px;border:1px solid #d9dee3;}"
 )
 
 
@@ -587,6 +601,45 @@ def validate_fetched_page(
     )
 
 
+def _sanitize_style_text(text: str) -> str:
+    cleaned = _STYLE_IMPORT_RE.sub("", text)
+    return _STYLE_FONT_FACE_RE.sub("", cleaned)
+
+
+def extract_stylesheet_urls(body: bytes | str, *, base_url: str) -> list[str]:
+    """Return same-document linked stylesheet URLs in document order."""
+    payload = body.encode("utf-8") if isinstance(body, str) else bytes(body)
+    try:
+        parser = lxml_html.HTMLParser(recover=True)
+        document = lxml_html.document_fromstring(payload, parser=parser)
+    except (etree.ParserError, ValueError):
+        return []
+    urls: list[str] = []
+    for element in document.iter("link"):
+        rel = str(element.get("rel") or "").lower().split()
+        if "stylesheet" not in rel:
+            continue
+        href = str(element.get("href") or "").strip()
+        if not href:
+            continue
+        resolved = urljoin(base_url, href)
+        if not resolved.lower().startswith(("http://", "https://")):
+            continue
+        if resolved not in urls:
+            urls.append(resolved)
+        if len(urls) >= MAX_INLINE_STYLESHEETS:
+            break
+    return urls
+
+
+def extract_preview_title(preview_html: str) -> str | None:
+    match = _TITLE_RE.search(preview_html or "")
+    if match is None:
+        return None
+    title = html.unescape(re.sub(r"\s+", " ", match.group(1))).strip()[:200]
+    return title or None
+
+
 def _safe_url(value: str) -> bool:
     text = str(value or "").strip()
     if not text:
@@ -616,12 +669,20 @@ def _contains_script_expression(value: str) -> bool:
     )
 
 
-def sanitize_sample_html(body: bytes | str, *, base_url: str) -> tuple[str, str | None]:
+def sanitize_sample_html(
+    body: bytes | str,
+    *,
+    base_url: str,
+    inline_styles: dict[str, str] | None = None,
+) -> tuple[str, str | None]:
     """Return safe preview HTML for the srcDoc iframe and the page title.
 
     Site scripts, active embeds, forms, redirects and unsafe URLs are removed;
     links keep their href so the selector extractor can still read it, while
-    the front-end click handler and the sandbox block navigation.
+    the front-end click handler and the sandbox block navigation. Linked
+    stylesheets are never fetched by the browser: bounded same-site CSS may be
+    inlined by the caller, otherwise external stylesheet links are removed so
+    the preview renders without depending on the user's network.
     """
     payload = body.encode("utf-8") if isinstance(body, str) else bytes(body)
     try:
@@ -663,10 +724,31 @@ def sanitize_sample_html(body: bytes | str, *, base_url: str) -> tuple[str, str 
                 element.drop_tree()
                 continue
         elif tag == "link":
-            rel = str(element.get("rel") or "").strip().lower()
-            if rel in {"import", "import stylesheet"}:
-                element.drop_tree()
+            # The preview must render without fetching origin CSS/fonts: external
+            # stylesheets are render-blocking when the user's browser cannot reach
+            # the site (and sandboxed font loads raise CORS errors in console).
+            # Same-site CSS fetched through the task network is inlined instead.
+            rel = str(element.get("rel") or "").lower().split()
+            href = str(element.get("href") or "").strip()
+            resolved = urljoin(base_url, href) if href else ""
+            if (
+                "stylesheet" in rel
+                and inline_styles
+                and resolved in inline_styles
+                and element.getparent() is not None
+            ):
+                style_element = etree.Element("style")
+                style_element.set("data-source", resolved)
+                style_element.text = _sanitize_style_text(inline_styles[resolved])
+                element.getparent().replace(element, style_element)
                 continue
+            element.drop_tree()
+            continue
+        elif tag == "style":
+            text = element.text or ""
+            cleaned = _sanitize_style_text(text)
+            if cleaned != text:
+                element.text = cleaned
         elif tag in {"input", "button"}:
             input_type = str(element.get("type") or "").strip().lower()
             if tag == "button" or input_type in {"submit", "reset", "image"}:
@@ -703,8 +785,8 @@ def sanitize_sample_html(body: bytes | str, *, base_url: str) -> tuple[str, str 
             "content": (
                 "default-src 'none'; "
                 "img-src http: https: data:; "
-                "style-src 'unsafe-inline' http: https:; "
-                "font-src http: https: data:; "
+                "style-src 'unsafe-inline'; "
+                "font-src 'none'; "
                 "media-src http: https:; "
                 "script-src 'none'; "
                 "connect-src 'none'; "
@@ -716,10 +798,15 @@ def sanitize_sample_html(body: bytes | str, *, base_url: str) -> tuple[str, str 
         },
     )
     base = etree.Element("base", href=base_url)
+    base_style = etree.Element("style", attrib={"id": "ecom-preview-base"})
+    base_style.text = _PREVIEW_BASE_STYLE
     head.insert(0, base)
     head.insert(0, csp_meta)
     head.insert(0, referrer_meta)
     head.insert(0, charset_meta)
+    # Keep the neutral readability styles before any page inline styles so the
+    # page's own inline CSS can still override them.
+    head.insert(4, base_style)
 
     serialized = etree.tostring(
         document,
@@ -1042,6 +1129,31 @@ def sample_relative_path(draft_id: str, sample_id: str) -> str:
     return f"{draft_id}/{sample_id}.html"
 
 
+def sample_preview_relative_path(relative_path: str) -> str:
+    """Return the storage-relative path for the cached sanitized preview."""
+    return f"{relative_path}.preview.html"
+
+
+def write_sample_preview(
+    root: str | Path, relative_path: str, preview_html: str
+) -> Path:
+    return write_sample_file(
+        root,
+        sample_preview_relative_path(relative_path),
+        preview_html.encode("utf-8"),
+    )
+
+
+def read_sample_preview(root: str | Path, relative_path: str) -> str | None:
+    try:
+        body = read_sample_file(
+            root, sample_preview_relative_path(relative_path)
+        )
+    except (FileNotFoundError, ValueError):
+        return None
+    return body.decode("utf-8", errors="replace")
+
+
 def _resolve_sample_path(root: str | Path, relative_path: str) -> Path:
     base = Path(root).resolve()
     target = (base / str(relative_path)).resolve()
@@ -1087,17 +1199,29 @@ def read_sample_file(root: str | Path, relative_path: str) -> bytes:
 
 
 def delete_sample_file(root: str | Path, relative_path: str) -> None:
-    try:
-        target = _resolve_sample_path(root, relative_path)
-    except ValueError:
+    targets: list[Path] = []
+    for candidate in (
+        relative_path,
+        sample_preview_relative_path(relative_path),
+    ):
+        try:
+            targets.append(_resolve_sample_path(root, candidate))
+        except ValueError:
+            continue
+    if not targets:
         return
-    try:
-        target.unlink()
-    except FileNotFoundError:
+    existed = False
+    for target in targets:
+        try:
+            target.unlink()
+            existed = True
+        except FileNotFoundError:
+            continue
+        except OSError:
+            continue
+    if not existed:
         return
-    except OSError:
-        return
-    parent = target.parent
+    parent = targets[0].parent
     try:
         if parent != Path(root).resolve() and not any(parent.iterdir()):
             parent.rmdir()

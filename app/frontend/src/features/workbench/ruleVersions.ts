@@ -36,6 +36,29 @@ export function validationTone(
   return "neutral";
 }
 
+export function isManualRuleVersion(version: {
+  source_build_id?: string | null;
+  validation_status?: string | null;
+}): boolean {
+  return !version.source_build_id && !version.validation_status;
+}
+
+export function ruleValidationLabel(version: {
+  source_build_id?: string | null;
+  validation_status?: string | null;
+}): string {
+  if (isManualRuleVersion(version)) return "试跑证据";
+  return validationLabel(version.validation_status);
+}
+
+export function ruleValidationTone(version: {
+  source_build_id?: string | null;
+  validation_status?: string | null;
+}): "success" | "warning" | "danger" | "neutral" | "info" {
+  if (isManualRuleVersion(version)) return "info";
+  return validationTone(version.validation_status);
+}
+
 export function switchBlockedReason(
   version: WorkbenchTaskRuleRecord,
   currentVersion: string | null,

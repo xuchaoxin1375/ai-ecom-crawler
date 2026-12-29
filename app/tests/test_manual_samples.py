@@ -110,6 +110,13 @@ class SamplingUnitTests(unittest.TestCase):
         <base href="https://evil.example/">
         <meta http-equiv="refresh" content="0;url=https://evil.example/">
         <link rel="import" href="/x.html">
+        <link rel="stylesheet" href="https://cdn.example/site.css">
+        <link rel="preload" as="style" href="/fonts.css">
+        <style>
+        @import url("https://cdn.example/import.css");
+        @font-face { font-family: "X"; src: url("/x.woff2"); }
+        .grid { display: grid; }
+        </style>
         </head><body onload="alert(1)">
         <script>alert(2)</script>
         <iframe src="https://evil.example/frame"></iframe>
@@ -140,6 +147,11 @@ class SamplingUnitTests(unittest.TestCase):
             "<base href=\"https://evil.example/",
             'rel="import"',
             "data:text/html",
+            "<link",
+            "cdn.example/site.css",
+            "/fonts.css",
+            "@import",
+            "@font-face",
         ):
             self.assertNotIn(forbidden, lowered)
         self.assertIn('href="/ok"', preview)
@@ -148,6 +160,10 @@ class SamplingUnitTests(unittest.TestCase):
         self.assertIn("Content-Security-Policy", preview)
         self.assertIn("default-src 'none'", preview)
         self.assertIn("script-src 'none'", preview)
+        self.assertIn("style-src 'unsafe-inline'", preview)
+        self.assertIn("font-src 'none'", preview)
+        self.assertIn("id=\"ecom-preview-base\"", preview)
+        self.assertIn(".grid { display: grid; }", preview)
         self.assertIn("Sample &amp; Page", preview)
 
     def test_response_classifier_and_challenge_helpers(self) -> None:
@@ -429,6 +445,9 @@ class ManualSampleApiTests(unittest.TestCase):
     def _sample_file(self, draft_id: str, sample_id: str) -> Path:
         return self.root / "manual_samples" / draft_id / f"{sample_id}.html"
 
+    def _preview_file(self, draft_id: str, sample_id: str) -> Path:
+        return self.root / "manual_samples" / draft_id / f"{sample_id}.html.preview.html"
+
     def test_create_sample_returns_sanitized_preview_and_private_file(self) -> None:
         draft = self._draft()
         raw = b"""<!doctype html><html><head><title>Shop</title></head>
@@ -492,6 +511,51 @@ class ManualSampleApiTests(unittest.TestCase):
             self.store.list_manual_samples(draft["draft_id"])[0]["sample_id"],
             sample["sample_id"],
         )
+
+    def test_sample_preview_inlines_same_site_css_and_caches_preview(self) -> None:
+        draft = self._draft()
+        draft_id = draft["draft_id"]
+        raw = b"""<!doctype html><html><head><title>Shop</title>
+        <link rel="stylesheet" href="/site.css">
+        <link rel="stylesheet" href="https://fonts.example/remote.css">
+        </head><body><div class="cards"><div class="card">Alpha</div></div></body></html>"""
+        css = (
+            b'@font-face{font-family:"X";src:url("/x.woff2");}'
+            b".cards .card{display:grid;color:red;}"
+        )
+        calls: list[str] = []
+
+        def fetch(url: str, **kwargs: object) -> FetchResult:
+            calls.append(url)
+            if url == "https://shop.example/site.css":
+                self.assertEqual(kwargs["engine"], "static")
+                return FetchResult(
+                    status=200,
+                    url=url,
+                    body=css,
+                    meta={"content_type": "text/css"},
+                )
+            return make_result(url=url, body=raw)
+
+        self.fetch_mock.side_effect = fetch
+        body = self._sample(draft_id)
+        sample_id = body["sample"]["sample_id"]
+        preview = body["preview_html"]
+        self.assertIn('<style data-source="https://shop.example/site.css">', preview)
+        self.assertIn(".cards .card{display:grid;color:red;}", preview)
+        self.assertNotIn("@font-face", preview.lower())
+        self.assertNotIn("fonts.example", preview.lower())
+        self.assertNotIn("<link", preview.lower())
+        self.assertEqual(
+            calls, ["https://shop.example/catalog", "https://shop.example/site.css"]
+        )
+        self.assertTrue(self._sample_file(draft_id, sample_id).is_file())
+        self.assertTrue(self._preview_file(draft_id, sample_id).is_file())
+        fetched = self.client.get(
+            f"/api/manual-drafts/{draft_id}/samples/{sample_id}"
+        ).json()
+        self.assertEqual(fetched["preview_html"], preview)
+        self.assertEqual(fetched["preview_title"], "Shop")
 
     def test_sample_uses_default_entry_url_document_engine_and_task_proxy(self) -> None:
         self.store.update_workbench_task(
@@ -641,6 +705,10 @@ class ManualSampleApiTests(unittest.TestCase):
         first_file = self._sample_file(draft_id, first["sample_id"])
         second_file = self._sample_file(draft_id, second["sample_id"])
         self.assertTrue(first_file.is_file() and second_file.is_file())
+        self.assertTrue(
+            self._preview_file(draft_id, first["sample_id"]).is_file()
+            and self._preview_file(draft_id, second["sample_id"]).is_file()
+        )
         listing = self.client.get(f"/api/manual-drafts/{draft_id}/samples")
         self.assertEqual(listing.status_code, 200)
         items = listing.json()["items"]
@@ -656,6 +724,8 @@ class ManualSampleApiTests(unittest.TestCase):
         self.assertEqual(deleted.status_code, 200)
         self.assertFalse(first_file.exists())
         self.assertFalse(second_file.exists())
+        self.assertFalse(self._preview_file(draft_id, first["sample_id"]).exists())
+        self.assertFalse(self._preview_file(draft_id, second["sample_id"]).exists())
         self.assertEqual(self.store.list_manual_samples(draft_id), [])
         self.assertEqual(
             self.client.get(
@@ -675,6 +745,7 @@ class ManualSampleApiTests(unittest.TestCase):
         self.assertEqual(len(rows), MAX_SAMPLES_PER_DRAFT)
         self.assertEqual([row["sample_id"] for row in rows], list(reversed(ids[1:])))
         self.assertFalse(self._sample_file(draft_id, ids[0]).exists())
+        self.assertFalse(self._preview_file(draft_id, ids[0]).exists())
         for sample_id in ids[1:]:
             self.assertTrue(self._sample_file(draft_id, sample_id).is_file())
         self.assertTrue(all(row["stale"] for row in rows[1:]))

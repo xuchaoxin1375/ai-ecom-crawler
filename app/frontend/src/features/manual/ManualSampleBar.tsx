@@ -5,9 +5,11 @@ import { Button } from "../../components/ui/Button";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { Input, Select } from "../../components/ui/Input";
 import { formatTime } from "../../lib/format";
+import { normalizeEntryUrl } from "./manualUi";
 
 interface ManualSampleBarProps {
   readOnly: boolean;
+  taskEntryUrl?: string;
   sampleUrl: string;
   onSampleUrlChange: (value: string) => void;
   engine: "static" | "browser";
@@ -21,6 +23,7 @@ interface ManualSampleBarProps {
 
 export function ManualSampleBar({
   readOnly,
+  taskEntryUrl = "",
   sampleUrl,
   onSampleUrlChange,
   engine,
@@ -32,6 +35,11 @@ export function ManualSampleBar({
   hasPreviousSample,
 }: ManualSampleBarProps) {
   const sample = preview?.sample ?? null;
+  const entry = taskEntryUrl.trim();
+  const entryMatchesSample =
+    !entry ||
+    !sampleUrl.trim() ||
+    normalizeEntryUrl(sampleUrl) === normalizeEntryUrl(entry);
   return (
     <section
       aria-label="样本抓取"
@@ -116,6 +124,18 @@ export function ManualSampleBar({
           </span>
         )}
       </div>
+      {entry ? (
+        <div className="mt-1.5 space-y-1 text-[11px] leading-4 text-ink-3">
+          <p className="break-all">
+            正式运行入口：<span className="font-mono text-ink-2">{entry}</span>
+          </p>
+          {!entryMatchesSample ? (
+            <p className="text-warning" role="status">
+              当前样本地址与正式运行入口不同；正式运行仍从任务入口开始，请确认入口页也是同一类列表页。
+            </p>
+          ) : null}
+        </div>
+      ) : null}
       {error ? (
         <div className="mt-2">
           <ErrorNotice

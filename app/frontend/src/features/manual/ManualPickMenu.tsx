@@ -164,6 +164,11 @@ export function ManualPickMenu({
           <p className="mt-0.5 break-all font-mono text-[10px] text-ink-3">
             行内相对选择器：{pick.selector}
           </p>
+          {hasCurrentField ? (
+            <p className="mt-0.5 text-[10px] leading-4 text-ink-3">
+              将写入当前字段；如需新增字段，请先点击左侧「添加字段」再在页面中选字段。
+            </p>
+          ) : null}
         </div>
         <Button size="sm" variant="ghost" aria-label="取消点选" onClick={onCancel}>
           <X size={13} aria-hidden="true" />

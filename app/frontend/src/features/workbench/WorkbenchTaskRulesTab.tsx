@@ -47,6 +47,8 @@ import { ManualDraftPanel } from "../manual/ManualDraftPanel";
 import {
   switchBlockedReason,
   runBlockedReason,
+  ruleValidationLabel,
+  ruleValidationTone,
   validationLabel,
   validationTone,
   versionStatusLabel,
@@ -365,8 +367,8 @@ export function WorkbenchTaskRulesTab({
       maxWidth: 140,
       sortable: true,
       cell: (version) => (
-        <Badge tone={validationTone(version.validation_status)} dot={false}>
-          {validationLabel(version.validation_status)}
+        <Badge tone={ruleValidationTone(version)} dot={false}>
+          {ruleValidationLabel(version)}
         </Badge>
       ),
     },
@@ -536,7 +538,7 @@ export function WorkbenchTaskRulesTab({
           </dl>
         ) : (
           <div className="px-4 py-5 text-xs leading-5 text-ink-3">
-            任务还没有当前规则。先完成接入构建；验证通过后会在这里出现。
+            任务还没有当前规则。可完成接入构建，或发布并激活通用采集候选版本；激活后会在这里出现。
           </div>
         )}
       </section>
@@ -544,7 +546,9 @@ export function WorkbenchTaskRulesTab({
       {focusMatchesPending ? (
         <p className="rounded-control border border-accent/25 bg-accent-soft px-4 py-2 text-xs leading-5 text-accent">
           已从发布页定位候选版本 <code className="font-mono">{focusVersion}</code>
-          ：核对下方试跑证据后点击「更新任务规则」激活；激活不会自动启动运行。
+          ：核对下方试跑证据后点击「
+          {pendingIsManual && !currentVersion ? "激活规则" : "更新任务规则"}
+          」激活；激活不会自动启动运行。
         </p>
       ) : null}
 
@@ -590,7 +594,7 @@ export function WorkbenchTaskRulesTab({
               }
               onClick={() => void applyPendingUpdate()}
             >
-              更新任务规则
+              {pendingIsManual && !currentVersion ? "激活规则" : "更新任务规则"}
             </Button>
             {pendingUpdate.source_build_id ? (
               <Link
@@ -734,11 +738,8 @@ export function WorkbenchTaskRulesTab({
                       <Badge tone={versionStatusTone(version.status)} dot={false}>
                         {versionStatusLabel(version.status)}
                       </Badge>
-                      <Badge
-                        tone={validationTone(version.validation_status)}
-                        dot={false}
-                      >
-                        {validationLabel(version.validation_status)}
+                      <Badge tone={ruleValidationTone(version)} dot={false}>
+                        {ruleValidationLabel(version)}
                       </Badge>
                     </div>
                     <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-[11px]">

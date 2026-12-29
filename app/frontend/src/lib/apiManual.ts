@@ -97,6 +97,7 @@ export interface ManualDraftSummary {
 export interface ManualDraft extends ManualDraftSummary {
   document: ManualDocument;
   samples?: ManualSample[];
+  latest_trial?: ManualTrial | null;
 }
 
 export interface ManualSelectorIssue {
@@ -236,6 +237,7 @@ export interface ManualTrial {
   published_rule_version?: string | null;
   published_rule_sha256?: string | null;
   stale?: boolean;
+  stale_reasons?: Array<{ code: string; message: string }>;
   columns: string[];
   fields: ManualTrialField[];
   key_fields: string[];

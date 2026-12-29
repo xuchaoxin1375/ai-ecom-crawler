@@ -175,4 +175,59 @@ describe("manual candidate activation from rules tab", () => {
       "/workbench/tasks/n-1?start=1",
     );
   });
+
+  it("labels manual candidates with trial evidence and activates a task without a current rule", async () => {
+    const manualCandidate = ruleVersion({
+      rule_version: "2026.12.29-1",
+      sha256: "b".repeat(64),
+      path: "task-n-1-2026.12.29-1.yaml",
+      status: "candidate",
+      source_build_id: null,
+      notes: "manual draft md-1 revision 2 trial mt-1",
+      is_current: false,
+      validation_status: null,
+    });
+    const payload: WorkbenchTaskRulesResponse = {
+      node_id: "n-1",
+      rule_id: "task-n-1",
+      current: null,
+      pending_update: manualCandidate,
+      latest_candidate: manualCandidate,
+      previous: null,
+      can_restore: false,
+      versions: [manualCandidate],
+      version_total: 1,
+      candidates: [manualCandidate],
+      activations: [],
+      needs_update: true,
+      result_stale: false,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "/api/workbench/tasks/n-1/rules") return json(payload);
+        if (url === "/api/system/manual-settings") return json({ enabled: true });
+        throw new Error(`unexpected fetch: ${url}`);
+      }),
+    );
+    renderPage(
+      "/workbench/tasks/:nodeId",
+      { pathname: "/workbench/tasks/n-1", search: "?view=rules" },
+      <WorkbenchTaskRulesTab
+        nodeId="n-1"
+        readOnly={false}
+        onChanged={() => undefined}
+        onRunVersion={() => undefined}
+      />,
+    );
+    expect(
+      await screen.findByText(
+        "任务还没有当前规则。可完成接入构建，或发布并激活通用采集候选版本；激活后会在这里出现。",
+      ),
+    ).toBeVisible();
+    expect(screen.getAllByText("试跑证据").length).toBeGreaterThan(0);
+    expect(screen.queryByText("未验证")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "激活规则" })).toBeEnabled();
+  });
 });

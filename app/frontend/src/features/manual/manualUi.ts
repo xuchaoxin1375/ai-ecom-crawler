@@ -56,11 +56,24 @@ export function trialIsStale(
   },
 ): boolean {
   if (!trial) return false;
+  if (trial.stale) return true;
   if (options.dirty) return true;
   if (trial.revision !== options.revision) return true;
   if (!options.sampleId || trial.sample_id !== options.sampleId) return true;
   if (options.sampleStale) return true;
   return false;
+}
+
+export function normalizeEntryUrl(value: string): string {
+  const text = value.trim();
+  if (!text) return "";
+  try {
+    const url = new URL(text);
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+    return `${url.protocol}//${url.host.toLowerCase()}${path}${url.search}`;
+  } catch {
+    return text.replace(/\/+$/, "");
+  }
 }
 
 export function trialBlockersWithEvidence(

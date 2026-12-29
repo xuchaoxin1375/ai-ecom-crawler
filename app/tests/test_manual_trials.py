@@ -753,6 +753,39 @@ class ManualTrialApiTests(unittest.TestCase):
         listed = self.store.list_manual_trials(draft["draft_id"])
         self.assertEqual([item["trial_id"] for item in listed], [trial["trial_id"]])
 
+    def test_get_draft_hydrates_latest_trial_and_reports_staleness(self) -> None:
+        draft, updated, sample, trial = self._publish_ready()
+        draft_id = draft["draft_id"]
+        response = self.client.get(f"/api/manual-drafts/{draft_id}")
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        latest = payload["latest_trial"]
+        self.assertEqual(latest["trial_id"], trial["trial_id"])
+        self.assertEqual(latest["revision"], updated["revision"])
+        self.assertEqual(latest["sample_id"], sample["sample_id"])
+        self.assertFalse(latest["stale"])
+        self.assertEqual(latest["stale_reasons"], [])
+        self.assertEqual(latest["row_count"], 3)
+
+        changed = trial_document(draft["rule_id"], title_label="商品标题")
+        updated_again = self._update_draft(
+            draft_id, changed, revision=updated["revision"]
+        )
+        stale = self.client.get(f"/api/manual-drafts/{draft_id}").json()
+        latest_stale = stale["latest_trial"]
+        self.assertTrue(latest_stale["stale"])
+        codes = {reason["code"] for reason in latest_stale["stale_reasons"]}
+        self.assertIn("REVISION_CHANGED", codes)
+        self.assertIn("DOCUMENT_CHANGED", codes)
+        self.assertEqual(latest_stale["revision"], updated["revision"])
+        self.assertGreater(updated_again["revision"], updated["revision"])
+
+        blank = self._draft()
+        blank_payload = self.client.get(
+            f"/api/manual-drafts/{blank['draft_id']}"
+        ).json()
+        self.assertIsNone(blank_payload["latest_trial"])
+
     def test_trial_request_validation_and_access_gates(self) -> None:
         draft = self._draft()
         draft_id = draft["draft_id"]

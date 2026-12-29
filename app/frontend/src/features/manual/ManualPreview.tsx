@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { Crosshair, MousePointerClick } from "lucide-react";
 import type { ManualSamplePreview, ManualSelectorValue } from "../../lib/api";
 import { Badge } from "../../components/ui/Badge";
@@ -46,11 +53,21 @@ export function ManualPreview({
   footer,
 }: ManualPreviewProps) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const [zoom, setZoom] = useState<"fit" | "actual">("fit");
+  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const onMessageRef = useRef(onPickerMessage);
   const srcDoc = useMemo(
     () => (preview ? buildPreviewSrcDoc(preview.preview_html) : ""),
     [preview],
   );
+  const logicalWidth = preview?.preview.viewport_width || 1280;
+  const scale =
+    zoom === "fit" && viewportSize.width > 0
+      ? Math.min(1, viewportSize.width / logicalWidth)
+      : 1;
+  const fitHeight =
+    viewportSize.height > 0 ? Math.round(viewportSize.height / scale) : 760;
   const configureMessage = useMemo<EditorConfigureMessage>(
     () => ({
       channel: EDITOR_CHANNEL,
@@ -76,6 +93,31 @@ export function ManualPreview({
   useEffect(() => {
     onMessageRef.current = onPickerMessage;
   }, [onPickerMessage]);
+
+  useEffect(() => {
+    const element = viewportRef.current;
+    if (!element) return;
+    const update = () => {
+      const width = element.clientWidth;
+      const height = element.clientHeight;
+      setViewportSize((previous) =>
+        previous.width === width && previous.height === height
+          ? previous
+          : { width, height },
+      );
+    };
+    update();
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(update);
+      observer.observe(element);
+    }
+    window.addEventListener("resize", update);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, [preview, previewLoading, previewError, zoom]);
 
   useEffect(() => {
     configureRef.current = configureMessage;
@@ -177,6 +219,32 @@ export function ManualPreview({
             <MousePointerClick size={13} aria-hidden="true" />
             在页面中选字段
           </Button>
+          {preview ? (
+            <div
+              role="group"
+              aria-label="预览缩放"
+              className="ml-auto flex shrink-0 items-center gap-1"
+            >
+              <Button
+                size="sm"
+                variant={zoom === "fit" ? "primary" : "secondary"}
+                aria-pressed={zoom === "fit"}
+                title="缩放整页以适应预览宽度，便于查看整体结构和选行"
+                onClick={() => setZoom("fit")}
+              >
+                适应宽度
+              </Button>
+              <Button
+                size="sm"
+                variant={zoom === "actual" ? "primary" : "secondary"}
+                aria-pressed={zoom === "actual"}
+                title="按逻辑宽度 1:1 显示，可在预览框内横向滚动查看细节"
+                onClick={() => setZoom("actual")}
+              >
+                100%
+              </Button>
+            </div>
+          ) : null}
         </div>
         {modeHint ? (
           <p className="rounded-control bg-accent-soft px-2 py-1.5 text-[11px] leading-4 text-accent">
@@ -214,21 +282,56 @@ export function ManualPreview({
                 <Badge tone="warning">旧样本 · 抓取失败后保留</Badge>
               </div>
             ) : null}
-            <div className="min-h-0 flex-1 overflow-auto">
-              <iframe
-                key={`${preview.sample.sample_id}-${preview.sample.sha256}`}
-                ref={iframeRef}
-                title="静态样本预览"
-                sandbox="allow-scripts"
-                srcDoc={srcDoc}
-                onLoad={sendConfigure}
-                referrerPolicy="no-referrer"
-                className="block border-0 bg-white"
-                style={{
-                  width: `${preview.preview.viewport_width || 1280}px`,
-                  height: "760px",
-                }}
-              />
+            <div
+              ref={viewportRef}
+              className={
+                zoom === "fit"
+                  ? "relative min-h-0 flex-1 overflow-hidden"
+                  : "relative min-h-0 flex-1 overflow-x-auto overflow-y-hidden"
+              }
+            >
+              {zoom === "fit" ? (
+                <div
+                  style={{
+                    width: viewportSize.width > 0 ? viewportSize.width : "100%",
+                    height: viewportSize.height > 0 ? viewportSize.height : "100%",
+                    overflow: "hidden",
+                  }}
+                >
+                  <iframe
+                    key={`${preview.sample.sample_id}-${preview.sample.sha256}`}
+                    ref={iframeRef}
+                    title="静态样本预览"
+                    sandbox="allow-scripts"
+                    srcDoc={srcDoc}
+                    onLoad={sendConfigure}
+                    referrerPolicy="no-referrer"
+                    className="block border-0 bg-white"
+                    style={{
+                      width: `${logicalWidth}px`,
+                      height: `${fitHeight}px`,
+                      transform: `scale(${scale})`,
+                      transformOrigin: "top left",
+                    }}
+                  />
+                </div>
+              ) : (
+                <iframe
+                  key={`${preview.sample.sample_id}-${preview.sample.sha256}-actual`}
+                  ref={iframeRef}
+                  title="静态样本预览"
+                  sandbox="allow-scripts"
+                  srcDoc={srcDoc}
+                  onLoad={sendConfigure}
+                  referrerPolicy="no-referrer"
+                  className="block border-0 bg-white"
+                  style={{
+                    width: `${logicalWidth}px`,
+                    height:
+                      viewportSize.height > 0 ? `${viewportSize.height}px` : "100%",
+                  }}
+                />
+              )}
             </div>
           </>
         )}

@@ -41,6 +41,9 @@ interface ManualBlueprintProps {
   localIssues: ManualValidationIssue[];
   trial: ManualTrial | null;
   trialStale: boolean;
+  onStartAdvancePick: () => void;
+  advancePickActive: boolean;
+  canPickAdvance: boolean;
   onVerifyAdvance: () => void;
   verifyAdvanceBusy: boolean;
 }
@@ -226,6 +229,9 @@ export function ManualBlueprint({
   localIssues,
   trial,
   trialStale,
+  onStartAdvancePick,
+  advancePickActive,
+  canPickAdvance,
   onVerifyAdvance,
   verifyAdvanceBusy,
 }: ManualBlueprintProps) {
@@ -473,8 +479,26 @@ export function ManualBlueprint({
                   }}
                 />
               </div>
+              <Button
+                id="manual-advance-pick-button"
+                size="sm"
+                variant={advancePickActive ? "primary" : "secondary"}
+                disabled={readOnly || !canPickAdvance}
+                title={
+                  !canPickAdvance
+                    ? "先抓取样本页，再在预览中点选下一页链接"
+                    : advancePickActive
+                      ? "在右侧样本预览中点击下一页链接，或按 Esc 取消"
+                      : "在右侧样本预览中点击下一页链接"
+                }
+                onClick={onStartAdvancePick}
+              >
+                <Crosshair size={13} aria-hidden="true" />
+                {advancePickActive ? "正在选择下一页…" : "在页面选择下一页链接"}
+              </Button>
               <p className="text-[11px] leading-4 text-ink-3">
-                填写选择器或 rel 之一；解析为绝对 http(s) 地址后请求下一页。
+                填写选择器或 rel 之一；解析为绝对 http(s)
+                地址后请求下一页；也可以在样本预览中直接点选。
               </p>
             </div>
           ) : advance.type === "page_param" ? (

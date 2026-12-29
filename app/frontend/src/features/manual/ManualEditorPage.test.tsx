@@ -979,6 +979,133 @@ describe("ManualEditorPage", () => {
     expect(await screen.findByText("起始页必须是非负整数")).toBeVisible();
   });
 
+  it("hydrates saved trial evidence on reopen and allows publishing without another trial", async () => {
+    stubWide();
+    const fetchMock = stubFetch({
+      draft: () =>
+        json(
+          draft({
+            revision: 2,
+            samples: [sample()],
+            latest_trial: trialResult({ revision: 2 }),
+          }),
+        ),
+    });
+    openEditor();
+    expect(await screen.findByText("试跑 r2 · 通过")).toBeVisible();
+    expect(screen.getByText("Alpha")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "保存候选版本" }));
+    const dialog = await screen.findByRole("dialog", { name: "保存候选版本" });
+    expect(within(dialog).getByText("试跑修订 r2")).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "保存候选版本" })).toBeEnabled();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/trials"))).toBe(
+      false,
+    );
+  }, 15_000);
+
+  it("marks a hydrated stale trial as old evidence and blocks publishing", async () => {
+    stubWide();
+    stubFetch({
+      draft: () =>
+        json(
+          draft({
+            revision: 2,
+            samples: [sample()],
+            latest_trial: trialResult({
+              revision: 2,
+              stale: true,
+              stale_reasons: [{ code: "TARGET_CHANGED", message: "任务目标已变化" }],
+            }),
+          }),
+        ),
+    });
+    openEditor();
+    expect(await screen.findAllByText("旧结果 · 需要重新试跑")).not.toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "保存候选版本" }));
+    const dialog = await screen.findByRole("dialog", { name: "保存候选版本" });
+    expect(within(dialog).getByText("TRIAL_STALE")).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "保存候选版本" })).toBeDisabled();
+  }, 15_000);
+
+  it("toggles preview zoom between fit width and 100%", async () => {
+    stubWide();
+    stubFetch({ draft: () => json(draft({ samples: [sample()] })) });
+    openEditor();
+    expect(await screen.findByTitle("静态样本预览")).toBeVisible();
+    const fit = screen.getByRole("button", { name: "适应宽度" });
+    const actual = screen.getByRole("button", { name: "100%" });
+    expect(fit).toHaveAttribute("aria-pressed", "true");
+    expect(actual).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(actual);
+    expect(actual).toHaveAttribute("aria-pressed", "true");
+    expect(fit).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(fit);
+    expect(fit).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("warns when the sample URL differs from the task formal-run entry", async () => {
+    stubWide();
+    stubFetch({
+      draft: () =>
+        json(
+          draft({
+            samples: [
+              sample({
+                requested_url: "https://shop.example/other",
+                final_url: "https://shop.example/other",
+              }),
+            ],
+          }),
+        ),
+      samplePreview: samplePreview({
+        requested_url: "https://shop.example/other",
+        final_url: "https://shop.example/other",
+      }),
+    });
+    openEditor();
+    expect(
+      await screen.findByText(
+        "当前样本地址与正式运行入口不同；正式运行仍从任务入口开始，请确认入口页也是同一类列表页。",
+      ),
+    ).toBeVisible();
+    expect(screen.getByText(/正式运行入口：/)).toHaveTextContent(
+      "https://shop.example/catalog",
+    );
+  });
+
+  it("lets next_link selectors be picked from the preview", async () => {
+    stubWide();
+    const document = configuredDocument();
+    document.advance = { type: "next_link", selector: "a.next" };
+    stubFetch({ draft: () => json(draft({ samples: [sample()], document })) });
+    openEditor();
+    const iframe = (await screen.findByTitle("静态样本预览")) as HTMLIFrameElement;
+    const source = iframe.contentWindow;
+    expect(source).toBeTruthy();
+    await act(async () => {});
+    const pick = screen.getByRole("button", { name: "在页面选择下一页链接" });
+    fireEvent.click(pick);
+    expect(
+      await screen.findByRole("button", { name: "正在选择下一页…" }),
+    ).toBeVisible();
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            channel: "ecom-manual-picker",
+            type: "advance-picked",
+            selector: 'a[title="Next page"]',
+          },
+          source,
+        }),
+      );
+    });
+    expect(await screen.findByLabelText("下一页选择器")).toHaveValue(
+      'a[title="Next page"]',
+    );
+    expect(screen.getByRole("button", { name: "在页面选择下一页链接" })).toBeVisible();
+  });
+
   it("closes the pick menu on Escape and returns focus to the pick trigger", async () => {
     stubWide();
     stubFetch({ draft: () => json(draft()) });

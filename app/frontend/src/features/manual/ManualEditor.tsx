@@ -158,7 +158,9 @@ export function ManualEditor({
     fieldKey: string;
     sourceIndex: number;
   } | null>(null);
-  const [trial, setTrial] = useState<ManualTrial | null>(null);
+  const [trial, setTrial] = useState<ManualTrial | null>(
+    initialDraft.latest_trial ?? null,
+  );
   const [trialBusy, setTrialBusy] = useState<"page" | "advance" | null>(null);
   const [trialError, setTrialError] = useState("");
   const [resultsTab, setResultsTab] = useState<ResultsTab>("results");
@@ -720,11 +722,11 @@ export function ManualEditor({
   function handleSetPickMode(mode: PickMode) {
     if (readOnly) return;
     setPickModeState(mode);
-    if (mode === "row" || mode === "idle") {
+    if (mode === "row" || mode === "advance" || mode === "idle") {
       setFieldPick(null);
       setPendingSourcePick(null);
     }
-    if (mode === "field" || mode === "idle") {
+    if (mode === "field" || mode === "advance" || mode === "idle") {
       setRowPick(null);
     }
     if (mode === "idle") {
@@ -734,7 +736,14 @@ export function ManualEditor({
 
   useEffect(() => {
     if (fieldPick) return;
-    if (!rowPick && pickMode !== "row" && pickMode !== "field") return;
+    if (
+      !rowPick &&
+      pickMode !== "row" &&
+      pickMode !== "field" &&
+      pickMode !== "advance"
+    ) {
+      return;
+    }
     function onKeyDown(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
       event.preventDefault();
@@ -742,9 +751,13 @@ export function ManualEditor({
       setPickModeState("idle");
       setFieldPick(null);
       setPendingSourcePick(null);
-      requestAnimationFrame(() =>
-        document.getElementById("manual-row-pick-button")?.focus(),
-      );
+      requestAnimationFrame(() => {
+        const target =
+          pickMode === "advance"
+            ? document.getElementById("manual-advance-pick-button")
+            : document.getElementById("manual-row-pick-button");
+        target?.focus();
+      });
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -788,6 +801,9 @@ export function ManualEditor({
     }
     if (message.type === "advance-picked") {
       setPickModeState("idle");
+      setRowPick(null);
+      setFieldPick(null);
+      setPendingSourcePick(null);
       changeDocument((draft) => {
         draft.advance = { type: "next_link", selector: message.selector };
       });
@@ -1375,6 +1391,11 @@ export function ManualEditor({
       localIssues={allIssues}
       trial={trial}
       trialStale={trialStale}
+      onStartAdvancePick={() =>
+        handleSetPickMode(pickMode === "advance" ? "idle" : "advance")
+      }
+      advancePickActive={pickMode === "advance"}
+      canPickAdvance={Boolean(preview) && !readOnly}
       onVerifyAdvance={() => void runTrial(true)}
       verifyAdvanceBusy={trialBusy === "advance"}
     />
@@ -1412,8 +1433,8 @@ export function ManualEditor({
       menu={previewMenu}
       footer={
         preview
-          ? `预览固定逻辑宽度 ${preview.preview.viewport_width || 1280}px；页面内容在预览框内滚动，点选只高亮与上报，不执行站内脚本。`
-          : "预览加载后会在沙箱 iframe 中展示；站内脚本与表单全部移除。"
+          ? `预览按 ${preview.preview.viewport_width || 1280}px 逻辑宽度渲染，可在「适应宽度 / 100%」间切换；不加载站点脚本与外部字体，点选只高亮与上报。`
+          : "预览加载后会在沙箱 iframe 中展示；站内脚本、表单与外部样式表链接全部移除。"
       }
     />
   );
@@ -1503,6 +1524,7 @@ export function ManualEditor({
 
       <ManualSampleBar
         readOnly={readOnly}
+        taskEntryUrl={taskEntryUrl}
         sampleUrl={sampleUrl}
         onSampleUrlChange={setSampleUrl}
         engine={ruleDocument.fetch.engine}

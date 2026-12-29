@@ -27,16 +27,24 @@ from ecom_crawler.workbench_run_config import resolve_workbench_run_config
 
 from .plan import COMPILER_VERSION, compile_plan
 from .sampling import (
+    MAX_INLINE_STYLESHEETS,
     MAX_SAMPLES_PER_DRAFT,
+    MAX_STYLESHEET_BYTES,
+    MAX_STYLESHEET_TOTAL_BYTES,
     PREVIEW_VIEWPORT_WIDTH,
     SAMPLE_ENGINES,
+    SAMPLE_TIMEOUT_SECONDS,
+    STYLESHEET_TIMEOUT_SECONDS,
     SampleError,
     SelectorValidationError,
     check_selector,
     compute_target_fingerprint,
     delete_sample_file,
+    extract_preview_title,
+    extract_stylesheet_urls,
     fetch_sample_page,
     read_sample_file,
+    read_sample_preview,
     sample_relative_path,
     sample_storage_root,
     sanitize_sample_html,
@@ -44,6 +52,7 @@ from .sampling import (
     validate_fetched_page,
     validate_sample_url,
     write_sample_file,
+    write_sample_preview,
 )
 from .schema import (
     SCHEMA_VERSION,
@@ -302,6 +311,15 @@ class ManualDraftService:
             self._public_sample(sample, target=target)
             for sample in self.store.list_manual_samples(draft_id)
         ]
+        latest_trial = self.store.get_latest_manual_trial(draft_id)
+        if latest_trial is not None:
+            trial_payload = self._trial_payload(latest_trial)
+            stale_reasons = self._trial_stale_reasons(draft, latest_trial)
+            trial_payload["stale"] = bool(stale_reasons)
+            trial_payload["stale_reasons"] = stale_reasons
+            payload["latest_trial"] = trial_payload
+        else:
+            payload["latest_trial"] = None
         return payload
 
     def list_drafts(self, node_id: str) -> list[dict[str, Any]]:
@@ -791,7 +809,16 @@ class ManualDraftService:
         body: bytes,
     ) -> dict[str, Any]:
         final_url = str(sample.get("final_url") or "")
-        preview_html, title = sanitize_sample_html(body, base_url=final_url)
+        cached_html = None
+        if self.sample_root is not None:
+            cached_html = read_sample_preview(
+                self.sample_root, str(sample.get("file_path") or "")
+            )
+        if cached_html is not None:
+            preview_html = cached_html
+            title = extract_preview_title(preview_html)
+        else:
+            preview_html, title = sanitize_sample_html(body, base_url=final_url)
         return {
             "sample": self._public_sample(sample, target=target),
             "preview_html": preview_html,
@@ -801,6 +828,72 @@ class ManualDraftService:
                 "viewport_width": PREVIEW_VIEWPORT_WIDTH,
             },
         }
+
+    def _fetch_inline_stylesheets(
+        self,
+        page: Any,
+        *,
+        target: dict[str, Any],
+        scope: Any,
+    ) -> dict[str, str]:
+        """Fetch bounded same-site stylesheets through the task network.
+
+        External stylesheets are never fetched by the user's browser. CSS is
+        fetched with the task proxy, scope and rate limiter; failures are
+        silently skipped and the preview still renders without that stylesheet.
+        """
+        urls = extract_stylesheet_urls(
+            page.body, base_url=str(page.final_url or "")
+        )
+        styles: dict[str, str] = {}
+        total_bytes = 0
+        for url in urls:
+            if len(styles) >= MAX_INLINE_STYLESHEETS:
+                break
+            try:
+                validated_url = validate_sample_url(url, scope)
+            except SampleError:
+                continue
+            if validated_url in styles:
+                continue
+            try:
+                result = fetch_sample_page(
+                    validated_url,
+                    engine="static",
+                    proxy=target.get("proxy"),
+                    limiter=self.limiter,
+                    delay_ms=self._configure_sample_rate(validated_url, target),
+                    timeout_seconds=min(
+                        SAMPLE_TIMEOUT_SECONDS, STYLESHEET_TIMEOUT_SECONDS
+                    ),
+                    store=self.store,
+                    out_root=None,
+                )
+            except Exception:
+                logger.debug("manual stylesheet fetch skipped", exc_info=True)
+                continue
+            if int(getattr(result, "status", 0) or 0) != 200:
+                continue
+            body = getattr(result, "body", b"") or b""
+            if not body or len(body) > MAX_STYLESHEET_BYTES:
+                continue
+            if total_bytes + len(body) > MAX_STYLESHEET_TOTAL_BYTES:
+                continue
+            meta = getattr(result, "meta", None)
+            content_type = (
+                str(meta.get("content_type") or "").lower()
+                if isinstance(meta, dict)
+                else ""
+            )
+            if "html" in content_type:
+                continue
+            try:
+                text = body.decode("utf-8")
+            except UnicodeDecodeError:
+                text = body.decode("latin-1", errors="replace")
+            styles[validated_url] = text
+            total_bytes += len(body)
+        return styles
 
     def _configure_sample_rate(
         self, url: str, target: dict[str, Any]
@@ -869,7 +962,12 @@ class ManualDraftService:
         status = validated.status
         content_type = validated.content_type
         body = validated.body
-        preview_html, title = sanitize_sample_html(body, base_url=final_url)
+        inline_styles = self._fetch_inline_stylesheets(
+            validated, target=target, scope=scope
+        )
+        preview_html, title = sanitize_sample_html(
+            body, base_url=final_url, inline_styles=inline_styles
+        )
         if self.sample_root is None:
             raise SampleError(
                 "SAMPLE_STORAGE_FAILED",
@@ -881,7 +979,9 @@ class ManualDraftService:
         relative_path = sample_relative_path(draft["draft_id"], sample_id)
         try:
             write_sample_file(self.sample_root, relative_path, body)
+            write_sample_preview(self.sample_root, relative_path, preview_html)
         except OSError as exc:
+            delete_sample_file(self.sample_root, relative_path)
             raise SampleError(
                 "SAMPLE_STORAGE_FAILED",
                 "样本保存失败",
