@@ -114,6 +114,8 @@ from .task_views import (
 
 logger = logging.getLogger(__name__)
 
+CSV_SORT_FIELDS = frozenset({"source", "name", "price_amount", "brand", "category"})
+
 EXPORT_FILES = (
     "products.csv",
     "task-result.json",
@@ -150,7 +152,7 @@ def _manual_csv_preview(
     task: Task,
     *,
     q: str | None,
-    sort: str,
+    sort: str | None,
     order: str,
     limit: int,
     offset: int,
@@ -176,7 +178,7 @@ def _manual_csv_preview(
             if needle
             in _search_text(" \n ".join(str(row.get(column) or "") for column in columns))
         ]
-    if sort in columns:
+    if sort and sort in columns:
         def sort_key(row: dict[str, Any]) -> tuple[bool, str]:
             value = row.get(sort)
             text = "" if value is None else str(value)
@@ -662,10 +664,7 @@ def register_task_routes(
             Query(),
         ] = "all",
         missing: Annotated[str | None, Query(max_length=60)] = None,
-        sort: Annotated[
-            Literal["source", "name", "price_amount", "brand", "category"],
-            Query(),
-        ] = "source",
+        sort: Annotated[str | None, Query(max_length=80)] = None,
         order: Annotated[Literal["asc", "desc"], Query()] = "asc",
     ) -> dict[str, Any]:
         task = require_task(task_id)
@@ -678,6 +677,12 @@ def register_task_routes(
                 order=order,
                 limit=limit,
                 offset=offset,
+            )
+        if sort is not None and sort not in CSV_SORT_FIELDS:
+            raise _error(
+                "INVALID_SORT",
+                "不支持的排序字段",
+                400,
             )
         columns, rows, source = _read_task_products(task, root)
         facets = _csv_facets(rows)
@@ -702,7 +707,7 @@ def register_task_routes(
                     for name in missing_fields
                 )
             ]
-        filtered = _sort_csv_rows(filtered, sort, order)
+        filtered = _sort_csv_rows(filtered, sort or "source", order)
         return {
             "task_id": task.task_id,
             "state": task.state,

@@ -1,14 +1,11 @@
-import { Download, MoreHorizontal, Pause, Play, RotateCcw, X } from "lucide-react";
+import { MoreHorizontal, RefreshCw } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
-import { Button } from "../../components/ui/Button";
 import type { DataTableColumn } from "../../components/ui/DataTable";
 import { RowActionsMenu, type RowActionItem } from "../../components/ui/DropdownMenu";
 import { InfoHint } from "../../components/ui/InfoHint";
-import {
-  taskExportUrl,
-  type WorkbenchNode,
-  type WorkbenchRecentItem,
-} from "../../lib/api";
+import { RowQuickActions } from "../../components/ui/RowQuickActions";
+import { rowActionsColumn } from "../../components/ui/rowActions";
+import type { WorkbenchRecentItem } from "../../lib/api";
 import { cn } from "../../lib/cn";
 import { formatNumber, formatTime, taskStatusTone } from "../../lib/format";
 import { isManualRunType, manualRunStats } from "../../lib/runCounts";
@@ -27,75 +24,25 @@ import {
 import { TREE_TONE_BG } from "./workbenchTreeStatus";
 
 interface WorkbenchRecentColumnsOptions {
-  allVisibleSelected: boolean;
-  someVisibleSelected: boolean;
-  toggleAllVisibleSelection: () => void;
-  selectedTaskIds: Set<string>;
-  toggleRunSelection: (taskId: string) => void;
   recentRowBusy: (item: WorkbenchRecentItem) => boolean;
   recentMenuGroups: (item: WorkbenchRecentItem) => RowActionItem[][];
-  readOnly: boolean;
-  controlTask: (
-    task: { task_id: string },
-    action: "pause" | "resume" | "cancel",
-  ) => Promise<void>;
+  selectRecent: (item: WorkbenchRecentItem) => void;
   controlPending: (taskId: string) => boolean;
-  openRunConfig: (taskId: string) => void;
-  nodes: WorkbenchNode[];
-  runNode: (node: WorkbenchNode) => void;
 }
 
 export function createWorkbenchRecentColumns({
-  allVisibleSelected,
-  someVisibleSelected,
-  toggleAllVisibleSelection,
-  selectedTaskIds,
-  toggleRunSelection,
   recentRowBusy,
   recentMenuGroups,
-  readOnly,
-  controlTask,
+  selectRecent,
   controlPending,
-  openRunConfig,
-  nodes,
-  runNode,
 }: WorkbenchRecentColumnsOptions): {
   standardRecentColumns: DataTableColumn<WorkbenchRecentItem>[];
   fieldRecentColumns: DataTableColumn<WorkbenchRecentItem>[];
+  cardColumns: DataTableColumn<WorkbenchRecentItem>[];
+  cardSummaryKeys: readonly string[];
+  cardDetailedKeys: readonly string[];
 } {
   const standardRecentColumns: DataTableColumn<WorkbenchRecentItem>[] = [
-    {
-      key: "select",
-      label: "选择",
-      header: (
-        <input
-          type="checkbox"
-          className="h-3.5 w-3.5 cursor-pointer accent-accent"
-          checked={allVisibleSelected}
-          aria-label="选择全部最近运行"
-          onChange={toggleAllVisibleSelection}
-          ref={(element) => {
-            if (element) element.indeterminate = someVisibleSelected;
-          }}
-        />
-      ),
-      width: 48,
-      resizable: false,
-      sticky: "left",
-      hideable: false,
-      skeleton: false,
-      headerClassName: "px-3",
-      cellClassName: "px-3",
-      cell: (item) => (
-        <input
-          type="checkbox"
-          className="h-3.5 w-3.5 cursor-pointer accent-accent"
-          checked={selectedTaskIds.has(item.task_id)}
-          aria-label={`选择运行 ${item.task_id}`}
-          onChange={() => toggleRunSelection(item.task_id)}
-        />
-      ),
-    },
     {
       key: "status",
       header: "状态",
@@ -147,7 +94,15 @@ export function createWorkbenchRecentColumns({
         return (
           <div className="min-w-0" title={`${title} · ${location} · ${item.task_id}`}>
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate font-semibold text-ink">{title}</span>
+              <RowQuickActions
+                header={`${title} · ${item.task_id} · ${recentStatusLabel(item)}`}
+                groups={recentMenuGroups(item)}
+                ariaLabel={`${title} ${item.task_id}`}
+                onActivate={() => selectRecent(item)}
+                triggerClassName="min-w-0"
+              >
+                <span className="truncate font-semibold text-ink">{title}</span>
+              </RowQuickActions>
               <span className="shrink-0 rounded border border-line bg-surface-muted px-1 text-[10px] leading-4 text-ink-3">
                 {definitionTag(item)}
               </span>
@@ -456,116 +411,36 @@ export function createWorkbenchRecentColumns({
         );
       },
     },
-    {
-      key: "actions",
-      label: "操作",
-      header: <span className="sr-only">操作</span>,
-      width: 104,
-      resizable: false,
-      sticky: "right",
-      hideable: false,
-      align: "right",
-      headerClassName: "px-2",
-      cellClassName: "px-2",
-      skeleton: false,
+    rowActionsColumn<WorkbenchRecentItem>({
       cell: (item) => {
         const busy = recentRowBusy(item);
-        const rowMenuGroups = recentMenuGroups(item);
+        const label = `更多 ${item.task_id} 操作`;
         return (
-          <div className="flex items-center justify-end gap-0.5">
-            {item.state === "RUNNING" ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-7 w-7 px-0"
-                aria-label={`暂停 ${item.task_id}`}
-                title="暂停"
-                disabled={readOnly || busy}
-                onClick={() => void controlTask(item, "pause")}
-              >
-                <Pause size={14} aria-hidden="true" />
-              </Button>
-            ) : item.state === "PAUSED" ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-7 w-7 px-0"
-                aria-label={`继续 ${item.task_id}`}
-                title="继续"
-                disabled={readOnly || busy}
-                onClick={() => void controlTask(item, "resume")}
-              >
-                <Play size={14} aria-hidden="true" />
-              </Button>
-            ) : item.state === "QUEUED" ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-7 w-7 px-0"
-                aria-label={`取消 ${item.task_id}`}
-                title="取消运行"
-                disabled={readOnly || busy}
-                onClick={() => void controlTask(item, "cancel")}
-              >
-                <X size={14} aria-hidden="true" />
-              </Button>
-            ) : item.can_continue ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={readOnly || busy}
-                aria-label={`续采此运行 ${item.task_id}`}
-                onClick={() => openRunConfig(item.task_id)}
-              >
-                <Play size={14} aria-hidden="true" />
-                续采
-              </Button>
-            ) : item.outcome === "FAILED" && item.node_id ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-7 w-7 px-0"
-                aria-label={`再次采集 ${item.task_id}`}
-                title="按任务新建一次运行"
-                disabled={readOnly || busy}
-                onClick={() => {
-                  const node = nodes.find(
-                    (candidate) => candidate.node_id === item.node_id,
-                  );
-                  if (node) void runNode(node);
-                }}
-              >
-                <RotateCcw size={14} aria-hidden="true" />
-              </Button>
-            ) : (
-              <a
-                className="inline-flex h-7 w-7 items-center justify-center rounded-control text-ink-2 hover:bg-surface-muted"
-                href={taskExportUrl(item.task_id)}
-                aria-label={`导出 ${item.task_id}`}
-                title="导出当前运行结果"
-              >
-                <Download size={14} aria-hidden="true" />
-              </a>
-            )}
+          <div className="flex items-center justify-end">
             <RowActionsMenu
-              label={`更多 ${item.task_id} 操作`}
-              groups={rowMenuGroups}
+              label={label}
+              groups={recentMenuGroups(item)}
               busy={busy}
               trigger={
                 <button
                   type="button"
-                  className="flex h-7 w-7 items-center justify-center rounded-control text-ink-3 transition-colors hover:bg-surface-muted hover:text-ink data-[state=open]:bg-surface-muted data-[state=open]:text-ink disabled:pointer-events-none disabled:opacity-40"
-                  aria-label={`更多 ${item.task_id} 操作`}
+                  className="flex h-8 w-8 items-center justify-center rounded-control text-ink-3 transition-colors hover:bg-surface-muted hover:text-ink data-[state=open]:bg-surface-muted data-[state=open]:text-ink disabled:pointer-events-none disabled:opacity-40"
+                  aria-label={label}
+                  aria-busy={busy || undefined}
                   title="更多操作"
                 >
-                  <MoreHorizontal size={15} aria-hidden="true" />
+                  {busy ? (
+                    <RefreshCw size={15} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <MoreHorizontal size={16} aria-hidden="true" />
+                  )}
                 </button>
               }
             />
           </div>
         );
       },
-    },
+    }),
   ];
 
   function recentColumn(key: string): DataTableColumn<WorkbenchRecentItem> {
@@ -588,12 +463,20 @@ export function createWorkbenchRecentColumns({
     cell: (item) => {
       const title = item.definition_name || item.site_key || item.task_id;
       return (
-        <span
-          className="block truncate font-semibold text-ink"
-          title={`${title} · ${item.task_id}`}
+        <RowQuickActions
+          header={`${title} · ${item.task_id} · ${recentStatusLabel(item)}`}
+          groups={recentMenuGroups(item)}
+          ariaLabel={`${title} ${item.task_id}`}
+          onActivate={() => selectRecent(item)}
+          triggerClassName="min-w-0 max-w-full"
         >
-          {title}
-        </span>
+          <span
+            className="block truncate font-semibold text-ink"
+            title={`${title} · ${item.task_id}`}
+          >
+            {title}
+          </span>
+        </RowQuickActions>
       );
     },
   };
@@ -898,7 +781,6 @@ export function createWorkbenchRecentColumns({
   };
 
   const fieldRecentColumns: DataTableColumn<WorkbenchRecentItem>[] = [
-    recentColumn("select"),
     recentColumn("status"),
     fieldTaskColumn,
     fieldModeColumn,
@@ -916,5 +798,46 @@ export function createWorkbenchRecentColumns({
     recentColumn("actions"),
   ];
 
-  return { standardRecentColumns, fieldRecentColumns };
+  const cardColumns: DataTableColumn<WorkbenchRecentItem>[] = [
+    recentColumn("status"),
+    recentColumn("task"),
+    fieldModeColumn,
+    fieldLocationColumn,
+    recentColumn("proxy"),
+    fieldRunColumn,
+    recentColumn("progress"),
+    fieldProcessedColumn,
+    fieldCandidatesColumn,
+    recentColumn("results"),
+    fieldValidColumn,
+    fieldFailedColumn,
+    recentColumn("requests"),
+    recentColumn("started"),
+    fieldElapsedColumn,
+  ];
+  const cardSummaryKeys = ["status", "progress", "results", "started"] as const;
+  const cardDetailedKeys = [
+    "status",
+    "mode",
+    "location",
+    "proxy",
+    "run",
+    "progress",
+    "processed",
+    "candidates",
+    "results",
+    "valid",
+    "failed",
+    "requests",
+    "started",
+    "elapsed",
+  ] as const;
+
+  return {
+    standardRecentColumns,
+    fieldRecentColumns,
+    cardColumns,
+    cardSummaryKeys,
+    cardDetailedKeys,
+  };
 }

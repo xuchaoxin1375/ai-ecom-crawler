@@ -1921,7 +1921,8 @@ export interface TaskCsvQuery {
   q?: string;
   field?: TaskCsvField;
   missing?: string[];
-  sort?: TaskCsvSort;
+  /** CSV preview accepts the five CSV sort keys; manual preview accepts a locked output column name. */
+  sort?: TaskCsvSort | (string & {});
   order?: "asc" | "desc";
 }
 

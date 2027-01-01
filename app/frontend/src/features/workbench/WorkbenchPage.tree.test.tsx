@@ -615,5 +615,10 @@ it("disables write actions in a read-only preview", async () => {
   expect(await screen.findByText(/只读预览/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "新建" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "启动 fixture.example" })).toBeDisabled();
-  expect(screen.getByRole("button", { name: "暂停 web-1" })).toBeDisabled();
+  const more = screen.getByRole("button", { name: /更多 web-1 操作/ });
+  fireEvent.pointerDown(more, { button: 0 });
+  expect(await screen.findByRole("menuitem", { name: "暂停运行" })).toHaveAttribute(
+    "data-disabled",
+    "",
+  );
 });

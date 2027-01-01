@@ -116,7 +116,7 @@ export function getTaskCsv(
       q: params.q?.trim() || undefined,
       field: params.field && params.field !== "all" ? params.field : undefined,
       missing,
-      sort: params.sort && params.sort !== "source" ? params.sort : undefined,
+      sort: params.sort || undefined,
       order: params.order && params.order !== "asc" ? params.order : undefined,
     })}`,
     signal,

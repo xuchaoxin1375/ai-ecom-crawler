@@ -155,7 +155,7 @@ it("renders the task tree, recent run and structured events", async () => {
   const recentSection = screen.getByLabelText("最近运行");
   fireEvent.click(within(recentSection).getByText(/web-1/));
   expect((await screen.findAllByText("task_started")).length).toBeGreaterThan(0);
-  expect(screen.getByRole("button", { name: "暂停 web-1" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "暂停 web-1" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /更多 web-1 操作/ })).toBeInTheDocument();
 });
 

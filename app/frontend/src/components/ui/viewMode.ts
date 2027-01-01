@@ -1,0 +1,65 @@
+export type ListViewMode = "table" | "card";
+
+export interface ViewModeStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+export const VIEW_MODE_BREAKPOINT = 800;
+
+export function tableStorageKey(tableKey: string, suffix: string): string {
+  return `ecom.table.${tableKey}.${suffix}`;
+}
+
+export function tableViewModeKey(tableKey: string): string {
+  return tableStorageKey(tableKey, "view-mode.v1");
+}
+
+export function tableCardDisplayModeKey(tableKey: string): string {
+  return tableStorageKey(tableKey, "card-display-mode.v1");
+}
+
+export function isListViewMode(value: unknown): value is ListViewMode {
+  return value === "table" || value === "card";
+}
+
+/** 合法显式偏好优先；没有保存选择时按断点默认（≤800 卡片、>800 表格）。 */
+export function resolveListViewMode(stored: unknown, isNarrow: boolean): ListViewMode {
+  if (isListViewMode(stored)) return stored;
+  return isNarrow ? "card" : "table";
+}
+
+function defaultStorage(): ViewModeStorage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function readStoredListViewMode(
+  storageKey: string,
+  storage?: ViewModeStorage | null,
+): ListViewMode | null {
+  try {
+    const target = storage === undefined ? defaultStorage() : storage;
+    if (!target) return null;
+    const raw = target.getItem(storageKey);
+    return isListViewMode(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredListViewMode(
+  storageKey: string,
+  mode: ListViewMode,
+  storage?: ViewModeStorage | null,
+): void {
+  try {
+    const target = storage === undefined ? defaultStorage() : storage;
+    target?.setItem(storageKey, mode);
+  } catch {
+    // Storage is optional; the in-memory choice still works.
+  }
+}

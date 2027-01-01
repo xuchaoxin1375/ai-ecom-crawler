@@ -120,6 +120,14 @@ function postCalls(url: string) {
   ).length;
 }
 
+async function rowMenuAction(taskId: string, label: string | RegExp) {
+  const more = await screen.findByRole("button", {
+    name: new RegExp(`更多 ${taskId} 操作`),
+  });
+  fireEvent.pointerDown(more, { button: 0 });
+  fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+}
+
 function renderWorkbench() {
   renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
 }
@@ -140,20 +148,18 @@ describe("SPEC-159A single control feedback", () => {
     );
     renderWorkbench();
 
-    const pause1 = await screen.findByRole("button", { name: "暂停 web-1" });
-    fireEvent.click(pause1);
+    await rowMenuAction("web-1", "暂停运行");
 
     expect(await screen.findByText(/正在提交暂停/)).toBeInTheDocument();
     const row1 = screen.getByRole("row", { name: /运行 web-1/ });
     expect(within(row1).getByText("提交中…")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "暂停 web-1" })).toBeDisabled();
-    expect(postCalls("/api/tasks/web-1/pause")).toBe(1);
-    fireEvent.click(pause1);
+    expect(screen.getByRole("button", { name: /更多 web-1 操作/ })).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
     expect(postCalls("/api/tasks/web-1/pause")).toBe(1);
 
-    const pause2 = screen.getByRole("button", { name: "暂停 web-2" });
-    expect(pause2).toBeEnabled();
-    fireEvent.click(pause2);
+    await rowMenuAction("web-2", "暂停运行");
     await waitFor(() => expect(postCalls("/api/tasks/web-2/pause")).toBe(1));
     await waitFor(() =>
       expect(screen.getByRole("row", { name: /运行 web-2/ })).toHaveTextContent(
@@ -221,8 +227,10 @@ describe("SPEC-159A single control feedback", () => {
   it("does not POST in read-only mode", async () => {
     const fetchMock = stubFetch(true, recentPage([runningItem("web-1")]));
     renderWorkbench();
-    const pause = await screen.findByRole("button", { name: "暂停 web-1" });
-    expect(pause).toBeDisabled();
+    const more = await screen.findByRole("button", { name: /更多 web-1 操作/ });
+    fireEvent.pointerDown(more, { button: 0 });
+    const pause = await screen.findByRole("menuitem", { name: "暂停运行" });
+    expect(pause).toHaveAttribute("data-disabled", "");
     fireEvent.click(pause);
     expect(postCalls("/api/tasks/web-1/pause")).toBe(0);
     expect(fetchMock).toHaveBeenCalled();
@@ -266,7 +274,7 @@ describe("SPEC-159A single control feedback", () => {
     );
     renderWorkbench();
 
-    fireEvent.click(await screen.findByRole("button", { name: "暂停 web-1" }));
+    await rowMenuAction("web-1", "暂停运行");
     await waitFor(() =>
       expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
         "暂停中",
@@ -290,7 +298,7 @@ describe("SPEC-159A single control feedback", () => {
       ).not.toBeInTheDocument(),
     );
 
-    fireEvent.click(await screen.findByRole("button", { name: "继续 web-1" }));
+    await rowMenuAction("web-1", "继续运行");
     await waitFor(() =>
       expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
         "排队中",
@@ -351,11 +359,8 @@ describe("SPEC-159A single control feedback", () => {
       queued,
     );
     renderWorkbench();
-    await screen.findByRole("button", { name: "取消 web-1" });
-    // QUEUED rows expose cancel in the quick action; use the row menu pause.
-    const more = await screen.findByRole("button", { name: /更多 web-1 操作/ });
-    fireEvent.pointerDown(more, { button: 0 });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "暂停运行" }));
+    await screen.findByRole("row", { name: /运行 web-1/ });
+    await rowMenuAction("web-1", "暂停运行");
     await waitFor(() =>
       expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
         "已暂停",
@@ -392,7 +397,7 @@ describe("SPEC-159A readback failures and ordering", () => {
       page,
     );
     renderWorkbench();
-    fireEvent.click(await screen.findByRole("button", { name: "暂停 web-1" }));
+    await rowMenuAction("web-1", "暂停运行");
 
     await waitFor(() =>
       expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
@@ -437,7 +442,7 @@ describe("SPEC-159A readback failures and ordering", () => {
     );
     renderWorkbench();
     const before = stateGets.count;
-    fireEvent.click(await screen.findByRole("button", { name: "暂停 web-1" }));
+    await rowMenuAction("web-1", "暂停运行");
     expect(
       await screen.findByText(/暂停未受理：cannot pause task web-1 in state FINISHED/),
     ).toBeInTheDocument();
@@ -484,7 +489,7 @@ describe("SPEC-159A readback failures and ordering", () => {
         { pathname: "/workbench" },
         <WorkbenchPage />,
       );
-      fireEvent.click(await screen.findByRole("button", { name: "暂停 web-1" }));
+      await rowMenuAction("web-1", "暂停运行");
       await waitFor(() =>
         expect(
           screen.getByText(/^web-1：结果未确认，正在核对运行状态$/),
@@ -544,7 +549,7 @@ describe("SPEC-159A readback failures and ordering", () => {
     fireEvent.click(screen.getByRole("button", { name: "刷新最近运行" }));
     await waitFor(() => expect(recentCalls).toBe(2));
 
-    fireEvent.click(screen.getByRole("button", { name: "暂停 web-1" }));
+    await rowMenuAction("web-1", "暂停运行");
     await waitFor(() =>
       expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
         "暂停中",
@@ -582,7 +587,7 @@ describe("SPEC-159A readback failures and ordering", () => {
       page,
     );
     renderWorkbench();
-    fireEvent.click(await screen.findByRole("button", { name: "暂停 web-1" }));
+    await rowMenuAction("web-1", "暂停运行");
     expect(await screen.findByText(/正在提交暂停/)).toBeInTheDocument();
 
     terminal = true;
@@ -634,7 +639,7 @@ describe("SPEC-159A readback failures and ordering", () => {
       page,
     );
     renderWorkbench();
-    fireEvent.click(await screen.findByRole("button", { name: "暂停 web-1" }));
+    await rowMenuAction("web-1", "暂停运行");
     await waitFor(() =>
       expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent(
         "暂停中",
@@ -883,7 +888,14 @@ describe("SPEC-159C phase refresh merging", () => {
         ["暂停", "暂停中", "PAUSED", "已暂停", 2],
         ["继续", "排队中", "RUNNING", "运行中", 3],
       ] as const) {
-        fireEvent.click(screen.getByRole("button", { name: action + " web-1" }));
+        const more = screen.getByRole("button", { name: /更多 web-1 操作/ });
+        fireEvent.pointerDown(more, { button: 0 });
+        await advance(5);
+        fireEvent.click(
+          screen.getByRole("menuitem", {
+            name: action === "暂停" ? "暂停运行" : "继续运行",
+          }),
+        );
         await advance(10);
         expect(row).toHaveTextContent(transition);
         const before = stateCalls;

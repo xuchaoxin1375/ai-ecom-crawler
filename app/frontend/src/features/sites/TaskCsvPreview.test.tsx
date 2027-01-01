@@ -92,9 +92,7 @@ describe("TaskCsvPreview", () => {
 
     renderWithQuery(<TaskCsvPreview taskId="web-1" live={false} />);
 
-    expect(
-      screen.getByRole("button", { name: "预览设置：图片、网页与列表" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "显示选项" })).toBeInTheDocument();
 
     const thumb = await screen.findByRole("button", {
       name: "查看大图：CSV 商品",
@@ -186,11 +184,20 @@ describe("TaskCsvPreview", () => {
 
     renderWithQuery(<TaskCsvPreview taskId="web-1" live={false} />);
 
-    const wrap = await screen.findByRole("button", { name: "换行" });
+    await screen.findByRole("table", { name: "运行 CSV 预览" });
+    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    const more = await screen.findByRole("dialog", { name: "更多操作" });
+    const wrap = within(more).getByRole("button", { name: "换行" });
     expect(wrap).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(wrap);
     expect(wrap).toHaveAttribute("aria-pressed", "true");
     expect(window.localStorage.getItem("ecom.csv-description-mode")).toBe("wrap");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "更多操作" }),
+      ).not.toBeInTheDocument(),
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "查看完整描述：CSV 商品" }));
     const dialog = await screen.findByRole("dialog");
@@ -388,7 +395,10 @@ describe("TaskCsvPreview", () => {
     );
     expect(await screen.findByText(/匹配 1 \/ 共 2 行/)).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: /缺价格/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^筛选/ }));
+    const filterPanel = await screen.findByRole("dialog", { name: "筛选" });
+    fireEvent.click(within(filterPanel).getByRole("checkbox", { name: /缺价格/ }));
+    fireEvent.click(within(filterPanel).getByRole("button", { name: "应用" }));
     await waitFor(() =>
       expect(
         fetchMock.mock.calls.some(([input]) => String(input).includes("missing=price")),
@@ -552,5 +562,358 @@ describe("TaskCsvPreview", () => {
       expect(writeText).toHaveBeenCalledWith("https://example.test/p/1"),
     );
     expect(await screen.findByText("已复制商品页链接")).toBeInTheDocument();
+  });
+
+  it("uses the full display panel, persists visible columns and keeps legacy width keys", async () => {
+    localStorage.setItem(
+      "ecom.table.task-csv-preview.columns.v1",
+      JSON.stringify({ name: 240 }),
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        Response.json({
+          task_id: "web-1",
+          state: "FINISHED",
+          live: false,
+          columns: ["name", "brand", "source_url"],
+          rows: [
+            {
+              name: "CSV 商品",
+              brand: "Fixture",
+              source_url: "https://example.test/p/1",
+            },
+          ],
+          total: 1,
+          matched_total: 1,
+          facets: {
+            missing_image: 0,
+            missing_price: 0,
+            missing_description: 0,
+          },
+          source: "products.csv",
+        }),
+      ),
+    );
+
+    renderWithQuery(<TaskCsvPreview taskId="web-1" live={false} />);
+    expect(
+      await screen.findByRole("columnheader", { name: /^品牌/ }),
+    ).toBeInTheDocument();
+    const handle = screen.getByRole("separator", { name: "调整「商品名」列宽" });
+    expect(handle).toHaveAttribute("aria-valuenow", "240");
+
+    fireEvent.click(screen.getByRole("button", { name: "显示选项" }));
+    const panel = await screen.findByRole("dialog", { name: "显示选项" });
+    expect(within(panel).getByRole("tab", { name: "显示列" })).toBeInTheDocument();
+    expect(within(panel).getByRole("tab", { name: "列顺序" })).toBeInTheDocument();
+    expect(within(panel).getByRole("tab", { name: "列宽" })).toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("checkbox", { name: "品牌" }));
+    expect(
+      screen.queryByRole("columnheader", { name: /^品牌/ }),
+    ).not.toBeInTheDocument();
+    expect(
+      JSON.parse(
+        localStorage.getItem("ecom.table.task-csv-preview.visible.v1") ?? "{}",
+      ),
+    ).toMatchObject({ brand: false });
+
+    fireEvent.click(within(panel).getByRole("button", { name: "恢复全部默认" }));
+    expect(screen.getByRole("columnheader", { name: /^品牌/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole("separator", { name: "调整「商品名」列宽" }),
+    ).toHaveAttribute("aria-valuenow", "200");
+    expect(localStorage.getItem("ecom.table.task-csv-preview.columns.v1")).toBeNull();
+  });
+
+  it("applies CSV filters from the on-demand panel with removable chips and clear-in-place", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname.endsWith("/url-status")) {
+        return Response.json({
+          task_id: "web-1",
+          state: "FINISHED",
+          live: false,
+          url: "",
+          normalized_url: "",
+          status: "not_found",
+          notes: [],
+          csv: { available: true, source: "products.csv", match_total: 0, matches: [] },
+          items: { available: true, match_total: 0, matches: [] },
+        });
+      }
+      return Response.json({
+        task_id: "web-1",
+        state: "FINISHED",
+        live: false,
+        columns: ["name", "price_amount", "source_url"],
+        rows: [
+          {
+            name: "CSV 商品",
+            price_amount: "20",
+            source_url: "https://example.test/p/1",
+          },
+        ],
+        total: 2,
+        matched_total: 1,
+        facets: {
+          missing_image: 2,
+          missing_price: 1,
+          missing_description: 0,
+        },
+        source: "products.csv",
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithQuery(<TaskCsvPreview taskId="web-1" live={false} />);
+    await screen.findByRole("table", { name: "运行 CSV 预览" });
+    expect(screen.queryByRole("checkbox", { name: /缺价格/ })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^筛选/ }));
+    const panel = await screen.findByRole("dialog", { name: "筛选" });
+    const missingPrice = within(panel).getByRole("checkbox", { name: /缺价格/ });
+    expect(within(panel).getByText("(1)")).toBeInTheDocument();
+    fireEvent.click(missingPrice);
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([input]) => String(input).includes("missing=price")),
+      ).toBe(false),
+    );
+    fireEvent.click(within(panel).getByRole("button", { name: "应用" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([input]) => String(input).includes("missing=price")),
+      ).toBe(true),
+    );
+    expect(screen.queryByRole("dialog", { name: "筛选" })).not.toBeInTheDocument();
+    const chip = screen.getByRole("button", { name: "移除筛选：缺价格" });
+    expect(chip).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "筛选（已应用 1 项）" }),
+    ).toBeInTheDocument();
+
+    fireEvent.click(chip);
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls
+          .slice(1)
+          .some(
+            ([input]) =>
+              !String(input).includes("missing=price") &&
+              !String(input).includes("url-status"),
+          ),
+      ).toBe(true),
+    );
+    expect(
+      screen.queryByRole("button", { name: "移除筛选：缺价格" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^筛选/ }));
+    const reopened = await screen.findByRole("dialog", { name: "筛选" });
+    fireEvent.click(within(reopened).getByRole("checkbox", { name: /缺图片/ }));
+    fireEvent.click(within(reopened).getByRole("button", { name: "清除全部" }));
+    expect(screen.getByRole("dialog", { name: "筛选" })).toBeInTheDocument();
+    expect(
+      within(reopened).getByRole("checkbox", { name: /缺图片/ }),
+    ).not.toBeChecked();
+    expect(
+      fetchMock.mock.calls.some(([input]) => String(input).includes("missing=image")),
+    ).toBe(false);
+
+    fireEvent.change(within(reopened).getByLabelText("搜索范围"), {
+      target: { value: "name" },
+    });
+    fireEvent.change(within(reopened).getByRole("searchbox", { name: "关键词" }), {
+      target: { value: "robe" },
+    });
+    fireEvent.click(within(reopened).getByRole("button", { name: "应用" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([input]) => {
+          const request = new URL(String(input), "http://localhost");
+          return (
+            request.searchParams.get("q") === "robe" &&
+            request.searchParams.get("field") === "name"
+          );
+        }),
+      ).toBe(true),
+    );
+    expect(
+      screen.getByRole("button", { name: "移除筛选：关键词 robe" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "移除筛选：范围 商品名" }),
+    ).toBeInTheDocument();
+  });
+
+  it("paginates with the shared footer, supports page-size changes and resets page on change", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      const limit = Number(url.searchParams.get("limit") ?? "20");
+      const offset = Number(url.searchParams.get("offset") ?? "0");
+      return Response.json({
+        task_id: "web-1",
+        state: "FINISHED",
+        live: false,
+        columns: ["name", "source_url"],
+        rows: [
+          {
+            name: `Row ${offset}`,
+            source_url: `https://example.test/p/${offset}`,
+          },
+        ],
+        total: 45,
+        matched_total: 45,
+        facets: {
+          missing_image: 0,
+          missing_price: 0,
+          missing_description: 0,
+        },
+        source: "products.csv",
+        __limit: limit,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithQuery(<TaskCsvPreview taskId="web-1" live={false} />);
+    await screen.findByRole("table", { name: "运行 CSV 预览" });
+    expect(screen.getByText("第 1–20 行，共 45 行")).toBeInTheDocument();
+    const firstCsvCall = () =>
+      fetchMock.mock.calls
+        .map(([input]) => new URL(String(input), "http://localhost"))
+        .filter((url) => url.pathname.endsWith("/csv"));
+    expect(firstCsvCall()[0]?.searchParams.get("limit")).toBe("20");
+    expect(firstCsvCall()[0]?.searchParams.get("offset")).toBe("0");
+
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    await waitFor(() =>
+      expect(firstCsvCall().at(-1)?.searchParams.get("offset")).toBe("20"),
+    );
+    expect(screen.getByText("第 21–40 行，共 45 行")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("每页条数"), {
+      target: { value: "50" },
+    });
+    await waitFor(() =>
+      expect(firstCsvCall().at(-1)?.searchParams.get("limit")).toBe("50"),
+    );
+    expect(firstCsvCall().at(-1)?.searchParams.get("offset")).toBe("0");
+    expect(screen.getByText("第 1–45 行，共 45 行")).toBeInTheDocument();
+  });
+
+  it("shares toolbar, filters, page state and footer with fullscreen while mounting one table", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      const offset = Number(url.searchParams.get("offset") ?? "0");
+      return Response.json({
+        task_id: "web-1",
+        state: "FINISHED",
+        live: false,
+        columns: ["name", "source_url"],
+        rows: [
+          {
+            name: `Row ${offset}`,
+            source_url: `https://example.test/p/${offset}`,
+          },
+        ],
+        total: 45,
+        matched_total: 45,
+        facets: {
+          missing_image: 0,
+          missing_price: 0,
+          missing_description: 0,
+        },
+        source: "products.csv",
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithQuery(<TaskCsvPreview taskId="web-1" live={false} />);
+    await screen.findByRole("table", { name: "运行 CSV 预览" });
+    fireEvent.click(screen.getByRole("button", { name: "全屏查看 CSV 表格预览" }));
+    const dialog = await screen.findByRole("dialog", { name: "CSV 表格预览" });
+    expect(screen.getAllByRole("table", { name: "运行 CSV 预览" })).toHaveLength(1);
+    expect(
+      within(dialog).getByRole("searchbox", { name: "搜索 CSV 商品" }),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByRole("button", { name: "显示选项" }),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: /^筛选/ })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("每页条数")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "全屏查看 CSV 表格预览" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "下一页" }));
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.some(([input]) => String(input).includes("offset=20")),
+      ).toBe(true),
+    );
+    const callsBeforeClose = fetchMock.mock.calls.length;
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "关闭全屏 CSV 表格预览" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "CSV 表格预览" }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("table", { name: "运行 CSV 预览" })).toBeInTheDocument();
+    expect(screen.getByText("第 21–40 行，共 45 行")).toBeInTheDocument();
+    expect(fetchMock.mock.calls.length).toBe(callsBeforeClose);
+  });
+
+  it("opens preview settings from the more menu", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith("/api/system/preview-settings")) {
+          return Response.json({
+            thumbnails_enabled: true,
+            realtime_limit: 5,
+            realtime_batch_size: 50,
+            source_link_mode: "window",
+          });
+        }
+        if (url.startsWith("/api/system/image-proxy")) {
+          return Response.json({
+            mode: "auto",
+            proxy: null,
+            service_proxy_configured: false,
+          });
+        }
+        return Response.json({
+          task_id: "web-1",
+          state: "FINISHED",
+          live: false,
+          columns: ["name", "source_url"],
+          rows: [{ name: "CSV 商品", source_url: "https://example.test/p/1" }],
+          total: 1,
+          matched_total: 1,
+          facets: {
+            missing_image: 0,
+            missing_price: 0,
+            missing_description: 0,
+          },
+          source: "products.csv",
+        });
+      }),
+    );
+
+    renderWithQuery(<TaskCsvPreview taskId="web-1" live={false} />);
+    await screen.findByRole("table", { name: "运行 CSV 预览" });
+    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    const more = await screen.findByRole("dialog", { name: "更多操作" });
+    fireEvent.click(within(more).getByRole("button", { name: /预览设置/ }));
+    await waitFor(() =>
+      expect(
+        screen.getByText(/调整商品图片和原网页源码抓取的出口/),
+      ).toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: "关闭预览设置" })).toBeInTheDocument();
   });
 });

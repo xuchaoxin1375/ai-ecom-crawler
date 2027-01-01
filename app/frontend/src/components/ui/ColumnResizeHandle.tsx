@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -17,6 +18,10 @@ interface ColumnResizeHandleProps {
   maxWidth: number;
   /** Hide the visible hairline while keeping the resize hit area. */
   showLine?: boolean;
+  /** Last data column: the permanent hairline is hidden until hover/focus/drag. */
+  isLast?: boolean;
+  /** Double-click behavior: fit to content when supplied, otherwise reset to default. */
+  onAutoFit?: () => void;
   onPreview: (width: number) => void;
   onCommit: (width: number) => void;
   onReset: () => void;
@@ -38,15 +43,32 @@ export function ColumnResizeHandle({
   minWidth,
   maxWidth,
   showLine = true,
+  isLast = false,
+  onAutoFit,
   onPreview,
   onCommit,
   onReset,
 }: ColumnResizeHandleProps) {
   const dragRef = useRef<DragState | null>(null);
   const [active, setActive] = useState(false);
+  const onPreviewRef = useRef(onPreview);
 
-  const clamp = (value: number) =>
-    Math.round(Math.min(maxWidth, Math.max(minWidth, value)));
+  useEffect(() => {
+    onPreviewRef.current = onPreview;
+  }, [onPreview]);
+
+  const clamp = useCallback(
+    (value: number) => Math.round(Math.min(maxWidth, Math.max(minWidth, value))),
+    [maxWidth, minWidth],
+  );
+
+  const endDrag = useCallback((revert: boolean) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    dragRef.current = null;
+    setActive(false);
+    if (revert) onPreviewRef.current(drag.startWidth);
+  }, []);
 
   useEffect(() => {
     if (!active) return;
@@ -54,21 +76,38 @@ export function ColumnResizeHandle({
     const previousSelect = document.body.style.userSelect;
     document.body.style.cursor = "col-resize";
     document.body.style.userSelect = "none";
+    document.body.classList.add("col-resizing");
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || !dragRef.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      endDrag(true);
+    };
+    const onBlur = () => endDrag(true);
+    const onVisibility = () => {
+      if (document.hidden) endDrag(true);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       document.body.style.cursor = previousCursor;
       document.body.style.userSelect = previousSelect;
+      document.body.classList.remove("col-resizing");
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [active]);
-
-  function endDrag(revert: boolean) {
-    const drag = dragRef.current;
-    if (!drag) return;
-    dragRef.current = null;
-    setActive(false);
-    if (revert) onPreview(drag.startWidth);
-  }
+  }, [active, endDrag]);
 
   function handleKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    if (event.key === "Escape" && dragRef.current) {
+      event.preventDefault();
+      event.stopPropagation();
+      endDrag(true);
+      return;
+    }
+    if (dragRef.current) return;
     const step = event.shiftKey ? SHIFT_STEP : KEYBOARD_STEP;
     if (event.key === "ArrowLeft") {
       onCommit(clamp(width - step));
@@ -89,6 +128,7 @@ export function ColumnResizeHandle({
   function handlePointerDown(event: PointerEvent<HTMLButtonElement>) {
     if (event.button !== 0 || !event.isPrimary) return;
     event.preventDefault();
+    event.stopPropagation();
     event.currentTarget.focus();
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = {
@@ -118,6 +158,10 @@ export function ColumnResizeHandle({
     if (drag.lastWidth !== drag.startWidth) onCommit(drag.lastWidth);
   }
 
+  const doubleClickCopy = onAutoFit
+    ? "拖动调整列宽；双击按当前页内容自适应；Enter 恢复默认"
+    : "拖动调整列宽；双击或按 Enter 还原";
+
   return (
     <button
       type="button"
@@ -131,13 +175,16 @@ export function ColumnResizeHandle({
       aria-valuemax={maxWidth}
       aria-valuetext={`${Math.round(width)} 像素`}
       tabIndex={0}
-      title="拖动调整列宽；双击或按 Enter 还原"
+      title={doubleClickCopy}
       data-column-resizer={label}
+      data-active={active || undefined}
       className="col-resizer group/resizer absolute top-0 right-0 z-[1] flex h-full w-3 cursor-col-resize touch-none justify-end border-0 bg-transparent p-0 outline-none"
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => {
         event.preventDefault();
-        onReset();
+        event.stopPropagation();
+        if (onAutoFit) onAutoFit();
+        else onReset();
       }}
       onKeyDown={handleKeyDown}
       onPointerDown={handlePointerDown}
@@ -149,11 +196,11 @@ export function ColumnResizeHandle({
       <span
         aria-hidden="true"
         className={cn(
-          "absolute top-2 right-[5px] bottom-2 w-0.5 rounded-full bg-line-strong transition-[width,background-color] duration-150",
-          "group-hover/resizer:w-[3px] group-hover/resizer:bg-accent",
-          "group-focus-visible/resizer:w-[3px] group-focus-visible/resizer:bg-accent",
-          active && "w-[3px] bg-accent",
-          !showLine && "hidden",
+          "absolute top-2 right-[5px] bottom-2 w-0.5 rounded-full bg-line-strong transition-[width,background-color,opacity] duration-150",
+          "group-hover/resizer:w-[3px] group-hover/resizer:bg-accent group-hover/resizer:opacity-100",
+          "group-focus-visible/resizer:w-[3px] group-focus-visible/resizer:bg-accent group-focus-visible/resizer:opacity-100",
+          active && "w-[3px] bg-accent opacity-100",
+          !showLine || isLast ? "opacity-0" : "opacity-100",
         )}
       />
     </button>

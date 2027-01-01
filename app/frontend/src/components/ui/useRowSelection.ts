@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { invertSelectionIds } from "./selection";
 
 export interface RowSelection<T> {
   selectedKeys: ReadonlySet<string>;
@@ -8,6 +9,8 @@ export interface RowSelection<T> {
   isSelected: (row: T) => boolean;
   toggle: (key: string) => void;
   toggleVisible: (visibleRows: T[]) => void;
+  invertKeys: (keys: Iterable<string>) => void;
+  invertVisible: (visibleRows: T[]) => void;
   allSelected: (visibleRows: T[]) => boolean;
   someSelected: (visibleRows: T[]) => boolean;
   remove: (keys: Iterable<string>) => void;
@@ -67,8 +70,8 @@ export function useRowSelection<T>(
 
   function toggleVisible(visibleRows: T[]): void {
     const keys = visibleRows.map(keyOf);
-    const selectAll = keys.length > 0 && keys.every((key) => selectedKeys.has(key));
     setSelectedKeys((prev) => {
+      const selectAll = keys.length > 0 && keys.every((key) => prev.has(key));
       const next = new Set(prev);
       for (const key of keys) {
         if (selectAll) next.delete(key);
@@ -76,6 +79,16 @@ export function useRowSelection<T>(
       }
       return next;
     });
+  }
+
+  function invertKeys(keys: Iterable<string>): void {
+    const list = [...keys];
+    if (list.length === 0) return;
+    setSelectedKeys((prev) => invertSelectionIds(prev, list));
+  }
+
+  function invertVisible(visibleRows: T[]): void {
+    invertKeys(visibleRows.map(keyOf));
   }
 
   function remove(keys: Iterable<string>): void {
@@ -100,6 +113,8 @@ export function useRowSelection<T>(
     isSelected,
     toggle,
     toggleVisible,
+    invertKeys,
+    invertVisible,
     allSelected,
     someSelected,
     remove,

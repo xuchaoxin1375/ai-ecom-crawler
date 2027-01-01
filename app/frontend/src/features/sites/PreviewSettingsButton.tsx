@@ -4,31 +4,48 @@ import { useState } from "react";
 import { ImageProxyForm } from "../settings/ImageProxyForm";
 import { PreviewDisplayForm } from "../settings/PreviewDisplaySettings";
 import { cn } from "../../lib/cn";
+import { Button } from "../../components/ui/Button";
 
 /**
  * Open preview settings in place. The page-level settings area remains the
  * single source of truth for the form, but preview pages should not send the
  * user away from the data they are inspecting.
  */
-export function PreviewSettingsButton({ className }: { className?: string }) {
-  const [open, setOpen] = useState(false);
+export function PreviewSettingsButton({
+  className,
+  open: controlledOpen,
+  onOpenChange,
+  showTrigger = true,
+}: {
+  className?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  showTrigger?: boolean;
+}) {
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setInternalOpen(next);
+    onOpenChange?.(next);
+  };
 
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
-      <Dialog.Trigger asChild>
-        <button
-          type="button"
-          className={cn(
-            "inline-flex h-7 items-center gap-1 rounded-full border border-line bg-surface px-2.5 text-[11px] font-medium text-ink-2 hover:bg-surface-muted hover:text-ink",
-            className,
-          )}
-          title="调整预览代理、列表缩略图与实时数据加载"
-          aria-label="预览设置：图片、网页与列表"
-        >
-          <SlidersHorizontal size={13} aria-hidden="true" />
-          预览设置
-        </button>
-      </Dialog.Trigger>
+      {showTrigger ? (
+        <Dialog.Trigger asChild>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className={cn("gap-1.5", className)}
+            title="调整预览代理、列表缩略图与实时数据加载"
+            aria-label="预览设置：图片、网页与列表"
+          >
+            <SlidersHorizontal size={13} aria-hidden="true" />
+            预览设置
+          </Button>
+        </Dialog.Trigger>
+      ) : null}
       <Dialog.Portal>
         <Dialog.Overlay className="animate-overlay-in fixed inset-0 z-50 bg-ink/55" />
         <Dialog.Content className="animate-dialog-in fixed left-1/2 top-1/2 z-50 flex max-h-[92vh] w-[min(720px,calc(100vw-24px))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-overlay border border-line bg-surface shadow-overlay">
@@ -61,7 +78,7 @@ export function PreviewSettingsButton({ className }: { className?: string }) {
             </div>
             <p className="mt-4 border-t border-line pt-3 text-xs leading-5 text-ink-3">
               描述显示方式（单行／换行）在 CSV
-              表格表头直接切换；这里调整预览代理、列表缩略图、实时数据首批条数和滚动加载批量。
+              表格工具栏的更多操作中切换；这里调整预览代理、列表缩略图、实时数据首批条数和滚动加载批量。
             </p>
           </div>
         </Dialog.Content>

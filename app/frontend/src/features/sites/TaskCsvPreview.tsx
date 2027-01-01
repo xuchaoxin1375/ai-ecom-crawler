@@ -1,13 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import {
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Maximize2,
-  RefreshCw,
-} from "lucide-react";
+import { Copy, Maximize2, RefreshCw, SlidersHorizontal, X } from "lucide-react";
 import {
   getTaskCsv,
   getTaskUrlStatus,
@@ -20,11 +13,23 @@ import { useManualRefresh } from "../../lib/liveRefresh";
 import { cn } from "../../lib/cn";
 import { copyText } from "../../lib/clipboard";
 import { Button } from "../../components/ui/Button";
-import { DataTable, type DataTableColumn } from "../../components/ui/DataTable";
+import type { DataTableColumn } from "../../components/ui/DataTable";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { FullscreenTableDialog } from "../../components/ui/FullscreenTableDialog";
+import { InfoHint } from "../../components/ui/InfoHint";
+import { Select } from "../../components/ui/Input";
+import { ListTable } from "../../components/ui/ListTable";
 import { RowActionsMenu } from "../../components/ui/DropdownMenu";
+import { rowActionsColumn } from "../../components/ui/rowActions";
 import { SearchInput } from "../../components/ui/SearchInput";
+import { TableFilterPanel } from "../../components/ui/TableFilterPanel";
+import { TableFooter } from "../../components/ui/TableFooter";
+import { TablePagination } from "../../components/ui/TablePagination";
+import { TableScrollbar } from "../../components/ui/TableScrollbar";
+import type { ToolbarMoreSheetItem } from "../../components/ui/ToolbarMoreSheet";
+import type { ToolbarTier } from "../../components/ui/toolbarTier";
+import type { TableSort } from "../../components/ui/tablePreferences";
+import { useStickyFooterHeight } from "../../components/ui/useStickyFooterHeight";
 import { DescriptionModeToggle } from "./DescriptionModeToggle";
 import { ProductThumb } from "./ProductThumb";
 import { AttributePreviewDialog } from "./AttributePreviewDialog";
@@ -36,12 +41,16 @@ import {
 } from "../preview/PagePreviewProvider";
 import { PreviewSettingsButton } from "./PreviewSettingsButton";
 import { UrlStatusStrip } from "./UrlStatusStrip";
-import { useDescriptionMode, type DescriptionMode } from "./descriptionMode";
+import { useDescriptionMode } from "./descriptionMode";
 import { copyRowAsCsv, isCompleteHttpUrl } from "./csvSearch";
 import { htmlToText, previewImage } from "./site";
 import { usePreviewDisplaySettings } from "../../lib/previewSettings";
 
 const PAGE_SIZE = 20;
+const PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
+const PREVIEW_TOOLBAR_THRESHOLDS = { medium: 640, wide: 900 } as const;
+const CSV_PREVIEW_HELP =
+  "按导出的 9 列结构显示；商品图和图片链接分列，每个字段独立成列。运行中读取 products.jsonl，结束后读取 products.csv。描述去标签显示，可切换单行或换行，点击描述查看全文；支持关键词搜索、缺失筛选和表头排序，粘贴完整 URL 可核查采集状态；拖动表头右缘可调整列宽；点击“显示选项”可隐藏、排序或调整列宽。";
 
 const COLUMN_LABELS: Record<string, string> = {
   __image: "商品图",
@@ -69,15 +78,13 @@ const COLUMN_WIDTHS: Record<string, { width: number; minWidth: number }> = {
   source_url: { width: 260, minWidth: 180 },
 };
 
-type CsvSortKey = "source_url" | "name" | "price_amount" | "brand" | "category";
-
-const CSV_SORT_KEYS: Record<string, CsvSortKey> = {
-  source_url: "source_url",
-  name: "name",
-  price_amount: "price_amount",
-  brand: "brand",
-  category: "category",
-};
+const CSV_SORT_KEYS = new Set([
+  "source_url",
+  "name",
+  "price_amount",
+  "brand",
+  "category",
+]);
 
 const SEARCH_FIELDS: Array<{ value: TaskCsvField; label: string }> = [
   { value: "all", label: "全部字段" },
@@ -190,240 +197,6 @@ function CopyRowMenu({
   );
 }
 
-interface CsvPreviewTableProps {
-  taskId: string;
-  columns: string[];
-  rows: Record<string, unknown>[];
-  previewItems: TaskItem[];
-  descriptionMode: DescriptionMode;
-  showImageLink: boolean;
-  copiedUrl: string;
-  sortKey: CsvSortKey | null;
-  order: "asc" | "desc";
-  onSort: (key: string) => void;
-  onCopy: (value: string, label: string) => void;
-  onOpenPreview: (item: TaskItem, tab: "image" | "description") => void;
-  onOpenAttributes: (row: Record<string, unknown>, trigger: HTMLButtonElement) => void;
-  onCopyImageUrl: (url: string) => void;
-  fillHeight?: boolean;
-}
-
-function CsvPreviewTable({
-  taskId,
-  columns,
-  rows,
-  previewItems,
-  descriptionMode,
-  showImageLink,
-  copiedUrl,
-  sortKey,
-  order,
-  onSort,
-  onCopy,
-  onOpenPreview,
-  onOpenAttributes,
-  onCopyImageUrl,
-  fillHeight = false,
-}: CsvPreviewTableProps) {
-  const { sourceLinkMode } = usePreviewDisplaySettings();
-
-  function renderCell(
-    column: string,
-    row: Record<string, unknown>,
-    rowIndex: number,
-  ): ReactNode {
-    const productName = String(row.name || "商品");
-    if (column === "__image") {
-      const url = httpUrl(row.primary_image_url);
-      if (!url) return <span className="text-ink-3">—</span>;
-      return (
-        <ImagePreviewButton
-          imageUrl={url}
-          className="group relative block h-8 w-8 overflow-hidden rounded-control border border-line bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
-          title={`查看大图：${productName}`}
-          aria-label={`查看大图：${productName}`}
-          onOpenInternal={() => {
-            const preview = previewItems[rowIndex];
-            if (preview) onOpenPreview(preview, "image");
-          }}
-        >
-          <ProductThumb
-            src={url}
-            alt={productName}
-            taskId={taskId}
-            className="h-full w-full transition-transform duration-150 group-hover:scale-105"
-          />
-        </ImagePreviewButton>
-      );
-    }
-
-    if (column === "primary_image_url") {
-      const url = httpUrl(row[column]);
-      if (!url) return <span className="text-ink-3">—</span>;
-      return (
-        <div className="flex min-w-0 flex-col gap-1">
-          <a
-            className="block max-w-full truncate font-mono text-[10px] leading-4 text-accent hover:underline"
-            href={url}
-            target="_blank"
-            rel="noreferrer"
-            title={url}
-          >
-            {url}
-          </a>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <button
-              type="button"
-              className="inline-flex items-center gap-0.5 rounded-control px-1 py-0.5 text-[10px] font-medium text-accent hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-              title="复制图片链接"
-              aria-label={`复制图片链接：${productName}`}
-              onClick={() => onCopyImageUrl(url)}
-            >
-              <Copy size={10} aria-hidden="true" />
-              {copiedUrl === url ? "已复制" : "复制"}
-            </button>
-            {showImageLink ? (
-              <ImagePreviewButton
-                imageUrl={url}
-                className="inline-flex items-center text-[10px] font-medium leading-4 text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-                title={`查看大图：${productName}`}
-                aria-label={`预览图片：${productName}`}
-                onOpenInternal={() => {
-                  const preview = previewItems[rowIndex];
-                  if (preview) onOpenPreview(preview, "image");
-                }}
-              >
-                图片
-              </ImagePreviewButton>
-            ) : null}
-          </div>
-        </div>
-      );
-    }
-
-    if (column === "source_url") {
-      const url = httpUrl(row[column]);
-      if (!url) return displayValue(row[column]);
-      return (
-        <div className="flex min-w-0 items-center gap-1">
-          <PagePreviewLink
-            href={url}
-            taskId={taskId}
-            className="block min-w-0 break-all text-[10px] leading-4 text-accent hover:underline"
-            title={url}
-            plain={sourceLinkMode === "tab"}
-          >
-            {url}
-          </PagePreviewLink>
-          {sourceLinkMode === "tab" && taskId && (
-            <TaskPagePreviewButton url={url} taskId={taskId} />
-          )}
-        </div>
-      );
-    }
-
-    if (column === "description_html") {
-      const descriptionText = htmlToText(row[column]);
-      if (!descriptionText) return "—";
-      return (
-        <button
-          type="button"
-          className={cn(
-            "block w-full text-left hover:text-accent",
-            descriptionMode === "wrap"
-              ? "whitespace-pre-wrap break-words"
-              : "truncate hover:underline",
-          )}
-          title="点击在窗口中查看完整描述"
-          aria-label={`查看完整描述：${productName}`}
-          onClick={() => {
-            const preview = previewItems[rowIndex];
-            if (preview) onOpenPreview(preview, "description");
-          }}
-        >
-          {descriptionText}
-        </button>
-      );
-    }
-
-    if (column === "attributes" && String(row[column] || "").trim()) {
-      return (
-        <button
-          type="button"
-          className="block w-full truncate text-left hover:text-accent hover:underline"
-          title="点击查看属性结构与 JSON"
-          aria-label={`查看属性：${productName}`}
-          onClick={(event) => onOpenAttributes(row, event.currentTarget)}
-        >
-          {String(row[column])}
-        </button>
-      );
-    }
-
-    return displayValue(row[column]);
-  }
-
-  const displayColumns = columns.includes("primary_image_url")
-    ? columns.flatMap((column) =>
-        column === "primary_image_url" ? ["__image", column] : [column],
-      )
-    : columns;
-  const tableColumns: DataTableColumn<Record<string, unknown>>[] = displayColumns.map(
-    (column) => {
-      const label = COLUMN_LABELS[column] || column;
-      const size = COLUMN_WIDTHS[column] ?? { width: 160, minWidth: 100 };
-      return {
-        key: column,
-        header: label,
-        label,
-        width: size.width,
-        minWidth: size.minWidth,
-        cellClassName: column === "__image" ? "px-1" : undefined,
-        align: column === "price_amount" ? "right" : undefined,
-        sortable: Boolean(CSV_SORT_KEYS[column]),
-        cell: (row) => renderCell(column, row, rows.indexOf(row)),
-      };
-    },
-  );
-  tableColumns.push({
-    key: "__actions",
-    header: "操作",
-    label: "操作",
-    width: 60,
-    minWidth: 60,
-    resizable: false,
-    sticky: "right",
-    headerClassName: "bg-surface-muted",
-    cell: (row) => (
-      <CopyRowMenu
-        row={row}
-        columns={columns}
-        productName={String(row.name || "商品")}
-        onCopy={onCopy}
-      />
-    ),
-  });
-
-  return (
-    <DataTable
-      caption="运行 CSV 预览"
-      columns={tableColumns}
-      rows={rows}
-      rowKey={(row) =>
-        String(row.__csvKey ?? `${String(row.source_url || "")}-${rows.indexOf(row)}`)
-      }
-      sort={sortKey ? { key: sortKey, direction: order } : null}
-      onSort={onSort}
-      resizeKey="task-csv-preview"
-      headerAppearance="preview"
-      headerTopClassName="top-0"
-      tableClassName="text-xs"
-      cellPaddingClassName="px-3 py-2"
-      scrollerClassName={fillHeight ? "h-full min-h-0 overflow-auto" : undefined}
-    />
-  );
-}
-
 interface TaskCsvPreviewProps {
   taskId: string;
   live: boolean;
@@ -436,12 +209,17 @@ export function TaskCsvPreview({
   cleared: clearedProp,
 }: TaskCsvPreviewProps) {
   const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState(PAGE_SIZE);
   const [searchDraft, setSearchDraft] = useState("");
   const [appliedQuery, setAppliedQuery] = useState("");
   const [field, setField] = useState<TaskCsvField>("all");
   const [missing, setMissing] = useState<string[]>([]);
-  const [sortKey, setSortKey] = useState<CsvSortKey | null>(null);
-  const [order, setOrder] = useState<"asc" | "desc">("asc");
+  const [sort, setSort] = useState<TableSort>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [draftQuery, setDraftQuery] = useState("");
+  const [draftField, setDraftField] = useState<TaskCsvField>("all");
+  const [draftMissing, setDraftMissing] = useState<string[]>([]);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [previewItem, setPreviewItem] = useState<TaskItem | null>(null);
   const [previewTab, setPreviewTab] = useState<"image" | "description">("image");
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -457,17 +235,33 @@ export function TaskCsvPreview({
   const copyResetRef = useRef<number | null>(null);
   const copyNoticeResetRef = useRef<number | null>(null);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
   const composingRef = useRef(false);
+  const [setStickyFooterElement] = useStickyFooterHeight();
   const [descriptionMode, setDescriptionMode] = useDescriptionMode();
-  const { thumbnailsEnabled, ready: previewSettingsReady } =
-    usePreviewDisplaySettings();
+  const {
+    thumbnailsEnabled,
+    sourceLinkMode,
+    ready: previewSettingsReady,
+  } = usePreviewDisplaySettings();
   const showImageLink = previewSettingsReady && !thumbnailsEnabled;
   const { refreshing, runRefresh } = useManualRefresh();
 
   const cleared = Boolean(clearedProp);
   const missingValue = [...missing].sort().join(",");
+  const sortColumnKey = sort?.key ?? null;
   const sortParam: TaskCsvSort =
-    sortKey === "source_url" ? "source" : (sortKey ?? "source");
+    sortColumnKey && sortColumnKey !== "source_url" && CSV_SORT_KEYS.has(sortColumnKey)
+      ? (sortColumnKey as TaskCsvSort)
+      : "source";
+  const order = sort?.direction ?? "asc";
+  const searchActive = Boolean(appliedQuery.trim()) || missing.length > 0;
+  const filtersActive =
+    Boolean(appliedQuery.trim()) || field !== "all" || missing.length > 0;
+  const appliedCount =
+    (appliedQuery.trim() ? 1 : 0) + (field !== "all" ? 1 : 0) + missing.length;
+  const fieldLabel =
+    SEARCH_FIELDS.find((option) => option.value === field)?.label ?? "全部字段";
 
   function applySearchValue(value: string) {
     setAppliedQuery(value.trim());
@@ -484,7 +278,30 @@ export function TaskCsvPreview({
     setPage(0);
   }
 
-  function clearAll() {
+  function prepareFilterDraft() {
+    setDraftQuery(appliedQuery);
+    setDraftField(field);
+    setDraftMissing([...missing]);
+  }
+
+  function handleFilterOpenChange(next: boolean) {
+    if (next) prepareFilterDraft();
+    setFilterOpen(next);
+  }
+
+  function applyFilterDraft() {
+    const nextQuery = draftQuery.trim();
+    setAppliedQuery(nextQuery);
+    setSearchDraft(nextQuery);
+    setField(draftField);
+    setMissing([...draftMissing]);
+    setPage(0);
+  }
+
+  function clearFilterAll() {
+    setDraftQuery("");
+    setDraftField("all");
+    setDraftMissing([]);
     setSearchDraft("");
     setAppliedQuery("");
     setField("all");
@@ -492,34 +309,41 @@ export function TaskCsvPreview({
     setPage(0);
   }
 
-  function toggleMissing(key: string) {
-    const next = missing.includes(key)
-      ? missing.filter((item) => item !== key)
-      : [...missing, key];
-    setMissing(next);
-    applySearch();
-  }
-
-  function changeField(next: TaskCsvField) {
-    setField(next);
-    applySearch();
-  }
-
-  function handleSort(key: string) {
-    const nextKey = CSV_SORT_KEYS[key];
-    if (!nextKey) return;
+  function clearKeywordFilter() {
+    setSearchDraft("");
+    setAppliedQuery("");
+    setDraftQuery("");
     setPage(0);
-    if (sortKey !== nextKey) {
-      setSortKey(nextKey);
-      setOrder("asc");
-      return;
-    }
-    if (order === "asc") {
-      setOrder("desc");
-      return;
-    }
-    setSortKey(null);
-    setOrder("asc");
+  }
+
+  function clearFieldFilter() {
+    setField("all");
+    setDraftField("all");
+    setPage(0);
+  }
+
+  function removeMissingFilter(key: string) {
+    setMissing((current) => current.filter((item) => item !== key));
+    setDraftMissing((current) => current.filter((item) => item !== key));
+    setPage(0);
+  }
+
+  function toggleDraftMissing(key: string) {
+    setDraftMissing((current) =>
+      current.includes(key)
+        ? current.filter((item) => item !== key)
+        : [...current, key],
+    );
+  }
+
+  function handleSortChange(next: TableSort) {
+    setSort(next);
+    setPage(0);
+  }
+
+  function changePageSize(next: number) {
+    setPageSize(next);
+    setPage(0);
   }
 
   function showCsvRow(url: string) {
@@ -527,6 +351,9 @@ export function TaskCsvPreview({
     setAppliedQuery(url);
     setField("source_url");
     setMissing([]);
+    setDraftQuery(url);
+    setDraftField("source_url");
+    setDraftMissing([]);
     setPage(0);
   }
 
@@ -603,11 +430,19 @@ export function TaskCsvPreview({
         return;
       }
       event.preventDefault();
-      searchRoot?.querySelector("input")?.focus();
+      if (searchRoot) {
+        searchRoot.querySelector("input")?.focus();
+        return;
+      }
+      if (!cleared) {
+        prepareFilterDraft();
+        setFilterOpen(true);
+      }
     }
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Shortcut reads the latest applied filters when the inline search is collapsed.
+  }, [cleared, field, appliedQuery, missing, filterOpen]);
 
   useEffect(() => {
     return () => {
@@ -626,6 +461,7 @@ export function TaskCsvPreview({
       "task-csv",
       taskId,
       page,
+      pageSize,
       live ? "live" : "final",
       appliedQuery,
       field,
@@ -637,8 +473,8 @@ export function TaskCsvPreview({
       getTaskCsv(
         taskId,
         {
-          limit: PAGE_SIZE,
-          offset: page * PAGE_SIZE,
+          limit: pageSize,
+          offset: page * pageSize,
           q: appliedQuery,
           field,
           missing: missingValue ? missingValue.split(",") : [],
@@ -665,12 +501,17 @@ export function TaskCsvPreview({
   const payload = query.data;
   const total = cleared ? 0 : (payload?.total ?? 0);
   const matchedTotal = cleared ? 0 : (payload?.matched_total ?? total);
-  const pageCount = Math.max(1, Math.ceil(matchedTotal / PAGE_SIZE));
-  if (page > pageCount - 1) {
-    setPage(pageCount - 1);
-  }
+  const pageCount = Math.max(1, Math.ceil(matchedTotal / pageSize));
   const currentPage = Math.min(page, pageCount - 1);
-  const rows = cleared
+
+  useEffect(() => {
+    if (page > pageCount - 1) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setPage(Math.max(0, pageCount - 1));
+    }
+  }, [page, pageCount]);
+
+  const rows: Record<string, unknown>[] = cleared
     ? []
     : (payload?.rows ?? []).map((row, index) => ({
         ...row,
@@ -684,98 +525,201 @@ export function TaskCsvPreview({
     missing_price: 0,
     missing_description: 0,
   };
-  const searchActive = Boolean(appliedQuery.trim()) || missing.length > 0;
   const awaitingFinalSnapshot = !live && query.isFetching && query.isPlaceholderData;
+  const hasPayload = Boolean(payload);
+  const showLoadingState = !cleared && query.isPending && !hasPayload;
+  const rangeStart = matchedTotal === 0 ? 0 : currentPage * pageSize + 1;
+  const rangeEnd = Math.min((currentPage + 1) * pageSize, matchedTotal);
+  const toolbarStatus = searchActive
+    ? `匹配 ${formatNumber(matchedTotal)} / 共 ${formatNumber(total)} 行`
+    : `共 ${formatNumber(total)} 行`;
+  const footerSummary =
+    matchedTotal === 0
+      ? "共 0 行"
+      : `第 ${formatNumber(rangeStart)}–${formatNumber(rangeEnd)} 行，共 ${formatNumber(total)} 行${
+          searchActive ? `（匹配 ${formatNumber(matchedTotal)} 行）` : ""
+        }`;
+  const fitUnavailableReason = query.isPending
+    ? "正在读取数据，加载完成后可用"
+    : rows.length === 0
+      ? "当前页没有可测量行，读取数据后可用"
+      : null;
 
-  function renderFilterBar() {
-    if (cleared) return null;
-    return (
-      <div className="flex flex-col gap-2 border-b border-line px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center">
-        <div ref={searchWrapRef} className="w-full min-w-0 sm:max-w-md">
-          <SearchInput
-            density="sm"
-            value={searchDraft}
-            onChange={(event) => setSearchDraft(event.target.value)}
-            onClear={clearSearch}
-            onBlur={applySearch}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                applySearch();
-              }
-            }}
-            onCompositionStart={() => {
-              composingRef.current = true;
-            }}
-            onCompositionEnd={(event) => {
-              composingRef.current = false;
-              setSearchDraft(event.currentTarget.value);
-              applySearchValue(event.currentTarget.value);
-            }}
-            placeholder="搜索 URL、商品名、品牌、分类；粘贴完整 URL 可核查采集状态"
-            aria-label="搜索 CSV 商品"
-            aria-keyshortcuts="/"
-            title="按 / 聚焦搜索"
-            clearLabel="清空 CSV 搜索"
+  function renderCell(
+    column: string,
+    row: Record<string, unknown>,
+    rowIndex: number,
+  ): ReactNode {
+    const productName = String(row.name || "商品");
+    if (column === "__image") {
+      const url = httpUrl(row.primary_image_url);
+      if (!url) return <span className="text-ink-3">—</span>;
+      return (
+        <ImagePreviewButton
+          imageUrl={url}
+          className="group relative block h-8 w-8 overflow-hidden rounded-control border border-line bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
+          title={`查看大图：${productName}`}
+          aria-label={`查看大图：${productName}`}
+          onOpenInternal={() => {
+            const preview = previewItems[rowIndex];
+            if (preview) openPreview(preview, "image");
+          }}
+        >
+          <ProductThumb
+            src={url}
+            alt={productName}
+            taskId={taskId}
+            className="h-full w-full transition-transform duration-150 group-hover:scale-105"
           />
-        </div>
+        </ImagePreviewButton>
+      );
+    }
 
-        <label className="flex items-center gap-1.5 text-[11px] text-ink-3">
-          <span className="hidden sm:inline">范围</span>
-          <select
-            aria-label="搜索范围"
-            className="h-7 max-w-[150px] rounded-control border border-line-strong bg-surface px-2 text-[11px] text-ink"
-            value={field}
-            onChange={(event) => changeField(event.target.value as TaskCsvField)}
+    if (column === "primary_image_url") {
+      const url = httpUrl(row[column]);
+      if (!url) return <span className="text-ink-3">—</span>;
+      return (
+        <div className="flex min-w-0 flex-col gap-1">
+          <a
+            className="block max-w-full truncate font-mono text-[10px] leading-4 text-accent hover:underline"
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            title={url}
           >
-            {SEARCH_FIELDS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {MISSING_OPTIONS.map((option) => {
-            const active = missing.includes(option.key);
-            const count = facets[option.facet] ?? 0;
-            return (
-              <button
-                key={option.key}
-                type="button"
-                aria-pressed={active}
-                title={`${option.label}（${formatNumber(count)} 行）`}
-                className={cn(
-                  "inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium",
-                  active
-                    ? "border-accent/30 bg-accent-soft text-accent"
-                    : "border-line bg-surface text-ink-2 hover:bg-surface-muted",
-                )}
-                onClick={() => toggleMissing(option.key)}
+            {url}
+          </a>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <button
+              type="button"
+              className="inline-flex items-center gap-0.5 rounded-control px-1 py-0.5 text-[10px] font-medium text-accent hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+              title="复制图片链接"
+              aria-label={`复制图片链接：${productName}`}
+              onClick={() => void copyImageUrl(url)}
+            >
+              <Copy size={10} aria-hidden="true" />
+              {copiedUrl === url ? "已复制" : "复制"}
+            </button>
+            {showImageLink ? (
+              <ImagePreviewButton
+                imageUrl={url}
+                className="inline-flex items-center text-[10px] font-medium leading-4 text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                title={`查看大图：${productName}`}
+                aria-label={`预览图片：${productName}`}
+                onOpenInternal={() => {
+                  const preview = previewItems[rowIndex];
+                  if (preview) openPreview(preview, "image");
+                }}
               >
-                {active ? <Check size={11} aria-hidden="true" /> : null}
-                {option.label}
-                <span className="tabular text-ink-3">({formatNumber(count)})</span>
-              </button>
-            );
-          })}
+                图片
+              </ImagePreviewButton>
+            ) : null}
+          </div>
         </div>
+      );
+    }
 
-        <div className="flex flex-wrap items-center gap-2 text-xs text-ink-3 sm:ml-auto">
-          <span className="tabular">
-            {searchActive
-              ? `匹配 ${formatNumber(matchedTotal)} / 共 ${formatNumber(total)} 行`
-              : `共 ${formatNumber(total)} 行`}
-          </span>
-          {searchActive ? (
-            <Button size="sm" variant="ghost" onClick={clearAll}>
-              清除搜索与筛选
-            </Button>
-          ) : null}
+    if (column === "source_url") {
+      const url = httpUrl(row[column]);
+      if (!url) return displayValue(row[column]);
+      return (
+        <div className="flex min-w-0 items-center gap-1">
+          <PagePreviewLink
+            href={url}
+            taskId={taskId}
+            className="block min-w-0 break-all text-[10px] leading-4 text-accent hover:underline"
+            title={url}
+            plain={sourceLinkMode === "tab"}
+          >
+            {url}
+          </PagePreviewLink>
+          {sourceLinkMode === "tab" && taskId && (
+            <TaskPagePreviewButton url={url} taskId={taskId} />
+          )}
         </div>
-      </div>
+      );
+    }
+
+    if (column === "description_html") {
+      const descriptionText = htmlToText(row[column]);
+      if (!descriptionText) return "—";
+      return (
+        <button
+          type="button"
+          className={cn(
+            "block w-full text-left hover:text-accent",
+            descriptionMode === "wrap"
+              ? "whitespace-pre-wrap break-words"
+              : "truncate hover:underline",
+          )}
+          title="点击在窗口中查看完整描述"
+          aria-label={`查看完整描述：${productName}`}
+          onClick={() => {
+            const preview = previewItems[rowIndex];
+            if (preview) openPreview(preview, "description");
+          }}
+        >
+          {descriptionText}
+        </button>
+      );
+    }
+
+    if (column === "attributes" && String(row[column] || "").trim()) {
+      return (
+        <button
+          type="button"
+          className="block w-full truncate text-left hover:text-accent hover:underline"
+          title="点击查看属性结构与 JSON"
+          aria-label={`查看属性：${productName}`}
+          onClick={(event) => openAttributes(row, event.currentTarget)}
+        >
+          {String(row[column])}
+        </button>
+      );
+    }
+
+    return displayValue(row[column]);
+  }
+
+  function buildColumns(): DataTableColumn<Record<string, unknown>>[] {
+    const displayColumns = columns.includes("primary_image_url")
+      ? columns.flatMap((column) =>
+          column === "primary_image_url" ? ["__image", column] : [column],
+        )
+      : columns;
+    const tableColumns: DataTableColumn<Record<string, unknown>>[] = displayColumns.map(
+      (column) => {
+        const label = COLUMN_LABELS[column] || column;
+        const size = COLUMN_WIDTHS[column] ?? { width: 160, minWidth: 100 };
+        return {
+          key: column,
+          header: label,
+          label,
+          width: size.width,
+          minWidth: size.minWidth,
+          hideable: true,
+          cellClassName: column === "__image" ? "px-1" : undefined,
+          align: column === "price_amount" ? "right" : undefined,
+          sortable: CSV_SORT_KEYS.has(column),
+          cell: (row) => renderCell(column, row, rows.indexOf(row)),
+        };
+      },
     );
+    tableColumns.push(
+      rowActionsColumn<Record<string, unknown>>({
+        cell: (row) => (
+          <div className="flex items-center justify-end">
+            <CopyRowMenu
+              row={row}
+              columns={columns}
+              productName={String(row.name || "商品")}
+              onCopy={(value, label) => void copyValue(value, label)}
+            />
+          </div>
+        ),
+      }),
+    );
+    return tableColumns;
   }
 
   function renderUrlStatus() {
@@ -797,164 +741,380 @@ export function TaskCsvPreview({
     );
   }
 
-  function renderPreviewTable(fillHeight = false) {
-    return (
-      <CsvPreviewTable
-        taskId={taskId}
-        columns={columns}
-        rows={rows}
-        previewItems={previewItems}
-        descriptionMode={descriptionMode}
-        showImageLink={showImageLink}
-        copiedUrl={copiedUrl}
-        sortKey={sortKey}
-        order={order}
-        onSort={handleSort}
-        onCopy={(value, label) => void copyValue(value, label)}
-        onOpenPreview={openPreview}
-        onOpenAttributes={openAttributes}
-        onCopyImageUrl={(url) => void copyImageUrl(url)}
-        fillHeight={fillHeight}
-      />
-    );
-  }
-
-  function renderPagination() {
-    return (
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3 sm:px-5">
-        <p className="text-xs text-ink-3">
-          共 {formatNumber(total)} 行
-          {searchActive ? `；匹配 ${formatNumber(matchedTotal)} 行` : ""}；数据源{" "}
-          {payload?.source || "—"}。
-        </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            disabled={currentPage === 0}
-            onClick={() => setPage(Math.max(0, currentPage - 1))}
-          >
-            <ChevronLeft size={13} aria-hidden="true" />
-            上一页
-          </Button>
-          <span className="text-xs text-ink-3 tabular">
-            {currentPage + 1} / {pageCount}
-          </span>
-          <Button
-            size="sm"
-            disabled={currentPage + 1 >= pageCount}
-            onClick={() => setPage(Math.min(pageCount - 1, currentPage + 1))}
-          >
-            下一页
-            <ChevronRight size={13} aria-hidden="true" />
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  function renderToolbarActions(includeFullscreen: boolean) {
+  function renderFilterFields(tier: ToolbarTier) {
     return (
       <>
-        <DescriptionModeToggle value={descriptionMode} onChange={setDescriptionMode} />
-        <PreviewSettingsButton />
-        <Button
-          size="sm"
-          onClick={() => void runRefresh(() => query.refetch())}
-          disabled={refreshing || cleared}
-          title={cleared ? "结果已清理，无法重新读取 CSV" : undefined}
-        >
-          <RefreshCw
-            className={refreshing ? "animate-spin" : undefined}
-            size={13}
-            aria-hidden="true"
+        <div className="flex flex-col gap-1.5 text-xs text-ink-2">
+          <span className="font-medium text-ink">关键词</span>
+          <SearchInput
+            value={draftQuery}
+            onChange={(event) => setDraftQuery(event.target.value)}
+            onClear={() => setDraftQuery("")}
+            placeholder="搜索 URL、商品名、品牌、分类；粘贴完整 URL 可核查采集状态"
+            aria-label={tier === "compact" ? "搜索 CSV 商品" : "关键词"}
+            clearLabel="清空筛选关键词"
+            density="sm"
+            inputClassName="h-10 lg:h-8"
           />
-          刷新
-        </Button>
-        {includeFullscreen ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => setFullscreenOpen(true)}
-            disabled={!rows.length}
-            aria-label="全屏查看 CSV 表格预览"
-            title="全屏查看 CSV 表格预览"
+        </div>
+        <div className="flex flex-col gap-1.5 text-xs text-ink-2">
+          <span className="font-medium text-ink">搜索范围</span>
+          <Select
+            aria-label="搜索范围"
+            className="h-10 w-full text-xs lg:h-8"
+            value={draftField}
+            onChange={(event) => setDraftField(event.target.value as TaskCsvField)}
           >
-            <Maximize2 size={13} aria-hidden="true" />
-            全屏
-          </Button>
-        ) : null}
+            {SEARCH_FIELDS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <fieldset className="flex flex-col gap-1.5">
+          <legend className="text-xs font-medium text-ink">缺失条件</legend>
+          <p className="text-[11px] leading-4 text-ink-3">
+            命中任一缺失条件；计数基于当前任务全部数据行。
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {MISSING_OPTIONS.map((option) => {
+              const checked = draftMissing.includes(option.key);
+              const count = facets[option.facet] ?? 0;
+              return (
+                <label
+                  key={option.key}
+                  className={cn(
+                    "inline-flex min-h-10 cursor-pointer items-center gap-1.5 rounded-control border px-2.5 text-xs font-medium lg:min-h-8",
+                    checked
+                      ? "border-accent/30 bg-accent-soft text-accent"
+                      : "border-line bg-surface text-ink-2 hover:bg-surface-muted",
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    className="h-4 w-4 accent-accent"
+                    checked={checked}
+                    onChange={() => toggleDraftMissing(option.key)}
+                  />
+                  {option.label}
+                  <span className="tabular text-ink-3">({formatNumber(count)})</span>
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
       </>
     );
   }
 
-  return (
-    <section className="rounded-panel border border-line bg-surface">
-      <div className="flex flex-col gap-3 border-b border-line px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h2 className="text-[17px] leading-6 font-semibold text-ink">CSV 表格预览</h2>
-          <p className="mt-0.5 text-xs leading-5 text-ink-3">
-            按导出的 9 列结构显示；商品图和图片链接分列，每个字段独立成列。运行中读取
-            products.jsonl，结束后读取
-            products.csv。描述去标签显示，可切换单行或换行，点击描述查看全文；支持关键词搜索、缺失筛选和表头排序，粘贴完整
-            URL 可核查采集状态；拖动表头右缘可调整列宽。
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {renderToolbarActions(true)}
-        </div>
+  function renderFilterChips() {
+    if (!filtersActive) return null;
+    return (
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-line bg-surface px-4 py-2 text-xs">
+        {appliedQuery.trim() ? (
+          <button
+            type="button"
+            className="inline-flex min-h-7 max-w-full items-center gap-1 rounded-full border border-line bg-surface-muted px-2 text-[11px] font-medium text-ink-2 hover:text-ink"
+            aria-label={`移除筛选：关键词 ${appliedQuery.trim()}`}
+            onClick={clearKeywordFilter}
+          >
+            <span className="max-w-[220px] truncate">
+              关键词：{appliedQuery.trim()}
+            </span>
+            <X size={11} aria-hidden="true" />
+          </button>
+        ) : null}
+        {field !== "all" ? (
+          <button
+            type="button"
+            className="inline-flex min-h-7 items-center gap-1 rounded-full border border-line bg-surface-muted px-2 text-[11px] font-medium text-ink-2 hover:text-ink"
+            aria-label={`移除筛选：范围 ${fieldLabel}`}
+            onClick={clearFieldFilter}
+          >
+            范围：{fieldLabel}
+            <X size={11} aria-hidden="true" />
+          </button>
+        ) : null}
+        {MISSING_OPTIONS.filter((option) => missing.includes(option.key)).map(
+          (option) => (
+            <button
+              key={option.key}
+              type="button"
+              className="inline-flex min-h-7 items-center gap-1 rounded-full border border-line bg-surface-muted px-2 text-[11px] font-medium text-ink-2 hover:text-ink"
+              aria-label={`移除筛选：${option.label}`}
+              onClick={() => removeMissingFilter(option.key)}
+            >
+              {option.label}
+              <X size={11} aria-hidden="true" />
+            </button>
+          ),
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="ml-auto gap-1"
+          onClick={clearFilterAll}
+        >
+          清除搜索与筛选
+        </Button>
       </div>
+    );
+  }
 
-      {!fullscreenOpen ? (
-        <>
-          {renderFilterBar()}
-          {renderUrlStatus()}
-        </>
-      ) : null}
-
-      {query.isError && !cleared ? (
-        <div className="px-4 pt-4">
-          <ErrorNotice
-            title="读取 CSV 预览失败"
-            message={
-              query.error instanceof Error ? query.error.message : "暂时无法读取 CSV。"
-            }
-            compact
-            onRetry={() => void query.refetch()}
+  function renderFooter(sticky: boolean) {
+    return (
+      <TableFooter
+        footerRef={sticky ? setStickyFooterElement : undefined}
+        sticky={sticky}
+        scrollbar={<TableScrollbar targetRef={scrollerRef} label="横向滚动 CSV 预览" />}
+        summary={footerSummary}
+        pageSize={{
+          value: pageSize,
+          options: PAGE_SIZE_OPTIONS,
+          onChange: changePageSize,
+        }}
+        pagination={
+          <TablePagination
+            page={currentPage + 1}
+            totalPages={pageCount}
+            onPageChange={(next) => setPage(next - 1)}
+            label="CSV 预览分页"
           />
-        </div>
-      ) : null}
+        }
+      />
+    );
+  }
 
-      {rows.length ? (
-        fullscreenOpen ? (
-          <p className="px-5 py-8 text-sm text-ink-3">全屏查看中…</p>
-        ) : (
+  function renderEmptyState() {
+    if (cleared) {
+      return (
+        <p className="px-5 py-8 text-sm text-ink-3">
+          采集结果已清理，CSV 和明细文件已移除；运行摘要仍保留。
+        </p>
+      );
+    }
+    return (
+      <div className="px-5 py-8 text-sm text-ink-3">
+        <p>
+          {query.isPending || awaitingFinalSnapshot
+            ? live
+              ? "正在读取 CSV…"
+              : "运行已结束，正在更新结果…"
+            : filtersActive
+              ? "没有匹配的商品行。"
+              : live
+                ? "还没有可预览的 CSV 行；运行中会自动刷新。"
+                : "本次运行没有 CSV 数据。"}
+        </p>
+        {filtersActive ? (
+          <div className="mt-4">
+            <Button size="sm" onClick={clearFilterAll}>
+              清除搜索与筛选
+            </Button>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  function renderPreviewList(inFullscreen: boolean) {
+    return (
+      <ListTable
+        tableKey="task-csv-preview"
+        caption="运行 CSV 预览"
+        columns={buildColumns()}
+        rows={rows}
+        rowKey={(row) => String(row.__csvKey ?? String(row.source_url || ""))}
+        manualSorting
+        sort={sort}
+        onSortChange={handleSortChange}
+        defaultSort={null}
+        displayOptionsMode="full"
+        showViewToggle={false}
+        toolbarThresholds={PREVIEW_TOOLBAR_THRESHOLDS}
+        fitUnavailableReason={fitUnavailableReason}
+        status={toolbarStatus}
+        className={inFullscreen ? "flex h-full min-h-0 flex-col" : undefined}
+        toolbarStart={(tier) => (
           <>
-            {renderPreviewTable()}
-            {renderPagination()}
+            {tier !== "compact" ? (
+              <div ref={searchWrapRef} className="w-40 min-w-0 sm:w-56 lg:w-64">
+                <SearchInput
+                  value={searchDraft}
+                  onChange={(event) => setSearchDraft(event.target.value)}
+                  onClear={clearSearch}
+                  onBlur={applySearch}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      applySearch();
+                    }
+                  }}
+                  onCompositionStart={() => {
+                    composingRef.current = true;
+                  }}
+                  onCompositionEnd={(event) => {
+                    composingRef.current = false;
+                    setSearchDraft(event.currentTarget.value);
+                    applySearchValue(event.currentTarget.value);
+                  }}
+                  placeholder="搜索 URL、商品名、品牌、分类"
+                  aria-label="搜索 CSV 商品"
+                  aria-keyshortcuts="/"
+                  title="按 / 聚焦搜索"
+                  clearLabel="清空 CSV 搜索"
+                  density="sm"
+                  inputClassName="h-10 lg:h-8"
+                />
+              </div>
+            ) : null}
+            <TableFilterPanel
+              label="筛选"
+              open={filterOpen}
+              onOpenChange={handleFilterOpenChange}
+              onBeforeOpen={prepareFilterDraft}
+              activeCount={appliedCount}
+              onApply={applyFilterDraft}
+              onClear={clearFilterAll}
+              summary={
+                searchActive
+                  ? `匹配 ${formatNumber(matchedTotal)} / 共 ${formatNumber(total)} 行`
+                  : `共 ${formatNumber(total)} 行`
+              }
+            >
+              {renderFilterFields(tier)}
+            </TableFilterPanel>
           </>
-        )
+        )}
+        toolbarEnd={(tier) => (
+          <>
+            <Button
+              size="sm"
+              variant="secondary"
+              className="gap-1.5"
+              onClick={() => void runRefresh(() => query.refetch())}
+              disabled={refreshing || cleared}
+              aria-label={tier === "compact" ? "刷新" : undefined}
+              title={cleared ? "结果已清理，无法重新读取 CSV" : "重新读取 CSV 数据"}
+            >
+              <RefreshCw
+                className={refreshing ? "animate-spin" : undefined}
+                size={13}
+                aria-hidden="true"
+              />
+              {tier === "compact" ? null : "刷新"}
+            </Button>
+            {!inFullscreen && tier === "wide" ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setFullscreenOpen(true)}
+                disabled={!rows.length}
+                aria-label="全屏查看 CSV 表格预览"
+                title="全屏查看 CSV 表格预览"
+              >
+                <Maximize2 size={13} aria-hidden="true" />
+                全屏
+              </Button>
+            ) : null}
+          </>
+        )}
+        moreActions={(tier) => {
+          const items: ToolbarMoreSheetItem[] = [];
+          if (!inFullscreen && tier !== "wide") {
+            items.push({
+              id: "fullscreen",
+              label: "全屏",
+              ariaLabel: "全屏查看 CSV 表格预览",
+              icon: <Maximize2 size={15} aria-hidden="true" />,
+              description: "全屏查看 CSV 表格预览",
+              disabled: !rows.length,
+              disabledReason: "当前没有可全屏查看的行",
+              onSelect: () => setFullscreenOpen(true),
+            });
+          }
+          items.push({
+            id: "preview-settings",
+            label: "预览设置",
+            icon: <SlidersHorizontal size={15} aria-hidden="true" />,
+            description: "图片代理、缩略图与实时加载",
+            onSelect: () => setSettingsOpen(true),
+          });
+          return items;
+        }}
+        moreSections={
+          <div className="flex flex-col gap-2 rounded-control border border-line bg-surface-muted p-3">
+            <span className="text-xs font-semibold text-ink-3">描述显示</span>
+            <DescriptionModeToggle
+              value={descriptionMode}
+              onChange={setDescriptionMode}
+              className="flex w-full [&>button]:flex-1"
+            />
+          </div>
+        }
+        subHeader={
+          <>
+            {renderFilterChips()}
+            {lookupUrl ? <div className="shrink-0">{renderUrlStatus()}</div> : null}
+          </>
+        }
+        empty={renderEmptyState()}
+        headerAppearance="preview"
+        headerTopClassName="top-0"
+        tableClassName="text-xs"
+        cellPaddingClassName="px-3 py-2"
+        scrollerClassName={
+          inFullscreen ? "h-full min-h-0 flex-1 overflow-auto" : undefined
+        }
+        scrollContainerRef={scrollerRef}
+        footer={inFullscreen ? undefined : hasPayload ? renderFooter(true) : undefined}
+      />
+    );
+  }
+
+  const previewMeta = `共 ${formatNumber(total)} 行${
+    searchActive ? `；匹配 ${formatNumber(matchedTotal)} 行` : ""
+  }；数据源 ${payload?.source || "—"}`;
+
+  return (
+    <section className="table-card overflow-clip rounded-panel border border-line bg-surface">
+      <header className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 pt-3 pb-1 sm:px-5">
+        <h2 className="text-[17px] leading-6 font-semibold text-ink">CSV 表格预览</h2>
+        <InfoHint content={CSV_PREVIEW_HELP} label="CSV 表格预览说明" />
+        <span className="ml-auto min-w-0 truncate text-xs text-ink-3">
+          来源运行 {taskId}
+          {payload?.source ? ` · 数据源 ${payload.source}` : ""}
+        </span>
+      </header>
+
+      {cleared ? (
+        renderEmptyState()
+      ) : showLoadingState ? (
+        <p className="px-5 py-8 text-sm text-ink-3">
+          {live ? "正在读取 CSV…" : "运行已结束，正在更新结果…"}
+        </p>
       ) : (
         <>
-          <p className="px-5 py-8 text-sm text-ink-3">
-            {cleared
-              ? "采集结果已清理，CSV 和明细文件已移除；运行摘要仍保留。"
-              : query.isPending || awaitingFinalSnapshot
-                ? live
-                  ? "正在读取 CSV…"
-                  : "运行已结束，正在更新结果…"
-                : searchActive
-                  ? "没有匹配的商品行。"
-                  : live
-                    ? "还没有可预览的 CSV 行；运行中会自动刷新。"
-                    : "本次运行没有 CSV 数据。"}
-          </p>
-          {searchActive && !cleared ? (
-            <div className="px-5 pb-5">
-              <Button size="sm" onClick={clearAll}>
-                清除搜索与筛选
-              </Button>
+          {query.isError ? (
+            <div className="px-4 pt-4">
+              <ErrorNotice
+                title="读取 CSV 预览失败"
+                message={
+                  query.error instanceof Error
+                    ? query.error.message
+                    : "暂时无法读取 CSV。"
+                }
+                compact
+                onRetry={() => void query.refetch()}
+              />
             </div>
           ) : null}
+          {!fullscreenOpen ? (
+            renderPreviewList(false)
+          ) : (
+            <p className="px-5 py-8 text-sm text-ink-3">全屏查看中…</p>
+          )}
         </>
       )}
 
@@ -962,24 +1122,18 @@ export function TaskCsvPreview({
         open={fullscreenOpen}
         onOpenChange={setFullscreenOpen}
         title="CSV 表格预览"
-        description={
-          <>
-            共 {formatNumber(total)} 行
-            {searchActive ? `；匹配 ${formatNumber(matchedTotal)} 行` : ""}；数据源{" "}
-            {payload?.source || "—"}。商品图和图片链接分列，拖动表头右缘可调整列宽。
-          </>
-        }
-        actions={renderToolbarActions(false)}
-        footer={renderPagination()}
+        description={previewMeta}
+        footer={hasPayload ? renderFooter(false) : undefined}
         closeLabel="关闭全屏 CSV 表格预览"
       >
-        <div className="flex h-full min-h-0 flex-col">
-          {renderFilterBar()}
-          {renderUrlStatus()}
-          <div className="min-h-0 flex-1">{renderPreviewTable(true)}</div>
-        </div>
+        <div className="flex h-full min-h-0 flex-col">{renderPreviewList(true)}</div>
       </FullscreenTableDialog>
 
+      <PreviewSettingsButton
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        showTrigger={false}
+      />
       <ProductPreviewDialog
         key={`${previewItem?.item_id ?? "none"}-${previewTab}-${previewOpen}`}
         open={previewOpen}

@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Route, useLocation } from "react-router-dom";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { WorkbenchRecentItem, WorkbenchRecentPage } from "../../lib/api";
 import { renderPage } from "../../test/renderPage";
 import { WorkbenchPage } from "./WorkbenchPage";
@@ -13,6 +13,14 @@ import {
 } from "./workbenchPageFixtures";
 
 setupWorkbenchPage();
+
+async function rowMenuAction(taskId: string, label: string | RegExp) {
+  const more = await screen.findByRole("button", {
+    name: new RegExp(`更多 ${taskId} 操作`),
+  });
+  fireEvent.pointerDown(more, { button: 0 });
+  fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+}
 
 function LocationProbe() {
   const location = useLocation();
@@ -332,7 +340,10 @@ it("selects recent runs and switches the bottom pane tabs", async () => {
   });
   fireEvent.click(checkbox);
   expect(screen.getByText(/已选/)).toHaveTextContent("已选 1 个运行");
-  expect(screen.getByRole("button", { name: "从最近隐藏" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "从最近隐藏" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
   expect(screen.getByRole("button", { name: "暂停所选" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "清除选择" }));
   expect(screen.queryByText(/已选/)).not.toBeInTheDocument();
@@ -522,7 +533,7 @@ it("opens the existing run configuration from the budget stop action", async () 
   fireEvent.mouseLeave(info);
   expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: "续采此运行 web-1" }));
+  await rowMenuAction("web-1", /续采此运行/);
   await screen.findByRole("tabpanel", { name: "运行配置" });
   expect(
     fetchMock.mock.calls.some(
@@ -550,4 +561,345 @@ it("shows a task export error without leaving the workbench", async () => {
       ([url]) => String(url) === "/api/workbench/tasks/n-1/export",
     ),
   ).toBe(true);
+});
+
+it("paginates recent runs through server limit/offset and resets to page one", async () => {
+  const items = Array.from({ length: 45 }, (_, index) => ({
+    ...recent.items[0],
+    task_id: `web-${index + 1}`,
+    node_id: null,
+    path: null,
+    definition_name: `Site ${String(index + 1).padStart(2, "0")}`,
+    state: "FINISHED",
+    outcome: "COMPLETED",
+    can_dismiss: true,
+  }));
+  const calls: Array<Record<string, string | null>> = [];
+  const fetchMock = stubFetch();
+  const fallback = fetchMock.getMockImplementation()!;
+  fetchMock.mockImplementation(async (input, init) => {
+    const url = String(input);
+    const parsed = new URL(url, "http://localhost");
+    if (parsed.pathname === "/api/workbench/recent") {
+      const params = Object.fromEntries(parsed.searchParams.entries());
+      calls.push(params);
+      const limit = Number(params.limit ?? 100);
+      const offset = Number(params.offset ?? 0);
+      const scoped =
+        params.scope === "running"
+          ? items.filter((item) => item.state === "RUNNING")
+          : items;
+      const query = (params.q ?? "").toLowerCase();
+      const filtered = query
+        ? scoped.filter((item) => item.definition_name?.toLowerCase().includes(query))
+        : scoped;
+      return Response.json({
+        ...recent,
+        total: filtered.length,
+        counts: { recent: 45, running: 0, queued: 0, removed: 0 },
+        items: filtered.slice(offset, offset + limit),
+      } satisfies WorkbenchRecentPage);
+    }
+    return fallback(input, init);
+  });
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  expect(
+    await screen.findByRole("row", { name: "运行 web-1，完成" }),
+  ).toBeInTheDocument();
+  expect(calls[0]).toMatchObject({ limit: "20", offset: "0" });
+  expect(screen.getByText("第 1–20 条，共 45 条")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "第 2 页" }));
+  expect(
+    await screen.findByRole("row", { name: "运行 web-21，完成" }),
+  ).toBeInTheDocument();
+  expect(calls.at(-1)).toMatchObject({ limit: "20", offset: "20" });
+  expect(screen.getByText("第 21–40 条，共 45 条")).toBeInTheDocument();
+
+  fireEvent.click(
+    within(screen.getByLabelText("最近运行")).getByRole("button", { name: /^运行中/ }),
+  );
+  await waitFor(() =>
+    expect(calls.at(-1)).toMatchObject({ scope: "running", offset: "0" }),
+  );
+  fireEvent.click(
+    within(screen.getByLabelText("最近运行")).getByRole("button", { name: /^最近/ }),
+  );
+  expect(
+    await screen.findByRole("row", { name: "运行 web-1，完成" }),
+  ).toBeInTheDocument();
+  expect(calls.at(-1)).toMatchObject({ scope: "recent", offset: "0" });
+
+  fireEvent.change(screen.getByLabelText("每页条数"), { target: { value: "50" } });
+  expect(calls.at(-1)).toMatchObject({ limit: "50", offset: "0" });
+  expect(screen.getByText("第 1–45 条，共 45 条")).toBeInTheDocument();
+
+  const search = screen.getByLabelText("搜索最近运行");
+  fireEvent.change(search, { target: { value: "Site 01" } });
+  fireEvent.keyDown(search, { key: "Enter" });
+  await waitFor(() =>
+    expect(calls.at(-1)).toMatchObject({ q: "Site 01", offset: "0", limit: "50" }),
+  );
+});
+
+it("offers selection scope actions, invert page and a disabled reason tooltip", async () => {
+  stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  await screen.findByRole("row", { name: "运行 web-1，运行中" });
+  fireEvent.click(screen.getByRole("button", { name: "选择范围" }));
+  const menu = await screen.findByRole("menu", { name: "选择范围" });
+  expect(menu).toHaveTextContent("已选 0");
+  expect(menu).toHaveTextContent("服务端分页仅支持选择当前页；跨页选择暂不支持。");
+  fireEvent.click(within(menu).getByRole("menuitem", { name: /全选本页（1）/ }));
+  expect(screen.getByRole("checkbox", { name: "选择运行 web-1" })).toBeChecked();
+
+  const bulk = screen.getByRole("region", { name: "批量操作" });
+  expect(bulk).toHaveTextContent("已选 1 个运行");
+  const hide = within(bulk).getByRole("button", { name: "从最近隐藏" });
+  expect(hide).toHaveAttribute("aria-disabled", "true");
+  expect(hide).not.toHaveAttribute("title");
+  fireEvent.focus(hide);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent(
+    "所选包含未结束运行，结束后才能隐藏",
+  );
+  fireEvent.keyDown(document, { key: "Escape" });
+
+  fireEvent.click(within(bulk).getByRole("button", { name: "反选当前页（1）" }));
+  await waitFor(() =>
+    expect(screen.getByRole("checkbox", { name: "选择运行 web-1" })).not.toBeChecked(),
+  );
+  expect(screen.queryByRole("region", { name: "批量操作" })).not.toBeInTheDocument();
+});
+
+it("opens the full display panel to hide columns, reorder, resize and reset", async () => {
+  stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  await screen.findByRole("row", { name: "运行 web-1，运行中" });
+  const trigger = screen.getByRole("button", { name: "显示选项" });
+  fireEvent.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: "显示选项" });
+  const recentTable = screen.getByRole("table", { name: "最近运行列表" });
+  fireEvent.click(within(dialog).getByRole("checkbox", { name: "代理" }));
+  expect(
+    within(recentTable).queryByRole("columnheader", { name: /代理/ }),
+  ).not.toBeInTheDocument();
+  expect(
+    JSON.parse(localStorage.getItem("ecom.table.workbench-recent.visible.v1") ?? "{}"),
+  ).toMatchObject({ proxy: false });
+
+  fireEvent.click(within(dialog).getByRole("tab", { name: "列顺序" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "上移任务" }));
+  expect(
+    JSON.parse(localStorage.getItem("ecom.table.workbench-recent.order.v1") ?? "[]"),
+  ).toEqual(expect.arrayContaining(["task", "status"]));
+  const order = JSON.parse(
+    localStorage.getItem("ecom.table.workbench-recent.order.v1") ?? "[]",
+  ) as string[];
+  expect(order.indexOf("task")).toBeLessThan(order.indexOf("status"));
+
+  fireEvent.click(within(dialog).getByRole("tab", { name: "列宽" }));
+  const separator = within(recentTable).getByRole("separator", {
+    name: "调整「状态」列宽",
+  });
+  expect(separator).toHaveAttribute("aria-valuenow", "118");
+  fireEvent.keyDown(separator, { key: "ArrowRight" });
+  expect(separator).toHaveAttribute("aria-valuenow", "126");
+  expect(
+    JSON.parse(localStorage.getItem("ecom.table.workbench-recent.columns.v1") ?? "{}"),
+  ).toMatchObject({ status: 126 });
+  expect(within(dialog).getByText("126px")).toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole("button", { name: "恢复默认列宽" }));
+  expect(separator).toHaveAttribute("aria-valuenow", "118");
+  expect(localStorage.getItem("ecom.table.workbench-recent.columns.v1")).toBeNull();
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "恢复全部默认" }));
+  expect(localStorage.getItem("ecom.table.workbench-recent.visible.v1")).toBeNull();
+  expect(localStorage.getItem("ecom.table.workbench-recent.order.v1")).toBeNull();
+  expect(
+    within(recentTable).getByRole("columnheader", { name: /代理/ }),
+  ).toBeInTheDocument();
+
+  fireEvent.click(within(dialog).getByRole("button", { name: "完成" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "显示选项" })).not.toBeInTheDocument(),
+  );
+  await waitFor(() => expect(trigger).toHaveFocus());
+});
+
+it("switches to card view, toggles detailed density and opens card detail", async () => {
+  stubFetch();
+  renderPage(
+    "/workbench",
+    { pathname: "/workbench" },
+    <WorkbenchPage />,
+    <Route path="/workbench/tasks/:nodeId" element={<div>任务详情页</div>} />,
+  );
+
+  await screen.findByRole("row", { name: "运行 web-1，运行中" });
+  fireEvent.click(screen.getByRole("button", { name: "卡片视图" }));
+  expect(screen.queryByRole("table", { name: "最近运行列表" })).not.toBeInTheDocument();
+  expect(localStorage.getItem("ecom.table.workbench-recent.view-mode.v1")).toBe("card");
+  const cards = screen.getAllByRole("listitem");
+  const card = cards.find(
+    (item) => item.getAttribute("aria-label") === "运行 web-1，运行中",
+  );
+  expect(card).toBeDefined();
+  expect(card).toHaveTextContent("fixture.example");
+  expect(card).not.toHaveTextContent("直连");
+  expect(
+    within(card!).getByRole("checkbox", { name: "选择运行 web-1" }),
+  ).toBeInTheDocument();
+  expect(
+    within(card!).getByRole("button", { name: "更多 web-1 操作" }),
+  ).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+  const more = await screen.findByRole("dialog", { name: "更多操作" });
+  expect(within(more).getByText("卡片显示")).toBeInTheDocument();
+  fireEvent.click(within(more).getByRole("button", { name: "详细" }));
+  const detailedCard = screen
+    .getAllByRole("listitem")
+    .find((item) => item.getAttribute("aria-label") === "运行 web-1，运行中")!;
+  expect(within(detailedCard).getByText("直连")).toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: /更多字段与操作/ }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(within(more).getByRole("button", { name: "简洁" }));
+  const compactAgain = screen
+    .getAllByRole("listitem")
+    .find((item) => item.getAttribute("aria-label") === "运行 web-1，运行中")!;
+  expect(within(compactAgain).queryByText("直连")).not.toBeInTheDocument();
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() =>
+    expect(screen.queryByRole("dialog", { name: "更多操作" })).not.toBeInTheDocument(),
+  );
+
+  const compactCard = screen
+    .getAllByRole("listitem")
+    .find((item) => item.getAttribute("aria-label") === "运行 web-1，运行中")!;
+  fireEvent.click(within(compactCard).getByRole("button", { name: /更多字段与操作/ }));
+  const panel = await screen.findByRole("dialog", {
+    name: /fixture\.example · 更多字段与操作/,
+  });
+  expect(panel).toHaveTextContent("直连");
+  expect(within(panel).getByRole("button", { name: /运行配置/ })).toBeInTheDocument();
+  fireEvent.click(within(panel).getByRole("button", { name: "查看详情" }));
+  expect(
+    await screen.findByText("任务详情页", {}, { timeout: 2000 }),
+  ).toBeInTheDocument();
+});
+
+it("shares row actions between the quick bubble and the keyboard context menu", async () => {
+  const fetchMock = stubFetch();
+  renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+
+  const row = await screen.findByRole("row", { name: "运行 web-1，运行中" });
+  const quickTrigger = within(row).getByLabelText("fixture.example web-1");
+  fireEvent.mouseEnter(quickTrigger);
+  const bubble = await screen.findByRole("menu", {
+    name: "fixture.example web-1 快捷操作",
+  });
+  expect(bubble.querySelectorAll("hr")).toHaveLength(1);
+  expect(bubble).toHaveTextContent("fixture.example · web-1 · 运行中");
+  fireEvent.click(within(bubble).getByRole("menuitem", { name: "暂停运行" }));
+  await waitFor(() =>
+    expect(
+      fetchMock.mock.calls.some(([url]) =>
+        String(url).includes("/api/tasks/web-1/pause"),
+      ),
+    ).toBe(true),
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("row", { name: /运行 web-1/ })).toHaveTextContent("暂停中"),
+  );
+
+  row.focus();
+  fireEvent.keyDown(row, { key: "ContextMenu" });
+  const menu = await screen.findByRole("menu", { name: "最近运行操作" });
+  const firstMenuItem = within(menu).getAllByRole("menuitem")[0];
+  expect(firstMenuItem).toBeDefined();
+  expect(firstMenuItem!).toHaveFocus();
+  fireEvent.keyDown(menu, { key: "Escape" });
+  await waitFor(() =>
+    expect(
+      screen.queryByRole("menu", { name: "最近运行操作" }),
+    ).not.toBeInTheDocument(),
+  );
+  await waitFor(() => expect(row).toHaveFocus());
+});
+
+it("uses toolbar tiering on compact containers and launches display options from 更多", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "clientWidth",
+  );
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+    configurable: true,
+    get: () => 600,
+  });
+  try {
+    stubFetch();
+    renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+    await screen.findByRole("row", { name: "运行 web-1，运行中" });
+    expect(screen.queryByRole("button", { name: "显示选项" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "选择范围" })).not.toBeInTheDocument();
+    const more = screen.getByRole("button", { name: "更多操作" });
+    fireEvent.click(more);
+    const sheet = await screen.findByRole("dialog", { name: "更多操作" });
+    expect(within(sheet).getByText("显示选项")).toBeInTheDocument();
+    expect(within(sheet).getByText("选择范围")).toBeInTheDocument();
+    fireEvent.click(within(sheet).getByRole("button", { name: /显示选项/ }));
+    expect(await screen.findByRole("dialog", { name: "显示选项" })).toBeInTheDocument();
+  } finally {
+    if (descriptor) {
+      Object.defineProperty(HTMLElement.prototype, "clientWidth", descriptor);
+    } else {
+      delete (HTMLElement.prototype as { clientWidth?: unknown }).clientWidth;
+    }
+  }
+});
+
+it("defaults to card view on narrow viewports and honors an explicit table preference", async () => {
+  const original = window.matchMedia;
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: vi.fn((query: string) => ({
+      matches: query.includes("max-width: 800px"),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  });
+  try {
+    stubFetch();
+    const { unmount } = renderPage(
+      "/workbench",
+      { pathname: "/workbench" },
+      <WorkbenchPage />,
+    );
+    expect(await screen.findAllByRole("listitem")).not.toHaveLength(0);
+    expect(
+      screen.queryByRole("table", { name: "最近运行列表" }),
+    ).not.toBeInTheDocument();
+    unmount();
+
+    localStorage.setItem("ecom.table.workbench-recent.view-mode.v1", "table");
+    renderPage("/workbench", { pathname: "/workbench" }, <WorkbenchPage />);
+    expect(
+      await screen.findByRole("table", { name: "最近运行列表" }),
+    ).toBeInTheDocument();
+  } finally {
+    if (original) {
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: original,
+      });
+    } else {
+      delete (window as unknown as { matchMedia?: unknown }).matchMedia;
+    }
+  }
 });

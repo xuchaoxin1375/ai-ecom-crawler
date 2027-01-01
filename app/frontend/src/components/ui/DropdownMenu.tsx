@@ -2,16 +2,9 @@ import { Fragment, type ReactNode } from "react";
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { MoreHorizontal, RefreshCw } from "lucide-react";
 import { cn } from "../../lib/cn";
+import type { RowActionItem } from "./rowActions";
 
-export interface RowActionItem {
-  key: string;
-  label: string;
-  icon?: ReactNode;
-  onSelect: () => void;
-  disabled?: boolean;
-  danger?: boolean;
-  hint?: string;
-}
+export type { RowActionItem } from "./rowActions";
 
 interface RowActionsMenuProps {
   label: string;
@@ -89,9 +82,9 @@ export function RowActionsMenu({
                     </span>
                   ) : null}
                   <span className="min-w-0 flex-1 truncate">{item.label}</span>
-                  {item.hint ? (
+                  {(item.disabledReason ?? item.hint) ? (
                     <span className="ml-2 shrink-0 text-[11px] text-ink-3">
-                      {item.hint}
+                      {item.disabledReason ?? item.hint}
                     </span>
                   ) : null}
                 </DropdownMenuPrimitive.Item>

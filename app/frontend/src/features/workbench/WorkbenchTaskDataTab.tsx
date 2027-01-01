@@ -327,22 +327,12 @@ export function WorkbenchTaskDataTab({
       </section>
 
       {current ? (
-        <section className="rounded-panel border border-line bg-surface">
-          <header className="border-b border-line px-4 py-3">
-            <h2 className="text-sm font-semibold text-ink">数据预览</h2>
-            <p className="mt-0.5 text-[11px] text-ink-3">
-              {manualTask
-                ? `来源运行 ${current.task_id} 的通用记录，按锁定输出列显示并支持关键词搜索。`
-                : `来源运行 ${current.task_id} 的原始 CSV，可按字段搜索和筛选。`}
-            </p>
-          </header>
-          <div className={manualTask ? "" : "px-4 py-4"}>
-            {manualTask ? (
-              <ManualRecordsPreview taskId={current.task_id} live={false} />
-            ) : (
-              <TaskCsvPreview taskId={current.task_id} live={false} />
-            )}
-          </div>
+        <section aria-label="数据预览">
+          {manualTask ? (
+            <ManualRecordsPreview taskId={current.task_id} live={false} />
+          ) : (
+            <TaskCsvPreview taskId={current.task_id} live={false} />
+          )}
         </section>
       ) : null}
 

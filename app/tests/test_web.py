@@ -1082,6 +1082,14 @@ class WebApiTests(unittest.TestCase):
             invalid.json()["error"]["code"], "INVALID_MISSING_FILTER"
         )
 
+        invalid_sort = self.client.get(
+            "/api/tasks/task-1/csv?sort=not_a_csv_field"
+        )
+        self.assertEqual(invalid_sort.status_code, 400)
+        self.assertEqual(
+            invalid_sort.json()["error"]["code"], "INVALID_SORT"
+        )
+
     def test_csv_preview_searches_live_jsonl(self) -> None:
         self.store.create_task(make_task("running-csv", state="RUNNING"))
         task_dir = self.out_root / "running-csv"

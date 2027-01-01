@@ -237,7 +237,11 @@ def run_viewport(
         url = join_url(base_url, path)
         console_errors.clear()
         page.on("console", on_console)
-        detail_view = "view=" in raw_path
+        # 旧任务详情页与代理详情页的 view= 参数会渲染 [role=tabpanel]；
+        # 工作台任务详情的 ?view=data 是普通页面页签，没有 tabpanel 容器。
+        detail_view = "view=" in raw_path and not urlsplit(raw_path).path.startswith(
+            "/workbench/tasks/"
+        )
         try:
             page.goto(url, wait_until="domcontentloaded", timeout=timeout)
             page.wait_for_selector("h1", timeout=timeout)

@@ -505,3 +505,94 @@ describe("DataTable compact view", () => {
     expect(screen.getByText("Alpha-a")).toBeInTheDocument();
   });
 });
+
+describe("DataTable shared header and width controls", () => {
+  it("calls auto-fit on double click, announces drag messages and marks unsorted columns", () => {
+    const onAutoFitColumn = vi.fn();
+    const sortableColumns = columns.map((column) =>
+      column.key === "name" ? { ...column, sortable: true } : column,
+    );
+    render(
+      <DataTable
+        caption="测试列表"
+        columns={sortableColumns}
+        rows={rows}
+        rowKey={(row) => row.id}
+        resizeKey="test-auto-fit"
+        onAutoFitColumn={onAutoFitColumn}
+        dragLiveMessage="已将“名称”列移动"
+      />,
+    );
+    const header = document.querySelector("thead th");
+    expect(header).toHaveAttribute("aria-sort", "none");
+    expect(header).toHaveAttribute("data-column-key", "name");
+    expect(screen.getByRole("status")).toHaveTextContent("已将“名称”列移动");
+
+    const handle = screen.getByRole("separator", { name: "调整「名称」列宽" });
+    fireEvent.doubleClick(handle);
+    expect(onAutoFitColumn).toHaveBeenCalledWith("name");
+  });
+
+  it("supports controlled widths and reset callback", () => {
+    const onColumnWidthsChange = vi.fn();
+    const onResetColumnWidths = vi.fn();
+    function Controlled() {
+      return (
+        <DataTable
+          caption="测试列表"
+          columns={columns}
+          rows={rows}
+          rowKey={(row) => row.id}
+          resizeKey="test-controlled"
+          columnWidths={{ name: 240, count: 100, actions: 52 }}
+          onColumnWidthsChange={onColumnWidthsChange}
+          onResetColumnWidths={onResetColumnWidths}
+        />
+      );
+    }
+    render(<Controlled />);
+    const handle = screen.getByRole("separator", { name: "调整「名称」列宽" });
+    expect(handle).toHaveAttribute("aria-valuenow", "240");
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(onColumnWidthsChange).toHaveBeenCalled();
+    fireEvent.keyDown(handle, { key: "Enter" });
+    expect(onColumnWidthsChange).toHaveBeenCalled();
+    expect(localStorage.getItem("ecom.table.test-controlled.columns.v1")).toBeNull();
+    expect(onResetColumnWidths).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes header drag props and row key handlers through", () => {
+    const onRowKeyDown = vi.fn((event: { key: string; preventDefault: () => void }) => {
+      if (event.key === "ContextMenu") event.preventDefault();
+    });
+    const onRowClick = vi.fn();
+    const dragProps = {
+      "data-column-key": "name",
+      onPointerDown: vi.fn(),
+      onClickCapture: vi.fn(),
+    };
+    render(
+      <DataTable
+        caption="测试列表"
+        columns={columns}
+        rows={rows}
+        rowKey={(row) => row.id}
+        getHeaderDragProps={(key) =>
+          key === "name" ? dragProps : { ...dragProps, "data-column-key": key }
+        }
+        onRowKeyDown={onRowKeyDown}
+        onRowClick={onRowClick}
+      />,
+    );
+    const header = document.querySelector("thead th");
+    expect(header).toHaveAttribute("data-column-key", "name");
+    fireEvent.pointerDown(header!);
+    expect(
+      dragProps.onPointerDown as unknown as ReturnType<typeof vi.fn>,
+    ).toHaveBeenCalled();
+    const row = screen.getByRole("row", { name: /Alpha/ });
+    fireEvent.keyDown(row, { key: "ContextMenu" });
+    expect(onRowKeyDown).toHaveBeenCalled();
+    expect(onRowClick).not.toHaveBeenCalled();
+  });
+});

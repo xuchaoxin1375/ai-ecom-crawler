@@ -5,16 +5,21 @@ interface DescriptionModeToggleProps {
   value: DescriptionMode;
   onChange: (mode: DescriptionMode) => void;
   label?: string;
+  className?: string;
 }
 
 export function DescriptionModeToggle({
   value,
   onChange,
   label = "描述显示方式",
+  className,
 }: DescriptionModeToggleProps) {
   return (
     <div
-      className="flex items-center gap-0.5 rounded-full border border-line bg-surface p-0.5"
+      className={cn(
+        "inline-flex h-10 items-center gap-0.5 rounded-control border border-line-strong bg-surface p-0.5 lg:h-8",
+        className,
+      )}
       role="group"
       aria-label={label}
     >
@@ -29,7 +34,7 @@ export function DescriptionModeToggle({
           type="button"
           aria-pressed={value === mode}
           className={cn(
-            "h-6 rounded-full px-2 text-[10.5px] font-medium",
+            "inline-flex h-full items-center justify-center rounded-[3px] px-2.5 text-xs font-medium transition-colors",
             value === mode
               ? "bg-accent-soft text-accent"
               : "text-ink-3 hover:bg-surface-muted hover:text-ink",

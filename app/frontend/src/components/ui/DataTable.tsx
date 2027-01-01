@@ -24,6 +24,7 @@ import {
 } from "./columnResize";
 import { selectionColumn, type TableSelection } from "./tableSelection";
 import type { TableDensity, TableSort } from "./tablePreferences";
+import type { ColumnHeaderDragProps } from "./useColumnOrderDrag";
 
 export interface TableCellContext {
   /** Compact view: render one primary line per cell. */
@@ -112,6 +113,19 @@ interface DataTableProps<T> {
   scrollContainerRef?: RefObject<HTMLDivElement | null>;
   onWidthsCustomizedChange?: (customized: boolean) => void;
   onResetWidthsReady?: (reset: () => void) => void;
+  /** Controlled column widths from useTablePreferences; legacy resizeKey mode stays intact. */
+  columnWidths?: Record<string, number>;
+  onColumnWidthsChange?: (widths: Record<string, number>) => void;
+  onResetColumnWidths?: () => void;
+  /** Double-click on a resize separator fits the column; omitted falls back to reset. */
+  onAutoFitColumn?: (key: string) => void;
+  /** Header drag props for column reordering (shared useColumnOrderDrag). */
+  getHeaderDragProps?: (key: string) => ColumnHeaderDragProps<string>;
+  dragLiveMessage?: string;
+  /** Lets the page observe the <table> for auto-fit measurement. */
+  tableRef?: RefObject<HTMLTableElement | null>;
+  /** Extra row key handler, e.g. ContextMenu/Shift+F10 for the shared row menu. */
+  onRowKeyDown?: (event: ReactKeyboardEvent<HTMLElement>, row: T) => void;
 }
 
 type RenderEntry<T> =
@@ -155,11 +169,25 @@ export function DataTable<T>({
   scrollContainerRef,
   onWidthsCustomizedChange,
   onResetWidthsReady,
+  columnWidths,
+  onColumnWidthsChange,
+  onResetColumnWidths,
+  onAutoFitColumn,
+  getHeaderDragProps,
+  dragLiveMessage,
+  tableRef: externalTableRef,
+  onRowKeyDown,
 }: DataTableProps<T>) {
   const tableColumns = selection
     ? [selectionColumn(selection, rows), ...columns]
     : columns;
-  const resizable = Boolean(resizeKey);
+  const selectColumn = tableColumns.find(
+    (column) =>
+      column.key === "__select" || column.key === "select" || column.sticky === "left",
+  );
+  const actionColumn = tableColumns.find((column) => column.sticky === "right");
+  const resizable = Boolean(resizeKey || columnWidths);
+  const controlledWidths = columnWidths !== undefined;
   const needsContainerWidth = resizable || mobileCards;
   const storageKey = resizeKey ? `ecom.table.${resizeKey}.columns.v1` : undefined;
   const specs: ColumnWidthSpec[] = resizable
@@ -171,13 +199,24 @@ export function DataTable<T>({
         resizable: column.resizable !== false && typeof column.width === "number",
       }))
     : [];
-  const { widths, commit, commitAll, resetAll, isCustomized } = useColumnWidths(
-    storageKey,
+  const internalWidths = useColumnWidths(
+    controlledWidths ? undefined : storageKey,
     specs,
   );
+  const widths = columnWidths ?? internalWidths.widths;
+  const isCustomized = controlledWidths
+    ? specs.some((spec) => spec.resizable && widths[spec.key] !== spec.defaultWidth)
+    : internalWidths.isCustomized;
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const tableRef = useRef<HTMLTableElement | null>(null);
+  const setTableElement = useCallback(
+    (node: HTMLTableElement | null) => {
+      tableRef.current = node;
+      if (externalTableRef) externalTableRef.current = node;
+    },
+    [externalTableRef],
+  );
   const colRefs = useRef(new Map<string, HTMLTableColElement>());
   const setScrollerNode = useCallback(
     (node: HTMLDivElement | null) => {
@@ -324,14 +363,24 @@ export function DataTable<T>({
     tableRef.current?.style.setProperty("min-width", `${Math.round(nextTotal)}px`);
   }
 
+  function commitAllWidths(next: Record<string, number>) {
+    if (controlledWidths) onColumnWidthsChange?.(next);
+    else internalWidths.commitAll(next);
+  }
+
+  function commitWidth(key: string, width: number) {
+    if (controlledWidths) onColumnWidthsChange?.({ ...widths, [key]: width });
+    else internalWidths.commit(key, width);
+  }
+
   function commitColumn(key: string, width: number) {
     if (!frozen) {
       const base = baseWidths();
       base[key] = width;
-      commitAll(base);
+      commitAllWidths(base);
       return;
     }
-    commit(key, width);
+    commitWidth(key, width);
   }
 
   function baselineWidths(): Record<string, number> {
@@ -354,14 +403,15 @@ export function DataTable<T>({
       return next[column.key] === baseline[column.key];
     });
     if (matchesBaseline) {
-      resetAll();
+      resetAllColumns();
       return;
     }
-    commit(key, target);
+    commitWidth(key, target);
   }
 
   function resetAllColumns() {
-    resetAll();
+    if (controlledWidths) onResetColumnWidths?.();
+    else internalWidths.resetAll();
   }
 
   useEffect(() => {
@@ -409,7 +459,7 @@ export function DataTable<T>({
   const headerTopClass =
     headerTopClassName ?? (resizable && overflowing ? "top-0" : "top-0 lg:top-14");
   const scrollerClass = cn(
-    "max-w-full",
+    "table-scroll max-w-full",
     resizable && !overflowing
       ? "overflow-x-auto lg:overflow-x-visible"
       : "overflow-x-auto",
@@ -442,6 +492,8 @@ export function DataTable<T>({
   }
 
   function handleRowKeyDown(event: ReactKeyboardEvent<HTMLElement>, row: T) {
+    onRowKeyDown?.(event, row);
+    if (event.defaultPrevented) return;
     if (!onRowClick || event.target !== event.currentTarget) return;
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
@@ -466,6 +518,16 @@ export function DataTable<T>({
     return "";
   }
 
+  const lastResizableColumn = [...tableColumns]
+    .reverse()
+    .find(
+      (column) =>
+        column !== selectColumn &&
+        column !== actionColumn &&
+        typeof column.width === "number" &&
+        column.resizable !== false,
+    );
+
   function renderHeaderCell(column: DataTableColumn<T>) {
     const width = columnWidth(column);
     const label = columnLabel(column);
@@ -477,6 +539,12 @@ export function DataTable<T>({
     const sorted = Boolean(column.sortable && onSort);
     const SortIcon =
       direction === "asc" ? ArrowUp : direction === "desc" ? ArrowDown : ArrowUpDown;
+    const isSelect = column === selectColumn;
+    const isAction = column === actionColumn;
+    const dragProps =
+      getHeaderDragProps && !isSelect && !isAction
+        ? getHeaderDragProps(column.key)
+        : undefined;
     const header = sorted ? (
       <button
         type="button"
@@ -485,6 +553,7 @@ export function DataTable<T>({
           column.align === "right" && "ml-auto justify-end",
         )}
         aria-label={`按「${label}」排序`}
+        title={`按「${label}」排序`}
         onClick={() => onSort?.(column.key)}
       >
         <span className="truncate">{headerContent}</span>
@@ -504,6 +573,12 @@ export function DataTable<T>({
           width={width}
           minWidth={column.minWidth ?? DEFAULT_COLUMN_MIN_WIDTH}
           maxWidth={column.maxWidth ?? DEFAULT_COLUMN_MAX_WIDTH}
+          isLast={column === lastResizableColumn}
+          onAutoFit={
+            onAutoFitColumn && !isSelect && !isAction
+              ? () => onAutoFitColumn(column.key)
+              : undefined
+          }
           onPreview={(next) => previewWidth(column.key, next)}
           onCommit={(next) => commitColumn(column.key, next)}
           onReset={() => resetColumn(column.key)}
@@ -514,19 +589,26 @@ export function DataTable<T>({
       <th
         key={column.key}
         scope="col"
+        data-column-key={column.key}
         aria-sort={
-          column.sortable && active
-            ? sort?.direction === "asc"
-              ? "ascending"
-              : "descending"
+          column.sortable
+            ? active
+              ? sort?.direction === "asc"
+                ? "ascending"
+                : "descending"
+              : "none"
             : undefined
         }
+        {...(dragProps ?? {})}
         className={cn(
           "sticky z-10 align-middle",
           headerCellClass,
           headerTopClass,
           stickyClasses(column, true),
           headerPadding,
+          isSelect && "col-check",
+          isAction && "col-actions",
+          dragProps && "cursor-grab select-none",
           column.align === "right" ? "text-right" : "text-left",
           column.headerClassName,
         )}
@@ -538,6 +620,8 @@ export function DataTable<T>({
   }
 
   function renderBodyCell(column: DataTableColumn<T>, content: ReactNode) {
+    const isSelect = column === selectColumn;
+    const isAction = column === actionColumn;
     return (
       <td
         key={column.key}
@@ -547,6 +631,8 @@ export function DataTable<T>({
           column.align === "right" ? "text-right tabular" : "text-left",
           column.sticky && "sticky",
           stickyClasses(column, false),
+          isSelect && "col-check",
+          isAction && "col-actions",
           column.cellClassName,
         )}
       >
@@ -555,11 +641,6 @@ export function DataTable<T>({
     );
   }
 
-  const selectColumn = tableColumns.find(
-    (column) =>
-      column.key === "__select" || column.key === "select" || column.sticky === "left",
-  );
-  const actionColumn = tableColumns.find((column) => column.sticky === "right");
   const dataColumns = tableColumns.filter(
     (column) => column !== selectColumn && column !== actionColumn,
   );
@@ -675,7 +756,9 @@ export function DataTable<T>({
                   onRowContextMenu ? (event) => onRowContextMenu(event, row) : undefined
                 }
                 onKeyDown={
-                  onRowClick ? (event) => handleRowKeyDown(event, row) : undefined
+                  onRowClick || onRowKeyDown
+                    ? (event) => handleRowKeyDown(event, row)
+                    : undefined
                 }
                 tabIndex={onRowClick ? 0 : undefined}
                 aria-label={rowAriaLabel?.(row)}
@@ -732,8 +815,17 @@ export function DataTable<T>({
       onScroll={onScrollerScroll}
       onWheel={onScrollerWheel}
     >
+      {dragLiveMessage !== undefined ? (
+        <span
+          className="sr-only"
+          aria-live="polite"
+          role={dragLiveMessage ? "status" : undefined}
+        >
+          {dragLiveMessage}
+        </span>
+      ) : null}
       <table
-        ref={tableRef}
+        ref={setTableElement}
         className={cn(
           "ecom-data-table w-full table-fixed border-separate border-spacing-0 text-sm",
           tableClassName,
@@ -770,7 +862,7 @@ export function DataTable<T>({
                   key={entry.id}
                   aria-hidden="true"
                   className={cn(
-                    "sticky z-10",
+                    "col-filler sticky z-10",
                     headerFillerClass,
                     headerTopClass,
                     headerPadding,
@@ -791,7 +883,7 @@ export function DataTable<T>({
                       <td
                         key={entry.id}
                         aria-hidden="true"
-                        className={cn(cellPadding, "border-b border-line")}
+                        className={cn(cellPadding, "col-filler border-b border-line")}
                       />
                     ) : (
                       <td
@@ -800,6 +892,8 @@ export function DataTable<T>({
                           cellPadding,
                           "border-b border-line",
                           entry.column.cellClassName,
+                          entry.column === selectColumn && "col-check",
+                          entry.column === actionColumn && "col-actions",
                           entry.column.sticky &&
                             cn("sticky", stickyClasses(entry.column, false)),
                         )}
@@ -844,7 +938,9 @@ export function DataTable<T>({
                       : undefined
                   }
                   onKeyDown={
-                    onRowClick ? (event) => handleRowKeyDown(event, row) : undefined
+                    onRowClick || onRowKeyDown
+                      ? (event) => handleRowKeyDown(event, row)
+                      : undefined
                   }
                   tabIndex={onRowClick ? 0 : undefined}
                   aria-label={rowAriaLabel?.(row)}
@@ -854,7 +950,7 @@ export function DataTable<T>({
                       <td
                         key={entry.id}
                         aria-hidden="true"
-                        className={cn(cellPadding, "border-b border-line")}
+                        className={cn(cellPadding, "col-filler border-b border-line")}
                       />
                     ) : (
                       renderBodyCell(entry.column, entry.column.cell(row, { compact }))

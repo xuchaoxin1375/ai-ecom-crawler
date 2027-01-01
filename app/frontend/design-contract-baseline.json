@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-16",
+  "updated": "2027-01-01",
   "policy": "docs/120-前端开发契约.md",
   "exceptions": [
     {
@@ -15,13 +15,6 @@
       "count": 1,
       "reason": "回收站列表仍为原生表格，含独立的行选择、恢复和清理操作。",
       "review": "回收站列表下一次改版时迁移 DataTable；新增列或操作前先迁移。"
-    },
-    {
-      "file": "src/features/sites/TaskCsvPreview.tsx",
-      "pattern": "select",
-      "count": 1,
-      "reason": "CSV 预览的每页条数选择器需要嵌入预览工具栏的紧凑尺寸。",
-      "review": "预览工具栏下一次改版时评估 Select 紧凑变体；不得新增原生选择器。"
     },
     {
       "file": "src/features/tasks/analysis/AnalysisDataTable.tsx",

@@ -388,6 +388,22 @@ class ManualRuntimeTests(ManualRuntimeTestBase):
             f"/api/tasks/{task.task_id}/csv?q=gamma&field=all&limit=10"
         ).json()
         self.assertEqual(searched["matched_total"], 1)
+        sorted_preview = client.get(
+            f"/api/tasks/{task.task_id}/csv?sort=标题&order=desc&limit=10"
+        )
+        self.assertEqual(sorted_preview.status_code, 200, sorted_preview.text)
+        self.assertEqual(
+            [row["标题"] for row in sorted_preview.json()["rows"]],
+            ["Gamma", "Beta", "Alpha", "=Delta"],
+        )
+        unknown_sort = client.get(
+            f"/api/tasks/{task.task_id}/csv?sort=不存在&limit=10"
+        )
+        self.assertEqual(unknown_sort.status_code, 200, unknown_sort.text)
+        self.assertEqual(
+            [row["标题"] for row in unknown_sort.json()["rows"]],
+            ["Alpha", "Beta", "Gamma", "=Delta"],
+        )
         download_csv = client.get(f"/api/tasks/{task.task_id}/download/csv")
         self.assertEqual(download_csv.status_code, 200, download_csv.text)
         self.assertTrue(download_csv.headers["content-type"].startswith("text/csv"))

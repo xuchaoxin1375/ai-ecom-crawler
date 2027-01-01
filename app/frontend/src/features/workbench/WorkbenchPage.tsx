@@ -32,6 +32,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Rows2,
   Rows3,
   ScrollText,
@@ -98,12 +99,45 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { ErrorNotice } from "../../components/ui/ErrorNotice";
 import { InlineNotice } from "../../components/ui/InlineNotice";
 import { RowActionsMenu } from "../../components/ui/DropdownMenu";
+import { Select } from "../../components/ui/Input";
 import { TableDisplayOptions } from "../../components/ui/TableDisplayOptions";
 import {
   TableViewToggle,
   type TableViewOption,
 } from "../../components/ui/TableViewToggle";
 import { useTablePreferences } from "../../components/ui/tablePreferences";
+import { BulkActionBar, type BulkAction } from "../../components/ui/BulkActionBar";
+import { CardDisplayModeToggle } from "../../components/ui/CardDisplayModeToggle";
+import {
+  SelectionScopeMenu,
+  type SelectionScopeItem,
+} from "../../components/ui/SelectionScopeMenu";
+import { TableCards } from "../../components/ui/TableCards";
+import { TableFooter } from "../../components/ui/TableFooter";
+import { TablePagination } from "../../components/ui/TablePagination";
+import { TableScrollbar } from "../../components/ui/TableScrollbar";
+import { ToolbarInlineAction } from "../../components/ui/ToolbarInlineAction";
+import {
+  ToolbarMoreSheet,
+  type ToolbarMoreSheetItem,
+} from "../../components/ui/ToolbarMoreSheet";
+import { RowContextMenu } from "../../components/ui/RowContextMenu";
+import { ViewModeToggle } from "../../components/ui/ViewModeToggle";
+import { useRowSelection } from "../../components/ui/useRowSelection";
+import { useColumnAutoFit } from "../../components/ui/useColumnAutoFit";
+import { useColumnOrderDrag } from "../../components/ui/useColumnOrderDrag";
+import { useStickyFooterHeight } from "../../components/ui/useStickyFooterHeight";
+import { useToolbarTier } from "../../components/ui/useToolbarTier";
+import { useCardDisplayMode } from "../../components/ui/useCardDisplayMode";
+import { useViewMode } from "../../components/ui/useViewMode";
+import {
+  tableCardDisplayModeKey,
+  tableViewModeKey,
+} from "../../components/ui/viewMode";
+import { planToolbarOverflow } from "../../components/ui/toolbarOverflow";
+import { clampPage } from "../../components/ui/pagination";
+import { summarizeSelection } from "../../components/ui/selection";
+import { shouldYieldNativeContextMenu } from "../../components/ui/rowActions";
 import { RealtimeProductTable } from "./RealtimeProductTable";
 import { useWorkbenchState, WORKBENCH_STATE_KEY } from "./useWorkbenchState";
 import {
@@ -218,6 +252,8 @@ function abortedRequestError(): Error {
   return error;
 }
 
+const RECENT_PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
+
 const TREE_DENSITY_OPTIONS: readonly TableViewOption<TreeDensity>[] = [
   {
     value: "standard",
@@ -269,12 +305,19 @@ export function WorkbenchPage() {
   const [scope, setScope] = useState<"recent" | "running" | "removed">("recent");
   const [queryDraft, setQueryDraft] = useState("");
   const [queryValue, setQueryValue] = useState("");
+  const [recentPage, setRecentPage] = useState(1);
+  const [recentPageSize, setRecentPageSize] = useState(20);
   const [treeSearch, setTreeSearch] = useState("");
-  const [selectedTaskIds, setSelectedTaskIds] = useState<Set<string>>(new Set());
   const [treeSelectionMode, setTreeSelectionMode] = useState(false);
   const [selectedNodeIds, setSelectedNodeIds] = useState<Set<string>>(new Set());
-  const [recentWidthsCustomized, setRecentWidthsCustomized] = useState(false);
-  const resetRecentWidthsRef = useRef<(() => void) | null>(null);
+  const [recentMoreOpen, setRecentMoreOpen] = useState(false);
+  const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
+  const [recentDisplayOpen, setRecentDisplayOpen] = useState(false);
+  const recentToolbarRef = useRef<HTMLDivElement | null>(null);
+  const recentMoreTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const recentTableRef = useRef<HTMLTableElement | null>(null);
+  const recentScrollRef = useRef<HTMLDivElement | null>(null);
+  const [setStickyFooterElement, stickyFooterHeight] = useStickyFooterHeight();
   const [treeWidth, setTreeWidth] = useState(() =>
     readStoredNumber(
       LAYOUT_KEYS.treeWidth,
@@ -328,6 +371,8 @@ export function WorkbenchPage() {
     x: number;
     y: number;
     item: WorkbenchRecentItem;
+    focusMode: "pointer" | "keyboard";
+    returnFocus: HTMLElement | null;
   } | null>(null);
   const [renameNode, setRenameNode] = useState<WorkbenchNode | null>(null);
   const [moveNode, setMoveNode] = useState<WorkbenchNode | null>(null);
@@ -395,15 +440,24 @@ export function WorkbenchPage() {
     refetchOnReconnect: "always",
     structuralSharing: false,
   });
-  const recentKey = `${scope}\u0000${queryValue}`;
+  const recentOffset = (Math.max(1, recentPage) - 1) * recentPageSize;
+  const recentKey = `${scope}\u0000${queryValue}\u0000${recentPageSize}\u0000${recentOffset}`;
   const recentQuery = useQuery({
-    queryKey: ["workbench-recent", scope, queryValue],
+    queryKey: ["workbench-recent", scope, queryValue, recentPageSize, recentOffset],
     queryFn: async ({ signal }) => {
       const controlSeq = control.beginQueryFetch();
       const sourceSeq = nextSourceRequestSeq();
       let data: WorkbenchRecentPage;
       try {
-        data = await getWorkbenchRecent({ scope, q: queryValue || undefined }, signal);
+        data = await getWorkbenchRecent(
+          {
+            scope,
+            q: queryValue || undefined,
+            limit: recentPageSize,
+            offset: recentOffset,
+          },
+          signal,
+        );
         if (!signal.aborted) recentFailuresRef.current = { key: recentKey, count: 0 };
       } catch (error) {
         if (!signal.aborted) {
@@ -721,6 +775,30 @@ export function WorkbenchPage() {
     treeQuery.isPending,
   ]);
   const recentItems = useMemo(() => visibleRecent?.items ?? [], [visibleRecent]);
+  const recentSelection = useRowSelection(
+    recentItems,
+    (item) => item.task_id,
+    `${scope}\u0000${queryValue}\u0000${recentPageSize}\u0000${recentOffset}`,
+  );
+  const recentTotal = baseVisibleRecent?.total ?? 0;
+  const recentTotalPages = Math.max(1, Math.ceil(recentTotal / recentPageSize));
+  const safeRecentPage = clampPage(recentPage, recentTotalPages);
+  useEffect(() => {
+    if (
+      recentQuery.isSuccess &&
+      !recentQuery.isPlaceholderData &&
+      recentPage !== safeRecentPage
+    ) {
+      // Clamp an out-of-range page after the total shrinks (for example after cleanup).
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setRecentPage(safeRecentPage);
+    }
+  }, [
+    recentPage,
+    recentQuery.isPlaceholderData,
+    recentQuery.isSuccess,
+    safeRecentPage,
+  ]);
   // 首次加载无显式选择时，底部面板默认跟随第一个未结束运行；显式参数或手动点击优先，且只尝试一次。
   useLayoutEffect(() => {
     if (autoRunSelectionRef.current) return;
@@ -855,12 +933,13 @@ export function WorkbenchPage() {
       !(node.current_run && isActiveState(node.current_run.state)),
   );
   const exportTaskId = selectedTaskId ?? selectedRun?.task_id ?? null;
-  const visibleSelected = recentItems.filter((item) =>
-    selectedTaskIds.has(item.task_id),
-  );
+  const visibleSelected = recentSelection.selectedRows;
   const allVisibleSelected =
-    recentItems.length > 0 && visibleSelected.length === recentItems.length;
-  const someVisibleSelected = visibleSelected.length > 0 && !allVisibleSelected;
+    recentItems.length > 0 && recentSelection.allSelected(recentItems);
+  const recentScopeSummary = summarizeSelection(
+    recentSelection.selectedKeys,
+    recentItems.map((item) => item.task_id),
+  );
   const bulkPauseIds = visibleSelected
     .filter((item) => item.state === "RUNNING")
     .map((item) => item.task_id);
@@ -1008,11 +1087,64 @@ export function WorkbenchPage() {
     });
   }
 
-  function openRecentMenu(event: ReactMouseEvent, item: WorkbenchRecentItem) {
+  function handleRecentRowKeyDown(
+    event: ReactKeyboardEvent<HTMLElement>,
+    item: WorkbenchRecentItem,
+  ) {
+    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) {
+      return;
+    }
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    setRecentMenu({
+      x: Math.min(window.innerWidth - 270, rect.left + Math.max(0, rect.width - 48)),
+      y: rect.bottom - 4,
+      item,
+      focusMode: "keyboard",
+      returnFocus:
+        event.currentTarget instanceof HTMLElement ? event.currentTarget : null,
+    });
+  }
+
+  function openRecentMenu(
+    event: ReactMouseEvent<HTMLElement>,
+    item: WorkbenchRecentItem,
+  ) {
+    if (shouldYieldNativeContextMenu(event)) return;
     event.preventDefault();
     event.stopPropagation();
     selectRecent(item);
-    setRecentMenu({ x: event.clientX, y: event.clientY, item });
+    setRecentMenu({
+      x: event.clientX,
+      y: event.clientY,
+      item,
+      focusMode: "pointer",
+      returnFocus:
+        document.activeElement instanceof HTMLElement ? document.activeElement : null,
+    });
+  }
+
+  function closeRecentMenu(restoreFocus: boolean) {
+    const current = recentMenu;
+    setRecentMenu(null);
+    if (restoreFocus && current?.returnFocus?.isConnected) {
+      current.returnFocus.focus({ preventScroll: true });
+    }
+  }
+
+  function changeRecentScope(next: "recent" | "running" | "removed") {
+    setScope(next);
+    setRecentPage(1);
+  }
+
+  function applyRecentQuery(next: string) {
+    setQueryValue(next);
+    setRecentPage(1);
+  }
+
+  function changeRecentPageSize(next: number) {
+    setRecentPageSize(next);
+    setRecentPage(1);
   }
 
   function openNodeDetail(node: WorkbenchNode) {
@@ -1296,7 +1428,7 @@ export function WorkbenchPage() {
 
   function handleCleanupCompleted(message: string, outcome: WorkbenchCleanupOutcome) {
     if (cleanupTarget?.kind === "runs" || cleanupTarget?.kind === "tasks") {
-      setSelectedTaskIds(new Set());
+      recentSelection.clear();
       setSelectedNodeIds(new Set());
       setTreeSelectionMode(false);
     }
@@ -2043,21 +2175,6 @@ export function WorkbenchPage() {
     }
   }
 
-  function toggleRunSelection(taskId: string) {
-    setSelectedTaskIds((current) => {
-      const next = new Set(current);
-      if (next.has(taskId)) next.delete(taskId);
-      else next.add(taskId);
-      return next;
-    });
-  }
-
-  function toggleAllVisibleSelection() {
-    setSelectedTaskIds(
-      allVisibleSelected ? new Set() : new Set(recentItems.map((item) => item.task_id)),
-    );
-  }
-
   function taskNodeIdsUnder(nodeId: string): string[] {
     const result: string[] = [];
     const stack = [nodeId];
@@ -2187,7 +2304,7 @@ export function WorkbenchPage() {
     setActionBusy("dismiss:bulk");
     try {
       await dismissWorkbenchRecentBulk(taskIds);
-      setSelectedTaskIds(new Set());
+      recentSelection.clear();
       if (selectedTaskId && taskIds.includes(selectedTaskId)) {
         setSelectedTaskId(null);
       }
@@ -2239,20 +2356,17 @@ export function WorkbenchPage() {
       restoreItem,
       dismissItem,
     });
-  const { standardRecentColumns, fieldRecentColumns } = createWorkbenchRecentColumns({
-    allVisibleSelected,
-    someVisibleSelected,
-    toggleAllVisibleSelection,
-    selectedTaskIds,
-    toggleRunSelection,
+  const {
+    standardRecentColumns,
+    fieldRecentColumns,
+    cardColumns,
+    cardSummaryKeys,
+    cardDetailedKeys,
+  } = createWorkbenchRecentColumns({
     recentRowBusy,
     recentMenuGroups,
-    readOnly,
-    controlTask,
+    selectRecent,
     controlPending: control.isBusy,
-    openRunConfig,
-    nodes,
-    runNode,
   });
   const [recentView, setRecentView] = useState<RecentView>(readRecentView);
   const standardRecentTable = useTablePreferences({
@@ -2266,6 +2380,30 @@ export function WorkbenchPage() {
     defaultDensity: "compact",
   });
   const recentTable = recentView === "fields" ? fieldRecentTable : standardRecentTable;
+  const { viewMode: recentViewMode, setViewMode: setRecentViewMode } = useViewMode(
+    tableViewModeKey("workbench-recent"),
+  );
+  const { cardDisplayMode, setCardDisplayMode } = useCardDisplayMode(
+    tableCardDisplayModeKey("workbench-recent"),
+  );
+  const recentCardView = recentViewMode === "card";
+  const recentToolbarTier = useToolbarTier(recentToolbarRef);
+  const recentFit = useColumnAutoFit<string>({
+    tableRef: recentTableRef,
+    columns: recentTable.autoFitColumns,
+    setWidth: recentTable.setWidth,
+  });
+  const recentDrag = useColumnOrderDrag<string>({
+    getLabel: (key) => {
+      const column = recentTable.allColumns.find((item) => item.key === key);
+      if (!column) return key;
+      return (
+        column.label ?? (typeof column.header === "string" ? column.header : column.key)
+      );
+    },
+    onMove: (key, targetKey, edge) => recentTable.moveColumnTo(key, targetKey, edge),
+  });
+  const sortedRecentItems = recentTable.sortRows(recentItems);
   const recentSort = recentTable.sort;
   const recentSortColumn = recentSort
     ? recentTable.allColumns.find((column) => column.key === recentSort.key)
@@ -2275,9 +2413,159 @@ export function WorkbenchPage() {
         recentSort.direction === "asc" ? "↑" : "↓"
       }`
     : "按启动时间";
+  const recentFitUnavailableReason = recentCardView
+    ? "当前为卡片视图，切换到表格视图后可用"
+    : recentQuery.isPending
+      ? "正在读取运行，加载完成后可用"
+      : null;
+  const recentSelectionConfig = {
+    selection: recentSelection,
+    selectAllLabel: allVisibleSelected
+      ? `取消本页已选 ${recentItems.length} 个运行`
+      : `选择本页全部 ${recentItems.length} 个运行`,
+    rowLabel: (item: WorkbenchRecentItem) => `选择运行 ${item.task_id}`,
+  };
+  const recentScopeItems: SelectionScopeItem[] = [
+    {
+      key: "toggle-page",
+      label: allVisibleSelected
+        ? `取消本页已选（${recentItems.length}）`
+        : `全选本页（${recentItems.length}）`,
+      icon: <ListChecks size={14} aria-hidden="true" />,
+      disabled: recentItems.length === 0,
+      disabledReason: "当前页没有可选择的运行",
+      description: allVisibleSelected
+        ? `从选择中移除当前页 ${recentItems.length} 个运行`
+        : `将当前页 ${recentItems.length} 个运行加入选择`,
+      onSelect: () => recentSelection.toggleVisible(recentItems),
+    },
+    {
+      key: "invert-page",
+      label: `反选本页（${recentItems.length}）`,
+      icon: <RefreshCw size={14} aria-hidden="true" />,
+      disabled: recentItems.length === 0,
+      disabledReason: "当前页没有可选择的运行",
+      description:
+        visibleSelected.length === 0
+          ? `当前页未选，将选中全部 ${recentItems.length} 个运行`
+          : visibleSelected.length === recentItems.length
+            ? "当前页已全选，将全部取消"
+            : `当前页已选 ${visibleSelected.length} 个，取消 ${visibleSelected.length} 个并选中其余 ${recentItems.length - visibleSelected.length} 个`,
+      onSelect: () => recentSelection.invertVisible(recentItems),
+    },
+  ];
+  const recentBulkActions: BulkAction[] = [
+    {
+      key: "pause",
+      label: "暂停所选",
+      icon: <Pause size={13} aria-hidden="true" />,
+      disabled: readOnly || bulkPauseIds.length === 0 || actionBusy === "pause:bulk",
+      disabledReason: readOnly
+        ? "只读预览不能暂停运行"
+        : bulkPauseIds.length === 0
+          ? "所选没有正在进行的运行"
+          : undefined,
+      onClick: () => void pauseSelected(),
+    },
+    {
+      key: "cleanup",
+      label: "清理所选…",
+      icon: <Trash2 size={13} aria-hidden="true" />,
+      disabled: readOnly || visibleSelected.length === 0,
+      disabledReason: readOnly ? "只读预览不能清理运行数据" : undefined,
+      onClick: () =>
+        setCleanupTarget({
+          kind: "runs",
+          taskIds: visibleSelected.map((item) => item.task_id),
+          name: `${visibleSelected.length} 个运行`,
+        }),
+    },
+    {
+      key: "dismiss",
+      label: "从最近隐藏",
+      icon: <PanelBottomClose size={13} aria-hidden="true" />,
+      disabled:
+        readOnly ||
+        bulkRemoveBlocked ||
+        actionBusy === "dismiss:bulk" ||
+        visibleSelected.length === 0,
+      disabledReason: readOnly
+        ? "只读预览不能隐藏最近运行"
+        : bulkRemoveBlocked
+          ? "所选包含未结束运行，结束后才能隐藏"
+          : undefined,
+      onClick: () => void dismissSelected(),
+    },
+  ];
+  const recentInlineScope = !recentCardView && recentToolbarTier !== "compact";
+  const recentInlineDisplay = !recentCardView && recentToolbarTier !== "compact";
+  const recentInlineResetSort =
+    !recentCardView && recentToolbarTier !== "compact" && !recentTable.sortIsDefault;
+  const recentInlineDensity = !recentCardView && recentToolbarTier === "wide";
+  const recentInlineViewMode = !recentCardView && recentToolbarTier === "wide";
+  const recentMoreItems: ToolbarMoreSheetItem[] = [];
+  if (!recentInlineScope) {
+    recentMoreItems.push({
+      id: "selection-scope",
+      label: "选择范围",
+      icon: <ListChecks size={16} aria-hidden="true" />,
+      description: "全选本页、反选本页与已选摘要",
+      onSelect: () => {
+        setRecentDisplayOpen(false);
+        setScopeMenuOpen(true);
+      },
+    });
+  }
+  if (!recentInlineDisplay) {
+    recentMoreItems.push({
+      id: "display-options",
+      label: "显示选项",
+      icon: <SlidersHorizontal size={16} aria-hidden="true" />,
+      description: "列显隐、列顺序与列宽",
+      onSelect: () => {
+        setScopeMenuOpen(false);
+        setRecentDisplayOpen(true);
+      },
+    });
+  }
+  if (!recentInlineResetSort && !recentTable.sortIsDefault) {
+    recentMoreItems.push({
+      id: "reset-sort",
+      label: "重置排序",
+      icon: <RotateCcw size={16} aria-hidden="true" />,
+      description: "恢复默认排序顺序",
+      onSelect: () => recentTable.resetSort(),
+    });
+  }
+  if (recentCardView) {
+    recentMoreItems.push({
+      id: "select-page",
+      label: allVisibleSelected
+        ? `取消本页已选（${recentItems.length}）`
+        : `选择本页全部（${recentItems.length}）`,
+      icon: <ListChecks size={16} aria-hidden="true" />,
+      description: allVisibleSelected
+        ? `从选择中移除当前页 ${recentItems.length} 个运行`
+        : `将当前页 ${recentItems.length} 个运行加入选择`,
+      disabled: recentItems.length === 0,
+      disabledReason: "当前页没有可选择的运行",
+      onSelect: () => recentSelection.toggleVisible(recentItems),
+    });
+  }
+  const recentMoreHasSections =
+    recentCardView || !recentInlineDensity || !recentInlineViewMode;
+  const recentMorePlan = planToolbarOverflow(recentMoreItems, recentMoreHasSections);
+  const recentSortableColumns = recentTable.allColumns.filter(
+    (column) => column.sortable && typeof column.sortValue === "function",
+  );
+  const recentCardSortValue =
+    recentSort && recentSortableColumns.some((column) => column.key === recentSort.key)
+      ? `${recentSort.key}:${recentSort.direction}`
+      : "";
 
   function changeRecentView(next: RecentView) {
     setRecentView(next);
+    setRecentMoreOpen(false);
     try {
       localStorage.setItem(RECENT_VIEW_KEY, next);
     } catch {
@@ -2285,6 +2573,22 @@ export function WorkbenchPage() {
     }
     standardRecentTable.setSort(null);
     fieldRecentTable.setSort(null);
+  }
+
+  function changeRecentViewMode(next: "table" | "card") {
+    setRecentViewMode(next);
+    setRecentMoreOpen(false);
+  }
+
+  function handleCardSortChange(value: string) {
+    if (!value) {
+      recentTable.setSort(null);
+      return;
+    }
+    const [key, direction] = value.split(":");
+    if (!key || (direction !== "asc" && direction !== "desc")) return;
+    recentTable.setSort({ key, direction });
+    setRecentMoreOpen(false);
   }
 
   const rootNodes = children.get(null) ?? [];
@@ -2413,7 +2717,10 @@ export function WorkbenchPage() {
   }
 
   return (
-    <div className="flex min-h-[calc(100vh-3.5rem)] flex-col xl:h-[calc(100vh-3.5rem)]">
+    <div
+      className="flex min-h-[calc(100vh-3.5rem)] flex-col xl:h-[calc(100vh-3.5rem)]"
+      style={{ "--sticky-footer-height": `${stickyFooterHeight}px` } as CSSProperties}
+    >
       <h1 className="sr-only">采集工作台</h1>
       {readOnly ? (
         <p className="border-b border-line bg-info-soft px-2.5 py-1.5 text-xs text-info">
@@ -2940,7 +3247,12 @@ export function WorkbenchPage() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5">
+              <div
+                ref={recentToolbarRef}
+                role="toolbar"
+                aria-label="最近运行工具栏"
+                className="flex flex-wrap items-center gap-2 px-2.5 py-1.5"
+              >
                 <div className="flex rounded-control border border-line bg-surface-muted p-0.5">
                   {(
                     [
@@ -2958,7 +3270,7 @@ export function WorkbenchPage() {
                           ? "bg-surface font-semibold text-ink shadow-raised"
                           : "text-ink-3 hover:text-ink",
                       )}
-                      onClick={() => setScope(value)}
+                      onClick={() => changeRecentScope(value)}
                     >
                       {label}
                       <span className="tabular text-[10.5px] opacity-75">
@@ -2967,36 +3279,80 @@ export function WorkbenchPage() {
                     </button>
                   ))}
                 </div>
-                <span className="hidden text-[10.5px] text-ink-3 sm:inline">
-                  双击打开任务详情 · 右键或 ⋯ 操作
-                </span>
-                <div className="ml-auto flex flex-wrap items-center gap-1.5">
-                  <TableViewToggle
-                    value={recentView}
-                    options={RECENT_VIEW_OPTIONS}
-                    onChange={changeRecentView}
+                {recentToolbarTier === "wide" && !recentCardView ? (
+                  <span className="hidden text-[10.5px] text-ink-3 sm:inline">
+                    双击打开任务详情 · 右键或 ⋯ 操作
+                  </span>
+                ) : null}
+                <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                  {recentInlineViewMode ? (
+                    <ViewModeToggle
+                      value={recentViewMode}
+                      onChange={changeRecentViewMode}
+                      className="h-7 lg:h-7"
+                    />
+                  ) : null}
+                  {recentInlineDensity ? (
+                    <TableViewToggle
+                      value={recentView}
+                      options={RECENT_VIEW_OPTIONS}
+                      onChange={changeRecentView}
+                      size="sm"
+                    />
+                  ) : null}
+                  <SelectionScopeMenu
+                    showTrigger={recentInlineScope}
+                    open={scopeMenuOpen}
+                    onOpenChange={setScopeMenuOpen}
+                    anchorRef={recentInlineScope ? undefined : recentMoreTriggerRef}
+                    items={recentScopeItems}
+                    summary={recentScopeSummary}
+                    note="服务端分页仅支持选择当前页；跨页选择暂不支持。"
+                    triggerClassName="h-7 text-[11px]"
+                    onBeforeOpen={() => {
+                      setRecentDisplayOpen(false);
+                      setRecentMoreOpen(false);
+                    }}
                   />
+                  {recentInlineResetSort ? (
+                    <button
+                      type="button"
+                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-[11px] font-medium text-ink transition-colors hover:bg-surface-muted"
+                      onClick={() => recentTable.resetSort()}
+                    >
+                      <RotateCcw size={12} aria-hidden="true" />
+                      重置排序
+                    </button>
+                  ) : null}
                   <TableDisplayOptions
+                    mode="full"
+                    prefs={recentTable}
                     columns={recentTable.allColumns}
-                    visible={recentTable.visible}
-                    onToggleColumn={recentTable.toggleColumn}
-                    onResetWidths={() => resetRecentWidthsRef.current?.()}
-                    widthsDefault={!recentWidthsCustomized}
+                    fit={recentFit}
+                    fitUnavailableReason={recentFitUnavailableReason}
+                    showTrigger={recentInlineDisplay}
+                    open={recentDisplayOpen}
+                    onOpenChange={(open) => {
+                      setRecentDisplayOpen(open);
+                      if (open) setScopeMenuOpen(false);
+                    }}
+                    anchorRef={recentInlineDisplay ? undefined : recentMoreTriggerRef}
+                    triggerClassName="h-7 gap-1 px-2 text-[11px]"
                   />
                   <SearchInput
-                    className="w-44 sm:w-56"
+                    className="w-32 sm:w-44 lg:w-56"
                     density="sm"
                     value={queryDraft}
                     placeholder="搜索运行、站点或位置"
                     aria-label="搜索最近运行"
                     onChange={(event) => setQueryDraft(event.target.value)}
-                    onBlur={() => setQueryValue(queryDraft.trim())}
+                    onBlur={() => applyRecentQuery(queryDraft.trim())}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") setQueryValue(queryDraft.trim());
+                      if (event.key === "Enter") applyRecentQuery(queryDraft.trim());
                     }}
                     onClear={() => {
                       setQueryDraft("");
-                      setQueryValue("");
+                      applyRecentQuery("");
                     }}
                     clearLabel="清除最近运行搜索"
                   />
@@ -3015,67 +3371,111 @@ export function WorkbenchPage() {
                       aria-hidden="true"
                     />
                   </Button>
+                  {recentMorePlan.inlineItem ? (
+                    <ToolbarInlineAction
+                      item={recentMorePlan.inlineItem}
+                      className="h-7 px-2 text-[11px]"
+                    />
+                  ) : null}
+                  <ToolbarMoreSheet
+                    open={recentMoreOpen}
+                    onOpenChange={setRecentMoreOpen}
+                    items={recentMorePlan.moreItems}
+                    triggerRef={recentMoreTriggerRef}
+                    showTrigger={recentMorePlan.showMore}
+                    label="更多操作"
+                    title="更多操作"
+                    triggerLabel="更多"
+                    triggerClassName="h-7 gap-1 px-2 text-[11px]"
+                    onBeforeOpen={() => {
+                      setScopeMenuOpen(false);
+                      setRecentDisplayOpen(false);
+                    }}
+                  >
+                    {!recentCardView && !recentInlineDensity ? (
+                      <div className="flex flex-col gap-2 rounded-control border border-line bg-surface-muted p-3">
+                        <span className="text-xs font-semibold text-ink-3">
+                          列表视图
+                        </span>
+                        <TableViewToggle
+                          value={recentView}
+                          options={RECENT_VIEW_OPTIONS}
+                          onChange={changeRecentView}
+                          className="flex w-full [&>div]:flex [&>div]:w-full [&>div>button]:flex-1 [&>span]:hidden"
+                        />
+                      </div>
+                    ) : null}
+                    {!recentInlineViewMode || recentCardView ? (
+                      <div className="flex flex-col gap-2 rounded-control border border-line bg-surface-muted p-3">
+                        <span className="text-xs font-semibold text-ink-3">
+                          展示方式
+                        </span>
+                        <ViewModeToggle
+                          value={recentViewMode}
+                          onChange={changeRecentViewMode}
+                          className="flex w-full [&>button]:flex-1"
+                        />
+                      </div>
+                    ) : null}
+                    {recentCardView ? (
+                      <>
+                        <div className="flex flex-col gap-2 rounded-control border border-line bg-surface-muted p-3">
+                          <span className="text-xs font-semibold text-ink-3">
+                            卡片显示
+                          </span>
+                          <CardDisplayModeToggle
+                            value={cardDisplayMode}
+                            onChange={(mode) => setCardDisplayMode(mode)}
+                            className="flex w-full [&>button]:flex-1"
+                          />
+                        </div>
+                        <div className="flex flex-col gap-2 rounded-control border border-line bg-surface-muted p-3">
+                          <label
+                            className="text-xs font-semibold text-ink-3"
+                            htmlFor="workbench-recent-card-sort"
+                          >
+                            排序
+                          </label>
+                          <Select
+                            id="workbench-recent-card-sort"
+                            className="h-9 w-full text-xs"
+                            aria-label="排序"
+                            value={recentCardSortValue}
+                            onChange={(event) =>
+                              handleCardSortChange(event.target.value)
+                            }
+                          >
+                            <option value="">默认顺序</option>
+                            {recentSortableColumns.flatMap((column) => [
+                              <option
+                                key={`${column.key}:asc`}
+                                value={`${column.key}:asc`}
+                              >
+                                {column.label ??
+                                  (typeof column.header === "string"
+                                    ? column.header
+                                    : column.key)}{" "}
+                                升序
+                              </option>,
+                              <option
+                                key={`${column.key}:desc`}
+                                value={`${column.key}:desc`}
+                              >
+                                {column.label ??
+                                  (typeof column.header === "string"
+                                    ? column.header
+                                    : column.key)}{" "}
+                                降序
+                              </option>,
+                            ])}
+                          </Select>
+                        </div>
+                      </>
+                    ) : null}
+                  </ToolbarMoreSheet>
                 </div>
               </div>
             </div>
-
-            {visibleSelected.length ? (
-              <div className="flex flex-wrap items-center gap-2 border-b border-line bg-accent-soft px-2.5 py-1.5 text-[11px] text-ink-2">
-                <span>
-                  已选 <b className="tabular">{visibleSelected.length}</b> 个运行
-                </span>
-                <Button
-                  size="sm"
-                  className="h-6 px-2 text-[11px]"
-                  disabled={
-                    readOnly || bulkPauseIds.length === 0 || actionBusy === "pause:bulk"
-                  }
-                  title={
-                    bulkPauseIds.length === 0 ? "所选没有正在进行的运行" : undefined
-                  }
-                  onClick={() => void pauseSelected()}
-                >
-                  暂停所选
-                </Button>
-                <Button
-                  size="sm"
-                  className="h-6 px-2 text-[11px]"
-                  disabled={readOnly || visibleSelected.length === 0}
-                  onClick={() =>
-                    setCleanupTarget({
-                      kind: "runs",
-                      taskIds: visibleSelected.map((item) => item.task_id),
-                      name: `${visibleSelected.length} 个运行`,
-                    })
-                  }
-                >
-                  清理所选…
-                </Button>
-                <Button
-                  size="sm"
-                  className="h-6 px-2 text-[11px]"
-                  disabled={
-                    readOnly || bulkRemoveBlocked || actionBusy === "dismiss:bulk"
-                  }
-                  title={
-                    bulkRemoveBlocked
-                      ? "所选包含未结束运行，结束后才能隐藏"
-                      : "只从最近列表隐藏，任务仍在任务树中"
-                  }
-                  onClick={() => void dismissSelected()}
-                >
-                  从最近隐藏
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="ml-auto h-6 px-2 text-[11px]"
-                  onClick={() => setSelectedTaskIds(new Set())}
-                >
-                  清除选择
-                </Button>
-              </div>
-            ) : null}
 
             {scope !== "removed" && unassignedTotal > 0 ? (
               <div className="flex flex-wrap items-center gap-2 border-b border-line bg-info-soft px-2.5 py-1.5 text-[11px] text-info">
@@ -3112,61 +3512,174 @@ export function WorkbenchPage() {
               </div>
             ) : null}
 
-            <div className="min-h-0 flex-1">
-              <DataTable
-                key={recentView}
-                caption="最近运行列表"
-                columns={recentTable.visibleColumns}
-                rows={recentTable.sortRows(recentItems)}
-                rowKey={(item) => item.task_id}
-                density={recentView === "fields" ? "compact" : "default"}
-                sort={recentTable.sort}
-                onSort={recentTable.toggleSort}
-                onSortChange={recentTable.setSort}
-                resizeKey={
-                  recentView === "fields"
-                    ? "workbench-recent-fields"
-                    : "workbench-recent"
-                }
-                fillWidth={recentView !== "fields"}
-                mobileCards
-                cardTitleKey="task"
-                headerTopClassName="top-0"
-                scrollerClassName="h-full overflow-auto [scrollbar-gutter:stable]"
-                cellPaddingClassName="py-1.5"
-                rowClassName={(item) =>
-                  selectedTaskId === item.task_id ? "bg-accent-soft" : ""
-                }
-                rowAriaLabel={(item) =>
-                  `运行 ${item.task_id}，${recentStatusLabel(item)}`
-                }
-                onRowClick={selectRecent}
-                onRowDoubleClick={openRecentDetail}
-                onRowContextMenu={openRecentMenu}
-                onResetWidthsReady={(reset) => {
-                  resetRecentWidthsRef.current = reset;
-                }}
-                onWidthsCustomizedChange={setRecentWidthsCustomized}
-                loading={recentQuery.isPending}
-                empty={
-                  recentError ? null : (
-                    <EmptyState
-                      title={
-                        scope === "removed"
-                          ? "没有已隐藏的运行"
-                          : scope === "running"
-                            ? "当前没有正在进行的运行"
-                            : "最近还没有运行"
-                      }
-                      description={
-                        scope === "removed"
-                          ? "隐藏过的已结束运行会在这里出现，可随时恢复。"
-                          : "从左侧任务目录开始采集后，运行会出现在这里。"
-                      }
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <div className="table-card flex h-full min-h-0 flex-col overflow-clip bg-surface">
+                {recentCardView ? (
+                  <TableCards
+                    caption="最近运行列表"
+                    columns={cardColumns}
+                    rows={sortedRecentItems}
+                    rowKey={(item) => item.task_id}
+                    selection={recentSelectionConfig}
+                    cardDisplayMode={cardDisplayMode}
+                    titleKey="task"
+                    summaryKeys={cardSummaryKeys}
+                    detailedKeys={cardDetailedKeys}
+                    loading={recentQuery.isPending}
+                    empty={
+                      recentError ? null : (
+                        <EmptyState
+                          title={
+                            scope === "removed"
+                              ? "没有已隐藏的运行"
+                              : scope === "running"
+                                ? "当前没有正在进行的运行"
+                                : "最近还没有运行"
+                          }
+                          description={
+                            scope === "removed"
+                              ? "隐藏过的已结束运行会在这里出现，可随时恢复。"
+                              : "从左侧任务目录开始采集后，运行会出现在这里。"
+                          }
+                        />
+                      )
+                    }
+                    rowClassName={(item) =>
+                      selectedTaskId === item.task_id ? "bg-accent-soft" : ""
+                    }
+                    rowAriaLabel={(item) =>
+                      `运行 ${item.task_id}，${recentStatusLabel(item)}`
+                    }
+                    onRowClick={selectRecent}
+                    onRowDoubleClick={openRecentDetail}
+                    onRowContextMenu={openRecentMenu}
+                    onRowKeyDown={handleRecentRowKeyDown}
+                    getRowActions={recentMenuGroups}
+                    rowBusy={recentRowBusy}
+                    rowActionsLabel={(item) => `更多 ${item.task_id} 操作`}
+                    onOpenFullDetail={openRecentDetail}
+                  />
+                ) : (
+                  <DataTable
+                    key={recentView}
+                    caption="最近运行列表"
+                    columns={recentTable.visibleColumns}
+                    rows={sortedRecentItems}
+                    rowKey={(item) => item.task_id}
+                    selection={recentSelectionConfig}
+                    density={recentView === "fields" ? "compact" : "default"}
+                    sort={recentTable.sort}
+                    onSort={recentTable.toggleSort}
+                    onSortChange={recentTable.setSort}
+                    resizeKey={
+                      recentView === "fields"
+                        ? "workbench-recent-fields"
+                        : "workbench-recent"
+                    }
+                    columnWidths={recentTable.widths}
+                    onColumnWidthsChange={recentTable.setWidths}
+                    onResetColumnWidths={recentTable.resetWidths}
+                    onAutoFitColumn={(key) => {
+                      recentFit.fitColumn(key);
+                    }}
+                    getHeaderDragProps={recentDrag.getHeaderProps}
+                    dragLiveMessage={recentDrag.liveMessage}
+                    tableRef={recentTableRef}
+                    scrollContainerRef={recentScrollRef}
+                    fillWidth={recentView !== "fields"}
+                    headerTopClassName="top-0"
+                    scrollerClassName="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]"
+                    cellPaddingClassName="py-1.5"
+                    rowClassName={(item) =>
+                      selectedTaskId === item.task_id ? "bg-accent-soft" : ""
+                    }
+                    rowAriaLabel={(item) =>
+                      `运行 ${item.task_id}，${recentStatusLabel(item)}`
+                    }
+                    onRowClick={selectRecent}
+                    onRowDoubleClick={openRecentDetail}
+                    onRowContextMenu={openRecentMenu}
+                    onRowKeyDown={handleRecentRowKeyDown}
+                    loading={recentQuery.isPending}
+                    empty={
+                      recentError ? null : (
+                        <EmptyState
+                          title={
+                            scope === "removed"
+                              ? "没有已隐藏的运行"
+                              : scope === "running"
+                                ? "当前没有正在进行的运行"
+                                : "最近还没有运行"
+                          }
+                          description={
+                            scope === "removed"
+                              ? "隐藏过的已结束运行会在这里出现，可随时恢复。"
+                              : "从左侧任务目录开始采集后，运行会出现在这里。"
+                          }
+                        />
+                      )
+                    }
+                  />
+                )}
+                {recentSelection.selectedKeys.size > 0 ? (
+                  <BulkActionBar
+                    count={recentSelection.selectedKeys.size}
+                    noun="个运行"
+                    hiddenCount={recentScopeSummary.outsideFilter}
+                    showFilterBreakdown={Boolean(queryValue) || scope !== "recent"}
+                    invert={{
+                      count: recentItems.length,
+                      onClick: () => recentSelection.invertVisible(recentItems),
+                      disabled: recentItems.length === 0,
+                      disabledReason:
+                        recentItems.length === 0 ? "当前页没有可选择的运行" : undefined,
+                    }}
+                    actions={recentBulkActions}
+                    onClear={() => recentSelection.clear()}
+                    busy={actionBusy === "pause:bulk" || actionBusy === "dismiss:bulk"}
+                    busyAction={
+                      actionBusy === "pause:bulk"
+                        ? "pause"
+                        : actionBusy === "dismiss:bulk"
+                          ? "dismiss"
+                          : undefined
+                    }
+                    dock="docked"
+                  />
+                ) : null}
+                <TableFooter
+                  footerRef={setStickyFooterElement}
+                  scrollbar={
+                    !recentCardView ? (
+                      <TableScrollbar
+                        targetRef={recentScrollRef}
+                        label="横向滚动最近运行列表"
+                      />
+                    ) : null
+                  }
+                  summary={
+                    recentTotal === 0
+                      ? "共 0 条"
+                      : `第 ${recentOffset + 1}–${Math.min(
+                          recentOffset + recentPageSize,
+                          recentTotal,
+                        )} 条，共 ${recentTotal} 条`
+                  }
+                  pageSize={{
+                    value: recentPageSize,
+                    options: RECENT_PAGE_SIZE_OPTIONS,
+                    onChange: changeRecentPageSize,
+                  }}
+                  pagination={
+                    <TablePagination
+                      page={safeRecentPage}
+                      totalPages={recentTotalPages}
+                      onPageChange={setRecentPage}
+                      label="最近运行分页"
                     />
-                  )
-                }
-              />
+                  }
+                />
+              </div>
             </div>
           </section>
 
@@ -3583,11 +4096,10 @@ export function WorkbenchPage() {
       ) : null}
 
       {recentMenu ? (
-        <WorkbenchContextMenu
-          open
-          position={{ x: recentMenu.x, y: recentMenu.y }}
-          label="最近运行操作"
-          header={`${
+        <RowContextMenu
+          x={recentMenu.x}
+          y={recentMenu.y}
+          targetLabel={`${
             recentMenu.item.definition_name ||
             recentMenu.item.site_key ||
             recentMenu.item.task_id
@@ -3595,9 +4107,11 @@ export function WorkbenchPage() {
             recentMenu.item.state,
             recentMenu.item.outcome,
           )}`}
-          busy={recentRowBusy(recentMenu.item)}
+          ariaLabel="最近运行操作"
           groups={recentMenuGroups(recentMenu.item)}
-          onClose={() => setRecentMenu(null)}
+          busy={recentRowBusy(recentMenu.item)}
+          focusMode={recentMenu.focusMode}
+          onClose={closeRecentMenu}
         />
       ) : null}
 
@@ -3774,11 +4288,7 @@ export function WorkbenchPage() {
           }}
           onExcludeBlocked={(ids) => {
             if (cleanupTarget.kind === "runs") {
-              setSelectedTaskIds((current) => {
-                const next = new Set(current);
-                for (const id of ids) next.delete(id);
-                return next;
-              });
+              recentSelection.remove(ids);
             } else if (cleanupTarget.kind === "tasks") {
               setSelectedNodeIds((current) => {
                 const next = new Set(current);

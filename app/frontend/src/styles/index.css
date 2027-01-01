@@ -59,6 +59,8 @@
 :root {
   /* 应用侧边栏占位；AppShell 按展开/轨道状态覆盖，供 body 下的 portal 弹窗使用。 */
   --sidebar-slot: 0px;
+  --topbar-h: 56px;
+  --card-detail-drawer-width: clamp(270px, 30vw, 360px);
   /* 外壳展开：容器宽度用强 S 曲线，标签/内边距等内层元素用柔和曲线。 */
   --sidebar-duration: 250ms;
   --sidebar-ease: cubic-bezier(0.77, 0, 0.175, 1);
@@ -1045,4 +1047,298 @@
 
 .code-viewer[data-code-theme="contrast"] .code-viewer-surface {
   color-scheme: dark;
+}
+
+/* 共享表格工作台浮层与抽屉（语义令牌；实色 surface，与毛玻璃基线的差异见 docs/148）。 */
+.popover-panel {
+  position: fixed;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-overlay);
+  animation: popover-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.popover-arrow {
+  position: absolute;
+  top: -7px;
+  left: calc(var(--popover-arrow-x, 28px) - 6px);
+  z-index: 1;
+  width: 12px;
+  height: 12px;
+  border-top: 1px solid var(--color-line);
+  border-left: 1px solid var(--color-line);
+  border-top-left-radius: 2px;
+  background: var(--color-surface);
+  pointer-events: none;
+  transform: rotate(45deg);
+}
+
+.popover-panel[data-placement="above"] .popover-arrow {
+  top: auto;
+  bottom: -7px;
+  transform: rotate(225deg);
+}
+
+.popover-panel[data-anchored="false"] .popover-arrow {
+  display: none;
+}
+
+.display-body[hidden],
+.display-panel [hidden] {
+  display: none;
+}
+
+dialog.bottom-sheet {
+  position: fixed;
+  inset: auto 0 0 0;
+  width: 100%;
+  max-width: 100%;
+  height: min(660px, calc(100dvh - 24px));
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--color-line);
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  background: var(--color-surface);
+  color: var(--color-ink);
+  box-shadow: var(--shadow-overlay);
+  overflow: hidden;
+}
+
+dialog.bottom-sheet[open] {
+  display: flex;
+  flex-direction: column;
+  animation: sheet-up 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+dialog.bottom-sheet[data-state="closing"] {
+  animation: sheet-down 160ms cubic-bezier(0.4, 0, 1, 1) both;
+  pointer-events: none;
+}
+
+dialog.bottom-sheet:focus {
+  outline: none;
+}
+
+dialog.bottom-sheet::backdrop {
+  background: rgb(16 20 24 / 45%);
+  animation: sheet-backdrop-in 200ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+dialog.bottom-sheet[data-state="closing"]::backdrop {
+  animation: sheet-backdrop-out 160ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+@media (min-width: 801px) {
+  dialog.bottom-sheet {
+    width: min(560px, calc(100vw - 32px));
+    max-width: calc(100vw - 32px);
+    margin: 0 auto;
+  }
+}
+
+dialog.bottom-sheet.toolbar-sheet {
+  height: auto;
+  max-height: min(680px, calc(100dvh - 24px));
+}
+
+dialog.bottom-sheet.table-filter-sheet {
+  height: auto;
+  max-height: min(660px, calc(100dvh - 24px));
+}
+
+dialog.bottom-sheet.card-detail-panel .overflow-y-auto {
+  padding-bottom: 12px;
+}
+
+@media (min-width: 801px) {
+  dialog.bottom-sheet.card-detail-panel.card-detail-push {
+    inset: var(--topbar-h) 0 0 auto;
+    width: var(--card-detail-drawer-width);
+    max-width: calc(100vw - 16px);
+    height: auto;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-left: 1px solid var(--color-line);
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  dialog.bottom-sheet.card-detail-panel.card-detail-push[open] {
+    animation: card-detail-push-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  dialog.bottom-sheet.card-detail-panel.card-detail-push[data-state="closing"] {
+    animation: card-detail-push-out 160ms cubic-bezier(0.4, 0, 1, 1) both;
+    pointer-events: none;
+  }
+
+  body.card-detail-pushed main#main {
+    margin-right: var(--card-detail-drawer-width);
+  }
+}
+
+/* 横向代理滚动条与滚动容器。 */
+.table-scroll {
+  position: relative;
+  width: 100%;
+  overscroll-behavior-x: contain;
+}
+
+.table-scroll:focus-visible {
+  outline-offset: -2px;
+}
+
+.table-scrollbar {
+  box-sizing: border-box;
+}
+
+.table-scrollbar[hidden] {
+  display: none;
+}
+
+.table-scrollbar-track {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .table-scrollbar-track {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+}
+
+.table-scrollbar-track::-webkit-scrollbar {
+  height: 12px;
+}
+
+.table-scrollbar-track::-webkit-scrollbar-button {
+  display: none;
+}
+
+.table-scrollbar-track::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.table-scrollbar-track::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-color: var(--color-line-strong);
+  background-clip: content-box;
+}
+
+.table-scrollbar-track::-webkit-scrollbar-thumb:hover {
+  background-color: var(--color-ink-3);
+  background-clip: content-box;
+}
+
+/* 表头拖动列序反馈。 */
+body.col-reordering,
+body.col-reordering * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
+body.col-resizing {
+  cursor: col-resize;
+}
+
+.ecom-data-table thead th[data-column-key]:not(.col-check):not(.col-actions) {
+  cursor: grab;
+  user-select: none;
+}
+
+.ecom-data-table thead th[data-column-dragging="true"] {
+  background-color: var(--color-accent-soft);
+  color: var(--color-accent);
+}
+
+.ecom-data-table thead th[data-column-drop="before"] {
+  box-shadow: inset 3px 0 0 var(--color-accent);
+}
+
+.ecom-data-table thead th[data-column-drop="after"] {
+  box-shadow: inset -3px 0 0 var(--color-accent);
+}
+
+@keyframes popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    opacity: 0.85;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes sheet-down {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+}
+
+@keyframes sheet-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes sheet-backdrop-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes card-detail-push-in {
+  from {
+    opacity: 0.85;
+    transform: translateX(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes card-detail-push-out {
+  from {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(100%);
+  }
 }

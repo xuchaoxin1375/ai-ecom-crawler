@@ -11899,16 +11899,16 @@
             "name": "sort",
             "required": false,
             "schema": {
-              "default": "source",
-              "enum": [
-                "source",
-                "name",
-                "price_amount",
-                "brand",
-                "category"
+              "anyOf": [
+                {
+                  "maxLength": 80,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
               ],
-              "title": "Sort",
-              "type": "string"
+              "title": "Sort"
             }
           },
           {

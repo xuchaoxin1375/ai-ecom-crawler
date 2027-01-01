@@ -20,6 +20,14 @@ import {
 
 setupWorkbenchPage();
 
+async function rowMenuAction(taskId: string, label: string | RegExp) {
+  const more = await screen.findByRole("button", {
+    name: new RegExp(`更多 ${taskId} 操作`),
+  });
+  fireEvent.pointerDown(more, { button: 0 });
+  fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -637,7 +645,7 @@ it("B-4 reads back paused then cancelled counts and actions and stops active sam
     act(() => focusManager.setFocused(true));
     const pausedRow = await screen.findByRole("row", { name: "运行 web-1，已暂停" });
     await waitFor(() => expect(pausedRow).toHaveTextContent("1 / 3"));
-    expect(screen.getByRole("button", { name: "继续 web-1" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /更多 web-1 操作/ })).toBeInTheDocument();
     const treePanel = screen.getByRole("complementary", { name: "任务目录" });
     const treeRow = within(treePanel)
       .getByText("fixture.example")
@@ -766,7 +774,7 @@ it("preserves the last sampled counts through pause and failed final reads", asy
   expect(
     within(summary).getByText("已排除").closest("div")?.parentElement,
   ).toHaveTextContent("1");
-  fireEvent.click(screen.getByRole("button", { name: "暂停 web-1" }));
+  await rowMenuAction("web-1", "暂停运行");
   expect(
     await screen.findByRole("row", { name: "运行 web-1，暂停中" }),
   ).toHaveTextContent("1 / 3");
